@@ -277,6 +277,7 @@ fn a_crashed_leader_is_replaced_with_quiescing_off_and_on() {
         }
     }
 }
+
 // Steady writes for long enough that every group sees a few hundred
 // thousand replica messages between the nodes. Fails today: after about
 // two minutes with quiescing off (about four and a half at 30 ticks,

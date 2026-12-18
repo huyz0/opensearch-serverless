@@ -435,6 +435,8 @@ impl Raft {
     }
 
     fn become_follower(&mut self, term: u64, leader: Option<NodeId>) {
+        // A sooner retry belongs to the wake that set it, not a later campaign.
+        self.retry = false;
         if term > self.term {
             self.term = term;
             self.vote = None;

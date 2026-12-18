@@ -2,9 +2,10 @@
 //! still holds its lease (ADR 0909 P8, docs/specs/ebs-state-role AC-55),
 //! over 1,000 seeds: a call that reaches a follower does not depose a
 //! leader stalled for 1.3 election timeouts and does replace one stalled
-//! for 1.9; after a crash the first write lands within one timeout, a
-//! pre-vote retry and the write, with no split vote on even clocks, and
-//! no later at p99 than in a group that never sleeps.
+//! for 2.2; after a crash the first write lands within three timeouts,
+//! with no split vote on even clocks when one follower is called, and no
+//! later at p99 than in a group that never sleeps, also when both
+//! followers are called a client's pause apart.
 
 use oss_state::sim::{Req, Sim, SimConfig};
 use oss_state::{NodeId, Op, Raft, Reply};
@@ -91,11 +92,15 @@ fn a_leader_stalled_for_a_third_more_than_a_timeout_keeps_the_lead() {
     }
 }
 
+// Little slack: one timeout, the second-ranked follower's stagger of a
+// heartbeat and a tick, and a heartbeat of jitter to the first pre-vote,
+// then two heartbeats, a tick and a heartbeat to the retry, is 22 ticks
+// before link delays.
 #[test]
-fn a_leader_stalled_for_nearly_two_timeouts_is_replaced() {
+fn a_leader_stalled_for_over_two_timeouts_is_replaced() {
     for seed in 0..SEEDS {
         assert!(
-            stalled(EVEN, seed, 19).is_some(),
+            stalled(EVEN, seed, 22).is_some(),
             "seed {seed}: never replaced"
         );
     }
@@ -140,11 +145,13 @@ impl Shape {
     }
 }
 
-// Crashes a group's leader and sends a call to one follower: with
-// quiescing off at once (the group elects on its own), with it on after
-// the group went quiet. The virtual time from the call to the first
-// write, sorted, and how many runs took more than one election.
-fn after_crash(shape: Shape, quiesce: u32) -> (Vec<u64>, u64) {
+// Crashes a group's leader and sends a call to one follower (and with
+// `both` a call to the other in the same tick, as a client retrying
+// across members does): with quiescing off at once (the group elects on
+// its own), with it on after the group went quiet. The virtual time from
+// the call to the first write, sorted, and how many runs took more than
+// one election.
+fn after_crash(shape: Shape, quiesce: u32, both: bool) -> (Vec<u64>, u64) {
     let mut took = Vec::new();
     let mut split = 0_u64;
     for seed in 0..SEEDS {
@@ -157,6 +164,13 @@ fn after_crash(shape: Shape, quiesce: u32) -> (Vec<u64>, u64) {
         let before = top_term(&sim);
         sim.crash(old);
         let budget = shape.skew.1.saturating_mul(400);
+        if both {
+            // The node client asks the next member after a NotLeader with
+            // a pause of 160 ms: 1.6 ticks.
+            let _ = sim.ask(next(old), create("first"), 1);
+            idle(&mut sim, shape.skew.0.saturating_mul(16) / 10);
+            let _ = sim.ask(next(next(old)), create("other"), 1);
+        }
         let t = first_write(&mut sim, next(old), budget);
         took.push(t.unwrap_or_else(|| panic!("seed {seed}: no write")));
         if top_term(&sim) > before.saturating_add(1) {
@@ -216,7 +230,7 @@ fn after_a_lease_live_crash_the_first_write_lands_within_a_timeout_and_a_retry()
     for (name, shape) in shapes {
         let mut p99 = [0; 2];
         for (slot, q) in [0_u32, 20].into_iter().enumerate() {
-            let (took, split) = after_crash(shape, q);
+            let (took, split) = after_crash(shape, q, false);
             let tick = shape.skew.0;
             println!(
                 "{name}, quiesce {q}: first write p50 {} p99 {} max {} (tenths of a tick); {split} of {} took more than one election",
@@ -231,12 +245,23 @@ fn after_a_lease_live_crash_the_first_write_lands_within_a_timeout_and_a_retry()
             if q > 0 && shape.drop == 0 && shape.skew.0 >= 10 {
                 // One timeout, a pre-vote retry after the peer's two
                 // heartbeats of lease, jitter, and the write itself.
-                let bound = tick.saturating_mul(26);
+                let bound = tick.saturating_mul(30);
                 assert!(pct(&took, 100) <= bound, "{name}: {took:?}");
                 assert_eq!(split, 0, "{name}");
             }
         }
         // No worse at the tail than a group that never sleeps.
         assert!(p99[1] <= p99[0], "{name}: p99 {p99:?}");
+        // Both followers woken at once: they may split one vote, and the
+        // tail is still no worse than off.
+        let (took, split) = after_crash(shape, 20, true);
+        println!(
+            "{name}, quiesce 20, both followers called: first write p50 {} p99 {} max {}; {split} of {} took more than one election",
+            pct(&took, 50).saturating_mul(10) / shape.skew.0,
+            pct(&took, 99).saturating_mul(10) / shape.skew.0,
+            pct(&took, 100).saturating_mul(10) / shape.skew.0,
+            took.len()
+        );
+        assert!(pct(&took, 99) <= p99[0], "{name}: both called, {took:?}");
     }
 }

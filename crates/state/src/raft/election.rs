@@ -126,6 +126,7 @@ impl Raft {
 
     fn become_leader(&mut self) {
         self.role = Role::Leader;
+        self.retry = false;
         self.settle_awake();
         self.leader = Some(self.id);
         self.heartbeat = 0;

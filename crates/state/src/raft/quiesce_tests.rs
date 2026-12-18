@@ -311,13 +311,11 @@ fn a_leader_with_a_peer_behind_stays_awake_and_the_unchecked_one_is_caught() {
 
 #[test]
 fn quiesce_ticks_zero_never_sleeps() {
-    let mut r = Raft::new(
-        0,
-        vec![0],
-        Config::default(),
-        HardState::default(),
-        Vec::new(),
-    );
+    let cfg = Config {
+        quiesce_ticks: 0,
+        ..Config::default()
+    };
+    let mut r = Raft::new(0, vec![0], cfg, HardState::default(), Vec::new());
     for _ in 0..500 {
         sync_all(&mut r, Input::Tick);
     }

@@ -30,6 +30,10 @@ name = "quiesce"
 required-features = ["sim"]
 
 [[test]]
+name = "quiet_stall"
+required-features = ["sim"]
+
+[[test]]
 name = "snapshot"
 required-features = ["sim"]
 

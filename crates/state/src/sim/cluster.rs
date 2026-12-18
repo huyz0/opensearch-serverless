@@ -226,6 +226,11 @@ impl Sim {
             return;
         }
         node.disk.crash(torn);
+        // A crash ends a pause: the replica restarts with its clock running.
+        self.paused.remove(&id);
+        let Some(node) = self.nodes.get_mut(id as usize) else {
+            return;
+        };
         node.raft = None;
         node.wal = None;
         node.epoch = node.epoch.saturating_add(1);

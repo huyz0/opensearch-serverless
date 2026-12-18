@@ -221,10 +221,26 @@ impl Raft {
             // ask to the leader unheard, as an awake follower waits for a
             // silent leader (give or take a heartbeat), and asks again soon
             // if that first round goes unanswered; once the leader is heard
-            // its own timeout rules again.
+            // its own timeout rules again. Followers woken together (a
+            // client asks each in turn) go in voter order, a heartbeat and a
+            // tick apart, so their campaigns do not split the vote.
             let e = self.cfg.election_ticks;
             let jitter = self.jitter(hb);
-            self.soon = Some(self.elapsed.saturating_add(e).saturating_add(jitter));
+            let rank = self
+                .members
+                .voters
+                .iter()
+                .filter(|v| Some(**v) != self.leader)
+                .position(|v| *v == self.id)
+                .and_then(|r| u32::try_from(r).ok())
+                .unwrap_or(0);
+            let stagger = rank.saturating_mul(hb.saturating_add(1));
+            self.soon = Some(
+                self.elapsed
+                    .saturating_add(e)
+                    .saturating_add(stagger)
+                    .saturating_add(jitter),
+            );
             self.retry = true;
             if let Some(leader) = self.leader.filter(|l| *l != self.id) {
                 self.send(leader, Msg::Ping { term: self.term });
