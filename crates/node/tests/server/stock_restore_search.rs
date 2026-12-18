@@ -73,7 +73,7 @@ fn a_recorded_stock_snapshot_restores_and_answers_what_the_stock_node_answered()
     ));
     let deletes = Arc::new(
         DeleteService::new(
-            &blobs,
+            (&oss_node::meta_registers::MetaRegisters::default(), &blobs),
             "",
             DeleteMode::Conditional,
             Arc::clone(&clock),

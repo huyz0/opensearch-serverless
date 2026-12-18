@@ -23,6 +23,7 @@ use oss_meta::DescriptorStore;
 use oss_writer::takeover::Predecessors;
 
 use super::{StoreCommits, StoreNodeLogs};
+use crate::meta_registers::MetaRegisters;
 
 mod own;
 
@@ -148,7 +149,11 @@ impl DeadLogPass {
         }
         Self {
             logs,
-            commits: StoreCommits::new(parts.store, &parts.base),
+            commits: StoreCommits::new(
+                &MetaRegisters::of(&parts.descriptors),
+                parts.store,
+                &parts.base,
+            ),
             membership: parts.membership,
             heads: parts.heads,
             descriptors: parts.descriptors,

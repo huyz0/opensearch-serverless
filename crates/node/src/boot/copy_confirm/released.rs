@@ -28,7 +28,7 @@ const TICK: Duration = Duration::from_secs(5);
 pub(super) fn wire(
     role: &Arc<WriterRole>,
     config: &NodeConfig,
-    store: &Arc<dyn BlobStore>,
+    store: (&crate::meta_registers::MetaRegisters, &Arc<dyn BlobStore>),
 ) -> Result<Option<Renewal>, BootError> {
     let commits = match deleted_check(config, store) {
         Ok(commits) => commits,

@@ -30,6 +30,7 @@ use oss_meta::{
 };
 use oss_rest::{JSON, Request, Response, RestError};
 
+use crate::meta_registers::MetaRegisters;
 use crate::route_util::{flag, read_body, refuse, refused};
 use crate::snapshot_global_capture as global;
 
@@ -100,7 +101,7 @@ impl SnapshotTakeService {
     ) -> Self {
         Self {
             reader: SnapshotReader::new(Arc::clone(&store), base),
-            taker: SnapshotTaker::new(Arc::clone(&store), base),
+            taker: MetaRegisters::of(&descriptors).snapshot_taker(Arc::clone(&store), base),
             descriptors,
             clock,
             system: Arc::new(LiveSystemIndices::default()),
@@ -381,8 +382,12 @@ impl SnapshotTakeService {
             return Ok(None);
         }
         req.body().reserve(global::RESERVE_BYTES)?;
-        let reader =
-            global::StateReader::open(&self.store, &self.base).map_err(|e| unavailable(&e))?;
+        let reader = global::StateReader::open(
+            &MetaRegisters::of(&self.descriptors),
+            &self.store,
+            &self.base,
+        )
+        .map_err(|e| unavailable(&e))?;
         let state = reader.capture().map_err(global::refused_state)?;
         Ok(Some(state).filter(|s| !s.is_empty()))
     }

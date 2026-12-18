@@ -15,6 +15,7 @@ impl Config {
     /// its routine commits when it names a checkpoint age.
     pub(crate) fn publishing(&self, store: Arc<dyn BlobStore>) -> Publishing {
         let made = Publishing::from_parts(
+            self.registers.clone(),
             store,
             &self.base,
             &self.node_id,
@@ -46,7 +47,7 @@ impl Config {
     ) -> JanitorTimer {
         let pass = Arc::new(
             JanitorPass::new(
-                store,
+                (self.registers.clone(), store),
                 &self.base,
                 role,
                 pits,

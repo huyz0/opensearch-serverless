@@ -406,7 +406,7 @@ pub fn janitor(c: &Cluster, role: &Arc<WriterRole>) -> oss_node::writer::Janitor
             .expect("fits"),
     );
     JanitorPass::new(
-        c.base(),
+        (oss_node::meta_registers::MetaRegisters::default(), c.base()),
         "",
         Arc::clone(role),
         pits,

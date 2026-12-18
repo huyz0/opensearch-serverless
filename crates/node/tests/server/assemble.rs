@@ -37,7 +37,7 @@ impl ShardAdmission for Admit {
 
 struct Local;
 
-fn info() -> IndexInfo {
+pub(crate) fn info() -> IndexInfo {
     IndexInfo {
         name: "docs".into(),
         uuid: "docs-uuid".into(),
@@ -74,7 +74,7 @@ impl Routes for Local {
     }
 }
 
-fn budget(request_bodies: usize, open_indexes: usize) -> MemoryBudget {
+pub(crate) fn budget(request_bodies: usize, open_indexes: usize) -> MemoryBudget {
     MemoryBudget::new(
         &BudgetConfig::new(512 << 20)
             .with_pool(Pool::RequestBodies, request_bodies)
@@ -104,7 +104,7 @@ pub fn config() -> Config {
     }
 }
 
-fn writer(store: &Arc<Emulator>) -> Writer {
+pub(crate) fn writer(store: &Arc<Emulator>) -> Writer {
     let log =
         NodeLogStore::new(Arc::clone(store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
     Writer {

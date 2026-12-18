@@ -136,6 +136,7 @@ mod tests {
         let ticking = Arc::clone(&clock);
         let store = Arc::new(Emulator::new(1 << 20, 1)) as Arc<dyn BlobStore>;
         let publishing = crate::writer::Publishing::new(
+            crate::meta_registers::MetaRegisters::default(),
             store,
             "",
             "n",

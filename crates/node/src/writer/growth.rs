@@ -6,8 +6,6 @@ use std::sync::Arc;
 #[cfg(feature = "reader")]
 use oss_blob::BlobStore;
 use oss_format::WalRecord;
-#[cfg(feature = "reader")]
-use oss_meta::DescriptorStore;
 
 use oss_writer::bulk::IndexInfo;
 #[cfg(feature = "reader")]
@@ -29,7 +27,9 @@ impl WriterRole {
         store: &Arc<dyn BlobStore>,
         config: &crate::assemble::Config,
     ) -> Result<bool, crate::assemble::AssembleError> {
-        let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        let descriptors = config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
         let growth = MappingGrowth::new(Arc::new(descriptors));
         Ok(self.growth.set(growth).is_ok())

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_meta::{DescriptorStore, PitClock};
+use oss_meta::PitClock;
 
 use crate::index_delete::{DeleteService, NoSnapshots, SnapshotPins, StoreSnapshotPins};
 use crate::index_route::IndexService;
@@ -21,9 +21,13 @@ pub(crate) fn index_service(
 ) -> Result<Arc<IndexService>, crate::assemble::AssembleError> {
     // Every update and delete is recorded in the change stripes, which is
     // what lets a writer confirm an index it kept without reading it.
-    let stripes = oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
+    let stripes = config
+        .registers
+        .stripes(Arc::clone(store), &config.base)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
         .record_changes_in(stripes);
     let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes)
@@ -45,7 +49,9 @@ pub(crate) fn index_service(
     }
     #[cfg(all(feature = "reader", feature = "writer"))]
     {
-        let managed = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        let managed = config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
         let ism = crate::ism_route::IsmService::new(store, &config.base, config.pit_buffer_bytes)
             .with_descriptors(managed);
@@ -122,7 +128,7 @@ pub(crate) fn pin_policy(
         budget.clone(),
         admin,
     )
-    .gated_by_the_cluster_setting()
+    .gated_by_the_cluster_setting(&config.registers)
     .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     Ok(Some(Arc::new(policy)))
 }
@@ -159,7 +165,7 @@ pub(crate) fn delete_service(
         Arc::new(NoSnapshots)
     };
     DeleteService::new(
-        store,
+        (&config.registers, store),
         &config.base,
         config.delete_mode,
         Arc::clone(clock),
@@ -205,7 +211,9 @@ pub(crate) fn restore_routes(
         config.restore_background,
         budget.clone(),
     );
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     let service = crate::snapshot_restore_route::SnapshotRestoreService::new(
         Arc::clone(store),
@@ -247,9 +255,13 @@ pub(crate) fn alias_service(
     store: &Arc<dyn BlobStore>,
     clock: &PitClock,
 ) -> Result<Arc<crate::alias_route::AliasService>, crate::assemble::AssembleError> {
-    let stripes = oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
+    let stripes = config
+        .registers
+        .stripes(Arc::clone(store), &config.base)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
         .record_changes_in(stripes);
     Ok(Arc::new(crate::alias_route::AliasService::new(
@@ -274,9 +286,13 @@ pub(crate) fn settings_routes(
     ),
     crate::assemble::AssembleError,
 > {
-    let stripes = oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
+    let stripes = config
+        .registers
+        .stripes(Arc::clone(store), &config.base)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
         .record_changes_in(stripes);
     let service = Arc::new(
@@ -305,9 +321,13 @@ pub(crate) fn stream_routes<S: BlobStore + 'static>(
     search: &Arc<crate::search::SearchService<S>>,
 ) -> Result<oss_rest::Router, crate::assemble::AssembleError> {
     let descriptors = || {
-        let stripes = oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
+        let stripes = config
+            .registers
+            .stripes(Arc::clone(store), &config.base)
             .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
-        DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
             .map(|d| d.record_changes_in(stripes))
             .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))
     };

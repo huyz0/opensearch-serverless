@@ -32,7 +32,7 @@ use crate::ebs_repair::{
 /// The repair's descriptor store cannot be built, or one of its threads
 /// cannot start.
 pub(in crate::boot) fn start(
-    config: &NodeConfig,
+    (config, registers): (&NodeConfig, &crate::meta_registers::MetaRegisters),
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth, live): (&Arc<Client>, &Arc<Authenticator>, Arc<Live>),
     (slot, state): (&OnceLock<Arc<Repair>>, &Arc<dyn oss_blob::StateStore>),
@@ -60,7 +60,7 @@ pub(in crate::boot) fn start(
             grace: Box::new(grace),
         },
     );
-    let parts = super::ebs_drain::parts(config, store, membership, (client, auth))
+    let parts = super::ebs_drain::parts(config, (registers, store), membership, (client, auth))
         .map_err(BootError::Cluster)?;
     // One descriptor read an index a walk (docs/specs/ebs-repair-walk AC-8).
     let (gates, commits) = (parts.gates, Arc::new(parts.commits.caching()));

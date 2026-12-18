@@ -20,7 +20,14 @@ fn writer() -> (Cluster, Node) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     assert_eq!(seq(&write(&one.role, "a")), 0);
     (c, one)

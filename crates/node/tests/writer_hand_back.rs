@@ -71,6 +71,7 @@ fn branch_join_moves_a_busy_shard_by_its_partition_and_preserves_documents() {
         1,
         false,
         Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
             c.store.clone(),
             "",
             "node-1",
@@ -100,6 +101,7 @@ fn branch_join_moves_a_busy_shard_by_its_partition_and_preserves_documents() {
         1,
         false,
         Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
             c.store.clone(),
             "",
             "node-2",
@@ -140,7 +142,14 @@ fn the_new_owner_takes_a_handed_back_shard_with_its_documents() {
         "node-2",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-2", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-2",
+            1,
+            1 << 20,
+        )),
     );
     match write_in(&two.role, &names[0], "1") {
         ItemResult::Written { written, .. } => {
@@ -340,7 +349,14 @@ fn a_hand_back_costs_what_the_table_says() {
         "node-2",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-2", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-2",
+            1,
+            1 << 20,
+        )),
     );
     let before = requests(&c);
     assert!(matches!(

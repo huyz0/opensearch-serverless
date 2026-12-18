@@ -117,7 +117,14 @@ pub fn node(
     if let Some(takeover) = takeover {
         opener = opener.with_takeover(takeover);
     }
-    let publishing = Publishing::new(dynstore, "", id, Policy::new(0, 0, 250), Box::new(|| 1_000));
+    let publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
+        dynstore,
+        "",
+        id,
+        Policy::new(0, 0, 250),
+        Box::new(|| 1_000),
+    );
     Arc::new(
         WriterRole::new(committer, routes)
             .with_names(names)

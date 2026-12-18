@@ -179,7 +179,7 @@ pub(super) fn wire(
         )?),
         None => None,
     };
-    let releasing = released::wire(&assembled.role, config, store)?;
+    let releasing = released::wire(&assembled.role, config, (&assembled.registers, store))?;
     // ALLOC: at most six guards, once a node. A Vec drops its items first
     // to last: the upkeep thread stops before the replica closer runs.
     let mut guards: Vec<_> = quorum_log::upkeep(&slots.quorum, (config, &state), committer)?
@@ -212,7 +212,7 @@ pub(super) fn wire(
     };
     let shared = (store, membership, clock);
     let repairing = ebs_repair::start(
-        config,
+        (config, &assembled.registers),
         shared,
         (client, auth, Arc::clone(&live)),
         (&assembled.repair, &state),
@@ -233,7 +233,8 @@ pub(super) fn wire(
     };
     // Where the scrub copies a bad file from, before it can run.
     if let Some(copies) = assembled.search.local_copies() {
-        let commits = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;
+        let commits = ebs_drain::deleted_check(config, (&assembled.registers, store))
+            .map_err(BootError::Cluster)?;
         scrub::install_sources(copies, commits, &config.node_id);
     }
     // The checksum scrub of what the holder pins, off at rate 0.
@@ -303,13 +304,20 @@ fn holder(
         answers.any().then(|| answers.json(fetched.holder_copies()))
     };
     assembled.holder.set(Box::new(draw)).ok();
-    let parts =
-        ebs_drain::parts(config, store, membership, (client, auth)).map_err(BootError::Cluster)?;
-    let deleted = ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?;
+    let parts = ebs_drain::parts(
+        config,
+        (&assembled.registers, store),
+        membership,
+        (client, auth),
+    )
+    .map_err(BootError::Cluster)?;
+    let deleted = ebs_drain::deleted_check(config, (&assembled.registers, store))
+        .map_err(BootError::Cluster)?;
     let collect = (
-        oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
+        (assembled.registers.stripes(Arc::clone(store), &config.base))
             .map_err(|e| BootError::Cluster(format!("the gc's change stripes: {e}")))?,
-        ebs_drain::deleted_check(config, store).map_err(BootError::Cluster)?,
+        ebs_drain::deleted_check(config, (&assembled.registers, store))
+            .map_err(BootError::Cluster)?,
         Arc::clone(gc),
         Arc::clone(&assembled.gc),
     );

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_blob::state::{BlobState, StateStore};
+use oss_blob::state::StateStore;
 use oss_format::{NodeLogEpoch, ShardKey, ShardRef};
 use oss_janitor::JanitorError;
 use oss_janitor::node_log::{Commits, Committed, FencedLog, FencedQuorumLog, NodeLogs, QuorumLogs};
@@ -22,6 +22,7 @@ use oss_writer::log::{NodeLogStore, NodeLogTakeover};
 use oss_writer::takeover::{LogClass, Predecessors, commit_checkpoint, member_checkpoint};
 
 use super::predecessors::lease_epochs;
+use crate::meta_registers::MetaRegisters;
 
 fn log_error(e: impl std::fmt::Display) -> JanitorError {
     // ALLOC: error path; one message.
@@ -168,21 +169,20 @@ impl NodeLogs for StoreNodeLogs {
 /// Shards' published commits, read from their registers.
 pub struct StoreCommits {
     store: Arc<dyn BlobStore>,
-    /// The commit registers: the object store's own until the node passes
-    /// its register store (docs/specs/metadata-on-state).
+    /// The commit registers: the object store's own, or the deployment's
+    /// register store.
     registers: Arc<dyn StateStore>,
     buckets: BucketStore,
     base: String,
 }
 
 impl StoreCommits {
-    /// Commits under `base` in `store`.
+    /// Commits under `base` in `store`, their registers in `registers`.
     #[must_use]
-    pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Self {
+    pub fn new(registers: &MetaRegisters, store: Arc<dyn BlobStore>, base: &str) -> Self {
         Self {
-            buckets: BucketStore::new(Arc::clone(&store), base, ManifestWrite::Json),
-            // ALLOC: one adapter, once a node.
-            registers: Arc::new(BlobState::new(Arc::clone(&store))),
+            buckets: registers.buckets(Arc::clone(&store), base, ManifestWrite::Json),
+            registers: registers.state(&store),
             store,
             // ALLOC: one name, once a node.
             base: base.to_owned(),

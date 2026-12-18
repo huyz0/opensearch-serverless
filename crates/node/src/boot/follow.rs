@@ -106,7 +106,7 @@ pub(super) fn start(
     let get_hedge = Arc::clone(&assembled.get_hedge);
     let plugin_settings = Arc::clone(&assembled.plugin_settings);
     let events = assembled.events.clone();
-    let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
+    let feed = ClusterFeed::new(&node.registers, store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let live = Arc::clone(feed.live());
     let node = node_mode(config.refresh_visibility);

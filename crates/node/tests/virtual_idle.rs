@@ -58,7 +58,7 @@ fn pass_on(
     );
     let pass_clock = Arc::clone(clock);
     JanitorPass::new(
-        c.base(),
+        (oss_node::meta_registers::MetaRegisters::default(), c.base()),
         "",
         Arc::clone(role),
         pits,

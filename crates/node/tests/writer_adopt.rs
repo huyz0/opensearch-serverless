@@ -113,7 +113,14 @@ fn rig(pool: Option<&MemoryBudget>) -> (Cluster, Node, Node, IndexInfo) {
     let info = one.role.index_info("a").expect("index a");
     one.role.refresh(&info, 0).expect("publishes");
     let store: Arc<dyn BlobStore> = c.store.clone();
-    let takeover = Takeover::from_leases(store, "", "node-2", 1, 1 << 20);
+    let takeover = Takeover::from_leases(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        store,
+        "",
+        "node-2",
+        1,
+        1 << 20,
+    );
     let two = node(&c, "node-2", 1, false, Some(takeover));
     if let Some(pool) = pool {
         two.role.set_standby_budget(pool);

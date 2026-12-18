@@ -38,7 +38,14 @@ fn rig(depth: usize) -> (Cluster, Node) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     one.role.set_pipeline_depth(depth);
     assert_eq!(seq(&write(&one.role, "warm")), 0);

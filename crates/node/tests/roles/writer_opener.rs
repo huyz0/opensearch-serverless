@@ -1,8 +1,7 @@
 //! docs/specs/node-shard-opener: a writer opens a shard on its first write.
 
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator};
@@ -116,6 +115,7 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
     let ticking = Arc::clone(&clock);
     let mut role = WriterRole::new(committer, routes)
         .with_publishing(Publishing::new(
+            oss_node::meta_registers::MetaRegisters::default(),
             Arc::clone(&dynstore),
             "",
             "node-1",

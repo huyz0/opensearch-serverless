@@ -171,3 +171,93 @@ impl super::super::WriterRole {
         }
     }
 }
+
+impl crate::writer::WriterRole {
+    /// Installs the copy gates this role's publishers ask before each swap
+    /// (docs/specs/ebs-copy-confirm); false when the role does not publish
+    /// or has gates already.
+    /// Each index's own copy count, spare count and gate mode are read from the index
+    /// cache writes keep, with no request; another uuid is a miss
+    /// (docs/specs/ebs-settings AC-9, docs/specs/ebs-opt-in).
+    pub fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_copies(Box::new(move |name, uuid| {
+            // ALLOC: one cached index entry cloned a rule read: a few a
+            // publish round and one a gated write.
+            let index = routes.cached(name)?;
+            (index.uuid == uuid).then_some(index.min_copies).flatten()
+        }));
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_spares(Box::new(move |name, uuid| {
+            // ALLOC: one cached index entry cloned a commit's round.
+            let index = routes.cached(name)?;
+            (index.uuid == uuid).then_some(index.spare).flatten()
+        }));
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_modes(Box::new(move |name, uuid| {
+            use crate::copy_gate::Mode;
+            use oss_writer::bulk::IndexGate;
+            // ALLOC: one cached index entry cloned a mode read, as above.
+            let index = routes.cached(name)?;
+            let gate = (index.uuid == uuid).then_some(index.copy_gate)?;
+            Some(gate.map(|g| match g {
+                IndexGate::Off => Mode::Off,
+                IndexGate::Observe => Mode::Observe,
+                IndexGate::Enforce => Mode::Enforce,
+            }))
+        }));
+        let routes = Arc::clone(&self.routes);
+        gates.set_index_on_disks(Box::new(move |name, uuid| {
+            // ALLOC: one cached index entry cloned a read, as above.
+            let index = routes.cached(name)?;
+            (index.uuid == uuid).then_some(index.on_disks)
+        }));
+        self.publishing
+            .as_ref()
+            .is_some_and(|p| p.set_copy_gates(Arc::clone(&gates)) || p.offer_copy_gates(gates))
+    }
+
+    /// Shard `shard` of index `index` as a peer copy reads it, from the
+    /// index cache and placement with no request: the index's own copy
+    /// count and the shard's writer; `None` when the index is not cached.
+    pub fn shard_copies(
+        &self,
+        index: &str,
+        shard: u32,
+    ) -> Option<(Option<usize>, oss_writer::bulk::Owner)> {
+        // ALLOC: one cached index entry cloned a peer copy batch.
+        let info = self.routes.cached(index)?;
+        let owner = self.routes.owner(&info, shard);
+        Some((info.min_copies, owner))
+    }
+
+    /// The copy gates this role's publishers ask, once installed.
+    #[must_use]
+    pub fn copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {
+        self.publishing
+            .as_ref()
+            .and_then(|p| p.copy_gates())
+            .map(Arc::clone)
+    }
+
+    /// [`Self::copy_gates`] while some shard's publishes may go through
+    /// them: what node stats show (a writer whose every shard is off shows
+    /// no section, as before docs/specs/ebs-opt-in).
+    #[must_use]
+    pub fn gating_copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {
+        let publishing = self.publishing.as_ref()?;
+        publishing
+            .some_gated()
+            .then(|| publishing.copy_gates().map(Arc::clone))
+            .flatten()
+    }
+
+    /// The checkpoint age this role stages commits for, when it publishes
+    /// and stages.
+    #[must_use]
+    pub fn checkpoint_age(&self) -> Option<super::CheckpointAge> {
+        self.publishing
+            .as_ref()
+            .and_then(Publishing::checkpoint_age)
+    }
+}

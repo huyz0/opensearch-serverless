@@ -66,7 +66,14 @@ fn capped(max: usize, evict_after_millis: u64) -> (Cluster, Node) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     assert!(one.role.set_shard_cap(ShardCap {
         max,
@@ -262,7 +269,14 @@ fn four_held(percent: u64) -> (Cluster, Node) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     assert!(one.role.set_shard_cap(ShardCap {
         max: 4,

@@ -11,7 +11,6 @@ use oss_blob::BlobStore;
 use oss_cluster::copies::CopyRule;
 use oss_cluster::holdings::Holdings;
 use oss_cluster::lease::Membership;
-use oss_meta::DescriptorStore;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 
@@ -23,6 +22,7 @@ use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
 use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Phase, Seams};
 use crate::lifecycle::Evacuate;
 use crate::local_copy::LocalCopies;
+use crate::meta_registers::MetaRegisters;
 use oss_format::DrainPhase;
 
 /// Shards one walk asks about at once until the register is read.
@@ -190,7 +190,7 @@ pub(in crate::boot) struct Parts {
 /// The descriptor store cannot be built over `store`.
 pub(in crate::boot) fn parts(
     config: &NodeConfig,
-    store: &Arc<dyn BlobStore>,
+    (registers, store): (&MetaRegisters, &Arc<dyn BlobStore>),
     membership: &Arc<Membership>,
     (client, auth): (&Arc<Client>, &Arc<Authenticator>),
 ) -> Result<Parts, String> {
@@ -217,12 +217,13 @@ pub(in crate::boot) fn parts(
             spare: 0,
         },
     );
-    let descriptors = DescriptorStore::new(
-        Arc::clone(store),
-        &config.base,
-        oss_meta::DeleteMode::Tombstone,
-    )
-    .map_err(|e| format!("the drain's descriptor store: {e}"))?;
+    let descriptors = registers
+        .descriptors(
+            Arc::clone(store),
+            &config.base,
+            oss_meta::DeleteMode::Tombstone,
+        )
+        .map_err(|e| format!("the drain's descriptor store: {e}"))?;
     Ok(Parts {
         gates,
         commits: DrainCommits::new(descriptors, Arc::clone(store), &config.base),
@@ -239,14 +240,15 @@ pub(in crate::boot) fn parts(
 /// The descriptor store cannot be built over `store`.
 pub(in crate::boot) fn deleted_check(
     config: &NodeConfig,
-    store: &Arc<dyn BlobStore>,
+    (registers, store): (&MetaRegisters, &Arc<dyn BlobStore>),
 ) -> Result<DrainCommits, String> {
-    let descriptors = DescriptorStore::new(
-        Arc::clone(store),
-        &config.base,
-        oss_meta::DeleteMode::Tombstone,
-    )
-    .map_err(|e| format!("the deleted-index check's descriptor store: {e}"))?;
+    let descriptors = registers
+        .descriptors(
+            Arc::clone(store),
+            &config.base,
+            oss_meta::DeleteMode::Tombstone,
+        )
+        .map_err(|e| format!("the deleted-index check's descriptor store: {e}"))?;
     Ok(DrainCommits::new(
         descriptors,
         Arc::clone(store),

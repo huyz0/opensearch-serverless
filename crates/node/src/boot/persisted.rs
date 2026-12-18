@@ -280,7 +280,10 @@ pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, S
     let store: Arc<dyn BlobStore> = super::branch::mounted(&bootstrap)
         .map_err(|e| e.to_string())?
         .store;
-    ClusterConfig::new(store, &bootstrap.base).map_err(|e| e.to_string())
+    // Read before the node knows where its registers are: the object
+    // store's, until a bootstrap value names another home.
+    let registers = crate::meta_registers::MetaRegisters::default();
+    (registers.cluster_config(store, &bootstrap.base)).map_err(|e| e.to_string())
 }
 
 /// The node's configuration: the environment for what stays there, and one

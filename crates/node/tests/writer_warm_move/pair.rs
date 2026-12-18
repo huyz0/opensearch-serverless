@@ -190,7 +190,14 @@ pub(crate) fn pair(answer: Answer) -> Pair {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
         move |inner| {
             Arc::new(Warm {
                 inner,
@@ -220,7 +227,14 @@ pub(crate) fn pair(answer: Answer) -> Pair {
         "node-2",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-2", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-2",
+            1,
+            1 << 20,
+        )),
     );
     let pool = MemoryBudget::new(
         &BudgetConfig::new(1 << 30)

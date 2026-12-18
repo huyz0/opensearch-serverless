@@ -14,6 +14,7 @@ use oss_format::{IndexRecord, ShardRef};
 use oss_janitor::node_log::{Collected, Collector};
 use oss_janitor::node_log::{Commits, Committed};
 use oss_meta::{DeleteMode, DescriptorStore};
+use oss_node::meta_registers::MetaRegisters;
 use oss_node::writer::{StoreCommits, StoreNodeLogs, Takeover};
 use oss_writer::bucket::{BucketStore, ManifestWrite};
 use oss_writer::takeover::commit_checkpoint;
@@ -47,7 +48,7 @@ fn a_dead_nodes_log_is_collected_once_a_successor_has_published_all_of_it() {
     )
     .expect("heads");
     let logs = StoreNodeLogs::new(Arc::clone(&dynstore), "", "node-2", 2);
-    let commits = StoreCommits::new(Arc::clone(&dynstore), "");
+    let commits = StoreCommits::new(&MetaRegisters::default(), Arc::clone(&dynstore), "");
     let clock = || SystemClock.now_millis().saturating_add(HOUR);
     let mut buf = vec![0u8; 1 << 16];
     let pass = |dry_run: bool, buf: &mut [u8]| {
@@ -74,6 +75,7 @@ fn a_dead_nodes_log_is_collected_once_a_successor_has_published_all_of_it() {
         2,
         true,
         Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
             Arc::clone(&dynstore),
             "",
             "node-2",
@@ -168,7 +170,7 @@ fn a_bucket_members_commit_is_judged_from_its_bucket_entry() {
         .delete(&key)
         .expect("the shard's own register is gone");
 
-    let commits = StoreCommits::new(Arc::clone(&dynstore), "");
+    let commits = StoreCommits::new(&MetaRegisters::default(), Arc::clone(&dynstore), "");
     assert_eq!(
         commits.committed("logs", "u1", None, 0).expect("plain"),
         Committed::Absent,

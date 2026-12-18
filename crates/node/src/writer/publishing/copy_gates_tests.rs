@@ -48,7 +48,14 @@ fn lease(node: &str, zone: &str) -> NodeLease {
 
 fn publishing() -> Publishing {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 3));
-    Publishing::new(store, "", "w", Policy::new(0, 0, 250), Box::new(|| 1_000))
+    Publishing::new(
+        crate::meta_registers::MetaRegisters::default(),
+        store,
+        "",
+        "w",
+        Policy::new(0, 0, 250),
+        Box::new(|| 1_000),
+    )
 }
 
 fn gates(fleet: &Arc<Fleet>) -> Arc<CopyGates> {

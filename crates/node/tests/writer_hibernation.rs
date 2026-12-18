@@ -64,7 +64,14 @@ fn writer() -> (Cluster, Node) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     assert_eq!(seq(&write(&one.role, "a")), 0);
     assert_eq!(seq(&write(&one.role, "b")), 1);
@@ -185,7 +192,14 @@ fn waking_costs_what_the_table_says_and_less_than_taking_the_shard_over() {
         "node-1",
         2,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 2, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            2,
+            1 << 20,
+        )),
     );
     let before = requests(&c2);
     again.role.hold(&info(), 0).expect("taken");
@@ -204,7 +218,14 @@ fn a_shard_whose_head_moved_while_it_slept_is_opened_the_ordinary_way() {
         "node-2",
         2,
         true,
-        Some(Takeover::from_leases(store, "", "node-2", 2, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-2",
+            2,
+            1 << 20,
+        )),
     );
     assert_eq!(seq(&write(&two.role, "x")), 2);
     let refused = one.role.hold(&info(), 0).expect_err("node-2 holds it");
@@ -307,7 +328,14 @@ fn a_write_that_took_the_slot_just_before_it_slept_wakes_the_shard_and_lands() {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
         |routes| Arc::new(routes),
         (
             Arc::clone(&sleepy) as Arc<dyn Incarnation>,

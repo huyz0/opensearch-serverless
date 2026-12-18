@@ -94,7 +94,14 @@ fn pair(name: &str) -> (Cluster, Node, Node, Arc<AtomicUsize>) {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
         move |inner| {
             Arc::new(ToTwo {
                 inner,
@@ -116,7 +123,14 @@ fn pair(name: &str) -> (Cluster, Node, Node, Arc<AtomicUsize>) {
         "node-2",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-2", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-2",
+            1,
+            1 << 20,
+        )),
     );
     two_slot.set(Arc::clone(&two.role)).ok();
     (c, one, two, forwarded)

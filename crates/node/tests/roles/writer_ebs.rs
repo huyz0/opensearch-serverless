@@ -394,8 +394,8 @@ fn the_quorum_logs_waits_follow_what_the_role_is_given() {
 #[test]
 fn an_ebs_unit_does_not_split() {
     let r = rig_with(true, None);
-    let ctx = SplitContext::new(r.store.clone(), "", DeleteMode::Tombstone, "node-1", 0)
-        .expect("context");
+    let pair: (_, Arc<dyn BlobStore>) = (&Default::default(), r.store.clone());
+    let ctx = SplitContext::new(pair, "", DeleteMode::Tombstone, "node-1", 0).expect("context");
     let index = IndexInfo {
         ebs: true,
         ..super::writer_role::info("durable", 1)

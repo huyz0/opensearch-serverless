@@ -100,6 +100,7 @@ fn rig(max_age: u64) -> Rig {
     let clock = Arc::new(AtomicU64::new(0));
     let ticking = Arc::clone(&clock);
     let publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
         Arc::clone(&store) as Arc<dyn BlobStore>,
         "",
         "node-1",

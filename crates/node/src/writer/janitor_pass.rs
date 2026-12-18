@@ -19,6 +19,7 @@ use oss_mem::{MemoryBudget, Pool};
 use oss_meta::PointInTimeStore;
 
 use super::WriterRole;
+use crate::meta_registers::MetaRegisters;
 
 /// A shard this node holds: its index's name and uuid, its number, and the
 /// commit it last published.
@@ -111,6 +112,8 @@ pub struct JanitorPass {
     /// one every pass ([spec](../../../../docs/specs/janitor-pin-reuse/SPEC.md)).
     pin_reuse_millis: AtomicU64,
     checkpoints: bool,
+    /// Where the shards' commit registers are.
+    registers: MetaRegisters,
     state: Mutex<State>,
     compact_fence_millis: AtomicU64,
 }
@@ -122,7 +125,7 @@ impl JanitorPass {
     /// `budget`, and refuses to run when more than `limits.max_views`
     /// points in time are live.
     pub fn new(
-        store: Arc<dyn BlobStore>,
+        (registers, store): (MetaRegisters, Arc<dyn BlobStore>),
         base: &str,
         role: Arc<WriterRole>,
         pits: PointInTimeStore,
@@ -142,6 +145,7 @@ impl JanitorPass {
             clock,
             pin_reuse_millis: AtomicU64::new(0),
             checkpoints: false,
+            registers,
             state: Mutex::new(State {
                 last_seq: 0,
                 cached: None,
@@ -360,6 +364,10 @@ impl JanitorPass {
         let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config)
             .under_snapshot(cached.seq)
             .with_compact_fence(&fence);
+        let collector = match self.registers.elsewhere() {
+            Some(held) => collector.with_registers(held.as_ref()),
+            None => collector,
+        };
         let collector = if self.checkpoints {
             collector.with_checkpoints()
         } else {

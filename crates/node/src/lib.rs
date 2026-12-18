@@ -220,6 +220,8 @@ pub mod maintenance_route;
 pub mod membership_k8s;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod meta_hint;
+#[cfg(feature = "writer")]
+pub mod meta_registers;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -317,6 +319,7 @@ pub mod resolve_route;
 pub mod restore_background;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod restore_settings;
+mod role;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod rollover_route;
 #[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
@@ -490,8 +493,6 @@ pub mod warm_setting;
 pub(crate) mod write_log;
 #[cfg(feature = "writer")]
 pub mod writer;
-
-mod role;
 pub use role::{Role, enabled_roles};
 
 #[cfg(test)]

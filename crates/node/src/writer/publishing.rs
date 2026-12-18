@@ -14,6 +14,8 @@ use oss_format::{ShardKey, ShardRef};
 use oss_writer::log::Position;
 use oss_writer::publish::ShardPublisher;
 
+use crate::meta_registers::MetaRegisters;
+
 use super::BucketWiring;
 use super::gate::Gates;
 use super::packs::{PackConfig, Packs};
@@ -54,6 +56,8 @@ pub struct Publishing {
     gates: Gates,
     ages: Mutex<HashMap<Key, PublishAge>>,
     buckets: Option<Arc<BucketWiring>>,
+    /// Where a shard of its own keeps its commit register.
+    registers: MetaRegisters,
     /// How many times longer a shard's writes may wait, by index uuid.
     stretch: OnceLock<Stretch>,
     /// The checkpoint age when commits are staged, else none.
@@ -106,8 +110,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Publishing {
     /// Publishing into `store` under the cluster `base`, as node `node_id`,
-    /// by `policy`, read against `clock` (milliseconds).
+    /// by `policy`, read against `clock` (milliseconds); a shard of its own
+    /// keeps its commit register in `registers`.
     pub fn new(
+        registers: MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         node_id: &str,
@@ -127,6 +133,7 @@ impl Publishing {
             // ALLOC: one entry a shard of an index that sets a refresh interval.
             ages: Mutex::new(HashMap::new()),
             buckets: None,
+            registers,
             stretch: OnceLock::new(),
             staging: None,
             swap_deadline: None,
@@ -146,6 +153,7 @@ impl Publishing {
     /// names an age.
     #[must_use]
     pub fn from_parts(
+        registers: MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         node_id: &str,
@@ -154,7 +162,14 @@ impl Publishing {
     ) -> Self {
         let tick = policy[2];
         let policy = Policy::new(policy[0], policy[1], tick);
-        let mut made = Self::new(store, base, node_id, policy, Box::new(super::now_millis));
+        let mut made = Self::new(
+            registers,
+            store,
+            base,
+            node_id,
+            policy,
+            Box::new(super::now_millis),
+        );
         made.staging =
             checkpoint_millis.map(|ms| CheckpointAge::new(Duration::from_millis(ms), tick));
         made
@@ -366,7 +381,10 @@ impl Publishing {
                     uuid: &key.0,
                     shard: key.1,
                 };
-                let mut made = ShardPublisher::new(Arc::clone(&self.store), &self.base, &shard)
+                let mut made =
+                    (self
+                        .registers
+                        .publisher(Arc::clone(&self.store), &self.base, &shard))
                     .map_err(|e| e.to_string())?;
                 if let Some(deadline) = self.swap_deadline {
                     made.set_swap_deadline(deadline);
@@ -400,95 +418,5 @@ impl Publishing {
             publisher.use_packs(Some(placement));
         }
         run(&mut publisher, &self.node_id, (self.clock)())
-    }
-}
-
-impl super::WriterRole {
-    /// Installs the copy gates this role's publishers ask before each swap
-    /// (docs/specs/ebs-copy-confirm); false when the role does not publish
-    /// or has gates already.
-    /// Each index's own copy count, spare count and gate mode are read from the index
-    /// cache writes keep, with no request; another uuid is a miss
-    /// (docs/specs/ebs-settings AC-9, docs/specs/ebs-opt-in).
-    pub fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
-        let routes = Arc::clone(&self.routes);
-        gates.set_index_copies(Box::new(move |name, uuid| {
-            // ALLOC: one cached index entry cloned a rule read: a few a
-            // publish round and one a gated write.
-            let index = routes.cached(name)?;
-            (index.uuid == uuid).then_some(index.min_copies).flatten()
-        }));
-        let routes = Arc::clone(&self.routes);
-        gates.set_index_spares(Box::new(move |name, uuid| {
-            // ALLOC: one cached index entry cloned a commit's round.
-            let index = routes.cached(name)?;
-            (index.uuid == uuid).then_some(index.spare).flatten()
-        }));
-        let routes = Arc::clone(&self.routes);
-        gates.set_index_modes(Box::new(move |name, uuid| {
-            use crate::copy_gate::Mode;
-            use oss_writer::bulk::IndexGate;
-            // ALLOC: one cached index entry cloned a mode read, as above.
-            let index = routes.cached(name)?;
-            let gate = (index.uuid == uuid).then_some(index.copy_gate)?;
-            Some(gate.map(|g| match g {
-                IndexGate::Off => Mode::Off,
-                IndexGate::Observe => Mode::Observe,
-                IndexGate::Enforce => Mode::Enforce,
-            }))
-        }));
-        let routes = Arc::clone(&self.routes);
-        gates.set_index_on_disks(Box::new(move |name, uuid| {
-            // ALLOC: one cached index entry cloned a read, as above.
-            let index = routes.cached(name)?;
-            (index.uuid == uuid).then_some(index.on_disks)
-        }));
-        self.publishing
-            .as_ref()
-            .is_some_and(|p| p.set_copy_gates(Arc::clone(&gates)) || p.offer_copy_gates(gates))
-    }
-
-    /// Shard `shard` of index `index` as a peer copy reads it, from the
-    /// index cache and placement with no request: the index's own copy
-    /// count and the shard's writer; `None` when the index is not cached.
-    pub fn shard_copies(
-        &self,
-        index: &str,
-        shard: u32,
-    ) -> Option<(Option<usize>, oss_writer::bulk::Owner)> {
-        // ALLOC: one cached index entry cloned a peer copy batch.
-        let info = self.routes.cached(index)?;
-        let owner = self.routes.owner(&info, shard);
-        Some((info.min_copies, owner))
-    }
-
-    /// The copy gates this role's publishers ask, once installed.
-    #[must_use]
-    pub fn copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {
-        self.publishing
-            .as_ref()
-            .and_then(|p| p.copy_gates())
-            .map(Arc::clone)
-    }
-
-    /// [`Self::copy_gates`] while some shard's publishes may go through
-    /// them: what node stats show (a writer whose every shard is off shows
-    /// no section, as before docs/specs/ebs-opt-in).
-    #[must_use]
-    pub fn gating_copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {
-        let publishing = self.publishing.as_ref()?;
-        publishing
-            .some_gated()
-            .then(|| publishing.copy_gates().map(Arc::clone))
-            .flatten()
-    }
-
-    /// The checkpoint age this role stages commits for, when it publishes
-    /// and stages.
-    #[must_use]
-    pub fn checkpoint_age(&self) -> Option<CheckpointAge> {
-        self.publishing
-            .as_ref()
-            .and_then(Publishing::checkpoint_age)
     }
 }

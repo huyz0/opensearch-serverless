@@ -126,12 +126,13 @@ impl ClusterService {
     /// [`MetaError::Format`] for a base that is not empty and does not end in
     /// `/`.
     pub fn new(
+        registers: &crate::meta_registers::MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         commit_period_millis: u64,
     ) -> Result<Self, MetaError> {
         Ok(Self {
-            config: ClusterConfig::new(store, base)?,
+            config: registers.cluster_config(store, base)?,
             commit_period_millis,
             remotes: None,
             registry: None,

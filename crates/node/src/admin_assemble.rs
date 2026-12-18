@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_mem::MemoryBudget;
-use oss_meta::DescriptorStore;
 use oss_rest::Router;
 
 use crate::assemble::{AssembleError, Config};
@@ -49,16 +48,21 @@ pub(crate) fn register(
     plugin_settings: &Arc<crate::plugin_gates::settings::PluginSettings>,
 ) -> Result<(Router, Option<Security>), AssembleError> {
     let store_error = |e: oss_meta::MetaError| AssembleError::Store(e.to_string());
-    let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
-        .map_err(store_error)?
-        .with_remotes(crate::remote_roots::RemoteRoots::of(config))
-        .with_gates(config.live.clone())
-        .with_fleet(config.fleet.clone())
-        .with_registry(
-            crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?,
-        )
-        .with_plugin_settings(Arc::clone(plugin_settings));
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let settings = ClusterService::new(
+        &config.registers,
+        Arc::clone(store),
+        &config.base,
+        config.publish_tick_millis,
+    )
+    .map_err(store_error)?
+    .with_remotes(crate::remote_roots::RemoteRoots::of(config))
+    .with_gates(config.live.clone())
+    .with_fleet(config.fleet.clone())
+    .with_registry(crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?)
+    .with_plugin_settings(Arc::clone(plugin_settings));
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(store_error)?;
     let settings = Arc::new(settings);
     let router =
@@ -73,9 +77,10 @@ pub(crate) fn register(
             Arc::new(crate::clock::now_millis),
         ));
         let take = if config.snapshots_take {
-            let descriptors =
-                DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
-                    .map_err(store_error)?;
+            let descriptors = config
+                .registers
+                .descriptors(Arc::clone(store), &config.base, config.delete_mode)
+                .map_err(store_error)?;
             Some(Arc::new(
                 crate::snapshot_take_route::SnapshotTakeService::new(
                     Arc::clone(store),
@@ -148,7 +153,9 @@ pub(crate) fn register(
     };
     let router = crate::knn_train_route::mount(router, store, config, knn_models)?;
     let router = {
-        let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        let descriptors = config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(store_error)?;
         let ism = crate::ism_route::IsmService::new(store, &config.base, config.pit_buffer_bytes)
             .with_descriptors(descriptors);

@@ -97,7 +97,7 @@ pub(super) fn run_policies(
     let mut shapes: Option<Arc<dyn crate::ism_watch::Shapes>> = None;
     // A writer that sees a shard's count reach a threshold tells this node,
     // when it owns the index, through this handler.
-    if let Ok(descriptors) = oss_meta::DescriptorStore::new(
+    if let Ok(descriptors) = node_config.registers.descriptors(
         Arc::clone(store),
         &boot.base,
         oss_meta::DeleteMode::Conditional,

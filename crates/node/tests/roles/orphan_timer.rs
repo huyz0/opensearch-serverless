@@ -97,6 +97,7 @@ impl Rig {
         let now = Arc::new(AtomicI64::new(1_000));
         OrphanParts {
             store: self.dyn_store(),
+            registers: oss_node::meta_registers::MetaRegisters::default(),
             base: String::new(),
             node_id: node.to_owned(),
             budget: MemoryBudget::new(
