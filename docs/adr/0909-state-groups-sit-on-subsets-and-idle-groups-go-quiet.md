@@ -1,0 +1,104 @@
+# 0909: State groups sit on subsets of the state nodes, and idle groups go quiet
+
+**Status:** Accepted for the branch `feature/ebs-mode` (ADR 0908 slice G5), 2026-12-18, after two independent design reviews, both "accept with changes" (see "Review"). Client routing (P4) is settled by a tie-break review before G5c.
+
+## Context
+
+[ADR 0908](0908-ebs-metadata-and-membership-without-the-object-store.md) moves index metadata, shard heads, commit registers and leases onto the `state` role: 20 to 40 GB of registers a cluster (estimate). Two things in the state role as built make that impossible past a few GB:
+
+- **Every range sits on the same voters.** `members_driver.rs` makes every voter of group 1 a replica of every data group (at most 7, `MAX_VOTERS`). Each voter holds every register in memory; adding state nodes adds no capacity.
+- **Idle groups never go quiet.** Every leader sends an `Append` to every follower each `heartbeat_ticks` (2 ticks of 100 ms) and every follower answers. At 400 groups of 3 that is 8,000 messages a second for no work, and every node drives a timer per group. The node drivers also poll every led group (`Query::Members` every 5 s, `Query::SplitPoint` every 10 s with split on), and every query is a ReadIndex round, so even with heartbeats stopped those polls would keep the groups awake.
+
+What exists to build on: single-server member changes with learners and promotion ([ADR 0905](0905-the-state-group-changes-its-members-one-server-at-a-time.md)); a node starts an unknown group as a learner when its leader appends to it, if the sender is a configured peer and the root map names the group (`reconcile.rs` `Joiner`); group 1 follows the register `members/desired`; a split's child starts on its parent's voters ([ADR 0906](0906-the-state-role-splits-its-keys-into-ranges.md) R4).
+
+## Decision
+
+### P1. The pool: one register in group 1 lists the nodes that may hold data groups
+
+A register `members/pool` in group 1 holds `replicas=<r>` and then `id=node[@zone]` entries, comma separated (`replicas=3,4=state-4@a,5=state-5@b,6=state-6@c,7=state-7@a`). At most 512 entries (ADR 0105's cluster bound), ids unique, names unique, `r` one of 1, 3, 5, 7 (an even count tolerates no more failures than the odd one below it), at least `r` entries, and either every entry has a zone or none has (a mix would let "no zone" stand for a real zone already used). Written only by group-1 members (the same write rule as `members/desired`, `handlers.rs` `map_write_ok`, which also refuses a value that does not parse), through `GET/PUT /_serverless/state/pool` beside `/_serverless/state/members` (same body style, Create or Swap over the generation read, `all_access`).
+
+- **No register, no change:** data groups keep following group 1's voters exactly as today. Writing the pool is the switch, so placement needs no node setting; `r` lives in the register because it must be the same for every leader and is operational (persisted, dynamic, not env).
+- An id in the pool is the node's id in every data group it joins. The admin route refuses a pool that gives a root member's id another name or a root member's name another id, and one whose groups would average more than 75% of `serverless.state.max_groups` a node (`G*r/n` with `G` the map's ranges). The same id/name check applies to `members/desired` and the platform source. The operator writes the pool; nothing writes it automatically in this ADR. Ids are never reused **within a group** (the group's `ever` set); reusing a retired id for another node in the pool is refused by the route against group 1's `removed` set and otherwise only means a group that once held that id never takes it again.
+- Group 1 itself is not placed: it stays on `members/desired` (small, holds only the map and these two registers).
+
+### P2. The target: rendezvous hashing with zones, per group
+
+For a data group `g`, the **target** is a pure function of the pool, `r` and the group's own removed ids:
+
+1. Candidates: pool entries whose id neither the group nor group 1 has removed (`Members::removed` of each), ranked by `mix(g, id)` descending, where `mix` is a pinned function (splitmix64 finaliser over `g ^ rotl(id, 32)`, with test vectors, never `DefaultHasher`), so every version computes the same ranking (rendezvous hashing: adding or removing a pool node moves only the groups whose top `r` it enters or leaves, about `r/n` of them).
+2. Walk the ranking once taking at most one candidate per zone (an entry without a zone is its own zone) until `r` are taken; then walk again filling up to `r` with any not yet taken.
+
+Every leader computes the same target with no extra state. A client cannot compute it exactly (it does not know the group's removed ids), see P4. Balance is statistical: with `G` groups and `n` pool nodes a node holds about `G*r/n` groups; `serverless.state.max_groups` (64) still caps a node, and a node at the cap refuses to start another group (see P3, stuck learner).
+
+### P3. Moves: swaps, one step a pass, toward the target
+
+When a pool exists, `members_driver::plan` aims at the target instead of group 1's voters. One step a pass, in this order:
+
+1. Remove a learner that is not in the target, or that made no progress for 30 election timeouts (dead node, node at `max_groups`): it gives up on that node for this group. Because the target excludes the group's removed ids, the next candidate in the ranking takes its place, with no new state.
+2. If the group has more than `r` voters, remove one voter not in the target (others before the leader itself).
+3. Else promote a caught-up learner that is in the target (fewer than 7 voters).
+4. Else add a target id the group does not hold as a learner (at most 2 learners, at most 9 members), named from the pool.
+
+So a move is a swap: add, promote (`r+1` voters), remove (back to `r`). A 7-voter group with `r = 3` first shrinks to 3 by removing non-target voters (never below `r`), then swaps. The group never has fewer than `min(r, current voters)` voters and never removes a voter before its replacement votes, except to come down to `r`.
+
+**Throttle.** A node's driver makes at most one `AddLearner` a pass (5 s) across all the groups it leads, and a node catches up at most 2 joining groups at once (the joiner's `joining` set); a joiner refused for that reason is a learner without progress for a while, not a failure. Adding a pool node therefore moves its share of groups at about one a 5 s per leader node, each a snapshot install of up to 1 GiB in 2 MiB pieces.
+
+**Splits.** The splitter skips a group whose voters differ from its target (mid-move), as well as one with a split pending. A child starts on its parent's voters (ADR 0906 R4 unchanged) and then moves to its own target: almost every split later costs about `r` snapshot copies. A child cut does not check `max_groups`, so a split can take a node one past it.
+
+The joining side: a node starts an unknown data group when the sender is a configured peer **or a pool member** (pool read from group 1 through the same 1 s cache as `in_map_recent`, so a flood of frames does not drive reads of group 1), the root map names the group, and the pool maps this node's own name to its own id (`serverless.state.id`); otherwise unchanged.
+
+### P4. Clients find a placed group
+
+A client cannot compute a group's target exactly, `Query::Members` is a ReadIndex read only a leader answers, and group 1's members may hold none of a moved group's replicas. The reviews proposed two fixes; a tie-break review before G5c picks one: **(a)** a fallback order (members learned from the group, then the pool ranking for the group, then the roster) with the leader cached by id, not by list position; or **(b)** the group's leader records its members' names in its root map entry after each committed member change (one write to group 1 a move), so the map clients already read routes exactly. Without a pool nothing changes.
+
+### P5. Quiescing: an idle group stops its heartbeats and timers
+
+A Raft option `quiesce_ticks` (node setting `serverless.state.quiesce_ticks`, read at start like `election_ticks`; 0 = never, the **default until G5d** wakes groups when their leader's node leaves the fleet view and the idle cost is measured). Group 1 never quiesces (the drivers read it every few seconds).
+
+**Leader quiesces** after `quiesce_ticks` ticks in which, every tick: commit equals its last index, is of its own term and is applied; no proposal, read or parked read is pending; no member change is uncommitted, `farewell` is empty, no snapshot is being sent, no split is pending; everything persisted is synced. It then sends one probe round (a heartbeat with a fresh `ctx`) and quiesces once every peer in `active` (heard from in the last CheckQuorum window) has acknowledged that `ctx` with `match` equal to the last index, and those peers with itself are a quorum of voters. A peer not in `active` (dead, or a learner that never started) does not keep the group awake; when it comes back its pre-vote or reply wakes the leader. It sends `Msg::Quiesce { term, index }` to each active peer and stops: no heartbeats, no CheckQuorum.
+
+**A follower or learner quiesces** on `Quiesce` from its current leader in its current term when its last index, commit and applied index all equal `index` and everything it persisted is synced (no gated message waits); otherwise it ignores it and stays awake (its timer then runs out and its pre-vote wakes the leader: the lazy path, never a safety issue).
+
+**Wake:** a message that passes `recv`'s filters (not from a removed id, not of a stale term), a proposal or a read wakes a quiesced replica. `Tick`, `Synced` and `Installed` do not. A woken leader resets CheckQuorum (`elapsed = 0`, `active = {self}`) and heartbeats at once. A follower woken by a `PreVote` or `Vote` wakes with its lease expired (the sender's timer ran out without hearing the leader either), so it can grant at once; woken by anything else it keeps `leader` and restarts its timer. A client call to a quiesced follower wakes it and is answered `NotLeader(leader)`; the client then calls the leader, which wakes on the call. With the leader dead, the woken follower's timer runs out after one election timeout, its pre-vote wakes the others already out of lease, and it is elected: one to two election timeouts (1 to 2 s at defaults) after the first call, within the client's 5 s deadline.
+
+**Safety** does not depend on timers: Raft's election and commit rules are unchanged, and reads are ReadIndex only (no lease reads, ADR 0902), so a quiesced leader deposed while asleep cannot answer a read or commit a write without a quorum round in its term.
+
+**Liveness cost:** until G5d, a quiesced group whose leader dies stays leaderless and is not re-replicated until someone touches a follower; a second loss before then can lose its quorum. That is why the default is off until G5d.
+
+**The driver sleeps.** The core exposes `quiet()`; the service's driver thread waits on its condvar with no tick timeout while quiet, so a quiet group costs no thread wake-ups. `Status` reports `quiet`.
+
+**Node drivers stop polling idle groups.** The member driver plans a quiet group from the configuration its replica last reported (`Action::Members`, kept by the service) and acts only if the plan has a step. The splitter skips a group whose applied index has not moved since its last check (not merely a quiet one: a write that crossed the threshold and was followed by quiescing must still be seen). Any other periodic query on a data group uses the same test.
+
+### P6. Costs and bounds
+
+| | Today | With P1 to P5 |
+|---|---|---|
+| Registers in memory a state node | all of them, on each of 3 to 7 voters | about `r/n` of them (`n` pool nodes), capped by `max_groups` x 1 GiB |
+| Idle-group messages | 2 x followers / heartbeat a group: 8,000/s at 400 groups of 3 (arithmetic, to be measured in G5d) | 0 for quiet data groups; group 1 as today |
+| Idle-group CPU | a timer and a heartbeat round a group | a tick that returns at once |
+| Move of a group | none | one learner catch-up (a snapshot install of the group, up to 1 GiB, over the transport, in 2 MiB pieces) per moved replica; rendezvous moves about `r/n` of the groups when one pool node is added or removed; changing `r` moves nearly every group; a split costs about `r` copies as its child moves; throttled to one add a pass per leader node and 2 incoming catch-ups a node |
+| S3 requests | 0 | 0 |
+
+### P7. What the backup round needs
+
+The backup (ADR 0910) runs on group 1's leader and exports the groups it holds. With placement it holds only some; export of a placed group goes to that group's leader (a follow-up in this ADR's slices, after placement lands; the backup round skips and reports a group it does not hold until then).
+
+## Slices
+
+- **G5a.** Quiescing in the Raft core (default off), `Msg::Quiesce` on the wire, the setting, sim workload with planted faults (quiesce with a lagging follower; a follower that ignores a wake) caught by liveness checks, the driver sleeping while quiet, node drivers skipping unchanged groups.
+- **G5b.** The pool register, its parser and write rule, the admin route, rendezvous target with zones, the swap planner with learner give-up and the throttle, the joiner accepting pool senders, the splitter skipping groups mid-move.
+- **G5c.** Clients over the pool (P4); a real-transport test with 5 state nodes, `r=3`, several ranges, no node holding every group, a pool change moving groups with no lost key.
+- **G5d.** Wake on leader loss from the fleet view; measure idle CPU and messages at 400 groups with and without quiescing, then decide the default; export by a group's leader for the backup round.
+
+## Alternatives
+
+- **Placement chosen at split time only** (pick the child's replicas): ADR 0906 R4 cuts the child locally on the parent's voters, so the child cannot start elsewhere without a network seed that 0906 rejected; and groups would never rebalance when nodes are added.
+- **A placement register per group, written by a balancer:** exact balance and pinning, but one more writer to elect and fence, and every client needs the register. Rendezvous gives each leader and client the same answer from one small register; a balancer can be layered on later by overriding the target per group.
+- **Pool from group 1's own configuration (learners):** capped at 9 members; group 1 would replicate its log to every state node.
+- **Quiescing by lengthening heartbeats for idle groups:** still `O(groups)` messages and timers, and lengthens failure detection for every idle group anyway.
+- **Coalesced node-to-node heartbeats** (one message per node pair carrying every group's heartbeat): keeps failure detection on idle groups but still costs work per group per beat and a new batching path; quiescing removes the work instead, and G5d gets failure detection back from the fleet view that already exists.
+
+## Review
+
+Two independent reviews (2026-12-18), each briefed with the draft and the code, both **accept with changes**; they agreed on every point below except client routing. Changes taken: the planner deadlocked at 7 voters (promotion needs fewer than 7, removal waited for every target voter), so moves are swaps with removal down to `r` first; a learner that makes no progress is given up so a dead or full node blocks nothing; the target also excludes ids group 1 removed; a throttle on adds and catch-ups; `r` limited to odd values, pool size and zone checks, a `max_groups` check on the route, a pinned hash; quiescing off by default until wake-on-leader-loss (G5d) exists, since a leaderless idle group is a measured-in-kind downside; wake only on messages that pass `recv`'s filters and never on `Synced`/`Installed`; quiesce only when synced; the "heartbeat acknowledged after commit" condition made checkable by a probe round with a fresh `ctx`; only `active` peers counted; woken-by-pre-vote replicas wake out of lease so recovery takes one timeout, not two; the driver sleeps while quiet; the splitter skips groups whose applied index did not move, not quiet ones, and groups mid-move; a pool-only node checks the pool maps its own name to its id. Routing split between (a) a fallback order and (b) member names in the root map; a tie-break review decides before G5c.
+
