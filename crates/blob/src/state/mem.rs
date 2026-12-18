@@ -3,7 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use super::Watched;
+use super::feed::FeedLog;
 
 use super::StateStore;
 use crate::error::{BlobError, BlobResult};
@@ -28,21 +32,33 @@ fn charge(key: &str, value: &[u8]) -> usize {
 #[derive(Debug)]
 pub struct MemState {
     inner: Mutex<Inner>,
+    // Woken at every change, for held watches.
+    changed: Condvar,
     max_bytes: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Inner {
     registers: BTreeMap<String, (u64, Vec<u8>)>,
     bytes: usize,
+    feed: FeedLog,
 }
+
+/// The changes a [`MemState`] keeps for watches.
+pub const MEM_FEED_EVENTS: usize = 4_096;
 
 impl MemState {
     /// An empty store that holds at most `max_bytes` of keys and values;
     /// a write past that is [`BlobError::CapacityExceeded`].
     pub fn new(max_bytes: usize) -> Self {
         Self {
-            inner: Mutex::new(Inner::default()),
+            inner: Mutex::new(Inner {
+                // ALLOC: none until a write; bounded by max_bytes.
+                registers: BTreeMap::new(),
+                bytes: 0,
+                feed: FeedLog::new(MEM_FEED_EVENTS),
+            }),
+            changed: Condvar::new(),
             max_bytes,
         }
     }
@@ -75,6 +91,8 @@ impl MemState {
             .registers
             .insert(key.to_owned(), (generation, value.to_vec()));
         inner.bytes = after;
+        inner.feed.note(key, Some(generation));
+        self.changed.notify_all();
         Ok(())
     }
 }
@@ -147,6 +165,8 @@ impl StateStore for MemState {
         if let Some((_, value)) = inner.registers.remove(key) {
             inner.bytes = inner.bytes.saturating_sub(charge(key, &value));
         }
+        inner.feed.note(key, None);
+        self.changed.notify_all();
         Ok(true)
     }
 
@@ -181,6 +201,32 @@ impl StateStore for MemState {
             keys,
             truncated: matching.next().is_some(),
         })
+    }
+
+    fn watch(
+        &self,
+        prefix: &str,
+        after: Option<u64>,
+        max: usize,
+        hold: Duration,
+    ) -> BlobResult<Option<Watched>> {
+        let deadline = Instant::now().checked_add(hold);
+        let mut inner = self.lock();
+        loop {
+            let answer = inner.feed.since(prefix, after, max);
+            let empty = matches!(&answer, Watched::Changes { events, .. } if events.is_empty());
+            let left = deadline.map_or(Duration::ZERO, |d| {
+                d.saturating_duration_since(Instant::now())
+            });
+            if after.is_none() || !empty || left.is_zero() {
+                return Ok(Some(answer));
+            }
+            inner = self
+                .changed
+                .wait_timeout(inner, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
     }
 }
 
