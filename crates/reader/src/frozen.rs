@@ -14,7 +14,7 @@ use oss_format::{FileLocation, PointInTime, ShardRef, descriptor_key};
 use crate::commit_push::Stage;
 use crate::error::ReaderError;
 use crate::shard_files::{
-    FileRange, IndexMeta, MAX_REGISTER_BYTES, ShardFiles, index_of, meta_of, read_register,
+    FileRange, IndexMeta, MAX_REGISTER_BYTES, ShardFiles, index_of, meta_of, read_catalog_register,
 };
 
 impl ShardFiles {
@@ -35,7 +35,8 @@ impl ShardFiles {
         view: &PointInTime,
         shard: u32,
     ) -> Result<(Self, IndexMeta), ReaderError> {
-        let bytes = read_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
+        let bytes =
+            read_catalog_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
         let descriptor = index_of(&bytes)?;
         let meta = meta_of(&descriptor)?;
         if view

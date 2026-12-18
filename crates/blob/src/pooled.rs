@@ -25,6 +25,7 @@ pub struct PooledStore<S> {
     buffers: BufferPool,
     wait: Duration,
     registers: Option<Registers>,
+    catalog: Option<Registers>,
 }
 
 /// The register store a reader reads its registers from, when not the
@@ -46,6 +47,7 @@ impl<S: BlobStore> PooledStore<S> {
             buffers,
             wait: Duration::ZERO,
             registers: None,
+            catalog: None,
         }
     }
 
@@ -54,14 +56,37 @@ impl<S: BlobStore> PooledStore<S> {
     /// every node of a deployment must use the same.
     #[must_use]
     pub fn with_registers(mut self, registers: Arc<dyn StateStore>) -> Self {
+        self.catalog = Some(Registers(Arc::clone(&registers)));
         self.registers = Some(Registers(registers));
         self
     }
 
-    /// The register store set by [`Self::with_registers`]; `None` when
-    /// registers are the object store's own.
+    /// Readers over this store read the shards' registers (commits, shard
+    /// heads, bucket manifests) from `registers`, wherever the catalog is.
+    #[must_use]
+    pub fn with_shard_registers(mut self, registers: Arc<dyn StateStore>) -> Self {
+        self.registers = Some(Registers(registers));
+        self
+    }
+
+    /// Readers over this store read the catalog's registers (descriptors)
+    /// from `registers`, wherever the shards' registers are.
+    #[must_use]
+    pub fn with_catalog_registers(mut self, registers: Arc<dyn StateStore>) -> Self {
+        self.catalog = Some(Registers(registers));
+        self
+    }
+
+    /// The store the shards' registers are read from; `None` when they are
+    /// the object store's own.
     pub fn registers(&self) -> Option<&Arc<dyn StateStore>> {
         self.registers.as_ref().map(|r| &r.0)
+    }
+
+    /// The store the catalog's registers are read from; `None` when they
+    /// are the object store's own.
+    pub fn catalog_registers(&self) -> Option<&Arc<dyn StateStore>> {
+        self.catalog.as_ref().map(|r| &r.0)
     }
 
     /// Waits up to `wait` for a free buffer before answering

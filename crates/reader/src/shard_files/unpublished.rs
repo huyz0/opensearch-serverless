@@ -4,7 +4,8 @@ use oss_blob::{BlobStore, PooledStore};
 use oss_format::Register;
 
 use super::{
-    IndexMeta, MAX_REGISTER_BYTES, ShardFiles, descriptor_key, index_of, meta_of, read_register,
+    IndexMeta, MAX_REGISTER_BYTES, ShardFiles, descriptor_key, index_of, meta_of,
+    read_catalog_register, read_register,
 };
 use crate::commit_push::Stage;
 use crate::error::ReaderError;
@@ -29,7 +30,7 @@ impl ShardFiles {
         now_millis: i64,
     ) -> Result<(Self, IndexMeta), ReaderError> {
         let descriptor_bytes =
-            read_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
+            read_catalog_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
         let descriptor = index_of(&descriptor_bytes)?;
         let meta = meta_of(&descriptor)?;
         if descriptor.bucket.is_some() {

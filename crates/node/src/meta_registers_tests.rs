@@ -132,12 +132,9 @@ fn a_catalog_held_elsewhere_leaves_the_config_and_the_shards_in_the_object_store
         2,
     )
     .unwrap();
-    assert!(
-        registers
-            .pooled(Emulator::new(1 << 20, 5), pool)
-            .registers()
-            .is_none()
-    );
+    let pooled = registers.pooled(Emulator::new(1 << 20, 5), pool);
+    assert!(pooled.registers().is_none());
+    assert!(Arc::ptr_eq(pooled.catalog_registers().unwrap(), &state));
     let emulator = Arc::new(Emulator::new(16 << 20, 3));
     let buckets = registers.buckets(emulator.clone(), BASE, ManifestWrite::Json);
     assert!(buckets.read("b0").unwrap().is_none());

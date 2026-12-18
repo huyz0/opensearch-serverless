@@ -278,11 +278,13 @@ impl MetaRegisters {
         Ok(made)
     }
 
-    /// A pooled reader store over `store`, reading registers here.
+    /// A pooled reader store over `store`, reading each family's registers
+    /// in its home.
     #[must_use]
     pub fn pooled<S: BlobStore>(&self, store: S, buffers: BufferPool) -> PooledStore<S> {
         let made = PooledStore::new(store, buffers);
-        apply(made, &self.shards, PooledStore::with_registers)
+        let made = apply(made, &self.catalog, PooledStore::with_catalog_registers);
+        apply(made, &self.shards, PooledStore::with_shard_registers)
     }
 }
 
