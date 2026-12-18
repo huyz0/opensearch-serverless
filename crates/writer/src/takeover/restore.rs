@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use lucene_store::{DataOutput, Directory, FsIndexOutput};
+use oss_blob::state::StateStore;
 use oss_blob::{BlobError, BlobStore, ByteRange, ChunkSink};
 use oss_format::{CommitManifest, FormatError, ShardRef};
 
@@ -71,15 +72,16 @@ struct Member {
     length: Option<u64>,
 }
 
-/// Copies the files of the commit `shard`'s register names into `dir`, one
-/// ranged GET a blob through `buf`. `None` when the register names no
-/// commit.
+/// Copies into `dir` the files that the commit register of `shard` (in
+/// `registers`) names, one ranged GET a blob through `buf`. `None` when the
+/// register names no commit.
 ///
 /// # Errors
 ///
 /// A [`RestoreError`] when a request fails, the manifest cannot be read, the
 /// directory refuses a file or a blob is shorter than its files.
 pub fn restore(
+    registers: &dyn StateStore,
     store: &dyn BlobStore,
     base: &str,
     shard: &ShardRef<'_>,
@@ -87,7 +89,7 @@ pub fn restore(
     buf: &mut [u8],
 ) -> Result<Option<Restored>, RestoreError> {
     let key = shard.manifest_key(base)?;
-    let Some((value, generation)) = read_manifest(store, &key)? else {
+    let Some((value, generation)) = read_manifest(registers, &key)? else {
         return Ok(None);
     };
     restore_value(store, base, shard, &value, generation, dir, buf).map(Some)
@@ -173,13 +175,13 @@ pub fn restore_files(
 
 /// The register's value and generation; `None` when there is none.
 pub(super) fn read_manifest(
-    store: &dyn BlobStore,
+    registers: &dyn StateStore,
     key: &str,
 ) -> Result<Option<(Vec<u8>, u64)>, RestoreError> {
     for size in [READ_FIRST, READ_MOST] {
         // ALLOC: one buffer a restore's register read, at most manifest-sized.
         let mut buf = vec![0u8; size];
-        match store.read_register(key, &mut buf) {
+        match registers.read(key, &mut buf) {
             Ok(Some(read)) => {
                 buf.truncate(read.len);
                 return Ok(Some((buf, read.generation)));

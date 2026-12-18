@@ -38,7 +38,15 @@ impl HeadOpener {
             }
             // A member with no commit yet restores nothing.
             (true, None, _) => Ok(()),
-            (false, _, None) => restore(store, &self.base, at, dir, &mut buf).map(|_| ()),
+            (false, _, None) => restore(
+                self.descriptors.registers().as_ref(),
+                store,
+                &self.base,
+                at,
+                dir,
+                &mut buf,
+            )
+            .map(|_| ()),
         }
         .map_err(|e| e.to_string())
     }

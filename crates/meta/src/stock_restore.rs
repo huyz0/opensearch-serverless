@@ -122,8 +122,8 @@ impl SnapshotRestorer {
         }
         let manifest = encode_manifest(1, None, &entries, -1, -1)?;
         match self
-            .store
-            .create_register(&to.manifest_key(&self.base)?, &manifest)?
+            .state
+            .create(&to.manifest_key(&self.base)?, &manifest)?
         {
             SwapOutcome::Applied(_) => Ok(()),
             SwapOutcome::Conflict(_) => Err(RestoreError::Conflict { shard: shard.shard }),

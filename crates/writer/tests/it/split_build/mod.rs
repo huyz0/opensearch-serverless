@@ -175,9 +175,17 @@ fn live_docs(dir: &ByteBuffersDirectory) -> Vec<Option<String>> {
 
 fn restored(st: &Arc<dyn BlobStore>, shard: u32) -> ByteBuffersDirectory {
     let dir = ByteBuffersDirectory::new();
-    restore(st.as_ref(), "", &unit(shard), &dir, &mut vec![0u8; 1 << 16])
-        .expect("restores")
-        .expect("a commit");
+    let registers = oss_blob::state::BlobState::new(Arc::clone(st));
+    restore(
+        &registers,
+        st.as_ref(),
+        "",
+        &unit(shard),
+        &dir,
+        &mut vec![0u8; 1 << 16],
+    )
+    .expect("restores")
+    .expect("a commit");
     dir
 }
 

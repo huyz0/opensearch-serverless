@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, CreateOutcome, RegisterRead, SliceSource, SwapOutcome};
 use oss_format::{
     FormatError, SnapshotDraft, SnapshotState, sha256_hex, snapshot_legacy_key, snapshot_state_key,
@@ -98,6 +99,8 @@ impl Reservation {
 /// Takes the steps of one snapshot take against the store.
 pub struct SnapshotTaker {
     pub(crate) store: Arc<dyn BlobStore>,
+    /// The commit registers a capture reads: by default the object store's.
+    pub(crate) state: Arc<dyn StateStore>,
     pub(crate) base: String,
 }
 
@@ -106,10 +109,20 @@ impl SnapshotTaker {
     #[must_use]
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Self {
         Self {
+            // ALLOC: one adapter, once a node.
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
             store,
             // ALLOC: one name, once a node.
             base: base.to_owned(),
         }
+    }
+
+    /// This taker, reading commit registers in `state` instead of the object
+    /// store's registers; every node of a deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Reserves the name of `draft` (which names its indices and no

@@ -25,6 +25,11 @@ const SHARD: ShardRef<'static> = ShardRef {
     shard: 0,
 };
 
+/// The object store's own registers, as a deployment on the bucket has.
+fn regs(st: &Arc<Emulator>) -> oss_blob::state::BlobState {
+    oss_blob::state::BlobState::new(Arc::clone(st) as Arc<dyn oss_blob::BlobStore>)
+}
+
 fn store() -> Arc<Emulator> {
     Arc::new(Emulator::new(1 << 30, 7))
 }
@@ -53,7 +58,7 @@ fn a_published_commit_answers_the_highest_sequence_number_it_holds() {
     let st = store();
     publish(&st, &["a", "b", "c"]);
     assert_eq!(
-        commit_checkpoint(&*st, "", &SHARD).expect("read"),
+        commit_checkpoint(&regs(&st), &*st, "", &SHARD).expect("read"),
         Some(Some(2))
     );
 }
@@ -61,7 +66,10 @@ fn a_published_commit_answers_the_highest_sequence_number_it_holds() {
 #[test]
 fn a_shard_with_no_commit_answers_none() {
     let st = store();
-    assert_eq!(commit_checkpoint(&*st, "", &SHARD).expect("read"), None);
+    assert_eq!(
+        commit_checkpoint(&regs(&st), &*st, "", &SHARD).expect("read"),
+        None
+    );
 }
 
 #[test]
@@ -74,7 +82,7 @@ fn reading_a_checkpoint_is_a_register_read_and_one_ranged_get_and_no_list_or_put
         m.count(S3Op::Put),
         m.count(S3Op::List),
     );
-    commit_checkpoint(&*st, "", &SHARD).expect("read");
+    commit_checkpoint(&regs(&st), &*st, "", &SHARD).expect("read");
     let gets = m.count(S3Op::Get) + m.count(S3Op::GetRange) - before.0;
     assert_eq!(gets, 2, "the register and segments_N");
     assert_eq!(

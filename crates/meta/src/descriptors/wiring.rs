@@ -22,6 +22,14 @@ impl DescriptorStore {
         self
     }
 
+    /// The register store this catalog is in: where every other reader of
+    /// a deployment's registers (commit manifests, shard heads) must read
+    /// them too.
+    #[must_use]
+    pub fn registers(&self) -> &Arc<dyn StateStore> {
+        &self.state
+    }
+
     /// Records every update and delete of a descriptor in its change
     /// stripe, as the Java's `recordChangesIn`. Every node of a deployment
     /// must record them for any writer to confirm an index by its stripe.

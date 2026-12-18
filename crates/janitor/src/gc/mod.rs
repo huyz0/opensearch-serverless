@@ -28,6 +28,7 @@ pub use snapshot_pins::SnapshotPins;
 
 use std::collections::{BTreeMap, HashSet};
 
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, MAX_LIST_KEYS};
 use oss_format::{CommitManifest, ShardRef};
 
@@ -108,6 +109,8 @@ impl Sweep {
 /// Sweeps shards of one deployment.
 pub struct Collector<'a> {
     store: &'a dyn BlobStore,
+    /// Where commit registers are read, when not the object store's own.
+    registers: Option<&'a dyn StateStore>,
     base: &'a str,
     pins: &'a dyn Pins,
     clock: &'a dyn Fn() -> i64,
@@ -127,6 +130,7 @@ impl<'a> Collector<'a> {
     ) -> Self {
         Self {
             store,
+            registers: None,
             base,
             pins,
             clock,
@@ -134,6 +138,14 @@ impl<'a> Collector<'a> {
             snapshot_seq: None,
             checkpoints: false,
         }
+    }
+
+    /// Reads the shards' commit registers from `registers`, the
+    /// deployment's register store, instead of the object store's own.
+    #[must_use]
+    pub fn with_registers(mut self, registers: &'a dyn StateStore) -> Self {
+        self.registers = Some(registers);
+        self
     }
 
     /// Protect [Checkpoint] slots on every sweep of standalone shards.
@@ -174,10 +186,12 @@ impl<'a> Collector<'a> {
         // The manifest first, then the pins, then the listing: a pin made
         // while this sweep runs reads this manifest or a later one, so its
         // files cannot be orphans of the commit this sweep observed.
-        let Some(read) = self
-            .store
-            .read_register(&shard.manifest_key(self.base)?, buf)?
-        else {
+        let key = shard.manifest_key(self.base)?;
+        let read = match self.registers {
+            Some(registers) => registers.read(&key, buf)?,
+            None => self.store.read_register(&key, buf)?,
+        };
+        let Some(read) = read else {
             return Ok(Sweep::empty(Outcome::NoCommit));
         };
         let manifest = CommitManifest::parse(buf.get(..read.len).unwrap_or_default())?;
@@ -211,6 +225,10 @@ impl<'a> Collector<'a> {
             })
         {
             let slot = Checkpoint::new(self.store, self.base, shard)?;
+            let slot = match self.registers {
+                Some(registers) => slot.with_registers(registers),
+                None => slot,
+            };
             if let Some(record) =
                 slot.inspect(buf, &mut pinned_keys, self.config.max_pinned, |key| {
                     before.contains_key(key)
