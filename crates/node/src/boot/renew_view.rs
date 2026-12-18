@@ -18,6 +18,11 @@ pub(crate) fn view_source(
     settings: Arc<oss_types::settings::Live>,
 ) -> ViewPlan {
     let seeded = config.membership.provider == oss_cluster::provider::SEEDS;
+    if seeded && config.membership.seeds.is_empty() {
+        oss_obs::warn!(
+            "the seeds membership provider has no discovery.seed_hosts; the node takes views from the peers it reads"
+        );
+    }
     let source = (config.lease_peer_view || seeded).then(|| {
         crate::lease_view::TransportViewSource::new(
             Arc::clone(client),

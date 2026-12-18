@@ -1,6 +1,7 @@
 //! `discovery.seed_hosts` (`OSS_DISCOVERY_SEED_HOSTS`, the stock key): the
 //! seed addresses a node with the `seeds` provider asks for its first fleet
-//! view, a bootstrap value read before any setting can be.
+//! view, a bootstrap value read before any setting can be. Read only with
+//! that provider: a stock file that names seeds for another provider starts.
 
 /// The most seed addresses a node takes.
 pub const MAX_SEEDS: usize = 64;
@@ -41,13 +42,13 @@ fn one(entry: &str) -> Option<String> {
         host.parse::<std::net::Ipv6Addr>().ok()?;
         let port = match after {
             "" => DEFAULT_PORT,
-            p => p.strip_prefix(':')?.parse().ok()?,
+            p => port(p.strip_prefix(':')?)?,
         };
         // ALLOC: one entry, at start.
         (format!("[{host}]"), port)
     } else {
         let (host, port) = match entry.rsplit_once(':') {
-            Some((host, port)) => (host, port.parse().ok()?),
+            Some((host, ports)) => (host, port(ports)?),
             None => (entry, DEFAULT_PORT),
         };
         let fine = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_';
@@ -60,6 +61,18 @@ fn one(entry: &str) -> Option<String> {
     (port != 0).then(|| format!("{host}:{port}"))
 }
 
+/// A port, or the first of a range `low-high` as stock writes one (stock
+/// probes each port of a range; a seed here is asked on the first).
+fn port(text: &str) -> Option<u16> {
+    match text.split_once('-') {
+        Some((low, high)) => {
+            let low: u16 = low.parse().ok()?;
+            (high.parse::<u16>().ok()? >= low).then_some(low)
+        }
+        None => text.parse().ok(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,13 +80,15 @@ mod tests {
     #[test]
     fn a_list_is_read_with_the_default_port_and_bad_entries_refused() {
         assert_eq!(
-            parse(" a.example , b:9400,,10.0.0.3:9301, [::1]:9302, [fe80::1]").unwrap(),
+            parse(" a.example , b:9400,,10.0.0.3:9301, [::1]:9302, [fe80::1], c:9300-9305, [::2]:9310-9310").unwrap(),
             [
                 "a.example:9300",
                 "b:9400",
                 "10.0.0.3:9301",
                 "[::1]:9302",
-                "[fe80::1]:9300"
+                "[fe80::1]:9300",
+                "c:9300",
+                "[::2]:9310"
             ]
         );
         assert_eq!(parse("").unwrap(), Vec::<String>::new());
@@ -81,6 +96,9 @@ mod tests {
             "a:0",
             "a:70000",
             "a:x",
+            "a:9305-9300",
+            "a:9300-",
+            "a:-9300",
             ":9300",
             "[::1",
             "[zz]:9300",

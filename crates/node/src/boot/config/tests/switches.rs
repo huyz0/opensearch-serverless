@@ -243,12 +243,16 @@ fn the_seeds_provider_is_chosen_by_name_and_its_seed_hosts_read_and_bad_ones_ref
     .expect("valid");
     assert_eq!(seeded.membership.provider, "seeds");
     assert_eq!(seeded.membership.seeds, ["a.example:9300", "10.0.0.2:9400"]);
-    let refused = NodeConfig::from_lookup(lookup(&with(&[(
-        "OSS_DISCOVERY_SEED_HOSTS",
-        "a.example:x",
-    )])));
+    let bad = ("OSS_DISCOVERY_SEED_HOSTS", "a.example:x");
+    let refused =
+        NodeConfig::from_lookup(lookup(&with(&[("OSS_MEMBERSHIP_PROVIDER", "seeds"), bad])));
     assert!(
         refused.is_err_and(|e| e.contains("OSS_DISCOVERY_SEED_HOSTS")),
-        "a bootstrap value that is not an address refuses the start"
+        "with seeds, a bootstrap value that is not an address refuses the start"
+    );
+    let other = NodeConfig::from_lookup(lookup(&with(&[bad]))).expect("another provider starts");
+    assert!(
+        other.membership.seeds.is_empty(),
+        "and does not read the seeds"
     );
 }

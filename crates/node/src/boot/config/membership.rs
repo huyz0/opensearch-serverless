@@ -18,7 +18,7 @@ pub struct Settings {
     pub kubernetes: Option<Kubernetes>,
     /// `discovery.seed_hosts` (`OSS_DISCOVERY_SEED_HOSTS`), a bootstrap value:
     /// the addresses a node with the `seeds` provider asks for its first
-    /// fleet view, as `host:port`. Read with any provider, used with `seeds`.
+    /// fleet view, as `host:port`. Read only with `seeds`; empty otherwise.
     pub seeds: Vec<String>,
 }
 
@@ -105,8 +105,12 @@ pub(super) fn read(
         millis(MIN_PERIOD),
         millis(MAX_PERIOD),
     )?;
-    let seeds = seeds::parse(&or("OSS_DISCOVERY_SEED_HOSTS", ""))
-        .map_err(|e| format!("OSS_DISCOVERY_SEED_HOSTS: {e}"))?;
+    let seeds = if provider == oss_cluster::provider::SEEDS {
+        seeds::parse(&or("OSS_DISCOVERY_SEED_HOSTS", ""))
+            .map_err(|e| format!("OSS_DISCOVERY_SEED_HOSTS: {e}"))?
+    } else {
+        Vec::new()
+    };
     Ok(Settings {
         provider,
         poll: Duration::from_millis(poll),

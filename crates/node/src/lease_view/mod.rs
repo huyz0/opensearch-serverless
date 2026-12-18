@@ -23,16 +23,16 @@ use oss_transport::stream::{Input, Output};
 
 mod seeds;
 
-pub use seeds::Seeds;
+pub use seeds::{MAX_ADDRESSES, MAX_BACKOFF, MIN_BACKOFF, Seeds};
 
 /// The longest one pull waits for its answer; a node waits less when its
 /// renewal period is short, because the pull runs on the thread that renews.
 pub const PULL_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How many seeds one pull asks at most, each under the pull's timeout, so a
-/// pull holds the lease thread at most this many timeouts. A refresh pulls
-/// [`oss_cluster::lease::PULL_ATTEMPTS`] times, and seeds are asked in turn,
-/// so the first refresh tries four seeds before it reads the store.
+/// pull holds the lease thread at most this many timeouts. Seeds are asked
+/// in turn; a pull that got no view starts the seeds' backoff, so the second
+/// pull of the same refresh reads the store.
 pub const SEED_TRIES: usize = 2;
 
 /// Answers a peer's request with this node's view.
@@ -108,20 +108,28 @@ impl TransportViewSource {
         self
     }
 
-    /// The view of the first of the next [`SEED_TRIES`] seeds that answers;
-    /// `None` when there is no seed or none of them gives a view in time.
-    /// A seed that is this node gives none.
+    /// The view of the first of the next [`SEED_TRIES`] seeds that answers,
+    /// at any of its addresses; `None` when there is no seed, the seeds are
+    /// waiting out a round that gave nothing, or none gives a view in time.
+    /// An address that answers as this node, or as no node, is passed over.
     fn pull_seed(&self) -> Option<PeerView> {
         let seeds = self.seeds.as_ref()?;
-        (0..SEED_TRIES.min(seeds.len())).find_map(|_| {
+        if !seeds.due(Instant::now()) {
+            return None;
+        }
+        let view = (0..SEED_TRIES.min(seeds.len())).find_map(|_| {
+            // One timeout a seed: resolving it, each handshake and the ask share it.
             let deadline = Instant::now().checked_add(self.timeout)?;
-            let address = seeds.next(self.timeout)?;
-            let (node_id, ephemeral_id) = self.client.identify(address, deadline).ok()?;
-            if node_id == self.node_id {
-                return None;
-            }
-            self.ask(address, &node_id, &ephemeral_id, deadline)
-        })
+            seeds.next(self.timeout).into_iter().find_map(|address| {
+                let (node_id, ephemeral_id) = self.client.identify(address, deadline).ok()?;
+                if node_id.is_empty() || node_id == self.node_id {
+                    return None;
+                }
+                self.ask(address, &node_id, &ephemeral_id, deadline)
+            })
+        });
+        seeds.answered(Instant::now(), view.is_some());
+        view
     }
 
     /// The view of the node `node_id` (process `ephemeral_id`) at `address`.
