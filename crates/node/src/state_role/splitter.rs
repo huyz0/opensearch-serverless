@@ -120,9 +120,15 @@ fn nap(stop: &AtomicBool, total: Duration) {
 
 fn run(groups: &GroupSet, store: &RangeStore<NodeGroups>, s: &SplitSettings, stop: &AtomicBool) {
     let mut last: HashMap<u64, Instant> = HashMap::new();
+    // The applied index at which a group was last found with nothing to
+    // split: it is not asked again until it applied more, so an idle
+    // group is left quiet (ADR 0909 P5).
+    let mut unchanged: HashMap<u64, u64> = HashMap::new();
     while !stop.load(Ordering::SeqCst) {
         let mut ids = groups.ids();
         ids.sort_unstable();
+        // ALLOC: one entry a group this node holds, at most max_groups.
+        unchanged.retain(|g, _| ids.contains(g));
         for id in ids {
             if stop.load(Ordering::SeqCst) {
                 return;
@@ -130,7 +136,7 @@ fn run(groups: &GroupSet, store: &RangeStore<NodeGroups>, s: &SplitSettings, sto
             if last.get(&id).is_some_and(|t| t.elapsed() < s.cooldown) {
                 continue;
             }
-            if try_split(groups, store, s, id, stop) {
+            if try_split(groups, store, s, (id, &mut unchanged), stop) {
                 last.insert(id, Instant::now());
             }
         }
@@ -144,7 +150,7 @@ fn try_split(
     groups: &GroupSet,
     store: &RangeStore<NodeGroups>,
     s: &SplitSettings,
-    id: u64,
+    (id, unchanged): (u64, &mut HashMap<u64, u64>),
     stop: &AtomicBool,
 ) -> bool {
     let Some(entry) = groups.get(id) else {
@@ -153,7 +159,8 @@ fn try_split(
     let Some(service) = entry.slot.get() else {
         return false;
     };
-    if !service.status().leader || id == ROOT {
+    let status = service.status();
+    if !status.leader || id == ROOT || unchanged.get(&id) == Some(&status.applied) {
         return false;
     }
     let wait = Duration::from_secs(2);
@@ -171,6 +178,9 @@ fn try_split(
         groups.ids().len(),
         s,
     ) {
+        if range.pending.is_none() {
+            unchanged.insert(id, status.applied);
+        }
         return false;
     }
     let (Some(at), Some(draw)) = (at, store.groups().draw()) else {

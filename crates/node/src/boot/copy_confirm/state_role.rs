@@ -145,6 +145,8 @@ pub(super) fn wire(
     };
     let mut cfg = state.resolved.config.clone();
     cfg.seed = seed(&config.node_id);
+    // The root never goes quiet: every node reads it every few seconds.
+    cfg.quiesce_ticks = 0;
     let host = Host::open(state.me, voters, cfg, state.resolved.host.clone(), disk)
         .map_err(|e| fail("the state replica", &format!("{e:?}")))?;
     let peers: Vec<(NodeId, String)> = state

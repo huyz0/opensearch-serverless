@@ -291,6 +291,21 @@ fn pass(
         if stop.load(Ordering::SeqCst) {
             return;
         }
+        // A quiet group is planned from the configuration its replica last
+        // reported, and asked (which wakes it) only when there is a step.
+        if service.status().quiet
+            && let Some(local) = service.members()
+            && plan(&Facts {
+                root: &root,
+                group: &local,
+                split_pending: false,
+                in_map: true,
+                own,
+            })
+            .is_none()
+        {
+            continue;
+        }
         let Some(group) = members_of(service.call(Request::Query(Query::Members), wait)) else {
             continue;
         };

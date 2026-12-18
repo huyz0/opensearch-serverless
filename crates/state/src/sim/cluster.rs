@@ -86,6 +86,7 @@ pub struct Sim {
     pub(super) next_req: u64,
     pub(super) member_req: Option<u64>,
     pub(super) member_until: u64,
+    pub(super) sent: u64,
     events: u64,
 }
 
@@ -112,6 +113,7 @@ impl Sim {
             next_req: 1,
             member_req: None,
             member_until: 0,
+            sent: 0,
             events: 0,
             cfg,
         };
@@ -284,6 +286,7 @@ impl Sim {
     }
 
     pub(super) fn net_send(&mut self, from: NodeId, to: NodeId, msg: Msg) {
+        self.sent = self.sent.saturating_add(1);
         let Some(msg) = self.over_the_wire(from, msg) else {
             return;
         };

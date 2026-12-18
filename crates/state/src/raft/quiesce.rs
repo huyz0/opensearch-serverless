@@ -1,0 +1,165 @@
+//! Quiet groups ([ADR 0909] P5): a leader with nothing to do stops its
+//! heartbeats, its followers stop their timers, and anything that needs
+//! the group wakes it. Only timers and sends change: election, commit and
+//! ReadIndex are untouched, so safety never rests on a group being awake.
+//!
+//! [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+
+use super::{Raft, Role, inc};
+use crate::command::NodeId;
+use crate::raft::types::{Bug, Msg};
+
+/// The probe round a leader sends before it goes quiet.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Probe {
+    /// The `ctx` its heartbeats carry.
+    ctx: u64,
+    /// Ticks since it was sent.
+    age: u32,
+}
+
+impl Raft {
+    /// Whether this replica is quiet: no heartbeats sent or awaited.
+    pub fn quiet(&self) -> bool {
+        self.quiet
+    }
+
+    /// Nothing in flight on the leader: every entry is of its term,
+    /// committed, applied and synced, and nothing waits on it.
+    fn idle_now(&self) -> bool {
+        let last = self.last_index();
+        self.role == Role::Leader
+            && self.commit == last
+            && self.applied == last
+            && self.term_at(last) == Some(self.term)
+            && self.stable >= last
+            && self.synced >= self.issued
+            && self.gated.is_empty()
+            && self.waiting.is_empty()
+            && self.reads.is_empty()
+            && self.parked.is_empty()
+            && self.uncommitted == 0
+            && self.farewell.is_empty()
+            && self.snap_out.is_empty()
+            && self.kv.range().pending.is_none()
+    }
+
+    /// One leader tick toward going quiet; true once it went quiet.
+    pub(super) fn tick_quiesce(&mut self) -> bool {
+        if self.cfg.quiesce_ticks == 0 {
+            return false;
+        }
+        if !self.idle_now() {
+            self.idle = 0;
+            self.probe = None;
+            return false;
+        }
+        self.idle = self.idle.saturating_add(1);
+        if self.idle < self.cfg.quiesce_ticks {
+            return false;
+        }
+        if self.cfg.bug(Bug::QuiesceUnchecked) {
+            let peers = self.peers();
+            self.go_quiet(&peers);
+            return true;
+        }
+        let Some(probe) = self.probe else {
+            // A fresh `ctx` on one round of heartbeats: an answer carrying
+            // it was sent after this round arrived.
+            self.ctx = inc(self.ctx);
+            self.probe = Some(Probe {
+                ctx: self.ctx,
+                age: 0,
+            });
+            self.broadcast_append();
+            return false;
+        };
+        let age = probe.age.saturating_add(1);
+        self.probe = Some(Probe { age, ..probe });
+        let last = self.last_index();
+        let peers = self.peers();
+        let answered: Vec<NodeId> = peers
+            .iter()
+            .copied()
+            .filter(|p| self.acked.get(p).is_some_and(|c| *c >= probe.ctx))
+            .collect();
+        if answered
+            .iter()
+            .any(|p| self.matched.get(p).copied().unwrap_or(0) < last)
+        {
+            return false;
+        }
+        // Every peer gets an election timeout to answer; one that did not
+        // is left out and wakes the group itself when its timer runs out.
+        if answered.len() < peers.len() && age < self.cfg.election_ticks {
+            return false;
+        }
+        let holding = self
+            .counted()
+            .iter()
+            .filter(|v| **v == self.id || answered.contains(v))
+            .count();
+        if holding < self.quorum() {
+            return false;
+        }
+        self.go_quiet(&answered);
+        true
+    }
+
+    fn go_quiet(&mut self, to: &[NodeId]) {
+        let (term, index) = (self.term, self.last_index());
+        for peer in to {
+            self.send(*peer, Msg::Quiesce { term, index });
+        }
+        self.quiet = true;
+        self.probe = None;
+    }
+
+    /// A follower told to go quiet does so only if it holds, has committed
+    /// and has applied what the leader has, and has nothing unsynced.
+    pub(super) fn on_quiesce(&mut self, from: NodeId, index: u64) {
+        if self.role != Role::Follower || self.leader != Some(from) {
+            return;
+        }
+        let caught_up = self.last_index() == index
+            && self.commit == index
+            && self.applied == index
+            && self.synced >= self.issued
+            && self.gated.is_empty();
+        if caught_up || self.cfg.bug(Bug::QuiesceUnchecked) {
+            self.quiet = true;
+        }
+    }
+
+    /// Wakes a quiet replica. `vote` is set when a pre-vote or vote woke it:
+    /// its sender heard no leader either, so the lease is let go at once.
+    pub(super) fn wake(&mut self, vote: bool) {
+        self.idle = 0;
+        self.probe = None;
+        if !self.quiet {
+            return;
+        }
+        if vote && self.cfg.bug(Bug::NoWakeOnVote) {
+            return;
+        }
+        self.quiet = false;
+        if self.role == Role::Leader {
+            self.elapsed = 0;
+            self.active = std::collections::BTreeSet::from([self.id]);
+            // Heartbeats from the next tick; a call that woke it sends its
+            // own round now.
+            self.heartbeat = self.cfg.heartbeat_ticks;
+        } else if vote {
+            self.elapsed = self.cfg.election_ticks;
+        } else {
+            self.elapsed = 0;
+        }
+    }
+
+    /// Leaves quiet with no wake-up work, for a change of role.
+    pub(super) fn settle_awake(&mut self) {
+        self.quiet = false;
+        self.idle = 0;
+        self.probe = None;
+    }
+}

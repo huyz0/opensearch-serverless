@@ -9,6 +9,9 @@ use crate::raft::types::Msg;
 
 impl Raft {
     pub(super) fn tick(&mut self) {
+        if self.quiet {
+            return;
+        }
         self.elapsed = self.elapsed.saturating_add(1);
         if self.role == Role::Leader {
             self.heartbeat = self.heartbeat.saturating_add(1);
@@ -26,6 +29,9 @@ impl Raft {
                 self.active = BTreeSet::from([self.id]);
             }
             self.tick_farewell();
+            if self.tick_quiesce() {
+                return;
+            }
             if self.heartbeat >= self.cfg.heartbeat_ticks {
                 self.heartbeat = 0;
                 self.broadcast_append();
@@ -113,6 +119,7 @@ impl Raft {
 
     fn become_leader(&mut self) {
         self.role = Role::Leader;
+        self.settle_awake();
         self.leader = Some(self.id);
         self.heartbeat = 0;
         self.elapsed = 0;
@@ -202,6 +209,13 @@ impl Raft {
             }
             return;
         }
+        // Only a request that passed the filters above wakes a quiet
+        // replica: answers, and the order to go quiet, do not.
+        match &msg {
+            Msg::PreVote { .. } | Msg::Vote { .. } => self.wake(true),
+            Msg::Append { .. } | Msg::SnapChunk { .. } => self.wake(false),
+            _ => {}
+        }
         match msg {
             Msg::PreVote {
                 term,
@@ -243,6 +257,7 @@ impl Raft {
                 done,
                 ..
             } => self.on_snap_ack(from, index, offset, done),
+            Msg::Quiesce { index, .. } => self.on_quiesce(from, index),
         }
     }
 

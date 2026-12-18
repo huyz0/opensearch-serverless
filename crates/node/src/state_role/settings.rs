@@ -12,6 +12,8 @@ use super::ServiceSettings;
 
 pub mod backup;
 mod platform_source;
+mod quiesce;
+pub use quiesce::QUIESCE_TICKS;
 
 /// `serverless.state.enabled`: run the state role on this node.
 pub const ENABLED: BoolSetting = BoolSetting::new(
@@ -278,6 +280,7 @@ pub static SETTINGS: &[&Setting] = &[
     TICK_MILLIS.setting(),
     ELECTION_TICKS.setting(),
     HEARTBEAT_TICKS.setting(),
+    QUIESCE_TICKS.setting(),
     SNAPSHOT_EVERY.setting(),
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
@@ -401,6 +404,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
         config: Config {
             election_ticks: u32::try_from(election).unwrap_or(u32::MAX),
             heartbeat_ticks: u32::try_from(heartbeat).unwrap_or(u32::MAX),
+            quiesce_ticks: u32::try_from(QUIESCE_TICKS.get(source)?).unwrap_or(u32::MAX),
             ..Config::default()
         },
         host: HostSettings {

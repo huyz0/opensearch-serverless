@@ -77,6 +77,8 @@ struct Cluster {
     addresses: Addresses,
     settings: Settings,
     cap: usize,
+    // Idle ticks before a data group goes quiet; 0 never.
+    quiet: u32,
 }
 
 fn describe(node_id: &str, ephemeral_id: &str, bound: SocketAddr) -> DiscoveryNode {
@@ -200,6 +202,7 @@ impl Cluster {
             addresses,
             settings,
             cap,
+            quiet: 0,
         };
         for i in 0..3 {
             cluster.start(i);
@@ -226,6 +229,7 @@ impl Cluster {
             election_ticks: 60,
             heartbeat_ticks: 4,
             max_bytes: self.cap,
+            quiesce_ticks: self.quiet,
             ..Config::default()
         };
         let disk = FsDisk::open(&self.members[i].dir).expect("disk");
@@ -265,6 +269,7 @@ impl Cluster {
                 config: Config {
                     election_ticks: 60,
                     heartbeat_ticks: 4,
+                    quiesce_ticks: self.quiet,
                     ..Config::default()
                 },
                 host: self.settings.clone(),
@@ -457,4 +462,5 @@ mod backup;
 mod breaker;
 mod members;
 mod plugins;
+mod quiet;
 mod split;

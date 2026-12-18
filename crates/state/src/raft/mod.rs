@@ -18,6 +18,7 @@ mod append;
 mod election;
 mod feed;
 mod membership;
+mod quiesce;
 mod reads;
 mod snapshot;
 mod types;
@@ -84,6 +85,10 @@ pub struct Raft {
     heartbeat: u32,
     timeout: u32,
     rng: u64,
+    // Quiet (ADR 0909 P5): asleep, idle leader ticks, and the probe round.
+    quiet: bool,
+    idle: u32,
+    probe: Option<quiesce::Probe>,
     // Campaign.
     votes: BTreeMap<NodeId, bool>,
     vote_seq: u64,
@@ -159,6 +164,9 @@ impl Raft {
             elapsed: 0,
             heartbeat: 0,
             timeout: 0,
+            quiet: false,
+            idle: 0,
+            probe: None,
             votes: BTreeMap::new(),
             vote_seq: 0,
             next: BTreeMap::new(),
@@ -187,8 +195,14 @@ impl Raft {
         match input {
             Input::Tick => self.tick(),
             Input::Recv { from, msg } => self.recv(from, msg),
-            Input::Propose { req, op } => self.propose(req, op),
-            Input::Read { req, query } => self.read(req, query),
+            Input::Propose { req, op } => {
+                self.wake(false);
+                self.propose(req, op);
+            }
+            Input::Read { req, query } => {
+                self.wake(false);
+                self.read(req, query);
+            }
             Input::Synced { seq } => self.on_synced(seq),
             Input::InstallFailed { index } => {
                 if self.installing == Some(index) {
@@ -414,6 +428,7 @@ impl Raft {
             self.fail_waiting();
         }
         self.role = Role::Follower;
+        self.settle_awake();
         self.snap_out.clear();
         self.snap_wait.clear();
         self.incoming = None;
@@ -444,6 +459,8 @@ impl Raft {
 mod feed_tests;
 #[cfg(test)]
 mod figure8_tests;
+#[cfg(test)]
+mod quiesce_tests;
 #[cfg(test)]
 mod split_member_tests;
 #[cfg(test)]

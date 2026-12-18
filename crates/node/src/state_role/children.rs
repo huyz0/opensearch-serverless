@@ -250,6 +250,10 @@ impl ChildStarter {
         }
         let mut cfg = s.config.clone();
         cfg.seed = fnv(&s.node_id, child);
+        if child == oss_state::ranges::ROOT {
+            // The root never goes quiet: every node reads it every few seconds.
+            cfg.quiesce_ticks = 0;
+        }
         let host = Host::open(s.me, replicas.to_vec(), cfg, s.host.clone(), disk)
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
         write_marker(&marker, s.me)?;

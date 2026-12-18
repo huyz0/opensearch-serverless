@@ -52,6 +52,11 @@ pub enum Bug {
     /// snapshot's (a restored group's first leader then appends entries of
     /// a lower term after it).
     TermBelowSnapshot,
+    /// A leader goes quiet without checking its followers caught up, and a
+    /// follower goes quiet without checking it holds what the leader does.
+    QuiesceUnchecked,
+    /// A quiet follower stays asleep, lease and all, when asked to vote.
+    NoWakeOnVote,
 }
 
 /// Timers, bounds and the seed of one replica.
@@ -77,6 +82,9 @@ pub struct Config {
     pub feed_bytes: usize,
     /// Most bytes of registers the state machine holds.
     pub max_bytes: usize,
+    /// Idle ticks after which a leader quiets its group (ADR 0909 P5):
+    /// no heartbeats and no timers until something happens; 0 for never.
+    pub quiesce_ticks: u32,
     /// Seeds the election jitter; the host gives each group its own.
     pub seed: u64,
     /// A fault to plant, for tests.
@@ -96,6 +104,7 @@ impl Default for Config {
             feed_events: 100_000,
             feed_bytes: 16 << 20,
             max_bytes: 1 << 30,
+            quiesce_ticks: 0,
             seed: 1,
             #[cfg(any(test, feature = "sim"))]
             bug: Bug::None,
@@ -224,6 +233,14 @@ pub enum Msg {
         /// The request's `ctx`.
         ctx: u64,
     },
+    /// The leader goes quiet: a replica that holds, has committed and has
+    /// applied everything up to `index` stops its timer until woken.
+    Quiesce {
+        /// The leader's term.
+        term: u64,
+        /// The leader's last index, committed and applied.
+        index: u64,
+    },
 }
 
 impl Msg {
@@ -249,7 +266,8 @@ impl Msg {
             | Self::Append { term, .. }
             | Self::SnapChunk { term, .. }
             | Self::SnapAck { term, .. }
-            | Self::AppendReply { term, .. } => *term,
+            | Self::AppendReply { term, .. }
+            | Self::Quiesce { term, .. } => *term,
         }
     }
 }

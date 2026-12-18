@@ -1,0 +1,255 @@
+//! Going quiet, fed by hand (ADR 0909 P5): a follower sleeps only when it
+//! holds what the leader committed, wakes for a pre-vote with its lease let
+//! go, and a leader sleeps only when every peer that answered its probe
+//! holds its log.
+
+use super::tests::sync_all;
+use super::*;
+
+fn cfg(bug: Bug) -> Config {
+    Config {
+        quiesce_ticks: 4,
+        bug,
+        ..Config::default()
+    }
+}
+
+fn append(prev: u64, entries: Vec<Entry>, commit: u64) -> Input {
+    Input::Recv {
+        from: 0,
+        msg: Msg::Append {
+            term: 1,
+            prev_index: prev,
+            prev_term: u64::from(prev > 0),
+            entries,
+            commit,
+            ctx: 0,
+        },
+    }
+}
+
+fn quiesce(index: u64) -> Input {
+    Input::Recv {
+        from: 0,
+        msg: Msg::Quiesce { term: 1, index },
+    }
+}
+
+fn follower(bug: Bug) -> Raft {
+    let mut r = Raft::new(1, vec![0, 1, 2], cfg(bug), HardState::default(), Vec::new());
+    let entries = (1..=2)
+        .map(|index| Entry {
+            term: 1,
+            index,
+            op: Op::Noop,
+        })
+        .collect();
+    sync_all(&mut r, append(0, entries, 1));
+    r
+}
+
+fn sends(actions: &[Action]) -> Vec<(NodeId, Msg)> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Send { to, msg } => Some((*to, msg.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_follower_behind_the_commit_stays_awake_until_it_holds_it() {
+    let mut r = follower(Bug::None);
+    sync_all(&mut r, quiesce(2));
+    assert!(!r.quiet(), "commit 1 of 2: stays awake");
+    sync_all(&mut r, append(2, Vec::new(), 2));
+    sync_all(&mut r, quiesce(2));
+    assert!(r.quiet());
+    for _ in 0..200 {
+        assert!(sends(&sync_all(&mut r, Input::Tick)).is_empty(), "asleep");
+    }
+}
+
+#[test]
+fn a_follower_that_sleeps_behind_is_caught() {
+    let mut r = follower(Bug::QuiesceUnchecked);
+    sync_all(&mut r, quiesce(2));
+    assert!(
+        r.quiet() && r.commit_index() < 2,
+        "the planted fault sleeps behind"
+    );
+}
+
+#[test]
+fn a_quiet_follower_woken_by_a_pre_vote_grants_it_at_once() {
+    for (bug, grants) in [(Bug::None, true), (Bug::NoWakeOnVote, false)] {
+        let mut r = follower(bug);
+        sync_all(&mut r, append(2, Vec::new(), 2));
+        sync_all(&mut r, quiesce(2));
+        let out = sync_all(
+            &mut r,
+            Input::Recv {
+                from: 2,
+                msg: Msg::PreVote {
+                    term: 2,
+                    last_index: 2,
+                    last_term: 1,
+                },
+            },
+        );
+        let granted = sends(&out)
+            .iter()
+            .any(|(_, m)| matches!(m, Msg::PreVoteReply { granted: true, .. }));
+        assert_eq!(granted, grants, "{bug:?}");
+    }
+}
+
+#[test]
+fn a_call_wakes_a_quiet_follower_and_its_timer_runs_again() {
+    let mut r = follower(Bug::None);
+    sync_all(&mut r, append(2, Vec::new(), 2));
+    sync_all(&mut r, quiesce(2));
+    let out = sync_all(
+        &mut r,
+        Input::Read {
+            req: 1,
+            query: Query::Members,
+        },
+    );
+    assert_eq!(
+        super::tests::reply(&out, 1),
+        Some(Reply::NotLeader(Some(0)))
+    );
+    assert!(!r.quiet());
+    let campaigned = (0..60).any(|_| {
+        sends(&sync_all(&mut r, Input::Tick))
+            .iter()
+            .any(|(_, m)| matches!(m, Msg::PreVote { .. }))
+    });
+    assert!(
+        campaigned,
+        "a woken follower that hears no leader campaigns"
+    );
+}
+
+// Replica 0 of three, elected with 1's vote, its first entry acknowledged
+// by 1 only; 2 has answered nothing.
+fn leader(bug: Bug) -> Raft {
+    let mut r = Raft::new(0, vec![0, 1, 2], cfg(bug), HardState::default(), Vec::new());
+    let mut term = 0;
+    for _ in 0..100 {
+        for (_, m) in sends(&sync_all(&mut r, Input::Tick)) {
+            if let Msg::PreVote { term: t, .. } = m {
+                term = t;
+            }
+        }
+        if term != 0 {
+            break;
+        }
+    }
+    sync_all(
+        &mut r,
+        Input::Recv {
+            from: 1,
+            msg: Msg::PreVoteReply {
+                term,
+                granted: true,
+            },
+        },
+    );
+    sync_all(
+        &mut r,
+        Input::Recv {
+            from: 1,
+            msg: Msg::VoteReply {
+                term,
+                granted: true,
+            },
+        },
+    );
+    assert_eq!(r.role(), Role::Leader);
+    sync_all(&mut r, ack(1, 1, true, 0));
+    assert_eq!(r.commit_index(), 1);
+    r
+}
+
+fn ack(from: NodeId, index: u64, success: bool, ctx: u64) -> Input {
+    Input::Recv {
+        from,
+        msg: Msg::AppendReply {
+            term: 1,
+            success,
+            index,
+            ctx,
+        },
+    }
+}
+
+// Ticks the leader, answering every probe for `answer` as given; returns
+// whom it told to go quiet, if it went quiet.
+fn run_leader(r: &mut Raft, answer: &[(NodeId, u64, bool)]) -> Option<Vec<NodeId>> {
+    for _ in 0..40 {
+        let out = sends(&sync_all(r, Input::Tick));
+        let told: Vec<NodeId> = out
+            .iter()
+            .filter(|(_, m)| matches!(m, Msg::Quiesce { .. }))
+            .map(|(to, _)| *to)
+            .collect();
+        if r.quiet() {
+            return Some(told);
+        }
+        for (to, m) in out {
+            if let Msg::Append { ctx, .. } = m
+                && let Some((_, index, ok)) = answer.iter().find(|(p, _, _)| *p == to)
+            {
+                sync_all(r, ack(to, *index, *ok, ctx));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn a_leader_sleeps_once_its_answering_peers_hold_the_log_and_leaves_the_silent_out() {
+    let mut r = leader(Bug::None);
+    let told = run_leader(&mut r, &[(1, 1, true)]);
+    assert_eq!(told, Some(vec![1]), "2 never answered: it is not told");
+    for _ in 0..100 {
+        assert!(sends(&sync_all(&mut r, Input::Tick)).is_empty());
+    }
+    // A call wakes it: it heartbeats every peer at once.
+    let out = sends(&sync_all(
+        &mut r,
+        Input::Read {
+            req: 1,
+            query: Query::Members,
+        },
+    ));
+    assert!(!r.quiet());
+    assert_eq!(out.len(), 2, "{out:?}");
+}
+
+#[test]
+fn a_leader_with_a_peer_behind_stays_awake_and_the_unchecked_one_is_caught() {
+    let mut r = leader(Bug::None);
+    assert_eq!(run_leader(&mut r, &[(1, 1, true), (2, 0, false)]), None);
+    let mut r = leader(Bug::QuiesceUnchecked);
+    assert!(run_leader(&mut r, &[(1, 1, true), (2, 0, false)]).is_some());
+}
+
+#[test]
+fn quiesce_ticks_zero_never_sleeps() {
+    let mut r = Raft::new(
+        0,
+        vec![0],
+        Config::default(),
+        HardState::default(),
+        Vec::new(),
+    );
+    for _ in 0..500 {
+        sync_all(&mut r, Input::Tick);
+    }
+    assert_eq!(r.role(), Role::Leader);
+    assert!(!r.quiet());
+}

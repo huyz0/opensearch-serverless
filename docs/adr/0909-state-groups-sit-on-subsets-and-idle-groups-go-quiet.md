@@ -65,7 +65,7 @@ A Raft option `quiesce_ticks` (node setting `serverless.state.quiesce_ticks`, re
 
 **Liveness cost:** until G5d, a quiesced group whose leader dies stays leaderless and is not re-replicated until someone touches a follower; a second loss before then can lose its quorum. That is why the default is off until G5d.
 
-**The driver sleeps.** The core exposes `quiet()`; the service's driver thread waits on its condvar with no tick timeout while quiet, so a quiet group costs no thread wake-ups. `Status` reports `quiet`.
+**The driver sleeps.** The core exposes `quiet()`; while quiet and with no call pending, the service's driver thread waits on its condvar for a message or a call, looking up once a second for a stop (instead of every tick), so a quiet group costs one thread wake-up a second. `Status` reports `quiet`.
 
 **Node drivers stop polling idle groups.** The member driver plans a quiet group from the configuration its replica last reported (`Action::Members`, kept by the service) and acts only if the plan has a step. The splitter skips a group whose applied index has not moved since its last check (not merely a quiet one: a write that crossed the threshold and was followed by quiescing must still be seen). Any other periodic query on a data group uses the same test.
 

@@ -103,16 +103,22 @@ pub struct Status {
     pub applied: u64,
     /// The last log index a snapshot covers.
     pub snapshot: u64,
+    /// Whether the group is quiet ([ADR 0909] P5): no heartbeats sent or
+    /// awaited until something wakes it.
+    ///
+    /// [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+    pub quiet: bool,
 }
 
 struct Shared {
-    status: [AtomicU64; 4],
+    status: [AtomicU64; 5],
     queues: Mutex<Queues>,
     wake: Condvar,
     stop: AtomicBool,
     failed: AtomicBool,
     removed: AtomicBool,
     voters: Mutex<Vec<NodeId>>,
+    members: Mutex<Option<oss_state::members::Members>>,
     settings: ServiceSettings,
 }
 
@@ -139,6 +145,7 @@ impl Service {
             failed: AtomicBool::new(false),
             removed: AtomicBool::new(false),
             voters: Mutex::new(Vec::new()),
+            members: Mutex::new(None),
             status: Default::default(),
             settings,
         });
@@ -252,6 +259,7 @@ impl Service {
             term: s[1].load(Ordering::Relaxed),
             applied: s[2].load(Ordering::Relaxed),
             snapshot: s[3].load(Ordering::Relaxed),
+            quiet: s[4].load(Ordering::Relaxed) == 1,
         }
     }
 
@@ -262,6 +270,16 @@ impl Service {
             .voters
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The configuration this replica last reported, read without asking
+    /// the group (a quiet group stays quiet); none until it reports one.
+    pub fn members(&self) -> Option<oss_state::members::Members> {
+        self.shared
+            .members
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
@@ -309,33 +327,15 @@ impl Drop for Service {
 fn report(shared: &Shared, out: &dyn Outbound, m: &oss_state::members::Members, own: NodeId) {
     *shared.voters.lock().unwrap_or_else(PoisonError::into_inner) =
         m.voters.iter().copied().collect();
+    *shared
+        .members
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(m.clone());
     out.members(m, own);
 }
 
-// However the driver ends, a panic included: the queues close, whatever
-// waits is turned away, and a panic counts as a failure so the node starts
-// the group again.
-struct Exit(Arc<Shared>);
-
-impl Drop for Exit {
-    fn drop(&mut self) {
-        if thread::panicking() {
-            self.0.failed.store(true, Ordering::SeqCst);
-        }
-        let rest = {
-            let mut q = self.0.queues.lock().unwrap_or_else(PoisonError::into_inner);
-            q.closed = true;
-            q.peers.clear();
-            q.peer_bytes = 0;
-            q.call_bytes = 0;
-            export::refuse(std::mem::take(&mut q.exports));
-            std::mem::take(&mut q.calls)
-        };
-        for call in rest {
-            call.slot.put(Reply::NotLeader(None));
-        }
-    }
-}
+/// How long a quiet driver sleeps between looks at the stop flag.
+const QUIET_WAIT: Duration = Duration::from_secs(1);
 
 fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let tick = shared.settings.tick;
@@ -349,8 +349,19 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     while !shared.stop.load(Ordering::SeqCst) {
         let (peers, calls, exports) = {
             let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
-            if q.peers.is_empty() && q.calls.is_empty() && q.exports.is_empty() {
-                let wait = next_tick.saturating_duration_since(Instant::now());
+            if q.peers.is_empty()
+                && q.calls.is_empty()
+                && q.exports.is_empty()
+                && !shared.stop.load(Ordering::SeqCst)
+            {
+                // A quiet group has no tick to keep: it sleeps until a
+                // message, call or export arrives, looking up once a second
+                // for a stop.
+                let wait = if host.raft().quiet() && pending.is_empty() {
+                    QUIET_WAIT
+                } else {
+                    next_tick.saturating_duration_since(Instant::now())
+                };
                 if !wait.is_zero() {
                     q = shared
                         .wake
@@ -447,6 +458,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             raft.term(),
             raft.applied_index(),
             raft.snapshot_index(),
+            u64::from(raft.quiet()),
         ];
         for (slot, v) in shared.status.iter().zip(values) {
             slot.store(v, Ordering::Relaxed);
@@ -484,8 +496,10 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
 }
 
 mod bounds;
+mod exit;
 mod export;
 use bounds::{admits, call_bytes};
+use exit::Exit;
 
 #[cfg(test)]
 mod queue_tests;

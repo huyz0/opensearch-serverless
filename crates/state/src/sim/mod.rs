@@ -13,6 +13,7 @@ mod config;
 mod disk;
 pub mod lin;
 mod members;
+mod quiet;
 pub mod rng;
 mod snaps;
 mod store;
