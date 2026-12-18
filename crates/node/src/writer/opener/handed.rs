@@ -35,8 +35,8 @@ impl HeadOpener {
         let Some(local) = gates.on_disks_store() else {
             return Ok(None);
         };
-        let Some(register) = read_register(self.store.as_ref(), &self.base, at, self.buffer_bytes)
-        else {
+        let registers = self.descriptors.registers().as_ref();
+        let Some(register) = read_register(registers, &self.base, at, self.buffer_bytes) else {
             return Ok(None);
         };
         // A commit past the standby's bound keeps no standby: nothing is

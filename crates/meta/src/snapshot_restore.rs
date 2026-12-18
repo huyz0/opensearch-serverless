@@ -12,6 +12,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, SwapOutcome};
 use oss_format::{
     EMPTY_SETTINGS, FileLocation, FormatError, IndexRecord, ManifestEntry, RestoreIndex,
@@ -98,6 +99,8 @@ pub struct CopyBuffers<'b> {
 /// Restores indices of shallow snapshots under one deployment's base.
 pub struct SnapshotRestorer {
     pub(crate) store: Arc<dyn BlobStore>,
+    /// The commit registers a restore creates: by default the object store's.
+    pub(crate) state: Arc<dyn StateStore>,
     pub(crate) base: String,
 }
 
@@ -106,10 +109,20 @@ impl SnapshotRestorer {
     #[must_use]
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Self {
         Self {
+            // ALLOC: one adapter, once a node.
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
             store,
             // ALLOC: one base path, once a node.
             base: base.to_owned(),
         }
+    }
+
+    /// This restorer, creating commit registers in `state` instead of the object
+    /// store's registers; every node of a deployment must use the same.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Creates `target` with `uuid` from `source`, then copies and lands
@@ -343,8 +356,8 @@ impl SnapshotRestorer {
         }
         let manifest = encode_manifest(1, None, &entries, -1, -1)?;
         let landed = self
-            .store
-            .create_register(&to.manifest_key(&self.base)?, &manifest)?;
+            .state
+            .create(&to.manifest_key(&self.base)?, &manifest)?;
         match landed {
             SwapOutcome::Applied(_) => Ok(()),
             SwapOutcome::Conflict(_) => Err(RestoreError::Conflict { shard: shard.shard }),

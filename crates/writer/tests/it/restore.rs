@@ -35,6 +35,11 @@ fn shard(dir: &ByteBuffersDirectory, term: i64) -> Shard<'_> {
     Shard::new(dir, w, mapping(), term, Box::new(|| 0)).expect("shard")
 }
 
+/// The object store's own registers, as a deployment on the bucket has.
+fn regs(st: &Arc<Emulator>) -> oss_blob::state::BlobState {
+    oss_blob::state::BlobState::new(Arc::clone(st) as Arc<dyn oss_blob::BlobStore>)
+}
+
 fn store() -> Arc<Emulator> {
     Arc::new(Emulator::new(1 << 30, 7))
 }
@@ -78,7 +83,7 @@ fn a_shard_opened_over_the_restored_commit_holds_its_documents_and_carries_on() 
     let st = store();
     let (_, _) = published(&st, &["a", "b", "c"]);
     let dir = ByteBuffersDirectory::new();
-    let restored = restore(&*st, "", &SHARD, &dir, &mut buf())
+    let restored = restore(&regs(&st), &*st, "", &SHARD, &dir, &mut buf())
         .expect("restores")
         .expect("a commit");
     assert_eq!(restored.term, 3);
@@ -95,7 +100,7 @@ fn every_file_of_the_commit_is_restored_with_its_bytes() {
     let st = store();
     let (source, files) = published(&st, &["a", "b"]);
     let dir = ByteBuffersDirectory::new();
-    restore(&*st, "", &SHARD, &dir, &mut buf()).expect("restores");
+    restore(&regs(&st), &*st, "", &SHARD, &dir, &mut buf()).expect("restores");
     assert!(!files.is_empty());
     for name in &files {
         assert_eq!(bytes(&dir, name), bytes(&source, name), "{name}");
@@ -112,7 +117,7 @@ fn a_restore_reads_the_register_once_and_each_blob_once() {
         st.meter().count(S3Op::List),
     );
     let dir = ByteBuffersDirectory::new();
-    restore(&*st, "", &SHARD, &dir, &mut buf()).expect("restores");
+    restore(&regs(&st), &*st, "", &SHARD, &dir, &mut buf()).expect("restores");
     let gets = st.meter().count(S3Op::Get) + st.meter().count(S3Op::GetRange) - before.0;
     // Three segments, so three blobs, and the register read.
     assert_eq!(gets, 4, "the register and a GET a blob");
@@ -124,7 +129,7 @@ fn a_restore_reads_the_register_once_and_each_blob_once() {
 fn a_shard_with_no_register_restores_nothing_and_reads_no_blob() {
     let st = store();
     let dir = ByteBuffersDirectory::new();
-    let got = restore(&*st, "", &SHARD, &dir, &mut buf()).expect("restores");
+    let got = restore(&regs(&st), &*st, "", &SHARD, &dir, &mut buf()).expect("restores");
     assert!(got.is_none());
     assert!(dir.list_all().expect("lists").is_empty());
     assert_eq!(
@@ -155,6 +160,6 @@ fn a_blob_that_ends_before_its_files_do_is_refused() {
     st.put(&packed.key, &mut SliceSource::new(short), &mut [0u8; 16])
         .expect("overwrites");
     let dir = ByteBuffersDirectory::new();
-    let got = restore(&*st, "", &SHARD, &dir, &mut buf());
+    let got = restore(&regs(&st), &*st, "", &SHARD, &dir, &mut buf());
     assert!(matches!(got, Err(RestoreError::Short(_))), "{got:?}");
 }

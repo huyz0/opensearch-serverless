@@ -98,14 +98,17 @@ fn a_known_length_last_file_the_stream_did_not_fill_is_not_finished() {
 
 #[test]
 fn a_manifest_that_fits_the_first_buffer_is_read_in_one_request() {
-    let st = Emulator::new(1 << 20, 3);
+    let st = std::sync::Arc::new(Emulator::new(1 << 20, 3));
     st.create_register("m", b"{}").expect("created");
+    let registers = oss_blob::state::BlobState::new(st.clone());
     let before = st.meter().total();
-    let (value, generation) = read_manifest(&st, "m").expect("read").expect("there");
+    let (value, generation) = read_manifest(&registers, "m")
+        .expect("read")
+        .expect("there");
     assert_eq!(value, b"{}");
     assert!(generation > 0);
     assert_eq!(st.meter().total() - before, 1);
-    assert!(read_manifest(&st, "none").expect("read").is_none());
+    assert!(read_manifest(&registers, "none").expect("read").is_none());
 }
 
 #[test]

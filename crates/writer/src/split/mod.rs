@@ -233,7 +233,10 @@ pub fn build_with_format(
         uuid: index.uuid,
         shard: old,
     };
-    let source = restore(store.as_ref(), base, &shard, &source_dir, buf)
+    // The source's commit register on the object store: a split is not yet
+    // given the deployment's register store (docs/specs/metadata-on-state).
+    let registers = oss_blob::state::BlobState::new(Arc::clone(store));
+    let source = restore(&registers, store.as_ref(), base, &shard, &source_dir, buf)
         .map_err(SplitError::Restore)?
         .ok_or(SplitError::NothingPublished(old))?;
     let infos = segment_infos::read_latest(&source_dir).map_err(|e| engine(&e))?;

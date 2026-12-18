@@ -5,6 +5,7 @@
 
 use lucene_store::ByteBuffersDirectory;
 use oss_blob::BlobStore;
+use oss_blob::state::StateStore;
 use oss_format::{CommitManifest, ShardRef};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_writer::takeover::{Reads, restore_value_as};
@@ -45,11 +46,11 @@ impl std::fmt::Debug for Standby {
     }
 }
 
-/// Restores the commit `at`'s register names into a new standby, reading
-/// the register through a buffer of `buffer_bytes`: one register GET, then
-/// one ranged GET a blob. The commit's bytes are reserved from `budget`'s
-/// open-indexes pool before any is read, and at most `max_bytes` are
-/// restored.
+/// Restores the files that the commit register of `at` (in `registers`)
+/// names into a new standby, reading the register through a buffer of
+/// `buffer_bytes`: one register read, then one ranged GET a blob. The
+/// commit's bytes are reserved from `budget`'s open-indexes pool before any
+/// is read, and at most `max_bytes` are restored.
 ///
 /// `None` when no standby is kept for it: no commit to restore, a file of
 /// unknown length, a commit past `max_bytes`, or the read or restore
@@ -59,13 +60,14 @@ impl std::fmt::Debug for Standby {
 ///
 /// No memory for it in the pool: the prepare is refused.
 pub(in crate::writer) fn restore_standby(
+    registers: &dyn StateStore,
     store: &dyn BlobStore,
     base: &str,
     at: &ShardRef<'_>,
     buffer_bytes: usize,
     budget: (&MemoryBudget, u64),
 ) -> Result<Option<Standby>, String> {
-    let Some(register) = read_register(store, base, at, buffer_bytes) else {
+    let Some(register) = read_register(registers, base, at, buffer_bytes) else {
         return Ok(None);
     };
     standby_from(
@@ -82,7 +84,7 @@ pub(in crate::writer) fn restore_standby(
 /// `buffer_bytes` and kept at the manifest's length: its bytes and
 /// generation; `None` with no commit or a failed read.
 pub(in crate::writer) fn read_register(
-    store: &dyn BlobStore,
+    registers: &dyn StateStore,
     base: &str,
     at: &ShardRef<'_>,
     buffer_bytes: usize,
@@ -90,7 +92,7 @@ pub(in crate::writer) fn read_register(
     let key = at.manifest_key(base).ok()?;
     // ALLOC: one buffer a standby restored, buffer_bytes.
     let mut buf = vec![0u8; buffer_bytes];
-    let read = store.read_register(&key, &mut buf).ok()??;
+    let read = registers.read(&key, &mut buf).ok()??;
     buf.truncate(read.len);
     // Kept with the standby: the manifest's length, not the read buffer's.
     buf.shrink_to_fit();

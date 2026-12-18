@@ -126,6 +126,8 @@ fn whole(term_dir: &str) -> FileLocation<'_> {
 
 #[path = "gc/checkpoint.rs"]
 mod checkpoint;
+#[path = "gc/registers.rs"]
+mod registers;
 
 #[test]
 fn an_unreferenced_blob_of_an_older_term_goes_on_the_second_sweep_not_the_first() {

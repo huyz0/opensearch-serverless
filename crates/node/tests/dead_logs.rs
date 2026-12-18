@@ -89,7 +89,13 @@ fn a_dead_nodes_log_is_collected_once_a_successor_has_published_all_of_it() {
         shard: 0,
     };
     assert_eq!(
-        commit_checkpoint(store.as_ref(), "", &at).expect("reads"),
+        commit_checkpoint(
+            &oss_blob::state::BlobState::new(store.clone()),
+            store.as_ref(),
+            "",
+            &at
+        )
+        .expect("reads"),
         Some(Some(1)),
         "b was published under the new term"
     );

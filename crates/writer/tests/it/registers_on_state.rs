@@ -1,14 +1,14 @@
-//! docs/specs/metadata-on-state/SPEC.md AC-7: a shard's commit register,
-//! the takeover's head writes and the bucket registers go through a state
-//! store when one is given: none reaches the object store, which keeps only
-//! the segment data.
+//! docs/specs/metadata-on-state/SPEC.md AC-7, AC-10: a shard's commit
+//! register (published, and restored from by a takeover), the takeover's head
+//! writes and the bucket registers go through a state store when one is
+//! given: none reaches the object store, which keeps only the segment data.
 
 use std::sync::Arc;
 
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
-use oss_blob::state::{MemState, StateStore};
+use oss_blob::state::{BlobState, MemState, StateStore};
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_cluster::heads::shard_head_key;
 use oss_format::{BucketManifest, CommitManifest, ShardHead, ShardRef};
@@ -16,7 +16,7 @@ use oss_writer::bucket::{BucketStore, ManifestWrite};
 use oss_writer::index::{Expect, Shard};
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::{OwnRegister, ShardPublisher};
-use oss_writer::takeover::{HeadWriters, Settled};
+use oss_writer::takeover::{HeadWriters, Settled, commit_checkpoint, restore};
 
 const SHARD: ShardRef<'static> = ShardRef {
     index: "logs",
@@ -75,6 +75,34 @@ fn a_publish_swaps_the_commit_register_in_state_and_puts_only_segments() {
     let bytes = value(&mem, &key).unwrap();
     let held = CommitManifest::parse(&bytes).unwrap();
     assert_eq!(held.term, 3);
+    // A takeover restores the commit from the same registers, and finds
+    // none in the object store's own.
+    let into = ByteBuffersDirectory::new();
+    let restored = restore(&*mem, &*blob, "", &SHARD, &into, &mut vec![0u8; 4096])
+        .unwrap()
+        .expect("a commit");
+    assert_eq!(restored.term, 3);
+    let bucket = BlobState::new(Arc::clone(&blob) as Arc<dyn BlobStore>);
+    let none = restore(
+        &bucket,
+        &*blob,
+        "",
+        &SHARD,
+        &ByteBuffersDirectory::new(),
+        &mut vec![0u8; 4096],
+    );
+    assert!(none.unwrap().is_none());
+    // The checkpoint a takeover reads comes from the same registers.
+    assert!(
+        commit_checkpoint(&*mem, &*blob, "", &SHARD)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        commit_checkpoint(&bucket, &*blob, "", &SHARD)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

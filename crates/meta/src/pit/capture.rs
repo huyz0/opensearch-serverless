@@ -283,11 +283,7 @@ impl PointInTimeStore {
     ) -> Result<PitShard, CaptureError> {
         let at = ShardRef { index, uuid, shard };
         let key = at.manifest_key(&self.base).map_err(MetaError::Format)?;
-        let Some(read) = self
-            .store
-            .read_register(&key, buf)
-            .map_err(MetaError::Blob)?
-        else {
+        let Some(read) = self.state.read(&key, buf).map_err(MetaError::Blob)? else {
             return Err(CaptureError::NothingPublished(shard));
         };
         let manifest = CommitManifest::parse(buf.get(..read.len).unwrap_or_default())
@@ -306,11 +302,7 @@ impl PointInTimeStore {
         buf: &mut [u8],
     ) -> Result<PitShard, CaptureError> {
         let key = bucket_manifest_key(&self.base, bucket).map_err(MetaError::Format)?;
-        let Some(read) = self
-            .store
-            .read_register(&key, buf)
-            .map_err(MetaError::Blob)?
-        else {
+        let Some(read) = self.state.read(&key, buf).map_err(MetaError::Blob)? else {
             return Err(CaptureError::NothingPublished(shard));
         };
         // ALLOC: the member's name and commit, at most the register's size, once a capture.
