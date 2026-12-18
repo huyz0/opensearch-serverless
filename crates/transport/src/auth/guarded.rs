@@ -12,21 +12,43 @@ use crate::stream::Output;
 pub struct Guarded<H> {
     auth: Arc<Authenticator>,
     inner: H,
+    /// Whether a request is accepted once only (the replay cache).
+    once: bool,
 }
 
 impl<H> Guarded<H> {
     /// Guards `inner` with `auth`.
     pub fn new(auth: Arc<Authenticator>, inner: H) -> Self {
-        Self { auth, inner }
+        Self {
+            auth,
+            inner,
+            once: true,
+        }
+    }
+
+    /// Guards `inner` with `auth`, accepting a request again within the
+    /// window ([`Authenticator::verify_redelivery_safe`]): only for a
+    /// handler that takes a redelivered request as the network's duplicate,
+    /// such as a Raft replica message, whose rate would otherwise fill the
+    /// replay cache every other action needs.
+    pub fn redelivery_safe(auth: Arc<Authenticator>, inner: H) -> Self {
+        Self {
+            auth,
+            inner,
+            once: false,
+        }
     }
 
     fn verify(&self, request: &Request<'_>) -> Result<(), RemoteException> {
-        self.auth.verify(
-            request.action,
-            request.message,
-            request.variable.header(MAC_HEADER),
-            &request.variable.request_headers,
-        )
+        let header = request.variable.header(MAC_HEADER);
+        let headers = &request.variable.request_headers;
+        if self.once {
+            self.auth
+                .verify(request.action, request.message, header, headers)
+        } else {
+            self.auth
+                .verify_redelivery_safe(request.action, request.message, header, headers)
+        }
     }
 }
 
