@@ -65,6 +65,30 @@ impl NodeGroups {
         self.roster.members()
     }
 
+    /// The nodes most likely to hold `group`, most likely first: its
+    /// places in the pool (data groups), then every node the roster names.
+    #[must_use]
+    pub fn holders(&self, group: u64) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if group != ROOT
+            && let (_, Some(pool)) = self.places.pool()
+        {
+            out.extend(Places::likely(&pool, group).into_iter().map(|(_, n)| n));
+        }
+        for (_, n) in self.roster.members() {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+        out
+    }
+
+    /// The link calls go over.
+    #[must_use]
+    pub fn peer(&self) -> Arc<dyn Peer> {
+        Arc::clone(&self.peer)
+    }
+
     fn client(&self, group: u64) -> Arc<Group> {
         let mut map = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
         if map.len() >= MAX_CLIENTS && !map.contains_key(&group) {

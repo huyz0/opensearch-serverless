@@ -1,8 +1,10 @@
 //! Backups of the state role's groups ([ADR 0910]): the node leading the
-//! root group exports each group it holds, checks that the snapshots tile
+//! root group exports each group it holds, asks each other group's leader
+//! to export and upload its own ([ADR 0909] P7), checks that the snapshots tile
 //! the key space, uploads the ones that changed and writes a set naming
 //! them. A round with no change makes no request.
 //!
+//! [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
 //! [ADR 0910]: ../../../../docs/adr/0910-the-state-role-backs-up-its-groups-to-an-object-store.md
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -10,15 +12,20 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use oss_blob::{BlobError, ChunkSource, CreateOutcome, SliceSource};
+use oss_blob::{CreateOutcome, SliceSource};
 use oss_state::backup::{self as sets, Entry, Manifest};
-use oss_state::disk::DiskFile;
 use oss_state::host::Export;
 use oss_state::ranges::ROOT;
 
 use super::GroupSet;
 
+mod holder;
+mod remote;
 mod target;
+mod upload;
+mod wire;
+pub use holder::{BackupHandler, Exporter, ExporterSlot};
+pub use remote::Remote;
 pub use target::Target;
 
 /// Bytes read from a snapshot file, or into a download, at a time.
@@ -42,55 +49,6 @@ pub enum Round {
     Retry(String),
 }
 
-// A snapshot file as a PUT body.
-struct FileSource<'a> {
-    file: &'a dyn DiskFile,
-    len: u64,
-    at: u64,
-}
-
-impl ChunkSource for FileSource<'_> {
-    fn len(&self) -> u64 {
-        self.len
-    }
-
-    fn fill(&mut self, buf: &mut [u8]) -> oss_blob::BlobResult<usize> {
-        let left = self.len.saturating_sub(self.at);
-        let n = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
-        let part = buf
-            .get_mut(..n)
-            .ok_or(BlobError::Stream("buffer shorter than its length"))?;
-        self.file
-            .read_at(self.at, part)
-            .map_err(|_| BlobError::Stream("the snapshot file could not be read"))?;
-        self.at = self.at.saturating_add(n as u64);
-        Ok(n)
-    }
-
-    fn rewind(&mut self) -> oss_blob::BlobResult<()> {
-        self.at = 0;
-        Ok(())
-    }
-}
-
-// CRC32 of a whole file, read in chunks.
-fn crc_of(file: &dyn DiskFile, len: u64) -> Result<u32, String> {
-    let mut h = crc32fast::Hasher::new();
-    let mut buf = vec![0; CHUNK];
-    let mut at = 0u64;
-    while at < len {
-        let n = usize::try_from(len.saturating_sub(at))
-            .unwrap_or(CHUNK)
-            .min(CHUNK);
-        let part = buf.get_mut(..n).ok_or("a chunk past its buffer")?;
-        file.read_at(at, part)
-            .map_err(|e| format!("reading a snapshot: {e}"))?;
-        h.update(part);
-        at = at.saturating_add(n as u64);
-    }
-    Ok(h.finalize())
-}
-
 /// One node's backups: the sets it knows of and how to make the next.
 pub struct Runner {
     groups: Arc<GroupSet>,
@@ -102,6 +60,10 @@ pub struct Runner {
     kept: Option<VecDeque<Manifest>>,
     // The newest set number seen.
     seq: u64,
+    // Exports of the groups this node does not hold.
+    remote: Option<Remote>,
+    // Set when the backup stops: a round waiting on remote exports ends.
+    halt: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Runner {
@@ -116,7 +78,16 @@ impl Runner {
             max_bytes,
             kept: None,
             seq: 0,
+            remote: None,
+            halt: Arc::default(),
         }
+    }
+
+    /// The runner, asking each group it does not hold of its own leader.
+    #[must_use]
+    pub fn with_remote(mut self, remote: Remote) -> Self {
+        self.remote = Some(remote);
+        self
     }
 
     /// Runs one round.
@@ -131,6 +102,11 @@ impl Runner {
         if self.kept.is_none() {
             self.load_kept()?;
         }
+        let prev = self.kept.as_ref().and_then(|k| k.back()).cloned();
+        let far = match self.export_remote(prev.as_ref()) {
+            Ok(f) => f,
+            Err(why) => return Ok(Round::Retry(why)),
+        };
         let exports = match self.export_all() {
             Ok(e) => e,
             Err(why) => return Ok(Round::Retry(why)),
@@ -145,22 +121,42 @@ impl Runner {
             .iter()
             .filter(|(g, _)| **g != ROOT)
             .map(|(g, e)| (*g, e.range.clone()))
+            .chain(far.iter().map(|(g, got)| (*g, got.range.clone())))
             .collect();
         let unnamed = match sets::tiles(&map, &ranges) {
             Ok(u) => u,
             Err(gap) => return Ok(Round::Retry(format!("{gap:?}"))),
         };
-        let prev = self.kept.as_ref().and_then(|k| k.back()).cloned();
-        let mut entries = Vec::new();
+        let mut entries = BTreeMap::new();
         let mut changed = prev.is_none();
+        let before_of = |group: u64| {
+            prev.as_ref()
+                .and_then(|p| p.groups.iter().find(|e| e.group == group))
+        };
+        for (group, got) in &far {
+            if unnamed.contains(group) {
+                continue;
+            }
+            let entry = match (&got.entry, before_of(*group)) {
+                (None, Some(before)) => before.clone(),
+                (Some(e), before) if before.is_none_or(|b| b.index <= e.index) => {
+                    changed = true;
+                    e.clone()
+                }
+                _ => {
+                    return Ok(Round::Retry(format!(
+                        "group {group} is behind the last set"
+                    )));
+                }
+            };
+            entries.insert(*group, entry);
+        }
         for (group, export) in &exports {
             if unnamed.contains(group) {
                 continue;
             }
             let key = sets::object_key(*group, &export.meta);
-            let before = prev
-                .as_ref()
-                .and_then(|p| p.groups.iter().find(|e| e.group == *group));
+            let before = before_of(*group);
             if before.is_some_and(|e| e.index > export.meta.index) {
                 // This replica is behind the set before (a follower that
                 // lags its leader): a set never goes back in time, and an
@@ -170,11 +166,11 @@ impl Runner {
                 )));
             }
             if let Some(e) = before.filter(|e| e.key == key) {
-                entries.push(e.clone());
+                entries.insert(*group, e.clone());
                 continue;
             }
             changed = true;
-            entries.push(self.upload(*group, key, export)?);
+            entries.insert(*group, upload::upload(&self.target, *group, key, export)?);
         }
         let same_groups = prev
             .as_ref()
@@ -188,7 +184,42 @@ impl Runner {
             self.kept = None;
             return Ok(Round::NotLeader);
         }
-        self.write_set(entries)
+        self.write_set(entries.into_values().collect())
+    }
+
+    // The snapshots of the groups the root map names that this node does
+    // not hold, each from its own leader; none without remote exports.
+    fn export_remote(&self, prev: Option<&Manifest>) -> Result<BTreeMap<u64, remote::Got>, String> {
+        let Some(remote) = self.remote.as_ref() else {
+            return Ok(BTreeMap::new());
+        };
+        let service = self
+            .groups
+            .get(ROOT)
+            .and_then(|e| e.slot.get())
+            .ok_or_else(|| "the root group is not running here".to_owned())?;
+        // The map as of now: a group it gains before the root's own export
+        // at the end of the round is a gap, and the round is tried again.
+        let root = service.export(EXPORT_WAIT)?;
+        let kv = oss_state::snapshot::load_file(root.file.as_ref(), self.max_bytes, 0)
+            .ok_or_else(|| "the root snapshot does not read back".to_owned())?;
+        let held = self.held();
+        let mut far: Vec<u64> = sets::root_map(&kv.kv)
+            .into_values()
+            .filter(|g| *g != ROOT && !held.contains(g))
+            .collect();
+        far.sort_unstable();
+        far.dedup();
+        let want: Vec<(u64, Option<&Entry>)> = far
+            .iter()
+            .map(|g| {
+                (
+                    *g,
+                    prev.and_then(|p| p.groups.iter().find(|e| e.group == *g)),
+                )
+            })
+            .collect();
+        remote.collect(&want, &self.halt)
     }
 
     fn leads(&self) -> bool {
@@ -198,9 +229,24 @@ impl Runner {
             .is_some_and(|s| s.status().leader)
     }
 
-    // Every group's snapshot, data groups first and the root last.
-    fn export_all(&self) -> Result<BTreeMap<u64, Export>, String> {
+    // The groups exported here: all this node holds without remote
+    // exports; with them only those it leads (a follower may lag the last
+    // set), the rest asked of their leaders.
+    fn held(&self) -> Vec<u64> {
         let mut ids = self.groups.ids();
+        let remote = self.remote.is_some();
+        ids.retain(|g| {
+            let service = self.groups.get(*g).and_then(|e| e.slot.get());
+            service.is_some_and(|s| {
+                !s.failed() && !s.removed() && (!remote || *g == ROOT || s.status().leader)
+            })
+        });
+        ids
+    }
+
+    // Every held group's snapshot, data groups first and the root last.
+    fn export_all(&self) -> Result<BTreeMap<u64, Export>, String> {
+        let mut ids = self.held();
         ids.sort_unstable_by_key(|g| (*g == ROOT, *g));
         let mut out = BTreeMap::new();
         for group in ids {
@@ -215,32 +261,6 @@ impl Runner {
             out.insert(group, export);
         }
         Ok(out)
-    }
-
-    fn upload(&self, group: u64, key: String, export: &Export) -> Result<Entry, String> {
-        let file = export.file.as_ref();
-        let crc = crc_of(file, export.len)?;
-        let mut body = FileSource {
-            file,
-            len: export.len,
-            at: 0,
-        };
-        let mut buf = vec![0; CHUNK];
-        // A file already there under this key is the same group at the same
-        // index, term and digest: the same registers.
-        self.target
-            .store
-            .create_if_absent(&self.target.key(&key), &mut body, &mut buf)
-            .map_err(|e| format!("uploading group {group}: {e}"))?;
-        Ok(Entry {
-            group,
-            index: export.meta.index,
-            term: export.meta.term,
-            digest: export.meta.digest,
-            len: export.len,
-            crc,
-            key,
-        })
     }
 
     fn write_set(&mut self, groups: Vec<Entry>) -> Result<Round, String> {
@@ -341,9 +361,51 @@ impl Runner {
     }
 }
 
+/// Starts this node's backup: the runner, which writes sets while this node
+/// leads the root group and asks each group it does not hold of that
+/// group's own leader through `over`, and the exporter answering such asks
+/// for the groups this node leads.
+///
+/// # Errors
+/// A thread could not be spawned.
+pub fn backup_on(
+    groups: &Arc<GroupSet>,
+    target: Target,
+    config: &super::settings::backup::BackupConfig,
+    max_bytes: usize,
+    over: super::NodeGroups,
+) -> std::io::Result<Backup> {
+    let fingerprint = config.target.as_ref().map_or(0, Target::fingerprint);
+    let exporter = Exporter::start(
+        Arc::clone(groups),
+        target.clone(),
+        fingerprint,
+        config.interval.checked_div(2).unwrap_or_default(),
+    )?;
+    let runner = Runner::new(Arc::clone(groups), target, config.keep, max_bytes)
+        .with_remote(Remote::new(Arc::new(over), fingerprint));
+    Ok(Backup::start(runner, config.interval)?.serving(exporter, groups.exporter()))
+}
+
+/// The byte form of an ask to export `group` to the target `print` names.
+#[cfg(test)]
+pub(super) fn wire_ask(group: u64, print: u64) -> Vec<u8> {
+    wire::Ask {
+        group,
+        have_index: 0,
+        have_key: String::new(),
+        target: print,
+    }
+    .encode()
+}
+
 /// A thread running a [`Runner`] every interval.
 pub struct Backup {
     stop: Arc<(Mutex<bool>, Condvar)>,
+    // Ends a round waiting on remote exports.
+    halt: Arc<std::sync::atomic::AtomicBool>,
+    // The exporter answering other nodes' asks, and where it sits.
+    exporter: Option<(Arc<Exporter>, Arc<ExporterSlot>)>,
     last: Arc<Mutex<Option<Result<Round, String>>>>,
     join: Mutex<Option<JoinHandle<()>>>,
 }
@@ -354,6 +416,7 @@ impl Backup {
     /// # Errors
     /// The thread could not be spawned.
     pub fn start(mut runner: Runner, every: Duration) -> std::io::Result<Self> {
+        let halt = Arc::clone(&runner.halt);
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let last = Arc::new(Mutex::new(None));
         let (s, l) = (Arc::clone(&stop), Arc::clone(&last));
@@ -380,9 +443,20 @@ impl Backup {
             })?;
         Ok(Self {
             stop,
+            halt,
+            exporter: None,
             last,
             join: Mutex::new(Some(join)),
         })
+    }
+
+    /// The backup, with `exporter` answering the root leader's asks for
+    /// the groups this node leads from `slot` until it stops.
+    #[must_use]
+    pub fn serving(mut self, exporter: Arc<Exporter>, slot: Arc<ExporterSlot>) -> Self {
+        *slot.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&exporter));
+        self.exporter = Some((exporter, slot));
+        self
     }
 
     /// What the last round did, if one ran.
@@ -396,6 +470,11 @@ impl Backup {
 
     /// Stops the thread and waits for it (a round in progress finishes).
     pub fn stop(&self) {
+        self.halt.store(true, std::sync::atomic::Ordering::Release);
+        if let Some((exporter, slot)) = &self.exporter {
+            slot.write().unwrap_or_else(PoisonError::into_inner).take();
+            exporter.stop();
+        }
         let (lock, cv) = &*self.stop;
         *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
         cv.notify_all();

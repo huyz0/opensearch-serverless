@@ -23,6 +23,7 @@ pub struct GroupSet {
     map: RwLock<HashMap<u64, GroupEntry>>,
     joiner: RwLock<Option<Arc<dyn super::handlers::Joiner>>>,
     first: std::sync::atomic::AtomicU64,
+    exporter: Arc<super::backup::ExporterSlot>,
 }
 
 impl Default for GroupSet {
@@ -31,6 +32,7 @@ impl Default for GroupSet {
             map: RwLock::default(),
             joiner: RwLock::default(),
             first: std::sync::atomic::AtomicU64::new(super::FIRST_RANGE),
+            exporter: Arc::default(),
         }
     }
 }
@@ -46,6 +48,15 @@ impl GroupSet {
     pub fn set_first_range(&self, group: u64) {
         self.first
             .store(group, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Where this node's backup exporter sits once its target is known
+    /// ([ADR 0909] P7): the backup action's handler reads it.
+    ///
+    /// [ADR 0909]: ../../../../docs/adr/0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md
+    #[must_use]
+    pub fn exporter(&self) -> Arc<super::backup::ExporterSlot> {
+        Arc::clone(&self.exporter)
     }
 
     /// A set holding one group.

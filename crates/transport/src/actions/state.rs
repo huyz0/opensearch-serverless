@@ -18,6 +18,11 @@ pub const REPLICA_ACTION: &str = "internal:serverless/state/replica";
 /// `internal:serverless/state/call`.
 pub const CALL_ACTION: &str = "internal:serverless/state/call";
 
+/// `internal:serverless/state/backup`: the root group's leader asks a data
+/// group's leader to export and upload its snapshot for a backup set; the
+/// answer comes at once and the work goes on until asked again.
+pub const BACKUP_ACTION: &str = "internal:serverless/state/backup";
+
 /// Both actions, for registering and for lanes.
 pub const ACTIONS: [&str; 2] = [REPLICA_ACTION, CALL_ACTION];
 

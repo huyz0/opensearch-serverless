@@ -14,5 +14,6 @@ pub const QUIESCE_TICKS: LongSetting = LongSetting::new(
     Scope::Node,
     "Ticks a state data group's leader must be idle before the group goes quiet: no heartbeats \
      and no timers until a call or message wakes it; 0 never. The root group never goes quiet. \
-     Off by default: a quiet group whose leader dies elects again only when next called.",
+     Off by default: a quiet group notices a leader whose node left the fleet view, but not a \
+     wedged leader on a live node or a lost follower, until something calls it.",
 );

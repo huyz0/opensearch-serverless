@@ -72,7 +72,7 @@ What exists ([ADR 0903](0903-the-state-role-persists-a-wal-and-snapshots.md) to 
 - Limits: the shifts stay ahead of the lost cluster only while it ran fewer than 2^32 log entries or terms per group after the set was taken; restoring an older set into a cluster that was itself restored is safe under the same bound. A forced snapshot per changed group per interval also changes the snapshot cadence from `snapshot_every` alone: a lagging follower is sent a snapshot sooner.
 - One more node thread, active only on the leader of group 1. A forced snapshot per changed group per interval: the snapshot scan blocks that group's applies while it runs (ADR 0903), so the default interval is long (15 minutes) and the setting says so.
 - The backup holds every register, so it inherits their sensitivity: the bucket must be as protected as the cluster's own. Encryption at rest is the store's (SSE); not added here.
-- Open: an export by the holder of each group once ranges are placed (G5); a restore drill measured on RustFS at gate scale; a restore check that compares a set against a live cluster.
+- Done (ADR 0909 P7): a group the root's leader does not hold is exported and uploaded by that group's own leader. Open: a restore drill measured on RustFS at gate scale; a restore check that compares a set against a live cluster.
 
 ## Review
 

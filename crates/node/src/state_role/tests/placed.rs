@@ -99,9 +99,18 @@ fn spread_children(pool: &Pool) -> (u64, u64) {
     panic!("no spread");
 }
 
-#[test]
-fn ranges_spread_over_a_pool_of_five_and_a_client_outside_it_finds_every_key() {
-    let mut cluster = Cluster::with_spares("placed", settings(), 3);
+// Six nodes: group 1 and three ranges on nodes 0 to 2, then the pool
+// `FIVE` written and the ranges placed on it, so no node holds them all.
+pub(super) struct Spread {
+    pub(super) cluster: Cluster,
+    pub(super) ids: [u64; 3],
+    pub(super) keys: Vec<String>,
+    pub(super) drivers: Vec<super::super::MemberDriver>,
+    map: Vec<(String, u64)>,
+}
+
+pub(super) fn spread(tag: &str) -> Spread {
+    let mut cluster = Cluster::with_spares(tag, settings(), 3);
     cluster.wait("a leader", |c| c.leader().is_some());
     for i in 0..3 {
         let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
@@ -153,6 +162,26 @@ fn ranges_spread_over_a_pool_of_five_and_a_client_outside_it_finds_every_key() {
         (0..6).all(|n| homes.iter().any(|h| !h.contains(&n))),
         "a node holds every range: {homes:?}"
     );
+    Spread {
+        cluster,
+        ids,
+        keys,
+        drivers,
+        map,
+    }
+}
+
+#[test]
+fn ranges_spread_over_a_pool_of_five_and_a_client_outside_it_finds_every_key() {
+    let Spread {
+        mut cluster,
+        ids,
+        keys,
+        drivers,
+        map,
+    } = spread("placed");
+    let reader = client(&cluster, &node_name(0));
+    let admin = super::super::StateAdmin::new(client(&cluster, &node_name(0)));
     // A client on a node outside the pool and group 1 reads every key.
     let outside = RangeStore::new(client(&cluster, "client"));
     let read_all = |s: &RangeStore<NodeGroups>| {
@@ -195,7 +224,7 @@ fn ranges_spread_over_a_pool_of_five_and_a_client_outside_it_finds_every_key() {
     // A key in that range: `a` below `h`, `h` up to `p`, `p` on.
     let key = match moved {
         g if g == GROUP => "a/after",
-        g if g == c1 => "h/after",
+        g if g == ids[1] => "h/after",
         _ => "p/after",
     };
     retry("a write after the leader died", || {

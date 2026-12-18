@@ -54,6 +54,35 @@ impl Target {
         })
     }
 
+    /// A name for the target the settings give, the same on every node
+    /// and build given the same settings: a remote export to another target
+    /// is refused. A directory target is named by its path: holders upload
+    /// to their own directory, so remote exports there need the path shared
+    /// by every state node.
+    #[must_use]
+    pub fn fingerprint(target: &crate::state_role::settings::backup::Target) -> u64 {
+        use crate::state_role::settings::backup::Target as Named;
+        let parts: Vec<&str> = match target {
+            Named::Fs(location) => vec!["fs", location],
+            Named::S3 {
+                endpoint,
+                bucket,
+                region,
+                base_path,
+            } => vec!["s3", endpoint, bucket, region, base_path],
+        };
+        let mut h = crc32fast::Hasher::new();
+        let mut g = crc32fast::Hasher::new_with_initial(0x9e37_79b9);
+        for p in parts {
+            // Length first, so no two lists of parts read the same.
+            for x in [&mut h, &mut g] {
+                x.update(&(p.len() as u64).to_le_bytes());
+                x.update(p.as_bytes());
+            }
+        }
+        (u64::from(g.finalize()) << 32) | u64::from(h.finalize())
+    }
+
     /// A target under `prefix` (a trailing `/` is added).
     #[must_use]
     pub fn new(store: Arc<dyn BlobStore>, prefix: &str) -> Self {

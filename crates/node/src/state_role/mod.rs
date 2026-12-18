@@ -32,7 +32,10 @@ mod supervise;
 
 pub use admin::{AdminError, StateAdmin};
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
-pub use backup::{Backup, Round, Runner, Target as BackupTarget};
+pub use backup::{
+    Backup, BackupHandler, Exporter, ExporterSlot, Remote, Round, Runner, Target as BackupTarget,
+    backup_on,
+};
 pub use children::{ChildSettings, ChildStarter, SplitSink, marker_of, write_marker};
 pub use client::{ClientSettings, Group, GroupClient};
 pub use desired::{DESIRED_KEY, encode as encode_desired, parse as parse_desired};

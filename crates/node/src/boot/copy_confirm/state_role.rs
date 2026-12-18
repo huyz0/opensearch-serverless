@@ -11,7 +11,7 @@ use oss_cluster::lease::{LeaseClock, Membership};
 use oss_state::NodeId;
 use oss_state::fsdisk::FsDisk;
 use oss_state::host::Host;
-use oss_transport::actions::state::{ACTIONS, CALL_ACTION, REPLICA_ACTION};
+use oss_transport::actions::state::{ACTIONS, BACKUP_ACTION, CALL_ACTION, REPLICA_ACTION};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 use oss_transport::server::{Lane, ServerConfig};
@@ -23,8 +23,8 @@ use crate::boot::renew::Renewal;
 use oss_state::ranges::RangeStore;
 
 use crate::state_role::{
-    CallHandler, ChildSettings, ChildStarter, ClientSettings, GroupSet, Members, NodeGroups,
-    ReplicaHandler, ReplicaOutbound, Service, ServiceSlot, Splitter,
+    BackupHandler, CallHandler, ChildSettings, ChildStarter, ClientSettings, GroupSet, Members,
+    NodeGroups, ReplicaHandler, ReplicaOutbound, Service, ServiceSlot, Splitter,
 };
 
 /// The root group every voter runs: the map of ranges.
@@ -61,6 +61,11 @@ pub(super) fn register(
             CallHandler::over(Arc::clone(&groups), call_wait()),
         )
         .map_err(cluster)?;
+    // Asks from the root's leader for a backup export: refused until this
+    // node's backup starts.
+    let root = state.voters.iter().map(|(_, n)| n.clone()).collect();
+    let backup = BackupHandler::new(groups.exporter(), Arc::clone(&groups), root);
+    registry.add(BACKUP_ACTION, backup).map_err(cluster)?;
     Ok(Some(groups))
 }
 
@@ -86,8 +91,12 @@ pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> Ser
         (CALL_ACTION, 8, service.client_queue),
     ] {
         transport.lanes.push(Lane {
-            // ALLOC: one action name, once a node.
-            actions: vec![action.to_owned()],
+            // ALLOC: one or two action names, once a node.
+            actions: if action == CALL_ACTION {
+                vec![action.to_owned(), BACKUP_ACTION.to_owned()]
+            } else {
+                vec![action.to_owned()]
+            },
             workers,
             queue,
             header: None,
@@ -281,14 +290,16 @@ pub(super) fn wire(
     // The leader of the root group backs every group up, when asked to.
     let backup = match (&state.resolved.backup, backup_target(state, config)) {
         (b, Ok(Some(target))) if b.enabled => Some(
-            crate::state_role::Backup::start(
-                crate::state_role::Runner::new(
-                    Arc::clone(groups),
-                    target,
-                    b.keep,
-                    state.resolved.config.max_bytes,
+            crate::state_role::backup_on(
+                groups,
+                target,
+                b,
+                state.resolved.config.max_bytes,
+                NodeGroups::new(
+                    state.voters.clone(),
+                    Arc::clone(&link) as _,
+                    ClientSettings::default(),
                 ),
-                b.interval,
             )
             .map_err(|e| fail("the state backup", &e))?,
         ),

@@ -11,7 +11,7 @@ use oss_blob::state::conformance::{check, check_shared, check_size_bound};
 use oss_state::fsdisk::FsDisk;
 use oss_state::host::{Host, Settings};
 use oss_state::{Config, NodeId};
-use oss_transport::actions::state::{ACTIONS, CALL_ACTION, REPLICA_ACTION};
+use oss_transport::actions::state::{ACTIONS, BACKUP_ACTION, CALL_ACTION, REPLICA_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator, Guarded, SecretSource, Secrets, identity};
 use oss_transport::client::{Client, ClientConfig};
 use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
@@ -22,6 +22,7 @@ use super::children::{ChildSettings, ChildStarter};
 use super::groups::GroupSet;
 use super::handlers::ServiceSlot;
 use super::*;
+use idle::Timing;
 
 const GROUP: u64 = 7;
 
@@ -79,6 +80,7 @@ struct Cluster {
     cap: usize,
     // Idle ticks before a data group goes quiet; 0 never.
     quiet: u32,
+    timing: Timing,
 }
 
 fn describe(node_id: &str, ephemeral_id: &str, bound: SocketAddr) -> DiscoveryNode {
@@ -105,6 +107,11 @@ fn node_name(i: usize) -> String {
     format!("n{i}")
 }
 
+// The three voters' node names.
+fn node_names() -> Vec<String> {
+    (0..3).map(node_name).collect()
+}
+
 fn lease_of(addresses: &Addresses) -> Box<LeaseOf> {
     let addresses = Arc::clone(addresses);
     Box::new(move |node: &str| {
@@ -120,11 +127,11 @@ fn lease_of(addresses: &Addresses) -> Box<LeaseOf> {
 }
 
 fn link(addresses: &Addresses, who: &str) -> Arc<dyn Peer> {
-    Arc::new(TransportLink::new(
+    Arc::new(idle::Counted(TransportLink::new(
         Arc::new(Client::new(ClientConfig::default(), budget())),
         auth(who),
         lease_of(addresses),
-    ))
+    )))
 }
 
 impl Cluster {
@@ -134,15 +141,21 @@ impl Cluster {
 
     // Three voters running and `spares` more servers bound, not started.
     fn with_spares(tag: &str, settings: Settings, spares: usize) -> Self {
-        Self::build(tag, settings, spares, Config::default().max_bytes)
+        Self::build(
+            tag,
+            settings,
+            spares,
+            Config::default().max_bytes,
+            Timing::default(),
+        )
     }
 
     // Three voters whose registers fill up at `cap` bytes.
     fn with_cap(tag: &str, settings: Settings, cap: usize) -> Self {
-        Self::build(tag, settings, 0, cap)
+        Self::build(tag, settings, 0, cap, Timing::default())
     }
 
-    fn build(tag: &str, settings: Settings, spares: usize, cap: usize) -> Self {
+    fn build(tag: &str, settings: Settings, spares: usize, cap: usize, timing: Timing) -> Self {
         let total = 3_usize.saturating_add(spares);
         let root =
             std::env::temp_dir().join(format!("oss-state-role-{tag}-{}", std::process::id()));
@@ -158,10 +171,13 @@ impl Cluster {
             let lane = |action: &str, workers| Lane {
                 actions: vec![action.to_owned()],
                 workers,
-                queue: 64,
+                queue: timing.replica_queue,
                 header: None,
             };
-            config.lanes = vec![lane(REPLICA_ACTION, 4), lane(CALL_ACTION, 8)];
+            config.lanes = vec![
+                lane(REPLICA_ACTION, timing.replica_workers),
+                lane(CALL_ACTION, 8),
+            ];
             let me = auth(&identity(&node_name(i), &format!("e{i}")));
             let m = Members {
                 group: GROUP,
@@ -184,7 +200,14 @@ impl Cluster {
                     CallHandler::over(Arc::clone(&groups), Duration::from_secs(8)),
                 )),
             );
-            assert_eq!(handlers.len(), ACTIONS.len());
+            handlers.insert(
+                BACKUP_ACTION.to_owned(),
+                Arc::new(Guarded::new(
+                    auth(&identity(&node_name(i), &format!("e{i}"))),
+                    super::BackupHandler::new(groups.exporter(), Arc::clone(&groups), node_names()),
+                )),
+            );
+            assert_eq!(handlers.len(), ACTIONS.len().saturating_add(1));
             let server = Server::bind(at, config, budget(), handlers).expect("bind");
             addresses.lock().expect("addresses")[i] = Some(server.address());
             members.push(Member {
@@ -203,6 +226,7 @@ impl Cluster {
             settings,
             cap,
             quiet: 0,
+            timing,
         };
         for i in 0..3 {
             cluster.start(i);
@@ -224,10 +248,8 @@ impl Cluster {
     fn start_with(&mut self, i: usize, voters: Vec<NodeId>) {
         let cfg = Config {
             seed: 100_u64.saturating_add(i as u64),
-            // A 16 MiB entry takes a disk a while to sync: the election
-            // timeout (60 ticks of 20 ms) must outlast it.
-            election_ticks: 60,
-            heartbeat_ticks: 4,
+            election_ticks: self.timing.election,
+            heartbeat_ticks: self.timing.heartbeat,
             max_bytes: self.cap,
             quiesce_ticks: self.quiet,
             ..Config::default()
@@ -253,7 +275,7 @@ impl Cluster {
             host,
             Arc::clone(&outbound) as Arc<dyn Outbound>,
             ServiceSettings {
-                tick: Duration::from_millis(20),
+                tick: self.timing.tick,
                 ..ServiceSettings::default()
             },
         )
@@ -267,19 +289,19 @@ impl Cluster {
                 node_id: node_name(i),
                 names: self.names.clone(),
                 config: Config {
-                    election_ticks: 60,
-                    heartbeat_ticks: 4,
+                    election_ticks: self.timing.election,
+                    heartbeat_ticks: self.timing.heartbeat,
                     quiesce_ticks: self.quiet,
                     ..Config::default()
                 },
                 host: self.settings.clone(),
                 service: ServiceSettings {
-                    tick: Duration::from_millis(20),
+                    tick: self.timing.tick,
                     ..ServiceSettings::default()
                 },
                 wire_timeout: Duration::from_secs(10),
                 lane_cap: 256,
-                max_groups: 8,
+                max_groups: self.timing.max_groups,
             },
         );
         outbound.set_splits(Arc::clone(&starter) as _);
@@ -459,7 +481,9 @@ fn a_stranger_and_a_wrong_group_are_refused_and_a_dead_group_is_an_error() {
 }
 
 mod backup;
+mod backup_placed;
 mod breaker;
+mod idle;
 mod members;
 mod placed;
 mod plugins;
