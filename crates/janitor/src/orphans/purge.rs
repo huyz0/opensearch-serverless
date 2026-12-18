@@ -2,6 +2,7 @@
 //! register last, so an interrupted deletion is judged again by the next
 //! cycle.
 
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, MAX_DELETE_KEYS, MAX_LIST_KEYS};
 use oss_format::MANIFEST;
 
@@ -9,12 +10,14 @@ use crate::JanitorError;
 
 /// Lists the container under `prefix` (ending in `/`) and, unless `dry_run`,
 /// deletes what it lists, the register last; returns how many blobs it held.
-/// A blob already gone counts as deleted: another slice's work.
+/// A blob already gone counts as deleted: another slice's work. With
+/// `registers` (the deployment's register store when it is not the object
+/// store's own), the commit register is removed there, last.
 ///
 /// Cost: `max(1, ceil(b / 1000))` LISTs, `ceil(b / 1000)` DELETE batches and
 /// one DELETE of the register for `b` blobs.
 pub(super) fn purge(
-    store: &dyn BlobStore,
+    (store, registers): (&dyn BlobStore, Option<&dyn StateStore>),
     prefix: &str,
     dry_run: bool,
 ) -> Result<u64, JanitorError> {
@@ -55,6 +58,9 @@ pub(super) fn purge(
         if !dry_run {
             store.delete(&register)?;
         }
+    }
+    if let (Some(registers), false) = (registers, dry_run) {
+        registers.remove(&register)?;
     }
     Ok(counted)
 }

@@ -9,6 +9,7 @@
 //! delete until the real ones exist (ADR 0012). The purge is the Java's
 //! `IndexLifecycle.purgeShardData`.
 
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, MAX_LIST_KEYS};
 use oss_format::ShardRef;
 
@@ -87,7 +88,9 @@ pub struct Purged {
 }
 
 /// Removes every blob under each unpinned shard's storage path of
-/// incarnation `uuid` of `index`: its segments, manifest and logs. Best
+/// incarnation `uuid` of `index`: its segments, manifest and logs; with
+/// `registers` (the deployment's register store when it is not the object
+/// store's own), then the shard's commit register there. Best
 /// effort a shard, as the Java's: a failure leaves storage, which costs
 /// money, and is counted rather than failing a delete that already
 /// happened.
@@ -96,7 +99,7 @@ pub struct Purged {
 ///
 /// [`MetaError`] when the pins cannot be read, before anything is removed.
 pub(crate) fn purge(
-    store: &dyn BlobStore,
+    (store, registers): (&dyn BlobStore, Option<&dyn StateStore>),
     base: &str,
     pins: &dyn ShardPins,
     index: &str,
@@ -110,8 +113,15 @@ pub(crate) fn purge(
             purged.pinned = purged.pinned.saturating_add(1);
             continue;
         }
-        let path = ShardRef { index, uuid, shard }.base_path(base)?;
-        if clear(store, &path).is_err() {
+        let at = ShardRef { index, uuid, shard };
+        let path = at.base_path(base)?;
+        let commit = at.manifest_key(base)?;
+        // The commit register goes last, once the blobs it names are gone.
+        let cleared = clear(store, &path).and_then(|()| match registers {
+            Some(registers) => Ok(registers.remove(&commit)?),
+            None => Ok(()),
+        });
+        if cleared.is_err() {
             purged.failed = purged.failed.saturating_add(1);
         }
     }

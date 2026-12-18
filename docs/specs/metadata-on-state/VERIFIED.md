@@ -12,3 +12,6 @@
 - AC-10: `a_publish_swaps_the_commit_register_in_state_and_puts_only_segments` in crates/writer/tests/it/registers_on_state.rs
 - AC-11: `a_sweep_reads_the_commit_from_the_register_store_it_is_given`, `a_checkpoint_captures_the_commit_from_the_register_store_it_is_given` in crates/janitor/tests/gc/registers.rs
 - AC-12: `cargo test -p oss-meta -p oss-janitor -p oss-writer --all-features`: every binary passes (354 descriptor-suite tests, 564 writer integration tests); `cargo test -p oss-node --all-features --test dead_logs` 2 pass, `--lib writer::` 82 pass
+- AC-13: `registers_held_elsewhere_are_read_there` in crates/writer/tests/it/pack_commit_refs.rs; the file's request-count test (`2` whole GETs, `2` ranged) passes unchanged
+- AC-14: `an_orphans_commit_register_held_elsewhere_goes_with_its_blobs` in crates/janitor/tests/orphans/registers.rs; failed with the removal planted on dry runs only
+- AC-15: `deleting_an_index_removes_its_commits_from_the_register_store` in crates/meta/tests/descriptors/registers_on_state.rs; failed with `registers_elsewhere` planted false

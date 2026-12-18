@@ -5,13 +5,14 @@
 //! (huyz0/OpenSearch `feature/serverlessshell`), which reads the pack's
 //! header for the shards that wrote into it and then each shard's commit.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, ByteRange};
 use oss_format::node_pack_format::{PREFIX_BYTES, header_end};
 use oss_format::{
-    CommitManifest, DescriptorRecord, FileLocation, NodePackHeader, Register, ShardRef,
-    bucket_manifest_key, descriptor_key, node_pack_key, parse_bucket_member,
+    CommitManifest, DescriptorRecord, FileLocation, NodePackHeader, ShardRef, bucket_manifest_key,
+    descriptor_key, node_pack_key, parse_bucket_member,
 };
 
 use super::{PackError, PackId, PackReferences};
@@ -39,6 +40,11 @@ pub trait IndexHolds {
 /// its blobs: coarser than the files it names, and never finer.
 pub struct CommitReferences {
     store: Arc<dyn BlobStore>,
+    /// Where descriptors, bucket manifests and commits are read: the
+    /// object store's own registers unless [`Self::with_state`] says.
+    state: Arc<dyn StateStore>,
+    /// One register read at a time, sized for the largest on first use.
+    buf: Mutex<Vec<u8>>,
     base: String,
     holds: Arc<dyn IndexHolds>,
 }
@@ -57,11 +63,22 @@ impl CommitReferences {
     ) -> Result<Self, PackError> {
         descriptor_key(base, "probe")?;
         Ok(Self {
+            // ALLOC: one adapter, once a source.
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
+            buf: Mutex::new(Vec::new()),
             store,
             // ALLOC: the base path, once a source.
             base: base.to_owned(),
             holds,
         })
+    }
+
+    /// This source, reading registers in `state` instead of the object
+    /// store's; it must be the store the catalog and the publishers write.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Up to `len` bytes of `key` from the start; `None` when it is absent.
@@ -87,26 +104,20 @@ impl CommitReferences {
         }
     }
 
-    /// A register's value, `None` when absent.
+    /// A register's value, `None` when absent: one read through a buffer
+    /// of [`MAX_REGISTER_BYTES`], kept for the next.
     fn register(&self, key: &str) -> Result<Option<Vec<u8>>, PackError> {
-        // ALLOC: one register, at most MAX_REGISTER_BYTES, checked as it fills.
-        let mut out = Vec::new();
-        match self.store.get(
-            key,
-            ByteRange::Full,
-            &mut [0u8; 16 << 10],
-            &mut |c: &[u8]| {
-                if out.len().saturating_add(c.len()) > MAX_REGISTER_BYTES {
-                    return Err(BlobError::Stream("register too large"));
-                }
-                out.extend_from_slice(c);
-                Ok(())
-            },
-        ) {
-            Ok(_) => Ok(Some(out)),
-            Err(BlobError::NotFound) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        let mut buf = self.buf.lock().unwrap_or_else(PoisonError::into_inner);
+        // ALLOC: one buffer a source, MAX_REGISTER_BYTES, on its first read.
+        buf.resize(MAX_REGISTER_BYTES, 0);
+        let Some(read) = self.state.read(key, &mut buf)? else {
+            return Ok(None);
+        };
+        let value = buf
+            .get(..read.len)
+            .ok_or(BlobError::Protocol("a register longer than its buffer"))?;
+        // ALLOC: one register's value, at most MAX_REGISTER_BYTES.
+        Ok(Some(value.to_vec()))
     }
 
     /// The latest commit of one shard, `None` when there is none.
@@ -114,7 +125,7 @@ impl CommitReferences {
         let Some(blob) = self.register(&descriptor_key(&self.base, name)?)? else {
             return Ok(None);
         };
-        let descriptor = match DescriptorRecord::parse(Register::parse(&blob)?.value)? {
+        let descriptor = match DescriptorRecord::parse(&blob)? {
             DescriptorRecord::Index(d) if d.uuid == uuid => d,
             // A deleted, aliased or recreated name holds nothing of this shard.
             _ => return Ok(None),
@@ -123,7 +134,7 @@ impl CommitReferences {
             let Some(manifest) = self.register(&bucket_manifest_key(&self.base, bucket)?)? else {
                 return Ok(None);
             };
-            let entry = parse_bucket_member(Register::parse(&manifest)?.value, uuid)?;
+            let entry = parse_bucket_member(&manifest, uuid)?;
             return Ok(entry.member.and_then(|m| m.commit));
         }
         let key = ShardRef {
@@ -132,11 +143,7 @@ impl CommitReferences {
             shard,
         }
         .manifest_key(&self.base)?;
-        let Some(blob) = self.register(&key)? else {
-            return Ok(None);
-        };
-        // ALLOC: one commit, at most MAX_REGISTER_BYTES, once a shard asked about.
-        Ok(Some(Register::parse(&blob)?.value.to_vec()))
+        self.register(&key)
     }
 }
 
