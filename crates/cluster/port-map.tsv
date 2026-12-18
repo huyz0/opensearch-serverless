@@ -61,3 +61,4 @@ src/lease/dead_hold.rs	new		a dead lease naming epochs kept between refreshes by
 src/lease/membership/count.rs	new		counts live cached leases without cloning the fleet for a response
 src/lease/membership/view.rs	new		borrowed membership inspection alongside the existing owned snapshot
 src/lease/digest_pace.rs	new		the lease digest written twice a renewal period from a fleet size, its writer re-reading only leases due a renewal
+tests/leases/heads_on_state.rs	new		shard heads on a state store answer as on the bucket

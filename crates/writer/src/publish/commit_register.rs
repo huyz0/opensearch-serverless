@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, SwapOutcome};
 
 use super::PublishError;
@@ -49,14 +50,30 @@ pub trait CommitRegister: Send + Sync {
 }
 
 /// The register a shard of its own keeps under its data path.
-pub(super) struct OwnRegister {
-    store: Arc<dyn BlobStore>,
+pub struct OwnRegister {
+    /// The register's store: by default the object store's own.
+    state: Arc<dyn StateStore>,
     key: String,
 }
 
 impl OwnRegister {
     pub(super) fn new(store: Arc<dyn BlobStore>, key: String) -> Self {
-        Self { store, key }
+        Self {
+            // ALLOC: one adapter a publisher.
+            state: Arc::new(BlobState::new(store)),
+            key,
+        }
+    }
+
+    /// The register at `key` in `state`, for
+    /// [`crate::publish::ShardPublisher::commit_register`]: a shard's commit
+    /// register kept outside the object store. Every node of a deployment
+    /// must use the same store for it, and the takeover's restore, the
+    /// reader and the janitor still read the object store
+    /// (docs/specs/metadata-on-state), so a node wires this only with them.
+    #[must_use]
+    pub fn in_state(state: Arc<dyn StateStore>, key: String) -> Self {
+        Self { state, key }
     }
 }
 
@@ -65,7 +82,7 @@ impl CommitRegister for OwnRegister {
         for size in [MANIFEST_READ_FIRST, MANIFEST_READ_BYTES] {
             // ALLOC: one buffer a register read, at most manifest-sized: a publisher's first, or after a lost swap.
             let mut buf = vec![0u8; size];
-            match self.store.read_register(&self.key, &mut buf) {
+            match self.state.read(&self.key, &mut buf) {
                 Ok(Some(read)) => {
                     buf.truncate(read.len);
                     return Ok(Some(RegisterValue {
@@ -83,8 +100,6 @@ impl CommitRegister for OwnRegister {
     }
 
     fn swap(&self, expected_generation: u64, value: &[u8]) -> Result<SwapOutcome, PublishError> {
-        Ok(self
-            .store
-            .swap_register(&self.key, expected_generation, value)?)
+        Ok(self.state.swap(&self.key, expected_generation, value)?)
     }
 }

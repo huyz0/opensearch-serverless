@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{MAX_SHARD_HEAD_BYTES, ShardHead};
 
@@ -35,7 +36,8 @@ pub enum Acquisition {
 
 /// A deployment's shard heads.
 pub struct ShardHeadStore {
-    pub(super) store: Arc<dyn BlobStore>,
+    /// The head registers: by default the object store's own.
+    pub(super) state: Arc<dyn StateStore>,
     pub(super) base: String,
     pub(super) clock: Arc<dyn LeaseClock>,
     pub(super) lease_ttl_millis: i64,
@@ -62,7 +64,8 @@ impl ShardHeadStore {
         // The same check every register key makes.
         oss_format::cluster_config_key(base)?;
         Ok(Self {
-            store,
+            // ALLOC: one adapter, once a store.
+            state: Arc::new(BlobState::new(store)),
             // ALLOC: the base, once a store.
             base: base.to_owned(),
             clock,
@@ -74,10 +77,21 @@ impl ShardHeadStore {
         })
     }
 
+    /// These heads in `state` instead of the object store's registers.
+    /// Every node of a deployment must use the same: two stores would let
+    /// two owners hold one shard. Readers of these keys elsewhere still
+    /// read the object store (docs/specs/metadata-on-state), so a node
+    /// wires this only with them.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
+    }
+
     pub(super) fn read_raw(&self, key: &str) -> Result<Option<(u64, ShardHead)>, ClusterError> {
         // ALLOC: one head's bytes a read, at most MAX_SHARD_HEAD_BYTES.
         let mut buf = vec![0u8; MAX_SHARD_HEAD_BYTES];
-        let Some(read) = self.store.read_register(key, &mut buf)? else {
+        let Some(read) = self.state.read(key, &mut buf)? else {
             return Ok(None);
         };
         let head = ShardHead::parse(buf.get(..read.len).unwrap_or_default())?;
@@ -173,7 +187,7 @@ impl ShardHeadStore {
         };
         let Some((generation, current)) = self.read_raw(&key)? else {
             let head = owned(1);
-            return match self.store.create_register(&key, &head.to_bytes()?)? {
+            return match self.state.create(&key, &head.to_bytes()?)? {
                 SwapOutcome::Applied(_) => Ok(Acquisition::Won {
                     head,
                     taken_from: None,
@@ -209,10 +223,7 @@ impl ShardHeadStore {
             next.writers = current.writers.clone();
             next = next.with_writer(current.owner_node_id.as_deref());
         }
-        match self
-            .store
-            .swap_register(&key, generation, &next.to_bytes()?)?
-        {
+        match self.state.swap(&key, generation, &next.to_bytes()?)? {
             SwapOutcome::Applied(_) => Ok(Acquisition::Won {
                 head: next,
                 taken_from,
@@ -263,8 +274,7 @@ impl ShardHeadStore {
         next.owner_ephemeral_id = None;
         next.lease_expires_at_millis = 0;
         Ok(matches!(
-            self.store
-                .swap_register(&key, generation, &next.to_bytes()?)?,
+            self.state.swap(&key, generation, &next.to_bytes()?)?,
             SwapOutcome::Applied(_)
         ))
     }
@@ -367,8 +377,8 @@ impl ShardHeadStore {
             .saturating_add(self.lease_ttl_millis);
         Ok(
             match self
-                .store
-                .swap_register(&read.key, read.generation, &next.to_bytes()?)?
+                .state
+                .swap(&read.key, read.generation, &next.to_bytes()?)?
             {
                 SwapOutcome::Applied(_) => Some(next),
                 SwapOutcome::Conflict(_) => None,
