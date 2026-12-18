@@ -171,3 +171,26 @@ fn a_snapshot_restore_lands_the_commit_in_its_register_store() {
     .unwrap();
     assert_eq!(copied, b"0123456789");
 }
+
+#[test]
+fn deleting_an_index_removes_its_commits_from_the_register_store() {
+    use crate::alias_mutations::NOW;
+    use crate::index_lifecycle::{NO_PINS, NoHeads, keys, lifecycle, queue, shard_blob};
+    let (blob, state, _) = stores();
+    let d = DescriptorStore::new(Arc::clone(&blob), BASE, DeleteMode::Conditional)
+        .unwrap()
+        .with_state(Arc::clone(&state));
+    let q = queue(&blob);
+    let mut l = lifecycle(&d, &q, &NoHeads, &NO_PINS);
+    l.create_index(&oss_format::IndexRecord::new("logs", "u1", 1), NOW)
+        .unwrap();
+    let commit = publish_in(&*state, 0, 3);
+    shard_blob(&*blob, "logs", "u1", 0, "t=1/_0.si");
+    let deleted = l.delete_index("logs", None, NOW).unwrap().unwrap();
+    assert_eq!(deleted.purged.map(|p| p.failed), Some(0), "{deleted:?}");
+    assert!(keys(&*blob, "segments/").is_empty());
+    assert!(
+        state.read(&commit, &mut buf()).unwrap().is_none(),
+        "the commit register is left behind"
+    );
+}

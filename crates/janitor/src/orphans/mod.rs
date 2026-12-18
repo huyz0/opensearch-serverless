@@ -256,8 +256,12 @@ impl<'a> Sweeper<'a> {
                 done.pinned = done.pinned.saturating_add(1);
                 continue;
             }
+            let registers = self
+                .descriptors
+                .registers_elsewhere()
+                .then(|| self.descriptors.registers().as_ref());
             let blobs = purge::purge(
-                self.store,
+                (self.store, registers),
                 &format!("{segments}{name}/"),
                 self.config.dry_run,
             )?;

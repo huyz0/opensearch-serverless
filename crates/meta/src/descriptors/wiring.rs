@@ -19,6 +19,7 @@ impl DescriptorStore {
             .take()
             .map(|stripes| stripes.with_state(Arc::clone(&state)));
         self.state = state;
+        self.registers_elsewhere = true;
         self
     }
 
@@ -28,6 +29,14 @@ impl DescriptorStore {
     #[must_use]
     pub fn registers(&self) -> &Arc<dyn StateStore> {
         &self.state
+    }
+
+    /// Whether [`Self::registers`] is not the object store's own, so a
+    /// purge that lists and deletes a shard's blobs must remove its commit
+    /// register there too.
+    #[must_use]
+    pub fn registers_elsewhere(&self) -> bool {
+        self.registers_elsewhere
     }
 
     /// Records every update and delete of a descriptor in its change
