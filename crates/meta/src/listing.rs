@@ -120,7 +120,7 @@ impl DescriptorStore {
                 if nested(key, names.len()) {
                     continue;
                 }
-                let Some(read) = self.store.read_register(key, buf)? else {
+                let Some(read) = self.state.read(key, buf)? else {
                     // Deleted since it was listed.
                     continue;
                 };
@@ -201,14 +201,12 @@ impl DescriptorStore {
         let listing = [names.as_str(), prefix].concat();
         let mut keys = Vec::new();
         // LIST: one bounded page, with no follow-up page or descriptor probes.
-        let page = self
-            .store
-            .list_prefix(&listing, None, cap, &mut |key, size| {
-                if let Some(name) = key.get(names.len()..).filter(|name| !name.contains('/')) {
-                    // ALLOC: one projected result per bounded raw page entry.
-                    keys.push(project(name, size));
-                }
-            })?;
+        let page = self.state.list(&listing, None, cap, &mut |key, size| {
+            if let Some(name) = key.get(names.len()..).filter(|name| !name.contains('/')) {
+                // ALLOC: one projected result per bounded raw page entry.
+                keys.push(project(name, size));
+            }
+        })?;
         if page.truncated {
             return Err(MetaError::TooManyMatches {
                 // ALLOC: the bounded prefix in a single error.
@@ -329,9 +327,9 @@ impl DescriptorStore {
     ) -> Result<bool, MetaError> {
         keys.clear();
         let page = self
-            .store
+            .state
             // LIST: one page of at most `want` keys; each caller bounds `want`.
-            .list_prefix(listing, cursor, want, &mut |key, _| {
+            .list(listing, cursor, want, &mut |key, _| {
                 // ALLOC: one key, at most `want` of them.
                 keys.push(key.to_owned());
             })?;
@@ -344,7 +342,7 @@ impl DescriptorStore {
     /// fetched whole.
     fn is_live(&self, key: &str) -> Result<bool, MetaError> {
         let mut buf = [0u8; MAX_TOMBSTONE_BYTES];
-        match self.store.read_register(key, &mut buf) {
+        match self.state.read(key, &mut buf) {
             Ok(Some(read)) => Ok(!buf
                 .get(..read.len)
                 .unwrap_or_default()

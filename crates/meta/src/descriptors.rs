@@ -16,9 +16,11 @@
 //! writes; nothing here allocates on the request path.
 
 mod admission;
+mod wiring;
 use std::sync::Arc;
 
-use oss_blob::{BlobError, BlobStore, SliceSource, SwapOutcome};
+use oss_blob::state::{BlobState, StateStore};
+use oss_blob::{BlobError, BlobStore, SwapOutcome};
 use oss_format::ChangeKind;
 use oss_format::{
     AliasRecord, IndexRecord, MAX_TOMBSTONE_BYTES, NameRecord, TOMBSTONE_PREFIX, Tombstone,
@@ -82,7 +84,12 @@ pub enum Target<'b> {
 
 /// Index descriptors in one deployment's registers.
 pub struct DescriptorStore {
+    /// The object store an index's data lives in, which the lifecycle
+    /// purges and whose key rules a layout must meet.
     pub(crate) store: Arc<dyn BlobStore>,
+    /// The registers: names, descriptors, aliases, tombstones and their
+    /// markers. By default the object store's own, one call to one call.
+    pub(crate) state: Arc<dyn StateStore>,
     pub(crate) base: String,
     pub(crate) deletes: DeleteMode,
     stripes: Option<ChangeStripes>,
@@ -107,6 +114,8 @@ impl DescriptorStore {
     ) -> Result<Self, MetaError> {
         descriptor_key(base, "probe")?;
         Ok(Self {
+            // ALLOC: one adapter a store, at its construction.
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
             store,
             // ALLOC: once a store, the deployment's base.
             base: base.to_owned(),
@@ -114,27 +123,6 @@ impl DescriptorStore {
             stripes: None,
             on_changed: None,
         })
-    }
-
-    /// Records every update and delete of a descriptor in its change
-    /// stripe, as the Java's `recordChangesIn`. Every node of a deployment
-    /// must record them for any writer to confirm an index by its stripe.
-    /// An update then costs a stripe read and swap more, a delete two.
-    #[must_use]
-    pub fn record_changes_in(mut self, stripes: ChangeStripes) -> Self {
-        self.stripes = Some(stripes);
-        self
-    }
-
-    /// Tells `listener` the name of each record this store creates, updates
-    /// or deletes, once the change applied, as the Java's `onChanged`: a
-    /// node's routing cache forgets the name, so its next request reads
-    /// the change. One listener a store: a later call replaces it, and a
-    /// cache only sees the changes of the store wired to it.
-    #[must_use]
-    pub fn on_changed(mut self, listener: Listener) -> Self {
-        self.on_changed = Some(listener);
-        self
     }
 
     fn applied(&self, name: &str) {
@@ -245,28 +233,26 @@ impl DescriptorStore {
     ) -> Result<Option<u64>, MetaError> {
         let key = self.existing_key(&record.name)?;
         let len = record.write(buf)?;
-        Ok(
-            match self.store.swap_register(&key, expected, prefix(buf, len))? {
-                SwapOutcome::Applied(generation) => {
-                    self.applied(&record.name);
-                    Some(generation)
-                }
-                SwapOutcome::Conflict(_) => None,
-            },
-        )
+        Ok(match self.state.swap(&key, expected, prefix(buf, len))? {
+            SwapOutcome::Applied(generation) => {
+                self.applied(&record.name);
+                Some(generation)
+            }
+            SwapOutcome::Conflict(_) => None,
+        })
     }
 
     /// The Java's `createRegister`: a put-if-absent, and only for a taken
     /// name a read, to swap over a tombstone.
     fn create_value(&self, key: &str, value: &[u8], now_millis: i64) -> Result<u64, MetaError> {
-        if let SwapOutcome::Applied(generation) = self.store.create_register(key, value)? {
+        if let SwapOutcome::Applied(generation) = self.state.create(key, value)? {
             return Ok(generation);
         }
         // A tombstone is short: read into a buffer of its size, so a live
         // record of any length is never fetched whole just to be refused,
         // and one longer than the buffer is, like any non-tombstone, taken.
         let mut taken = [0u8; MAX_TOMBSTONE_BYTES];
-        let current = match self.store.read_register(key, &mut taken) {
+        let current = match self.state.read(key, &mut taken) {
             Ok(Some(current)) => current,
             // Taken a moment ago and gone again: still not this create's.
             Ok(None) => return Err(MetaError::AlreadyExists),
@@ -283,7 +269,7 @@ impl DescriptorStore {
         if reaping_at != 0 && now_millis < reaping_at.saturating_add(REAP_HANDOFF_MILLIS) {
             return Err(MetaError::BeingReclaimed);
         }
-        match self.store.swap_register(key, current.generation, value)? {
+        match self.state.swap(key, current.generation, value)? {
             SwapOutcome::Applied(generation) => Ok(generation),
             SwapOutcome::Conflict(_) => Err(MetaError::AlreadyExists),
         }
@@ -330,7 +316,7 @@ impl DescriptorStore {
         buf: &'b mut [u8],
     ) -> Result<Resolution<'b>, MetaError> {
         let key = self.key(name)?;
-        let Some(read) = self.store.read_register(&key, buf)? else {
+        let Some(read) = self.state.read(&key, buf)? else {
             return Ok(Resolution {
                 generation: oss_blob::register::ABSENT_GENERATION,
                 target: Target::Absent,
@@ -348,8 +334,8 @@ impl DescriptorStore {
     ) -> Result<Option<(u64, usize)>, MetaError> {
         let key = self.key(name)?;
         Ok(self
-            .store
-            .read_register(&key, buf)?
+            .state
+            .read(&key, buf)?
             .map(|read| (read.generation, read.len)))
     }
 
@@ -362,8 +348,8 @@ impl DescriptorStore {
     pub fn generation_of(&self, name: &str, buf: &mut [u8]) -> Result<u64, MetaError> {
         let key = self.key(name)?;
         Ok(self
-            .store
-            .read_register(&key, buf)?
+            .state
+            .read(&key, buf)?
             .map_or(oss_blob::register::ABSENT_GENERATION, |r| r.generation))
     }
 
@@ -381,16 +367,14 @@ impl DescriptorStore {
     ) -> Result<Option<u64>, MetaError> {
         let key = self.existing_key(&record.name)?;
         let len = record.write(buf)?;
-        Ok(
-            match self.store.swap_register(&key, expected, prefix(buf, len))? {
-                SwapOutcome::Applied(generation) => {
-                    self.applied(&record.name);
-                    self.changed(&record.name, ChangeKind::Changed);
-                    Some(generation)
-                }
-                SwapOutcome::Conflict(_) => None,
-            },
-        )
+        Ok(match self.state.swap(&key, expected, prefix(buf, len))? {
+            SwapOutcome::Applied(generation) => {
+                self.applied(&record.name);
+                self.changed(&record.name, ChangeKind::Changed);
+                Some(generation)
+            }
+            SwapOutcome::Conflict(_) => None,
+        })
     }
 
     /// Removes `name`'s register whatever it holds; removing none succeeds.
@@ -401,7 +385,7 @@ impl DescriptorStore {
     pub fn delete(&self, name: &str) -> Result<(), MetaError> {
         let key = self.existing_key(name)?;
         self.about_to_delete(name)?;
-        let deleted = self.store.delete(&key);
+        let deleted = self.state.remove(&key);
         // Applied or failed, the attempt is over.
         self.changed(name, ChangeKind::Deleted);
         deleted?;
@@ -444,13 +428,12 @@ impl DescriptorStore {
         now_millis: i64,
     ) -> Result<bool, MetaError> {
         if self.deletes == DeleteMode::Conditional {
-            return Ok(self.store.delete_register(key, expected)?);
+            return Ok(self.state.delete(key, expected)?);
         }
         let bucket = tombstone_bucket(now_millis)?;
         let bucket = std::str::from_utf8(&bucket).unwrap_or_default();
         let marker = tombstone_marker_key(&self.base, bucket, name)?;
-        self.store
-            .put(&marker, &mut SliceSource::new(&[]), &mut [0u8; 16])?;
+        self.state.put(&marker, &[])?;
         let mut tombstone = [0u8; MAX_TOMBSTONE_BYTES];
         let len = Tombstone {
             deleted_at: now_millis,
@@ -458,8 +441,7 @@ impl DescriptorStore {
         }
         .write(&mut tombstone)?;
         Ok(matches!(
-            self.store
-                .swap_register(key, expected, prefix(&tombstone, len))?,
+            self.state.swap(key, expected, prefix(&tombstone, len))?,
             SwapOutcome::Applied(_)
         ))
     }
