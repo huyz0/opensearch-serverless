@@ -30,18 +30,19 @@ fn policy(plugins: &crate::boot::config::plugins::Switches) -> (Option<bool>, us
 
 /// Starts the loop; `None` when it cannot start.
 pub(super) fn run_monitors(
-    boot: &super::NodeConfig,
+    (boot, registers): (&super::NodeConfig, &crate::meta_registers::MetaRegisters),
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<crate::meta_hint::Epoch>,
     pool: Option<&Arc<Pool>>,
 ) -> Option<Renewal> {
-    let descriptors = oss_meta::DescriptorStore::new(
-        Arc::clone(store),
-        &boot.base,
-        oss_meta::DeleteMode::Tombstone,
-    )
-    .ok()?;
+    let descriptors = registers
+        .descriptors(
+            Arc::clone(store),
+            &boot.base,
+            oss_meta::DeleteMode::Tombstone,
+        )
+        .ok()?;
     let mut service = AlertingService::new(store, &boot.base)
         .with_descriptors(descriptors, DESCRIPTOR_BUFFER)
         .with_search(Arc::clone(&assembled.search) as _)

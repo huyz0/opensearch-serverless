@@ -44,7 +44,9 @@ impl RefreshService {
         store: &Arc<dyn oss_blob::BlobStore>,
         role: &Arc<WriterRole>,
     ) -> Result<Arc<Self>, crate::assemble_error::AssembleError> {
-        let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        let descriptors = config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(|error| crate::assemble_error::AssembleError::Store(error.to_string()))?;
         Ok(Arc::new(
             Self::new(Arc::clone(role)).with_catalog(descriptors, config.pit_buffer_bytes),

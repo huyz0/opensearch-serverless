@@ -1,8 +1,6 @@
 //! [`ShardHeads`] over the shard head registers.
 
-use std::sync::Arc;
-
-use oss_blob::{BlobError, BlobStore};
+use oss_blob::BlobError;
 use oss_cluster::ClusterError;
 use oss_cluster::heads::{HeadAt as Head, HeadRegisters};
 use oss_meta::{HeadAt, MetaError, ShardHeads};
@@ -13,19 +11,14 @@ pub struct NodeHeads {
 }
 
 impl NodeHeads {
-    /// The heads under `base`.
-    ///
-    /// # Errors
-    ///
-    /// [`MetaError`] for a base that is not empty and does not end in `/`.
-    pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Result<Self, MetaError> {
-        Ok(Self {
-            registers: HeadRegisters::new(store, base).map_err(meta)?,
-        })
+    /// The heads `registers` holds.
+    #[must_use]
+    pub fn new(registers: HeadRegisters) -> Self {
+        Self { registers }
     }
 }
 
-fn meta(e: ClusterError) -> MetaError {
+pub(super) fn meta(e: ClusterError) -> MetaError {
     match e {
         ClusterError::Blob(b) => MetaError::Blob(b),
         ClusterError::Format(f) => MetaError::Format(f),

@@ -105,9 +105,14 @@ fn rig_with_options(
     let fake = Arc::new(Fake::default());
     fake.nodes.store(3, Ordering::SeqCst);
     let names = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Conditional);
-    let cluster = ClusterService::new(Arc::clone(&store), "", 250)
-        .expect("cluster")
-        .with_registry(oss_node::settings::registry().expect("registry"));
+    let cluster = ClusterService::new(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        Arc::clone(&store),
+        "",
+        250,
+    )
+    .expect("cluster")
+    .with_registry(oss_node::settings::registry().expect("registry"));
     let cluster = match settings {
         Some(settings) => cluster.with_plugin_settings(settings),
         None => cluster,

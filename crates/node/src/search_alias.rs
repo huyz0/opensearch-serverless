@@ -153,7 +153,9 @@ pub(crate) fn install<S: BlobStore + 'static>(
     store: &Arc<dyn BlobStore>,
     config: &crate::assemble_config::Config,
 ) -> Result<(), String> {
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| e.to_string())?;
     let aliases = RegistryAliases::new(descriptors);
     #[cfg(feature = "coordinator")]

@@ -129,6 +129,7 @@ fn rig(index: &str) -> Rig {
     ));
     let clock = Arc::new(AtomicU64::new(0));
     let publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
         dynstore(),
         "",
         "node-1",

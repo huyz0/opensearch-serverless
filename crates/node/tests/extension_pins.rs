@@ -168,7 +168,7 @@ fn a_pin_waits_for_the_cluster_setting_and_follows_it_back_off() {
         MemoryBudget::new(&BudgetConfig::new(64 << 20)),
         Arc::new(|_| true),
     )
-    .gated_by_the_cluster_setting()
+    .gated_by_the_cluster_setting(&oss_node::meta_registers::MetaRegisters::default())
     .expect("gate");
     let config = oss_meta::ClusterConfig::new(Arc::clone(&r.store) as Arc<dyn BlobStore>, "")
         .expect("config");

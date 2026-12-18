@@ -63,6 +63,7 @@ impl Rig {
         PackPass::new(PackPassParts {
             store,
             base: String::new(),
+            registers: oss_node::meta_registers::MetaRegisters::default(),
             node_id: me.to_owned(),
             pits: Arc::new(pits),
             limits: LIMITS,

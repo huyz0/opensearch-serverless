@@ -343,9 +343,10 @@ impl crate::assemble::Assembled {
         source: Arc<dyn HealthSource>,
         cluster: &str,
     ) -> Result<Self, crate::assemble::AssembleError> {
-        let descriptors =
-            oss_meta::DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
-                .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
+        let descriptors = config
+            .registers
+            .descriptors(Arc::clone(store), &config.base, config.delete_mode)
+            .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
         let cat = Arc::new(CatService::new(descriptors));
         let shards = crate::search_shards_route::SearchShardsService::new(Arc::clone(&cat));
         let service = ClusterStateService::new(cat, source, cluster);

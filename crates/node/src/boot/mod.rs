@@ -41,12 +41,11 @@ mod transport;
 use std::time::{Duration, Instant};
 use std::{net::TcpListener, sync::Arc};
 
-use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
 use oss_cluster::{
     EarlyRevoke, LeaseClock, LeaseConfig, LivenessOracle, Membership, SystemClock, TcpProbe,
 };
-use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore};
+use oss_meta::DeleteMode;
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
 use oss_transport::client::{Client, ClientConfig};
@@ -173,12 +172,20 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .unwrap_or_else(|| transport_server.address().to_string());
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
-    let descriptors = Arc::new(
-        DescriptorStore::new(Arc::clone(&store), &config.base, DeleteMode::Tombstone)
-            .map_err(cluster)?,
-    );
+    let registers = crate::meta_registers::MetaRegisters::default();
+    let catalog = || {
+        (registers.descriptors(Arc::clone(&store), &config.base, DeleteMode::Tombstone))
+            .map_err(cluster)
+    };
+    let descriptors = Arc::new(catalog()?);
     let buckets = support::bucket_wiring(config, &store, &descriptors, &clock)?;
-    let heads = support::head_store(config, &store, &clock, &oracle, buckets.as_ref())?;
+    let heads = support::head_store(
+        (config, &registers),
+        &store,
+        &clock,
+        &oracle,
+        buckets.as_ref(),
+    )?;
     let names = Arc::new(ShardNames::default());
     let log = NodeLogStore::new(Arc::clone(&store), &config.base, &config.node_id)
         .map(|log| support::shared_in(log, usage.as_ref()))
@@ -205,6 +212,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         config::write_limit::log_window::committer(config),
     ));
     let takeover = Takeover::from_leases(
+        &registers,
         Arc::clone(&store),
         &config.base,
         &config.node_id,
@@ -230,7 +238,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         None
     } else {
         Some(Arc::new(IndexCache::new(
-            ChangeStripes::new(Arc::clone(&store), &config.base).map_err(cluster)?,
+            (registers.stripes(Arc::clone(&store), &config.base)).map_err(cluster)?,
             Duration::from_millis(config.index_confirm_millis),
             Box::new(std::time::Instant::now),
         )))
@@ -239,11 +247,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         let _ = names.live_cache.set(index_cache.clone());
     }
     let descriptor_routes = || -> Result<DescriptorRoutes, BootError> {
-        let routes = DescriptorRoutes::new(
-            DescriptorStore::new(Arc::clone(&store), &config.base, DeleteMode::Tombstone)
-                .map_err(cluster)?,
-            READ_BUFFER,
-        );
+        let routes = DescriptorRoutes::new(catalog()?, READ_BUFFER);
         Ok(match &index_cache {
             Some(cache) => routes.with_cache(Arc::clone(cache)),
             None => routes,
@@ -292,6 +296,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         buckets: buckets.clone(),
     };
     let mut node_config = config::apply::assembly(config, partitions.is_some());
+    node_config.registers = registers.clone();
     // The secret front and server share: its preface vouches for the client's address and name.
     let edge_secret = edge::wants_secret(config)
         .then(edge::fresh_secret)
@@ -309,16 +314,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let health = Arc::new(StoreHealth::new(
         Arc::clone(&membership),
         oracle,
-        ShardHeadStore::new(
+        (registers.heads(
             Arc::clone(&store),
             &config.base,
-            Arc::clone(&clock),
-            config.lease_ttl_millis,
+            (Arc::clone(&clock), config.lease_ttl_millis),
             Arc::new(LivenessOracle::new(Arc::clone(&membership))),
-        )
+        ))
         .map_err(cluster)?,
-        DescriptorStore::new(Arc::clone(&store), &config.base, DeleteMode::Tombstone)
-            .map_err(cluster)?,
+        catalog()?,
         Arc::clone(&clock),
     ));
     branch_child::prepare(&mut node_config, &mount, config)?;
@@ -339,7 +342,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&client, &auth, &readiness),
         &membership,
         Arc::clone(&clock),
-        Arc::clone(&store),
+        (&registers, Arc::clone(&store)),
     )?;
     let following = follow::start(&assembled, &node_config, Arc::clone(&store), config)?;
     hints.follow(&following, &assembled.search);
@@ -448,7 +451,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     );
     let dry_run = node_config.sweep.dry_run;
     let orphan_sweep = support::orphan_sweep(
-        config,
+        (config, &registers),
         &store,
         &budget,
         Arc::clone(&clock),
@@ -456,7 +459,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         buckets.clone(),
         Arc::clone(&live_members),
     );
-    let tombstones = support::tombstone_pass(config, &store, &budget, Arc::clone(&clock));
+    let tombstones =
+        support::tombstone_pass((config, &registers), &store, &budget, Arc::clone(&clock));
     // ALLOC: one configuration for a source janitor, independent of branch count.
     let recovery_config = mount.collector.as_ref().map(|_| config.clone());
     let dead_logs = Renewal::spawn_named("dead-log-pass", node_config.janitor_every, move || {

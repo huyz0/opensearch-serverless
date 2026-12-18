@@ -19,8 +19,10 @@ ADR 0908 (on `feature/ebs-mode`, [link](https://github.com/huyz0/opensearch-serv
 
 - Fifth slice, the remaining readers: the reader reads descriptors, commits, bucket manifests and shard heads (shard opens, read-ahead, unpublished and frozen opens, search pruning's commit reads) from the register store its `PooledStore` names (`PooledStore::with_registers`), handing each back laid out as on the object store (generation, then value) and exactly its length: a first read through a 64 KiB scratch buffer, one more through the reader's bound for a larger value, a key the store refuses its own error; the node's ISM counts and split head check read through their descriptor store's registers; a split restores its source from the register store `build_with_format` is given (the node's mover passes its descriptor store's).
 
+- Sixth slice, the node's wiring: `oss_node::meta_registers::MetaRegisters` names where the deployment's registers are (the object store's own by default, or one `Arc<dyn StateStore>`), and builds every store over them: the catalog, change stripes, cluster configuration, points in time, snapshot taker and restorer, shard heads (both forms), the takeover's head writers, bucket manifests, the pack GC's commit references, a shard's publisher and the reader's `PooledStore`. It calls `with_state` (or `with_registers`, `in_state`) only for a store held elsewhere, so the default builds exactly what `new` built. The node's assembly `Config` carries it (`registers`), boot builds one and hands it to the assembly and to every pass it starts (tombstone, orphan sweep, pack collection, tail overlay, takeover, monitors, ISM counts); a part handed only a catalog takes the catalog's (`MetaRegisters::of`): bucket wiring, the dead-log collector, snapshot take and restore. `scripts/check-register-wiring.py` refuses the defaulting constructors (and `BlobState::new`) in the node's shipping code outside `meta_registers.rs`. Boot still builds the default value: the backend setting that picks another comes with the state role (G2a, `feature/ebs-mode`), with a boot-level test of the passes boot starts (tombstone, orphan sweep, pack collection, tail overlay, takeover, dead logs, monitors); AC-20 covers the assembly. `Publishing` and `JanitorPass` take the value in their constructors. A node holding its registers elsewhere does not arm splits until a split's halves publish there.
+
 Not in these slices, and still reading, creating or deleting these keys on the object store, so **wiring a `with_state` or `in_state` alone is unsafe** until G2a builds every store from one backend value. The keys can be found by a tree check, which G2a adds with this list as its shrinking allowlist:
-- node wiring that still builds on the object store's registers: the pack pass (`CommitReferences` without `with_state`), the janitor pass's `Collector` (without `with_registers`), the dead-log collector (`StoreCommits`), the reader's `PooledStore` (without `with_registers`), and every `DescriptorStore`, head store and publisher built with `new`;
+- the cluster configuration read before the node starts (`boot/persisted.rs`), which picks the node's settings and so cannot wait for a backend chosen by them: it reads the object store's register until a bootstrap value names another home;
 - a split's halves, published with `ShardPublisher::new` (`oss-writer` `split`), so their commits land in the object store's registers while the source is restored from the register store given;
 - a cross-cluster follower reading its leader's commit (`oss-replication` `remote.rs`): the leader's registers are the leader's deployment's, read over its bucket;
 - a branch's view of its parent's commits (`oss-blob` `branch`, the node's `boot/branch.rs`): a branch inherits the parent bucket's registers;
@@ -57,6 +59,9 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-17: A split given a register store holding its source's commit builds; over the object store's registers alone it finds nothing published.
 - AC-18: The ISM count over a descriptor store in `MemState` reads the descriptor and the commit there, with no request to the object store.
 - AC-19: A split's hold check reads the head from its descriptor store's register store: with the head only in `MemState` it holds once the catalog is there, and not over the object store's registers.
+- AC-20: A node assembled with its registers in `MemState` takes a cluster setting, publishes a write, creates, reads and deletes an index and serves a search, and the object store saw no request of any kind naming a descriptor, tombstone marker, change stripe, shard head, bucket manifest or open stripe, the cluster configuration or the shard's commit register. Seen red with the publisher's, the reader's and the index delete's register store unwired. With registers held, the node arms and serves no index split (its halves still publish to the object store's registers).
+- AC-21: The cluster configuration, change stripes, shard heads (both forms), head writers and bucket manifests `MetaRegisters` builds read and write the register store when one is held and the object store by default; the reader's pooled store names the held store; a catalog hands its registers on; a bad base is refused. Points in time, the snapshot taker and restorer and the pack GC's commit references are built through the same one-line `apply`; their reads of a held store are AC-9 and AC-13.
+- AC-22: `scripts/check-register-wiring.py` fails on a node source file building a register store with its defaulting constructor, on one after an indented test-only item, on a register store imported under another name, and on `MetaRegisters::default()` outside boot and the assembly defaults (each planted in `scripts/selftest-checks.py`), and passes on the wiring module and on test code.
 
 ## Test plan
 
@@ -77,6 +82,9 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-17: `crates/writer/tests/it/split_build/limits.rs`.
 - AC-18: `crates/node/src/ism_counts/tests.rs`.
 - AC-19: `crates/node/src/writer/split/context.rs`.
+- AC-20: `crates/node/tests/server/registers_held.rs`.
+- AC-21: `crates/node/src/meta_registers_tests.rs`.
+- AC-22: `scripts/selftest-checks.py`, `scripts/check-register-wiring.py`.
 
 ## S3 request budget
 
@@ -84,7 +92,7 @@ Unchanged: AC-2 and AC-5.
 
 ## Switch
 
-None: on main nothing calls `with_state`, so the bucket is the only backend. G2a adds the node setting (`serverless.state.metadata.backend`, default `blob`) on `feature/ebs-mode`.
+None: on main boot builds `MetaRegisters::default()`, so the bucket is the only backend and every store is built as `new` built it. G2a adds the node setting (`serverless.state.metadata.backend`, default `blob`) on `feature/ebs-mode`.
 
 ## Risks
 

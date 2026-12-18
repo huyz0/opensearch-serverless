@@ -28,7 +28,14 @@ fn now() -> u64 {
 
 fn takeover_of(c: &Cluster, id: &str, term: i64) -> Takeover {
     let store: Arc<dyn BlobStore> = c.io();
-    Takeover::from_leases(store, "", id, term, 1 << 20)
+    Takeover::from_leases(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        store,
+        "",
+        id,
+        term,
+        1 << 20,
+    )
 }
 
 /// A node's first write to a shard whose writer retired: its requests, its

@@ -392,7 +392,9 @@ pub(crate) fn mount(
     cache: Option<&Arc<crate::knn_model_cache::ModelCache>>,
 ) -> Result<Router, crate::assemble::AssembleError> {
     use crate::assemble::AssembleError;
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let refs = Arc::new(crate::knn_model_refs::ModelRefs::new(
         store,
@@ -430,7 +432,9 @@ pub(crate) fn mount_training(
         &config.base,
         config.pit_buffer_bytes,
     ));
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let train = KnnTrainService::new(
         models,

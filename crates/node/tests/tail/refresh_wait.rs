@@ -138,6 +138,7 @@ fn rig_mapping(visibility: RefreshVisibility, sink: Option<Arc<Sink>>, mapping: 
     ));
     let ticking = Arc::new(AtomicU64::new(0));
     let publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
         Arc::clone(&store) as Arc<dyn BlobStore>,
         "",
         "node-1",

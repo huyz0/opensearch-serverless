@@ -6,7 +6,6 @@ use std::time::Duration;
 use oss_blob::BlobStore;
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_meta::PointInTimeStore;
 use oss_writer::pack::Collected;
 
 use super::renew::Renewal;
@@ -55,6 +54,7 @@ pub(super) fn collect_packs(
     spawn(
         Parts {
             store: Arc::clone(store),
+            registers: node.registers.clone(),
             base: boot.base.clone(),
             node_id: boot.node_id.clone(),
         },
@@ -103,6 +103,7 @@ fn cap_line(collected: &Collected, cap: usize) -> Option<String> {
 /// Where the pass runs.
 struct Parts {
     store: Arc<dyn BlobStore>,
+    registers: crate::meta_registers::MetaRegisters,
     base: String,
     node_id: String,
 }
@@ -117,15 +118,18 @@ fn spawn(
     tracking: Tracking,
 ) -> Option<Renewal> {
     let Tracking { cap, held } = tracking;
-    let pits = PointInTimeStore::new(
-        Arc::clone(&parts.store),
-        &parts.base,
-        Arc::new(move || u64::try_from(pit_clock.now_millis()).unwrap_or(0)),
-    )
-    .ok()?;
+    let pits = parts
+        .registers
+        .pits(
+            Arc::clone(&parts.store),
+            &parts.base,
+            Arc::new(move || u64::try_from(pit_clock.now_millis()).unwrap_or(0)),
+        )
+        .ok()?;
     let pass = PackPass::new(PackPassParts {
         store: parts.store,
         base: parts.base,
+        registers: parts.registers,
         node_id: parts.node_id,
         pits: Arc::new(pits),
         limits: LIMITS,

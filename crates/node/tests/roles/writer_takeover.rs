@@ -217,8 +217,14 @@ pub(crate) fn node_built(
     if let Some(loader) = loader {
         opener = opener.with_modules(loader);
     }
-    let mut publishing =
-        Publishing::new(dynstore, "", id, Policy::new(0, 0, 250), Box::new(|| 1_000));
+    let mut publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
+        dynstore,
+        "",
+        id,
+        Policy::new(0, 0, 250),
+        Box::new(|| 1_000),
+    );
     if let Some(age) = staging {
         publishing = publishing.with_staging(age);
     }
@@ -430,6 +436,7 @@ fn a_successor_reads_the_predecessor_log_from_its_lease() {
         2,
         true,
         Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
             c.store.clone(),
             "",
             "node-2",
@@ -444,7 +451,14 @@ fn a_successor_reads_the_predecessor_log_from_its_lease() {
 #[test]
 fn a_predecessor_with_no_lease_register_has_no_log_to_read() {
     let c = cluster();
-    let takeover = Takeover::from_leases(c.store.clone(), "", "node-2", 2, 1 << 20);
+    let takeover = Takeover::from_leases(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        c.store.clone(),
+        "",
+        "node-2",
+        2,
+        1 << 20,
+    );
     let ghost = takeover.predecessors.of("node-9").expect("asked");
     assert!(ghost.is_none(), "no register, no log");
     let known = takeover.predecessors.of("node-1").expect("asked");

@@ -349,7 +349,9 @@ pub(crate) fn mount(
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &crate::assemble::Config,
 ) -> Result<Router, crate::assemble::AssembleError> {
-    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     routes(router, Arc::new(ResolveService::new(descriptors)))
         .map_err(crate::assemble::AssembleError::Route)

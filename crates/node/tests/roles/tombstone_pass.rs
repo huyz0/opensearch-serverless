@@ -60,6 +60,7 @@ impl Rig {
         TombstonePass::new(
             TombstoneParts {
                 store,
+                registers: oss_node::meta_registers::MetaRegisters::default(),
                 base: String::new(),
                 node_id: node.to_owned(),
                 budget: MemoryBudget::new(

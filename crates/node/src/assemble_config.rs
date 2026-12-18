@@ -204,6 +204,9 @@ pub struct Config {
     /// How long a cached index is trusted before it is confirmed: a split
     /// here re-plans the retired unit's writes for this and a margin.
     pub index_confirm_millis: u64,
+    /// Where the deployment's registers live: the object store's own by
+    /// default; every metadata store is built over it.
+    pub registers: crate::meta_registers::MetaRegisters,
 }
 
 impl Config {
@@ -255,6 +258,7 @@ impl Config {
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
             security_certs: None,
+            registers: crate::meta_registers::MetaRegisters::default(),
             geo: false,
             snapshots: false,
             snapshots_take: false,

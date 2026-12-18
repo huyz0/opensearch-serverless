@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_cluster::routing::{Split, UnitLayout};
-use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore, Target};
+use oss_meta::{DeleteMode, DescriptorStore, Target};
 use oss_writer::bulk::IndexInfo;
 use oss_writer::index::{MergeGate, MergeGuard};
 use oss_writer::mapping::Mapping;
@@ -44,7 +44,7 @@ impl SplitContext {
     ///
     /// The store refusing the base.
     pub fn new(
-        store: Arc<dyn BlobStore>,
+        (registers, store): (&crate::meta_registers::MetaRegisters, Arc<dyn BlobStore>),
         base: &str,
         deletes: DeleteMode,
         node: &str,
@@ -52,8 +52,8 @@ impl SplitContext {
     ) -> Result<Self, String> {
         // The switch is recorded in the index's change stripe: a cache
         // confirming the index sees the new layout within its window.
-        let stripes = ChangeStripes::new(Arc::clone(&store), base).map_err(|e| e.to_string())?;
-        let descriptors = DescriptorStore::new(Arc::clone(&store), base, deletes)
+        let stripes = (registers.stripes(Arc::clone(&store), base)).map_err(|e| e.to_string())?;
+        let descriptors = (registers.descriptors(Arc::clone(&store), base, deletes))
             .map_err(|e| e.to_string())?
             .record_changes_in(stripes);
         Ok(Self {
@@ -189,8 +189,17 @@ mod tests {
     fn the_hold_check_reads_the_head_from_the_catalogs_register_store() {
         let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
         let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
-        let mut ctx = SplitContext::new(Arc::clone(&store), "", DeleteMode::Conditional, "n1", 0)
-            .expect("context");
+        let mut ctx = SplitContext::new(
+            (
+                &crate::meta_registers::MetaRegisters::default(),
+                Arc::clone(&store),
+            ),
+            "",
+            DeleteMode::Conditional,
+            "n1",
+            0,
+        )
+        .expect("context");
         let head = ShardHead {
             index: "i".to_owned(),
             shard: 0,

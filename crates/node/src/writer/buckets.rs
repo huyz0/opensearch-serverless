@@ -12,9 +12,7 @@ use oss_cluster::ClusterError;
 use oss_cluster::LeaseClock;
 use oss_cluster::heads::{BucketHeads, Described, DescriptorBucketHeads, Descriptors};
 use oss_meta::DescriptorStore;
-use oss_writer::bucket::{
-    BucketAssigner, BucketCommits, BucketStore, Limits, ManifestWrite, MemberRegister,
-};
+use oss_writer::bucket::{BucketAssigner, BucketCommits, Limits, ManifestWrite, MemberRegister};
 use oss_writer::publish::CommitRegister;
 
 use super::WriterRole;
@@ -62,10 +60,12 @@ impl BucketWiring {
         write: ManifestWrite,
         limits: Limits,
     ) -> Self {
+        // The manifests sit beside the catalog's registers.
+        let registers = crate::meta_registers::MetaRegisters::of(&descriptors);
         // ALLOC: once a node.
         let assigner =
-            BucketAssigner::new(BucketStore::new(Arc::clone(&store), base, write), limits);
-        let commits = Arc::new(BucketCommits::new(BucketStore::new(store, base, write)));
+            BucketAssigner::new(registers.buckets(Arc::clone(&store), base, write), limits);
+        let commits = Arc::new(BucketCommits::new(registers.buckets(store, base, write)));
         let heads = Arc::new(DescriptorBucketHeads::new(
             Arc::new(StoreDescriptors(descriptors)),
             clock,

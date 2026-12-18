@@ -20,7 +20,7 @@ use oss_cluster::placement::reapers_for;
 use oss_format::NodeLease;
 use oss_janitor::orphans::{Config, PointInTimeSource, SnapshotSource, Sweeper};
 use oss_mem::{MemoryBudget, Pool};
-use oss_meta::{DeleteMode, DescriptorStore, PitClock, PointInTimeStore};
+use oss_meta::{DeleteMode, PitClock};
 
 /// The name the sweeper's role is ranked by.
 const ROLE: &str = "orphan-sweep";
@@ -64,6 +64,8 @@ pub struct OrphanParts {
     pub store: Arc<dyn BlobStore>,
     /// The deployment's base path.
     pub base: String,
+    /// Where the deployment's registers are.
+    pub registers: crate::meta_registers::MetaRegisters,
     /// The node sweeping.
     pub node_id: String,
     /// The memory a slice's buffers come from.
@@ -110,11 +112,13 @@ impl OrphanTimer {
 
 fn run(parts: &OrphanParts, live: &LiveLeases, signal: &(Mutex<bool>, Condvar)) {
     let Ok(descriptors) =
-        DescriptorStore::new(Arc::clone(&parts.store), &parts.base, DeleteMode::Tombstone)
+        parts
+            .registers
+            .descriptors(Arc::clone(&parts.store), &parts.base, DeleteMode::Tombstone)
     else {
         return;
     };
-    let Ok(pits) = PointInTimeStore::new(
+    let Ok(pits) = parts.registers.pits(
         Arc::clone(&parts.store),
         &parts.base,
         Arc::clone(&parts.clock),
@@ -145,9 +149,10 @@ fn run(parts: &OrphanParts, live: &LiveLeases, signal: &(Mutex<bool>, Condvar)) 
         &snapshots,
     );
     let bucket_sweep = parts.buckets.as_ref().and_then(|wiring| {
-        let descriptors =
-            DescriptorStore::new(Arc::clone(&parts.store), &parts.base, DeleteMode::Tombstone)
-                .ok()?;
+        let descriptors = parts
+            .registers
+            .descriptors(Arc::clone(&parts.store), &parts.base, DeleteMode::Tombstone)
+            .ok()?;
         Some(BucketMemberSweep::new(
             Arc::clone(wiring),
             Arc::clone(&parts.store),

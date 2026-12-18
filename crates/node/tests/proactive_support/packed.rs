@@ -186,7 +186,14 @@ pub fn node_with_commits(
         opener = opener.with_takeover(takeover);
     }
     let opener = opener.with_open_from_logged(commits.logged);
-    let mut publishing = Publishing::new(dynstore, "", id, Policy::new(0, 0, 250), publish_clock);
+    let mut publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
+        dynstore,
+        "",
+        id,
+        Policy::new(0, 0, 250),
+        publish_clock,
+    );
     if let Some(packs) = packs {
         publishing = publishing.with_packs(packs);
     }

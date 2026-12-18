@@ -54,14 +54,18 @@ pub(crate) fn kind(set: StateSet) -> DocKind {
 
 impl StateReader {
     /// The reader over `store` under `base`.
-    pub(crate) fn open(store: &Arc<dyn BlobStore>, base: &str) -> Result<Self, MetaError> {
+    pub(crate) fn open(
+        registers: &crate::meta_registers::MetaRegisters,
+        store: &Arc<dyn BlobStore>,
+        base: &str,
+    ) -> Result<Self, MetaError> {
         // ALLOC: five sets, once a service.
         let mut sets = Vec::with_capacity(StateSet::ALL.len());
         for set in StateSet::ALL {
             sets.push((set, DocSet::new(Arc::clone(store), base, kind(set))?));
         }
         Ok(Self {
-            config: ClusterConfig::new(Arc::clone(store), base)?,
+            config: registers.cluster_config(Arc::clone(store), base)?,
             sets,
         })
     }

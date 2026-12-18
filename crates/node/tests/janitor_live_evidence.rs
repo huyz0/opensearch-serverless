@@ -62,7 +62,14 @@ fn a_shard_that_slept_and_woke_loses_only_what_no_commit_names() {
         "node-1",
         1,
         false,
-        Some(Takeover::from_leases(store, "", "node-1", 1, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            store,
+            "",
+            "node-1",
+            1,
+            1 << 20,
+        )),
     );
     seq(&write(&one.role, "a"));
     one.role.refresh(&info(), 0).expect("published");

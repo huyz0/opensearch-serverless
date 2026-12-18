@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
 use oss_meta::PointInTimeStore;
-use oss_writer::pack::{Collected, CommitReferences, PackCollector, PackError};
+use oss_writer::pack::{Collected, PackCollector, PackError};
 
 use crate::pack_holds::{HoldLimits, PassHolds};
 
@@ -20,6 +20,8 @@ pub struct PackPassParts {
     pub store: Arc<dyn BlobStore>,
     /// The deployment's base key.
     pub base: String,
+    /// Where the deployment's commit registers are.
+    pub registers: crate::meta_registers::MetaRegisters,
     /// This node's id.
     pub node_id: String,
     /// The points in time.
@@ -72,7 +74,7 @@ impl PackPass {
             &self.parts.base,
             self.parts.limits,
         );
-        let refs = CommitReferences::new(
+        let refs = self.parts.registers.commit_references(
             Arc::clone(&self.parts.store),
             &self.parts.base,
             Arc::new(holds),

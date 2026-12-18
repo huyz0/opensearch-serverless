@@ -149,7 +149,14 @@ fn a_reaper_waits_out_a_log_that_is_still_needed_then_collects_it() {
         "node-2",
         2,
         true,
-        Some(Takeover::from_leases(dynstore, "", "node-2", 2, 1 << 20)),
+        Some(Takeover::from_leases(
+            &oss_node::meta_registers::MetaRegisters::default(),
+            dynstore,
+            "",
+            "node-2",
+            2,
+            1 << 20,
+        )),
     );
     assert_eq!(write(&two, "c"), 2);
     r.now.fetch_add(10 * FIRST_WAIT, Ordering::SeqCst);

@@ -140,6 +140,7 @@ fn rig_store(
         },
     ));
     let publishing = Publishing::new(
+        oss_node::meta_registers::MetaRegisters::default(),
         Arc::clone(&dynamic),
         base,
         "node-1",
@@ -169,7 +170,10 @@ fn rig_store(
     );
     let read = Arc::clone(&clock);
     let pass = JanitorPass::new(
-        Arc::clone(&dynamic),
+        (
+            oss_node::meta_registers::MetaRegisters::default(),
+            Arc::clone(&dynamic),
+        ),
         base,
         Arc::clone(&role),
         PointInTimeStore::new(dynamic, base, Arc::new(move || read.load(Ordering::SeqCst)))

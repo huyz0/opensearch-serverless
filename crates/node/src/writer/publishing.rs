@@ -14,6 +14,8 @@ use oss_format::{ShardKey, ShardRef};
 use oss_writer::log::Position;
 use oss_writer::publish::ShardPublisher;
 
+use crate::meta_registers::MetaRegisters;
+
 use super::BucketWiring;
 use super::gate::{Gate, Gates};
 use super::packs::{PackConfig, Packs};
@@ -51,6 +53,8 @@ pub struct Publishing {
     gates: Gates,
     ages: Mutex<HashMap<Key, PublishAge>>,
     buckets: Option<Arc<BucketWiring>>,
+    /// Where a shard of its own keeps its commit register.
+    registers: MetaRegisters,
     /// How many times longer a shard's writes may wait, by index uuid.
     stretch: OnceLock<Stretch>,
     /// The checkpoint age when commits are staged, else none.
@@ -84,8 +88,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Publishing {
     /// Publishing into `store` under the cluster `base`, as node `node_id`,
-    /// by `policy`, read against `clock` (milliseconds).
+    /// by `policy`, read against `clock` (milliseconds); a shard of its own
+    /// keeps its commit register in `registers`.
     pub fn new(
+        registers: MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         node_id: &str,
@@ -105,6 +111,7 @@ impl Publishing {
             // ALLOC: one entry a shard of an index that sets a refresh interval.
             ages: Mutex::new(HashMap::new()),
             buckets: None,
+            registers,
             stretch: OnceLock::new(),
             staging: None,
             swap_deadline: None,
@@ -119,6 +126,7 @@ impl Publishing {
     /// names an age.
     #[must_use]
     pub fn from_parts(
+        registers: MetaRegisters,
         store: Arc<dyn BlobStore>,
         base: &str,
         node_id: &str,
@@ -127,7 +135,14 @@ impl Publishing {
     ) -> Self {
         let tick = policy[2];
         let policy = Policy::new(policy[0], policy[1], tick);
-        let mut made = Self::new(store, base, node_id, policy, Box::new(super::now_millis));
+        let mut made = Self::new(
+            registers,
+            store,
+            base,
+            node_id,
+            policy,
+            Box::new(super::now_millis),
+        );
         made.staging =
             checkpoint_millis.map(|ms| CheckpointAge::new(Duration::from_millis(ms), tick));
         made
@@ -319,7 +334,10 @@ impl Publishing {
                     uuid: &key.0,
                     shard: key.1,
                 };
-                let mut made = ShardPublisher::new(Arc::clone(&self.store), &self.base, &shard)
+                let mut made =
+                    (self
+                        .registers
+                        .publisher(Arc::clone(&self.store), &self.base, &shard))
                     .map_err(|e| e.to_string())?;
                 if let Some(deadline) = self.swap_deadline {
                     made.set_swap_deadline(deadline);

@@ -69,7 +69,10 @@ fn rig_with_stream_budget(register_bytes: usize, budget: MemoryBudget) -> Rig {
         Arc::new(IndexService::new(descriptors(), Arc::clone(&clock), BUF).with_templates(sets));
     let deletes = Arc::new(
         DeleteService::new(
-            &blobs(),
+            (
+                &oss_node::meta_registers::MetaRegisters::default(),
+                &blobs(),
+            ),
             "",
             DeleteMode::Conditional,
             Arc::clone(&clock),
