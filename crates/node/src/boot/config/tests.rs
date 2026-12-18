@@ -26,6 +26,7 @@ pub(super) fn with<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> 
 fn a_file_store_node_takes_the_defaults() {
     let c = NodeConfig::from_lookup(lookup(FS)).expect("valid");
     assert_eq!(c.node_id, "n1");
+    assert_eq!(c.replay_capacity, 262_144);
     assert_eq!(c.cluster, "opensearch-serverless");
     assert_eq!(c.base, "");
     assert_eq!(c.http, "127.0.0.1:9200".parse().expect("addr"));

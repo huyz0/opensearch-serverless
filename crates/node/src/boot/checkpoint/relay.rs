@@ -27,7 +27,7 @@ pub(super) fn connect(
         AuthConfig {
             identity: RECIPIENT.into(),
             window_millis: ttl,
-            replay_capacity: super::super::REPLAY_CAPACITY,
+            replay_capacity: config.replay_capacity,
         },
         Arc::new(CachedTransportSecrets::new(secrets, ttl)),
         Arc::new(move || clock.now_millis()),

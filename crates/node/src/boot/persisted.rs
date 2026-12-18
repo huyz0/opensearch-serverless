@@ -183,6 +183,17 @@ pub fn node_config(
         })
         .unsigned_abs()
         .into();
+    // As the stop drain: a bad value takes the default rather than stop the start.
+    let replay = &crate::settings::lifecycle::REPLAY_CAPACITY;
+    let capacity = replay.get(&held).unwrap_or_else(|e| {
+        warned.push(format!(
+            "the cluster setting [{}] is ignored and its default used: {}",
+            replay.setting().key,
+            e.message
+        ));
+        replay.default()
+    });
+    config.replay_capacity = usize::try_from(capacity).unwrap_or(config.replay_capacity);
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;
@@ -212,3 +223,7 @@ mod tenant_tests;
 #[cfg(test)]
 #[path = "persisted_membership_tests.rs"]
 mod membership_tests;
+
+#[cfg(test)]
+#[path = "persisted_replay_tests.rs"]
+mod replay_tests;

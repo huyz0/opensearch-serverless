@@ -113,6 +113,9 @@ pub struct NodeConfig {
     /// `serverless.lifecycle.stop_drain_millis`: how long a node told to stop
     /// drains before it retires; 0 retires at once.
     pub stop_drain_millis: u64,
+    /// `serverless.transport.replay_capacity`: the most signed request
+    /// nonces the transport remembers for one window.
+    pub replay_capacity: usize,
     /// `serverless.activation.max_shards`; 0 is no cap.
     pub max_shards: usize,
     /// `serverless.activation.evict_after_millis`; 0 never evicts.

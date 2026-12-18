@@ -1,4 +1,5 @@
 //! Cluster lifecycle timings and bounds: the settings poll, the retire wait and the stop drain,
+//! the transport replay cache,
 //! background job limits, the scheduler and registry switches, the resident
 //! page size and the tombstone sweep. Each is read once, at node start.
 
@@ -42,6 +43,16 @@ pub const STOP_DRAIN_MILLIS: IntSetting = IntSetting::new(
     60_000,
     Scope::Node,
     "How long a node told to stop (SIGTERM) answers not ready and keeps serving before it retires, in milliseconds, so a load balancer that steers by GET /_serverless/ready stops sending to it first; counted from an earlier drain. 0 retires at once. Read at node start.",
+);
+
+/// `serverless.transport.replay_capacity`: no environment variable.
+pub const REPLAY_CAPACITY: IntSetting = IntSetting::new(
+    "serverless.transport.replay_capacity",
+    262_144,
+    1_024,
+    1_048_576,
+    Scope::Node,
+    "The most signed transport request nonces a node remembers; each is kept for one authentication window (the lease lifetime) after its signed time, up to two windows when clocks disagree. Past it every signed request is refused (403) until nonces expire, so a node takes up to this many signed requests per window. Each costs at most 115 bytes. Read at node start.",
 );
 
 /// `serverless.lease.dead_backoff` (`OSS_DEAD_LEASE_BACKOFF`).
@@ -216,6 +227,7 @@ pub static SETTINGS: &[&Setting] = &[
     META_PROBE_MILLIS.setting(),
     RETIRE_TIMEOUT_MILLIS.setting(),
     STOP_DRAIN_MILLIS.setting(),
+    REPLAY_CAPACITY.setting(),
     DEAD_LEASE_BACKOFF.setting(),
     JOBS_WORKERS.setting(),
     JOBS_PER_TENANT.setting(),
