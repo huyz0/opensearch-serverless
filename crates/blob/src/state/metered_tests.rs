@@ -94,6 +94,10 @@ fn call(store: &dyn StateStore, op: StateOp, key: &str, value: &[u8]) -> String 
             let page = store.list("k", None, 10, &mut |k, _| keys.push(k.to_owned()));
             format!("{:?} {keys:?}", page.is_ok())
         }
+        StateOp::Watch => format!(
+            "{:?}",
+            store.watch("k", Some(0), 10, std::time::Duration::ZERO)
+        ),
     }
 }
 
@@ -109,13 +113,13 @@ fn every_call_is_counted_once_by_kind_failures_too_and_answered_unchanged() {
     let (plain, wrapped) = (flaky(), flaky());
     let counts = Arc::new(StateCounts::new("memory"));
     let metered = MeteredState::new(wrapped, Arc::clone(&counts));
-    let mut issued = [0u64; 5];
+    let mut issued = [0u64; 6];
     let mut seed = 0x9e37_79b9_u64;
     for i in 0..500 {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        let op = StateOp::ALL[(seed % 5) as usize];
+        let op = StateOp::ALL[(seed % 6) as usize];
         let key = format!("k{}", seed % 7);
         let value = format!("v{i}");
         assert_eq!(
@@ -139,7 +143,8 @@ fn every_call_is_counted_once_by_kind_failures_too_and_answered_unchanged() {
         "{json}"
     );
     assert!(
-        json.contains(&format!("\"list\":{}}}", issued[4])),
+        json.contains(&format!("\"list\":{},", issued[4]))
+            && json.ends_with(&format!("\"watch\":{}}}", issued[5])),
         "{json}"
     );
 }

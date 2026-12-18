@@ -76,6 +76,10 @@ name = "state_shaped"
 required-features = ["emulator"]
 
 [[test]]
+name = "state_watch"
+required-features = ["emulator"]
+
+[[test]]
 name = "state_conformance_faults"
 required-features = ["conformance"]
 
