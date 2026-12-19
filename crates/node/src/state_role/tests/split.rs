@@ -488,3 +488,6 @@ fn a_data_group_lets_go_of_a_voter_the_root_removed() {
 
 #[path = "split_hot.rs"]
 mod hot;
+
+#[path = "split_load.rs"]
+mod load;

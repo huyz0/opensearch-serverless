@@ -1440,4 +1440,5 @@ tests/ebs_shards_on_group_boot.rs	new		a lone voter with its shards' commit regi
 src/state_role/client/told.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/split_rate.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/split_hot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/split_load.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/settings/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
