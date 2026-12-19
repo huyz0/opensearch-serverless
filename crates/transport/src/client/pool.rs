@@ -52,6 +52,11 @@ impl Client {
         // A wait for room asks `give_up` once a slice, not once a spin:
         // nothing has been sent while it waits.
         let mut asked = Slices(Instant::now());
+        // The failed opens counted when this call first waited for another's
+        // open: one failing since (a host that accepts and never answers, or
+        // drops the connect) fails this call too, as unreached, rather than
+        // have it open and wait the connect timeout over again.
+        let mut waited_at: Option<u64> = None;
         loop {
             let open_one = {
                 let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
@@ -77,8 +82,13 @@ impl Client {
                 if let Some(c) = least_busy {
                     return Ok(Joined::new(Arc::clone(c)));
                 }
+                if waited_at.is_some_and(|n| n != slot.failed_opens) {
+                    return Err(CallError::Unreached);
+                }
                 if room {
                     slot.opening = slot.opening.saturating_add(1);
+                } else if waited_at.is_none() {
+                    waited_at = Some(slot.failed_opens);
                 }
                 room
             };
@@ -113,7 +123,10 @@ impl Client {
                     }
                     thread::sleep(Duration::from_millis(5));
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    slot.failed_opens = slot.failed_opens.wrapping_add(1);
+                    return Err(e);
+                }
             }
         }
     }

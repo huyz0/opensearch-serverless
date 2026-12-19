@@ -353,12 +353,14 @@ impl Group {
                         down.push(*id);
                         failed = failed.saturating_add(1);
                     }
-                    if matches!(e, LinkError::Unreachable)
-                        && let Some((id, _)) = members.get(at)
-                    {
-                        self.forget(*id);
-                        // Unreachable only after a long wait (a host that
-                        // stopped answering): passed over in turn as well.
+                    if let Some((id, _)) = members.get(at) {
+                        if matches!(e, LinkError::Unreachable) {
+                            self.forget(*id);
+                        }
+                        // Unreachable or busy only after a long wait (a host
+                        // that stopped answering, or calls queued behind
+                        // its socket still opening): passed over in turn
+                        // as well.
                         if tried.elapsed() >= attempt.checked_div(4).unwrap_or_default()
                             && !silent.contains(id)
                         {

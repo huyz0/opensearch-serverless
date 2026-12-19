@@ -316,3 +316,50 @@ fn a_group_still_electing_is_asked_until_the_deadline_not_a_hop_count() {
     );
     assert_eq!(get(&c), Some(Reply::Value(None)));
 }
+
+// As `Stale`, `a` failing only after a quarter of an attempt.
+struct SlowStale(Stale);
+
+impl Peer for SlowStale {
+    fn call(
+        &self,
+        node: &str,
+        action: &'static str,
+        frame: &StateFrame,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        if node == "a" {
+            std::thread::sleep(timeout.checked_div(2).unwrap_or_default());
+        }
+        self.0.call(node, action, frame, timeout)
+    }
+}
+
+#[test]
+fn a_member_busy_or_unreachable_only_after_a_long_wait_is_passed_over_in_turn() {
+    // Calls queued behind a socket to a silent host still opening come
+    // back busy at the end of the attempt.
+    for fails in [LinkError::Unreachable, LinkError::Busy] {
+        let nodes = Arc::new(SlowStale(Stale {
+            asked: Mutex::new(Vec::new()),
+            fails,
+        }));
+        let c = Group::new(
+            GROUP,
+            vec![(1, "a".into()), (2, "b".into()), (3, "c".into())],
+            Arc::clone(&nodes) as Arc<dyn Peer>,
+            ClientSettings {
+                attempt: Duration::from_millis(40),
+                backoff: Duration::from_millis(1),
+                ..ClientSettings::default()
+            },
+        );
+        assert_eq!(get(&c), Some(Reply::Value(None)), "{fails:?}");
+        let asked = nodes.0.asked.lock().unwrap().clone();
+        assert_eq!(
+            asked.iter().filter(|n| *n == "a").count(),
+            1,
+            "{fails:?} {asked:?}"
+        );
+    }
+}

@@ -88,7 +88,8 @@ pub struct ClientConfig {
     pub connections_per_peer: usize,
     /// Sockets to all peers.
     pub max_outbound_sockets: usize,
-    /// The longest a connect may take, within the caller's deadline.
+    /// The longest a connect and its handshakes may take together, within
+    /// the caller's deadline.
     pub connect_timeout: Duration,
 }
 
@@ -158,6 +159,8 @@ struct PeerSlot {
     connections: Vec<Arc<Connection>>,
     /// Sockets being opened, counted against the per-peer cap.
     opening: usize,
+    /// Opens to this peer that failed before any request byte, counted.
+    failed_opens: u64,
 }
 
 /// Sends requests to peers.
@@ -318,6 +321,13 @@ impl Client {
         (deadline, give_up): (Instant, &dyn Fn() -> bool),
     ) -> Result<Arc<Connection>, CallError> {
         let left = remaining(deadline)?;
+        // The connect and both handshakes share the connect timeout: a host
+        // that accepts and never answers (a frozen process, a full backlog)
+        // is given up as unreached, not held for the caller's whole deadline.
+        let opened_by = Instant::now()
+            .checked_add(left.min(self.config.connect_timeout))
+            .unwrap_or(deadline)
+            .min(deadline);
         let mut stream =
             TcpStream::connect_timeout(&peer.address, left.min(self.config.connect_timeout))
                 .map_err(connect_error)?;
@@ -343,7 +353,7 @@ impl Client {
             action: TCP_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
+        let answer = self.exchange(&mut stream, (meta, (opened_by, give_up)), &variable, |o| {
             request.write(o)
         })?;
         let theirs = TcpHandshakeResponse::read(&mut Input::new(&answer.message))
@@ -363,7 +373,7 @@ impl Client {
             action: TRANSPORT_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
+        let answer = self.exchange(&mut stream, (meta, (opened_by, give_up)), &variable, |o| {
             TransportHandshakeRequest::default().write(o)
         })?;
         let described = TransportHandshakeResponse::read(&mut Input::new(&answer.message))

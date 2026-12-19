@@ -1413,6 +1413,7 @@ src/state_role/settings/voters.rs	new		no Java counterpart (the Java shell keeps
 src/boot/copy_confirm/state_role/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/replace.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/churn.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/frozen.rs	new		no Java counterpart (test proxy for a host that stops answering with sockets open)
 src/settings/formed.rs	new		the reserved cluster-register key recording where the catalog lives
 src/boot/formation.rs	new		the first start records the metadata backend; a node set otherwise refuses to start
 src/boot/formation_tests.rs	new		tests of the metadata backend record

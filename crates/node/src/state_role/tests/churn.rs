@@ -174,7 +174,7 @@ fn sporadic_writes_with_quiescing_off_and_on() {
 }
 
 // How node 0 goes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Loss {
     // Its lease leaves the fleet view at once.
     LeaseGone,
@@ -187,6 +187,9 @@ enum Loss {
     // nothing: connections open (the kernel's backlog) and no byte ever
     // comes back, so each call to it runs out its attempt.
     Blackholed,
+    // The host stops answering with its connections open: the client's
+    // pooled socket to it, and any opened later, get no byte back.
+    Frozen,
 }
 
 // Stops node 0 as `loss` says and times, with no call, until every group
@@ -229,8 +232,27 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
 // loss to each group's first write, or none for a write that failed.
 fn from_the_crash(tag: &str, quiet: u32, loss: Loss) -> Vec<Option<Duration>> {
     let (mut cluster, _dogs, led, rest) = before_loss(tag, quiet);
+    // Frozen: the client reaches node 0 through a proxy, and has a socket
+    // open there from a read of each group it leads.
+    let proxy = (loss == Loss::Frozen).then(|| {
+        let to = cluster.addresses.lock().unwrap()[0].expect("an address");
+        let proxy = frozen::Frozen::start(to);
+        cluster.addresses.lock().unwrap()[0] = Some(proxy.address);
+        for g in &led {
+            let get = Request::Query(oss_state::command::Query::Get { key: "a".into() });
+            assert!(rest.exchange(*g, &get).is_some());
+        }
+        proxy
+    });
     let started = Instant::now();
-    let _hole = lose(&mut cluster, loss);
+    let _hole = match &proxy {
+        Some(p) => {
+            p.freeze();
+            cluster.stop(0);
+            None
+        }
+        None => lose(&mut cluster, loss),
+    };
     std::thread::scope(|s| {
         let calls: Vec<_> = led
             .iter()
@@ -307,6 +329,8 @@ fn lose(cluster: &mut Cluster, loss: Loss) -> Option<std::net::TcpListener> {
             cluster.addresses.lock().unwrap()[0] = Some(listener.local_addr().expect("an address"));
             hole = Some(listener);
         }
+        // `from_the_crash` freezes its proxy itself.
+        Loss::Frozen => {}
     }
     hole
 }
@@ -355,7 +379,7 @@ const CRASH_RUNS: usize = 10;
 #[test]
 #[ignore = "a measurement: about half an hour"]
 fn first_writes_timed_from_the_crash_with_quiescing_off_and_on() {
-    for loss in [Loss::Refused, Loss::Stalled, Loss::Blackholed] {
+    for loss in [Loss::Refused, Loss::Stalled, Loss::Blackholed, Loss::Frozen] {
         for quiet in [0_u32, 30] {
             let mut took = Vec::new();
             let mut failed = 0_usize;
@@ -397,3 +421,6 @@ fn a_silent_host_fails_no_write_with_quiescing_off_and_on() {
         );
     }
 }
+
+#[path = "frozen.rs"]
+mod frozen;
