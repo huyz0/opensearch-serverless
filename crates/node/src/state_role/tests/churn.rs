@@ -78,16 +78,24 @@ fn pct(sorted: &[Duration], p: usize) -> Duration {
 }
 
 // Writes each of `GROUPS` groups every 1 to 12 s (a fixed pseudo-random
-// pace) for the window: CPU cores, messages/s, write p50/p99/max.
-fn churn(tag: &str, quiet: u32) -> (f64, f64, Duration, Duration, Duration, usize, usize) {
+// pace) for the window: CPU cores, messages/s, write p50/p99/max, writes,
+// failed writes, and every write's time, sorted.
+fn churn(tag: &str, quiet: u32) -> Churned {
     churn_for(tag, quiet, WINDOW)
 }
 
-fn churn_for(
-    tag: &str,
-    quiet: u32,
-    window: Duration,
-) -> (f64, f64, Duration, Duration, Duration, usize, usize) {
+type Churned = (
+    f64,
+    f64,
+    Duration,
+    Duration,
+    Duration,
+    usize,
+    usize,
+    Vec<Duration>,
+);
+
+fn churn_for(tag: &str, quiet: u32, window: Duration) -> Churned {
     let (cluster, _dogs) = boot(tag, quiet, GROUPS);
     let (warm, writer) = (patient(&cluster), client(&cluster));
     let mut next: Vec<Instant> = (0..GROUPS)
@@ -154,22 +162,36 @@ fn churn_for(
         *took.last().expect("writes"),
         writes,
         failed,
+        took,
     )
 }
 
 #[test]
 #[ignore = "a measurement: a few minutes"]
 fn sporadic_writes_with_quiescing_off_and_on() {
+    // Every write of every run, a setting each.
+    let mut pooled = [Vec::new(), Vec::new()];
     for run in 0..WRITE_RUNS {
-        for quiet in [0_u32, 30] {
-            let (cpu, msgs, p50, p99, max, writes, failed) =
+        for (at, quiet) in [0_u32, 30].into_iter().enumerate() {
+            let (cpu, msgs, p50, p99, max, writes, failed, took) =
                 churn(&format!("churn-{quiet}-{run}"), quiet);
+            pooled[at].extend(took);
             println!(
                 "run {run}: {GROUPS} groups, each written every 1-12 s, quiesce_ticks {quiet}: \
                  {cpu:.3} cores, {msgs:.0} messages/s, {writes} writes p50 {p50:?} p99 {p99:?} \
                  max {max:?}, {failed} failed"
             );
         }
+    }
+    for (took, quiet) in pooled.iter_mut().zip([0_u32, 30]) {
+        took.sort_unstable();
+        println!(
+            "pooled, quiesce_ticks {quiet}: {} writes p50 {:?} p99 {:?} max {:?}",
+            took.len(),
+            pct(took, 50),
+            pct(took, 99),
+            took.last()
+        );
     }
 }
 
@@ -367,7 +389,10 @@ fn a_crashed_leader_is_replaced_with_quiescing_off_and_on() {
 fn steady_writes_keep_every_group_led() {
     for quiet in [0_u32, 30] {
         let r = churn_for(&format!("steady-{quiet}"), quiet, Duration::from_secs(330));
-        println!("quiesce_ticks {quiet}, 330 s: {r:?}");
+        println!(
+            "quiesce_ticks {quiet}, 330 s: {:?}",
+            (r.0, r.1, r.2, r.3, r.4, r.5, r.6)
+        );
         assert_eq!(r.6, 0, "quiesce_ticks {quiet}: writes failed");
     }
 }
