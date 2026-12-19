@@ -31,7 +31,7 @@ pub(super) fn of(
         &Arc<Authenticator>,
     ),
 ) -> (Arc<CostParts>, oss_meta::PluginStateGuard, MetaRegisters) {
-    let group = group_backend(&config.state_role.group, at);
+    let group = group_backend(&config.state_role.group, &config.state_role.addresses, at);
     // Reading the setting refused `metadata` without a group.
     let catalog = group.clone().filter(|_| config.state_role.metadata);
     let (cost, guard) = crate::cost_stats::start(tap, store, group);

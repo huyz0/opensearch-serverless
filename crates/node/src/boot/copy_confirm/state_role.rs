@@ -173,7 +173,11 @@ pub(super) fn wire(
         .filter(|(id, _)| *id != state.me)
         .cloned()
         .collect();
-    let link = crate::state_role::transport_link((membership, clock), (client, auth));
+    let link = crate::state_role::transport_link(
+        (membership, clock),
+        (client, auth),
+        &config.state_role.addresses,
+    );
     let out = ReplicaOutbound::start(
         GROUP,
         peers,

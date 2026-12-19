@@ -12,6 +12,7 @@ use oss_transport::client::Client;
 
 use oss_state::ranges::RangeStore;
 
+use super::address_book::AddressBook;
 use super::client::ClientSettings;
 use super::link::{PeerProcess, TransportLink};
 use super::node_groups::NodeGroups;
@@ -23,33 +24,40 @@ pub const BOOT_GROUP: u64 = 1;
 /// plugins' registers until it splits.
 pub const FIRST_RANGE: u64 = 2;
 
-/// A link that calls the peers `membership` holds live leases of.
+/// A link that calls the peers `membership` holds live leases of, and a
+/// member no live lease names at the address `addresses` lists for it.
 #[must_use]
 pub fn transport_link(
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     (client, auth): (&Arc<Client>, &Arc<Authenticator>),
+    addresses: &[(String, String)],
 ) -> Arc<TransportLink> {
     let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
-    Arc::new(TransportLink::new(
-        Arc::clone(client),
-        Arc::clone(auth),
-        Box::new(move |node: &str| {
-            let now = clock.now_millis();
-            members
-                .current()
-                .iter()
-                .find(|l| l.node_id == node && !l.revoked && l.expires_at_millis > now)
-                .and_then(|l| {
-                    Some(PeerProcess {
-                        node_id: l.node_id.clone(),
-                        ephemeral_id: l.ephemeral_id.clone(),
-                        address: l.address.parse().ok()?,
-                        // ALLOC: the zone's name, one lookup.
-                        zone: l.zone().map(std::sync::Arc::from),
+    // ALLOC: one book a link, at its start.
+    let book = Arc::new(AddressBook::over(addresses, Arc::clone(client)));
+    Arc::new(
+        TransportLink::new(
+            Arc::clone(client),
+            Arc::clone(auth),
+            Box::new(move |node: &str| {
+                let now = clock.now_millis();
+                members
+                    .current()
+                    .iter()
+                    .find(|l| l.node_id == node && !l.revoked && l.expires_at_millis > now)
+                    .and_then(|l| {
+                        Some(PeerProcess {
+                            node_id: l.node_id.clone(),
+                            ephemeral_id: l.ephemeral_id.clone(),
+                            address: l.address.parse().ok()?,
+                            // ALLOC: the zone's name, one lookup.
+                            zone: l.zone().map(std::sync::Arc::from),
+                        })
                     })
-                })
-        }),
-    ))
+            }),
+        )
+        .with_addresses(book),
+    )
 }
 
 /// The plugins' registers as one store over the root group and the range
@@ -71,6 +79,7 @@ pub fn group_store(
 #[must_use]
 pub fn group_backend(
     group: &Option<Vec<(NodeId, String)>>,
+    addresses: &[(String, String)],
     (membership, clock, client, auth): (
         &Arc<Membership>,
         &Arc<dyn LeaseClock>,
@@ -81,6 +90,6 @@ pub fn group_backend(
     let members = group.clone()?;
     Some(group_store(
         members,
-        transport_link((membership, clock), (client, auth)),
+        transport_link((membership, clock), (client, auth), addresses),
     ))
 }

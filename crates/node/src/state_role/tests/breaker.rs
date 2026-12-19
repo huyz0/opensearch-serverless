@@ -190,3 +190,51 @@ fn a_service_that_stopped_answers_calls_and_messages_at_once() {
         }
     ));
 }
+
+/// A client over a link no lease names any voter to, the voters listed with
+/// their addresses when `listed`.
+fn unleased(cluster: &Cluster, listed: bool) -> Arc<dyn StateStore> {
+    let client = Arc::new(Client::new(ClientConfig::default(), budget()));
+    let addresses: Vec<(String, String)> = cluster
+        .addresses
+        .lock()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (node_name(i), a.expect("address").to_string()))
+        .collect();
+    let mut link = TransportLink::new(
+        Arc::clone(&client),
+        auth(&identity("client", "ec")),
+        Box::new(|_: &str| None),
+    );
+    if listed {
+        link = link.with_addresses(Arc::new(AddressBook::over(&addresses, client)));
+    }
+    Arc::new(GroupClient::open(
+        GROUP,
+        cluster.names.clone(),
+        Arc::new(link),
+        ClientSettings {
+            deadline: Duration::from_secs(5),
+            ..ClientSettings::default()
+        },
+    ))
+}
+
+#[test]
+fn voters_no_live_lease_names_are_reached_at_their_listed_addresses() {
+    let cluster = Cluster::new("listed", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    assert!(
+        unleased(&cluster, false).create("x", b"v").is_err(),
+        "with no lease and no address a voter cannot be found"
+    );
+    let store = unleased(&cluster, true);
+    store
+        .create("x", b"v")
+        .expect("reached through the listed addresses");
+    let mut buf = [0u8; 8];
+    let read = store.read("x", &mut buf).unwrap().expect("written");
+    assert_eq!(&buf[..read.len], b"v");
+}

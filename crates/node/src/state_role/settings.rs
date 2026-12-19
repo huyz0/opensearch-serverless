@@ -15,7 +15,7 @@ mod platform_source;
 mod quiesce;
 mod voters;
 pub use quiesce::{QUIESCE_TICKS, REPLACE_AFTER_MILLIS, REPLACE_MAX_ABSENT, Replace, STALL_MILLIS};
-pub use voters::{parse_seeds, parse_voters};
+pub use voters::{parse_addresses, parse_seeds, parse_voters};
 
 /// `serverless.state.enabled`: run the state role on this node.
 pub const ENABLED: BoolSetting = BoolSetting::new(
@@ -230,7 +230,8 @@ pub const VOTERS: StrSetting = StrSetting::new(
     Scope::Node,
     "The state group's voters as `id=node_id` pairs, comma separated, such as \
      `1=state-a,2=state-b,3=state-c`: one, three or five, the same on every member, and this \
-     node must be one of them.",
+     node must be one of them. A pair may give the voter's transport address, \
+     `1=state-a@state-a.internal:9300`, so it is found while no live lease names it.",
 );
 
 /// `serverless.state.backend`: where the plugins' registers live.
@@ -262,7 +263,7 @@ pub const JOIN: StrSetting = StrSetting::new(
     "",
     Scope::Node,
     "Set on a new state node instead of `serverless.state.voters`: the group's current members as \
-     `id=node_id` pairs. The node starts with no configuration, never campaigns, and learns the \
+     `id=node_id` pairs, each optionally `id=node_id@host:port`. The node starts with no configuration, never campaigns, and learns the \
      group from its leader once an operator adds it as a learner under `serverless.state.id`.",
 );
 /// `serverless.state.id`: the id a joining replica takes.

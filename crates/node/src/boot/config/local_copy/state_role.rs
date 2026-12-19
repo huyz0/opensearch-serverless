@@ -46,6 +46,9 @@ pub struct StateSection {
     /// Whether the catalog's registers live in the group
     /// (`serverless.state.metadata.backend` is `group`).
     pub metadata: bool,
+    /// The members the voter or seed list gives an address for,
+    /// `(node id, host:port)`: reached there when no live lease names them.
+    pub addresses: Vec<(String, String)>,
 }
 
 /// The state settings: the replica, and the register backend.
@@ -95,10 +98,19 @@ pub(in crate::boot) fn read(
             ));
         }
     };
+    let (named, listed) = match or(settings::VOTERS.setting().key, "") {
+        voters if voters.is_empty() => {
+            let key = settings::JOIN.setting().key;
+            (key, or(key, ""))
+        }
+        voters => (settings::VOTERS.setting().key, voters),
+    };
+    let addresses = settings::parse_addresses(&listed).map_err(|e| format!("{named}: {e}"))?;
     Ok(StateSection {
         role,
         group,
         metadata,
+        addresses,
     })
 }
 

@@ -5,6 +5,7 @@
 //! [ADR 0904]: ../../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 //! [`StateStore`]: oss_blob::state::StateStore
 
+mod address_book;
 mod admin;
 mod backend;
 mod backup;
@@ -32,6 +33,7 @@ mod stamped;
 mod supervise;
 mod watchdog;
 
+pub use address_book::{AddressBook, CONFIRMED_FOR, REFUSED_FOR};
 pub use admin::{AdminError, StateAdmin};
 pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
 pub use backup::{

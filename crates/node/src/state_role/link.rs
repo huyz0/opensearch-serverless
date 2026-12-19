@@ -15,6 +15,7 @@ use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
 use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::stream::{Input, Output};
 
+use super::address_book::AddressBook;
 use super::service::Outbound;
 
 /// The process a node id names now.
@@ -73,6 +74,7 @@ pub struct TransportLink {
     client: Arc<Client>,
     auth: Arc<Authenticator>,
     lease_of: Box<LeaseOf>,
+    book: Option<Arc<AddressBook>>,
 }
 
 impl TransportLink {
@@ -84,13 +86,38 @@ impl TransportLink {
             client,
             auth,
             lease_of,
+            book: None,
         }
+    }
+
+    /// The same, finding a node no live lease names at the address `book`
+    /// lists for it, once the handshake there names that node.
+    #[must_use]
+    pub fn with_addresses(mut self, book: Arc<AddressBook>) -> Self {
+        self.book = (!book.is_empty()).then_some(book);
+        self
+    }
+
+    /// The process `node` is now: its live lease, else what its listed
+    /// address answers as; and whether it came from the address.
+    fn process(&self, node: &str, timeout: Duration) -> Option<(PeerProcess, bool)> {
+        if let Some(leased) = (self.lease_of)(node) {
+            return Some((leased, false));
+        }
+        let book = self.book.as_ref()?;
+        book.remembered(node)
+            .or_else(|| book.confirm(node, timeout))
+            .map(|found| (found, true))
     }
 }
 
 impl Peer for TransportLink {
     fn present(&self, node: &str) -> bool {
         (self.lease_of)(node).is_some()
+            || self
+                .book
+                .as_ref()
+                .is_some_and(|book| book.remembered(node).is_some())
     }
 
     fn call(
@@ -100,7 +127,30 @@ impl Peer for TransportLink {
         frame: &StateFrame,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError> {
-        let lease = (self.lease_of)(node).ok_or(LinkError::Unreachable)?;
+        let started = Instant::now();
+        let (lease, listed) = self.process(node, timeout).ok_or(LinkError::Unreachable)?;
+        // What a confirmation took comes out of the call's time.
+        let timeout = timeout.saturating_sub(started.elapsed());
+        let answer = self.call_process(lease, action, frame, timeout);
+        // Nothing reached the process confirmed there: ask the address again.
+        if listed
+            && answer == Err(LinkError::Unreachable)
+            && let Some(book) = &self.book
+        {
+            book.forget(node);
+        }
+        answer
+    }
+}
+
+impl TransportLink {
+    fn call_process(
+        &self,
+        lease: PeerProcess,
+        action: &'static str,
+        frame: &StateFrame,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
         // ALLOC: one request message, at most the frame's body cap.
         let mut message = Vec::new();
         frame
