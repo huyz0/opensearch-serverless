@@ -14,8 +14,6 @@ use super::{Epoch, Live, OpenRefusal, QuorumLog, pick, workers};
 pub(super) const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// The most incarnation calls one open makes.
 pub(super) const MAX_ASKS: usize = 8;
-/// How long a peer that refused an incarnation call is passed over.
-pub(super) const REFUSED_FOR: Duration = Duration::from_secs(60);
 /// The most unseen open nonces remembered.
 const MAX_UNSEEN: usize = 16;
 
@@ -51,17 +49,27 @@ impl QuorumLog {
                     _ => &self.counters.refused_register,
                 };
                 bump(counter);
-                self.back_off(&mut live);
+                let zones = matches!(refusal, OpenRefusal::NoZone | OpenRefusal::TooFewZones);
+                self.back_off(&mut live, zones);
             }
         }
         opened
     }
 
     /// Doubles the wait before the next open, from the configured first
-    /// wait up to [`MAX_BACKOFF`].
-    pub(super) fn back_off(&self, live: &mut Live) {
-        let first = self.config().open_backoff.min(MAX_BACKOFF);
-        live.backoff = live.backoff.saturating_mul(2).clamp(first, MAX_BACKOFF);
+    /// wait up to [`MAX_BACKOFF`]; after a refusal for too few zones
+    /// (`zones`) up to the time a refusing peer is passed over, so a peer
+    /// that starts answering is asked again soon after: such an open makes
+    /// one register read and at most [`MAX_ASKS`] calls, no write.
+    pub(super) fn back_off(&self, live: &mut Live, zones: bool) {
+        let config = self.config();
+        let first = config.open_backoff.min(MAX_BACKOFF);
+        let most = if zones {
+            config.peer_refused_for.clamp(first, MAX_BACKOFF)
+        } else {
+            MAX_BACKOFF
+        };
+        live.backoff = live.backoff.saturating_mul(2).clamp(first, most);
         live.next_open = Instant::now().checked_add(live.backoff);
     }
 
@@ -207,7 +215,7 @@ impl QuorumLog {
     fn choose(&self, live: &mut Live, zone: &str) -> [Option<(String, [u8; 16])>; 2] {
         let now = Instant::now();
         live.refused
-            .retain(|(_, at)| now.saturating_duration_since(*at) < REFUSED_FOR);
+            .retain(|(_, at)| now.saturating_duration_since(*at) < self.config().peer_refused_for);
         let candidates = self.peers.candidates();
         let ranked = pick::rank(&self.node, zone, &candidates);
         let mut chosen: [Option<(String, [u8; 16])>; 2] = [None, None];

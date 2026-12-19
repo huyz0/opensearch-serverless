@@ -107,7 +107,10 @@ frag <epoch> <first> <node>=<incarnation hex> <node>=<incarnation hex> <node>=<i
    - The epoch does not open if the writer has no zone or fewer than two other zones exist.
 4. Ask each peer for its `incarnation`.
    - A refusal or failure moves on to the next candidate in that zone, then the next zone, with at most 8 asks.
-   - A refusing peer is remembered for 60 s.
+   - A refusing peer is passed over for `peer_refused_for` (5 s): a peer still starting answers seconds later.
+   - When the nodes advertising an open replica span fewer than two other zones, live nodes of the zones missing are asked too, after them: a peer that just started has its replica open before other nodes' lease views say so (a full restart waited a lease view refresh, up to a minute). A node with no replica answers `Off` and is passed over.
+   - An open refused for too few zones backs off at most `peer_refused_for`: it writes nothing (one register read, at most 8 asks).
+   - A change of the `quorum` flag asks for the node's lease renewal at its next tick, a renewal it makes anyway, earlier.
 5. CAS `open` with fragment `(first 0, [writer, p1, p2])`, with incarnations. Admission then runs as today.
 
 Quorum epochs are the register's own counter, unrelated to S3 epochs. The lease's epoch list and the lease janitor never see them.
@@ -172,6 +175,7 @@ Quorum epochs are the register's own counter, unrelated to S3 epochs. The lease'
 - AC-10: a catch-up run to a lagging peer carries `lac < first` and `trim <= lac + 1`, and is accepted. A peer further behind than `lag_entries` catches up and counts again.
 - AC-11: the trim sent never exceeds the lowest unpublished or retained ordinal of the epoch.
 - AC-12: a quorum committer's window is the quorum log's `window_micros` (0 to 100000, default 0), never the S3 log's window or PUT pacing; a change read at a register poll applies to the next window, and a value past the bound keeps the default.
+- AC-13: after a full restart of three nodes in three zones, the first write to a shard whose writer wrote before the restart lands within 15 s (it took 34 to 64 s while writers picked peers only from lease views saying their replicas were open). A peer that refused is asked again after `peer_refused_for`, and an open refused for zones backs off no longer than that.
 
 ## Review
 

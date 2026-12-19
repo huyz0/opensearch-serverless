@@ -330,3 +330,33 @@ mod reads {
         );
     }
 }
+
+// docs/specs/ebs-quorum-writer W5
+#[test]
+fn zones_with_no_advertised_replica_offer_their_live_nodes_after_the_flagged() {
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![
+        replica("w", Some("a"), true, 100),
+        replica("a2", Some("a"), false, 100),
+        replica("b1", Some("b"), true, 100),
+        replica("b2", Some("b"), false, 100),
+        replica("c1", Some("c"), false, 100),
+        replica("c2", Some("c"), false, 10),
+    ])));
+    let peers = LeasePeers::new("w", leases.clone(), Arc::new(|| 50));
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(
+        ids,
+        ["b1", "c1"],
+        "zone c has no advertised replica: its live node is asked too, after"
+    );
+    leases.0.lock().unwrap()[4].quorum = true;
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(ids, ["b1", "c1"], "two zones advertised: the flagged only");
+    leases.0.lock().unwrap()[2].quorum = false;
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(
+        ids,
+        ["c1", "b1", "b2"],
+        "own zone's unflagged node is not offered"
+    );
+}

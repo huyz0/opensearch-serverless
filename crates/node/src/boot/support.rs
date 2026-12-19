@@ -257,6 +257,12 @@ pub(super) fn lease_writer(
     load: &Arc<crate::writer::LoadReport>,
     readiness: &Arc<crate::lifecycle::Readiness>,
 ) -> Box<dyn oss_writer::log::LeaseWrite> {
+    let weak = Arc::downgrade(membership);
+    load.renew_with(Box::new(move || {
+        if let Some(m) = weak.upgrade() {
+            m.request_renewal();
+        }
+    }));
     Box::new(
         crate::writer::MembershipLeaseWrite::new(Arc::clone(membership), lease)
             .with_load(Arc::clone(load))

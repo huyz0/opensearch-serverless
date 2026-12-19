@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use oss_cluster::zones;
+use oss_format::NodeLease;
 use oss_writer::log::quorum::{Candidate, Peers};
 
 use super::{LeaseOf, PeerProcess};
@@ -72,22 +73,51 @@ impl Peers for LeasePeers {
         zones::zone_of(&self.leases.current(), &self.node_id).map(str::to_owned)
     }
 
+    /// Live zoned nodes other than this one that advertise an open
+    /// replica; and when those span fewer than the two other zones an
+    /// epoch needs, live nodes of the zones missing that advertise none
+    /// yet, after them: a peer that just started has its replica open
+    /// seconds before other nodes' lease views say so, and the incarnation
+    /// call each is asked is what tells (a node with no replica answers
+    /// `Off` and is passed over).
     fn candidates(&self) -> Vec<Candidate> {
         let now = (self.clock)();
-        self.leases
-            .current()
-            .iter()
-            .filter(|l| l.quorum && l.node_id != self.node_id && !l.is_expired_at(now))
-            .filter_map(|l| {
-                // ALLOC: one zone a live replica, bounded by the fleet.
-                let zone = l.zone()?.to_owned();
-                Some(Candidate {
-                    // ALLOC: one id a live replica, bounded by the fleet.
-                    node_id: l.node_id.clone(),
-                    zone,
-                })
+        let view = self.leases.current();
+        let own = zones::zone_of(&view, &self.node_id);
+        let live =
+            |l: &&NodeLease| l.node_id != self.node_id && !l.revoked && !l.is_expired_at(now);
+        let candidate = |l: &NodeLease| {
+            // ALLOC: one zone and one id a live replica, bounded by the fleet.
+            l.zone().map(|zone| Candidate {
+                node_id: l.node_id.clone(),
+                zone: zone.to_owned(),
             })
-            // ALLOC: one candidate a live replica, bounded by the fleet.
-            .collect()
+        };
+        // ALLOC: one candidate a live replica, bounded by the fleet.
+        let mut found: Vec<Candidate> = view
+            .iter()
+            .filter(live)
+            .filter(|l| l.quorum)
+            .filter_map(candidate)
+            .collect();
+        let flagged = |zone: &str| found.iter().any(|c| c.zone == zone);
+        let mut zones_flagged: Vec<&str> = Vec::new();
+        for c in &found {
+            if Some(c.zone.as_str()) != own && !zones_flagged.contains(&c.zone.as_str()) {
+                zones_flagged.push(&c.zone);
+            }
+        }
+        if zones_flagged.len() >= 2 {
+            return found;
+        }
+        // ALLOC: the unflagged live nodes of zones with no flagged one, bounded by the fleet.
+        let more: Vec<Candidate> = view
+            .iter()
+            .filter(live)
+            .filter(|l| !l.quorum && l.zone().is_some_and(|z| Some(z) != own && !flagged(z)))
+            .filter_map(candidate)
+            .collect();
+        found.extend(more);
+        found
     }
 }

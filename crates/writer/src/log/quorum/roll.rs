@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use super::open::{MAX_ASKS, REFUSED_FOR};
+use super::open::MAX_ASKS;
 use super::stats::bump;
 use super::workers::{SLOTS, Slot};
 use super::{Epoch, Live, QuorumConfig, QuorumLog, pick};
@@ -208,7 +208,7 @@ impl QuorumLog {
         live.rolled_from
             .retain(|(_, at)| now.saturating_duration_since(*at) < cooldown);
         live.refused
-            .retain(|(_, at)| now.saturating_duration_since(*at) < REFUSED_FOR);
+            .retain(|(_, at)| now.saturating_duration_since(*at) < config.peer_refused_for);
         let epoch = live.epoch.as_ref()?;
         // ALLOC: three node ids, a roll check at most once a roll_after.
         let replicas = epoch.replicas.clone();

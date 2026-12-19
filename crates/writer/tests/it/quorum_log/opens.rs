@@ -127,3 +127,34 @@ fn an_own_open_that_landed_late_is_closed_empty_and_the_next_opens_above() {
     assert_eq!(read.epoch(1).unwrap().state, EnsembleState::Closed(None));
     assert_eq!(read.epoch(2).unwrap().state, EnsembleState::Open);
 }
+
+#[test]
+fn a_peer_that_starts_answering_is_asked_again_soon_after() {
+    // Zone c's only peer is still starting: the open is refused.
+    let r = rig(QuorumConfig {
+        open_backoff: Duration::from_millis(20),
+        peer_refused_for: Duration::from_millis(150),
+        ..config()
+    });
+    r.link.set("c1", Mode::Off);
+    assert_eq!(r.log.open_epoch(), Err(OpenRefusal::TooFewZones));
+    // Refused again while it is passed over: the wait doubles, but not
+    // past the pass-over.
+    while r.log.stats().refused_zones < 6 {
+        let _ = r.log.open_epoch();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    r.link.set("c1", Mode::Up);
+    // Once it answers, an open lands within two pass-overs.
+    let started = std::time::Instant::now();
+    let opened = loop {
+        match r.log.open_epoch() {
+            Ok(epoch) => break epoch,
+            Err(_) if started.elapsed() < Duration::from_millis(300) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!("still refused after {:?}: {e:?}", started.elapsed()),
+        }
+    };
+    assert!(peers_of(&r, opened).contains(&"c1".to_owned()));
+}

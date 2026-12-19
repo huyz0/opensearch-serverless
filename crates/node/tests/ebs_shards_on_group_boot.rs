@@ -119,16 +119,7 @@ fn free_port() -> u16 {
 }
 
 fn until(node: &Node, method: &str, path: &str, body: &str, want: u16) -> String {
-    until_for(node, (method, path, body), want, Duration::from_secs(60))
-}
-
-fn until_for(
-    node: &Node,
-    (method, path, body): (&str, &str, &str),
-    want: u16,
-    patience: Duration,
-) -> String {
-    let deadline = Instant::now() + patience;
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let r = support::request(node.addr(), method, path, Some(body.as_bytes()));
         if r.status == want {
@@ -256,13 +247,20 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let again = three(&root, &ports);
     let got = until(&again[2], "GET", "/logs/_doc/1", "", 200);
     assert!(got.contains(r#""found":true"#), "{got}");
-    // A node that wrote before the restart closes its earlier quorum log
-    // epoch first, with its peers still starting: its opens back off.
-    until_for(
+    // The first write after a full restart: its writer's peers have their
+    // replicas open before other nodes' lease views say so, and are asked.
+    let restarted = Instant::now();
+    until(
         &again[0],
-        ("PUT", "/logs/_doc/2?refresh=true", r#"{"n":2}"#),
+        "PUT",
+        "/logs/_doc/2?refresh=true",
+        r#"{"n":2}"#,
         201,
-        Duration::from_secs(180),
+    );
+    assert!(
+        restarted.elapsed() < Duration::from_secs(15),
+        "first write after a restart took {:?}",
+        restarted.elapsed()
     );
     let hits = until(
         &again[0],

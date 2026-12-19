@@ -26,6 +26,22 @@ pub struct LoadReport {
     quorum_log: AtomicBool,
     /// What the lease says of indices on node disks.
     ebs: EbsReport,
+    /// Asks for the lease's renewal at the next tick.
+    renew: RenewAsk,
+}
+
+/// How a [`LoadReport`] asks for the lease's renewal, once set.
+#[derive(Default)]
+struct RenewAsk(std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>);
+
+impl std::fmt::Debug for RenewAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.get().is_some() {
+            "RenewAsk(set)"
+        } else {
+            "RenewAsk"
+        })
+    }
 }
 
 impl Default for LoadReport {
@@ -39,6 +55,7 @@ impl Default for LoadReport {
             quorum: AtomicBool::new(false),
             quorum_log: AtomicBool::new(false),
             ebs: EbsReport::default(),
+            renew: RenewAsk::default(),
         }
     }
 }
@@ -68,9 +85,21 @@ impl LoadReport {
     }
 
     /// Records whether the next lease says the node serves an open quorum
-    /// log replica (docs/specs/ebs-quorum-writer W7).
+    /// log replica (docs/specs/ebs-quorum-writer W7); a change asks for the
+    /// lease's renewal at the next tick, so writers pick (or stop picking)
+    /// this replica then, not a renewal period later. The renewal is one
+    /// the node makes anyway, earlier.
     pub fn set_quorum(&self, open: bool) {
-        self.quorum.store(open, Ordering::Relaxed);
+        if self.quorum.swap(open, Ordering::Relaxed) != open
+            && let Some(renew) = self.renew.0.get()
+        {
+            renew();
+        }
+    }
+
+    /// Sets how a change of what the lease says asks for its renewal.
+    pub fn renew_with(&self, renew: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.renew.0.set(renew);
     }
 
     /// Records whether the next lease says the node may hold quorum log
@@ -311,6 +340,24 @@ mod tests {
         load.set_quorum(false);
         load.stamp(&mut lease);
         assert!(!lease.quorum);
+    }
+
+    // docs/specs/ebs-quorum-writer W7
+    #[test]
+    fn a_change_of_the_quorum_flag_asks_for_a_renewal() {
+        let load = LoadReport::default();
+        let asked = Arc::new(AtomicI32::new(0));
+        let counted = Arc::clone(&asked);
+        load.renew_with(Box::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        load.set_quorum(false);
+        assert_eq!(asked.load(Ordering::Relaxed), 0, "no change");
+        load.set_quorum(true);
+        load.set_quorum(true);
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "one change, one ask");
+        load.set_quorum(false);
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
     }
 
     // docs/specs/ebs-quorum-upkeep U3

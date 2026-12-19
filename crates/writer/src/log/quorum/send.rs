@@ -318,7 +318,7 @@ impl QuorumLog {
             // ALLOC: one number an ended epoch, until the next open closes it.
             live.ended.push(epoch.epoch);
             bump(&self.counters.ended);
-            self.back_off(live);
+            self.back_off(live, false);
         }
         Appended::Unknown {
             end: true,

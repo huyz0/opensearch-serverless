@@ -53,8 +53,13 @@ pub struct QuorumConfig {
     /// The most entries a peer may be behind and still be sent new ones;
     /// further behind it gets catch-up runs only.
     pub lag_entries: u64,
-    /// The wait after a refused open, doubling up to a minute.
+    /// The wait after a refused open, doubling up to a minute; after an
+    /// open refused for too few zones, up to [`Self::peer_refused_for`].
     pub open_backoff: Duration,
+    /// How long a peer that refused an incarnation call is passed over.
+    /// Short: a peer still starting (its replica not open yet, or its old
+    /// process's lease still listed) answers seconds later.
+    pub peer_refused_for: Duration,
     /// How long a committer window stays open after its first record;
     /// zero sends it as soon as no append is in flight.
     pub window: Duration,
@@ -76,6 +81,9 @@ pub struct QuorumConfig {
     pub degraded_zones: bool,
 }
 
+/// The default of [`QuorumConfig::peer_refused_for`].
+pub const PEER_REFUSED_FOR: Duration = Duration::from_secs(5);
+
 impl Default for QuorumConfig {
     fn default() -> Self {
         Self {
@@ -83,6 +91,7 @@ impl Default for QuorumConfig {
             max_unknown: 8,
             lag_entries: 4096,
             open_backoff: Duration::from_secs(1),
+            peer_refused_for: PEER_REFUSED_FOR,
             window: Duration::ZERO,
             seal_timeout: Duration::from_millis(5000),
             forget_idle: FORGET_IDLE,
