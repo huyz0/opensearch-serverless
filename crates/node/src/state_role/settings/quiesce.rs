@@ -7,15 +7,16 @@ use std::time::Duration;
 use oss_types::settings::{LongSetting, Scope, SettingError, Source};
 
 /// `serverless.state.quiesce_ticks`: idle ticks before a data group goes
-/// quiet; 0 never.
+/// quiet (default 30, three seconds at the default tick); 0 never.
 pub const QUIESCE_TICKS: LongSetting = LongSetting::new(
     "serverless.state.quiesce_ticks",
-    0,
+    30,
     0,
     1_000_000,
     Scope::Node,
     "Ticks a state data group's leader must be idle before the group goes quiet: no heartbeats \
-     and no timers until a call or message wakes it; 0 never. The root group never goes quiet. \
+     and no timers until a call or message wakes it; default 30 (three seconds); 0 never. \
+     The root group never goes quiet. \
      A quiet group still notices a leader whose node left the fleet view, a stuck leader \
      (stall_millis) and a voter's node gone past replace_after_millis.",
 );
