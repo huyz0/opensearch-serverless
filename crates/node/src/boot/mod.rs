@@ -68,6 +68,7 @@ use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCac
 pub(crate) use config::WRITE_BUFFER_PERCENT;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice, commits::Logged};
 pub use error::BootError;
+pub use kept_cache::KeptCache;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};

@@ -99,7 +99,9 @@ pub(in crate::boot) fn read(
             return Err("OSS_WARM_ON_JOIN needs OSS_PAGE_CACHE_DIR".to_owned());
         }
         if keep {
-            return Err("serverless.node.page_cache_keep needs OSS_PAGE_CACHE_DIR".to_owned());
+            return Err(
+                "serverless.node.page_cache_keep needs serverless.node.page_cache_dir".to_owned(),
+            );
         }
         if disk_hnsw_spill_bytes != 0 {
             return Err(

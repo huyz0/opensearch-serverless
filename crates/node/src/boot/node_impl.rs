@@ -28,11 +28,18 @@ pub struct Node {
     pub(super) readiness: Arc<crate::lifecycle::Readiness>,
     /// The plugins' event bus, told `node.stopping` when a stop drains.
     pub(super) events: crate::lifecycle_bus::Bus,
-    /// The page cache, when its disk tier is kept: saved as the node retires.
-    pub(super) kept_cache: Option<std::sync::Arc<lucene_store::page_cache::PageCache>>,
+    /// The page cache, when its disk tier is kept: the process saves it
+    /// after the node retired.
+    pub(super) kept_cache: Option<super::KeptCache>,
 }
 
 impl Node {
+    /// The page cache to save once this node has retired, when its disk
+    /// tier is kept (`serverless.node.page_cache_keep`).
+    pub fn kept_cache(&self) -> Option<super::KeptCache> {
+        self.kept_cache.clone()
+    }
+
     /// Stops the node as a killed process stops: its servers and its
     /// renewal end, and its lease is not released, so it lapses in one
     /// lifetime and the other nodes see it die.

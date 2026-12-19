@@ -9,7 +9,7 @@
 `serverless.node.page_cache_keep` (node scope, read at start, default false; needs `serverless.node.page_cache_dir`). On, the node builds its page cache with lucene-rust's `PageCacheConfig::disk_keep`:
 
 - At start the tier loads the index a clean stop saved, when it was saved under the same identity (store endpoint and bucket, or fs root; base; branch; key layout version `v1`), page size and slot sizes; otherwise it starts empty, as without the setting. The log says which (`page cache disk tier loaded` / `starts empty` with the reason).
-- When the node retires (after its server stops and its writer gives its shards back), the tier is saved: slabs synced, index written atomically. Only pages whose key names the blob they were read from (`is_versioned_key`) are saved, never the inline files of an empty commit. A crash or kill saves nothing, so the next start is empty.
+- When the node has retired (its server stopped, its writer gave its shards back, its lease released), the process saves the tier, outside the retire's deadline; a retire that overruns saves nothing: slabs synced, index written atomically. Only pages whose key names the blob they were read from (`is_versioned_key`) are saved, never the inline files of an empty commit. A crash or kill saves nothing, so the next start is empty.
 - Each loaded page is checked against its CRC-32 on its first read; a mismatch is a miss (`page_cache.disk_rejected_pages` in node stats), never other bytes. Keys hold the blob key, which holds the index UUID and the term, and blobs are written once, so a page under a key cannot legitimately change.
 - The tier's directory is locked while the node runs.
 
