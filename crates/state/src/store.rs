@@ -196,6 +196,33 @@ impl<E: Exchange> StateStore for GroupStore<E> {
             _ => Err(BlobError::Unavailable),
         }
     }
+    // LIST: one read of the leader's map after a ReadIndex round, with the
+    // values; no store request.
+    fn list_values(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_bytes: usize,
+        visit: &mut dyn FnMut(&str, u64, &[u8]),
+    ) -> BlobResult<Option<ListPage>> {
+        let page = Request::Query(Query::ListValues {
+            prefix: prefix.to_owned(),
+            start_after: start_after.map(str::to_owned),
+            max_bytes: u64::try_from(max_bytes).unwrap_or(u64::MAX),
+        });
+        match self.ask(&page)? {
+            Reply::Values { entries, truncated } => {
+                for (k, generation, value) in &entries {
+                    visit(k, *generation, value);
+                }
+                Ok(Some(ListPage {
+                    keys: entries.len(),
+                    truncated,
+                }))
+            }
+            _ => Err(BlobError::Unavailable),
+        }
+    }
 }
 
 /// A watch's request: `prefix` from `after`, at most `max` changes, held up

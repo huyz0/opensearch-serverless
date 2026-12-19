@@ -423,6 +423,16 @@ impl Kv {
                 }
                 self.page(prefix, start_after.as_deref(), *max)
             }
+            Query::ListValues {
+                prefix,
+                start_after,
+                max_bytes,
+            } => {
+                if let Some(refusal) = self.refuse_prefix(prefix) {
+                    return refusal;
+                }
+                self.values(prefix, start_after.as_deref(), *max_bytes)
+            }
             Query::Range => Reply::Range(self.range.clone()),
             Query::SplitPoint => Reply::SplitPoint {
                 used: self.bytes as u64,
@@ -470,6 +480,8 @@ impl Kv {
         }
     }
 }
+
+mod values;
 
 #[cfg(test)]
 mod tests;

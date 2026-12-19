@@ -47,10 +47,12 @@ pub enum LeaseRead {
     Digest,
     /// The verdict register, for a slot.
     Verdict,
+    /// A page of a refresh's listing of the leases with their values.
+    Listing,
 }
 
 /// Every reason, in the order [`LeaseReadCounts::named`] gives them.
-const ALL: [(LeaseRead, &str); 13] = [
+const ALL: [(LeaseRead, &str); 14] = [
     (LeaseRead::Writer, "writer"),
     (LeaseRead::RunDown, "run_down"),
     (LeaseRead::Unheld, "unheld"),
@@ -64,6 +66,7 @@ const ALL: [(LeaseRead, &str); 13] = [
     (LeaseRead::Index, "index"),
     (LeaseRead::Digest, "digest"),
     (LeaseRead::Verdict, "verdict"),
+    (LeaseRead::Listing, "listing"),
 ];
 
 /// What happened to the fleet views this node pulled from peers and
@@ -197,7 +200,7 @@ mod tests {
         let named = counts.named();
         assert_eq!(named.first(), Some(&("writer", 1)));
         assert_eq!(named.get(5), Some(&("reap", 6)));
-        assert_eq!(named.last(), Some(&("verdict", 13)));
+        assert_eq!(named.last(), Some(&("listing", 14)));
     }
 
     #[test]

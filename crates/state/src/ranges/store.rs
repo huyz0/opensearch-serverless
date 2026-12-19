@@ -63,6 +63,17 @@ impl<G: Groups> StateStore for RangeStore<G> {
         }
     }
 
+    // LIST: a walk over the overlapping ranges; no store request.
+    fn list_values(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_bytes: usize,
+        visit: &mut dyn FnMut(&str, u64, &[u8]),
+    ) -> BlobResult<Option<ListPage>> {
+        self.values(prefix, start_after, max_bytes, visit).map(Some)
+    }
+
     /// Watches `prefix` on the group whose range holds it. A token is an
     /// apply index of the group that gave it, so every token handed out is
     /// kept with its group, and a token goes back only to that group: one

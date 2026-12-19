@@ -14,8 +14,9 @@ use crate::opcodec::{Cursor, get_op, put_op, put_str};
 mod helpers;
 use crate::raft::{Entry, Msg};
 use helpers::{
-    finish, get_bool, get_changes, get_opt_str, get_progress, get_string, get_watch, get_watched,
-    put_bool, put_changes, put_opt_str, put_progress, put_u64, put_watch, put_watched,
+    finish, get_bool, get_changes, get_list_values, get_opt_str, get_progress, get_string,
+    get_values, get_watch, get_watched, put_bool, put_changes, put_list_values, put_opt_str,
+    put_progress, put_u64, put_values, put_watch, put_watched,
 };
 
 /// The most bytes a message or request may take on the wire; a larger
@@ -257,6 +258,10 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
             put_str(out, start_after.as_deref().unwrap_or("").as_bytes());
             put_u64(out, u64::try_from(*max).unwrap_or(u64::MAX));
         }
+        Request::Query(q @ Query::ListValues { .. }) => {
+            out.push(10);
+            put_list_values(out, q);
+        }
         Request::Query(Query::Range) => out.push(5),
         Request::Query(Query::SplitPoint) => out.push(6),
         Request::Query(Query::Members) => out.push(7),
@@ -306,6 +311,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
             max: usize::try_from(c.u64()?).ok()?,
         }),
         9 => Request::Query(get_watch(&mut c)?),
+        10 => Request::Query(get_list_values(&mut c)?),
         _ => return None,
     };
     finish(&c, request)
@@ -367,6 +373,10 @@ pub fn encode_reply(reply: &Reply, out: &mut Vec<u8>) {
         Reply::Watched { .. } => {
             out.push(19);
             put_watched(out, reply);
+        }
+        Reply::Values { .. } => {
+            out.push(20);
+            put_values(out, reply);
         }
         Reply::TooOld => out.push(12),
         Reply::WrongRange { start, end, epoch } => {
@@ -456,6 +466,7 @@ pub fn decode_reply(bytes: &[u8]) -> Option<Reply> {
             }
         }
         19 => get_watched(&mut c)?,
+        20 => get_values(&mut c)?,
         12 => Reply::TooOld,
         13 => {
             let start = get_string(&mut c)?;

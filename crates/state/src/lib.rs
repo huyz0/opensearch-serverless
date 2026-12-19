@@ -23,6 +23,6 @@ pub mod store;
 pub mod wal;
 pub mod wire;
 
-pub use command::{Change, MAX_WATCH_HOLD_MS, NodeId, Op, Query, Reply};
+pub use command::{Change, MAX_VALUES_PAGE_BYTES, MAX_WATCH_HOLD_MS, NodeId, Op, Query, Reply};
 pub use kv::Kv;
 pub use raft::{Action, Bug, Config, Entry, HardState, Input, Msg, Persist, Raft, Role, SnapWrite};

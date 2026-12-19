@@ -19,6 +19,11 @@ fn query_bytes(q: &oss_state::Query) -> usize {
             prefix,
             start_after,
             ..
+        }
+        | Query::ListValues {
+            prefix,
+            start_after,
+            ..
         } => prefix
             .len()
             .saturating_add(start_after.as_ref().map_or(0, String::len)),

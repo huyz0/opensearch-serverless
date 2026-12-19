@@ -1,8 +1,8 @@
-//! Held watches over the real transport (`#[cfg(test)]`,
-//! docs/specs/state-change-feed AC-7): a watch is answered soon after a
-//! write under its prefix, is held for its hold with none, holds no
-//! transport worker while it waits, and is answered when its leader stops
-//! leading.
+//! Reads of a prefix over the real transport (`#[cfg(test)]`): held
+//! watches (docs/specs/state-change-feed AC-7), answered soon after a
+//! write under their prefix, held for their hold with none, holding no
+//! transport worker while they wait, and answered when their leader stops
+//! leading; and listings with values (docs/specs/metadata-on-state AC-34).
 
 use std::thread;
 
@@ -146,4 +146,42 @@ fn a_leader_that_stops_leading_answers_its_held_watches_at_their_token() {
     assert!(events.is_empty() && !more);
     assert!(token >= from);
     assert!(took < Duration::from_secs(12), "{took:?}");
+}
+
+#[test]
+fn a_listing_with_values_pages_the_registers_through_the_seam() {
+    let cluster = Cluster::new("values", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = cluster.client();
+    let mut written = Vec::new();
+    for i in 0..5 {
+        let key = format!("l/{i}");
+        let oss_blob::register::SwapOutcome::Applied(g) =
+            store.create(&key, format!("value {i}").as_bytes()).unwrap()
+        else {
+            panic!()
+        };
+        written.push((key, g, format!("value {i}").into_bytes()));
+    }
+    store.create("m/0", b"elsewhere").unwrap();
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        // LIST: a loopback group; no store request. 20 bytes: two registers
+        // of 3 key and 7 value bytes a page.
+        let page = store
+            .list_values("l/", after.as_deref(), 20, &mut |k, g, v| {
+                seen.push((k.to_owned(), g, v.to_vec()));
+            })
+            .unwrap()
+            .expect("the group serves a listing with values");
+        pages += 1;
+        after = seen.last().map(|(k, _, _)| k.clone());
+        if !page.truncated {
+            break;
+        }
+    }
+    assert_eq!(seen, written);
+    assert_eq!(pages, 3);
 }

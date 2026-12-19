@@ -159,6 +159,35 @@ fn a_prefix_the_group_does_not_serve_is_an_error_not_an_empty_page() {
     assert!(matches!(list(&kv, "c"), Reply::Page { .. }));
     // A prefix that reaches into the range is a page, not an error.
     assert!(matches!(list(&kv, ""), Reply::Page { .. }));
+    let values = |kv: &Kv, p: &str| {
+        kv.query(&oss_state::Query::ListValues {
+            prefix: p.into(),
+            start_after: None,
+            max_bytes: 1 << 20,
+        })
+    };
+    assert!(matches!(values(&kv, "a"), Reply::WrongRange { .. }));
+    assert!(matches!(values(&kv, "n"), Reply::Moving { .. }));
+    assert!(matches!(values(&kv, "c"), Reply::Values { .. }));
+}
+
+#[test]
+fn values_outside_the_range_or_in_its_frozen_half_are_left_out() {
+    let mut kv = Kv::new(1 << 20);
+    for k in ["a", "c", "n", "y"] {
+        assert!(matches!(op(&mut kv, 1, create(k)), Reply::Swap(_)));
+    }
+    init(&mut kv, "b", Some("x"));
+    assert_eq!(op(&mut kv, 2, split("m", 9)), Reply::Done);
+    let Reply::Values { entries, .. } = kv.query(&oss_state::Query::ListValues {
+        prefix: String::new(),
+        start_after: None,
+        max_bytes: 1 << 20,
+    }) else {
+        panic!()
+    };
+    let keys: Vec<&str> = entries.iter().map(|(k, _, _)| k.as_str()).collect();
+    assert_eq!(keys, ["c"]);
 }
 
 #[test]

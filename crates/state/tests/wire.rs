@@ -120,6 +120,16 @@ fn requests() -> Vec<Request> {
         prefix: "p/".into(),
         max: 100,
     }));
+    v.push(Request::Query(Query::ListValues {
+        prefix: "p/".into(),
+        start_after: Some("p/a".into()),
+        max_bytes: 4 << 20,
+    }));
+    v.push(Request::Query(Query::ListValues {
+        prefix: String::new(),
+        start_after: None,
+        max_bytes: 0,
+    }));
     v.push(Request::Query(Query::Members));
     v.push(Request::Query(Query::Progress));
     v.push(Request::Query(Query::Watch {
@@ -152,6 +162,14 @@ fn replies() -> Vec<Reply> {
         },
         Reply::Page {
             keys: Vec::new(),
+            truncated: false,
+        },
+        Reply::Values {
+            entries: vec![("a".into(), 9, b"x".to_vec()), ("b".into(), 1, Vec::new())],
+            truncated: true,
+        },
+        Reply::Values {
+            entries: Vec::new(),
             truncated: false,
         },
         Reply::Refused("invalid key"),
@@ -261,6 +279,11 @@ fn counts_larger_than_the_bytes_left_and_oversize_input_are_refused() {
     p.extend_from_slice(&[0; 7]);
     p.extend_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(decode_reply(&p), None);
+    // A page of values that claims more registers than its bytes hold.
+    let mut v = vec![20, 1];
+    v.extend_from_slice(&3_u32.to_le_bytes());
+    v.extend_from_slice(&[0; 40]);
+    assert_eq!(decode_reply(&v), None);
     let big = vec![0; MAX_WIRE + 1];
     assert_eq!(decode_msg(&big), None);
     assert_eq!(decode_request(&big), None);

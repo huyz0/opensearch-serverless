@@ -157,3 +157,61 @@ pub(super) fn get_watched(c: &mut Cursor<'_>) -> Option<Reply> {
         more,
     })
 }
+
+// A listing with values after its tag: prefix, whether it resumes, the key
+// it resumes after, the byte bound.
+pub(super) fn put_list_values(out: &mut Vec<u8>, query: &Query) {
+    if let Query::ListValues {
+        prefix,
+        start_after,
+        max_bytes,
+    } = query
+    {
+        put_str(out, prefix.as_bytes());
+        put_opt_str(out, start_after.as_deref());
+        put_u64(out, *max_bytes);
+    }
+}
+
+pub(super) fn get_list_values(c: &mut Cursor<'_>) -> Option<Query> {
+    Some(Query::ListValues {
+        prefix: get_string(c)?,
+        start_after: get_opt_str(c)?,
+        max_bytes: c.u64()?,
+    })
+}
+
+// A page of values after its tag: whether it was cut, a count, then each
+// register's key, generation and value.
+pub(super) fn put_values(out: &mut Vec<u8>, reply: &Reply) {
+    if let Reply::Values { entries, truncated } = reply {
+        put_bool(out, *truncated);
+        out.extend_from_slice(
+            &u32::try_from(entries.len())
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
+        for (key, generation, value) in entries {
+            put_str(out, key.as_bytes());
+            put_u64(out, *generation);
+            put_str(out, value);
+        }
+    }
+}
+
+pub(super) fn get_values(c: &mut Cursor<'_>) -> Option<Reply> {
+    let truncated = get_bool(c)?;
+    let n = usize::try_from(u32::from_le_bytes(c.take(4)?.try_into().ok()?)).ok()?;
+    // A register takes at least 16 bytes with its lengths and generation.
+    if n > c.0.len() / 16 {
+        return None;
+    }
+    // ALLOC: at most one register per 16 bytes left, and 1,024 up front.
+    let mut entries = Vec::with_capacity(n.min(1_024));
+    for _ in 0..n {
+        let key = get_string(c)?;
+        let generation = c.u64()?;
+        entries.push((key, generation, c.bytes()?.to_vec()));
+    }
+    Some(Reply::Values { entries, truncated })
+}

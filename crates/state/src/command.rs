@@ -93,6 +93,18 @@ pub enum Query {
         /// The page size.
         max: usize,
     },
+    /// The registers with `prefix`, after `start_after`, in byte order,
+    /// with each one's generation and value: see [`Reply::Values`].
+    ListValues {
+        /// The key prefix.
+        prefix: String,
+        /// Resume after this key.
+        start_after: Option<String>,
+        /// Stop once the keys and values taken reach this many bytes,
+        /// clamped to [`MAX_VALUES_PAGE_BYTES`]; one register always comes
+        /// when one is left.
+        max_bytes: u64,
+    },
     /// The key range the group serves now and the split it is in.
     Range,
     /// How full the group is and where it would cut: see
@@ -129,6 +141,11 @@ pub enum Query {
     },
 }
 
+/// The most key and value bytes a [`Query::ListValues`] page takes before
+/// it stops; the register that crosses it still comes, so a page is at
+/// most this plus one register.
+pub const MAX_VALUES_PAGE_BYTES: u64 = 4 << 20;
+
 /// The longest a [`Query::Watch`] is held.
 pub const MAX_WATCH_HOLD_MS: u64 = 20_000;
 
@@ -161,6 +178,14 @@ pub enum Reply {
         /// The keys and lengths.
         keys: Vec<(String, u64)>,
         /// Whether more keys match after the last.
+        truncated: bool,
+    },
+    /// The answer to [`Query::ListValues`]: registers with their generation
+    /// and value, in byte order, and whether more match after the last.
+    Values {
+        /// Key, generation and value of each register.
+        entries: Vec<(String, u64, Vec<u8>)>,
+        /// Whether more registers match after the last.
         truncated: bool,
     },
     /// The changes after a resume token, and the token to ask with next:

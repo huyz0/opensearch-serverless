@@ -147,3 +147,75 @@ fn queries_page_in_byte_order() {
         Reply::Value(None)
     );
 }
+
+fn values(kv: &Kv, prefix: &str, after: Option<&str>, max_bytes: u64) -> Reply {
+    kv.query(&Query::ListValues {
+        prefix: prefix.into(),
+        start_after: after.map(str::to_owned),
+        max_bytes,
+    })
+}
+
+#[test]
+fn values_come_in_byte_order_in_pages_cut_by_bytes() {
+    let mut kv = Kv::new(1 << 20);
+    let ga = applied(create(&mut kv, "p/a", b"one", 1));
+    let gb = applied(create(&mut kv, "p/b", b"two", 2));
+    let gc = applied(create(&mut kv, "p/c", b"three", 3));
+    applied(create(&mut kv, "q/a", b"x", 4));
+    // Each of the first two is 6 bytes of key and value: a bound of 7 is
+    // crossed by the second, which still comes.
+    assert_eq!(
+        values(&kv, "p/", None, 7),
+        Reply::Values {
+            entries: vec![
+                ("p/a".into(), ga, b"one".to_vec()),
+                ("p/b".into(), gb, b"two".to_vec()),
+            ],
+            truncated: true
+        }
+    );
+    assert_eq!(
+        values(&kv, "p/", Some("p/b"), 1),
+        Reply::Values {
+            entries: vec![("p/c".into(), gc, b"three".to_vec())],
+            truncated: false
+        }
+    );
+    // A bound of 0 still takes one register.
+    let Reply::Values { entries, truncated } = values(&kv, "p/", None, 0) else {
+        panic!()
+    };
+    assert_eq!((entries.len(), truncated), (1, true));
+    assert_eq!(
+        values(&kv, "z/", None, 100),
+        Reply::Values {
+            entries: Vec::new(),
+            truncated: false
+        }
+    );
+}
+
+#[test]
+fn a_page_of_values_holds_at_most_a_listing_page_and_its_byte_bound() {
+    let mut kv = Kv::new(64 << 20);
+    let count = oss_blob::store::MAX_LIST_KEYS.saturating_add(5);
+    for i in 0..count {
+        applied(create(&mut kv, &format!("k/{i:05}"), b"", 1));
+    }
+    let Reply::Values { entries, truncated } = values(&kv, "k/", None, u64::MAX) else {
+        panic!()
+    };
+    assert_eq!(entries.len(), oss_blob::store::MAX_LIST_KEYS);
+    assert!(truncated);
+    // A large bound is clamped: two 3 MiB values cross the 4 MiB page.
+    let big = vec![7_u8; 3 << 20];
+    for k in ["v/a", "v/b", "v/c"] {
+        applied(create(&mut kv, k, &big, 1));
+    }
+    let Reply::Values { entries, truncated } = values(&kv, "v/", None, u64::MAX) else {
+        panic!()
+    };
+    assert_eq!(entries.len(), 2);
+    assert!(truncated);
+}

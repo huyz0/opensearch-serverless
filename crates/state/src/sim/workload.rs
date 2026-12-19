@@ -264,6 +264,7 @@ impl Sim {
             | Reply::Refused(_)
             | Reply::Done
             | Reply::Page { .. }
+            | Reply::Values { .. }
             | Reply::Changes { .. }
             | Reply::Watched { .. }
             | Reply::WrongRange { .. }
