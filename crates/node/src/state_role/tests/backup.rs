@@ -242,3 +242,78 @@ fn a_set_restores_into_empty_directories_that_serve_its_registers() {
     assert!(crate::state_role::restore(&target(&s3), 9, &state, 5, &[5], 1 << 30).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A set whose groups do not tile the key space its root names is refused
+// before anything is seeded; a restore that stopped after one group was
+// seeded is cleared and done again; a directory a running replica holds is
+// never cleared.
+#[test]
+fn a_restore_refuses_a_set_with_a_gap_and_redoes_one_that_never_finished() {
+    let cluster = Cluster::new("backup-redo", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let store = started(&cluster);
+    retry("bootstrap", || store.bootstrap(GROUP).ok());
+    retry("a write", || store.create("k", b"v").ok());
+    let s3 = Arc::new(Emulator::new(1 << 30, 7));
+    settle(&cluster);
+    let mut all = runners(&cluster, &s3, 4);
+    assert_eq!(round(&mut all), Round::Written(1));
+    let whole: Manifest = target(&s3).set(1).unwrap().unwrap();
+    // Set 2 names the root alone, whose map still names the data group.
+    let gap = Manifest {
+        seq: 2,
+        groups: whole
+            .groups
+            .iter()
+            .filter(|e| e.group == 1)
+            .cloned()
+            .collect(),
+    };
+    let mut buf = vec![0u8; 1 << 16];
+    s3.put(
+        &format!("bk/{}", oss_state::backup::set_key(2)),
+        &mut oss_blob::SliceSource::new(&gap.encode()),
+        &mut buf,
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("oss-state-redo-{}", std::process::id()));
+    let state = dir.join("state");
+    let err = crate::state_role::restore(&target(&s3), 2, &state, 5, &[5], 1 << 30).unwrap_err();
+    assert!(err.contains("does not tile"), "{err}");
+    assert!(!state.join("identity").exists(), "nothing seeded");
+    assert!(!crate::state_role::restored_marker(&state).exists());
+    // A restore that stopped after the root was seeded: no child, no
+    // marker. The next one clears it and seeds every group.
+    crate::state_role::restore(&target(&s3), 1, &state, 5, &[5], 1 << 30).unwrap();
+    let child = ChildStarter::dir_of(&state, GROUP);
+    std::fs::remove_dir_all(&child).unwrap();
+    std::fs::remove_file(crate::state_role::marker_of(&child)).unwrap();
+    std::fs::remove_file(crate::state_role::restored_marker(&state)).unwrap();
+    std::fs::create_dir_all(dir.join("state.restore")).unwrap();
+    std::fs::write(dir.join("state.restore").join("g9"), b"partial").unwrap();
+    let done = crate::state_role::restore(&target(&s3), 1, &state, 5, &[5], 1 << 30).unwrap();
+    assert_eq!(done.groups, [1, GROUP]);
+    assert!(!dir.join("state.restore").exists());
+    assert!(crate::state_role::restored_marker(&state).exists());
+    let disk = FsDisk::open(&child).unwrap();
+    let host = Host::open(5, vec![5], Config::default(), Settings::default(), disk).unwrap();
+    assert!(
+        host.raft()
+            .kv()
+            .iter()
+            .any(|(k, _, v)| k == "k" && v == b"v")
+    );
+    drop(host);
+    // A replica holding the root directory: refused, and left as it was.
+    let held = FsDisk::open(&state).unwrap();
+    std::fs::remove_file(crate::state_role::restored_marker(&state)).unwrap();
+    let err = crate::state_role::restore(&target(&s3), 1, &state, 5, &[5], 1 << 30).unwrap_err();
+    assert!(err.contains(&state.display().to_string()), "{err}");
+    assert!(
+        state.join("identity").exists(),
+        "not cleared under a replica"
+    );
+    assert!(child.join("identity").exists());
+    drop(held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
