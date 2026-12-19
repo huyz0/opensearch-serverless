@@ -110,6 +110,9 @@ pub enum Query {
     /// How full the group is and where it would cut: see
     /// [`Reply::SplitPoint`].
     SplitPoint,
+    /// Where the keys written lately are cut in two, for a split by write
+    /// rate: [`Reply::SplitPoint`] with `at` the median written key.
+    WritePoint,
     /// The group's configuration: see [`Reply::Members`].
     Members,
     /// How far the leader's peers are: see [`Reply::Progress`].

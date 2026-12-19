@@ -146,6 +146,7 @@ fn a_range_that_fills_is_split_by_its_leader_and_loses_no_key() {
                     check: Duration::from_millis(200),
                     cooldown: Duration::from_secs(600),
                     max_groups: 8,
+                    write_rate: 0,
                 },
             )
             .expect("splitter")
@@ -484,3 +485,6 @@ fn a_data_group_lets_go_of_a_voter_the_root_removed() {
         d.stop();
     }
 }
+
+#[path = "split_hot.rs"]
+mod hot;

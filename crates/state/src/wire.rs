@@ -1,8 +1,7 @@
 //! The byte form of what crosses the network ([ADR 0904]): replica
 //! messages, client requests and their answers. Little-endian, no
 //! padding, every length checked against what is left, so a hostile or
-//! damaged message decodes to `None`, never to a panic or an allocation
-//! past its own size.
+//! damaged message decodes to `None`, never to a panic or an oversized allocation.
 //!
 //! [ADR 0904]: ../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 
@@ -268,6 +267,7 @@ pub fn encode_request(request: &Request, out: &mut Vec<u8>) {
         }
         Request::Query(Query::Range) => out.push(5),
         Request::Query(Query::SplitPoint) => out.push(6),
+        Request::Query(Query::WritePoint) => out.push(11),
         Request::Query(Query::Members) => out.push(7),
         Request::Query(Query::Progress) => out.push(8),
         Request::Query(Query::Changes { after, prefix, max }) => {
@@ -316,6 +316,7 @@ pub fn decode_request(bytes: &[u8]) -> Option<Request> {
         }),
         9 => Request::Query(get_watch(&mut c)?),
         10 => Request::Query(get_list_values(&mut c)?),
+        11 => Request::Query(Query::WritePoint),
         _ => return None,
     };
     finish(&c, request)

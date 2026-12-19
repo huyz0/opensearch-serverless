@@ -29,6 +29,7 @@ mod restore;
 mod roster;
 mod service;
 pub mod settings;
+mod split_rate;
 mod splitter;
 mod stamped;
 mod supervise;

@@ -113,6 +113,7 @@ fn the_splitter_leaves_a_quiet_group_that_did_not_grow_quiet() {
                     check: Duration::from_millis(100),
                     cooldown: Duration::from_secs(600),
                     max_groups: 8,
+                    write_rate: 0,
                 },
             )
             .expect("splitter")

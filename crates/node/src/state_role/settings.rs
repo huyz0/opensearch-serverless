@@ -11,8 +11,12 @@ use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, SettingError
 use super::ServiceSettings;
 
 pub mod backup;
+pub use split::{
+    SPLIT_CHECK_MILLIS, SPLIT_COOLDOWN_MILLIS, SPLIT_ENABLED, SPLIT_PERCENT, SPLIT_WRITE_RATE,
+};
 mod platform_source;
 mod quiesce;
+mod split;
 mod voters;
 pub use quiesce::{QUIESCE_TICKS, REPLACE_AFTER_MILLIS, REPLACE_MAX_ABSENT, Replace, STALL_MILLIS};
 pub use voters::{parse_addresses, parse_seeds, parse_voters};
@@ -100,43 +104,6 @@ pub const QUEUE_BYTES: LongSetting = LongSetting::new(
      empty queue.",
 );
 
-/// `serverless.state.split.enabled`: split a range that fills.
-pub const SPLIT_ENABLED: BoolSetting = BoolSetting::new(
-    "serverless.state.split.enabled",
-    false,
-    Scope::Node,
-    "Let the leader of a state range split it in two when its registers pass \
-     `serverless.state.split.percent` of its memory cap. Needs the range map; the boot group \
-     never splits.",
-);
-/// `serverless.state.split.percent`: how full a range is when it splits.
-pub const SPLIT_PERCENT: LongSetting = LongSetting::new(
-    "serverless.state.split.percent",
-    50,
-    10,
-    90,
-    Scope::Node,
-    "The share of a state group's byte cap its registers may fill before its leader splits it.",
-);
-/// `serverless.state.split.check_millis`: how often a leader looks.
-pub const SPLIT_CHECK_MILLIS: LongSetting = LongSetting::new(
-    "serverless.state.split.check_millis",
-    10_000,
-    100,
-    3_600_000,
-    Scope::Node,
-    "How often a range leader checks whether its range should split.",
-);
-/// `serverless.state.split.cooldown_millis`: the pause after a split.
-pub const SPLIT_COOLDOWN_MILLIS: LongSetting = LongSetting::new(
-    "serverless.state.split.cooldown_millis",
-    300_000,
-    0,
-    86_400_000,
-    Scope::Node,
-    "How long a range leader leaves a range alone after it split or tried to, so a child that \
-     cannot start does not loop.",
-);
 /// `serverless.state.membership.auto`: data groups follow the root's members.
 pub const MEMBER_AUTO: BoolSetting = BoolSetting::new(
     "serverless.state.membership.auto",
@@ -309,6 +276,7 @@ pub static SETTINGS: &[&Setting] = &[
     SPLIT_PERCENT.setting(),
     SPLIT_CHECK_MILLIS.setting(),
     SPLIT_COOLDOWN_MILLIS.setting(),
+    SPLIT_WRITE_RATE.setting(),
     MAX_GROUPS.setting(),
     MEMBER_AUTO.setting(),
     MEMBER_INTERVAL_MILLIS.setting(),
@@ -416,17 +384,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             stall: quiesce::stall(source, election)?,
             disk_clock: None,
         },
-        split: super::splitter::SplitSettings {
-            enabled: SPLIT_ENABLED.get(source)?,
-            percent: u64::try_from(SPLIT_PERCENT.get(source)?).unwrap_or(50),
-            check: Duration::from_millis(
-                u64::try_from(SPLIT_CHECK_MILLIS.get(source)?).unwrap_or(10_000),
-            ),
-            cooldown: Duration::from_millis(
-                u64::try_from(SPLIT_COOLDOWN_MILLIS.get(source)?).unwrap_or(300_000),
-            ),
-            max_groups: count(MAX_GROUPS.get(source)?),
-        },
+        split: split::read(source)?,
         member: super::members_driver::MemberSettings {
             auto: MEMBER_AUTO.get(source)?,
             every: Duration::from_millis(

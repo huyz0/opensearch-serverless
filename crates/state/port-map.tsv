@@ -65,3 +65,4 @@ src/raft/stale_beat_tests.rs	new		no Java counterpart (the Java shell keeps regi
 src/raft/unreached_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/sim/quiet.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 tests/quiesce.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/kv/recent.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

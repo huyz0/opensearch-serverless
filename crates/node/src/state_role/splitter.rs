@@ -19,6 +19,7 @@ use oss_state::wire::Request;
 
 use super::groups::GroupSet;
 use super::node_groups::NodeGroups;
+use super::split_rate::Rates;
 
 /// How a leader decides to split.
 #[derive(Clone, Debug)]
@@ -33,17 +34,22 @@ pub struct SplitSettings {
     pub cooldown: Duration,
     /// The most groups the node holds.
     pub max_groups: usize,
+    /// Entries a second a range is applied at, on several looks in a row,
+    /// for its leader to split it at its median written key whatever its
+    /// size; 0 is off.
+    pub write_rate: u64,
 }
 
 /// How long a split may take before it is abandoned.
 const SPLIT_BUDGET: Duration = Duration::from_secs(60);
 
 /// Whether a range with these answers splits now: it is not the root, no
-/// split is pending, the registers pass `percent` of the cap, there is a key
-/// to cut at inside the range, and the node holds fewer than `max_groups`.
+/// split is pending, the registers pass `percent` of the cap or the range
+/// is `hot`, there is a key to cut at inside the range, and the node holds
+/// fewer than `max_groups`.
 #[must_use]
 pub fn should_split(
-    group: u64,
+    (group, hot): (u64, bool),
     (used, max, at): (u64, u64, Option<&str>),
     range: &RangeState,
     held: usize,
@@ -56,7 +62,7 @@ pub fn should_split(
         && settings.enabled
         && range.pending.is_none()
         && max > 0
-        && used.saturating_mul(100) >= max.saturating_mul(settings.percent)
+        && (hot || used.saturating_mul(100) >= max.saturating_mul(settings.percent))
         && held < settings.max_groups
         && at > range.start.as_str()
         && range.end.as_deref().is_none_or(|e| at < e)
@@ -124,10 +130,12 @@ fn run(groups: &GroupSet, store: &RangeStore<NodeGroups>, s: &SplitSettings, sto
     // split: it is not asked again until it applied more, so an idle
     // group is left quiet (ADR 0909 P5).
     let mut unchanged: HashMap<u64, u64> = HashMap::new();
+    let mut rates = Rates::default();
     while !stop.load(Ordering::SeqCst) {
         let mut ids = groups.ids();
         ids.sort_unstable();
         unchanged.retain(|g, _| ids.contains(g));
+        rates.retain(&ids);
         for id in ids {
             if stop.load(Ordering::SeqCst) {
                 return;
@@ -135,7 +143,8 @@ fn run(groups: &GroupSet, store: &RangeStore<NodeGroups>, s: &SplitSettings, sto
             if last.get(&id).is_some_and(|t| t.elapsed() < s.cooldown) {
                 continue;
             }
-            if try_split(groups, store, s, (id, &mut unchanged), stop) {
+            if try_split(groups, store, s, (id, &mut unchanged, &mut rates), stop) {
+                rates.forget(id);
                 last.insert(id, Instant::now());
             }
         }
@@ -149,7 +158,7 @@ fn try_split(
     groups: &GroupSet,
     store: &RangeStore<NodeGroups>,
     s: &SplitSettings,
-    (id, unchanged): (u64, &mut HashMap<u64, u64>),
+    (id, unchanged, rates): (u64, &mut HashMap<u64, u64>, &mut Rates),
     stop: &AtomicBool,
 ) -> bool {
     let Some(entry) = groups.get(id) else {
@@ -159,19 +168,50 @@ fn try_split(
         return false;
     };
     let status = service.status();
-    if !status.leader || id == ROOT || unchanged.get(&id) == Some(&status.applied) {
+    if !status.leader || id == ROOT {
+        return false;
+    }
+    let hot = s.enabled && rates.hot(id, status.applied, Instant::now(), s.write_rate);
+    if !hot && unchanged.get(&id) == Some(&status.applied) {
         return false;
     }
     let wait = Duration::from_secs(2);
-    let Reply::SplitPoint { used, max, at } = service.call(Request::Query(Query::SplitPoint), wait)
-    else {
-        return false;
-    };
     let Reply::Range(range) = service.call(Request::Query(Query::Range), wait) else {
         return false;
     };
+    // A hot range is cut where its writes fall in two; when they give no
+    // cut inside the range (one hot register, a ring still naming the
+    // other half), it is judged by its bytes as any range.
+    let mut hot = hot;
+    let mut cut = None;
+    if hot {
+        cut = match service.call(Request::Query(Query::WritePoint), wait) {
+            Reply::SplitPoint { used, max, at } => Some((used, max, at)),
+            _ => None,
+        }
+        .filter(|(used, max, at)| {
+            should_split(
+                (id, true),
+                (*used, *max, at.as_deref()),
+                &range,
+                usize::MIN,
+                s,
+            )
+        });
+        hot = cut.is_some();
+    }
+    let Some((used, max, at)) =
+        cut.or_else(
+            || match service.call(Request::Query(Query::SplitPoint), wait) {
+                Reply::SplitPoint { used, max, at } => Some((used, max, at)),
+                _ => None,
+            },
+        )
+    else {
+        return false;
+    };
     if !should_split(
-        id,
+        (id, hot),
         (used, max, at.as_deref()),
         &range,
         groups.ids().len(),
@@ -240,6 +280,7 @@ mod tests {
             check: Duration::from_secs(1),
             cooldown: Duration::from_secs(1),
             max_groups: 4,
+            write_rate: 0,
         }
     }
 
@@ -257,20 +298,20 @@ mod tests {
         let s = settings();
         let r = range("b", Some("m"));
         let full = (60, 100, Some("f"));
-        assert!(should_split(2, full, &r, 1, &s));
+        assert!(should_split((2, false), full, &r, 1, &s));
         // Below the share, no key, a key outside the range, the root, off,
         // a pending split, or no room for another group.
-        assert!(!should_split(2, (49, 100, Some("f")), &r, 1, &s));
-        assert!(!should_split(2, (60, 100, None), &r, 1, &s));
-        assert!(!should_split(2, (60, 100, Some("b")), &r, 1, &s));
-        assert!(!should_split(2, (60, 100, Some("m")), &r, 1, &s));
-        assert!(!should_split(ROOT, full, &r, 1, &s));
+        assert!(!should_split((2, false), (49, 100, Some("f")), &r, 1, &s));
+        assert!(!should_split((2, false), (60, 100, None), &r, 1, &s));
+        assert!(!should_split((2, false), (60, 100, Some("b")), &r, 1, &s));
+        assert!(!should_split((2, false), (60, 100, Some("m")), &r, 1, &s));
+        assert!(!should_split((ROOT, false), full, &r, 1, &s));
         let off = SplitSettings {
             enabled: false,
             ..s.clone()
         };
-        assert!(!should_split(2, full, &r, 1, &off));
-        assert!(!should_split(2, full, &r, 4, &s));
+        assert!(!should_split((2, false), full, &r, 1, &off));
+        assert!(!should_split((2, false), full, &r, 4, &s));
         let mut pending = r.clone();
         pending.pending = Some(oss_state::range::Pending {
             at: "g".into(),
@@ -279,6 +320,18 @@ mod tests {
             digest: 0,
             len: 0,
         });
-        assert!(!should_split(2, full, &pending, 1, &s));
+        assert!(!should_split((2, false), full, &pending, 1, &s));
+    }
+
+    #[test]
+    fn a_hot_range_splits_whatever_its_size_but_by_the_other_rules() {
+        let s = settings();
+        let r = range("b", Some("m"));
+        let small = (1, 100, Some("f"));
+        assert!(!should_split((2, false), small, &r, 1, &s));
+        assert!(should_split((2, true), small, &r, 1, &s));
+        assert!(!should_split((ROOT, true), small, &r, 1, &s));
+        assert!(!should_split((2, true), (1, 100, Some("m")), &r, 1, &s));
+        assert!(!should_split((2, true), small, &r, 4, &s));
     }
 }

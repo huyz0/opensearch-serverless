@@ -77,6 +77,7 @@ pub struct Kv {
     max_bytes: usize,
     range: Box<RangeState>,
     bug: RangeBug,
+    recent: recent::Recent,
 }
 
 impl Kv {
@@ -89,6 +90,7 @@ impl Kv {
             max_bytes,
             range: Box::default(),
             bug: RangeBug::None,
+            recent: recent::Recent::default(),
         }
     }
 
@@ -279,6 +281,9 @@ impl Kv {
         {
             return refusal;
         }
+        if let Op::Create { key, .. } | Op::Swap { key, .. } | Op::Delete { key, .. } = op {
+            self.recent.note(key);
+        }
         match op {
             Op::Range(range) => self.apply_range(range, index),
             // A member change is the core's: it took effect when appended.
@@ -434,6 +439,11 @@ impl Kv {
                 self.values(prefix, start_after.as_deref(), *max_bytes)
             }
             Query::Range => Reply::Range(self.range.clone()),
+            Query::WritePoint => Reply::SplitPoint {
+                used: self.bytes as u64,
+                max: self.max_bytes as u64,
+                at: self.recent.point(),
+            },
             Query::SplitPoint => Reply::SplitPoint {
                 used: self.bytes as u64,
                 max: self.max_bytes as u64,
@@ -481,6 +491,7 @@ impl Kv {
     }
 }
 
+mod recent;
 mod values;
 
 #[cfg(test)]

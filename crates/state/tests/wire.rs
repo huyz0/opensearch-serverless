@@ -132,6 +132,7 @@ fn requests() -> Vec<Request> {
     }));
     v.push(Request::Query(Query::Members));
     v.push(Request::Query(Query::Progress));
+    v.push(Request::Query(Query::WritePoint));
     v.push(Request::Query(Query::Watch {
         after: Some(7),
         prefix: "p/".into(),

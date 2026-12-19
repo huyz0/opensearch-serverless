@@ -89,3 +89,42 @@ fn a_huge_last_register_is_cut_off_alone() {
     let kv = kv_of(&[("a", 1), ("b", 1), ("c", 1_000)]);
     assert_eq!(kv.split_point().as_deref(), Some("c"));
 }
+
+/// docs/specs/metadata-on-state/SPEC.md AC-42: the cut for a split by write
+/// rate is where the writes, not the bytes, fall in two; a refused write
+/// counts too, as load.
+#[test]
+fn the_write_point_cuts_where_the_writes_fall_in_two() {
+    // Most bytes low, every write high.
+    let mut kv = kv_of(&[("a/1", 5_000), ("a/2", 5_000), ("z/1", 1)]);
+    assert_eq!(
+        kv.query(&Query::WritePoint),
+        Reply::SplitPoint {
+            used: kv.bytes() as u64,
+            max: 1 << 20,
+            at: None
+        },
+        "three writes are too few to cut"
+    );
+    for i in 0..40u64 {
+        kv.apply(&Op::Create {
+            key: format!("z/{:02}", i % 20),
+            value: vec![1],
+            rand: 100 + i,
+        });
+    }
+    let Reply::SplitPoint { at, .. } = kv.query(&Query::WritePoint) else {
+        panic!("a split point");
+    };
+    // 43 writes: a/1, a/2, z/1 and each of z/00..z/19 twice; the 22nd.
+    assert_eq!(at.as_deref(), Some("z/09"));
+    assert_eq!(
+        kv.split_point().as_deref(),
+        Some("z/00"),
+        "the bytes cut below every hot key"
+    );
+    let ask = Request::Query(Query::WritePoint);
+    let mut buf = Vec::new();
+    encode_request(&ask, &mut buf);
+    assert_eq!(decode_request(&buf), Some(ask));
+}
