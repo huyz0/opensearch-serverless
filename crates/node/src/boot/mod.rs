@@ -68,9 +68,7 @@ pub use error::BootError;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
-use support::{
-    Held, INCARNATION_WINDOW, REPLAY_BUFFER, REPLAY_CAPACITY, cluster, earlier_epochs, usage_of,
-};
+use support::{Held, INCARNATION_WINDOW, REPLAY_BUFFER, cluster, earlier_epochs, usage_of};
 
 /// The buffer a descriptor, a head or a lease is read through.
 const READ_BUFFER: usize = 1 << 20;
@@ -118,7 +116,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         AuthConfig {
             identity: oss_transport::auth::identity(&config.node_id, &ephemeral),
             window_millis: limits::auth_window_millis(config.lease_ttl_millis),
-            replay_capacity: REPLAY_CAPACITY,
+            replay_capacity: config.replay_capacity,
         },
         Arc::new(CachedTransportSecrets::new(
             secrets,

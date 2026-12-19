@@ -26,6 +26,7 @@ mod guarded;
 mod nonces;
 
 pub use guarded::Guarded;
+pub use nonces::BYTES_PER_NONCE;
 use nonces::{FullCache, NonceCache, Remembered};
 
 /// The header a forwarded request carries its authentication in.
@@ -302,13 +303,11 @@ impl Authenticator {
         if !once {
             return Ok(());
         }
-        // ALLOC: one replay key per request verified, kept at most one window.
-        let replay_key = format!("{}:{}", parsed.sender, parsed.nonce);
         let remembered = self
             .nonces
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remember(replay_key, parsed.timestamp, now, window);
+            .remember((parsed.sender, parsed.nonce), parsed.timestamp, now, window);
         match remembered {
             Remembered::Fresh => Ok(()),
             Remembered::Refused => Err(refuse(
