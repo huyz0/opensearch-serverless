@@ -29,7 +29,7 @@ impl Client {
             ephemeral_id: None,
             zone: None,
         };
-        let joined = self.connection(&peer, (deadline, &|| false))?;
+        let joined = self.connection(&peer, (deadline, &|| false), None)?;
         // ALLOC: two short ids, once a seed is asked.
         Ok((joined.node_id.clone(), joined.ephemeral_id.clone()))
     }
@@ -44,18 +44,23 @@ impl Client {
     /// cap until it closes but takes no new call. A socket to another
     /// process at the address (another ephemeral id) is closed, never
     /// reused.
+    /// With `quick`, a socket opened for this call has the connect timeout
+    /// (or the shorter bound in it) for its connect and handshakes
+    /// together, not the call's deadline.
     pub(super) fn connection(
         &self,
         peer: &PeerId,
         (deadline, give_up): (Instant, &dyn Fn() -> bool),
+        quick: Option<Duration>,
     ) -> Result<Joined, CallError> {
         // A wait for room asks `give_up` once a slice, not once a spin:
         // nothing has been sent while it waits.
         let mut asked = Slices(Instant::now());
-        // The failed opens counted when this call first waited for another's
-        // open: one failing since (a host that accepts and never answers, or
-        // drops the connect) fails this call too, as unreached, rather than
-        // have it open and wait the connect timeout over again.
+        // The peer's failed opens counted when this call first waited for
+        // another's open: once one failed since (the host refused, dropped
+        // the connect, or accepted and never answered) and no other open is
+        // still running, this call fails too, as unreached, rather than open
+        // and wait the same again.
         let mut waited_at: Option<u64> = None;
         loop {
             let open_one = {
@@ -82,15 +87,19 @@ impl Client {
                 if let Some(c) = least_busy {
                     return Ok(Joined::new(Arc::clone(c)));
                 }
-                if waited_at.is_some_and(|n| n != slot.failed_opens) {
+                // An open failed since this call began to wait: it opens
+                // none of its own, and fails once the others are done.
+                let failed_since = waited_at.is_some_and(|n| n != slot.failed_opens);
+                if failed_since && slot.opening == 0 {
                     return Err(CallError::Unreached);
                 }
-                if room {
+                let open_one = room && !failed_since;
+                if open_one {
                     slot.opening = slot.opening.saturating_add(1);
                 } else if waited_at.is_none() {
                     waited_at = Some(slot.failed_opens);
                 }
-                room
+                open_one
             };
             if !open_one {
                 // Every slot is opening: wait for one to finish.
@@ -103,7 +112,7 @@ impl Client {
                 thread::sleep(Duration::from_millis(1));
                 continue;
             }
-            let opened = self.open_counted(peer, (deadline, give_up));
+            let opened = self.open_counted(peer, (deadline, give_up), quick);
             let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
             let slot = peers.entry(peer.address).or_default();
             slot.opening = slot.opening.saturating_sub(1);
@@ -124,7 +133,14 @@ impl Client {
                     thread::sleep(Duration::from_millis(5));
                 }
                 Err(e) => {
-                    slot.failed_opens = slot.failed_opens.wrapping_add(1);
+                    // Counted only when the peer failed it: not this call's
+                    // own deadline or giving up, nor a stale process id.
+                    if matches!(e, CallError::Refused | CallError::Unreached)
+                        && Instant::now() < deadline
+                        && !give_up()
+                    {
+                        slot.failed_opens = slot.failed_opens.wrapping_add(1);
+                    }
                     return Err(e);
                 }
             }
@@ -136,13 +152,14 @@ impl Client {
         &self,
         peer: &PeerId,
         until: (Instant, &dyn Fn() -> bool),
+        quick: Option<Duration>,
     ) -> Result<Option<Arc<Connection>>, CallError> {
         if self.sockets.fetch_add(1, Ordering::AcqRel) >= self.config.max_outbound_sockets {
             self.sockets.fetch_sub(1, Ordering::AcqRel);
             return Ok(None);
         }
         self.traffic.outbound.fetch_add(1, Ordering::Relaxed);
-        self.open(peer, until)
+        self.open(peer, until, quick)
             .map_err(before_send)
             .map(Some)
             .inspect_err(|_| {

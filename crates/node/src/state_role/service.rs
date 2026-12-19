@@ -65,8 +65,9 @@ struct Queues {
     closed: bool,
     // Snapshots asked for a backup.
     exports: Vec<Arc<export::Ask>>,
-    // Members callers could not reach before calling here (at most a group's).
-    unreached: Vec<NodeId>,
+    // Members callers could not reach before calling here (at most a
+    // group's), and the earliest place among the members they told.
+    unreached: (Vec<NodeId>, u32),
 }
 
 struct Shared {
@@ -486,7 +487,7 @@ mod export;
 mod slot;
 mod stall;
 mod status;
-mod unreached;
+pub(super) mod unreached;
 mod watch;
 use bounds::{admits, call_bytes};
 use exit::Exit;

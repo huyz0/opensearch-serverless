@@ -237,8 +237,8 @@ impl Raft {
     }
 
     // How long after the others a woken follower campaigns: its place among
-    // the voters other than its leader, a heartbeat and a tick each, plus
-    // up to a heartbeat of jitter.
+    // the voters other than its leader, a heartbeat and a tick each, plus up
+    // to a heartbeat of jitter.
     fn stagger(&mut self) -> u32 {
         let hb = self.cfg.heartbeat_ticks;
         let rank = self
@@ -254,12 +254,13 @@ impl Raft {
             .saturating_add(jitter)
     }
 
-    /// A caller could not reach `unreached`: a follower woken from quiet
-    /// (or woken now) whose leader is among them, not heard since, moves
-    /// its campaign to now, in voter order. Only its own timer changes:
-    /// the campaign is a pre-vote, a live leader woken by it is heard
-    /// within the peers' leases, and an awake group is untouched.
-    pub(super) fn leader_unreached(&mut self, unreached: &[NodeId]) {
+    /// A caller could not reach `unreached`, and this replica is the
+    /// `place`-th member it told so (counting from 0): a follower woken from
+    /// quiet (or woken now) whose leader is among them, not heard since,
+    /// moves its campaign to now, in the caller's order. Only its own timer
+    /// changes: the campaign is a pre-vote, a live leader woken by it is
+    /// heard within the peers' leases, and an awake group is untouched.
+    pub(super) fn leader_unreached(&mut self, unreached: &[NodeId], place: u32) {
         if self.role != Role::Follower || !self.leader.is_some_and(|l| unreached.contains(&l)) {
             return;
         }
@@ -269,8 +270,17 @@ impl Raft {
         let Some(soon) = self.soon else {
             return;
         };
-        let now = self.elapsed.saturating_add(self.stagger());
-        self.soon = Some(soon.min(now));
+        // A place is four heartbeats and three ticks: the first member told
+        // campaigns within a tick and a heartbeat; the others refuse that
+        // round while their wake leases run, and it asks again two
+        // heartbeats, a tick and up to a heartbeat later; the next one told,
+        // its clock up to a tick apart, starts no round of its own before
+        // that one is decided, so the two do not split the vote.
+        let hb = self.cfg.heartbeat_ticks;
+        let step = hb.saturating_mul(4).saturating_add(3);
+        let jitter = self.jitter(hb);
+        let wait = place.saturating_mul(step).saturating_add(jitter);
+        self.soon = Some(soon.min(self.elapsed.saturating_add(wait)));
     }
 
     // A random count of ticks from 0 to `most`.

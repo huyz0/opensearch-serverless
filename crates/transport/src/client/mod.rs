@@ -88,8 +88,9 @@ pub struct ClientConfig {
     pub connections_per_peer: usize,
     /// Sockets to all peers.
     pub max_outbound_sockets: usize,
-    /// The longest a connect and its handshakes may take together, within
-    /// the caller's deadline.
+    /// The longest a connect may take, within the caller's deadline; for
+    /// [`Client::call_opening_quickly`], the connect and its handshakes
+    /// together (or less, as that call asks).
     pub connect_timeout: Duration,
 }
 
@@ -227,13 +228,13 @@ impl Client {
     fn call_untraced<F>(
         &self,
         peer: &PeerId,
-        (call, give_up): (Call<'_>, &dyn Fn() -> bool),
+        (call, give_up, quick): (Call<'_>, &dyn Fn() -> bool, Option<Duration>),
         write_message: F,
     ) -> Result<Answer, CallError>
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        let connection = self.connection(peer, (call.deadline, give_up))?;
+        let connection = self.connection(peer, (call.deadline, give_up), quick)?;
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         // ALLOC: the call's headers and up to three more, a handful.
         let mut request_headers = call.headers.to_vec();
@@ -319,15 +320,19 @@ impl Client {
         &self,
         peer: &PeerId,
         (deadline, give_up): (Instant, &dyn Fn() -> bool),
+        quick: Option<Duration>,
     ) -> Result<Arc<Connection>, CallError> {
         let left = remaining(deadline)?;
-        // The connect and both handshakes share the connect timeout: a host
-        // that accepts and never answers (a frozen process, a full backlog)
-        // is given up as unreached, not held for the caller's whole deadline.
-        let opened_by = Instant::now()
-            .checked_add(left.min(self.config.connect_timeout))
-            .unwrap_or(deadline)
-            .min(deadline);
+        // Quick, the connect and both handshakes share the connect timeout
+        // (or the shorter bound asked): a host that accepts and never
+        // answers (a frozen process) is given up as unreached, not held for
+        // the caller's whole deadline.
+        let opened_by = match quick {
+            Some(within) => Instant::now()
+                .checked_add(left.min(self.config.connect_timeout).min(within))
+                .unwrap_or(deadline),
+            None => deadline,
+        };
         let mut stream =
             TcpStream::connect_timeout(&peer.address, left.min(self.config.connect_timeout))
                 .map_err(connect_error)?;

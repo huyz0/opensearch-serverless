@@ -3,13 +3,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oss_state::NodeId;
 use oss_transport::actions::state::{MAX_BODY_BYTES, StateFrame};
 use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
 use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::stream::Output;
 
-use super::{LeaseOf, LinkError, Peer, PeerProcess, UNREACHED_HEADER};
+use super::{LeaseOf, LinkError, PLACE_HEADER, Peer, PeerProcess, UNREACHED_HEADER, Unreached};
 use crate::state_role::address_book::AddressBook;
 
 /// [`Peer`] over the transport client.
@@ -75,7 +74,7 @@ impl Peer for TransportLink {
         frame: &StateFrame,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError> {
-        self.call_hinted(node, action, frame, timeout, &[])
+        self.call_hinted(node, action, frame, timeout, Unreached::default())
     }
 
     fn call_hinted(
@@ -84,7 +83,7 @@ impl Peer for TransportLink {
         action: &'static str,
         frame: &StateFrame,
         timeout: Duration,
-        unreached: &[NodeId],
+        unreached: Unreached<'_>,
     ) -> Result<Vec<u8>, LinkError> {
         let started = Instant::now();
         let (lease, listed) = self.process(node, timeout).ok_or(LinkError::Unreachable)?;
@@ -117,7 +116,7 @@ impl TransportLink {
     fn call_process(
         &self,
         lease: PeerProcess,
-        (action, unreached): (&'static str, &[NodeId]),
+        (action, unreached): (&'static str, Unreached<'_>),
         frame: &StateFrame,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError> {
@@ -132,9 +131,10 @@ impl TransportLink {
         // ALLOC: the members this caller could not reach, at most a
         // group's, signed with the rest.
         let mut headers: Vec<(String, String)> = Vec::new();
-        if !unreached.is_empty() {
-            let ids: Vec<String> = unreached.iter().map(u64::to_string).collect();
+        if !unreached.ids.is_empty() {
+            let ids: Vec<String> = unreached.ids.iter().map(u64::to_string).collect();
             headers.push((UNREACHED_HEADER.to_owned(), ids.join(",")));
+            headers.push((PLACE_HEADER.to_owned(), unreached.place.to_string()));
         }
         let mac = self
             .auth
@@ -159,7 +159,15 @@ impl TransportLink {
                 .checked_add(timeout)
                 .unwrap_or_else(Instant::now),
         };
-        match self.client.call(&peer, call, |out| out.bytes(&message)) {
+        // A peer that accepts and never answers costs a quarter of the
+        // attempt (at most the connect timeout), the share after which the
+        // client passes a member over: the caller has other members to ask,
+        // and a quiet group's followers elect only once told.
+        let within = timeout.checked_div(4).unwrap_or_default();
+        match self
+            .client
+            .call_opening_quickly(&peer, call, within, |out| out.bytes(&message))
+        {
             Ok(answer) => Ok(answer.message().to_vec()),
             Err(CallError::Busy) => Err(LinkError::Busy),
             Err(CallError::Remote(e)) if e.http_status() == 429 => Err(LinkError::Busy),

@@ -23,6 +23,17 @@ pub(super) fn half_left(deadline: Instant) -> Instant {
 /// within a few heartbeats, and a longer sleep would miss it.
 pub(super) const NOT_LEADER_PAUSE: Duration = Duration::from_millis(160);
 
+/// The longest pause after a member that could not be reached: once any
+/// member answered this call the group is up or electing, and no longer
+/// than after a `NotLeader`; before, the backoff's own.
+pub(super) fn most(heard: bool) -> Duration {
+    if heard {
+        NOT_LEADER_PAUSE
+    } else {
+        Duration::MAX
+    }
+}
+
 impl Group {
     /// Sleeps before the next hop; returns how long.
     pub(super) fn pause(&self, hop: usize, deadline: Instant, most: Duration) -> Duration {

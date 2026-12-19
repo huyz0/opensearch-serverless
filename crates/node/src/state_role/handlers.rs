@@ -309,21 +309,34 @@ impl CallHandler {
             .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
-        service.unreached(&unreached_of(request));
+        let (ids, place) = unreached_of(request);
+        service.unreached(&ids, place);
         Ok((frame.group, call, service))
     }
 }
 
-// The members a caller says, in its signed header, it could not reach
-// before this call; at most a group's, anything unreadable left out.
-fn unreached_of(request: &Request<'_>) -> Vec<NodeId> {
-    request
+// The members a caller says, in its signed headers, it could not reach
+// before this call (at most a group's, anything unreadable left out), and
+// how many others it told first (none if unreadable).
+fn unreached_of(request: &Request<'_>) -> (Vec<NodeId>, u32) {
+    let place = request
         .variable
-        .header(super::link::UNREACHED_HEADER)
+        .header(super::link::PLACE_HEADER)
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(0);
+    (
+        parse_unreached(request.variable.header(super::link::UNREACHED_HEADER)),
+        place,
+    )
+}
+
+fn parse_unreached(header: Option<&str>) -> Vec<NodeId> {
+    header
         .map(|ids| {
+            // ALLOC: at most MOST_UNREACHED ids.
             ids.split(',')
                 .filter_map(|id| id.parse().ok())
-                .take(16)
+                .take(super::service::unreached::MOST_UNREACHED)
                 .collect()
         })
         .unwrap_or_default()
@@ -466,5 +479,17 @@ mod tests {
             expected: 1,
         });
         assert!(!map_write_ok(&delete, 2));
+    }
+
+    #[test]
+    fn the_unreached_header_is_read_bounded_and_garbage_is_left_out() {
+        assert!(parse_unreached(None).is_empty());
+        assert_eq!(parse_unreached(Some("3")), vec![3]);
+        assert_eq!(parse_unreached(Some("1,x,,2,-4")), vec![1, 2]);
+        let many: Vec<String> = (0..100).map(|i: u64| i.to_string()).collect();
+        assert_eq!(
+            parse_unreached(Some(&many.join(","))).len(),
+            super::super::service::unreached::MOST_UNREACHED
+        );
     }
 }
