@@ -71,6 +71,10 @@ pub struct RangeStore<G> {
     first: Option<u64>,
     /// Planted fault: the parent shrinks before the child is serving.
     shrink_early: bool,
+    /// The group that gave each watch token not yet used, by prefix and
+    /// token (`None`: two groups gave it): a token is an apply index of its
+    /// group, meaningless in any other.
+    watching: Mutex<BTreeMap<(String, u64), Option<u64>>>,
 }
 
 fn descriptor(id: u64) -> Vec<u8> {
@@ -91,6 +95,7 @@ impl<G: Groups> RangeStore<G> {
             reloading: Mutex::new(()),
             first: None,
             shrink_early: false,
+            watching: Mutex::new(BTreeMap::new()),
         }
     }
 

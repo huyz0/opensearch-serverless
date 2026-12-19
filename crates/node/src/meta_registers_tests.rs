@@ -330,3 +330,18 @@ fn the_shards_registers_stay_in_the_bucket_with_the_catalog_held() {
         );
     });
 }
+
+#[test]
+fn only_a_catalog_held_elsewhere_is_watched_through_its_feed() {
+    let window = std::time::Duration::from_secs(5);
+    let cache = |registers: &MetaRegisters| {
+        let now = Box::new(std::time::Instant::now);
+        registers
+            .index_cache((bucket(), BASE), window, now)
+            .unwrap()
+    };
+    assert!(!cache(&MetaRegisters::default()).watches());
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    assert!(cache(&MetaRegisters::catalog_in(state)).watches());
+    assert!(cache(&held().1).watches());
+}

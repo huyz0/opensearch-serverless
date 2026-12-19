@@ -3,12 +3,17 @@
 
 use oss_blob::error::{BlobError, BlobResult};
 use oss_blob::register::{RegisterRead, SwapOutcome};
-use oss_blob::state::StateStore;
+use oss_blob::state::{StateStore, Watched};
 use oss_blob::store::ListPage;
 
-use super::{ATTEMPTS, Groups, RangeStore};
+use super::{ATTEMPTS, Groups, MAP_PREFIX, RangeStore};
 use crate::command::{Op, Query, Reply};
+use crate::store::{watch_request, watched};
 use crate::wire::Request;
+
+/// The most tokens a store keeps with the group that gave them; past it
+/// every chain starts again from a head (`TooOld`).
+const WATCHED_TOKENS: usize = 1_024;
 
 impl<G: Groups> StateStore for RangeStore<G> {
     fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
@@ -56,6 +61,62 @@ impl<G: Groups> StateStore for RangeStore<G> {
             Reply::Swap(o) => Ok(o),
             _ => Err(BlobError::Unavailable),
         }
+    }
+
+    /// Watches `prefix` on the group whose range holds it. A token is an
+    /// apply index of the group that gave it, so every token handed out is
+    /// kept with its group, and a token goes back only to that group: one
+    /// not kept (never given, already used, forgotten), given by two groups,
+    /// or routed to another group (the map moved the prefix) is answered
+    /// `TooOld`, and the watcher starts again from a head. A group that no
+    /// longer holds the prefix answers `TooOld` or `WrongRange` itself; the
+    /// map is read again then, so the next head goes where the prefix is.
+    fn watch(
+        &self,
+        prefix: &str,
+        after: Option<u64>,
+        max: usize,
+        hold: std::time::Duration,
+    ) -> BlobResult<Option<Watched>> {
+        if prefix.starts_with(MAP_PREFIX) {
+            return Err(BlobError::InvalidArgument("a key under the map's prefix"));
+        }
+        let id = self.route(prefix)?;
+        let lock = || {
+            self.watching
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(token) = after {
+            // ALLOC: one key a continued call.
+            let given = lock().remove(&(prefix.to_owned(), token));
+            if given != Some(Some(id)) {
+                return Ok(Some(Watched::TooOld));
+            }
+        }
+        let reply = self.ask(id, &watch_request(prefix, after, max, hold))?;
+        if matches!(
+            reply,
+            Reply::WrongRange { .. } | Reply::Moving { .. } | Reply::TooOld
+        ) {
+            self.reload()?;
+            return Ok(Some(Watched::TooOld));
+        }
+        let answer = watched(reply)?;
+        if let Some(Watched::Changes { token, .. }) = &answer {
+            let mut given = lock();
+            if given.len() >= WATCHED_TOKENS {
+                // Every chain starts again from a head: safe, and rare.
+                given.clear();
+            }
+            // ALLOC: one entry a token handed out, at most WATCHED_TOKENS.
+            let entry = given.entry((prefix.to_owned(), *token)).or_insert(Some(id));
+            if *entry != Some(id) {
+                // Two groups gave the same token: it is no one's.
+                *entry = None;
+            }
+        }
+        Ok(answer)
     }
 
     fn delete(&self, key: &str, expected: u64) -> BlobResult<bool> {

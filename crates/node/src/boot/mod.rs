@@ -41,7 +41,7 @@ mod tail;
 mod tasks;
 pub(crate) mod transport;
 
-use std::{net::TcpListener, sync::Arc, time::Duration, time::Instant};
+use std::{net::TcpListener, sync::Arc, time::Instant};
 
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
 use oss_cluster::{
@@ -60,7 +60,7 @@ use crate::writer::{
 };
 use crate::{cluster_owner::ClusterRoutes, descriptor_routes::DescriptorRoutes, usage_route};
 use crate::{forward::BulkForwarder, read_forward::GetForwarder};
-use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
+use crate::{handlers::Registry, health_route::StoreHealth};
 
 pub(crate) use config::WRITE_BUFFER_PERCENT;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice, commits::Logged};
@@ -230,15 +230,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     .with_open_from_logged(config.commit_logged.opens());
     let opener = support::with_member_commits(opener, buckets.as_ref());
     let opener = support::with_extension_modules(opener, config, &store, &budget);
-    let index_cache = if config.index_confirm_millis == 0 {
-        None
-    } else {
-        Some(Arc::new(IndexCache::new(
-            (registers.stripes(Arc::clone(&store), &config.base)).map_err(cluster)?,
-            Duration::from_millis(config.index_confirm_millis),
-            Box::new(std::time::Instant::now),
-        )))
-    };
+    let index_cache = homes::index_cache(config, &registers, &store)?;
     if mount.origin.is_some() || mount.collector.is_some() {
         let _ = names.live_cache.set(index_cache.clone());
     }
