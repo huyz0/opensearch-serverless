@@ -28,8 +28,13 @@ fn ticks_to_pre_vote(r: &mut Raft) -> u32 {
 }
 
 fn unreached(ids: &[NodeId]) -> Input {
+    told(ids, 0)
+}
+
+fn told(ids: &[NodeId], place: u32) -> Input {
     Input::LeaderUnreached {
         unreached: ids.to_vec(),
+        place,
     }
 }
 
@@ -38,11 +43,21 @@ fn a_quiet_follower_whose_leader_a_caller_could_not_reach_campaigns_at_once() {
     let mut r = quiet();
     sync_all(&mut r, unreached(&[0]));
     assert!(!r.quiet());
-    // Voter 1 is first after leader 0: up to a heartbeat of jitter.
+    // The first member told: up to a heartbeat of jitter.
     let ticks = ticks_to_pre_vote(&mut r);
     assert!(ticks <= r.cfg.heartbeat_ticks, "{ticks} ticks");
     // It still asks: a pre-vote, its term unchanged.
     assert_eq!(r.term(), 1);
+}
+
+#[test]
+fn a_follower_told_second_waits_a_place_whatever_its_voter_order() {
+    let mut r = quiet();
+    sync_all(&mut r, told(&[0], 1));
+    let hb = r.cfg.heartbeat_ticks;
+    let step = hb * 4 + 3;
+    let ticks = ticks_to_pre_vote(&mut r);
+    assert!((step..=step + hb).contains(&ticks), "{ticks} ticks");
 }
 
 #[test]

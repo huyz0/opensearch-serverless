@@ -39,12 +39,38 @@ fn a_peer_that_accepts_and_never_answers_is_unreached_within_the_connect_timeout
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = client(4);
     let started = Instant::now();
-    let failed =
-        client.call_opening_quickly(&at(&listener), call("test:echo", false, 5_000), |_| Ok(()));
+    let failed = client.call_opening_quickly(
+        &at(&listener),
+        call("test:echo", false, 5_000),
+        Duration::MAX,
+        |_| Ok(()),
+    );
     let took = started.elapsed();
     assert!(matches!(failed, Err(CallError::Unreached)), "{failed:?}");
     assert!(took < Duration::from_secs(2), "{took:?}");
     assert_eq!(client.sockets(), 0);
+}
+
+#[test]
+fn a_shorter_open_bound_asked_is_kept_within_the_connect_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(
+        ClientConfig {
+            connect_timeout: Duration::from_secs(3),
+            ..ClientConfig::default()
+        },
+        budget(),
+    );
+    let started = Instant::now();
+    let failed = client.call_opening_quickly(
+        &at(&listener),
+        call("test:echo", false, 5_000),
+        Duration::from_millis(200),
+        |_| Ok(()),
+    );
+    let took = started.elapsed();
+    assert!(matches!(failed, Err(CallError::Unreached)), "{failed:?}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
 #[test]
@@ -67,7 +93,12 @@ fn calls_waiting_on_an_open_to_such_a_peer_fail_with_it_not_one_connect_timeout_
         let calls: Vec<_> = (0..6)
             .map(|_| {
                 s.spawn(|| {
-                    client.call_opening_quickly(&peer, call("test:echo", false, 5_000), |_| Ok(()))
+                    client.call_opening_quickly(
+                        &peer,
+                        call("test:echo", false, 5_000),
+                        Duration::MAX,
+                        |_| Ok(()),
+                    )
                 })
             })
             .collect();
@@ -156,7 +187,12 @@ fn with_several_opens_running_a_waiting_call_opens_none_after_one_failed() {
         let calls: Vec<_> = (0..12)
             .map(|_| {
                 s.spawn(|| {
-                    client.call_opening_quickly(&peer, call("test:echo", false, 5_000), |_| Ok(()))
+                    client.call_opening_quickly(
+                        &peer,
+                        call("test:echo", false, 5_000),
+                        Duration::MAX,
+                        |_| Ok(()),
+                    )
                 })
             })
             .collect();

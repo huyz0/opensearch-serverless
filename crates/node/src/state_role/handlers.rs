@@ -309,15 +309,25 @@ impl CallHandler {
             .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
-        service.unreached(&unreached_of(request));
+        let (ids, place) = unreached_of(request);
+        service.unreached(&ids, place);
         Ok((frame.group, call, service))
     }
 }
 
-// The members a caller says, in its signed header, it could not reach
-// before this call; at most a group's, anything unreadable left out.
-fn unreached_of(request: &Request<'_>) -> Vec<NodeId> {
-    parse_unreached(request.variable.header(super::link::UNREACHED_HEADER))
+// The members a caller says, in its signed headers, it could not reach
+// before this call (at most a group's, anything unreadable left out), and
+// how many others it told first (none if unreadable).
+fn unreached_of(request: &Request<'_>) -> (Vec<NodeId>, u32) {
+    let place = request
+        .variable
+        .header(super::link::PLACE_HEADER)
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(0);
+    (
+        parse_unreached(request.variable.header(super::link::UNREACHED_HEADER)),
+        place,
+    )
 }
 
 fn parse_unreached(header: Option<&str>) -> Vec<NodeId> {

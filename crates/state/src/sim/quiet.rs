@@ -22,12 +22,13 @@ impl Sim {
     }
 
     /// Tells replica `id` now, as a node does ahead of a call, that a
-    /// caller could not reach `unreached`.
-    pub fn tell_unreached(&mut self, id: NodeId, unreached: &[NodeId]) {
+    /// caller could not reach `unreached` and told `place` members before it.
+    pub fn tell_unreached(&mut self, id: NodeId, unreached: &[NodeId], place: u32) {
         self.step(
             id,
             crate::Input::LeaderUnreached {
                 unreached: unreached.to_vec(),
+                place,
             },
         );
     }

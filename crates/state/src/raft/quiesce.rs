@@ -237,9 +237,9 @@ impl Raft {
     }
 
     // How long after the others a woken follower campaigns: its place among
-    // the voters other than its leader, `step` ticks each, plus up to a
-    // heartbeat of jitter.
-    fn stagger_by(&mut self, step: u32) -> u32 {
+    // the voters other than its leader, a heartbeat and a tick each, plus up
+    // to a heartbeat of jitter.
+    fn stagger(&mut self) -> u32 {
         let hb = self.cfg.heartbeat_ticks;
         let rank = self
             .members
@@ -250,20 +250,17 @@ impl Raft {
             .and_then(|r| u32::try_from(r).ok())
             .unwrap_or(0);
         let jitter = self.jitter(hb);
-        rank.saturating_mul(step).saturating_add(jitter)
+        rank.saturating_mul(hb.saturating_add(1))
+            .saturating_add(jitter)
     }
 
-    // A woken follower's stagger: a heartbeat and a tick a place.
-    fn stagger(&mut self) -> u32 {
-        self.stagger_by(self.cfg.heartbeat_ticks.saturating_add(1))
-    }
-
-    /// A caller could not reach `unreached`: a follower woken from quiet
-    /// (or woken now) whose leader is among them, not heard since, moves
-    /// its campaign to now, in voter order. Only its own timer changes:
-    /// the campaign is a pre-vote, a live leader woken by it is heard
-    /// within the peers' leases, and an awake group is untouched.
-    pub(super) fn leader_unreached(&mut self, unreached: &[NodeId]) {
+    /// A caller could not reach `unreached`, and this replica is the
+    /// `place`-th member it told so (counting from 0): a follower woken from
+    /// quiet (or woken now) whose leader is among them, not heard since,
+    /// moves its campaign to now, in the caller's order. Only its own timer
+    /// changes: the campaign is a pre-vote, a live leader woken by it is
+    /// heard within the peers' leases, and an awake group is untouched.
+    pub(super) fn leader_unreached(&mut self, unreached: &[NodeId], place: u32) {
         if self.role != Role::Follower || !self.leader.is_some_and(|l| unreached.contains(&l)) {
             return;
         }
@@ -273,15 +270,17 @@ impl Raft {
         let Some(soon) = self.soon else {
             return;
         };
-        // A place is three heartbeats and two ticks: the first in voter
-        // order, whose round the others refuse while their wake leases
-        // run, asks again (two heartbeats, a tick and up to a heartbeat
-        // later) before the next one starts a round of its own and splits
-        // the vote.
+        // A place is four heartbeats and three ticks: the first member told
+        // campaigns within a tick and a heartbeat; the others refuse that
+        // round while their wake leases run, and it asks again two
+        // heartbeats, a tick and up to a heartbeat later; the next one told,
+        // its clock up to a tick apart, starts no round of its own before
+        // that one is decided, so the two do not split the vote.
         let hb = self.cfg.heartbeat_ticks;
-        let step = hb.saturating_mul(3).saturating_add(2);
-        let now = self.elapsed.saturating_add(self.stagger_by(step));
-        self.soon = Some(soon.min(now));
+        let step = hb.saturating_mul(4).saturating_add(3);
+        let jitter = self.jitter(hb);
+        let wait = place.saturating_mul(step).saturating_add(jitter);
+        self.soon = Some(soon.min(self.elapsed.saturating_add(wait)));
     }
 
     // A random count of ticks from 0 to `most`.

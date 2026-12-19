@@ -266,6 +266,8 @@ impl Group {
         // turn too, unless every member was.
         // ALLOC: as `down`.
         let mut silent: Vec<NodeId> = Vec::new();
+        // The members told, in order, of `down` (see `told`). ALLOC: as `down`.
+        let mut told: Vec<NodeId> = Vec::new();
         let cached = self.leader.load(Ordering::Relaxed);
         let mut at = members
             .iter()
@@ -276,6 +278,8 @@ impl Group {
         // group still electing is asked until the call's time runs out.
         let mut counted = 0_usize;
         let mut hop = 0_usize;
+        // A member answered: no longer pause for one that cannot be reached.
+        let mut heard = false;
         while counted < self.settings.max_hops {
             let mut paced = false;
             let left = deadline.saturating_duration_since(Instant::now());
@@ -292,18 +296,20 @@ impl Group {
                     }
                 }
             }
-            let (_, node) = members.get(at)?;
+            let (id, node) = members.get(at)?;
             let attempt = left.min(self.settings.attempt.saturating_add(hold));
             let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
             let tried = Instant::now();
             // The members this call could not reach go with it: a quiet
-            // follower whose leader is one of them campaigns at once.
+            // follower whose leader is one of them campaigns, in order told.
+            let hint = told::hint(&mut told, &down, *id);
             match self
                 .peer
-                .call_hinted(node, CALL_ACTION, &frame, attempt, &down)
+                .call_hinted(node, CALL_ACTION, &frame, attempt, hint)
             {
                 Ok(answer) => match body_of(&answer).and_then(|b| decode_reply(&b)) {
                     Some(Reply::NotLeader(hint)) => {
+                        heard = true;
                         // A leader this client does not know: the group has
                         // members it has not heard of.
                         if hint.is_some_and(|h| {
@@ -380,7 +386,7 @@ impl Group {
                         next,
                         deadline,
                     );
-                    self.pause(hop, deadline, Duration::MAX);
+                    self.pause(hop, deadline, pace::most(heard));
                 }
                 // Sent and not answered: a write may have applied, so it is
                 // never sent again; a query is safe to ask elsewhere.
@@ -483,6 +489,7 @@ impl Exchange for Group {
 
 mod pace;
 use pace::{NOT_LEADER_PAUSE, half_left};
+mod told;
 
 #[cfg(test)]
 mod tests;

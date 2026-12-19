@@ -35,7 +35,7 @@ impl<P: Peer> Peer for Counted<P> {
         action: &'static str,
         frame: &oss_transport::actions::state::StateFrame,
         timeout: Duration,
-        unreached: &[oss_state::NodeId],
+        unreached: crate::state_role::link::Unreached<'_>,
     ) -> Result<Vec<u8>, LinkError> {
         SENT.fetch_add(1, Ordering::Relaxed);
         self.0.call_hinted(node, action, frame, timeout, unreached)

@@ -1432,3 +1432,4 @@ src/state_role/process_gate.rs	new		no Java counterpart (the Java shell keeps re
 src/state_role/process_gate_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store): tests of the process gate
 tests/ebs_leases_on_group_boot.rs	new		a lone voter with its leases on the state group starts cold and again from them
 tests/ebs_leases_on_group_outage.rs	new		three voter processes with their leases on the state group through quorum loss, kills and a planted bucket lease
+src/state_role/client/told.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

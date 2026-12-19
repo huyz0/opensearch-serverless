@@ -1,5 +1,7 @@
 //! A call as a span (docs/specs/request-tracing).
 
+use std::time::Duration;
+
 use super::{Answer, Call, CallError, Client, PeerId};
 use crate::error::WireError;
 use crate::stream::Output;
@@ -44,14 +46,14 @@ impl Client {
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        self.call_traced(peer, (call, give_up, false), write_message)
+        self.call_traced(peer, (call, give_up, None), write_message)
     }
 
     /// As [`Client::call`], but a socket this call opens must connect and
-    /// make both handshakes within the connect timeout, or the call fails
-    /// as [`CallError::Unreached`]: for a caller with somewhere else to ask,
-    /// to whom a host that accepts and never answers costs that long, not
-    /// its whole deadline.
+    /// make both handshakes within `open_within` (at most the connect
+    /// timeout), or the call fails as [`CallError::Unreached`]: for a caller
+    /// with somewhere else to ask, to whom a host that accepts and never
+    /// answers costs that long, not its whole deadline.
     ///
     /// # Errors
     ///
@@ -60,18 +62,19 @@ impl Client {
         &self,
         peer: &PeerId,
         call: Call<'_>,
+        open_within: Duration,
         write_message: F,
     ) -> Result<Answer, CallError>
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        self.call_traced(peer, (call, &|| false, true), write_message)
+        self.call_traced(peer, (call, &|| false, Some(open_within)), write_message)
     }
 
     fn call_traced<F>(
         &self,
         peer: &PeerId,
-        how: (Call<'_>, &dyn Fn() -> bool, bool),
+        how: (Call<'_>, &dyn Fn() -> bool, Option<Duration>),
         write_message: F,
     ) -> Result<Answer, CallError>
     where

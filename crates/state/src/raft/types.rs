@@ -320,12 +320,14 @@ pub enum Input {
     LeaderGone,
     /// A caller reached this replica after it could not reach the members
     /// listed: a follower woken from quiet whose leader is one of them, and
-    /// that has not heard it since, campaigns now (in voter order) rather
-    /// than an election timeout after its ask. It still asks by pre-vote
-    /// first, and no lease changes. No effect otherwise.
+    /// that has not heard it since, campaigns now (in the caller's order)
+    /// rather than an election timeout after its ask. It still asks by
+    /// pre-vote first, and no lease changes. No effect otherwise.
     LeaderUnreached {
         /// The members the caller could not reach.
         unreached: Vec<NodeId>,
+        /// How many other members the caller told before this one.
+        place: u32,
     },
     /// Every persist up to and including `seq` is on stable storage.
     Synced {

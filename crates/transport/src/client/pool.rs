@@ -29,7 +29,7 @@ impl Client {
             ephemeral_id: None,
             zone: None,
         };
-        let joined = self.connection(&peer, (deadline, &|| false), false)?;
+        let joined = self.connection(&peer, (deadline, &|| false), None)?;
         // ALLOC: two short ids, once a seed is asked.
         Ok((joined.node_id.clone(), joined.ephemeral_id.clone()))
     }
@@ -45,12 +45,13 @@ impl Client {
     /// process at the address (another ephemeral id) is closed, never
     /// reused.
     /// With `quick`, a socket opened for this call has the connect timeout
-    /// for its connect and handshakes together, not the call's deadline.
+    /// (or the shorter bound in it) for its connect and handshakes
+    /// together, not the call's deadline.
     pub(super) fn connection(
         &self,
         peer: &PeerId,
         (deadline, give_up): (Instant, &dyn Fn() -> bool),
-        quick: bool,
+        quick: Option<Duration>,
     ) -> Result<Joined, CallError> {
         // A wait for room asks `give_up` once a slice, not once a spin:
         // nothing has been sent while it waits.
@@ -151,7 +152,7 @@ impl Client {
         &self,
         peer: &PeerId,
         until: (Instant, &dyn Fn() -> bool),
-        quick: bool,
+        quick: Option<Duration>,
     ) -> Result<Option<Arc<Connection>>, CallError> {
         if self.sockets.fetch_add(1, Ordering::AcqRel) >= self.config.max_outbound_sockets {
             self.sockets.fetch_sub(1, Ordering::AcqRel);

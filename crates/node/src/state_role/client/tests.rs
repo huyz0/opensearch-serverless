@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oss_state::command::Query;
 use oss_state::store::Exchange;
@@ -12,10 +12,10 @@ use oss_state::wire::Request;
 use oss_state::{NodeId, Reply};
 use oss_transport::actions::state::StateFrame;
 
-use super::super::link::{LinkError, Peer};
+use super::super::link::{LinkError, Peer, Unreached};
 use super::super::places::Places;
 use super::super::pool::{parse, target};
-use super::{ClientSettings, Group};
+use super::{ClientSettings, Group, NOT_LEADER_PAUSE};
 
 const POOL: &[u8] = b"replicas=1,7=n7,8=n8,9=n9,10=n10";
 const GROUP: u64 = 5;
@@ -128,6 +128,8 @@ struct Stale {
     asked: Mutex<Vec<String>>,
     // How `a` fails.
     fails: LinkError,
+    // The ask of `c` it first answers as leader.
+    ready: usize,
 }
 
 impl Peer for Stale {
@@ -143,7 +145,7 @@ impl Peer for Stale {
         let times = asked.iter().filter(|n| *n == node).count();
         let reply = match node {
             "a" => return Err(self.fails),
-            "c" if times >= 2 => Reply::Value(None),
+            "c" if times >= self.ready => Reply::Value(None),
             _ => Reply::NotLeader(Some(1)),
         };
         let mut body = Vec::new();
@@ -166,6 +168,7 @@ fn a_hint_naming_a_member_this_call_could_not_reach_is_not_followed() {
         let nodes = Arc::new(Stale {
             asked: Mutex::new(Vec::new()),
             fails,
+            ready: 2,
         });
         let c = Group::new(
             GROUP,
@@ -189,6 +192,7 @@ fn a_member_that_took_a_whole_attempt_to_fail_is_passed_over_in_turn() {
     let nodes = Arc::new(Stale {
         asked: Mutex::new(Vec::new()),
         fails: LinkError::Lost,
+        ready: 2,
     });
     let c = Group::new(
         GROUP,
@@ -343,6 +347,7 @@ fn a_member_busy_or_unreachable_only_after_a_long_wait_is_passed_over_in_turn() 
         let nodes = Arc::new(SlowStale(Stale {
             asked: Mutex::new(Vec::new()),
             fails,
+            ready: 2,
         }));
         let c = Group::new(
             GROUP,
@@ -365,7 +370,7 @@ fn a_member_busy_or_unreachable_only_after_a_long_wait_is_passed_over_in_turn() 
 }
 
 // As `Stale`, keeping what each call said it could not reach.
-struct Hinted(Stale, Mutex<Vec<(String, Vec<NodeId>)>>);
+struct Hinted(Stale, Mutex<Vec<(String, Vec<NodeId>, u32)>>);
 
 impl Peer for Hinted {
     fn call(
@@ -375,7 +380,7 @@ impl Peer for Hinted {
         frame: &StateFrame,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError> {
-        self.call_hinted(node, action, frame, timeout, &[])
+        self.call_hinted(node, action, frame, timeout, Unreached::default())
     }
 
     fn call_hinted(
@@ -384,12 +389,12 @@ impl Peer for Hinted {
         action: &'static str,
         frame: &StateFrame,
         timeout: Duration,
-        unreached: &[NodeId],
+        unreached: Unreached<'_>,
     ) -> Result<Vec<u8>, LinkError> {
         self.1
             .lock()
             .unwrap()
-            .push((node.to_owned(), unreached.to_vec()));
+            .push((node.to_owned(), unreached.ids.to_vec(), unreached.place));
         self.0.call(node, action, frame, timeout)
     }
 }
@@ -400,6 +405,7 @@ fn a_call_tells_the_next_member_which_it_could_not_reach() {
         Stale {
             asked: Mutex::new(Vec::new()),
             fails: LinkError::Unreachable,
+            ready: 2,
         },
         Mutex::new(Vec::new()),
     ));
@@ -414,6 +420,58 @@ fn a_call_tells_the_next_member_which_it_could_not_reach() {
     );
     assert_eq!(get(&c), Some(Reply::Value(None)));
     let calls = nodes.1.lock().unwrap().clone();
-    assert_eq!(calls[0], ("a".to_owned(), Vec::new()), "{calls:?}");
-    assert!(calls[1..].iter().all(|(_, u)| u == &vec![1]), "{calls:?}");
+    assert_eq!(calls[0], ("a".to_owned(), Vec::new(), 0), "{calls:?}");
+    assert!(
+        calls[1..].iter().all(|(_, u, _)| u == &vec![1]),
+        "{calls:?}"
+    );
+    // Each member keeps the place it was first told at.
+    let place = |n: &str| calls[1..].iter().find(|c| c.0 == n).map(|c| c.2);
+    assert_eq!((place("b"), place("c")), (Some(0), Some(1)), "{calls:?}");
+    for (n, _, p) in &calls[1..] {
+        assert_eq!(Some(*p), place(n), "{calls:?}");
+    }
+}
+
+// As `Stale`, keeping when each ask was made.
+struct Timed(Stale, Mutex<Vec<Instant>>);
+
+impl Peer for Timed {
+    fn call(
+        &self,
+        node: &str,
+        action: &'static str,
+        frame: &StateFrame,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        self.1.lock().unwrap().push(Instant::now());
+        self.0.call(node, action, frame, timeout)
+    }
+}
+
+#[test]
+fn while_the_others_elect_a_dead_member_asked_again_costs_no_longer_pause() {
+    let nodes = Arc::new(Timed(
+        Stale {
+            asked: Mutex::new(Vec::new()),
+            fails: LinkError::Unreachable,
+            ready: 5,
+        },
+        Mutex::new(Vec::new()),
+    ));
+    let c = Group::new(
+        GROUP,
+        vec![(1, "a".into()), (2, "b".into()), (3, "c".into())],
+        Arc::clone(&nodes) as Arc<dyn Peer>,
+        ClientSettings::default(),
+    );
+    assert_eq!(get(&c), Some(Reply::Value(None)));
+    let at = nodes.1.lock().unwrap().clone();
+    let asked = nodes.0.asked.lock().unwrap().clone();
+    // Once a member answered, no pause is longer than after `NotLeader`.
+    let most = NOT_LEADER_PAUSE + Duration::from_millis(100);
+    for (i, w) in at.windows(2).enumerate().skip(1) {
+        let gap = w[1].duration_since(w[0]);
+        assert!(gap <= most, "{gap:?} before ask {} of {asked:?}", i + 1);
+    }
 }

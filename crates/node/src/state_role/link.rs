@@ -19,6 +19,21 @@ use super::service::Outbound;
 /// could not reach before this call.
 pub const UNREACHED_HEADER: &str = "x-oss-state-unreached";
 
+/// The request header saying how many other members the caller told,
+/// before this one, that it could not reach those named.
+pub const PLACE_HEADER: &str = "x-oss-state-place";
+
+/// What a caller says along with a call: the members it could not reach,
+/// and how many others it told so before this one (the order in which
+/// the quiet followers it tells campaign).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unreached<'a> {
+    /// The members this caller could not reach.
+    pub ids: &'a [NodeId],
+    /// How many other members it told so before this one.
+    pub place: u32,
+}
+
 /// The process a node id names now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerProcess {
@@ -65,7 +80,7 @@ pub trait Peer: Send + Sync {
 
     /// As [`Peer::call`], telling `node` the members this caller could not
     /// reach, so a quiet follower whose leader is one of them campaigns at
-    /// once; a peer that cannot carry it calls plainly.
+    /// once, in the order told; a peer that cannot carry it calls plainly.
     ///
     /// # Errors
     /// [`LinkError`].
@@ -75,7 +90,7 @@ pub trait Peer: Send + Sync {
         action: &'static str,
         frame: &StateFrame,
         timeout: Duration,
-        _unreached: &[NodeId],
+        _unreached: Unreached<'_>,
     ) -> Result<Vec<u8>, LinkError> {
         self.call(node, action, frame, timeout)
     }

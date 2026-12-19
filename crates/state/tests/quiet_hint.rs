@@ -44,8 +44,8 @@ fn a_live_leader_keeps_the_lead_and_its_term_when_a_follower_is_told_it_was_unre
         let mut sim = sim(seed);
         let old = sim.leader().expect("a leader");
         let before = term(&sim, old);
-        for f in [next(old), next(next(old))] {
-            sim.tell_unreached(f, &[old]);
+        for (place, f) in [0, 1].into_iter().zip([next(old), next(next(old))]) {
+            sim.tell_unreached(f, &[old], place);
             let _ = sim.ask(f, read(), 1);
         }
         for _ in 0..TICK.saturating_mul(300) {
@@ -60,9 +60,10 @@ fn a_live_leader_keeps_the_lead_and_its_term_when_a_follower_is_told_it_was_unre
 }
 
 // Crashes the leader of a quiet group; a client asks each follower in
-// turn, a pause of 1.6 ticks apart, saying (with `hint`) it could not reach
-// the leader: the virtual times from the crash to a new leader, sorted.
-fn after_crash(hint: bool) -> Vec<u64> {
+// turn, a pause of 1.6 ticks apart, saying (with `places`) it could not
+// reach the leader and how many it told before: the virtual times from the
+// crash to a new leader, sorted.
+fn after_crash(places: Option<[u32; 2]>) -> Vec<u64> {
     let mut took = Vec::new();
     for seed in 0..SEEDS {
         let mut sim = sim(seed);
@@ -75,8 +76,8 @@ fn after_crash(hint: bool) -> Vec<u64> {
                     sim.advance();
                 }
             }
-            if hint {
-                sim.tell_unreached(f, &[old]);
+            if let Some(place) = places.and_then(|p| p.get(i).copied()) {
+                sim.tell_unreached(f, &[old], place);
             }
             let _ = sim.ask(f, read(), 1);
         }
@@ -116,7 +117,7 @@ fn pct(sorted: &[u64], p: usize) -> u64 {
 
 #[test]
 fn followers_told_their_crashed_leader_was_unreached_elect_sooner() {
-    let (hinted, plain) = (after_crash(true), after_crash(false));
+    let (hinted, plain) = (after_crash(Some([0, 1])), after_crash(None));
     println!(
         "new leader after a crash, ticks p50/p99/max: hinted {}/{}/{}, not {}/{}/{}",
         pct(&hinted, 50) / TICK,
@@ -128,4 +129,20 @@ fn followers_told_their_crashed_leader_was_unreached_elect_sooner() {
     );
     assert!(pct(&hinted, 50) < pct(&plain, 50));
     assert!(pct(&hinted, 99) <= pct(&plain, 99));
+}
+
+// Two callers, each telling a different follower first: both campaign at
+// once. Still one leader, and the vote they may split costs no more than a
+// follower that waits out its timeout.
+#[test]
+fn followers_each_told_first_by_another_caller_still_elect_one_leader() {
+    let (raced, plain) = (after_crash(Some([0, 0])), after_crash(None));
+    println!(
+        "new leader after a crash, two callers, ticks p50/p99/max: {}/{}/{}",
+        pct(&raced, 50) / TICK,
+        pct(&raced, 99) / TICK,
+        raced.last().copied().unwrap_or(0) / TICK
+    );
+    assert!(pct(&raced, 50) < pct(&plain, 50));
+    assert!(pct(&raced, 99) <= pct(&plain, 99));
 }
