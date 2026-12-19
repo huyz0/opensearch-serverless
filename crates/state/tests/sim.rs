@@ -138,6 +138,11 @@ fn stale_read(seed: u64, bug: Bug) -> Option<bool> {
             sim.block_both(old, other);
         }
     }
+    // The old leader's clock stops while the others elect and write, and
+    // through the read: what it was sent is held, so it still thinks it
+    // leads and only a read without the quorum round can answer. A pause,
+    // not luck in the timing, holds the window open.
+    sim.pause(old, 100_000);
     let mut new = None;
     for _ in 0..200 {
         sim.advance();
@@ -157,6 +162,7 @@ fn stale_read(seed: u64, bug: Bug) -> Option<bool> {
         }),
         60,
     )?;
+    sim.pause(old, 0);
     if sim.raft(old)?.role() != oss_state::Role::Leader {
         return None;
     }
@@ -178,6 +184,7 @@ fn a_deposed_leader_never_answers_a_stale_read() {
         }
     }
     eprintln!("window opened in {opened} of 60 seeds");
+    assert_eq!(opened, 60, "the pause holds the window open");
 }
 
 #[test]

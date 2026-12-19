@@ -59,6 +59,7 @@ src/backup_tests.rs	new		no Java counterpart (the Java shell keeps registers in 
 src/host/export.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/restore_term_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/quiesce.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/raft/pipeline_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/quiesce_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/stale_beat_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/raft/unreached_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

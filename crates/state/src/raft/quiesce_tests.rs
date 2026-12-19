@@ -206,8 +206,13 @@ fn a_call_wakes_a_quiet_follower_with_two_heartbeats_of_lease_left() {
 
 // Replica 0 of three, elected with 1's vote, its first entry acknowledged
 // by 1 only; 2 has answered nothing.
-fn leader(bug: Bug) -> Raft {
-    let mut r = Raft::new(0, vec![0, 1, 2], cfg(bug), HardState::default(), Vec::new());
+pub(super) fn leader(bug: Bug) -> Raft {
+    leader_with(cfg(bug))
+}
+
+// As [`leader`], on `cfg`.
+pub(super) fn leader_with(cfg: Config) -> Raft {
+    let mut r = Raft::new(0, vec![0, 1, 2], cfg, HardState::default(), Vec::new());
     let mut term = 0;
     for _ in 0..100 {
         for (_, m) in sends(&sync_all(&mut r, Input::Tick)) {
@@ -245,7 +250,7 @@ fn leader(bug: Bug) -> Raft {
     r
 }
 
-fn ack(from: NodeId, index: u64, success: bool, ctx: u64) -> Input {
+pub(super) fn ack(from: NodeId, index: u64, success: bool, ctx: u64) -> Input {
     Input::Recv {
         from,
         msg: Msg::AppendReply {

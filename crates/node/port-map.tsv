@@ -1385,6 +1385,7 @@ src/state_role/backup/remote.rs	new		no Java counterpart (the Java shell keeps r
 src/state_role/backup/upload.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/backup/wire.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/idle.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/idle/costs.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/backup_placed.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/settings/quiesce.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/quiet.rs	new		no Java counterpart (the Java shell keeps registers in the object store)

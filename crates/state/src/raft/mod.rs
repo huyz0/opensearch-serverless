@@ -479,6 +479,8 @@ mod feed_tests;
 #[cfg(test)]
 mod figure8_tests;
 #[cfg(test)]
+mod pipeline_tests;
+#[cfg(test)]
 mod quiesce_tests;
 #[cfg(test)]
 mod split_member_tests;

@@ -4,7 +4,7 @@
 //! hundred idle groups, and the test prints the process CPU and the
 //! replica messages sent a second, with quiescing off and on. It measures,
 //! it asserts only that quiet groups send next to nothing; run by hand:
-//! `cargo test -p oss-node --lib state_role::tests::idle -- --ignored --nocapture`.
+//! `cargo test -p oss-node --lib state_role::tests::idle::idle_groups -- --ignored --nocapture`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,6 +13,36 @@ use oss_state::Kv;
 
 // Replica and client messages every test link sent, process-wide.
 static SENT: AtomicU64 = AtomicU64::new(0);
+// Body bytes of the replica messages every test link sent, process-wide.
+static REPLICA_BYTES: AtomicU64 = AtomicU64::new(0);
+// A round trip every test link waits before each call, in microseconds:
+// 0 but while a cost measurement models a hop between zones.
+static HOP_MICROS: AtomicU64 = AtomicU64::new(0);
+// Replica messages and their body bytes, by group: a test on a group id
+// of its own reads its counts free of the other tests in the process.
+static BY_GROUP: std::sync::Mutex<std::collections::BTreeMap<u64, (u64, u64)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+mod costs;
+
+// Counts one call and waits the modelled hop.
+fn note(action: &str, frame: &oss_transport::actions::state::StateFrame) {
+    SENT.fetch_add(1, Ordering::Relaxed);
+    if action == REPLICA_ACTION {
+        let bytes = u64::try_from(frame.body.len()).unwrap_or(u64::MAX);
+        REPLICA_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        let mut by_group = BY_GROUP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // ALLOC: one entry a group a test starts, a few hundred at most.
+        let counts = by_group.entry(frame.group).or_insert((0, 0));
+        *counts = (counts.0.saturating_add(1), counts.1.saturating_add(bytes));
+    }
+    let hop = HOP_MICROS.load(Ordering::Relaxed);
+    if hop > 0 {
+        std::thread::sleep(Duration::from_micros(hop));
+    }
+}
 
 /// A [`Peer`] that counts what it sends.
 pub(super) struct Counted<P>(pub(super) P);
@@ -25,7 +55,7 @@ impl<P: Peer> Peer for Counted<P> {
         frame: &oss_transport::actions::state::StateFrame,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError> {
-        SENT.fetch_add(1, Ordering::Relaxed);
+        note(action, frame);
         self.0.call(node, action, frame, timeout)
     }
 
@@ -37,7 +67,7 @@ impl<P: Peer> Peer for Counted<P> {
         timeout: Duration,
         unreached: &[oss_state::NodeId],
     ) -> Result<Vec<u8>, LinkError> {
-        SENT.fetch_add(1, Ordering::Relaxed);
+        note(action, frame);
         self.0.call_hinted(node, action, frame, timeout, unreached)
     }
 

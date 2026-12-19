@@ -124,6 +124,9 @@ impl Raft {
                 && matched >= at
                 && self.commit >= at
             {
+                // From what it holds, not from what is in flight to it: a
+                // refusal of this last append would not be heard.
+                self.next.insert(from, inc(matched));
                 self.send_append(from);
                 self.farewell.remove(&from);
                 return;
@@ -172,6 +175,13 @@ impl Raft {
             bytes = bytes.saturating_add(size);
             // ALLOC: bounded by max_batch_entries and max_batch_bytes.
             entries.push(e.clone());
+        }
+        // What is sent is in flight: the next append starts after it, so
+        // an answer to an older one does not send it again. A lost append
+        // shows as a gap the follower refuses, and the refusal moves `next`
+        // back.
+        if let Some(last) = entries.last() {
+            self.next.insert(peer, inc(last.index));
         }
         let (term, commit, ctx) = (self.term, self.commit, self.ctx);
         self.send(
