@@ -65,6 +65,15 @@ pub const SNAPSHOT_EVERY: LongSetting = LongSetting::new(
     Scope::Node,
     "Entries applied between snapshots of a state replica; 0 never snapshots.",
 );
+/// `serverless.state.snapshot_log_bytes`: log bytes between snapshots.
+pub const SNAPSHOT_LOG_BYTES: LongSetting = LongSetting::new(
+    "serverless.state.snapshot_log_bytes",
+    16 << 20,
+    0,
+    1 << 40,
+    Scope::Node,
+    "Bytes of applied entries, or the registers' size if larger, between snapshots of a state replica; 0 snapshots by entry count only.",
+);
 /// `serverless.state.snapshot_chunk_bytes`: bytes of a snapshot per message.
 pub const SNAPSHOT_CHUNK_BYTES: LongSetting = LongSetting::new(
     "serverless.state.snapshot_chunk_bytes",
@@ -298,6 +307,7 @@ pub static SETTINGS: &[&Setting] = &[
     REPLACE_AFTER_MILLIS.setting(),
     REPLACE_MAX_ABSENT.setting(),
     SNAPSHOT_EVERY.setting(),
+    SNAPSHOT_LOG_BYTES.setting(),
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
     CLIENT_QUEUE.setting(),
@@ -373,6 +383,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
         },
         host: HostSettings {
             snapshot_every: u64::try_from(SNAPSHOT_EVERY.get(source)?).unwrap_or(0),
+            snapshot_log_bytes: u64::try_from(SNAPSHOT_LOG_BYTES.get(source)?).unwrap_or(0),
             snapshot_chunk: count(SNAPSHOT_CHUNK_BYTES.get(source)?),
             ..HostSettings::default()
         },

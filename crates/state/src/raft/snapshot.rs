@@ -43,6 +43,21 @@ impl Raft {
         self.snap_index = index;
         self.snap_term = term;
         self.snap_out.clear();
+        self.applied_bytes = 0;
+    }
+
+    /// Bytes of the entries applied since the log was last cut: what a
+    /// snapshot now would let the log drop.
+    #[must_use]
+    pub fn applied_bytes(&self) -> u64 {
+        self.applied_bytes
+    }
+
+    /// Whether a follower is being sent the snapshot: taking a new one
+    /// now would restart that transfer.
+    #[must_use]
+    pub fn sending_snapshot(&self) -> bool {
+        !self.snap_out.is_empty()
     }
 
     /// Starts from a snapshot the host loaded: the registers at `index`.
@@ -64,6 +79,7 @@ impl Raft {
         self.snap_term = term;
         self.commit = index;
         self.applied = index;
+        self.applied_bytes = 0;
         self.digest = digest;
         self.kv = kv;
         self.feed = super::feed::Feed::starting_at(index);
@@ -247,6 +263,7 @@ impl Raft {
             self.feed = super::feed::Feed::starting_at(index);
             self.digest = digest;
             self.applied = index;
+            self.applied_bytes = 0;
             self.commit = self.commit.max(index);
             self.commit_to(self.commit);
             self.retire_if_removed_in_config();

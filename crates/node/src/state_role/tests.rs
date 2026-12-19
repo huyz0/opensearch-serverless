@@ -235,8 +235,7 @@ impl Cluster {
         cluster
     }
 
-    // Starts a server that holds no configuration: it learns it from the
-    // group's leader, and takes the seeds' messages.
+    // Starts a server with no configuration: the leader and seeds teach it.
     fn start_joiner(&mut self, i: usize) {
         self.start_with(i, Vec::new());
     }
@@ -385,6 +384,7 @@ impl Drop for Cluster {
 fn settings() -> Settings {
     Settings {
         snapshot_every: 12,
+        snapshot_log_bytes: oss_state::host::SNAPSHOT_LOG_BYTES,
         snapshot_chunk: 300,
         segment_bytes: 4_096,
     }

@@ -144,20 +144,16 @@ fn run(
 // Three voters on the default host settings and clocks, holding up to
 // 1 GiB of registers each.
 fn group(tag: &str) -> Cluster {
-    group_with(tag, Settings::default().snapshot_every)
+    group_with(tag, Settings::default())
 }
 
-/// [`group`] snapshotting every `snapshot_every` applied entries.
-fn group_with(tag: &str, snapshot_every: u64) -> Cluster {
+/// [`group`] on other host settings.
+fn group_with(tag: &str, settings: Settings) -> Cluster {
     let timing = Timing {
         tick: Duration::from_millis(100),
         election: 10,
         heartbeat: 2,
         ..Timing::default()
-    };
-    let settings = Settings {
-        snapshot_every,
-        ..Settings::default()
     };
     let cluster = Cluster::build(tag, settings, 0, 1 << 30, timing);
     cluster.wait("a leader", |c| c.leader().is_some());
@@ -240,7 +236,11 @@ const SNAPSHOT_EVERY: u64 = 4_096;
 #[test]
 #[ignore = "measurement, run by hand"]
 fn voter_memory_for_each_byte_of_registers() {
-    let cluster = group_with("costs-memory", SNAPSHOT_EVERY);
+    let settings = Settings {
+        snapshot_every: SNAPSHOT_EVERY,
+        ..Settings::default()
+    };
+    let cluster = group_with("costs-memory", settings);
     let store = cluster.client();
     let _ = run(&store, "warm", MANIFEST, 4, 20);
     let before = rss();
@@ -283,6 +283,36 @@ fn voter_memory_for_each_byte_of_registers() {
         cut / 1_048_576.0,
         cut / 3.0 / held,
     );
+}
+
+/// Swaps for the log memory measurement: 64 registers of 5 KiB swapped
+/// 600 times each, 188 MiB of entries over 320 KiB of registers.
+const SWAPPERS: usize = 64;
+const SWAPS_EACH: usize = 600;
+
+#[test]
+#[ignore = "measurement, run by hand"]
+fn voter_log_memory_under_swaps_by_log_bytes() {
+    for log_bytes in [0, Settings::default().snapshot_log_bytes] {
+        let settings = Settings {
+            snapshot_log_bytes: log_bytes,
+            ..Settings::default()
+        };
+        let cluster = group_with(&format!("costs-log-{log_bytes}"), settings);
+        let store = cluster.client();
+        let _ = run(&store, "warm", MANIFEST, 4, 20);
+        let before = rss();
+        let sample = run(&store, "swapped", MANIFEST, SWAPPERS, SWAPS_EACH);
+        let grown = rss().saturating_sub(before) as f64;
+        let status = cluster.status(0).expect("voter 0");
+        println!(
+            "log bytes {log_bytes}: process grew {:.0} MiB, {:.0} MiB a voter; voter 0 log {} entries; {:.0} swaps/s",
+            grown / 1_048_576.0,
+            grown / 3.0 / 1_048_576.0,
+            status.applied - status.snapshot,
+            sample.writes() as f64 / sample.secs,
+        );
+    }
 }
 
 /// The data groups the counting tests start: no other test uses these ids.

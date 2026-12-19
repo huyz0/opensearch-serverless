@@ -243,6 +243,8 @@ impl Raft {
                 .wrapping_mul(0x0100_0000_01b3)
                 ^ entry.index;
             let reply = self.kv.apply_at(&entry.op, entry.index);
+            let size = u64::try_from(entry.op.bytes()).unwrap_or(u64::MAX);
+            self.applied_bytes = self.applied_bytes.saturating_add(size);
             let removal = matches!(entry.op, Op::Member(_)).then(|| entry.op.clone());
             self.feed.note(
                 entry.index,

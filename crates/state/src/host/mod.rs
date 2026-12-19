@@ -8,12 +8,14 @@
 //!
 //! [ADR 0904]: ../../../docs/adr/0904-the-state-role-speaks-over-the-transport.md
 
+mod compact;
 mod export;
 mod restore;
 
 use std::io;
 use std::sync::Arc;
 
+pub use compact::{SNAPSHOT_LOG_BYTES, Settings};
 pub use export::Export;
 pub use restore::{RestoreError, Start, restore};
 
@@ -94,28 +96,6 @@ impl From<RestoreError> for HostError {
         match e {
             RestoreError::Io(e) => Self::Io(e),
             RestoreError::Finding(why) => Self::Corrupt(why),
-        }
-    }
-}
-
-/// How a host treats its disk.
-#[derive(Clone, Debug)]
-pub struct Settings {
-    /// A snapshot is taken when this many entries were applied since the
-    /// last (0 for never).
-    pub snapshot_every: u64,
-    /// Bytes of a snapshot file sent in one message.
-    pub snapshot_chunk: usize,
-    /// Bytes a log segment grows to.
-    pub segment_bytes: u64,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            snapshot_every: 100_000,
-            snapshot_chunk: 1 << 20,
-            segment_bytes: crate::wal::SEGMENT_BYTES,
         }
     }
 }
@@ -356,33 +336,6 @@ impl Host {
             kv: l.kv,
             members: l.meta.members,
         })
-    }
-
-    fn maybe_snapshot(&mut self) -> Result<(), HostError> {
-        let every = self.settings.snapshot_every;
-        let (index, term, digest, members) = self.raft.snapshot_point();
-        // After an install the file for its index is already on disk.
-        let covered = self.raft.snapshot_index();
-        if covered > self.cut_at {
-            self.wal.compact_to(covered)?;
-            snapshot::prune(self.disk.as_ref(), covered)?;
-            self.cut_at = covered;
-        }
-        if every == 0 || index < covered.saturating_add(every) {
-            return Ok(());
-        }
-        let meta = Meta {
-            index,
-            term,
-            digest,
-            members,
-        };
-        snapshot::write(self.disk.as_ref(), meta, self.raft.kv(), true)?;
-        self.raft.compact(index);
-        self.wal.compact_to(index)?;
-        snapshot::prune(self.disk.as_ref(), index)?;
-        self.cut_at = index;
-        Ok(())
     }
 }
 

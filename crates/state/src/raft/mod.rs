@@ -70,6 +70,8 @@ pub struct Raft {
     snap_out: BTreeMap<NodeId, u64>,
     commit: u64,
     applied: u64,
+    // Bytes of the entries applied since the log was last cut.
+    applied_bytes: u64,
     kv: Kv,
     feed: feed::Feed,
     digest: u64,
@@ -166,6 +168,7 @@ impl Raft {
             snap_out: BTreeMap::new(),
             commit: 0,
             applied: 0,
+            applied_bytes: 0,
             digest: 0,
             stable,
             issued: 0,
