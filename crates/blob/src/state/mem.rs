@@ -171,6 +171,38 @@ impl StateStore for MemState {
     }
 
     // LIST: a walk of the in-memory map; no store request.
+    fn list_values(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_bytes: usize,
+        visit: &mut dyn FnMut(&str, u64, &[u8]),
+    ) -> BlobResult<Option<ListPage>> {
+        let inner = self.lock();
+        let from = match start_after {
+            Some(after) if after >= prefix => Bound::Excluded(after),
+            _ => Bound::Included(prefix),
+        };
+        let mut matching = inner
+            .registers
+            .range::<str, _>((from, Bound::Unbounded))
+            .take_while(|(k, _)| k.starts_with(prefix));
+        let (mut keys, mut bytes) = (0_usize, 0_usize);
+        for (key, (generation, value)) in matching.by_ref() {
+            visit(key, *generation, value);
+            keys = keys.saturating_add(1);
+            bytes = bytes.saturating_add(value.len());
+            if bytes >= max_bytes {
+                break;
+            }
+        }
+        Ok(Some(ListPage {
+            keys,
+            truncated: matching.next().is_some(),
+        }))
+    }
+
+    // LIST: a walk of the in-memory map; no store request.
     fn list(
         &self,
         prefix: &str,
@@ -256,6 +288,40 @@ mod tests {
         assert_eq!(state.bytes(), 9 + ENTRY_OVERHEAD);
         assert!(state.delete("k", g).unwrap());
         assert_eq!(state.bytes(), 0);
+    }
+
+    #[test]
+    fn values_are_listed_in_order_in_pages_of_bytes() {
+        let state = MemState::new(1 << 20);
+        for (k, v) in [("a/1", "xx"), ("a/2", "yyy"), ("a/3", "z"), ("b/1", "w")] {
+            state.create(k, v.as_bytes()).unwrap();
+        }
+        let page = |after: Option<&str>, max: usize| {
+            let mut seen = Vec::new();
+            // LIST: a test's page of the in-memory map.
+            let mut generations = Vec::new();
+            let page = state
+                .list_values("a/", after, max, &mut |k, g, v| {
+                    generations.push((k.to_owned(), g));
+                    seen.push(format!("{k}={}", String::from_utf8_lossy(v)));
+                })
+                .unwrap()
+                .expect("served");
+            for (k, g) in generations {
+                assert_eq!(g, state_generation(&state, &k));
+            }
+            (seen, page.keys, page.truncated)
+        };
+        // Stops once the bytes reach the bound: a register over it still comes.
+        assert_eq!(
+            page(None, 4),
+            (vec!["a/1=xx".into(), "a/2=yyy".into()], 2, true)
+        );
+        assert_eq!(page(None, 1), (vec!["a/1=xx".into()], 1, true));
+        // Reaching the bound exactly ends the page too.
+        assert_eq!(page(None, 5).1, 2);
+        assert_eq!(page(Some("a/2"), 100), (vec!["a/3=z".into()], 1, false));
+        assert_eq!(page(None, 100).1, 3);
     }
 
     fn state_generation(state: &MemState, key: &str) -> u64 {
