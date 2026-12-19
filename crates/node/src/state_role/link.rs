@@ -98,26 +98,25 @@ impl TransportLink {
         self
     }
 
-    /// The process `node` is now: its live lease, else what its listed
-    /// address answers as; and whether it came from the address.
+    /// The process `node` is now, and whether its address told: what the
+    /// address answered as lately (a lease may name a process gone), else
+    /// its live lease, else what the address answers as now.
     fn process(&self, node: &str, timeout: Duration) -> Option<(PeerProcess, bool)> {
+        let book = self.book.as_ref();
+        if let Some(found) = book.and_then(|b| b.remembered(node)) {
+            return Some((found, true));
+        }
         if let Some(leased) = (self.lease_of)(node) {
             return Some((leased, false));
         }
-        let book = self.book.as_ref()?;
-        book.remembered(node)
-            .or_else(|| book.confirm(node, timeout))
-            .map(|found| (found, true))
+        book?.confirm(node, timeout).map(|found| (found, true))
     }
 }
 
 impl Peer for TransportLink {
     fn present(&self, node: &str) -> bool {
-        (self.lease_of)(node).is_some()
-            || self
-                .book
-                .as_ref()
-                .is_some_and(|book| book.remembered(node).is_some())
+        let book = self.book.as_ref();
+        (self.lease_of)(node).is_some() || book.is_some_and(|b| b.remembered(node).is_some())
     }
 
     fn call(
@@ -131,15 +130,26 @@ impl Peer for TransportLink {
         let (lease, listed) = self.process(node, timeout).ok_or(LinkError::Unreachable)?;
         // What a confirmation took comes out of the call's time.
         let timeout = timeout.saturating_sub(started.elapsed());
+        let leased = (!listed).then(|| lease.ephemeral_id.clone());
         let answer = self.call_process(lease, action, frame, timeout);
+        let unreached = answer == Err(LinkError::Unreachable);
+        let Some(book) = self.book.as_ref().filter(|_| unreached) else {
+            return answer;
+        };
         // Nothing reached the process confirmed there: ask the address again.
-        if listed
-            && answer == Err(LinkError::Unreachable)
-            && let Some(book) = &self.book
-        {
+        if listed {
             book.forget(node);
+            return answer;
         }
-        answer
+        // The lease names a process gone: the address may answer as another.
+        let left = timeout.saturating_sub(started.elapsed());
+        match book.confirm(node, left) {
+            Some(found) if Some(&found.ephemeral_id) != leased.as_ref() => {
+                let left = timeout.saturating_sub(started.elapsed());
+                self.call_process(found, action, frame, left)
+            }
+            _ => answer,
+        }
     }
 }
 

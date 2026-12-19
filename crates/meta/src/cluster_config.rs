@@ -180,7 +180,9 @@ impl ClusterConfig {
         buf: &mut [u8],
     ) -> Result<Vec<String>, MetaError> {
         let mut seen = first;
-        for _ in 0..ATTEMPTS {
+        // One pass more than the writes, so a write on the last attempt
+        // that lands is answered.
+        for attempt in 0..=ATTEMPTS {
             // ALLOC: one entry a key asked for, a handful.
             let missing: Vec<(&str, Option<&str>)> = pairs
                 .iter()
@@ -200,6 +202,9 @@ impl ClusterConfig {
                     })
                     // ALLOC: as above.
                     .collect());
+            }
+            if attempt == ATTEMPTS {
+                break;
             }
             // ALLOC: the register's settings, once a write.
             let mut settings = seen.settings.clone();

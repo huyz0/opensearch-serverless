@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::state_role::link::LinkError;
+use crate::state_role::link::PeerProcess;
 use oss_state::command::{Query, Reply};
 use oss_state::store::Exchange;
 use oss_state::wire::Request;
@@ -194,6 +195,14 @@ fn a_service_that_stopped_answers_calls_and_messages_at_once() {
 /// A client over a link no lease names any voter to, the voters listed with
 /// their addresses when `listed`.
 fn unleased(cluster: &Cluster, listed: bool) -> Arc<dyn StateStore> {
+    leased(cluster, listed, false)
+}
+
+/// A client of `cluster`'s group whose link finds the voters at their
+/// listed addresses when `listed`, and, when `stale`, finds a live lease
+/// for each naming a process that has gone (another ephemeral id at the
+/// same address).
+fn leased(cluster: &Cluster, listed: bool, stale: bool) -> Arc<dyn StateStore> {
     let client = Arc::new(Client::new(ClientConfig::default(), budget()));
     let addresses: Vec<(String, String)> = cluster
         .addresses
@@ -206,7 +215,18 @@ fn unleased(cluster: &Cluster, listed: bool) -> Arc<dyn StateStore> {
     let mut link = TransportLink::new(
         Arc::clone(&client),
         auth(&identity("client", "ec")),
-        Box::new(|_: &str| None),
+        Box::new({
+            let addresses = addresses.clone();
+            move |node: &str| {
+                let (_, address) = addresses.iter().find(|(n, _)| n == node && stale)?;
+                Some(PeerProcess {
+                    node_id: node.to_owned(),
+                    ephemeral_id: "gone".to_owned(),
+                    address: address.parse().ok()?,
+                    zone: None,
+                })
+            }
+        }),
     );
     if listed {
         link = link.with_addresses(Arc::new(AddressBook::over(&addresses, client)));
@@ -237,4 +257,17 @@ fn voters_no_live_lease_names_are_reached_at_their_listed_addresses() {
     let mut buf = [0u8; 8];
     let read = store.read("x", &mut buf).unwrap().expect("written");
     assert_eq!(&buf[..read.len], b"v");
+}
+
+#[test]
+fn a_lease_naming_a_process_gone_gives_way_to_the_listed_address() {
+    let cluster = Cluster::new("stale", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    assert!(
+        leased(&cluster, false, true).create("x", b"v").is_err(),
+        "the gone processes do not answer"
+    );
+    leased(&cluster, true, true)
+        .create("x", b"v")
+        .expect("reached at the listed addresses");
 }

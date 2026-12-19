@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
-use oss_cluster::{LeaseClock, LeaseConfig, Membership};
-use oss_format::NodeLogEpoch;
+use oss_cluster::{ClusterError, LeaseClock, LeaseConfig, Membership};
+use oss_format::{NodeLease, NodeLogEpoch};
 
 use super::support::{cluster, earlier_epochs};
 use super::{BootError, NodeConfig};
@@ -74,6 +74,31 @@ pub(super) fn epochs(
                     patience.as_millis()
                 )));
             }
+        }
+    }
+}
+
+/// Enrols `lease`: once when `patience` is zero, else again after each
+/// failure of the store (a group electing) until `patience` has passed. A
+/// duplicate or a revocation is not retried.
+///
+/// # Errors
+///
+/// As [`Membership::renew`].
+pub(super) fn enrol(
+    membership: &Membership,
+    lease: &NodeLease,
+    patience: Duration,
+) -> Result<(), BootError> {
+    let deadline = Instant::now().checked_add(patience);
+    loop {
+        match membership.renew(lease) {
+            Ok(_) => return Ok(()),
+            Err(ClusterError::Blob(e)) if deadline.is_some_and(|d| Instant::now() < d) => {
+                oss_obs::warn!("the node's enrolment is retried", why = &e.to_string());
+                std::thread::sleep(RETRY_PAUSE);
+            }
+            Err(e) => return Err(cluster(e)),
         }
     }
 }

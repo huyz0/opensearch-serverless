@@ -15,6 +15,9 @@ pub struct Node {
     /// The loops that run due scheduled work, dropped in order.
     pub(super) loops: Vec<Renewal>,
     pub(super) provider_loop: Option<Renewal>,
+    /// This node's state replica when it started before the lease was read
+    /// (the leases on the group): it outlives the lease's release.
+    pub(super) early_state: Option<Renewal>,
     pub(super) following: Option<follow::Following>,
     pub(super) hooks: Option<(oss_meta::ChangeHookGuard, oss_meta::PluginStateGuard)>,
     pub(super) membership: Arc<Membership>,
@@ -114,14 +117,21 @@ impl Drop for Node {
         self.loops.clear();
         drop(self.provider_loop.take());
         drop(self.following.take());
+        // With the leases on the group the release needs the group, which
+        // may need this node's replica and server: it goes first.
+        let early = self.early_state.take();
+        if early.is_some() && !self.crashed {
+            let _ = self.membership.release(&self.node_id);
+        }
         drop(self.running.take());
         drop(self.transport.take());
         // After the server: a request in flight still finds its plugin state.
         drop(self.hooks.take());
         // Best effort: an unreleased lease lapses in one lifetime.
-        if !self.crashed {
+        if early.is_none() && !self.crashed {
             let _ = self.membership.release(&self.node_id);
         }
+        drop(early);
         if let Some(child) = self.branch_mount.take() {
             child.drain_session();
         }

@@ -359,7 +359,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);
     load.stamp(&mut lease_for_enrolment);
-    membership.renew(&lease_for_enrolment).map_err(cluster)?;
+    leases::enrol(&membership, &lease_for_enrolment, patience)?;
     // Claimed only by a process holding its node's lease: renew refuses a duplicate.
     let (live, held) = (following.live(), (config, ephemeral.as_str(), &store));
     let at = (&membership, &readiness, &clock, (&client, &auth, live));
@@ -388,7 +388,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         )
     };
     loops.extend(probe.into_iter().chain(pinging));
-    loops.extend(held_readers.into_iter().chain(repairing).chain(early_state));
+    loops.extend(held_readers.into_iter().chain(repairing));
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)
@@ -481,6 +481,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         dead_logs: Some(dead_logs),
         orphan_sweep,
         loops,
+        early_state,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following: Some(following),
         hooks: Some((change_hook, plugin_state)),

@@ -45,12 +45,10 @@ pub(crate) fn bucket_catalog(store: &dyn BlobStore, base: &str) -> Result<bool, 
 /// The store does not answer.
 pub(crate) fn bucket_members(store: &dyn BlobStore, base: &str) -> Result<bool, String> {
     let key = oss_format::members_index_key(base).map_err(|e| e.to_string())?;
-    // ALLOC: one register's bytes, once in a cluster's life.
-    let mut buf = vec![0u8; 1 << 16];
-    // One read, once in a cluster's life: only a start with no record that
-    // would put the leases on the group asks.
+    // One HEAD, once in a cluster's life: only a start with no record that
+    // would put the leases on the group asks. An index of any size answers.
     let found = store
-        .read_register(&key, &mut buf)
+        .head(&key)
         .map_err(|e| format!("the object store's members index: {e}"))?;
     Ok(found.is_some())
 }

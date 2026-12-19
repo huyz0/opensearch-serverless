@@ -7,7 +7,7 @@ use oss_blob::{BlobError, BlobResult, BlobStore, Emulator, ListPage, RegisterRea
 use oss_cluster::{LeaseClock, SystemClock};
 use oss_format::{NodeLease, NodeLogEpoch, lease_key};
 
-use super::{epochs, membership, refuse_duplicate};
+use super::{enrol, epochs, membership, refuse_duplicate};
 use crate::boot::NodeConfig;
 use crate::meta_registers::MetaRegisters;
 
@@ -62,22 +62,32 @@ struct Electing {
     failing: AtomicUsize,
 }
 
-impl StateStore for Electing {
-    fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
+impl Electing {
+    /// Fails while the group has not elected yet.
+    fn electing(&self) -> BlobResult<()> {
         let left = self.failing.load(Ordering::Relaxed);
         if left > 0 {
             self.failing
                 .store(left.saturating_sub(1), Ordering::Relaxed);
             return Err(BlobError::Unavailable);
         }
+        Ok(())
+    }
+}
+
+impl StateStore for Electing {
+    fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
+        self.electing()?;
         self.inner.read(key, buf)
     }
 
     fn swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
+        self.electing()?;
         self.inner.swap(key, expected, value)
     }
 
     fn create(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
+        self.electing()?;
         self.inner.create(key, value)
     }
 
@@ -164,4 +174,37 @@ fn a_fresh_voter_is_refused_beside_a_live_process_holding_its_lease_elsewhere() 
 fn a_group_that_cannot_answer_lets_a_fresh_voter_start() {
     let (_, made) = electing(usize::MAX);
     refuse_duplicate(&made, "n1", "10.0.0.2:9300").unwrap();
+}
+
+#[test]
+fn over_the_bucket_the_membership_costs_nothing_and_the_epochs_one_get() {
+    let config = config();
+    let emulator = Arc::new(Emulator::new(16 << 20, 3));
+    emulator
+        .create_register(&lease_key(&config.base, "n1").unwrap(), &earlier())
+        .unwrap();
+    let blob: Arc<dyn BlobStore> = Arc::clone(&emulator) as _;
+    let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
+    let before = emulator.meter().total();
+    let made = membership((&config, &MetaRegisters::default()), &blob, &clock, 4).unwrap();
+    assert_eq!(emulator.meter().total(), before, "built with no request");
+    let found = epochs(&config, &made, Duration::ZERO).unwrap();
+    assert_eq!(found.iter().map(|e| e.epoch).collect::<Vec<_>>(), [7]);
+    // ARITH: a test's count.
+    assert_eq!(emulator.meter().total(), before + 1);
+    assert_eq!(emulator.meter().count(oss_blob::S3Op::Get), 1);
+}
+
+#[test]
+fn enrolment_is_retried_while_the_group_elects() {
+    let lease = NodeLease::new("n1", "now", "10.0.0.2:9300", 0);
+    let (_, made) = electing(3);
+    enrol(&made, &lease, Duration::from_secs(30)).unwrap();
+    assert!(
+        made.read("n1")
+            .unwrap()
+            .is_some_and(|l| l.ephemeral_id == "now")
+    );
+    let (_, made) = electing(1);
+    assert!(enrol(&made, &lease, Duration::ZERO).is_err());
 }

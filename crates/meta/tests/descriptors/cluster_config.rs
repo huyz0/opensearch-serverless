@@ -269,3 +269,17 @@ fn a_value_set_once_is_kept_by_every_later_writer() {
         assert!(sent.is_empty(), "{:?}: nothing more sent: {sent:?}", b.kind);
     }
 }
+
+/// A `set_once` whose last allowed attempt lands answers the value it
+/// wrote, not a contention.
+#[test]
+fn a_value_set_once_on_the_last_attempt_is_answered() {
+    let store = Arc::new(Quirky::new(Quirk::ConflictSwaps(9)));
+    let c = ClusterConfig::new(Arc::clone(&store) as Arc<dyn BlobStore>, BASE).unwrap();
+    let mut buf = [0u8; 1024];
+    let first = c.read(&mut buf).unwrap();
+    let wrote = c.set_once("k.formed", "group", first, &mut buf).unwrap();
+    assert_eq!(wrote, "group");
+    let now = c.read(&mut buf).unwrap();
+    assert_eq!(now.settings.get("k.formed"), Some(&value("group")));
+}
