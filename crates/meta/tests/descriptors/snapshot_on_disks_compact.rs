@@ -4,13 +4,18 @@
 //! puts only what is missing; bytes a footer does not match land nowhere
 //! (AC-5).
 
+use std::sync::Arc;
+
 use oss_blob::BlobStore;
 use oss_blob::Emulator;
 use oss_blob::S3Op::{Head, Put};
 use oss_blob::copy::lucene_file;
+use oss_blob::state::{MemState, StateStore};
 use oss_format::FileLocation;
 use oss_format::ShardRef;
-use oss_meta::{CopyBuffers, ExportError, ExportTarget, OnDisksError, OnDisksUpload};
+use oss_meta::{
+    CopyBuffers, ExportError, ExportTarget, OnDisksError, OnDisksUpload, SnapshotTaker,
+};
 
 use crate::counted;
 use crate::point_in_time::buf;
@@ -227,4 +232,34 @@ fn a_blob_found_present_and_deleted_meanwhile_is_put_again_on_the_recheck() {
     assert_eq!(upload.uploaded().rechecked, 3);
     assert!(!upload.reused_any());
     assert_restorable(&r, &shard);
+}
+
+#[test]
+fn a_take_reads_the_commit_where_the_shards_registers_are_held() {
+    let mut r = rig(Holders::default());
+    let key = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    }
+    .manifest_key(crate::BASE)
+    .unwrap();
+    let mut b = vec![0_u8; 64 << 10];
+    let read = r.store.read_register(&key, &mut b).unwrap().unwrap();
+    let value = b[..read.len].to_vec();
+    assert!(r.store.delete_register(&key, read.generation).unwrap());
+    let held: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    held.create(&key, &value).unwrap();
+    let store: Arc<dyn BlobStore> = r.store.clone();
+    r.taker = SnapshotTaker::new(store, crate::BASE).with_state(held);
+    take(&r, u64::MAX).unwrap();
+    let described = r
+        .taker
+        .describe_with(&r.d, "logs", &mut buf(), true)
+        .unwrap();
+    let (capture, _) = r
+        .taker
+        .capture_shard_held(&described, 0, &mut buf())
+        .unwrap();
+    assert_eq!(capture.files.len(), r.entries.len());
 }

@@ -359,6 +359,8 @@ pub fn node_config(
         members_on_group: config.state_role.members,
         bucket_catalog: &|| super::formation::bucket_catalog(store.as_ref(), &base),
         bucket_members: &|| super::formation::bucket_members(store.as_ref(), &base),
+        shards_on_group: config.state_role.shards,
+        bucket_shards: &|| super::formation::bucket_shards(store.as_ref(), &base),
     };
     super::formation::settle(&register, read, &homes, &mut buf)?;
     Ok((config, warned))

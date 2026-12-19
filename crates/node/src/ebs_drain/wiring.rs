@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use oss_blob::BlobStore;
 use oss_cluster::holdings::{Holdings, HoldingsError};
 use oss_cluster::routing::UnitLayout;
 use oss_format::{CommitManifest, IndexRecord, ShardRef, check_holding_name, is_restoring};
@@ -117,7 +116,6 @@ type Cached = Option<Arc<Desc>>;
 /// The held shards' indices in the store under `base`.
 pub struct DrainCommits {
     descriptors: DescriptorStore,
-    store: Arc<dyn BlobStore>,
     base: String,
     /// Each index's own copy count, by uuid, as its last look read it.
     copies: Mutex<HashMap<String, usize>>,
@@ -127,12 +125,12 @@ pub struct DrainCommits {
 }
 
 impl DrainCommits {
-    /// Reads `descriptors` and the commit registers in `store` under `base`.
+    /// Reads `descriptors` under `base`, and the commit registers where
+    /// they keep the shards' registers.
     #[must_use]
-    pub fn new(descriptors: DescriptorStore, store: Arc<dyn BlobStore>, base: &str) -> Self {
+    pub fn new(descriptors: DescriptorStore, base: &str) -> Self {
         Self {
             descriptors,
-            store,
             // ALLOC: once a drain, the deployment's base.
             base: base.to_owned(),
             copies: Mutex::default(),
@@ -275,7 +273,7 @@ impl DrainCommits {
         let Ok(key) = at.manifest_key(&self.base) else {
             return Look::Wait(Waiting::Error);
         };
-        let read = match self.store.read_register(&key, buf) {
+        let read = match self.descriptors.shard_registers().read(&key, buf) {
             Ok(Some(read)) => read,
             // The descriptor names the shard and nothing is published yet:
             // a writer's first commit is gated over the absent generation,

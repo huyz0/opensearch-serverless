@@ -17,7 +17,7 @@ fn descriptors(s3: &Arc<Emulator>) -> DescriptorStore {
 }
 
 fn commits(s3: &Arc<Emulator>) -> DrainCommits {
-    DrainCommits::new(descriptors(s3), Arc::clone(s3) as Arc<dyn BlobStore>, "")
+    DrainCommits::new(descriptors(s3), "")
 }
 
 /// Publishes a commit of shard 0 of `logs` (uuid `u1`) by `term`.

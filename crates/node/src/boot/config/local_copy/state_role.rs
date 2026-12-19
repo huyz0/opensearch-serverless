@@ -49,6 +49,9 @@ pub struct StateSection {
     /// Whether node leases live in the group
     /// (`serverless.state.membership.backend` is `group`).
     pub members: bool,
+    /// Whether shard heads and commits live in the group
+    /// (`serverless.state.shards.backend` is `group`).
+    pub shards: bool,
     /// The members the voter or seed list gives an address for,
     /// `(node id, host:port)`: reached there when no live lease names them.
     pub addresses: Vec<(String, String)>,
@@ -110,13 +113,30 @@ pub(in crate::boot) fn read(
     };
     let addresses = settings::parse_addresses(&listed).map_err(|e| format!("{named}: {e}"))?;
     let members = members_on_group(or, (metadata, group.as_deref()), &addresses)?;
+    let shards = shards_on_group(or, members)?;
     Ok(StateSection {
         role,
         group,
         metadata,
         members,
+        shards,
         addresses,
     })
+}
+
+/// Whether shard heads and commits live in the group; refused without the
+/// leases there.
+fn shards_on_group(or: &dyn Fn(&str, &str) -> String, members: bool) -> Result<bool, String> {
+    let key = settings::SHARDS_BACKEND.setting().key;
+    match or(key, "blob").as_str() {
+        "blob" => Ok(false),
+        "group" if members => Ok(true),
+        "group" => Err(format!(
+            "{key}=group needs {}=group",
+            settings::MEMBERSHIP_BACKEND.setting().key
+        )),
+        other => Err(format!("{key}: [{other}] is not blob or group")),
+    }
 }
 
 /// Whether leases live in the group; refused without the catalog there or
@@ -428,5 +448,18 @@ mod tests {
         let mut bad = on.to_vec();
         bad[0] = ("serverless.state.membership.backend", "s3");
         assert!(section(&bad).is_err());
+        // The shards' registers follow the leases onto the group, never alone.
+        assert!(!ok.shards, "blob by default");
+        let mut shards = on.to_vec();
+        shards.push(("serverless.state.shards.backend", "group"));
+        assert!(section(&shards).unwrap().shards);
+        let alone = [("serverless.state.shards.backend", "group")];
+        let err = section(&alone).unwrap_err();
+        assert!(
+            err.contains("serverless.state.membership.backend=group"),
+            "{err}"
+        );
+        shards[1] = ("serverless.state.shards.backend", "etcd");
+        assert!(section(&shards).is_err());
     }
 }

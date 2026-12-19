@@ -97,11 +97,7 @@ fn rig(hold: bool) -> Rig {
     }
     let watch = Watch::new(
         Box::new(stripes(&s3)),
-        Box::new(DrainCommits::new(
-            descriptors(&s3),
-            Arc::clone(&s3) as Arc<dyn BlobStore>,
-            "",
-        )),
+        Box::new(DrainCommits::new(descriptors(&s3), "")),
         Arc::clone(&copies) as Arc<dyn Held>,
         holdings as Arc<dyn Record>,
     );

@@ -279,6 +279,17 @@ pub const MEMBERSHIP_BACKEND: StrSetting = StrSetting::new(
      fences every node until the group is back. Set it the same on every node: the cluster \
      records the first node's choice and a node set otherwise refuses to start.",
 );
+/// `serverless.state.shards.backend`: where shard heads and commits live.
+pub const SHARDS_BACKEND: StrSetting = StrSetting::new(
+    "serverless.state.shards.backend",
+    "blob",
+    Scope::Node,
+    "Where shard heads, head writers, commit registers, bucket manifests and point-in-time \
+     registers are kept: `blob` for the object store, `group` for the state group (needs \
+     `serverless.state.membership.backend: group`). Point-in-time states stay in the object \
+     store. With `group` a quorum loss stops every publish and takeover. Set it the same on every \
+     node: the cluster records the first node's choice and a node set otherwise refuses to start.",
+);
 /// `serverless.state.id`: the id a joining replica takes.
 pub const ID: LongSetting = LongSetting::new(
     "serverless.state.id",
@@ -307,6 +318,7 @@ pub static SETTINGS: &[&Setting] = &[
     BACKEND.setting(),
     METADATA_BACKEND.setting(),
     MEMBERSHIP_BACKEND.setting(),
+    SHARDS_BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
     ELECTION_TICKS.setting(),

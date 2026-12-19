@@ -13,7 +13,7 @@
 use oss_blob::BlobStore;
 use oss_meta::{ClusterConfig, ConfigValue};
 
-use crate::settings::formed::{FORMED, MEMBERS_FORMED};
+use crate::settings::formed::{FORMED, MEMBERS_FORMED, SHARDS_FORMED};
 
 /// The backend `metadata_on_group` names.
 fn backend(metadata_on_group: bool) -> &'static str {
@@ -53,8 +53,31 @@ pub(crate) fn bucket_members(store: &dyn BlobStore, base: &str) -> Result<bool, 
     Ok(found.is_some())
 }
 
-/// Where this node keeps its catalog and its leases, and how to tell
-/// whether the object store already holds each.
+/// Whether the object store under `base` holds a shard head: a cluster that
+/// kept its shards' registers there. Every shard that commits holds a head
+/// first, and head keys (a hex byte, then the shard) sort before the index
+/// templates kept under the same prefix, so the first key tells.
+///
+/// # Errors
+///
+/// The store does not answer.
+pub(crate) fn bucket_shards(store: &dyn BlobStore, base: &str) -> Result<bool, String> {
+    // ALLOC: two prefixes, once in a cluster's life.
+    let prefix = [base, oss_cluster::heads::HEADS_PREFIX].concat();
+    let templates = [prefix.as_str(), "templates/"].concat();
+    let mut found = false;
+    // LIST: one key, once in a cluster's life: only a start with no record
+    // that would put the shards' registers on the group asks.
+    store
+        .list_prefix(&prefix, None, 1, &mut |key, _| {
+            found = !key.starts_with(&templates);
+        })
+        .map_err(|e| format!("the object store's shard heads: {e}"))?;
+    Ok(found)
+}
+
+/// Where this node keeps its catalog, its leases and its shards'
+/// registers, and how to tell whether the object store already holds each.
 pub(crate) struct Homes<'a> {
     /// The catalog on the group.
     pub catalog_on_group: bool,
@@ -64,6 +87,10 @@ pub(crate) struct Homes<'a> {
     pub bucket_catalog: &'a dyn Fn() -> Result<bool, String>,
     /// Whether the bucket holds a members index.
     pub bucket_members: &'a dyn Fn() -> Result<bool, String>,
+    /// The shards' registers on the group.
+    pub shards_on_group: bool,
+    /// Whether the bucket holds a commit register.
+    pub bucket_shards: &'a dyn Fn() -> Result<bool, String>,
 }
 
 /// Records this node's backends in `register` when it holds none, from
@@ -84,6 +111,7 @@ pub(crate) fn settle(
 ) -> Result<(), String> {
     let catalog = backend(homes.catalog_on_group);
     let members = backend(homes.members_on_group);
+    let shards = backend(homes.shards_on_group);
     let move_note =
         "Moving a cluster's metadata needs the cluster down and a copy that is not built";
     if homes.catalog_on_group && read.settings.get(FORMED).is_none() && (homes.bucket_catalog)()? {
@@ -103,12 +131,39 @@ pub(crate) fn settle(
              set it to [blob]. {move_note}"
         ));
     }
+    if homes.shards_on_group
+        && read.settings.get(SHARDS_FORMED).is_none()
+        && (homes.bucket_shards)()?
+    {
+        return Err(format!(
+            "this cluster keeps its shards' commits in the object store and has no record of \
+             their backend, but this node has serverless.state.shards.backend [{shards}]: \
+             set it to [blob]. {move_note}"
+        ));
+    }
     let formed = register
-        .set_once_each(&[(FORMED, catalog), (MEMBERS_FORMED, members)], read, buf)
+        .set_once_each(
+            &[
+                (FORMED, catalog),
+                (MEMBERS_FORMED, members),
+                (SHARDS_FORMED, shards),
+            ],
+            read,
+            buf,
+        )
         .map_err(|e| format!("the cluster's metadata backend record: {e}"))?;
-    let (Some(formed_catalog), Some(formed_members)) = (formed.first(), formed.get(1)) else {
+    let (Some(formed_catalog), Some(formed_members), Some(formed_shards)) =
+        (formed.first(), formed.get(1), formed.get(2))
+    else {
         return Err("the cluster's metadata backend record is incomplete".to_owned());
     };
+    if formed_shards != shards {
+        return Err(format!(
+            "this cluster keeps its shards' heads and commits on [{formed_shards}], but this \
+             node has serverless.state.shards.backend [{shards}]: set it to [{formed_shards}] \
+             on every node. {move_note}"
+        ));
+    }
     if formed_catalog != catalog {
         return Err(format!(
             "this cluster keeps its index metadata on [{formed_catalog}], but this node has \

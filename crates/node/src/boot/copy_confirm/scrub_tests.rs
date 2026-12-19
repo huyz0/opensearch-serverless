@@ -80,8 +80,7 @@ fn a_bad_file_goes_by_its_indexs_mode_read_once_found() {
     };
     s3.create_register(&at.manifest_key("").expect("key"), &named)
         .expect("published");
-    let store = Arc::clone(&s3) as Arc<dyn BlobStore>;
-    let sources = sources(DrainCommits::new(descriptors(&s3), store, ""), "me");
+    let sources = sources(DrainCommits::new(descriptors(&s3), ""), "me");
     let gets = || s3.meter().count(S3Op::Get);
     let before = gets();
     assert_eq!(sources(("hot", "u1", "0")), ScrubSource::Store);

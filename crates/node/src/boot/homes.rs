@@ -37,6 +37,13 @@ pub(super) fn of(
     let (cost, guard) = crate::cost_stats::start(tap, store, group);
     let registers = match catalog {
         // Reading the setting refused `members` without the catalog there.
+        // Reading the setting refused `shards` without the leases there.
+        Some(group) if config.state_role.shards => {
+            let metered = cost.metered(group);
+            MetaRegisters::catalog_in(Arc::clone(&metered))
+                .with_members(Arc::clone(&metered))
+                .with_shards(metered)
+        }
         Some(group) if config.state_role.members => {
             let metered = cost.metered(group);
             MetaRegisters::catalog_in(Arc::clone(&metered)).with_members(metered)

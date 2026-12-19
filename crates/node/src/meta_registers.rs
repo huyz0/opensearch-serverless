@@ -98,6 +98,17 @@ impl MetaRegisters {
         }
     }
 
+    /// The same homes, the shards' registers (heads, head writers, commit
+    /// registers, bucket manifests, points in time) in `state`. Every node
+    /// of a deployment must use the same.
+    #[must_use]
+    pub fn with_shards(self, state: Arc<dyn StateStore>) -> Self {
+        Self {
+            shards: Some(state),
+            ..self
+        }
+    }
+
     /// The store the catalog's registers are in when it is not the object
     /// store.
     #[must_use]

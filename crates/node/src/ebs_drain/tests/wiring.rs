@@ -55,7 +55,7 @@ fn manifest(names: &[&str]) -> Vec<u8> {
 }
 
 fn commits(s3: &Arc<Emulator>) -> DrainCommits {
-    DrainCommits::new(descriptors(s3), Arc::clone(s3) as Arc<dyn BlobStore>, "")
+    DrainCommits::new(descriptors(s3), "")
 }
 
 // docs/specs/ebs-drain AC-11
@@ -439,4 +439,35 @@ fn a_look_at_an_index_on_node_disks_names_its_commits_holders_and_writer() {
         panic!("the absent register's commit");
     };
     assert_eq!(on_disks.as_deref(), Some(&[][..]));
+}
+
+// docs/specs/metadata-on-state AC-38: with the shards' registers held
+// elsewhere, a look reads the commit there and nothing from the bucket.
+#[test]
+fn a_look_reads_the_commit_where_the_shards_registers_are_held() {
+    let s3 = store();
+    create(&s3, &IndexRecord::new("logs", "u1", 1));
+    let held: Arc<dyn oss_blob::state::StateStore> =
+        Arc::new(oss_blob::state::MemState::new(1 << 20));
+    let at = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    };
+    let value = manifest(&["_0.si"]);
+    held.create(&at.manifest_key("").expect("key"), &value)
+        .expect("published");
+    let commits = DrainCommits::new(descriptors(&s3).with_shard_registers(Arc::clone(&held)), "");
+    let Look::Commit { term, files, .. } = commits.look("logs", "u1", 0) else {
+        panic!("a commit");
+    };
+    assert_eq!((term, files.len()), (3, 1), "the held commit");
+    let bucket_registers = s3.meter().count(S3Op::Get);
+    let again = commits.look("logs", "u1", 0);
+    assert!(matches!(again, Look::Commit { term: 3, .. }), "{again:?}");
+    assert_eq!(
+        s3.meter().count(S3Op::Get) - bucket_registers,
+        1,
+        "the descriptor only, not the register"
+    );
 }

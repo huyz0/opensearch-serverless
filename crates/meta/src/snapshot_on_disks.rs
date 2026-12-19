@@ -339,8 +339,8 @@ impl SnapshotTaker {
         let key = at.manifest_key(&self.base)?;
         for _ in 0..CAPTURE_TRIES {
             let read = self
-                .store
-                .read_register(&key, buf)
+                .state
+                .read(&key, buf)
                 .map_err(|e| OnDisksError::Meta(MetaError::Blob(e)))?
                 .ok_or(OnDisksError::NothingPublished(shard))?;
             let manifest = CommitManifest::parse(buf.get(..read.len).unwrap_or_default())?;

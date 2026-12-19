@@ -226,7 +226,7 @@ pub(in crate::boot) fn parts(
         .map_err(|e| format!("the drain's descriptor store: {e}"))?;
     Ok(Parts {
         gates,
-        commits: DrainCommits::new(descriptors, Arc::clone(store), &config.base),
+        commits: DrainCommits::new(descriptors, &config.base),
         budget,
         regional: config.object_store_keeps_commits(),
     })
@@ -249,11 +249,7 @@ pub(in crate::boot) fn deleted_check(
             oss_meta::DeleteMode::Tombstone,
         )
         .map_err(|e| format!("the deleted-index check's descriptor store: {e}"))?;
-    Ok(DrainCommits::new(
-        descriptors,
-        Arc::clone(store),
-        &config.base,
-    ))
+    Ok(DrainCommits::new(descriptors, &config.base))
 }
 
 /// Lets go of the held shards whose index is gone, unless a confirmation
