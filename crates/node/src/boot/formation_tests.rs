@@ -213,43 +213,127 @@ fn a_recorded_group_start_asks_the_bucket_nothing() {
     );
 }
 
+/// Plants a record of `pairs` as an earlier binary that knew only those
+/// keys wrote it.
+fn plant(blob: &Arc<Emulator>, pairs: &[(&str, &str)]) {
+    let r = register(blob);
+    let mut buf = vec![0u8; 1 << 16];
+    let read = r.read(&mut buf).unwrap();
+    r.set_once_each(pairs, read, &mut buf).unwrap();
+}
+
+fn held(blob: &Arc<Emulator>, key: &str) -> Option<oss_format::Setting> {
+    register(blob)
+        .read(&mut vec![0u8; 1 << 16])
+        .unwrap()
+        .settings
+        .get(key)
+        .cloned()
+}
+
+fn value(v: &str) -> Option<oss_format::Setting> {
+    Some(oss_format::Setting::Value(v.to_owned()))
+}
+
 #[test]
-fn a_cluster_recorded_before_the_shards_record_writes_it_once() {
-    for (shards, lists) in [(false, 0), (true, 1)] {
+fn a_cluster_recorded_before_the_shards_record_keeps_its_shards_on_blob() {
+    for shards in [false, true] {
         let blob = Arc::new(Emulator::new(1 << 20, 3));
-        let r = register(&blob);
-        let mut buf = vec![0u8; 1 << 16];
-        let read = r.read(&mut buf).unwrap();
-        r.set_once_each(
-            &[(FORMED, "group"), (MEMBERS_FORMED, "group")],
-            read,
-            &mut buf,
-        )
-        .unwrap();
+        plant(
+            &blob,
+            &[(FORMED, "group+members"), (MEMBERS_FORMED, "group")],
+        );
         let (puts, listed) = (
             blob.meter().count(S3Op::Put),
             blob.meter().count(S3Op::List),
         );
-        start_with(&blob, (true, true, shards)).expect("an older record starts");
+        let started = start_with(&blob, (true, true, shards));
+        if shards {
+            let refused = started.unwrap_err();
+            assert!(refused.contains("shards.backend [group]"), "{refused}");
+        } else {
+            started.expect("an older record starts");
+        }
+        assert_eq!(held(&blob, SHARDS_FORMED), value("blob"), "shards={shards}");
         assert_eq!(
             blob.meter().count(S3Op::Put) - puts,
             1,
             "the third key, once"
         );
         assert_eq!(
-            blob.meter().count(S3Op::List) - listed,
-            lists,
-            "shards={shards}"
+            blob.meter().count(S3Op::List),
+            listed,
+            "an earlier record: the bucket is not asked"
         );
         let before = blob.meter().total();
-        start_with(&blob, (true, true, shards)).expect("recorded now");
+        assert_eq!(start_with(&blob, (true, true, shards)).is_ok(), !shards);
         assert_eq!(
             blob.meter().count(S3Op::Put) + blob.meter().count(S3Op::List),
-            puts + 1 + lists,
+            puts + 1 + listed,
             "nothing more written or listed"
         );
         assert!(blob.meter().total() > before, "the start read only");
     }
+}
+
+#[test]
+fn a_family_missing_beside_an_earlier_record_reads_as_blob() {
+    // A binary that knew only the catalog recorded it; its nodes keep their
+    // leases in the bucket.
+    let blob = Arc::new(Emulator::new(1 << 20, 3));
+    plant(&blob, &[(FORMED, "group")]);
+    let (heads, lists) = (
+        blob.meter().count(S3Op::Head),
+        blob.meter().count(S3Op::List),
+    );
+    let refused = start_with(&blob, (true, true, false)).unwrap_err();
+    assert_eq!(
+        (
+            blob.meter().count(S3Op::Head),
+            blob.meter().count(S3Op::List)
+        ),
+        (heads, lists),
+        "an earlier record: the bucket is not asked"
+    );
+    assert!(refused.contains("node leases on [blob]"), "{refused}");
+    assert_eq!(held(&blob, MEMBERS_FORMED), value("blob"));
+    start_with(&blob, (true, false, false)).expect("leases on blob start");
+    // Also when the earlier record is learnt only from a lost write.
+    let blob = Arc::new(Emulator::new(1 << 20, 3));
+    let r = register(&blob);
+    let mut buf = vec![0u8; 1 << 16];
+    let stale = r.read(&mut buf).unwrap();
+    plant(&blob, &[(FORMED, "group")]);
+    let refused = settled(&blob, &r, stale, (true, true, false), &mut buf).unwrap_err();
+    assert!(refused.contains("node leases on [blob]"), "{refused}");
+}
+
+#[test]
+fn the_catalog_record_names_every_later_family_on_the_group() {
+    for (homes, record) in [
+        ((false, false, false), "blob"),
+        ((true, false, false), "group"),
+        ((true, true, false), "group+members"),
+        ((true, true, true), "group+members+shards"),
+    ] {
+        let blob = Arc::new(Emulator::new(1 << 20, 3));
+        start_with(&blob, homes).unwrap();
+        assert_eq!(held(&blob, FORMED), value(record), "{homes:?}");
+    }
+    // A binary that compares only the catalog's record refuses a cluster
+    // keeping a later family on the group; one that knows every family
+    // refuses a record naming a family it does not know.
+    let blob = Arc::new(Emulator::new(1 << 20, 3));
+    plant(
+        &blob,
+        &[
+            (FORMED, "group+members+shards+plugins"),
+            (MEMBERS_FORMED, "group"),
+            (SHARDS_FORMED, "group"),
+        ],
+    );
+    let refused = start_with(&blob, (true, true, true)).unwrap_err();
+    assert!(refused.contains("another binary version"), "{refused}");
 }
 
 #[test]

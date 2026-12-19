@@ -283,3 +283,28 @@ fn a_value_set_once_on_the_last_attempt_is_answered() {
     let now = c.read(&mut buf).unwrap();
     assert_eq!(now.settings.get("k.formed"), Some(&value("group")));
 }
+
+/// `set_once_each_or` writes a key's own value into a register that holds
+/// none of the keys, and the `absent` value into one that holds another,
+/// also when it learns of the other only from a lost write.
+#[test]
+fn a_key_missing_beside_an_earlier_record_is_written_as_absent() {
+    for b in all() {
+        let c = config(&b);
+        let mut buf = [0u8; 1024];
+        let empty = c.read(&mut buf).unwrap();
+        let held = c
+            .set_once_each_or(&[("k.a", "group")], Some("blob"), empty.clone(), &mut buf)
+            .unwrap();
+        assert_eq!(held, ["group"], "{:?}: no earlier record", b.kind);
+        // A writer that read the empty register loses to the first and
+        // learns of its record from the re-read.
+        let pairs = [("k.a", "group"), ("k.b", "group")];
+        let held = c
+            .set_once_each_or(&pairs, Some("blob"), empty, &mut buf)
+            .unwrap();
+        assert_eq!(held, ["group", "blob"], "{:?}", b.kind);
+        let now = c.read(&mut buf).unwrap();
+        assert_eq!(now.settings.get("k.b"), Some(&value("blob")));
+    }
+}

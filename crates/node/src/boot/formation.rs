@@ -93,16 +93,34 @@ pub(crate) struct Homes<'a> {
     pub bucket_shards: &'a dyn Fn() -> Result<bool, String>,
 }
 
+/// The value of the catalog's record for this node: its backend, then
+/// `+members` and `+shards` for each later family it keeps on the group. A
+/// binary that does not know a family compares the catalog's record, so a
+/// family it would keep elsewhere makes it refuse instead of splitting it.
+fn catalog_record(homes: &Homes<'_>) -> String {
+    let mut value = backend(homes.catalog_on_group).to_owned();
+    if homes.members_on_group {
+        value.push_str("+members");
+    }
+    if homes.shards_on_group {
+        value.push_str("+shards");
+    }
+    value
+}
+
 /// Records this node's backends in `register` when it holds none, from
 /// `read`, the start's read of it, in one write; refuses a node whose
-/// backends differ from the ones recorded. With no record, a node for the
-/// group first asks the bucket whether it holds what would be left behind,
-/// and refuses when it does.
+/// backends differ from the ones recorded. A record missing beside an
+/// earlier one was left by a binary that kept that family in the bucket,
+/// and is recorded as `blob`. With no record at all, a node for the group
+/// first asks the bucket whether it holds what would be left behind, and
+/// refuses when it does.
 ///
 /// # Errors
 ///
-/// A recorded backend is another, an unrecorded cluster has its catalog or
-/// its leases in the object store, or the register cannot be written.
+/// A recorded backend is another, an unrecorded cluster has its catalog,
+/// leases or shards' registers in the object store, or the register cannot
+/// be written.
 pub(crate) fn settle(
     register: &ClusterConfig,
     read: ConfigValue,
@@ -112,29 +130,27 @@ pub(crate) fn settle(
     let catalog = backend(homes.catalog_on_group);
     let members = backend(homes.members_on_group);
     let shards = backend(homes.shards_on_group);
+    let record = catalog_record(homes);
     let move_note =
         "Moving a cluster's metadata needs the cluster down and a copy that is not built";
-    if homes.catalog_on_group && read.settings.get(FORMED).is_none() && (homes.bucket_catalog)()? {
+    let unrecorded = [FORMED, MEMBERS_FORMED, SHARDS_FORMED]
+        .iter()
+        .all(|key| read.settings.get(key).is_none());
+    if unrecorded && homes.catalog_on_group && (homes.bucket_catalog)()? {
         return Err(format!(
             "this cluster keeps its index metadata in the object store and has no record \
              of its backend, but this node has serverless.state.metadata.backend [{catalog}]: \
              set it to [blob]. {move_note}"
         ));
     }
-    if homes.members_on_group
-        && read.settings.get(MEMBERS_FORMED).is_none()
-        && (homes.bucket_members)()?
-    {
+    if unrecorded && homes.members_on_group && (homes.bucket_members)()? {
         return Err(format!(
             "this cluster keeps its node leases in the object store and has no record of \
              their backend, but this node has serverless.state.membership.backend [{members}]: \
              set it to [blob]. {move_note}"
         ));
     }
-    if homes.shards_on_group
-        && read.settings.get(SHARDS_FORMED).is_none()
-        && (homes.bucket_shards)()?
-    {
+    if unrecorded && homes.shards_on_group && (homes.bucket_shards)()? {
         return Err(format!(
             "this cluster keeps its shards' commits in the object store and has no record of \
              their backend, but this node has serverless.state.shards.backend [{shards}]: \
@@ -142,21 +158,23 @@ pub(crate) fn settle(
         ));
     }
     let formed = register
-        .set_once_each(
+        .set_once_each_or(
             &[
-                (FORMED, catalog),
+                (FORMED, record.as_str()),
                 (MEMBERS_FORMED, members),
                 (SHARDS_FORMED, shards),
             ],
+            Some(backend(false)),
             read,
             buf,
         )
         .map_err(|e| format!("the cluster's metadata backend record: {e}"))?;
-    let (Some(formed_catalog), Some(formed_members), Some(formed_shards)) =
+    let (Some(formed_record), Some(formed_members), Some(formed_shards)) =
         (formed.first(), formed.get(1), formed.get(2))
     else {
         return Err("the cluster's metadata backend record is incomplete".to_owned());
     };
+    let formed_catalog = formed_record.split('+').next().unwrap_or_default();
     if formed_shards != shards {
         return Err(format!(
             "this cluster keeps its shards' heads and commits on [{formed_shards}], but this \
@@ -176,6 +194,13 @@ pub(crate) fn settle(
             "this cluster keeps its node leases on [{formed_members}], but this node has \
              serverless.state.membership.backend [{members}]: set it to [{formed_members}] on \
              every node. {move_note}"
+        ));
+    }
+    if *formed_record != record {
+        return Err(format!(
+            "this cluster's metadata record [{formed_record}] differs from this binary's \
+             [{record}]: another binary version wrote it. A record from an earlier build of \
+             the EBS branch means forming the cluster again"
         ));
     }
     Ok(())

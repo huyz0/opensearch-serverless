@@ -179,15 +179,38 @@ impl ClusterConfig {
         first: ConfigValue,
         buf: &mut [u8],
     ) -> Result<Vec<String>, MetaError> {
+        self.set_once_each_or(pairs, None, first, buf)
+    }
+
+    /// [`Self::set_once_each`], except that a key missing from a register
+    /// that already holds another of `pairs`' keys is written as `absent`
+    /// when given, not as its own value: the other was recorded by a writer
+    /// that did not know this key, read again after each lost write.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`].
+    pub fn set_once_each_or(
+        &self,
+        pairs: &[(&str, &str)],
+        absent: Option<&str>,
+        first: ConfigValue,
+        buf: &mut [u8],
+    ) -> Result<Vec<String>, MetaError> {
         let mut seen = first;
         // One pass more than the writes, so a write on the last attempt
         // that lands is answered.
         for attempt in 0..=ATTEMPTS {
             // ALLOC: one entry a key asked for, a handful.
+            let earlier = absent.filter(|_| {
+                pairs
+                    .iter()
+                    .any(|(key, _)| seen.settings.get(key).is_some())
+            });
             let missing: Vec<(&str, Option<&str>)> = pairs
                 .iter()
                 .filter(|(key, _)| seen.settings.get(key).is_none())
-                .map(|(key, value)| (*key, Some(*value)))
+                .map(|(key, value)| (*key, Some(earlier.unwrap_or(*value))))
                 // ALLOC: as above.
                 .collect();
             if missing.is_empty() {

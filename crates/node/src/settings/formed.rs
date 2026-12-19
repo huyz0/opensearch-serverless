@@ -4,7 +4,8 @@
 //! checks them). They are not settings: no update may name one, a snapshot
 //! restore never writes one, and the settings API never shows them.
 
-/// The reserved key for the catalog: `blob` or `group`.
+/// The reserved key for the catalog: `blob` or `group`, then `+members`
+/// and `+shards` for each later family on the group (`boot::formation`).
 pub(crate) const FORMED: &str = "serverless.state.metadata.formed";
 
 /// The reserved key for the node leases: `blob` or `group`.
