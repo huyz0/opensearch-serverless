@@ -17,7 +17,7 @@ use std::time::Duration;
 use super::{BucketWiring, LiveLeases};
 use oss_blob::BlobStore;
 use oss_cluster::placement::reapers_for;
-use oss_janitor::orphans::{Config, PointInTimeSource, SnapshotSource, Sweeper};
+use oss_janitor::orphans::{Config, GroupSweeper, PointInTimeSource, SnapshotSource, Sweeper};
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DeleteMode, PitClock};
 
@@ -59,6 +59,11 @@ pub struct OrphanParts {
     pub buckets: Option<Arc<BucketWiring>>,
     /// How long a member must stay a candidate before it is taken out.
     pub bucket_grace_millis: i64,
+    /// Registers a slice of the walk over the state group judges; 0 is off.
+    pub register_slice: usize,
+    /// How long after its writer's lease lapsed a gone incarnation's head
+    /// is left.
+    pub head_grace_millis: i64,
 }
 
 /// Runs a slice every interval until dropped.
@@ -70,7 +75,7 @@ pub struct OrphanTimer {
 impl OrphanTimer {
     /// Starts the thread, or nothing for a slice budget of 0.
     pub fn spawn(parts: OrphanParts, live: Arc<LiveLeases>) -> Option<Self> {
-        if parts.slice == 0 {
+        if parts.slice == 0 && parts.register_slice == 0 {
             return None;
         }
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
@@ -112,18 +117,34 @@ fn run(parts: &OrphanParts, live: &LiveLeases, signal: &(Mutex<bool>, Condvar)) 
         max_records,
         SNAPSHOT_RECORD_BYTES,
     );
-    let sweeper = Sweeper::new(
-        parts.store.as_ref(),
-        &descriptors,
-        &parts.base,
-        Config {
-            dry_run: parts.dry_run,
-            max_pins,
-            descriptor_bytes: DESCRIPTOR_BYTES,
-        },
-        &point_in_time,
-        &snapshots,
-    );
+    let config = Config {
+        dry_run: parts.dry_run,
+        max_pins,
+        descriptor_bytes: DESCRIPTOR_BYTES,
+    };
+    // With the commit registers on the state group, the bucket holds no
+    // shard container: its walk would list nothing, and the group's walk
+    // takes its place.
+    let elsewhere = descriptors.shard_registers_elsewhere();
+    let sweeper = (!elsewhere && parts.slice > 0).then(|| {
+        Sweeper::new(
+            parts.store.as_ref(),
+            &descriptors,
+            &parts.base,
+            config,
+            &point_in_time,
+            &snapshots,
+        )
+    });
+    let group = (elsewhere && parts.register_slice > 0).then(|| {
+        GroupSweeper::new(
+            (descriptors.shard_registers().as_ref(), &descriptors),
+            &parts.base,
+            config,
+            (&point_in_time, &snapshots),
+            parts.head_grace_millis,
+        )
+    });
     let bucket_sweep = parts.buckets.as_ref().and_then(|wiring| {
         let descriptors = parts
             .registers
@@ -159,9 +180,14 @@ fn run(parts: &OrphanParts, live: &LiveLeases, signal: &(Mutex<bool>, Condvar)) 
         };
         // A failed slice leaves the cursor where it was and is tried again
         // at the next interval; the sweeper skips a page that keeps failing.
-        let _ = sweeper.slice(parts.slice);
+        let now = i64::try_from((parts.clock)()).unwrap_or(i64::MAX);
+        if let Some(sweeper) = &sweeper {
+            let _ = sweeper.slice(parts.slice);
+        }
+        if let Some(group) = &group {
+            let _ = group.slice(parts.register_slice, now);
+        }
         if let Some(bucket_sweep) = &bucket_sweep {
-            let now = i64::try_from((parts.clock)()).unwrap_or(i64::MAX);
             let _ = bucket_sweep.slice(now);
         }
     }

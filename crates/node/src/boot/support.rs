@@ -152,6 +152,10 @@ impl IndexSource for DescriptorRoutes {
 /// far longer than a create takes between its join and its descriptor.
 const BUCKET_MEMBER_GRACE_MILLIS: i64 = 3_600_000;
 
+/// How long after its writer's lease lapsed a head naming a gone
+/// incarnation is left: far longer than a lease lives.
+const HEAD_GRACE_MILLIS: i64 = 3_600_000;
+
 /// The orphan-shard sweep, which the one node ranked to sweep runs once every
 /// `OSS_ORPHAN_SLICE_MS`; nothing for a budget of 0.
 pub(super) fn orphan_sweep(
@@ -176,6 +180,8 @@ pub(super) fn orphan_sweep(
             clock: Arc::new(move || u64::try_from(clock.now_millis()).unwrap_or(0)),
             buckets,
             bucket_grace_millis: BUCKET_MEMBER_GRACE_MILLIS,
+            register_slice: config.orphan_register_slice_budget,
+            head_grace_millis: HEAD_GRACE_MILLIS,
         },
         live,
     )

@@ -13,6 +13,7 @@ src/node_log/quorum.rs	new		the dead-node pass over a quorum write log: fence, j
 src/node_log/own.rs	new		a live node's own quorum log judged as a dead node's is, with heads its earlier processes hold to be taken first (docs/specs/ebs-quorum-upkeep U3)
 src/gc/point_in_time.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@429b4cbc	the pins from livePointsInTime: PointInTime.pins, referencedBlobs, isCapturing and isPlaceholder, read once a pass
 src/published/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/PublishedSweeps.java@3920dc36	sweepPublished and sweepCanFindSomething: the dropped-file gate, the watch list; the driver is new (state held here, not on the pass)
+src/orphans/group.rs	new		the orphan walk over commit registers and shard heads held on the state group
 src/orphans/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@429b4cbc	collectOrphanedShards: the cursor, the claim before the judging, skipping a page that keeps failing
 src/orphans/name.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@429b4cbc	the container name check before a delete
 src/orphans/pins.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/GarbageCollector.java@429b4cbc	the pins from live points in time and snapshot records, kept by index incarnation

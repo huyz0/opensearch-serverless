@@ -236,6 +236,10 @@ pub struct NodeConfig {
     pub orphan_slice_budget: usize,
     /// `serverless.janitor.orphan_slice_interval_millis`.
     pub orphan_slice_millis: u64,
+    /// `serverless.janitor.orphan_register_slice_budget`: registers a slice of
+    /// the walk over the state group judges; 0 is off. Read from the
+    /// cluster register only.
+    pub orphan_register_slice_budget: usize,
     /// `serverless.takeover.proactive.enabled`: take a dead node's named shards early.
     pub proactive_takeover: bool,
     /// `serverless.lease.early_revoke` (`OSS_LEASE_EARLY_REVOKE`).

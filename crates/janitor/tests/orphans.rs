@@ -160,6 +160,9 @@ impl Rig {
 #[path = "orphans/registers.rs"]
 mod registers;
 
+#[path = "orphans/group.rs"]
+mod group;
+
 fn name(index: &str, uuid: &str, shard: u32) -> String {
     format!("{index}#{uuid}#{shard}")
 }

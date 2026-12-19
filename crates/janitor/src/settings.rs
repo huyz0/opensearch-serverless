@@ -43,6 +43,19 @@ pub const ORPHAN_SLICE_BUDGET: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// Keys one slice of the orphan walk over registers held on the state
+/// group (commit registers and shard heads of a `group` shards cluster)
+/// judges; 0 turns it off.
+pub const ORPHAN_REGISTER_SLICE_BUDGET: LongSetting = LongSetting::new(
+    "serverless.janitor.orphan_register_slice_budget",
+    0,
+    0,
+    1_000,
+    Scope::Node,
+    "Registers one slice of the orphan walk over the state group judges; 0 turns it off.",
+)
+.dynamic();
+
 /// `serverless.janitor.orphan_slice_interval_millis`: how often the one node
 /// the rendezvous names runs a slice.
 pub const ORPHAN_SLICE_INTERVAL_MILLIS: LongSetting = LongSetting::new(
@@ -105,6 +118,7 @@ pub static SETTINGS: &[&Setting] = &[
     DRY_RUN.setting(),
     MINIMUM_UNREFERENCED_MILLIS.setting(),
     ORPHAN_SLICE_BUDGET.setting(),
+    ORPHAN_REGISTER_SLICE_BUDGET.setting(),
     ORPHAN_SLICE_INTERVAL_MILLIS.setting(),
     ORPHAN_MAX_PINS.setting(),
     ORPHAN_MAX_PIN_RECORDS.setting(),

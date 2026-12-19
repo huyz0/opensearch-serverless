@@ -351,6 +351,12 @@ pub fn node_config(
         replay.default()
     });
     config.replay_capacity = usize::try_from(capacity).unwrap_or(config.replay_capacity);
+    config.orphan_register_slice_budget = usize::try_from(
+        oss_janitor::settings::ORPHAN_REGISTER_SLICE_BUDGET
+            .get(&held)
+            .map_err(|e| e.message)?,
+    )
+    .unwrap_or(0);
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;

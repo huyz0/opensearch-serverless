@@ -163,6 +163,7 @@ impl NodeConfig {
             roles,
             orphan_slice_budget,
             orphan_slice_millis,
+            orphan_register_slice_budget: 0,
             janitor_dry_run,
             branch_drain_seconds: 0,
             janitor_checkpoints: oss_janitor::settings::CHECKPOINTS.default(),
