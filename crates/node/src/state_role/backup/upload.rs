@@ -92,6 +92,6 @@ pub(super) fn upload(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "writer"))]
 #[path = "scale_tests.rs"]
 mod scale_tests;
