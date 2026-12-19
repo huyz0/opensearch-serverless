@@ -158,3 +158,18 @@ Two independent reviews, briefed with the code; they agreed on Q1 to Q3 and Q5 a
 - **Required tests:** a quorum loss shorter than a lease lifetime (no node fences), one longer (every node stops acknowledging by its expiry; after restore, voters reform with no live leases and every acknowledged write reads back, one writer an epoch); a cold restart of every node; the leader killed mid-renewal; a planted bucket lease that disagrees with the group, ignored by a successor.
 - **Slices:** G2b-1 (main): `Membership` and every lease reader over `StateStore`, list-with-values not served by default, the S3 path pinned. G2b-2: voter address book and handshake confirmation for client and replica paths. G2b-3: the switch, its record, the group's list-with-values, the timing refusal and reaper grace. G2b-4: the tests above.
 
+
+## Amendment: boot order for leases on the group (2026-12-19)
+
+Two independent reviews agreed. With leases on the group, boot as it stands reads the node's own lease, for its earlier write-log epochs, and enrols before the node's own state replica starts. The group's link also finds peers through the membership that would itself live on the group. A single voter, or a cold start of every voter, would wait forever for a quorum that needs its own replica.
+
+- **Order.** The group store is built first, with a late-bound lease view that answers from the listed voter addresses until the membership exists. The membership is then built over it, with no request. The transport binds, and this node's replica starts right after: hooks built later (cost sections, admin, backup, member driver) are set through slots. Only then is the node's own lease read, linearizably and retried until a boot deadline. Past the deadline boot fails and picks no epoch. Enrolment stays where it is, under the same retry.
+- **Rejected:** starting with an empty epoch list and reading it later. The epoch is fixed into the committer, the keeper, the takeover term and the dead-log term, so a restart would reuse an epoch and the first renewal would drop unreplayed epochs, losing acknowledged writes. Also rejected: keeping the node's own epochs in a local file or in the bucket. Nodes are stateless, so a file can only be a floor under the group read. A bucket copy gives the lease family two homes.
+- **Guard.** Enrolment before the replica used to keep a second process under the same node id, on another host, from running a replica. With the replica first, that guard is gone. A voter whose disk has no marker, in a cluster whose record says leases are on the group, first runs the duplicate check against the group through the other voters. The replica handler may also accept a voter's messages only from the process confirmed at its listed address.
+- **Required tests:**
+  - one voter booting cold;
+  - three voters restarting together;
+  - a non-voter with no quorum failing at the deadline without writing a log part;
+  - epochs never reused across restarts;
+  - a fresh-disk duplicate refused;
+  - the `blob` path's metered requests unchanged.
