@@ -344,10 +344,12 @@ fn pass(
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        // A quiet group is planned from the configuration its replica last
-        // reported, and asked (which wakes it) only when there is a step.
-        if service.status().quiet
-            && let Some(local) = service.members()
+        // A group is planned from the configuration its leader last
+        // reported, and asked only when there is a step: a call resets the
+        // leader's idle count (and wakes a quiet group), so a pass that asked
+        // every group would keep any group led here from going quiet when
+        // passes come more often than its quiet ticks.
+        if let Some(local) = service.members()
             && planner
                 .step(
                     id,
@@ -362,6 +364,9 @@ fn pass(
                 )
                 .is_none()
         {
+            if !service.status().quiet {
+                planner.note(id, &local, None);
+            }
             continue;
         }
         let Some(group) = members_of(service.call(Request::Query(Query::Members), wait)) else {
