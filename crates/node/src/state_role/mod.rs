@@ -58,7 +58,7 @@ pub use process_gate::ProcessGate;
 pub use reconcile::{Roots, RootsOver};
 pub use restore::{Restored, restore, restored_marker};
 pub use roster::Roster;
-pub use service::{Outbound, Service, ServiceSettings, Status};
+pub use service::{Outbound, Service, ServiceSettings, SnapshotPool, Status};
 pub use splitter::{SplitSettings, Splitter, should_split};
 pub use stamped::{DiskClock, watched};
 pub use watchdog::Watchdog;

@@ -1,9 +1,52 @@
 //! When a host snapshots its registers and cuts its log: by entry count,
 //! or by the bytes its log holds against the registers' size, so a log
 //! never grows past a multiple of the state it rebuilds.
+//!
+//! A host told to write snapshots elsewhere hands each one off as a
+//! [`SnapshotJob`] (a copy of the registers, which shares their values)
+//! and goes on applying; the log is cut only once the caller reports the
+//! file written and synced.
+
+use std::io;
+use std::sync::Arc;
 
 use super::{Host, HostError};
+use crate::disk::Disk;
+use crate::kv::Kv;
+use crate::raft::Bug;
 use crate::snapshot::{self, Meta};
+
+/// A snapshot to write away from the replica's thread.
+pub struct SnapshotJob {
+    disk: Arc<dyn Disk>,
+    meta: Meta,
+    kv: Kv,
+}
+
+impl SnapshotJob {
+    /// The index the snapshot covers.
+    #[must_use]
+    pub fn index(&self) -> u64 {
+        self.meta.index
+    }
+
+    /// Writes and syncs the file; then hand the result to
+    /// [`Host::snapshot_written`].
+    ///
+    /// # Errors
+    /// The disk failed.
+    pub fn run(self) -> io::Result<()> {
+        snapshot::write(self.disk.as_ref(), self.meta, &self.kv, true)
+    }
+}
+
+impl std::fmt::Debug for SnapshotJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SnapshotJob")
+            .field("index", &self.meta.index)
+            .finish_non_exhaustive()
+    }
+}
 
 /// The default `snapshot_log_bytes`.
 pub const SNAPSHOT_LOG_BYTES: u64 = 16 << 20;
@@ -46,7 +89,7 @@ impl Host {
             snapshot::prune(self.disk.as_ref(), covered)?;
             self.cut_at = covered;
         }
-        if index <= covered || !self.snapshot_due(index, covered) {
+        if self.writing.is_some() || index <= covered || !self.snapshot_due(index, covered) {
             return Ok(());
         }
         let meta = Meta {
@@ -55,12 +98,89 @@ impl Host {
             digest,
             members,
         };
+        if self.elsewhere {
+            self.job = Some(SnapshotJob {
+                disk: Arc::clone(&self.disk),
+                meta,
+                // ALLOC: the group's keys and map nodes, once per snapshot;
+                // the values are shared.
+                kv: self.raft.kv().clone(),
+            });
+            self.writing = Some(index);
+            if self.raft.planted(Bug::CutBeforeSnapshotWritten) {
+                self.cut(index)?;
+            }
+            return Ok(());
+        }
         snapshot::write(self.disk.as_ref(), meta, self.raft.kv(), true)?;
+        self.cut(index)
+    }
+
+    // Cuts the log behind a snapshot at `index` that is on disk.
+    pub(super) fn cut(&mut self, index: u64) -> Result<(), HostError> {
         self.raft.compact(index);
         self.wal.compact_to(index)?;
         snapshot::prune(self.disk.as_ref(), index)?;
         self.cut_at = index;
         Ok(())
+    }
+
+    /// From now on snapshots are handed off as jobs (taken with
+    /// [`Host::take_snapshot_job`]) instead of written on this thread.
+    pub fn write_snapshots_elsewhere(&mut self) {
+        self.elsewhere = true;
+    }
+
+    /// The snapshot to write, when one fell due.
+    pub fn take_snapshot_job(&mut self) -> Option<SnapshotJob> {
+        self.job.take()
+    }
+
+    /// The index of the snapshot handed off and not yet reported written.
+    #[must_use]
+    pub fn snapshot_in_flight(&self) -> Option<u64> {
+        self.writing
+    }
+
+    /// The snapshot at `index` was written (or failed): the log is cut
+    /// behind it, unless a newer snapshot arrived meanwhile, which makes
+    /// its file one to delete.
+    ///
+    /// # Errors
+    /// The write or the cut failed; the host is finished.
+    pub fn snapshot_written(
+        &mut self,
+        index: u64,
+        written: io::Result<()>,
+    ) -> Result<(), HostError> {
+        if self.failed {
+            return Err(HostError::Io(io::Error::other("the host failed earlier")));
+        }
+        if self.writing != Some(index) {
+            return Ok(());
+        }
+        self.writing = None;
+        let covered = self.raft.snapshot_index();
+        let done = if index > covered {
+            written
+                .map_err(HostError::from)
+                .and_then(|()| self.cut(index))
+        } else {
+            // A newer snapshot was installed meanwhile; its prune may have
+            // taken this file mid-write, so how the write went is moot.
+            let name = snapshot::name(index);
+            match self.disk.names() {
+                Ok(names) if index < covered && names.contains(&name) => {
+                    self.disk.remove(&name).map_err(HostError::from)
+                }
+                Ok(_) => Ok(()),
+                Err(e) => Err(HostError::from(e)),
+            }
+        };
+        if done.is_err() {
+            self.failed = true;
+        }
+        done
     }
 
     // Due by entry count, or by the bytes the log holds against the

@@ -77,7 +77,7 @@ impl<P: Peer> Peer for Counted<P> {
 }
 
 // Clocks, lanes and the child cap of every replica the cluster starts.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Timing {
     pub(super) tick: Duration,
     pub(super) election: u32,
@@ -86,6 +86,21 @@ pub(super) struct Timing {
     pub(super) replica_workers: usize,
     pub(super) replica_queue: usize,
     pub(super) stall: Duration,
+    // Where every replica of the cluster writes its snapshots (none: each
+    // driver writes its own, holding its applies).
+    pub(super) snapshots: Option<Arc<SnapshotPool>>,
+}
+
+impl Timing {
+    // The service settings of a replica the cluster starts.
+    pub(super) fn service(&self) -> ServiceSettings {
+        ServiceSettings {
+            tick: self.tick,
+            stall: self.stall,
+            snapshots: self.snapshots.clone(),
+            ..ServiceSettings::default()
+        }
+    }
 }
 
 impl Default for Timing {
@@ -100,6 +115,7 @@ impl Default for Timing {
             replica_workers: 4,
             replica_queue: 64,
             stall: Duration::from_secs(3),
+            snapshots: Some(SnapshotPool::start(2).expect("snapshot writers")),
         }
     }
 }
@@ -180,6 +196,7 @@ pub(super) fn boot(tag: &str, quiet: u32, groups: u64) -> (Cluster, Vec<super::s
         replica_workers: 6,
         replica_queue: 4_096,
         stall: Duration::from_secs(5),
+        ..Timing::default()
     };
     let mut cluster = Cluster::build(tag, settings(), 0, Config::default().max_bytes, timing);
     cluster.quiet = quiet;

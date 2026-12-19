@@ -149,10 +149,17 @@ fn group(tag: &str) -> Cluster {
 
 /// [`group`] on other host settings.
 fn group_with(tag: &str, settings: Settings) -> Cluster {
+    group_on(tag, settings, Timing::default().snapshots)
+}
+
+/// [`group_with`], its snapshots written by `snapshots` (none: by each
+/// replica's driver).
+fn group_on(tag: &str, settings: Settings, snapshots: Option<Arc<SnapshotPool>>) -> Cluster {
     let timing = Timing {
         tick: Duration::from_millis(100),
         election: 10,
         heartbeat: 2,
+        snapshots,
         ..Timing::default()
     };
     let cluster = Cluster::build(tag, settings, 0, 1 << 30, timing);
@@ -422,3 +429,6 @@ fn writes_at_once_share_calls_and_every_message_of_a_call_is_taken() {
     let most = 3 * u64::try_from(MANIFEST).expect("size");
     assert!(bytes <= most, "{bytes} bytes a write");
 }
+
+#[path = "snapshot_stall.rs"]
+mod snapshot_stall;

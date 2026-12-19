@@ -62,6 +62,10 @@ name = "host_log_bytes"
 required-features = ["sim"]
 
 [[test]]
+name = "host_background"
+required-features = ["sim"]
+
+[[test]]
 name = "host_split"
 required-features = ["sim"]
 

@@ -47,6 +47,12 @@ impl Host {
                 "the host failed earlier",
             )));
         }
+        if let Some(index) = self.writing {
+            // The caller reports the snapshot written first.
+            return Err(HostError::Io(std::io::Error::other(format!(
+                "snapshot {index} is still being written"
+            ))));
+        }
         let done = self.export_now();
         if done.is_err() {
             self.failed = true;
@@ -65,10 +71,7 @@ impl Host {
                 members,
             };
             snapshot::write(self.disk.as_ref(), meta, self.raft.kv(), true)?;
-            self.raft.compact(index);
-            self.wal.compact_to(index)?;
-            snapshot::prune(self.disk.as_ref(), index)?;
-            self.cut_at = index;
+            self.cut(index)?;
         }
         let at = self.raft.snapshot_index();
         let file = self.disk.open(&snapshot::name(at), false)?;

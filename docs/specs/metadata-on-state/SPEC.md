@@ -97,6 +97,9 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-47: A state host with `serverless.state.snapshot_log_bytes` set snapshots once the entries applied since its last snapshot hold that many bytes or the registers' size, whichever is larger: with a floor of 8 KiB every replica of a group written 40 KiB has snapshotted and holds under 10 KiB of applied entries; with registers of 32 KiB and a floor of 4 KiB the log is cut every 30 to 40 writes of 1 KiB; 0 never snapshots by bytes; and a follower sent a snapshot while writes go on finishes it, which it does not when the leader snapshots during the transfer; and a follower that keeps acknowledging pieces too slowly to finish holds the leader's log under four times the bound, and past three and a half times it after a cut. The default is 16 MiB.
 - AC-48: A follower that stops answering mid-transfer holds the leader's log back for at most two election windows: after three windows with no piece acknowledged the leader is not waiting for it and its log stays under one bound plus two entries for 200 more writes.
 
+- AC-49: A host told to write snapshots elsewhere hands a snapshot off and goes on applying, and cuts its log only once the write is reported: 20 writes made meanwhile are answered with the log whole; the file holds the registers as they were at its index; the writes made meanwhile still count toward the next snapshot; a crash before the write loses no entry the replica applied (and the planted fault that cuts on hand-off loses some); a snapshot installed meanwhile wins, the late file is deleted and a late write's error fails nothing; an export, and a stop of the group's driver, wait for the write the node's pool is doing. A copy of the registers shares every value.
+- AC-50: `serverless.state.snapshot_writers` (persisted, node scope, default 2) starts that many threads shared by every group on the node; 0 starts none and each group's driver writes its own snapshots.
+
 ## Test plan
 
 - AC-1, AC-2: `crates/blob/tests/state_shaped.rs`.
@@ -142,6 +145,8 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-44: `crates/node/tests/ebs_shards_on_group_outage.rs`, `crates/node/src/copy_gate/tests/own_keep.rs`, `crates/node/src/copy_gate/tests/taken.rs`, `crates/node/src/copy_confirm/tests/own.rs`, `crates/node/src/local_copy/tests/let_go.rs`, `crates/cluster/tests/pins.rs`.
 - AC-45: `crates/node/src/state_role/tests/split_load.rs`.
 - AC-46: `crates/node/tests/server/slow_registers.rs`.
+- AC-49: `crates/state/tests/host_background.rs`, `crates/state/src/kv/tests.rs`; the node's state-role tests run on the pool; measurement `crates/node/src/state_role/tests/idle/costs.rs`.
+- AC-50: `crates/node/src/state_role/settings.rs`.
 - AC-47, AC-48: `crates/state/tests/host_log_bytes.rs`; measurements `crates/state/tests/snapshot_cost.rs`, `crates/node/src/state_role/tests/idle/costs.rs`.
 - AC-38: `crates/node/src/boot/formation_tests.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/ebs_drain/tests/wiring.rs`, `crates/meta/tests/descriptors/snapshot_on_disks_compact.rs`, `crates/node/tests/ebs_shards_on_group_boot.rs`.
 

@@ -13,41 +13,6 @@ use oss_state::host::{Host, Out};
 use oss_state::wire::{Request, encode_msg};
 use oss_state::{Input, Msg, NodeId, Reply};
 
-/// How a service runs.
-#[derive(Clone, Debug)]
-pub struct ServiceSettings {
-    /// The length of one tick.
-    pub tick: Duration,
-    /// Peer messages waiting for the driver, at most.
-    pub peer_queue: usize,
-    /// Client calls waiting for the driver, at most.
-    pub client_queue: usize,
-    /// Bytes the peer queue, and the call queue, hold at most while the
-    /// driver is busy (one larger message is taken alone, from an empty
-    /// queue). The driver takes a whole queue at a time, so a group holds up
-    /// to about twice this per queue while a batch is being synced.
-    pub queue_bytes: usize,
-    /// How long the driver may sit in one batch, sync or export with its
-    /// disk finishing nothing before the replica counts as stuck.
-    pub stall: Duration,
-    /// When the replica's disk last finished an operation (none: a long
-    /// phase alone counts).
-    pub disk_clock: Option<Arc<super::stamped::DiskClock>>,
-}
-
-impl Default for ServiceSettings {
-    fn default() -> Self {
-        Self {
-            tick: Duration::from_millis(100),
-            peer_queue: 4_096,
-            client_queue: 1_024,
-            queue_bytes: 64 << 20,
-            stall: Duration::from_secs(5),
-            disk_clock: None,
-        }
-    }
-}
-
 struct Call {
     request: Request,
     deadline: Instant,
@@ -68,6 +33,8 @@ struct Queues {
     // Members callers could not reach before calling here (at most a
     // group's), and the earliest place among the members they told.
     unreached: (Vec<NodeId>, u32),
+    // A snapshot the pool finished writing: its index and how it went.
+    written: Option<(u64, std::io::Result<()>)>,
 }
 
 struct Shared {
@@ -99,7 +66,7 @@ impl Service {
     /// # Errors
     /// The thread could not be spawned.
     pub fn start(
-        host: Host,
+        mut host: Host,
         out: Arc<dyn Outbound>,
         settings: ServiceSettings,
     ) -> std::io::Result<Self> {
@@ -116,6 +83,9 @@ impl Service {
             settings,
             phase: stall::Phase::new(host.raft().id(), Arc::clone(&out)),
         });
+        if shared.settings.snapshots.is_some() {
+            host.write_snapshots_elsewhere();
+        }
         let driver = Arc::clone(&shared);
         let join = thread::Builder::new()
             .name("state-driver".to_owned())
@@ -312,7 +282,7 @@ impl Drop for Service {
 /// How long a quiet driver sleeps between looks at the stop flag.
 const QUIET_WAIT: Duration = Duration::from_secs(1);
 
-fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
+fn drive(shared: &Arc<Shared>, mut host: Host, out: &dyn Outbound) {
     let tick = shared.settings.tick;
     let mut next_tick = Instant::now()
         .checked_add(tick)
@@ -329,6 +299,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             if q.peers.is_empty()
                 && q.calls.is_empty()
                 && q.exports.is_empty()
+                && q.written.is_none()
                 && !shared.stop.load(Ordering::SeqCst)
             {
                 // A quiet group has no tick to keep: it sleeps until a
@@ -435,7 +406,10 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                 break;
             }
         }
-        if !exports.is_empty() && stall::within(shared, || export::answer(&mut host, exports)) {
+        if !snapshots::turn(shared, &mut host)
+            || !exports.is_empty()
+                && stall::within(shared, || export::answer(shared, &mut host, exports))
+        {
             shared.failed.store(true, Ordering::SeqCst);
             break;
         }
@@ -458,6 +432,9 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
             false
         });
     }
+    // A snapshot still being written goes on disk before the directory is
+    // let go of: a replica started on it next must not race the writer.
+    let _ = snapshots::settle(shared, &mut host);
     // Finished: everything waiting is told so.
     let rest = {
         let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -480,6 +457,10 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
 }
 
 mod bounds;
+mod settings;
+pub use settings::ServiceSettings;
+mod snapshots;
+pub use snapshots::SnapshotPool;
 mod exit;
 mod outbound;
 pub use outbound::Outbound;

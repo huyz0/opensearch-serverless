@@ -43,7 +43,18 @@ impl Raft {
         self.snap_index = index;
         self.snap_term = term;
         self.snap_out.clear();
-        self.applied_bytes = 0;
+        // Entries applied after `index` (while a snapshot was written in the
+        // background) are still in the log and still count.
+        let after = self.log.iter().take_while(|e| e.index <= self.applied);
+        self.applied_bytes = after.fold(0, |n, e| {
+            n.saturating_add(u64::try_from(e.op.bytes()).unwrap_or(u64::MAX))
+        });
+    }
+
+    /// Whether `bug` is planted (only in tests and the simulation).
+    #[must_use]
+    pub fn planted(&self, bug: super::Bug) -> bool {
+        self.cfg.bug(bug)
     }
 
     /// Bytes of the entries applied since the log was last cut: what a

@@ -57,6 +57,9 @@ pub enum Bug {
     QuiesceUnchecked,
     /// A quiet follower stays asleep, lease and all, when asked to vote.
     NoWakeOnVote,
+    /// A host cuts its log when it hands a snapshot off to be written,
+    /// before the file is on disk.
+    CutBeforeSnapshotWritten,
 }
 
 /// Timers, bounds and the seed of one replica.

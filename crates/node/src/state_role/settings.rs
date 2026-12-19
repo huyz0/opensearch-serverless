@@ -74,6 +74,15 @@ pub const SNAPSHOT_LOG_BYTES: LongSetting = LongSetting::new(
     Scope::Node,
     "Bytes of applied entries, or the registers' size if larger, between snapshots of a state replica; 0 snapshots by entry count only.",
 );
+/// `serverless.state.snapshot_writers`: threads writing a node's snapshots.
+pub const SNAPSHOT_WRITERS: LongSetting = LongSetting::new(
+    "serverless.state.snapshot_writers",
+    2,
+    0,
+    64,
+    Scope::Node,
+    "Threads, shared by every state group on the node, that write the groups' snapshots while the groups go on applying; 0 has each group's driver write its own, holding its applies.",
+);
 /// `serverless.state.snapshot_chunk_bytes`: bytes of a snapshot per message.
 pub const SNAPSHOT_CHUNK_BYTES: LongSetting = LongSetting::new(
     "serverless.state.snapshot_chunk_bytes",
@@ -308,6 +317,7 @@ pub static SETTINGS: &[&Setting] = &[
     REPLACE_MAX_ABSENT.setting(),
     SNAPSHOT_EVERY.setting(),
     SNAPSHOT_LOG_BYTES.setting(),
+    SNAPSHOT_WRITERS.setting(),
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
     CLIENT_QUEUE.setting(),
@@ -394,6 +404,8 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             queue_bytes: count(QUEUE_BYTES.get(source)?),
             stall: quiesce::stall(source, election)?,
             disk_clock: None,
+            snapshots: None,
+            snapshot_writers: count(SNAPSHOT_WRITERS.get(source)?),
         },
         split: split::read(source)?,
         member: super::members_driver::MemberSettings {
@@ -457,5 +469,16 @@ mod tests {
     fn out_of_range_values_are_refused() {
         let s: &[(&str, &str)] = &[("serverless.state.tick_millis", "1")];
         assert!(read(&s).is_err());
+    }
+
+    #[test]
+    fn snapshots_are_written_by_two_shared_threads_unless_set_to_zero() {
+        let on = read(&Empty).unwrap().service;
+        assert_eq!(on.snapshot_writers, 2);
+        assert!(on.with_snapshot_writers().unwrap().snapshots.is_some());
+        let s: &[(&str, &str)] = &[("serverless.state.snapshot_writers", "0")];
+        let off = read(&s).unwrap().service;
+        assert!(off.with_snapshot_writers().unwrap().snapshots.is_none());
+        assert_eq!(read(&Empty).unwrap().host.snapshot_log_bytes, 16 << 20);
     }
 }

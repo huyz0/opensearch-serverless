@@ -276,10 +276,8 @@ impl Cluster {
             host,
             Arc::clone(&outbound) as Arc<dyn Outbound>,
             ServiceSettings {
-                tick: self.timing.tick,
-                stall: self.timing.stall,
                 disk_clock: Some(clock),
-                ..ServiceSettings::default()
+                ..self.timing.service()
             },
         )
         .expect("service");
@@ -298,11 +296,7 @@ impl Cluster {
                     ..Config::default()
                 },
                 host: self.settings.clone(),
-                service: ServiceSettings {
-                    tick: self.timing.tick,
-                    stall: self.timing.stall,
-                    ..ServiceSettings::default()
-                },
+                service: self.timing.service(),
                 wire_timeout: Duration::from_secs(10),
                 lane_cap: 256,
                 max_groups: self.timing.max_groups,

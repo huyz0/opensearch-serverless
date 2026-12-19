@@ -20,6 +20,8 @@ pub(super) struct Phase {
     // Milliseconds from `epoch` to when the current batch or export began,
     // plus one; 0 between them.
     since: AtomicU64,
+    // The same for the snapshot the pool is writing.
+    writing: AtomicU64,
     own: NodeId,
     out: Arc<dyn Outbound>,
 }
@@ -29,28 +31,42 @@ impl Phase {
         Self {
             epoch: Instant::now(),
             since: AtomicU64::new(0),
+            writing: AtomicU64::new(0),
             own,
             out,
         }
     }
 
-    // How long the driver has been in its current phase; none between
-    // phases.
+    // How long the driver has been in its current phase, or the pool in
+    // writing the group's snapshot, whichever is longer; none when neither.
     fn busy(&self) -> Option<Duration> {
-        let since = self.since.load(Ordering::Acquire).checked_sub(1)?;
-        Some(
-            self.epoch
-                .elapsed()
-                .saturating_sub(Duration::from_millis(since)),
-        )
+        let since = |at: &AtomicU64| {
+            let at = at.load(Ordering::Acquire).checked_sub(1)?;
+            Some(
+                self.epoch
+                    .elapsed()
+                    .saturating_sub(Duration::from_millis(at)),
+            )
+        };
+        since(&self.since).max(since(&self.writing))
+    }
+
+    // The pool starts or finishes writing the group's snapshot.
+    pub(super) fn writing(&self, started: bool) {
+        let at = if started { self.now_mark() } else { 0 };
+        self.writing.store(at, Ordering::Release);
+    }
+
+    fn now_mark(&self) -> u64 {
+        let ms = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+        ms.saturating_add(1)
     }
 }
 
 // Runs `f` (a batch or an export) as the driver's current phase.
 pub(super) fn within<T>(shared: &Shared, f: impl FnOnce() -> T) -> T {
     let p = &shared.phase;
-    let ms = u64::try_from(p.epoch.elapsed().as_millis()).unwrap_or(u64::MAX - 1);
-    p.since.store(ms.saturating_add(1), Ordering::Release);
+    p.since.store(p.now_mark(), Ordering::Release);
     #[cfg(test)]
     hang::wait(shared);
     let out = f();

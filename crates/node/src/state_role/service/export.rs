@@ -26,8 +26,9 @@ impl Ask {
 
 // Answers every waiting request from `host`. A disk error finishes the host
 // as for any input, so the driver stops after it (the caller checks).
-pub(super) fn answer(host: &mut Host, asks: Vec<Arc<Ask>>) -> bool {
-    let mut failed = false;
+// A snapshot being written is waited for first: an export writes one too.
+pub(super) fn answer(shared: &Shared, host: &mut Host, asks: Vec<Arc<Ask>>) -> bool {
+    let mut failed = !super::snapshots::settle(shared, host);
     for ask in asks {
         if failed {
             ask.put(Err("the replica failed".to_owned()));

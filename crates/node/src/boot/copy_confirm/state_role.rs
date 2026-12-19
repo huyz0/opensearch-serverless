@@ -217,6 +217,9 @@ pub(super) fn wire(
         slot.learned(),
     )
     .map_err(|e| fail("the state senders", &e))?;
+    let service = (state.resolved.service.clone())
+        .with_snapshot_writers()
+        .map_err(|e| fail("the state snapshot writers", &e))?;
     let mut child_config = state.resolved.config.clone();
     child_config.seed = seed(&config.node_id);
     let starter = ChildStarter::new(
@@ -229,7 +232,7 @@ pub(super) fn wire(
             names: state.voters.clone(),
             config: child_config,
             host: state.resolved.host.clone(),
-            service: state.resolved.service.clone(),
+            service: service.clone(),
             wire_timeout: WIRE_TIMEOUT,
             lane_cap: PEER_LANE_CAP,
             max_groups: state.resolved.split.max_groups,
@@ -253,7 +256,7 @@ pub(super) fn wire(
             Arc::clone(&out) as _,
             crate::state_role::ServiceSettings {
                 disk_clock: Some(disk_clock),
-                ..state.resolved.service.clone()
+                ..service
             },
         )
         .map_err(|e| fail("the state driver", &e))?,

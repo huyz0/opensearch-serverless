@@ -15,7 +15,7 @@ mod restore;
 use std::io;
 use std::sync::Arc;
 
-pub use compact::{SNAPSHOT_LOG_BYTES, Settings};
+pub use compact::{SNAPSHOT_LOG_BYTES, Settings, SnapshotJob};
 pub use export::Export;
 pub use restore::{RestoreError, Start, restore};
 
@@ -109,6 +109,11 @@ pub struct Host {
     max_bytes: usize,
     failed: bool,
     cut_at: u64,
+    // Snapshots are handed off as jobs; the one waiting to be taken; the
+    // index of the one being written.
+    elsewhere: bool,
+    job: Option<SnapshotJob>,
+    writing: Option<u64>,
     announced: u64,
     announced_at: String,
 }
@@ -147,6 +152,9 @@ impl Host {
             max_bytes,
             failed: false,
             cut_at: 0,
+            elsewhere: false,
+            job: None,
+            writing: None,
             announced: 0,
             announced_at: String::new(),
         })
