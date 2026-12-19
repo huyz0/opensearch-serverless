@@ -155,6 +155,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .clone()
         .unwrap_or_else(|| transport_server.address().to_string());
     // With leases on the group this node's replica runs before they are read.
+    leases::refuse_slow_group(config)?;
     if copy_confirm::fresh_voter(config) && config.state_role.members {
         leases::refuse_duplicate(&membership, &config.node_id, &advertise)?;
     }

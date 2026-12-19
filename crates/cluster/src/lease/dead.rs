@@ -40,8 +40,9 @@ pub enum DeadOutcome {
     /// [`Membership::revoke_missed`] only: the lease has not missed two
     /// renewals yet, so nothing changed.
     NotMissed,
-    /// [`Membership::revoke_missed`] only: its `admit` said no, so nothing
-    /// changed.
+    /// Its `admit` said no ([`Membership::revoke_missed`]), or this node
+    /// is back from an outage and gives the others a lifetime to renew
+    /// ([`Membership::set_outage_grace`]): nothing changed.
     Withheld,
 }
 
@@ -99,6 +100,10 @@ impl Membership {
         ephemeral_id: &str,
         mut admit: Option<&mut dyn FnMut() -> bool>,
     ) -> DeadOutcome {
+        // Back from an outage, the others get one lifetime to renew first.
+        if self.in_outage_grace(self.clock.now_millis()) {
+            return DeadOutcome::Withheld;
+        }
         let Ok(key) = self.lease_key(node_id) else {
             return DeadOutcome::Failed;
         };

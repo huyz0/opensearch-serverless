@@ -54,7 +54,9 @@ impl Membership {
         if lease.revoked || ephemeral_id.is_some_and(|e| e != lease.ephemeral_id) {
             return Ok(Some(true));
         }
-        if !lease.is_expired_at(self.clock.now_millis()) {
+        let now = self.clock.now_millis();
+        // Back from an outage, the others get one lifetime to renew first.
+        if !lease.is_expired_at(now) || self.in_outage_grace(now) {
             return Ok(Some(false));
         }
         let mut revoked = lease;

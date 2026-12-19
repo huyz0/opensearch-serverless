@@ -89,3 +89,5 @@ src/provider/seeds.rs	new		the seeds provider: views from seed addresses, then r
 tests/leases/peer_view_joiner.rs	new		a joiner's first view from a peer or seed (membership-seeds AC-1)
 src/lease/membership/home.rs	new		the register store the leases, members index, digest and verdict slots live in; the Java keeps them in the bucket only
 tests/leases/on_state.rs	new		a membership over a register store: same answers with nothing in the bucket, and the bucket path request-identical
+tests/leases/outage_grace.rs	new		back from an outage a node gives the others a lifetime to renew
+src/lease/outage_grace.rs	new		a wait before taking over after an outage of the lease store; the Java has none

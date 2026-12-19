@@ -40,6 +40,7 @@ pub(super) fn membership(
         .membership(Arc::clone(store), &config.base, Arc::clone(clock), lease)
         .map_err(cluster)?;
     made.set_takeover_probe(config.early_revoke);
+    made.set_outage_grace(config.state_role.members);
     // ALLOC: one membership, once a node.
     Ok(Arc::new(made))
 }
@@ -101,6 +102,45 @@ pub(super) fn enrol(
             Err(e) => return Err(cluster(e)),
         }
     }
+}
+
+/// Refuses a voter whose group could not answer a renewal in time: with
+/// the leases on the group, a leader lost just after a renewal is sent
+/// costs an election and the client's deadline before the renewal lands,
+/// and that must stay under half the renewal period or a node fences
+/// itself over one election.
+///
+/// # Errors
+///
+/// [`BootError::Cluster`] naming the settings to change.
+pub(super) fn refuse_slow_group(config: &NodeConfig) -> Result<(), BootError> {
+    let Some(role) = config
+        .state_role
+        .role
+        .as_ref()
+        .filter(|_| config.state_role.members)
+    else {
+        return Ok(());
+    };
+    let resolved = &role.resolved;
+    let election = resolved
+        .service
+        .tick
+        .saturating_mul(resolved.config.election_ticks);
+    let deadline = crate::state_role::ClientSettings::default().deadline;
+    let worst = election.saturating_add(deadline);
+    let renew = config.renew_every();
+    if worst.saturating_mul(2) <= renew {
+        return Ok(());
+    }
+    Err(BootError::Cluster(format!(
+        "with the leases on the state group, an election ({} ms) and a client deadline \
+         ({} ms) must stay under half the lease renewal period ({} ms, a third of \
+         OSS_LEASE_TTL_MS): lengthen the lease or shorten serverless.state.election_ticks",
+        election.as_millis(),
+        deadline.as_millis(),
+        renew.as_millis()
+    )))
 }
 
 /// Refuses to start a state replica with a fresh disk when another live

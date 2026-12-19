@@ -70,16 +70,16 @@ pub struct Membership {
     pub(super) revoked_seen: AtomicBool,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
-    /// Set when a peer's dead notice asks for a fleet refresh at the next
-    /// tick.
+    /// Set when a peer's dead notice asks for a fleet refresh at the next tick.
     pub(super) refresh_soon: AtomicBool,
-    /// Set when a renewal found the lease revoked, found it lapsed, or found
-    /// its register moved underneath, until the node has let go of what it
-    /// held.
+    /// Set when a renewal found the lease revoked, lapsed or its register
+    /// moved underneath, until the node has let go of what it held.
     pub(super) release_due: AtomicBool,
     /// Set while this node's last renewal did not land for a cause a retry
     /// can clear.
     pub(super) renew_failing: AtomicBool,
+    /// Until when takeovers wait after a lapse (see `outage_grace`); MIN off.
+    pub(super) outage_grace: AtomicI64,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -153,6 +153,7 @@ impl Membership {
             refresh_soon: AtomicBool::new(false),
             release_due: AtomicBool::new(false),
             renew_failing: AtomicBool::new(false),
+            outage_grace: AtomicI64::new(i64::MIN),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),

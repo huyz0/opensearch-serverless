@@ -26,6 +26,7 @@ mod ledger;
 mod missed;
 mod nudge;
 mod on_state;
+mod outage_grace;
 mod peer_view;
 mod peer_view_joiner;
 mod peer_view_refusals;

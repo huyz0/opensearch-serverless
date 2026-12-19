@@ -33,6 +33,7 @@ mod ledger;
 mod membership;
 mod nudge;
 mod oracle;
+mod outage_grace;
 mod peer_view;
 mod peers;
 mod reads;

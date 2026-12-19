@@ -7,7 +7,7 @@ use oss_blob::{BlobError, BlobResult, BlobStore, Emulator, ListPage, RegisterRea
 use oss_cluster::{LeaseClock, SystemClock};
 use oss_format::{NodeLease, NodeLogEpoch, lease_key};
 
-use super::{enrol, epochs, membership, refuse_duplicate};
+use super::{enrol, epochs, membership, refuse_duplicate, refuse_slow_group};
 use crate::boot::NodeConfig;
 use crate::meta_registers::MetaRegisters;
 
@@ -207,4 +207,30 @@ fn enrolment_is_retried_while_the_group_elects() {
     );
     let (_, made) = electing(1);
     assert!(enrol(&made, &lease, Duration::ZERO).is_err());
+}
+
+fn voter(ttl: &'static str, members: &'static str) -> NodeConfig {
+    NodeConfig::from_lookup(move |key| match key {
+        "OSS_STORE" => Some("fs".into()),
+        "OSS_FS_ROOT" | "serverless.state.dir" => Some(".".into()),
+        "OSS_NODE_ID" => Some("n1".into()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".into()),
+        "OSS_LEASE_TTL_MS" => Some(ttl.into()),
+        "serverless.state.enabled" => Some("true".into()),
+        "serverless.state.voters" => Some("1=n1@127.0.0.1:9300".into()),
+        "serverless.state.backend" | "serverless.state.metadata.backend" => Some("group".into()),
+        "serverless.state.membership.backend" => Some(members.into()),
+        _ => None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_group_too_slow_for_the_renewal_period_is_refused_with_leases_on_it() {
+    // An election (1 s) and a client deadline (5 s) against a 4 s renewal.
+    let refused = refuse_slow_group(&voter("12000", "group")).unwrap_err();
+    assert!(refused.to_string().contains("election_ticks"), "{refused}");
+    // A 20 s renewal has room, and leases in the bucket do not wait on it.
+    refuse_slow_group(&voter("60000", "group")).unwrap();
+    refuse_slow_group(&voter("12000", "blob")).unwrap();
 }

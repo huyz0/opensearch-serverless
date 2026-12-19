@@ -58,7 +58,10 @@ impl Membership {
     /// failing once one lands, even when what followed it failed.
     pub(super) fn note_renewal<T>(&self, renewed: &Result<T, ClusterError>, before: i64) {
         let failing = match renewed {
-            Ok(_) => false,
+            Ok(_) => {
+                self.note_return(before, self.clock.now_millis());
+                false
+            }
             Err(error) => self.own_expires_at_millis() == before && retryable(error),
         };
         self.renew_failing.store(failing, Ordering::Release);
