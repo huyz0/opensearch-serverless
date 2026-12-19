@@ -13,7 +13,7 @@
 use oss_blob::BlobStore;
 use oss_meta::{ClusterConfig, ConfigValue};
 
-use crate::settings::formed::FORMED;
+use crate::settings::formed::{FORMED, MEMBERS_FORMED};
 
 /// The backend `metadata_on_group` names.
 fn backend(metadata_on_group: bool) -> &'static str {
@@ -37,42 +37,95 @@ pub(crate) fn bucket_catalog(store: &dyn BlobStore, base: &str) -> Result<bool, 
     Ok(found)
 }
 
-/// Records this node's backend in `register` when it holds none, from
-/// `read`, the start's read of it; refuses a node whose backend differs
-/// from the one recorded. With no record, a node for the group first asks
-/// `bucket_catalog` whether the object store holds a catalog, and refuses
-/// when it does.
+/// Whether the object store under `base` holds a members index: a cluster
+/// that ran its leases there.
 ///
 /// # Errors
 ///
-/// The recorded backend is another, an unrecorded cluster has its catalog
-/// in the object store, or the register cannot be written.
+/// The store does not answer.
+pub(crate) fn bucket_members(store: &dyn BlobStore, base: &str) -> Result<bool, String> {
+    let key = oss_format::members_index_key(base).map_err(|e| e.to_string())?;
+    // ALLOC: one register's bytes, once in a cluster's life.
+    let mut buf = vec![0u8; 1 << 16];
+    // One read, once in a cluster's life: only a start with no record that
+    // would put the leases on the group asks.
+    let found = store
+        .read_register(&key, &mut buf)
+        .map_err(|e| format!("the object store's members index: {e}"))?;
+    Ok(found.is_some())
+}
+
+/// Where this node keeps its catalog and its leases, and how to tell
+/// whether the object store already holds each.
+pub(crate) struct Homes<'a> {
+    /// The catalog on the group.
+    pub catalog_on_group: bool,
+    /// The leases on the group.
+    pub members_on_group: bool,
+    /// Whether the bucket holds a catalog.
+    pub bucket_catalog: &'a dyn Fn() -> Result<bool, String>,
+    /// Whether the bucket holds a members index.
+    pub bucket_members: &'a dyn Fn() -> Result<bool, String>,
+}
+
+/// Records this node's backends in `register` when it holds none, from
+/// `read`, the start's read of it, in one write; refuses a node whose
+/// backends differ from the ones recorded. With no record, a node for the
+/// group first asks the bucket whether it holds what would be left behind,
+/// and refuses when it does.
+///
+/// # Errors
+///
+/// A recorded backend is another, an unrecorded cluster has its catalog or
+/// its leases in the object store, or the register cannot be written.
 pub(crate) fn settle(
     register: &ClusterConfig,
     read: ConfigValue,
-    (metadata_on_group, bucket_catalog): (bool, &dyn Fn() -> Result<bool, String>),
+    homes: &Homes<'_>,
     buf: &mut [u8],
 ) -> Result<(), String> {
-    let mine = backend(metadata_on_group);
-    if metadata_on_group && read.settings.get(FORMED).is_none() && bucket_catalog()? {
+    let catalog = backend(homes.catalog_on_group);
+    let members = backend(homes.members_on_group);
+    let move_note =
+        "Moving a cluster's metadata needs the cluster down and a copy that is not built";
+    if homes.catalog_on_group && read.settings.get(FORMED).is_none() && (homes.bucket_catalog)()? {
         return Err(format!(
             "this cluster keeps its index metadata in the object store and has no record \
-             of its backend, but this node has serverless.state.metadata.backend [{mine}]: \
-             set it to [blob]. Moving a cluster's metadata needs the cluster down and a \
-             copy that is not built"
+             of its backend, but this node has serverless.state.metadata.backend [{catalog}]: \
+             set it to [blob]. {move_note}"
+        ));
+    }
+    if homes.members_on_group
+        && read.settings.get(MEMBERS_FORMED).is_none()
+        && (homes.bucket_members)()?
+    {
+        return Err(format!(
+            "this cluster keeps its node leases in the object store and has no record of \
+             their backend, but this node has serverless.state.membership.backend [{members}]: \
+             set it to [blob]. {move_note}"
         ));
     }
     let formed = register
-        .set_once(FORMED, mine, read, buf)
+        .set_once_each(&[(FORMED, catalog), (MEMBERS_FORMED, members)], read, buf)
         .map_err(|e| format!("the cluster's metadata backend record: {e}"))?;
-    if formed == mine {
-        return Ok(());
+    let (Some(formed_catalog), Some(formed_members)) = (formed.first(), formed.get(1)) else {
+        return Err("the cluster's metadata backend record is incomplete".to_owned());
+    };
+    if formed_catalog != catalog {
+        return Err(format!(
+            "this cluster keeps its index metadata on [{formed_catalog}], but this node has \
+             serverless.state.metadata.backend [{catalog}]: set it to [{formed_catalog}] on \
+             every node. {move_note}"
+        ));
     }
-    Err(format!(
-        "this cluster keeps its index metadata on [{formed}], but this node has \
-         serverless.state.metadata.backend [{mine}]: set it to [{formed}] on every node. \
-         Moving a cluster's metadata needs the cluster down and a copy that is not built"
-    ))
+    if formed_members != members {
+        return Err(format!(
+            "this cluster keeps its node leases on [{formed_members}], but this node has \
+             serverless.state.membership.backend [{members}]: set it to [{formed_members}] on \
+             every node. {move_note}"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

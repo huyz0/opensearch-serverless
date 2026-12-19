@@ -263,8 +263,21 @@ pub const JOIN: StrSetting = StrSetting::new(
     "",
     Scope::Node,
     "Set on a new state node instead of `serverless.state.voters`: the group's current members as \
-     `id=node_id` pairs, each optionally `id=node_id@host:port`. The node starts with no configuration, never campaigns, and learns the \
-     group from its leader once an operator adds it as a learner under `serverless.state.id`.",
+     `id=node_id` pairs, each optionally `id=node_id@host:port`. The node starts with no \
+     configuration, never campaigns, and learns the group from its leader once an operator adds \
+     it as a learner under `serverless.state.id`.",
+);
+
+/// `serverless.state.membership.backend`: where node leases live.
+pub const MEMBERSHIP_BACKEND: StrSetting = StrSetting::new(
+    "serverless.state.membership.backend",
+    "blob",
+    Scope::Node,
+    "Where node leases, the members index and the lease digest are kept: `blob` for the object \
+     store, `group` for the state group (needs `serverless.state.metadata.backend: group` and an \
+     address for every voter, `id=node_id@host:port`). A quorum loss with leases on the group \
+     fences every node until the group is back. Set it the same on every node: the cluster \
+     records the first node's choice and a node set otherwise refuses to start.",
 );
 /// `serverless.state.id`: the id a joining replica takes.
 pub const ID: LongSetting = LongSetting::new(
@@ -293,6 +306,7 @@ pub static SETTINGS: &[&Setting] = &[
     PLATFORM_STABLE_MILLIS.setting(),
     BACKEND.setting(),
     METADATA_BACKEND.setting(),
+    MEMBERSHIP_BACKEND.setting(),
     ENABLED.setting(),
     TICK_MILLIS.setting(),
     ELECTION_TICKS.setting(),

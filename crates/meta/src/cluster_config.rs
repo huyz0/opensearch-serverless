@@ -162,17 +162,48 @@ impl ClusterConfig {
         first: ConfigValue,
         buf: &mut [u8],
     ) -> Result<String, MetaError> {
+        let mut held = self.set_once_each(&[(key, value)], first, buf)?;
+        // ALLOC: none; the one value asked for.
+        Ok(held.pop().unwrap_or_default())
+    }
+
+    /// [`Self::set_once`] for each `(key, value)` in one write: the values
+    /// the register holds, in order, each written where it held none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`].
+    pub fn set_once_each(
+        &self,
+        pairs: &[(&str, &str)],
+        first: ConfigValue,
+        buf: &mut [u8],
+    ) -> Result<Vec<String>, MetaError> {
         let mut seen = first;
         for _ in 0..ATTEMPTS {
-            if let Some(held) = seen.settings.get(key) {
-                return Ok(match held {
-                    oss_format::Setting::Value(v) => v.clone(),
-                    // ALLOC: a list where a value belongs, named as one.
-                    oss_format::Setting::List(items) => items.join(","),
-                });
+            // ALLOC: one entry a key asked for, a handful.
+            let missing: Vec<(&str, Option<&str>)> = pairs
+                .iter()
+                .filter(|(key, _)| seen.settings.get(key).is_none())
+                .map(|(key, value)| (*key, Some(*value)))
+                // ALLOC: as above.
+                .collect();
+            if missing.is_empty() {
+                // ALLOC: one value a key asked for, a handful.
+                return Ok(pairs
+                    .iter()
+                    .map(|(key, _)| match seen.settings.get(key) {
+                        Some(oss_format::Setting::Value(v)) => v.clone(),
+                        // ALLOC: a list where a value belongs, named as one.
+                        Some(oss_format::Setting::List(items)) => items.join(","),
+                        None => String::new(),
+                    })
+                    // ALLOC: as above.
+                    .collect());
             }
-            let mut settings = seen.settings;
-            settings.apply(&[(key, Some(value))])?;
+            // ALLOC: the register's settings, once a write.
+            let mut settings = seen.settings.clone();
+            settings.apply(&missing)?;
             let len = settings.write(buf)?;
             let bytes = buf.get(..len).unwrap_or_default();
             let outcome = if seen.generation == ABSENT_GENERATION {
@@ -185,8 +216,8 @@ impl ClusterConfig {
                     &self.store,
                     crate::change_hook::TOPIC_SETTINGS,
                 );
-                // ALLOC: the value written, once.
-                return Ok(value.to_owned());
+                seen.settings = settings;
+                continue;
             }
             seen = self.read(buf)?;
         }

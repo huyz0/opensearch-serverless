@@ -354,12 +354,13 @@ pub fn node_config(
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;
-    let bucket_catalog = || super::formation::bucket_catalog(store.as_ref(), &base);
-    let backend = (
-        config.state_role.metadata,
-        &bucket_catalog as &dyn Fn() -> _,
-    );
-    super::formation::settle(&register, read, backend, &mut buf)?;
+    let homes = super::formation::Homes {
+        catalog_on_group: config.state_role.metadata,
+        members_on_group: config.state_role.members,
+        bucket_catalog: &|| super::formation::bucket_catalog(store.as_ref(), &base),
+        bucket_members: &|| super::formation::bucket_members(store.as_ref(), &base),
+    };
+    super::formation::settle(&register, read, &homes, &mut buf)?;
     Ok((config, warned))
 }
 

@@ -46,6 +46,9 @@ pub struct StateSection {
     /// Whether the catalog's registers live in the group
     /// (`serverless.state.metadata.backend` is `group`).
     pub metadata: bool,
+    /// Whether node leases live in the group
+    /// (`serverless.state.membership.backend` is `group`).
+    pub members: bool,
     /// The members the voter or seed list gives an address for,
     /// `(node id, host:port)`: reached there when no live lease names them.
     pub addresses: Vec<(String, String)>,
@@ -106,12 +109,49 @@ pub(in crate::boot) fn read(
         voters => (settings::VOTERS.setting().key, voters),
     };
     let addresses = settings::parse_addresses(&listed).map_err(|e| format!("{named}: {e}"))?;
+    let members = members_on_group(or, (metadata, group.as_deref()), &addresses)?;
     Ok(StateSection {
         role,
         group,
         metadata,
+        members,
         addresses,
     })
+}
+
+/// Whether leases live in the group; refused without the catalog there or
+/// without an address for every listed member, by which voters are found
+/// while no live lease names them.
+fn members_on_group(
+    or: &dyn Fn(&str, &str) -> String,
+    (metadata, group): (bool, Option<&[(NodeId, String)]>),
+    addresses: &[(String, String)],
+) -> Result<bool, String> {
+    let key = settings::MEMBERSHIP_BACKEND.setting().key;
+    match or(key, "blob").as_str() {
+        "blob" => Ok(false),
+        "group" if !metadata => Err(format!(
+            "{key}=group needs {}=group",
+            settings::METADATA_BACKEND.setting().key
+        )),
+        "group" => {
+            let unaddressed: Vec<&str> = group
+                .unwrap_or_default()
+                .iter()
+                .map(|(_, node)| node.as_str())
+                .filter(|node| !addresses.iter().any(|(n, _)| n == node))
+                .collect();
+            if unaddressed.is_empty() {
+                Ok(true)
+            } else {
+                Err(format!(
+                    "{key}=group needs an address for every voter (id=node_id@host:port); \
+                     none for {unaddressed:?}"
+                ))
+            }
+        }
+        other => Err(format!("{key}: [{other}] is not blob or group")),
+    }
 }
 
 /// The configuration, or `None` when the role is off.
@@ -349,6 +389,44 @@ mod tests {
             ("serverless.state.voters", "1=a"),
             ("serverless.state.metadata.backend", "etcd"),
         ];
+        assert!(section(&bad).is_err());
+    }
+
+    #[test]
+    fn leases_on_the_group_need_the_catalog_there_and_every_voter_addressed() {
+        let section = |extra: &[(&str, &str)]| {
+            let mut vars: HashMap<String, String> = [
+                ("serverless.state.backend", "group"),
+                ("serverless.state.metadata.backend", "group"),
+                (
+                    "serverless.state.voters",
+                    "1=a@a:9300,2=b@b:9300,3=c@c:9300",
+                ),
+            ]
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+            for (k, v) in extra {
+                vars.insert((*k).to_owned(), (*v).to_owned());
+            }
+            let or =
+                |key: &str, default: &str| vars.get(key).cloned().unwrap_or(default.to_owned());
+            read(&or, "z")
+        };
+        assert!(!section(&[]).unwrap().members, "blob by default");
+        let on = [("serverless.state.membership.backend", "group")];
+        let ok = section(&on).unwrap();
+        assert!(ok.members);
+        assert_eq!(ok.addresses.len(), 3);
+        let mut catalog_off = on.to_vec();
+        catalog_off.push(("serverless.state.metadata.backend", "blob"));
+        assert!(section(&catalog_off).is_err());
+        let mut unaddressed = on.to_vec();
+        unaddressed.push(("serverless.state.voters", "1=a@a:9300,2=b,3=c@c:9300"));
+        let err = section(&unaddressed).unwrap_err();
+        assert!(err.contains("\"b\""), "{err}");
+        let mut bad = on.to_vec();
+        bad[0] = ("serverless.state.membership.backend", "s3");
         assert!(section(&bad).is_err());
     }
 }
