@@ -144,13 +144,22 @@ fn run(
 // Three voters on the default host settings and clocks, holding up to
 // 1 GiB of registers each.
 fn group(tag: &str) -> Cluster {
+    group_with(tag, Settings::default().snapshot_every)
+}
+
+/// [`group`] snapshotting every `snapshot_every` applied entries.
+fn group_with(tag: &str, snapshot_every: u64) -> Cluster {
     let timing = Timing {
         tick: Duration::from_millis(100),
         election: 10,
         heartbeat: 2,
         ..Timing::default()
     };
-    let cluster = Cluster::build(tag, Settings::default(), 0, 1 << 30, timing);
+    let settings = Settings {
+        snapshot_every,
+        ..Settings::default()
+    };
+    let cluster = Cluster::build(tag, settings, 0, 1 << 30, timing);
     cluster.wait("a leader", |c| c.leader().is_some());
     cluster
 }
@@ -224,11 +233,14 @@ fn rss() -> u64 {
 
 /// Registers written for the memory measurement: 32,768 of 5 KiB, 160 MiB.
 const HELD: usize = 32_768;
+/// Entries between the memory measurement's snapshots: a log cut eight
+/// times while it writes.
+const SNAPSHOT_EVERY: u64 = 4_096;
 
 #[test]
 #[ignore = "measurement, run by hand"]
 fn voter_memory_for_each_byte_of_registers() {
-    let cluster = group("costs-memory");
+    let cluster = group_with("costs-memory", SNAPSHOT_EVERY);
     let store = cluster.client();
     let _ = run(&store, "warm", MANIFEST, 4, 20);
     let before = rss();
@@ -255,6 +267,21 @@ fn voter_memory_for_each_byte_of_registers() {
         held / 1_048_576.0,
         grown / 1_048_576.0,
         grown / 3.0 / held,
+    );
+    // Once every voter's snapshot covers what it applied, its log is cut.
+    let compacted = Instant::now();
+    cluster.wait("every voter compacted", |c| {
+        (0..3).all(|i| {
+            c.status(i)
+                .is_some_and(|s| s.snapshot > 0 && s.applied - s.snapshot <= SNAPSHOT_EVERY)
+        })
+    });
+    let cut = rss().saturating_sub(before) as f64;
+    println!(
+        "memory after compaction ({:?}): process grew {:.0} MiB, {:.2} B a voter for each register byte",
+        compacted.elapsed(),
+        cut / 1_048_576.0,
+        cut / 3.0 / held,
     );
 }
 
