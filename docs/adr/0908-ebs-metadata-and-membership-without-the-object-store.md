@@ -173,3 +173,28 @@ Two independent reviews agreed. With leases on the group, boot as it stands read
   - epochs never reused across restarts;
   - a fresh-disk duplicate refused;
   - the `blob` path's metered requests unchanged.
+
+## Amendment: G4 measurements (2026-12-19)
+
+Measured by `crates/node/src/state_role/tests/idle/costs.rs` (docs/specs/metadata-on-state AC-37): one group of three voters in one process over the real signed transport, each on its own directory with fsync, default host settings and clocks; the bucket is the in-process emulator on the S3 profile (GET 20-30 ms, PUT 40-60 ms). A 1 ms hop is a sleep before every call, a stand-in for a round trip between zones. Release build on a 4-core sandbox: every number is provisional and relative.
+
+The first run found a defect: each 5 KiB write sent 116 to 1,030 replica messages and 1.2 to 2.7 MB, because the leader sent an entry again on every answer to an older append while a follower's sync was pending. The leader now treats what it sent as in flight and sends it again only when a follower refuses a gap (docs/specs/ebs-state-role AC-56). The figures below are after that change.
+
+| Register write, 5 KiB | p50 | p99 | Writes a second | CPU a write | Replica traffic a write |
+|---|---|---|---|---|---|
+| Group, no hop, 1 writer | 1.0 ms | 3.1 ms | 958 | 1.7 ms | 9.1 messages, 10.7 KB |
+| Group, no hop, 16 writers | 4.6 ms | 45 ms | 2,460 | 0.94 ms | 9.3 messages, 11.0 KB |
+| Group, 1 ms hop, 1 writer | 4.7 ms | 7.0 ms | 210 | 2.7 ms | 9.1 messages, 10.7 KB |
+| Group, 1 ms hop, 16 writers | 43 ms | 68 ms | 362 | 2.5 ms | 9.4 messages, 11.0 KB |
+| Group, 1 ms hop, 64 writers | 171 ms | 192 ms | 341 | 2.7 ms | 9.9 messages, 11.7 KB |
+| Bucket, 1 writer | 52 ms | 60 ms | 20 | 0.55 ms | one PUT |
+| Bucket, 64 writers | 50 ms | 60 ms | 1,138 | 0.05 ms | one PUT each |
+
+A 256 B value (a lease) costs the same messages and latency within a few percent, and about 0.9 KB of replica traffic.
+
+- **Publish latency.** A lone write on the group is about a tenth of the bucket's (7 ms against 60 ms at p99 with the hop). One group stops near 350 writes a second with a 1 ms hop: each leader sends to each follower one call at a time, so a group's rate is set by the round trip. At 16 writers a group's p99 (68 ms) is near the bucket's. The ADR's 4,000 publishes a second a cluster need commit registers spread over a dozen groups or more, which range placement (G5) gives; G2c keeps shard heads and commit registers in ranges, and sending more than one call at a time to a follower is a follow-up if one range runs hot.
+- **Cross-zone bytes.** About 2.1 times the value a write (two followers, plus about 350 B of framing), as estimated: 4,000 publishes of 5 KiB a second are about 43 MB/s, plus 5 KiB a write when the writer and the leader sit in different zones.
+- **CPU.** About 1 to 2.7 ms of process CPU a write for the client and three replicas together, against 0.05 to 0.55 ms for a bucket write's client: at 4,000 publishes a second, 4 to 11 cores across a cluster's voters. This is the cost the bucket's request bill buys back, and is reported with it as Huy's guard asks.
+- **Leases.** 20 renewals a second a cluster are under a tenth of one group's rate.
+- **Memory.** The voters held 2.1 bytes each for every byte of registers written (160 MiB of 5 KiB registers), with the log not yet compacted (a snapshot every 100,000 entries): the register set plus its log. The ADR's 20 to 40 GB a voter for every register becomes 40 to 80 GB until a snapshot, which is why range placement (G5) spreads ranges over a pool.
+- **Idle.** Measured with quiescing (ADR 0909, docs/specs/ebs-state-role AC-51): 400 idle groups on three nodes used 1.81 cores with quiescing off and 0.33 with it on.
