@@ -63,3 +63,5 @@ src/lease/membership/view.rs	new		borrowed membership inspection alongside the e
 src/lease/digest_pace.rs	new		the lease digest written twice a renewal period from a fleet size, its writer re-reading only leases due a renewal
 tests/leases/heads_on_state.rs	new		shard heads on a state store answer as on the bucket
 src/provider/seeds.rs	new		the seeds provider: views from seed addresses, then random peers (ADR 0908)
+src/lease/membership/home.rs	new		the register store the leases, members index, digest and verdict slots live in, and the two reads every lease path shares; the Java keeps them in the bucket only
+tests/leases/on_state.rs	new		a membership over a register store: same answers with nothing in the bucket, and the bucket path request-identical

@@ -25,7 +25,9 @@ fn retry_unavailable_branch_peers_without_downgrading_the_cut() {
         _ => None,
     })
     .unwrap();
-    recover(&restarted, &config);
+    let shared: Arc<dyn BlobStore> = Arc::new(restarted.clone());
+    let leases = crate::meta_registers::MetaRegisters::default().lease_state(&shared);
+    recover(&restarted, leases.as_ref(), &config);
     assert!(restarted.recovery_due());
     let mut pending = 0;
     restarted

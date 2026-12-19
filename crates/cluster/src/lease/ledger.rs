@@ -43,7 +43,7 @@ impl Membership {
         let mut buf = vec![0u8; MAX_VERDICTS_BYTES];
         let now = u64::try_from(self.clock.now_millis()).unwrap_or(0);
         for _ in 0..ATTEMPTS {
-            let (generation, mut times) = match self.store.read_register(&key, &mut buf)? {
+            let (generation, mut times) = match self.store.read(&key, &mut buf)? {
                 Some(read) => (
                     read.generation,
                     // A length past the buffer is a corrupt register, never an empty one.
@@ -72,9 +72,9 @@ impl Membership {
             let len = encode_verdicts(&times, &mut buf)?;
             let value = buf.get(..len).unwrap_or_default();
             let outcome = if generation == ABSENT_GENERATION {
-                self.store.create_register(&key, value)?
+                self.store.create(&key, value)?
             } else {
-                self.store.swap_register(&key, generation, value)?
+                self.store.swap(&key, generation, value)?
             };
             if let SwapOutcome::Applied(_) = outcome {
                 return Ok(true);

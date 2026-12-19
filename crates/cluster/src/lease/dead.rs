@@ -76,7 +76,7 @@ impl Membership {
                 return DeadOutcome::Failed;
             };
             let value = write.get(..len).unwrap_or_default();
-            match self.store.swap_register(&key, generation, value) {
+            match self.store.swap(&key, generation, value) {
                 Ok(SwapOutcome::Applied(_)) => {
                     revoked_here = true;
                     decided = true;

@@ -72,7 +72,7 @@ fn the_default_keeps_registers_in_the_object_store() {
     assert!(!d.registers_elsewhere());
     assert_eq!(
         format!("{registers:?}"),
-        r#"MetaRegisters { catalog: "object store", config: "object store", shards: "object store" }"#
+        r#"MetaRegisters { catalog: "object store", config: "object store", members: "object store", shards: "object store" }"#
     );
 }
 
@@ -96,7 +96,7 @@ fn registers_held_elsewhere_never_land_in_the_object_store() {
     assert!(Arc::ptr_eq(registers.catalog_elsewhere().unwrap(), &state));
     assert_eq!(
         format!("{registers:?}"),
-        r#"MetaRegisters { catalog: "elsewhere", config: "elsewhere", shards: "elsewhere" }"#
+        r#"MetaRegisters { catalog: "elsewhere", config: "elsewhere", members: "elsewhere", shards: "elsewhere" }"#
     );
 }
 
@@ -329,4 +329,77 @@ fn the_shards_registers_stay_in_the_bucket_with_the_catalog_held() {
                 .is_none()
         );
     });
+}
+
+fn members(registers: &MetaRegisters, blob: &Arc<dyn BlobStore>) -> Membership {
+    let config = LeaseConfig {
+        ttl_millis: 30_000,
+        max_members: 4,
+        conditional_deletes: false,
+    };
+    let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
+    registers
+        .membership(Arc::clone(blob), BASE, clock, config)
+        .unwrap()
+}
+
+/// Node `id`'s lease naming write-log epoch 3.
+fn lease_with_a_log(id: &str) -> oss_format::NodeLease {
+    let mut lease = oss_format::NodeLease::new(id, &format!("e{id}"), &format!("a{id}"), 0);
+    lease.node_log.push(oss_format::NodeLogEpoch {
+        epoch: 3,
+        trim: 0,
+        landed: 0,
+    });
+    lease
+}
+
+#[test]
+fn leases_held_elsewhere_are_written_and_read_there_only() {
+    let blob = bucket();
+    let key = oss_format::lease_key(BASE, "n2").unwrap();
+    members(&MetaRegisters::default(), &blob)
+        .renew(&lease_with_a_log("n2"))
+        .unwrap();
+    assert!(
+        on_bucket(&*blob, &key),
+        "the default keeps leases in the bucket"
+    );
+
+    let blob = bucket();
+    let (state, registers) = held();
+    let n2 = members(&registers, &blob);
+    n2.renew(&lease_with_a_log("n2")).unwrap();
+    assert!(has(&*state, &key));
+    assert!(!on_bucket(&*blob, &key));
+    assert!(Arc::ptr_eq(&registers.lease_state(&blob), &state));
+    let n1 = members(&registers, &blob);
+    let live = n1.refresh().unwrap().live;
+    assert_eq!(live.len(), 1, "a peer reads the lease where it was written");
+}
+
+#[test]
+fn a_successor_reads_a_dead_writers_epochs_where_its_lease_is() {
+    let blob = bucket();
+    let (_, registers) = held();
+    members(&registers, &blob)
+        .renew(&lease_with_a_log("n2"))
+        .unwrap();
+    let held =
+        crate::writer::Takeover::from_leases(&registers, Arc::clone(&blob), BASE, "n1", 1, 1 << 20);
+    assert!(
+        held.predecessors.of("n2").unwrap().is_some(),
+        "the successor finds n2's log through its lease"
+    );
+    // Over the bucket's registers the same lease is not there: no log to
+    // replay, which is why every reader takes the leases' home.
+    let bucket_only = crate::writer::Takeover::from_leases(
+        &MetaRegisters::default(),
+        Arc::clone(&blob),
+        BASE,
+        "n1",
+        1,
+        1 << 20,
+    );
+    assert!(bucket_only.predecessors.of("n2").unwrap().is_none());
 }

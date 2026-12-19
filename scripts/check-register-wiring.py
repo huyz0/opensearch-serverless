@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A node builds every store over the deployment's registers in one place.
 
-The catalog, its change stripes, the cluster configuration, points in time,
+The catalog, its change stripes, the cluster configuration, the node leases,
+points in time,
 snapshot captures and restores, shard heads, bucket manifests, commit
 registers and the reader's pooled store each have a constructor that keeps
 their registers in the object store. A node whose registers live elsewhere
@@ -24,18 +25,20 @@ from checklib import read, report, tracked
 CONSTRUCTOR = re.compile(
     r"\b(DescriptorStore|ChangeStripes|ClusterConfig|PointInTimeStore|SnapshotTaker"
     r"|SnapshotRestorer|ShardHeadStore|HeadRegisters|HeadWriters|BucketStore"
-    r"|CommitReferences|BlobState|PooledStore|ShardPublisher)::new\b"
+    r"|CommitReferences|BlobState|PooledStore|ShardPublisher|Membership)::new\b"
 )
 RENAMED = re.compile(
     r"\b(DescriptorStore|ChangeStripes|ClusterConfig|PointInTimeStore|SnapshotTaker"
     r"|SnapshotRestorer|ShardHeadStore|HeadRegisters|HeadWriters|BucketStore"
-    r"|CommitReferences|BlobState|PooledStore|ShardPublisher) as \w"
+    r"|CommitReferences|BlobState|PooledStore|ShardPublisher|Membership) as \w"
 )
 DEFAULT = re.compile(r"\bMetaRegisters::default\(\)")
 # Where a node may name the object store's own registers: boot (until a
 # setting names another home), the read of the cluster configuration
-# before boot, and the assembly's defaults for tests.
+# before boot, the branch command line (run outside a node, it reads its
+# source's leases in the bucket), and the assembly's defaults for tests.
 DEFAULT_SITES = {
+    "crates/node/src/boot/checkpoint/offline.rs",
     "crates/node/src/boot/mod.rs",
     "crates/node/src/boot/persisted.rs",
     "crates/node/src/assemble_config.rs",

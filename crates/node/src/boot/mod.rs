@@ -19,6 +19,7 @@ mod hints;
 mod ip2geo_loop;
 mod ism_loop;
 mod join;
+mod leases;
 mod limits;
 mod loops;
 mod node_impl;
@@ -42,9 +43,7 @@ use std::time::{Duration, Instant};
 use std::{net::TcpListener, sync::Arc};
 
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
-use oss_cluster::{
-    EarlyRevoke, LeaseClock, LeaseConfig, LivenessOracle, Membership, SystemClock, TcpProbe,
-};
+use oss_cluster::{EarlyRevoke, LeaseClock, LivenessOracle, Membership, SystemClock, TcpProbe};
 use oss_meta::DeleteMode;
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
@@ -71,7 +70,7 @@ pub use error::BootError;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
-use support::{Held, INCARNATION_WINDOW, REPLAY_BUFFER, cluster, earlier_epochs, usage_of};
+use support::{Held, INCARNATION_WINDOW, REPLAY_BUFFER, cluster, usage_of};
 
 /// The buffer a descriptor, a head or a lease is read through.
 const READ_BUFFER: usize = 1 << 20;
@@ -93,23 +92,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
     let source = mount.source(&budget);
     let max_members = checkpoint::capacity(source);
-    let membership = Arc::new(
-        Membership::new(
-            Arc::clone(&store),
-            &config.base,
-            Arc::clone(&clock),
-            LeaseConfig {
-                ttl_millis: config.lease_ttl_millis,
-                max_members,
-                conditional_deletes: false,
-            },
-        )
-        .map_err(cluster)?,
-    );
-    membership.set_takeover_probe(config.early_revoke);
+    let registers = crate::meta_registers::MetaRegisters::default();
+    let (membership, inherited) =
+        leases::membership((config, &registers), &store, &clock, max_members)?;
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-    // The epochs an earlier process left in this node's lease: written above, named in every lease.
-    let inherited = earlier_epochs(store.as_ref(), &config.base, &config.node_id)?;
     let first_epoch = support::next_epoch(&inherited);
 
     // The transport listens before the lease names its address; its answers wait for the roles.
@@ -169,7 +155,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .unwrap_or_else(|| transport_server.address().to_string());
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
-    let registers = crate::meta_registers::MetaRegisters::default();
     let catalog = || {
         (registers.descriptors(Arc::clone(&store), &config.base, DeleteMode::Tombstone))
             .map_err(cluster)
@@ -460,15 +445,19 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let tombstones =
         support::tombstone_pass((config, &registers), &store, &budget, Arc::clone(&clock));
     // ALLOC: one configuration for a source janitor, independent of branch count.
-    let recovery_config = mount.collector.as_ref().map(|_| config.clone());
+    let recovery = mount
+        .collector
+        .as_ref()
+        .map(|_| (config.clone(), registers.lease_state(&store)));
     let dead_logs = Renewal::spawn_named("dead-log-pass", node_config.janitor_every, move || {
         if let Some(snapshot) = mailbox.take() {
             live_members.set(Arc::clone(&snapshot.live));
             let _ = collecting.run(&snapshot, dry_run);
             let _ = tombstones.run(&snapshot.live);
-            if !dry_run && let (Some(source), Some(settings)) = (&mount.collector, &recovery_config)
+            if !dry_run
+                && let (Some(source), Some((settings, leases))) = (&mount.collector, &recovery)
             {
-                branch::recover(source, settings);
+                branch::recover(source, leases.as_ref(), settings);
             }
             branch::collect(mount.collector.as_ref(), dry_run);
         }

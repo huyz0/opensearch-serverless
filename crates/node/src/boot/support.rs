@@ -4,7 +4,7 @@ mod ramp_feed;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_blob::BlobStore;
+use oss_blob::{BlobStore, state::StateStore};
 use oss_cluster::{LeaseClock, lease::Membership};
 use oss_format::{NodeLease, NodeLogEpoch};
 use oss_mem::MemoryBudget;
@@ -68,14 +68,14 @@ pub(super) fn next_epoch(epochs: &[NodeLogEpoch]) -> u64 {
 /// The write-log epochs the lease register of `node_id` names; none when
 /// there is no register.
 pub(super) fn earlier_epochs(
-    store: &dyn BlobStore,
+    store: &dyn StateStore,
     base: &str,
     node_id: &str,
 ) -> Result<Vec<NodeLogEpoch>, BootError> {
     let key = oss_format::lease_key(base, node_id).map_err(cluster)?;
     // ALLOC: one buffer, once a node.
     let mut buf = vec![0u8; LEASE_BUFFER];
-    let Some(read) = store.read_register(&key, &mut buf).map_err(cluster)? else {
+    let Some(read) = store.read(&key, &mut buf).map_err(cluster)? else {
         return Ok(Vec::new());
     };
     let bytes = buf.get(..read.len).unwrap_or_default();

@@ -47,7 +47,13 @@ fn a_dead_nodes_log_is_collected_once_a_successor_has_published_all_of_it() {
         Arc::new(LivenessOracle::new(Arc::clone(&later))),
     )
     .expect("heads");
-    let logs = StoreNodeLogs::new(Arc::clone(&dynstore), "", "node-2", 2);
+    let logs = StoreNodeLogs::new(
+        &MetaRegisters::default(),
+        Arc::clone(&dynstore),
+        "",
+        "node-2",
+        2,
+    );
     let commits = StoreCommits::new(&MetaRegisters::default(), Arc::clone(&dynstore), "");
     let clock = || SystemClock.now_millis().saturating_add(HOUR);
     let mut buf = vec![0u8; 1 << 16];

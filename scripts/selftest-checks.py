@@ -207,6 +207,8 @@ CASES = [
      {"crates/node/src/fresh.rs": "impl X {\n    #[cfg(test)]\n    fn h() {}\n    fn real() { ShardHeadStore::new(a) }\n}\n"}),
     (["check-register-wiring.py"], "a register store imported under another name",
      {"crates/node/src/fresh.rs": "use oss_meta::DescriptorStore as Catalog;\n"}),
+    (["check-register-wiring.py"], "a node file building a membership over the bucket",
+     {"crates/node/src/fresh.rs": "let m = Membership::new(store, base, clock, config)?;\n"}),
     (["check-register-wiring.py"], "the object store's registers named outside boot",
      {"crates/node/src/fresh.rs": "let r = MetaRegisters::default();\n"}),
     (["check-harness.py"], "check script nothing runs", {"scripts/check-orphan.py": ""}),
