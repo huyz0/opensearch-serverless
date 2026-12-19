@@ -282,3 +282,105 @@ fn an_old_voter_that_survived_follows_the_restored_ones_and_loses_its_later_writ
         other => panic!("{other:?}"),
     }
 }
+
+// The marker is one short line.
+#[allow(clippy::disallowed_methods)]
+fn marker_set(state: &Path) -> String {
+    std::fs::read_to_string(oss_node::state_role::restored_marker(state))
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+// docs/specs/ebs-state-role AC-50: a voter whose boot stopped in the middle
+// of a restore. One stopped after seeding every group of an older set but
+// before its restore marker, with a download left in its scratch directory:
+// its next boot clears all of it and restores the set it is told. One
+// stopped after its restore marker but before its boot marker: its next
+// boot keeps what it restored (its replicas may have voted) and ignores
+// the setting. With a third, fresh voter they elect and serve the set.
+#[test]
+fn a_boot_that_stopped_inside_a_restore_is_redone_before_its_marker_and_kept_after() {
+    let backups = TempDir::new("state-backup-store-crash");
+    let target = [
+        ("serverless.state.backup.store", "fs".to_owned()),
+        (
+            "serverless.state.backup.fs.location",
+            backups.path().display().to_string(),
+        ),
+    ];
+    let sets = FsStore::new(backups.path()).unwrap();
+    let mut backing = target.to_vec();
+    backing.push(("serverless.state.backup.enabled", "true".to_owned()));
+    backing.push((
+        "serverless.state.backup.interval_millis",
+        "10000".to_owned(),
+    ));
+    let root = TempDir::new("state-backup-bucket-crash");
+    let (first, second) = {
+        let nodes = cluster(root.path(), &backing);
+        assert!(matches!(
+            ask(&nodes, root.path(), 2, &create("k", 7)),
+            Reply::Swap(_)
+        ));
+        let until = Instant::now().checked_add(Duration::from_secs(90)).unwrap();
+        while latest(&sets).is_none() {
+            assert!(Instant::now() < until, "no backup set was written");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let first = latest(&sets).unwrap();
+        assert!(matches!(
+            ask(&nodes, root.path(), 2, &create("k2", 8)),
+            Reply::Swap(_)
+        ));
+        while latest(&sets).is_none_or(|s| s == first) {
+            assert!(Instant::now() < until, "no second set was written");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        (first, latest(&sets).unwrap())
+    };
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(backups.path()).unwrap());
+    let from = oss_node::state_role::BackupTarget::new(store, "");
+    let dirs: Vec<TempDir> = ["a", "b", "c"]
+        .iter()
+        .map(|id| TempDir::new(&format!("state-backup-crash-{id}")))
+        .collect();
+    let state = |i: usize| dirs[i].path().join("state");
+    let max = oss_state::Config::default().max_bytes;
+    // a: every group of the first set seeded, no restore marker, a
+    // download left behind.
+    oss_node::state_role::restore(&from, first, &state(0), 1, &[1, 2, 3], max).unwrap();
+    std::fs::remove_file(oss_node::state_role::restored_marker(&state(0))).unwrap();
+    let scratch = dirs[0].path().join("state.restore");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("g2"), b"half a download").unwrap();
+    // b: the first set restored, marker written, never booted.
+    oss_node::state_role::restore(&from, first, &state(1), 2, &[1, 2, 3], max).unwrap();
+    let root2 = TempDir::new("state-backup-bucket-crash2");
+    bucket(root2.path());
+    let mut restoring = target.to_vec();
+    restoring.push(("serverless.state.backup.restore_set", second.to_string()));
+    let nodes: Vec<(Node, TempDir)> = ["a", "b", "c"]
+        .iter()
+        .zip(&dirs)
+        .map(|(id, dir)| {
+            let node = boot_in(root2.path(), id, dir.path(), &restoring);
+            (node, TempDir::new("state-backup-unused"))
+        })
+        .collect();
+    assert_eq!(marker_set(&state(0)), format!("set {second}"), "redone");
+    assert!(!scratch.exists());
+    assert_eq!(marker_set(&state(1)), format!("set {first}"), "kept");
+    assert_eq!(marker_set(&state(2)), format!("set {second}"));
+    match ask(&nodes, root2.path(), 2, &get("k2")) {
+        Reply::Value(Some((generation, v))) => {
+            assert_eq!(v, b"v");
+            assert!(generation > 1 << 40);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        ask(&nodes, root2.path(), 2, &create("after", 9)),
+        Reply::Swap(_)
+    ));
+}

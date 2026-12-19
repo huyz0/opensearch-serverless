@@ -2,7 +2,9 @@
 //! upload and restore code on an fs store: time and peak memory of each
 //! step. A measurement, run by hand in release:
 //! `cargo test --release -p oss-node --features reader,writer,coordinator
-//! --lib group_near_the_cap -- --ignored --nocapture`.
+//! --lib group_near_the_cap -- --ignored --nocapture`, and its RustFS twin
+//! with `RUSTFS_BIN` naming the vendor binary (the S3 client streaming a
+//! 1 GiB object both ways, which the fs store does not exercise).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -58,12 +60,46 @@ fn propose(h: &mut Host, req: u64, op: Op) -> Reply {
         .expect("a reply")
 }
 
+#[path = "../../../tests/server/rustfs_rig.rs"]
+mod rustfs_rig;
+
 #[test]
-#[ignore = "measurement: about 1 GiB on disk and 3 GiB of memory"]
+#[ignore = "measurement: about 1 GiB on disk and 1 GiB of memory"]
 fn group_near_the_cap_backs_up_and_restores() {
     let base = std::env::temp_dir().join(format!("oss-state-scale-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    let keys = (Config::default().max_bytes - (16 << 20)) / (VALUE + 16);
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(base.join("bucket")).unwrap());
+    measure(&base, store, "fs");
+}
+
+#[test]
+#[ignore = "twin: run by hand with RUSTFS_BIN"]
+fn group_near_the_cap_backs_up_and_restores_on_rustfs() {
+    let Some((_server, endpoint)) = rustfs_rig::start("state-scale") else {
+        println!("skipped: RUSTFS_BIN is not set");
+        return;
+    };
+    let base = std::env::temp_dir().join(format!("oss-state-scale-s3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let store: Arc<dyn BlobStore> = Arc::new(
+        oss_blob::S3Store::new(oss_blob::S3Config::new(
+            &endpoint,
+            "state-scale",
+            "us-east-1",
+            oss_blob::Credentials::new(rustfs_rig::RUSTFS_ACCESS, rustfs_rig::RUSTFS_SECRET),
+        ))
+        .unwrap(),
+    );
+    measure(&base, store, "rustfs");
+}
+
+// Seeds a group at the cap, backs it up to `store` and restores it.
+fn measure(base: &std::path::Path, store: Arc<dyn BlobStore>, on: &str) {
+    let keys = Config::default()
+        .max_bytes
+        .saturating_sub(16 << 20)
+        .checked_div(VALUE.saturating_add(16))
+        .unwrap_or(0);
     let mut kv = Kv::new(Config::default().max_bytes);
     let value = vec![7u8; VALUE];
     for i in 0..keys {
@@ -80,7 +116,6 @@ fn group_near_the_cap_backs_up_and_restores() {
         &Kv::new(1 << 20),
     )
     .unwrap();
-    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(base.join("bucket")).unwrap());
     let target = Target::new(Arc::clone(&store), "bk");
     let _ = peak_mib();
     // Back up: one write past the seed, then a forced snapshot and upload.
@@ -157,7 +192,7 @@ fn group_near_the_cap_backs_up_and_restores() {
     }
     assert_eq!(back.raft().role(), Role::Leader);
     println!(
-        "group {keys} registers, {} MiB in memory, snapshot {} MiB",
+        "{on}: group {keys} registers, {} MiB in memory, snapshot {} MiB",
         bytes >> 20,
         len >> 20
     );
@@ -167,5 +202,5 @@ fn group_near_the_cap_backs_up_and_restores() {
     println!("restore: {restored:.2?}, peak {restore_peak} MiB");
     println!("open restored: {reopened:.2?}, peak {reopen_peak} MiB");
     drop(back);
-    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(base);
 }
