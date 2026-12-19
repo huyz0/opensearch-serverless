@@ -34,6 +34,13 @@ pub trait OwnKeep: Send + Sync {
     /// generation, as a holder does on a release; whether it did.
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool;
 
+    /// Lets go of the one set kept for the commit `ask` names (its term and
+    /// generation), which this node can no longer publish; whether it did.
+    /// Kept by default (test fakes).
+    fn drop_own(&self, _ask: &CopyConfirmRequest) -> bool {
+        false
+    }
+
     /// [`Self::keep_own`], and whether the copy may count towards the
     /// commit's copies (false once this node drains: kept as the source
     /// holders copy from, never counted). The default, always counted, is
@@ -82,6 +89,10 @@ impl OwnKeep for Holder {
 
     fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
         Holder::release_own(self, ask)
+    }
+
+    fn drop_own(&self, ask: &CopyConfirmRequest) -> bool {
+        Holder::drop_own(self, ask)
     }
 
     fn keep_own_counted(
@@ -199,7 +210,13 @@ impl ShardGate {
         source: &dyn RangeSource,
     ) -> Option<bool> {
         // A successor's first keep builds on the set it opened from.
+        // A take's key holds the published commit (a retake's take may
+        // join an own set at it): never dropped as a retaken set.
+        if let Some(taken) = self.gates.own.seeds.key_of(&self.uuid, self.shard) {
+            self.state().taken = Some(taken);
+        }
         let own = self.state().own.clone();
+        let mine = own.is_some();
         let last = own.or_else(|| {
             let (kept, sources) = self.gates.own.seeds.take(&self.uuid, self.shard)?;
             // Let go of after the first publish, unless it asks them.
@@ -228,7 +245,33 @@ impl ShardGate {
             ephemeral: OWN.to_owned(),
             files: held_after(last.as_ref(), OWN, key, all),
         });
+        if kept.is_some() && mine {
+            self.drop_retaken(keep, last.as_ref(), key);
+        }
         kept
+    }
+
+    /// Lets go of the set this node last kept as its own when the commit at
+    /// `key` was kept over the same generation at a newer term: the node
+    /// took the shard again (its earlier writer let go first), so the
+    /// earlier commit can never publish, and each retake that falls short
+    /// would otherwise pin one more whole copy until the disk is full. Never
+    /// a seed, nor the key a take kept the published commit at: that set
+    /// holds the commit readers open now.
+    fn drop_retaken(&self, keep: &dyn OwnKeep, last: Option<&Remembered>, key: Key) {
+        let taken = self.state().taken;
+        let Some(last) = last
+            .filter(|l| l.key.1 == key.1 && l.key.0 < key.0 && taken.is_none_or(|t| t != l.key))
+        else {
+            return;
+        };
+        let ask = holder::request(self, last.key, None, Vec::new());
+        if keep.drop_own(&ask) {
+            self.gates
+                .stats
+                .own_released
+                .fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// The commit at `key` was published with the writer's own copy kept:

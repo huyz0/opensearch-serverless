@@ -39,6 +39,8 @@ struct OwnCopier {
     peer_untils: Mutex<Vec<Option<std::time::Instant>>>,
     /// Copies from named sources succeed.
     peers_hold: std::sync::atomic::AtomicBool,
+    /// The single sets let go of.
+    dropped: Mutex<Vec<(String, CommitKey)>>,
 }
 
 impl CopyFiles for OwnCopier {
@@ -92,6 +94,11 @@ impl CopyFiles for OwnCopier {
     fn release(&self, _: &str, _: u64) -> Result<(), CopyFailure> {
         Ok(())
     }
+
+    fn drop_set(&self, shard: &str, key: CommitKey) -> Result<(), CopyFailure> {
+        self.dropped.lock().unwrap().push((shard.to_owned(), key));
+        Ok(())
+    }
 }
 
 fn holder() -> (Holder, Arc<OwnCopier>, Arc<FakeState>, Arc<Gated>) {
@@ -109,6 +116,7 @@ fn holder() -> (Holder, Arc<OwnCopier>, Arc<FakeState>, Arc<Gated>) {
         fail: Mutex::default(),
         peer_untils: Mutex::default(),
         peers_hold: std::sync::atomic::AtomicBool::new(false),
+        dropped: Mutex::default(),
     });
     let node = Arc::new(FakeState::default());
     let holder = Holder::new(
@@ -301,4 +309,29 @@ fn a_keep_on_node_disks_naming_no_index_is_refused_unrecorded() {
     );
     assert!(copier.kept.lock().unwrap().is_empty(), "nothing copied");
     assert!(recorded(&state).is_empty(), "nothing recorded");
+}
+
+// docs/specs/metadata-on-state AC-44
+#[test]
+fn a_dropped_own_set_names_its_shard_and_key_and_a_bad_uuid_drops_nothing() {
+    let (holder, copier, _node, state) = holder();
+    let mut retaken = ask(3);
+    retaken.term = 2;
+    retaken.generation = 9;
+    assert!(holder.drop_own(&retaken));
+    let shard = format!("{}/3", retaken.index_uuid);
+    assert_eq!(
+        *copier.dropped.lock().unwrap(),
+        [(
+            shard,
+            CommitKey {
+                term: 2,
+                generation: 9
+            }
+        )]
+    );
+    retaken.index_uuid = "a/b".to_owned();
+    assert!(!holder.drop_own(&retaken));
+    assert_eq!(copier.dropped.lock().unwrap().len(), 1);
+    assert!(recorded(&state).is_empty(), "a drop records nothing");
 }

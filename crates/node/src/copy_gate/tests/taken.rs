@@ -16,7 +16,7 @@ use oss_transport::actions::copy_confirm::{CopyConfirmRequest, Refusal};
 use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
 
 use super::{LONG, NOW, Scripted, entries, fleet, gates, lease};
-use crate::copy_gate::{CopyGates, Mode, OwnKeep, STANDBY_DEADLINE, TAKEN_DEADLINE};
+use crate::copy_gate::{CopyGates, Mode, OwnKeep, STANDBY_DEADLINE, ShardGate, TAKEN_DEADLINE};
 
 struct Directory;
 
@@ -37,6 +37,8 @@ struct Keeper {
     own: Mutex<Vec<CopyConfirmRequest>>,
     taken: Mutex<Vec<(CopyConfirmRequest, Option<std::time::Instant>)>>,
     refuse: Option<Refusal>,
+    /// The own sets let go of, by term and generation.
+    dropped: Mutex<Vec<(u64, u64)>>,
 }
 
 impl OwnKeep for Keeper {
@@ -46,6 +48,14 @@ impl OwnKeep for Keeper {
     }
 
     fn release_own(&self, _: &CopyConfirmRequest) -> bool {
+        true
+    }
+
+    fn drop_own(&self, ask: &CopyConfirmRequest) -> bool {
+        self.dropped
+            .lock()
+            .unwrap()
+            .push((ask.term, ask.generation));
         true
     }
 
@@ -83,6 +93,7 @@ fn linked(
         own: Mutex::default(),
         taken: Mutex::default(),
         refuse,
+        dropped: Mutex::default(),
     });
     assert!(gates.set_own_keep(Arc::clone(&keeper) as Arc<dyn OwnKeep>));
     assert!(gates.set_index_on_disks(Box::new(|_, _| Some(true))));
@@ -355,6 +366,7 @@ fn observing_gate_short(mode: Mode) {
         own: Mutex::default(),
         taken: Mutex::default(),
         refuse: None,
+        dropped: Mutex::default(),
     });
     assert!(gates.set_own_keep(keeper as Arc<dyn OwnKeep>));
     assert!(gates.set_index_on_disks(Box::new(|_, _| Some(true))));
@@ -380,5 +392,48 @@ fn observing_gate_short(mode: Mode) {
     assert!(
         link.sent()[before..].iter().all(|(_, r)| !r.release),
         "nothing released after a short round"
+    );
+}
+
+/// Keeps commit `(term, generation)` through `gate` as the writer would.
+fn publish_at(gate: &ShardGate, (term, generation): (u64, u64)) -> GateVerdict {
+    let entries = entries(&["_0.cfs", "_1.cfs"]);
+    gate.confirm(
+        &GateCommit {
+            term,
+            generation,
+            entries: &entries,
+            source: Some(&Directory),
+        },
+        LONG,
+    )
+}
+
+// docs/specs/metadata-on-state AC-44
+#[test]
+fn a_retake_never_lets_go_of_the_set_a_take_kept_the_published_commit_at() {
+    let (gates, keeper) = rig(fleet(), None);
+    // The first publish after a take goes over the taken key's generation
+    // at a newer term: the taken set holds the published commit.
+    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
+    gates.seed_taken(&AT, seed);
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert_eq!(publish_at(&gate, (3, 7)), GateVerdict::Enough);
+    assert!(keeper.dropped.lock().unwrap().is_empty(), "the seed went");
+    // Taken again at the same key: the own set at 3 can never publish.
+    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
+    gates.seed_taken(&AT, seed);
+    assert_eq!(publish_at(&gate, (4, 7)), GateVerdict::Enough);
+    assert_eq!(*keeper.dropped.lock().unwrap(), [(3, 7)]);
+    // An own set at the key a take joined holds the published commit too.
+    let (gates, keeper) = rig(fleet(), None);
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert_eq!(publish_at(&gate, (2, 7)), GateVerdict::Enough);
+    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
+    gates.seed_taken(&AT, seed);
+    assert_eq!(publish_at(&gate, (3, 7)), GateVerdict::Enough);
+    assert!(
+        keeper.dropped.lock().unwrap().is_empty(),
+        "the taken key went"
     );
 }

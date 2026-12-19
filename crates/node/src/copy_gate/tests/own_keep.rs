@@ -69,6 +69,15 @@ impl OwnKeep for Keeper {
         self.log.lock().unwrap().push(line);
         true
     }
+
+    fn drop_own(&self, ask: &CopyConfirmRequest) -> bool {
+        let line = format!(
+            "drop {}/{} at {}/{}",
+            ask.index_uuid, ask.shard, ask.term, ask.generation
+        );
+        self.log.lock().unwrap().push(line);
+        true
+    }
 }
 
 struct Rig {
@@ -414,4 +423,46 @@ fn a_draining_writer_keeps_its_own_copy_as_a_source_and_never_counts_it() {
     assert!(gate.ready(), "the writer's copy counts again");
     r.keeper.draining.store(true, Ordering::Relaxed);
     assert_eq!(publish(&gate, Some(&Directory)), GateVerdict::Short);
+}
+
+fn keep_at(gate: &ShardGate, (term, generation): (u64, u64)) -> GateVerdict {
+    let entries = entries(&["_0.cfs"]);
+    gate.confirm(
+        &GateCommit {
+            term,
+            generation,
+            entries: &entries,
+            source: Some(&Directory),
+        },
+        LONG,
+    )
+}
+
+fn dropped(r: &Rig) -> Vec<String> {
+    let log = r.log.lock().unwrap();
+    log.iter()
+        .filter(|l| l.starts_with("drop"))
+        .cloned()
+        .collect()
+}
+
+// docs/specs/metadata-on-state AC-44
+#[test]
+fn a_retake_over_the_same_generation_lets_go_of_the_writers_earlier_own_set() {
+    let r = rig(Some(true), None, true);
+    keep_at(&r.gate, (2, 10));
+    keep_at(&r.gate, (3, 10));
+    assert_eq!(dropped(&r), ["drop u1/0 at 2/10"]);
+    // A later generation, or the same commit asked again, keeps the set.
+    keep_at(&r.gate, (3, 11));
+    keep_at(&r.gate, (3, 11));
+    assert_eq!(dropped(&r).len(), 1);
+    // A retake whose own keep fails lets go of nothing.
+    r.keeper
+        .script
+        .lock()
+        .unwrap()
+        .push_back(Some(Refusal::NoRoom));
+    assert_eq!(keep_at(&r.gate, (4, 11)), GateVerdict::Short);
+    assert_eq!(dropped(&r).len(), 1);
 }

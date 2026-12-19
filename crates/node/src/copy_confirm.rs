@@ -127,6 +127,16 @@ pub trait CopyFiles: Send + Sync {
     /// The change could not be logged; the pins stay.
     fn release(&self, shard: &str, generation: u64) -> Result<(), CopyFailure>;
 
+    /// Lets go of the one set `shard` keeps for commit `key`: the writer's
+    /// own set for a commit it can no longer publish. Kept by default.
+    ///
+    /// # Errors
+    ///
+    /// The change could not be logged; the pins stay.
+    fn drop_set(&self, _shard: &str, _key: CommitKey) -> Result<(), CopyFailure> {
+        Ok(())
+    }
+
     /// A confirmation for `shard` starts: until [`CopyFiles::end`], the
     /// shard is not shed (docs/specs/ebs-disk-shed).
     fn begin(&self, _shard: &str) {}
@@ -239,6 +249,24 @@ impl Holder {
     #[must_use]
     pub fn release_own(&self, ask: &CopyConfirmRequest) -> bool {
         matches!(self.release(ask), CopyConfirmResponse::Confirmed { .. })
+    }
+
+    /// Lets go of this node's own set for the commit `ask` names (its term
+    /// and generation): the writer took the shard again at a newer term
+    /// over the same generation, so that commit can never publish. Applied
+    /// whatever the disk, the draining flag or the lease: it only frees.
+    /// Whether it was let go (or was not kept).
+    pub fn drop_own(&self, ask: &CopyConfirmRequest) -> bool {
+        // ALLOC: one shard name, the uuid (at most 64 bytes) and a number.
+        let shard = format!("{}/{}", ask.index_uuid, ask.shard);
+        if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
+            return false;
+        }
+        let key = CommitKey {
+            term: ask.term,
+            generation: ask.generation,
+        };
+        self.copier.drop_set(&shard, key).is_ok()
     }
 
     /// A writer's release, applied whatever the disk, the draining flag,

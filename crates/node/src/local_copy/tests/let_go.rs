@@ -1,6 +1,7 @@
 //! docs/specs/ebs-disk-weights AC-10: a writer's release drops every set
 //! below its generation, the newest kept one too, keeps the rest, deletes
-//! what nothing names, and survives a restart through the pin log.
+//! what nothing names, and survives a restart through the pin log; a
+//! writer's retake drops one set alone (metadata-on-state AC-44).
 
 use std::sync::PoisonError;
 
@@ -125,4 +126,37 @@ fn a_release_is_applied_past_flood_stage() {
     copies.release("i/0", 7).unwrap();
     assert!(copies.held_shards().is_empty());
     assert_eq!(copies.disk_use().pinned, 0.0);
+}
+
+// docs/specs/metadata-on-state AC-44
+#[test]
+fn dropping_one_set_deletes_only_its_own_files_and_survives_a_restart() {
+    let dir = TempDir::new("let-go-one");
+    let s3 = s3();
+    let at = |term| CommitKey {
+        term,
+        generation: 6,
+    };
+    {
+        let copies = start(&dir, &s3, 1 << 20, 100);
+        let (seg, mine, theirs) = (
+            file("seg/a", 0, 10_000),
+            file("pack/p", 0, 2_000),
+            file("pack/p", 2_000, 2_000),
+        );
+        for (term, files) in [(2, vec![seg.clone(), mine]), (3, vec![seg, theirs])] {
+            copies
+                .copy(("i/0", Some("logs")), at(term), Files::Whole, &files)
+                .unwrap();
+        }
+        copies.drop_set("i/0", at(2)).unwrap();
+        assert!(!keeps(&copies, at(2)) && keeps(&copies, at(3)));
+        assert!(!on_disk(&dir, "pack/p", 0, 2_000), "only term 2 named it");
+        assert!(on_disk(&dir, "seg/a", 0, 10_000) && on_disk(&dir, "pack/p", 2_000, 2_000));
+        // A set not kept, or a shard not held: no change.
+        copies.drop_set("i/0", at(2)).unwrap();
+        copies.drop_set("other/0", at(3)).unwrap();
+    }
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    assert!(!keeps(&copies, at(2)) && keeps(&copies, at(3)));
 }

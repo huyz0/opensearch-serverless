@@ -77,7 +77,8 @@ pub struct GateStats {
     /// Writer's own copies not kept: no keeper or source yet, or the keep
     /// failed; each refused its publish.
     pub own_refused: AtomicU64,
-    /// Releases of the writer's own sets below a published commit.
+    /// Releases of the writer's own sets below a published commit, and of
+    /// its own set before a retake over the same generation.
     pub own_released: AtomicU64,
     /// Writer's own copies kept while this node drains: kept as the source
     /// holders copy from, never counted (also in `own_kept`).

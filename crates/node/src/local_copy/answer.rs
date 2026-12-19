@@ -215,6 +215,10 @@ impl CopyFiles for LocalCopies {
         self.drop_below(shard, generation)
     }
 
+    fn drop_set(&self, shard: &str, key: oss_cluster::pins::CommitKey) -> Result<(), CopyFailure> {
+        LocalCopies::drop_set(self, shard, key)
+    }
+
     fn begin(&self, shard: &str) {
         self.begin_answer(shard);
     }

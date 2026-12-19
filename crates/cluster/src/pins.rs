@@ -195,6 +195,20 @@ impl<E: Ord + Clone> ShardPins<E> {
         released.into_iter().collect()
     }
 
+    /// Lets go of the one set kept for `key`, keeping every other: a
+    /// writer's own set for a commit its node can no longer publish, since
+    /// the same node took the shard again at a newer term over the same
+    /// generation. Returns the extents no kept set names any more; a key
+    /// not kept is no change.
+    pub fn drop_set(&mut self, key: CommitKey) -> Vec<E> {
+        let Some(dropped) = self.sets.remove(&(key.generation, key.term)) else {
+            // ALLOC: none: nothing is let go.
+            return Vec::new();
+        };
+        // ALLOC: one entry an extent of the set let go, bounded by it.
+        dropped.into_iter().filter(|e| !self.pins(e)).collect()
+    }
+
     fn add(&mut self, key: CommitKey, files: Files, extents: &[E]) -> Result<(), PinRefusal> {
         let newest = self
             .sets

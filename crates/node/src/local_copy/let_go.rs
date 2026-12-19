@@ -13,6 +13,7 @@ use super::super::pin_log::Op;
 use super::super::{LocalCopies, evict};
 use super::{borrowed, pinned_bytes};
 use crate::copy_confirm::CopyFailure;
+use oss_cluster::pins::CommitKey;
 
 impl LocalCopies {
     /// Lets go of every set `shard` keeps below `generation`, its log
@@ -28,6 +29,38 @@ impl LocalCopies {
         &self,
         shard: &str,
         generation: u64,
+    ) -> Result<(), CopyFailure> {
+        self.let_go_where(shard, generation, |pins| {
+            pins.drop_below(generation);
+        })
+    }
+
+    /// Lets go of the one set `shard` keeps for commit `key`, as
+    /// [`Self::drop_below`] does its sets: the writer's own set for a
+    /// commit this node took the shard past at a newer term over the same
+    /// generation. A set not kept is no change.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::drop_below`].
+    pub(in crate::local_copy) fn drop_set(
+        &self,
+        shard: &str,
+        key: CommitKey,
+    ) -> Result<(), CopyFailure> {
+        self.let_go_where(shard, key.generation, |pins| {
+            pins.drop_set(key);
+        })
+    }
+
+    /// Applies `change` to `shard`'s pins; when it let go of a set, logs
+    /// the sets left as a snapshot (the op, over `generation`, is never
+    /// appended) and deletes what no shard names any more.
+    fn let_go_where(
+        &self,
+        shard: &str,
+        generation: u64,
+        change: impl FnOnce(&mut oss_cluster::pins::ShardPins<super::super::named::Run>),
     ) -> Result<(), CopyFailure> {
         let name = held_name(shard);
         let mut named = self
@@ -45,7 +78,8 @@ impl LocalCopies {
             return Ok(());
         };
         let mut next = held.pins.clone();
-        if next.drop_below(generation).is_empty() && next.sets() == held.pins.sets() {
+        change(&mut next);
+        if next.sets() == held.pins.sets() {
             return Ok(());
         }
         // Written as a snapshot of the sets kept (frames every binary

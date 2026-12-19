@@ -235,6 +235,8 @@ struct State {
     spares: Vec<String>,
     /// What the writer's own copy last kept in full (self_keep.rs).
     own: Option<Remembered>,
+    /// The key a take last kept this shard's published commit at.
+    taken: Option<plan::Key>,
     /// The last round found no holder with a copy (found_none.rs).
     found_none: bool,
 }

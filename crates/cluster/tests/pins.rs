@@ -382,3 +382,24 @@ fn a_release_drops_every_set_below_its_generation_and_keeps_the_rest() {
     assert!(pins.drop_below(0).is_empty());
     assert_eq!(pins.sets(), 2);
 }
+
+// docs/specs/metadata-on-state AC-44
+#[test]
+fn dropping_one_set_keeps_the_others_and_the_extents_they_name() {
+    let mut pins = ShardPins::new();
+    ok(&mut pins, key(1, 5), Files::Whole, &[1, 2]);
+    ok(&mut pins, key(2, 6), Files::Whole, &[2, 3]);
+    ok(&mut pins, key(3, 6), Files::Whole, &[2, 4]);
+    // Term 2's set over 6 goes: 3 was only its; 2 is named by others.
+    assert_eq!(pins.drop_set(key(2, 6)), vec![3]);
+    assert!(!pins.keeps(key(2, 6)));
+    assert!(pins.keeps(key(1, 5)) && pins.keeps(key(3, 6)));
+    assert_eq!(pins.pinned(), set(&[1, 2, 4]));
+    // A set not kept is no change.
+    assert!(pins.drop_set(key(2, 6)).is_empty());
+    assert!(pins.drop_set(key(9, 9)).is_empty());
+    assert_eq!(pins.sets(), 2);
+    // The newest generation kept is still 6: a request over 5 is stale.
+    let Applied { refused, .. } = pins.apply(key(4, 5), Files::Whole, &[7]);
+    assert_eq!(refused, Some(PinRefusal::Stale));
+}

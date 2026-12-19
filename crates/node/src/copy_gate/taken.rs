@@ -63,6 +63,16 @@ impl Seeds {
         seeds.push(((uuid.to_owned(), shard), kept));
     }
 
+    /// The key a successor kept shard `shard` of index `uuid` at, its seed
+    /// left in place.
+    pub(super) fn key_of(&self, uuid: &str, shard: u32) -> Option<super::plan::Key> {
+        let seeds = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        seeds
+            .iter()
+            .find(|((u, s), _)| u == uuid && *s == shard)
+            .map(|(_, TakenSeed(kept, _))| kept.key)
+    }
+
     /// Takes what a successor kept for shard `shard` of index `uuid`, and
     /// the nodes it named as sources.
     pub(super) fn take(&self, uuid: &str, shard: u32) -> Option<(Remembered, Vec<String>)> {
