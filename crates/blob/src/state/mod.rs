@@ -88,6 +88,30 @@ pub trait StateStore: Send + Sync {
         visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage>;
 
+    /// Visits the registers whose key starts with `prefix`, in byte order,
+    /// after `start_after` if given, with each one's generation and value,
+    /// until the keys and values visited reach `max_bytes` or the page holds
+    /// [`crate::store::MAX_LIST_KEYS`] registers (one register is visited
+    /// whenever one is left): `Ok(None)`, the default, when the backend
+    /// does not serve it. An object store does not: it would be a LIST and
+    /// a GET a key, so callers read register by register there instead.
+    /// `visit` must not call back into the store.
+    ///
+    /// # Errors
+    ///
+    /// The backend's.
+    // LIST: a listing with values, served only where it costs one call.
+    fn list_values(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_bytes: usize,
+        visit: &mut dyn FnMut(&str, u64, &[u8]),
+    ) -> BlobResult<Option<ListPage>> {
+        let _ = (prefix, start_after, max_bytes, visit);
+        Ok(None)
+    }
+
     /// The generation `key` holds, [`crate::register::ABSENT_GENERATION`] for none. The
     /// default reads the value; a backend that can tell the generation
     /// alone overrides it.

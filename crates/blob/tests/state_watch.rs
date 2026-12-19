@@ -157,9 +157,5 @@ fn a_metered_store_counts_watches() {
     state.watch("p/", None, 1, NOW).unwrap();
     state.watch("p/", Some(0), 1, NOW).unwrap();
     assert_eq!(counts.count(StateOp::Watch), 2);
-    assert!(
-        counts.json().ends_with(",\"watch\":2}"),
-        "{}",
-        counts.json()
-    );
+    assert!(counts.json().contains(",\"watch\":2,"), "{}", counts.json());
 }

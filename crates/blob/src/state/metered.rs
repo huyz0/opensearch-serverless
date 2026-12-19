@@ -31,17 +31,20 @@ pub enum StateOp {
     List,
     /// [`StateStore::watch`].
     Watch,
+    /// [`StateStore::list_values`].
+    ListValues,
 }
 
 impl StateOp {
     /// Every kind, in a fixed order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Read,
         Self::Swap,
         Self::Create,
         Self::Delete,
         Self::List,
         Self::Watch,
+        Self::ListValues,
     ];
 
     /// The kind's name in stats.
@@ -54,6 +57,7 @@ impl StateOp {
             Self::Delete => "delete",
             Self::List => "list",
             Self::Watch => "watch",
+            Self::ListValues => "list_values",
         }
     }
 
@@ -185,6 +189,20 @@ impl StateStore for MeteredState {
     ) -> BlobResult<Option<super::Watched>> {
         self.counts.add(StateOp::Watch);
         self.inner.watch(prefix, after, max, hold)
+    }
+
+    // LIST: passes on the caller's one bounded page; counted, not added.
+    fn list_values(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_bytes: usize,
+        visit: &mut dyn FnMut(&str, u64, &[u8]),
+    ) -> BlobResult<Option<ListPage>> {
+        self.counts.add(StateOp::ListValues);
+        // LIST: the caller's one bounded page, passed on.
+        self.inner
+            .list_values(prefix, start_after, max_bytes, visit)
     }
 
     /// Counted as one read.
