@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 use std::time::Duration;
 
-use oss_state::wire::{decode_msg, decode_request, encode_reply};
+use oss_state::wire::{decode_request, encode_reply};
 use oss_state::{NodeId, Reply};
 use oss_transport::actions::state::{MAX_BODY_BYTES, StateFrame};
 use oss_transport::auth::{MAC_HEADER, sender_of};
@@ -195,13 +195,16 @@ impl Handler for ReplicaHandler {
                 "the sender is not the process confirmed at its address",
             ));
         }
-        let msg = decode_msg(&frame.body).ok_or_else(|| bad("malformed replica message"))?;
+        let msgs = super::link::batch::messages(&frame.body)
+            .ok_or_else(|| bad("malformed replica message"))?;
         let service = entry
             .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
-        // A full queue drops the message, as the network may.
-        service.recv(from, msg);
+        // A full queue drops a message, as the network may.
+        for msg in msgs {
+            service.recv(from, msg);
+        }
         StateFrame::ack(out).map_err(|_| bad("answer"))
     }
 }

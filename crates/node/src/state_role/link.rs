@@ -102,6 +102,7 @@ pub trait Peer: Send + Sync {
     }
 }
 
+pub(super) mod batch;
 mod transport;
 pub use transport::TransportLink;
 
@@ -374,12 +375,12 @@ fn send_loop(
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
             }
-            q.pop_front()
+            batch::take(&mut q)
         };
-        if let Some(body) = next {
+        if !next.is_empty() {
             let frame = StateFrame {
                 group,
-                body,
+                body: batch::encode(next),
                 ..StateFrame::default()
             };
             // A lost message is as the network may lose it.

@@ -43,6 +43,10 @@ const REASONS: [&str; 6] = [
     "refused",
 ];
 
+/// The first byte of a batch of messages the host's transport carries; no
+/// message tag may take it.
+pub const BATCH_TAG: u8 = 0xB0;
+
 /// Appends the bytes of `msg` to `out`.
 pub fn encode_msg(msg: &Msg, out: &mut Vec<u8>) {
     match msg {

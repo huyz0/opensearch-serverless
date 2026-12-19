@@ -258,22 +258,70 @@ fn voter_memory_for_each_byte_of_registers() {
     );
 }
 
-/// The data group the counting test starts: no other test uses its id.
-const COUNTED: u64 = 4_242;
-/// Writes the counting test makes, and the bounds a write keeps to: two
-/// appends, their answers, the commit's two appends and answers, the
-/// client's call, and room for heartbeats.
-const COUNTED_WRITES: u64 = 50;
-const MOST_MESSAGES: u64 = 12;
+/// The data groups the counting tests start: no other test uses these ids.
+const ONE_BY_ONE: u64 = 4_242;
+const AT_ONCE: u64 = 4_243;
+/// The most calls a write takes on its own: two appends, their answers,
+/// the commit's two appends and answers, the client's call, and room for
+/// heartbeats.
+const MOST_CALLS: u64 = 12;
+/// The most calls a write takes among 16 writers at once, whose messages
+/// share calls (3 measured).
+const MOST_CALLS_BATCHED: u64 = 5;
+const WRITERS: u64 = 16;
+const SWAPS: u64 = 5;
 
-#[test]
-fn a_register_write_sends_each_follower_its_entry_once() {
-    let cluster = Cluster::new("costs-count", settings());
+// Creates `key` and swaps it `swaps` times with a 5 KiB value on `group`.
+fn write(client: &super::super::NodeGroups, group: u64, key: &str, swaps: u64) {
+    // ALLOC: one value of a test size.
+    let value = vec![7_u8; MANIFEST];
+    let create = Request::Op(Op::Create {
+        key: key.to_owned(),
+        value: value.clone(),
+        rand: 1,
+    });
+    let Some(Reply::Swap(SwapOutcome::Applied(mut generation))) = client.exchange(group, &create)
+    else {
+        panic!("create {key}");
+    };
+    for rand in 0..swaps {
+        let swap = Request::Op(Op::Swap {
+            key: key.to_owned(),
+            expected: generation,
+            value: value.clone(),
+            rand,
+        });
+        match client.exchange(group, &swap) {
+            Some(Reply::Swap(SwapOutcome::Applied(g))) => generation = g,
+            other => panic!("swap {key} {rand}: {other:?}"),
+        }
+    }
+}
+
+// Replica calls and their bytes sent for `group` so far.
+fn counts(group: u64) -> (u64, u64) {
+    BY_GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&group)
+        .copied()
+        .unwrap_or((0, 0))
+}
+
+// Starts `group` on a three-node cluster, settles it with one write, runs
+// `writes`, and answers the calls and bytes a write over `count` writes.
+fn per_write(
+    tag: &str,
+    group: u64,
+    count: u64,
+    writes: impl FnOnce(&super::super::NodeGroups),
+) -> (u64, u64) {
+    let cluster = Cluster::new(tag, settings());
     let replicas: Vec<NodeId> = cluster.names.iter().map(|(id, _)| *id).collect();
     for m in &cluster.members {
         let starter = m.starter.as_ref().expect("starter");
         starter
-            .start(COUNTED, &replicas, Some(&oss_state::Kv::new(1 << 20)))
+            .start(group, &replicas, Some(&oss_state::Kv::new(1 << 20)))
             .expect("child");
     }
     let client = super::super::NodeGroups::new(
@@ -285,44 +333,35 @@ fn a_register_write_sends_each_follower_its_entry_once() {
             ..ClientSettings::default()
         },
     );
-    // ALLOC: one value of a test size.
-    let value = vec![7_u8; MANIFEST];
-    let create = Request::Op(Op::Create {
-        key: "commit".to_owned(),
-        value: value.clone(),
-        rand: 1,
+    write(&client, group, "settle", 1);
+    let (calls, bytes) = counts(group);
+    writes(&client);
+    let (after, after_bytes) = counts(group);
+    let per = ((after - calls) / count, (after_bytes - bytes) / count);
+    eprintln!("{tag}: {} calls, {} bytes a write", per.0, per.1);
+    per
+}
+
+#[test]
+fn a_register_write_sends_each_follower_its_entry_once() {
+    let (calls, bytes) = per_write("costs-one", ONE_BY_ONE, 50, |client| {
+        write(client, ONE_BY_ONE, "commit", 49);
     });
-    let Some(Reply::Swap(SwapOutcome::Applied(mut generation))) = client.exchange(COUNTED, &create)
-    else {
-        panic!("create");
-    };
-    let counts = || {
-        BY_GROUP
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&COUNTED)
-            .copied()
-            .unwrap_or((0, 0))
-    };
-    let (messages, bytes) = counts();
-    for rand in 0..COUNTED_WRITES {
-        let swap = Request::Op(Op::Swap {
-            key: "commit".to_owned(),
-            expected: generation,
-            value: value.clone(),
-            rand,
-        });
-        match client.exchange(COUNTED, &swap) {
-            Some(Reply::Swap(SwapOutcome::Applied(g))) => generation = g,
-            other => panic!("swap {rand}: {other:?}"),
-        }
-    }
-    let (after, after_bytes) = counts();
-    let (per_write, bytes_per_write) = (
-        (after - messages) / COUNTED_WRITES,
-        (after_bytes - bytes) / COUNTED_WRITES,
-    );
-    assert!(per_write <= MOST_MESSAGES, "{per_write} messages a write");
+    assert!(calls <= MOST_CALLS, "{calls} calls a write");
     let most = 3 * u64::try_from(MANIFEST).expect("size");
-    assert!(bytes_per_write <= most, "{bytes_per_write} bytes a write");
+    assert!(bytes <= most, "{bytes} bytes a write");
+}
+
+#[test]
+fn writes_at_once_share_calls_and_every_message_of_a_call_is_taken() {
+    let (calls, bytes) = per_write("costs-at-once", AT_ONCE, WRITERS * (SWAPS + 1), |client| {
+        std::thread::scope(|s| {
+            for w in 0..WRITERS {
+                s.spawn(move || write(client, AT_ONCE, &format!("commit/{w}"), SWAPS));
+            }
+        });
+    });
+    assert!(calls <= MOST_CALLS_BATCHED, "{calls} calls a write");
+    let most = 3 * u64::try_from(MANIFEST).expect("size");
+    assert!(bytes <= most, "{bytes} bytes a write");
 }
