@@ -86,13 +86,20 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     }
+    let kept_cache = node.kept_cache();
     let retired = oss_node::boot::retire_within(node, config.retire_timeout_millis);
     // A stop we were asked for is not a crash: the native plugins active in
     // this run are not counted against them at the next start.
     #[cfg(feature = "plugins-native")]
     oss_node::plugins::release_crash_markers();
     let report = match retired {
-        oss_node::boot::Retired::Done(report) => report,
+        oss_node::boot::Retired::Done(report) => {
+            // After the lease is released: the save's syncs hold nothing.
+            if let Some(cache) = kept_cache {
+                cache.save();
+            }
+            report
+        }
         oss_node::boot::Retired::Overran => {
             eprintln!(
                 "opensearch-serverless node: retiring outlasted its limit; leaving the shards to the lease"

@@ -312,7 +312,8 @@ fn write_page_cache(
         out,
         ",\"page_cache\":{{\"demand_paging_available\":{},\"heap_open_bytes\":{},\"heap_opens\":{},\
          \"demand_paged_opens\":{},\"spill_open_bytes\":{},\"spill_opens\":{},\
-         \"disk_footprint_bytes\":{},\"store_requests\":{},\"store_fetched_bytes\":{}}}",
+         \"disk_footprint_bytes\":{},\"disk_hits\":{},\"disk_kept_pages\":{},\"disk_rejected_pages\":{},\
+         \"store_requests\":{},\"store_fetched_bytes\":{}}}",
         lucene_store::page_cache::demand_paging_available(),
         s.heap_open_bytes,
         s.heap_opens,
@@ -320,6 +321,9 @@ fn write_page_cache(
         s.spill_open_bytes,
         s.spill_opens,
         s.disk_footprint_bytes,
+        s.disk_hits,
+        cache.kept_tier().map_or(0, |k| k.pages),
+        s.disk_rejected_pages,
         s.requests,
         s.fetched_bytes,
     )?;
@@ -449,6 +453,9 @@ mod page_cache_tests {
             "spill_open_bytes",
             "spill_opens",
             "disk_footprint_bytes",
+            "disk_hits",
+            "disk_kept_pages",
+            "disk_rejected_pages",
             "store_requests",
             "store_fetched_bytes",
         ] {

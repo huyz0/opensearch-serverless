@@ -94,3 +94,22 @@ fn the_signing_time_is_the_utc_date_in_sigv4_form() {
     assert_eq!(amz_date(1_709_210_096), "20240229T123456Z");
     assert_eq!(amz_date(4_102_444_799), "20991231T235959Z");
 }
+
+#[test]
+fn a_connector_with_input_or_output_processors_is_refused_not_run() {
+    let key = credentials::new_master_key().unwrap();
+    let remote = Remote::open(&stored(&key), &key).unwrap();
+    let steps = Some(r#"[{"type":"to_string"}]"#.to_owned());
+    let mut params = input("hi");
+    params.push(("input_processors".into(), steps.clone()));
+    let f = remote.prepare(&params, "20260101T000000Z").unwrap_err();
+    assert_eq!(f.status, 501);
+    assert!(f.reason.contains("processors"), "{}", f.reason);
+
+    let mut params = input("hi");
+    params.push(("output_processors".into(), steps));
+    let p = remote.prepare(&params, "20260101T000000Z").unwrap();
+    let f = remote.read(&p, r#"{"a":1}"#).unwrap_err();
+    assert_eq!(f.status, 501);
+    assert!(f.reason.contains("processors"), "{}", f.reason);
+}

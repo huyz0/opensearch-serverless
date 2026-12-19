@@ -42,6 +42,13 @@ fn scripts_not_served() -> Failure {
     )
 }
 
+fn processors_not_served() -> Failure {
+    failure(
+        501,
+        "connectors with input or output processors are not served by this node yet",
+    )
+}
+
 /// A connector with its credentials opened, ready to make requests.
 #[derive(Debug, Clone)]
 pub struct Remote {
@@ -110,6 +117,7 @@ impl Remote {
                 call: *call,
             }),
             Prepared::Script(_) => Err(scripts_not_served()),
+            Prepared::Process { .. } => Err(processors_not_served()),
         }
     }
 
@@ -131,6 +139,7 @@ impl Remote {
                 ))
             }
             Parsed::Script(_) => Err(scripts_not_served()),
+            Parsed::Process { .. } => Err(processors_not_served()),
         }
     }
 }
