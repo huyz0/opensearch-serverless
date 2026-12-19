@@ -107,34 +107,8 @@ impl<E: Exchange> StateStore for GroupStore<E> {
         max: usize,
         hold: std::time::Duration,
     ) -> BlobResult<Option<Watched>> {
-        let hold_ms = u64::try_from(hold.as_millis())
-            .unwrap_or(u64::MAX)
-            .min(crate::command::MAX_WATCH_HOLD_MS);
-        let ask = Request::Query(Query::Watch {
-            after,
-            prefix: prefix.to_owned(),
-            max,
-            hold_ms,
-        });
-        match self.ask(&ask)? {
-            Reply::Watched {
-                events,
-                token,
-                more,
-            } => Ok(Some(Watched::Changes {
-                events: events
-                    .into_iter()
-                    .map(|c| WatchEvent {
-                        key: c.key,
-                        generation: c.generation,
-                    })
-                    .collect(),
-                token,
-                more,
-            })),
-            Reply::TooOld => Ok(Some(Watched::TooOld)),
-            _ => Err(BlobError::Unavailable),
-        }
+        let ask = watch_request(prefix, after, max, hold);
+        watched(self.ask(&ask)?)
     }
 
     fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
@@ -221,5 +195,47 @@ impl<E: Exchange> StateStore for GroupStore<E> {
             }
             _ => Err(BlobError::Unavailable),
         }
+    }
+}
+
+/// A watch's request: `prefix` from `after`, at most `max` changes, held up
+/// to `hold` (clamped to [`crate::command::MAX_WATCH_HOLD_MS`]).
+pub(crate) fn watch_request(
+    prefix: &str,
+    after: Option<u64>,
+    max: usize,
+    hold: std::time::Duration,
+) -> Request {
+    let hold_ms = u64::try_from(hold.as_millis())
+        .unwrap_or(u64::MAX)
+        .min(crate::command::MAX_WATCH_HOLD_MS);
+    Request::Query(Query::Watch {
+        after,
+        prefix: prefix.to_owned(),
+        max,
+        hold_ms,
+    })
+}
+
+/// A watch's answer as the seam gives it; any other reply is unavailable.
+pub(crate) fn watched(reply: Reply) -> BlobResult<Option<Watched>> {
+    match reply {
+        Reply::Watched {
+            events,
+            token,
+            more,
+        } => Ok(Some(Watched::Changes {
+            events: events
+                .into_iter()
+                .map(|c| WatchEvent {
+                    key: c.key,
+                    generation: c.generation,
+                })
+                .collect(),
+            token,
+            more,
+        })),
+        Reply::TooOld => Ok(Some(Watched::TooOld)),
+        _ => Err(BlobError::Unavailable),
     }
 }

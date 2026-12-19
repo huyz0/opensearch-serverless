@@ -4,15 +4,17 @@
 //! object store.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 
-use super::NodeConfig;
+use super::{BootError, NodeConfig};
 use crate::cost_stats::CostParts;
 use crate::cost_tap::CostTap;
+use crate::index_cache::IndexCache;
 use crate::meta_registers::MetaRegisters;
 use crate::state_role::group_backend;
 
@@ -38,4 +40,27 @@ pub(super) fn of(
         None => MetaRegisters::default(),
     };
     (cost, guard, registers)
+}
+
+/// The node's index cache, or none with `index_confirm_millis` 0: over the
+/// catalog's change stripes, watched through the catalog's change feed when
+/// the catalog is held in the state group.
+pub(super) fn index_cache(
+    config: &NodeConfig,
+    registers: &MetaRegisters,
+    store: &Arc<dyn BlobStore>,
+) -> Result<Option<Arc<IndexCache>>, BootError> {
+    if config.index_confirm_millis == 0 {
+        return Ok(None);
+    }
+    let window = Duration::from_millis(config.index_confirm_millis);
+    let cache = registers
+        .index_cache(
+            (Arc::clone(store), &config.base),
+            window,
+            Box::new(Instant::now),
+        )
+        .map_err(super::support::cluster)?;
+    // ALLOC: one cache a node.
+    Ok(Some(Arc::new(cache)))
 }
