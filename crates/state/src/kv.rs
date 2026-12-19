@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
+use std::sync::Arc;
 
 use oss_blob::register::{ABSENT_GENERATION, MAX_REGISTER_VALUE, SwapOutcome, bump_generation};
 use oss_blob::store::check_key;
@@ -20,23 +21,6 @@ fn charge(key: &str, value_len: usize) -> usize {
     key.len()
         .saturating_add(value_len)
         .saturating_add(ENTRY_OVERHEAD)
-}
-
-fn summary(registers: &BTreeMap<String, (u64, Vec<u8>)>, at: &str) -> (u64, u64) {
-    let mut h = 0xcbf2_9ce4_8422_2325_u64;
-    let mut n = 0u64;
-    for (k, (g, v)) in registers.range::<str, _>((Bound::Included(at), Bound::Unbounded)) {
-        for b in k
-            .bytes()
-            .chain(g.to_le_bytes())
-            .chain(v.iter().copied())
-            .chain([0xff])
-        {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
-        n = n.saturating_add(1);
-    }
-    (h, n)
 }
 
 // The bounds every range entry is held to before it is proposed, so a
@@ -69,10 +53,14 @@ fn check_range(op: &RangeOp) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A register's generation and value. Values are shared, so a copy of the
+/// registers (a snapshot written in the background) copies no value.
+type Held = (u64, Arc<[u8]>);
+
 /// The registers a group holds.
 #[derive(Debug, Default, Clone)]
 pub struct Kv {
-    registers: BTreeMap<String, (u64, Vec<u8>)>,
+    registers: BTreeMap<String, Held>,
     bytes: usize,
     max_bytes: usize,
     range: Box<RangeState>,
@@ -157,7 +145,7 @@ impl Kv {
     /// A hash and a count of the registers from `at` on: what a split's
     /// cut must hold on every replica.
     pub fn cut_summary(&self, at: &str) -> (u64, u64) {
-        summary(&self.registers, at)
+        values::summary(&self.registers, at)
     }
 
     /// The child group's registers while a split is pending: the frozen
@@ -203,7 +191,7 @@ impl Kv {
     pub fn iter(&self) -> impl Iterator<Item = (&str, u64, &[u8])> {
         self.registers
             .iter()
-            .map(|(k, (g, v))| (k.as_str(), *g, v.as_slice()))
+            .map(|(k, (g, v))| (k.as_str(), *g, &**v))
     }
 
     /// A hash of every register, so a simulation can compare replicas'
@@ -241,7 +229,7 @@ impl Kv {
         }
         // ALLOC: key and value, bounded by `max_bytes`.
         self.registers
-            .insert(key.to_owned(), (generation, value.to_vec()));
+            .insert(key.to_owned(), (generation, Arc::from(value)));
         self.bytes = after;
         true
     }
@@ -363,7 +351,7 @@ impl Kv {
 
     fn apply_range(&mut self, op: &RangeOp, index: u64) -> Reply {
         let registers = &self.registers;
-        let summary = |at: &str| summary(registers, at);
+        let summary = |at: &str| values::summary(registers, at);
         match self.range.apply(op, index, summary) {
             Err(why) => Reply::Refused(why),
             Ok(None) => Reply::Done,
@@ -400,7 +388,7 @@ impl Kv {
         }
         // ALLOC: key and value, each bounded by `check` and `max_bytes`.
         self.registers
-            .insert(key.to_owned(), (generation, value.to_vec()));
+            .insert(key.to_owned(), (generation, Arc::from(value)));
         self.bytes = after;
         Reply::Swap(SwapOutcome::Applied(generation))
     }
@@ -415,7 +403,7 @@ impl Kv {
                 if let Some(refusal) = self.refuse_key(key) {
                     return refusal;
                 }
-                Reply::Value(self.registers.get(key).cloned())
+                Reply::Value(self.registers.get(key).map(|(g, v)| (*g, v.to_vec())))
             }
             // LIST: a walk of the in-memory map; no store request.
             Query::List {

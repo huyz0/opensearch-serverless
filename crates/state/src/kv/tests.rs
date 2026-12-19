@@ -219,3 +219,15 @@ fn a_page_of_values_holds_at_most_a_listing_page_and_its_byte_bound() {
     assert_eq!(entries.len(), 2);
     assert!(truncated);
 }
+
+#[test]
+fn a_copy_of_the_registers_shares_every_value() {
+    let mut kv = Kv::new(1 << 20);
+    assert!(kv.load("a", 1, &[7; 64]));
+    assert!(kv.load("b", 2, &[8; 64]));
+    let copy = kv.clone();
+    for key in ["a", "b"] {
+        let (ours, theirs) = (&kv.registers[key].1, &copy.registers[key].1);
+        assert!(std::sync::Arc::ptr_eq(ours, theirs), "{key} was copied");
+    }
+}

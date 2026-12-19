@@ -1,11 +1,12 @@
 //! A page of registers with their values, for a reader that would
 //! otherwise list the keys and then read them one by one.
 
+use std::collections::BTreeMap;
 use std::ops::Bound;
 
 use oss_blob::store::MAX_LIST_KEYS;
 
-use super::Kv;
+use super::{Held, Kv};
 use crate::command::{MAX_VALUES_PAGE_BYTES, Reply};
 
 impl Kv {
@@ -30,7 +31,7 @@ impl Kv {
         let mut entries = Vec::new();
         let mut bytes = 0_usize;
         for (key, (generation, value)) in matching.by_ref() {
-            entries.push((key.clone(), *generation, value.clone()));
+            entries.push((key.clone(), *generation, value.to_vec()));
             bytes = bytes.saturating_add(key.len()).saturating_add(value.len());
             if bytes >= max_bytes || entries.len() >= MAX_LIST_KEYS {
                 break;
@@ -41,4 +42,22 @@ impl Kv {
             truncated: matching.next().is_some(),
         }
     }
+}
+
+// A hash and a count of the registers from `at` on.
+pub(super) fn summary(registers: &BTreeMap<String, Held>, at: &str) -> (u64, u64) {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut n = 0u64;
+    for (k, (g, v)) in registers.range::<str, _>((Bound::Included(at), Bound::Unbounded)) {
+        for b in k
+            .bytes()
+            .chain(g.to_le_bytes())
+            .chain(v.iter().copied())
+            .chain([0xff])
+        {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        n = n.saturating_add(1);
+    }
+    (h, n)
 }
