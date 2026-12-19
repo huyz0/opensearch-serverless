@@ -426,10 +426,13 @@ impl Cluster {
     /// Retires the node in `slot`, publishing what it holds so a node
     /// started after reads it.
     pub fn retire(&mut self, slot: usize) {
-        let _ = self.nodes[slot]
-            .take()
-            .expect("the node is running")
-            .retire(60_000);
+        let node = self.nodes[slot].take().expect("the node is running");
+        let kept = node.kept_cache();
+        let _ = node.retire(60_000);
+        // As the process does: a kept page cache is saved once retired.
+        if let Some(cache) = kept {
+            cache.save();
+        }
     }
 
     /// One REST call to the node in `slot`.

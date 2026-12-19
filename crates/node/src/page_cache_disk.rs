@@ -45,6 +45,7 @@ pub(crate) fn build(
             ))
         })?);
         settings.disk_dir = Some(dir.clone());
+        settings.disk_keep.clone_from(&config.page_cache_keep);
         settings.disk_budget = *bytes;
         settings.local_input_budget = config.disk_hnsw_spill_bytes;
         settings.eviction_chances = config.page_cache_eviction_chances;
