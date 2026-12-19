@@ -209,6 +209,7 @@ impl Raft {
         match input {
             Input::Tick => self.tick(),
             Input::LeaderGone => self.leader_gone(),
+            Input::LeaderUnreached { unreached } => self.leader_unreached(&unreached),
             Input::Recv { from, msg } => self.recv(from, msg),
             Input::Propose { req, op } => {
                 self.wake_for_call();
@@ -485,3 +486,5 @@ mod split_member_tests;
 mod stale_beat_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unreached_tests;

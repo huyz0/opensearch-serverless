@@ -29,6 +29,18 @@ impl<P: Peer> Peer for Counted<P> {
         self.0.call(node, action, frame, timeout)
     }
 
+    fn call_hinted(
+        &self,
+        node: &str,
+        action: &'static str,
+        frame: &oss_transport::actions::state::StateFrame,
+        timeout: Duration,
+        unreached: &[oss_state::NodeId],
+    ) -> Result<Vec<u8>, LinkError> {
+        SENT.fetch_add(1, Ordering::Relaxed);
+        self.0.call_hinted(node, action, frame, timeout, unreached)
+    }
+
     fn present(&self, node: &str) -> bool {
         self.0.present(node)
     }

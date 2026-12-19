@@ -225,22 +225,8 @@ impl Raft {
             // client asks each in turn) go in voter order, a heartbeat and a
             // tick apart, so their campaigns do not split the vote.
             let e = self.cfg.election_ticks;
-            let jitter = self.jitter(hb);
-            let rank = self
-                .members
-                .voters
-                .iter()
-                .filter(|v| Some(**v) != self.leader)
-                .position(|v| *v == self.id)
-                .and_then(|r| u32::try_from(r).ok())
-                .unwrap_or(0);
-            let stagger = rank.saturating_mul(hb.saturating_add(1));
-            self.soon = Some(
-                self.elapsed
-                    .saturating_add(e)
-                    .saturating_add(stagger)
-                    .saturating_add(jitter),
-            );
+            let stagger = self.stagger();
+            self.soon = Some(self.elapsed.saturating_add(e).saturating_add(stagger));
             self.retry = true;
             if let Some(leader) = self.leader.filter(|l| *l != self.id) {
                 self.send(leader, Msg::Ping { term: self.term });
@@ -248,6 +234,43 @@ impl Raft {
         } else {
             self.elapsed = 0;
         }
+    }
+
+    // How long after the others a woken follower campaigns: its place among
+    // the voters other than its leader, a heartbeat and a tick each, plus
+    // up to a heartbeat of jitter.
+    fn stagger(&mut self) -> u32 {
+        let hb = self.cfg.heartbeat_ticks;
+        let rank = self
+            .members
+            .voters
+            .iter()
+            .filter(|v| Some(**v) != self.leader)
+            .position(|v| *v == self.id)
+            .and_then(|r| u32::try_from(r).ok())
+            .unwrap_or(0);
+        let jitter = self.jitter(hb);
+        rank.saturating_mul(hb.saturating_add(1))
+            .saturating_add(jitter)
+    }
+
+    /// A caller could not reach `unreached`: a follower woken from quiet
+    /// (or woken now) whose leader is among them, not heard since, moves
+    /// its campaign to now, in voter order. Only its own timer changes:
+    /// the campaign is a pre-vote, a live leader woken by it is heard
+    /// within the peers' leases, and an awake group is untouched.
+    pub(super) fn leader_unreached(&mut self, unreached: &[NodeId]) {
+        if self.role != Role::Follower || !self.leader.is_some_and(|l| unreached.contains(&l)) {
+            return;
+        }
+        if self.quiet {
+            self.wake(true);
+        }
+        let Some(soon) = self.soon else {
+            return;
+        };
+        let now = self.elapsed.saturating_add(self.stagger());
+        self.soon = Some(soon.min(now));
     }
 
     // A random count of ticks from 0 to `most`.

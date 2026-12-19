@@ -14,7 +14,7 @@ fn cfg(bug: Bug) -> Config {
     }
 }
 
-fn append(prev: u64, entries: Vec<Entry>, commit: u64) -> Input {
+pub(super) fn append(prev: u64, entries: Vec<Entry>, commit: u64) -> Input {
     Input::Recv {
         from: 0,
         msg: Msg::Append {
@@ -28,14 +28,14 @@ fn append(prev: u64, entries: Vec<Entry>, commit: u64) -> Input {
     }
 }
 
-fn quiesce(index: u64) -> Input {
+pub(super) fn quiesce(index: u64) -> Input {
     Input::Recv {
         from: 0,
         msg: Msg::Quiesce { term: 1, index },
     }
 }
 
-fn follower(bug: Bug) -> Raft {
+pub(super) fn follower(bug: Bug) -> Raft {
     let mut r = Raft::new(1, vec![0, 1, 2], cfg(bug), HardState::default(), Vec::new());
     let entries = (1..=2)
         .map(|index| Entry {
@@ -48,7 +48,7 @@ fn follower(bug: Bug) -> Raft {
     r
 }
 
-fn sends(actions: &[Action]) -> Vec<(NodeId, Msg)> {
+pub(super) fn sends(actions: &[Action]) -> Vec<(NodeId, Msg)> {
     actions
         .iter()
         .filter_map(|a| match a {

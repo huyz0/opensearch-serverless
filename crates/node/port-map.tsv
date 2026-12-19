@@ -1098,6 +1098,7 @@ src/state_role/mod.rs	new		the state role (ADR 0904): no Java counterpart
 src/state_role/service.rs	new		one group driver thread
 src/state_role/handlers.rs	new		the two transport actions of the role
 src/state_role/link.rs	new		signed peer calls and per-peer send lanes
+src/state_role/link/transport.rs	new		signed peer calls over the transport client
 src/state_role/client.rs	new		StateStore client over the actions
 src/state_role/settings.rs	new		serverless.state.* settings
 src/state_role/tests.rs	new		3-node test over the real transport
@@ -1390,6 +1391,7 @@ src/state_role/tests/quiet.rs	new		no Java counterpart (the Java shell keeps reg
 src/state_role/service/exit.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/slot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/status.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/unreached.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/outbound.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/lease_view/seeds.rs	new		the seed addresses (discovery.seed_hosts) a node asks in turn for its first fleet view; stock reads the same key for its seed hosts provider
 src/boot/config/membership_seeds.rs	new		reads discovery.seed_hosts as host:port entries, default port 9300 as stock
