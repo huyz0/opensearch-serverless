@@ -38,6 +38,7 @@ mod state_role;
 pub(super) use lanes::with_lane;
 
 pub(super) use quorum_writer::WriterParts;
+pub(super) use state_role::fresh_voter;
 
 /// The lane, when the switch is on.
 fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
@@ -53,6 +54,9 @@ pub(super) struct Slots {
     state: Option<Arc<crate::state_role::GroupSet>>,
     /// The quorum log writer's parts, until [`wire`] installs it.
     writer: std::sync::Mutex<Option<WriterParts>>,
+    /// The state admin a replica started before the node's parts were
+    /// assembled made, for [`wire`] to hand them.
+    early_admin: Arc<std::sync::OnceLock<Arc<crate::state_role::StateAdmin>>>,
 }
 
 impl Slots {
@@ -97,6 +101,7 @@ pub(super) fn register(
             quorum,
             state,
             writer: std::sync::Mutex::default(),
+            early_admin: Arc::default(),
         });
     }
     let late = Late::default();
@@ -108,6 +113,7 @@ pub(super) fn register(
         quorum,
         state,
         writer: std::sync::Mutex::default(),
+        early_admin: Arc::default(),
     })
 }
 
@@ -187,11 +193,16 @@ pub(super) fn wire(
         .collect();
     guards.extend(quorum_log::closer(&slots.quorum)?);
     guards.extend(releasing);
-    if let Some(state) = slots.state.as_ref() {
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    if let Some(admin) = slots.early_admin.get() {
+        assembled.state_admin.set(Arc::clone(admin)).ok();
+    }
+    // Started early when the leases are on the group.
+    if let Some(state) = slots.state.as_ref().filter(|_| !config.state_role.members) {
         guards.push(state_role::wire(
             state,
             config,
-            (membership, clock),
+            (&crate::state_role::lease_view(membership), clock),
             (client, auth),
             (assembled.cost.get().map(AsRef::as_ref), &|admin| {
                 #[cfg(all(feature = "reader", feature = "writer"))]

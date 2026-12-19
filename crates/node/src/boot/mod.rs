@@ -42,7 +42,11 @@ mod tail;
 mod tasks;
 pub(crate) mod transport;
 
-use std::{net::TcpListener, sync::Arc, time::Instant};
+use std::{
+    net::TcpListener,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
 use oss_cluster::{EarlyRevoke, LeaseClock, LivenessOracle, Membership, SystemClock, TcpProbe};
@@ -89,11 +93,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
     let source = mount.source(&budget);
     let max_members = checkpoint::capacity(source);
-    let registers = crate::meta_registers::MetaRegisters::default();
-    let (membership, inherited) =
-        leases::membership((config, &registers), &store, &clock, max_members)?;
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-    let first_epoch = support::next_epoch(&inherited);
 
     // The transport listens before the lease names its address; its answers wait for the roles.
     let secrets = TransportSecretStore::new(Arc::clone(&store), &config.base, Arc::clone(&clock))
@@ -117,8 +117,12 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_get = transport::Late::default();
     let late_slots = (late.slot(), late_get.slot());
     let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
-    let at = (&membership, &clock, &client, &auth);
-    let (cost, plugin_state, registers) = homes::of(config, (tap, &store), at);
+    // The group's link finds peers by listed address until the membership is set.
+    let view = crate::state_role::LeaseView::default();
+    let (cost, plugin_state, registers) =
+        homes::of(config, (tap, &store), (&view, &clock, &client, &auth));
+    let membership = leases::membership((config, &registers), &store, &clock, max_members)?;
+    view.set(Arc::clone(&membership)).ok();
     let mut registry = Registry::new(Arc::clone(&auth));
     checkpoint::register(&mut registry, source, &membership, &auth, &budget)?;
     let push_slots = push_wiring::register(&mut registry)?;
@@ -150,6 +154,19 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .advertise
         .clone()
         .unwrap_or_else(|| transport_server.address().to_string());
+    // With leases on the group this node's replica runs before they are read.
+    if copy_confirm::fresh_voter(config) && config.state_role.members {
+        leases::refuse_duplicate(&membership, &config.node_id, &advertise)?;
+    }
+    let early_state =
+        confirm.start_state_early(config, (&view, &clock), (&client, &auth), &cost)?;
+    let patience = if config.state_role.members {
+        Duration::from_millis(config.lease_ttl_millis.unsigned_abs())
+    } else {
+        Duration::ZERO
+    };
+    let inherited = leases::epochs(config, &membership, patience)?;
+    let first_epoch = support::next_epoch(&inherited);
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
     let catalog = || {
@@ -371,7 +388,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         )
     };
     loops.extend(probe.into_iter().chain(pinging));
-    loops.extend(held_readers.into_iter().chain(repairing));
+    loops.extend(held_readers.into_iter().chain(repairing).chain(early_state));
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)

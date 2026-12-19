@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
-use oss_cluster::lease::{LeaseClock, Membership};
+use oss_cluster::lease::LeaseClock;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 
@@ -16,7 +16,7 @@ use crate::cost_stats::CostParts;
 use crate::cost_tap::CostTap;
 use crate::index_cache::IndexCache;
 use crate::meta_registers::MetaRegisters;
-use crate::state_role::group_backend;
+use crate::state_role::{LeaseView, group_backend};
 
 /// The node's cost counters, the guard of the plugins' registers, and the
 /// homes of its metadata registers. Calls to the group are counted in the
@@ -25,7 +25,7 @@ pub(super) fn of(
     config: &NodeConfig,
     (tap, store): (Arc<CostTap>, &Arc<dyn BlobStore>),
     at: (
-        &Arc<Membership>,
+        &LeaseView,
         &Arc<dyn LeaseClock>,
         &Arc<Client>,
         &Arc<Authenticator>,
@@ -36,6 +36,11 @@ pub(super) fn of(
     let catalog = group.clone().filter(|_| config.state_role.metadata);
     let (cost, guard) = crate::cost_stats::start(tap, store, group);
     let registers = match catalog {
+        // Reading the setting refused `members` without the catalog there.
+        Some(group) if config.state_role.members => {
+            let metered = cost.metered(group);
+            MetaRegisters::catalog_in(Arc::clone(&metered)).with_members(metered)
+        }
         Some(group) => MetaRegisters::catalog_in(cost.metered(group)),
         None => MetaRegisters::default(),
     };

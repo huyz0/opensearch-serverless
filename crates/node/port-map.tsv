@@ -1424,3 +1424,4 @@ src/boot/leases_tests.rs	new		a restarted node reads its earlier epochs where it
 src/boot/checkpoint/offline.rs	new		the branch command line reads its source leases in the bucket
 src/state_role/address_book.rs	new		no Java counterpart (the Java shell keeps registers in the object store): voters found at listed addresses, confirmed by the handshake
 src/state_role/address_book_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store): tests of the voter address book
+tests/ebs_leases_on_group_boot.rs	new		a lone voter with its leases on the state group starts cold and again from them

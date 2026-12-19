@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_cluster::lease::{LeaseClock, Membership};
+use oss_cluster::lease::LeaseClock;
 use oss_state::NodeId;
 use oss_state::fsdisk::FsDisk;
 use oss_state::host::Host;
@@ -76,6 +76,31 @@ pub(super) fn register(
     Ok(Some(groups))
 }
 
+impl super::Slots {
+    /// Starts this node's replica now, when it runs one and the leases are
+    /// on the group (they cannot be read before); `copy_confirm::wire`
+    /// then starts none. Errors as [`wire`].
+    pub(in crate::boot) fn start_state_early(
+        &self,
+        config: &NodeConfig,
+        at: (&crate::state_role::LeaseView, &Arc<dyn LeaseClock>),
+        transport: (&Arc<Client>, &Arc<Authenticator>),
+        cost: &crate::cost_stats::CostParts,
+    ) -> Result<Option<Renewal>, BootError> {
+        let Some(state) = self.state.as_ref().filter(|_| config.state_role.members) else {
+            return Ok(None);
+        };
+        let admin = Arc::clone(&self.early_admin);
+        let hand = move |made| drop(admin.set(made));
+        wire(state, config, at, transport, (Some(cost), &hand)).map(Some)
+    }
+}
+
+/// Whether this node runs a state replica on a disk no replica has run on.
+pub(in crate::boot) fn fresh_voter(config: &NodeConfig) -> bool {
+    config.state_role.role.as_ref().is_some_and(fresh)
+}
+
 /// How long a call waits for the driver: no longer than a client attempt.
 fn call_wait() -> Duration {
     crate::state_role::ClientSettings::default().attempt
@@ -132,7 +157,7 @@ struct Running {
 pub(super) fn wire(
     groups: &Arc<GroupSet>,
     config: &NodeConfig,
-    (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
+    (view, clock): (&crate::state_role::LeaseView, &Arc<dyn LeaseClock>),
     (client, auth): (&Arc<Client>, &Arc<Authenticator>),
     (cost, admin): (
         Option<&crate::cost_stats::CostParts>,
@@ -151,8 +176,7 @@ pub(super) fn wire(
     let fail = |what: &str, e: &dyn std::fmt::Display| BootError::Cluster(format!("{what}: {e}"));
     restore_first(state, config).map_err(|e| fail("the state restore", &e))?;
     // A restored voter starts from the set's groups, never empty ones.
-    let first_boot =
-        !marker_of(&state.dir).exists() && !crate::state_role::restored_marker(&state.dir).exists();
+    let first_boot = fresh(state);
     let disk = open_dir(state).map_err(|e| fail("the state directory", &e))?;
     // A joiner starts with no configuration; its leader sends it.
     let voters: Vec<NodeId> = if state.joiner {
@@ -174,7 +198,7 @@ pub(super) fn wire(
         .cloned()
         .collect();
     let link = crate::state_role::transport_link(
-        (membership, clock),
+        (view, clock),
         (client, auth),
         &config.state_role.addresses,
     );
@@ -362,6 +386,12 @@ pub(super) fn wire(
         },
     )
     .map_err(|e| fail("the state closer", &e))
+}
+
+/// Whether no replica has run in `state`'s directory: neither the marker a
+/// run leaves nor a restore's is there.
+pub(super) fn fresh(state: &StateConfig) -> bool {
+    !marker_of(&state.dir).exists() && !crate::state_role::restored_marker(&state.dir).exists()
 }
 
 /// Stops what a failed boot started, so its directory is free again.

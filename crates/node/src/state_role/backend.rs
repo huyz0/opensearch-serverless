@@ -2,7 +2,7 @@
 //! `group`): a client of the root and range groups, reached over the signed transport
 //! by any node, voter or not.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oss_blob::state::StateStore;
 use oss_cluster::lease::{LeaseClock, Membership};
@@ -24,15 +24,29 @@ pub const BOOT_GROUP: u64 = 1;
 /// plugins' registers until it splits.
 pub const FIRST_RANGE: u64 = 2;
 
-/// A link that calls the peers `membership` holds live leases of, and a
-/// member no live lease names at the address `addresses` lists for it.
+/// The membership a link finds peers' leases in, set once it exists: with
+/// leases on the group the group's link is built before the membership
+/// over it, and answers from listed addresses until then.
+pub type LeaseView = Arc<OnceLock<Arc<Membership>>>;
+
+/// A view already holding `membership`.
+#[must_use]
+pub fn lease_view(membership: &Arc<Membership>) -> LeaseView {
+    let view = LeaseView::default();
+    view.set(Arc::clone(membership)).ok();
+    view
+}
+
+/// A link that calls the peers the membership in `view` holds live leases
+/// of, and a member no live lease names at the address `addresses` lists
+/// for it.
 #[must_use]
 pub fn transport_link(
-    (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
+    (view, clock): (&LeaseView, &Arc<dyn LeaseClock>),
     (client, auth): (&Arc<Client>, &Arc<Authenticator>),
     addresses: &[(String, String)],
 ) -> Arc<TransportLink> {
-    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
+    let (view, clock) = (Arc::clone(view), Arc::clone(clock));
     // ALLOC: one book a link, at its start.
     let book = Arc::new(AddressBook::over(addresses, Arc::clone(client)));
     Arc::new(
@@ -41,7 +55,7 @@ pub fn transport_link(
             Arc::clone(auth),
             Box::new(move |node: &str| {
                 let now = clock.now_millis();
-                members
+                view.get()?
                     .current()
                     .iter()
                     .find(|l| l.node_id == node && !l.revoked && l.expires_at_millis > now)
@@ -80,8 +94,8 @@ pub fn group_store(
 pub fn group_backend(
     group: &Option<Vec<(NodeId, String)>>,
     addresses: &[(String, String)],
-    (membership, clock, client, auth): (
-        &Arc<Membership>,
+    (view, clock, client, auth): (
+        &LeaseView,
         &Arc<dyn LeaseClock>,
         &Arc<Client>,
         &Arc<Authenticator>,
@@ -90,6 +104,6 @@ pub fn group_backend(
     let members = group.clone()?;
     Some(group_store(
         members,
-        transport_link((membership, clock), (client, auth), addresses),
+        transport_link((view, clock), (client, auth), addresses),
     ))
 }

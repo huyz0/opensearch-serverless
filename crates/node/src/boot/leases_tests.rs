@@ -1,11 +1,13 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use oss_blob::state::{MemState, StateStore};
-use oss_blob::{BlobStore, Emulator};
+use oss_blob::{BlobError, BlobResult, BlobStore, Emulator, ListPage, RegisterRead, SwapOutcome};
 use oss_cluster::{LeaseClock, SystemClock};
 use oss_format::{NodeLease, NodeLogEpoch, lease_key};
 
-use super::membership;
+use super::{epochs, membership, refuse_duplicate};
 use crate::boot::NodeConfig;
 use crate::meta_registers::MetaRegisters;
 
@@ -44,11 +46,122 @@ fn a_restarted_node_finds_its_epochs_where_its_leases_are_kept() {
     state.create(&key, &earlier()).unwrap();
     let registers = MetaRegisters::held_in(Arc::clone(&state));
 
-    let (made, inherited) = membership((&config, &registers), &blob, &clock, 4).unwrap();
+    let made = membership((&config, &registers), &blob, &clock, 4).unwrap();
+    let inherited = epochs(&config, &made, Duration::ZERO).unwrap();
     assert_eq!(inherited.iter().map(|e| e.epoch).collect::<Vec<_>>(), [7]);
     assert!(Arc::ptr_eq(made.state(), &state));
 
     // Over the bucket the same node finds none: the lease is not there.
-    let (_, none) = membership((&config, &MetaRegisters::default()), &blob, &clock, 4).unwrap();
-    assert!(none.is_empty());
+    let bucket = membership((&config, &MetaRegisters::default()), &blob, &clock, 4).unwrap();
+    assert!(epochs(&config, &bucket, Duration::ZERO).unwrap().is_empty());
+}
+
+/// A store whose first `failing` reads fail, as a group with no leader yet.
+struct Electing {
+    inner: MemState,
+    failing: AtomicUsize,
+}
+
+impl StateStore for Electing {
+    fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
+        let left = self.failing.load(Ordering::Relaxed);
+        if left > 0 {
+            self.failing
+                .store(left.saturating_sub(1), Ordering::Relaxed);
+            return Err(BlobError::Unavailable);
+        }
+        self.inner.read(key, buf)
+    }
+
+    fn swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
+        self.inner.swap(key, expected, value)
+    }
+
+    fn create(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
+        self.inner.create(key, value)
+    }
+
+    fn delete(&self, key: &str, expected: u64) -> BlobResult<bool> {
+        self.inner.delete(key, expected)
+    }
+
+    fn list(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_keys: usize,
+        visit: &mut dyn FnMut(&str, u64),
+    ) -> BlobResult<ListPage> {
+        // LIST: a test double's pass-through.
+        self.inner.list(prefix, start_after, max_keys, visit)
+    }
+}
+
+fn electing(failing: usize) -> (NodeConfig, Arc<oss_cluster::Membership>) {
+    let config = config();
+    let inner = MemState::new(1 << 20);
+    inner
+        .create(&lease_key(&config.base, "n1").unwrap(), &earlier())
+        .unwrap();
+    let state: Arc<dyn StateStore> = Arc::new(Electing {
+        inner,
+        failing: AtomicUsize::new(failing),
+    });
+    let blob: Arc<dyn BlobStore> = Arc::new(Emulator::new(16 << 20, 3));
+    let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
+    let made = membership((&config, &MetaRegisters::held_in(state)), &blob, &clock, 4).unwrap();
+    (config, made)
+}
+
+#[test]
+fn the_epochs_are_read_again_while_the_group_elects_and_never_taken_as_none() {
+    let (config, made) = electing(3);
+    let found = epochs(&config, &made, Duration::from_secs(30)).unwrap();
+    assert_eq!(found.iter().map(|e| e.epoch).collect::<Vec<_>>(), [7]);
+
+    // With no patience, or past it, the start is refused, not begun empty.
+    let (config, made) = electing(1);
+    assert!(epochs(&config, &made, Duration::ZERO).is_err());
+    let (config, made) = electing(usize::MAX);
+    let refused = epochs(&config, &made, Duration::from_millis(300)).unwrap_err();
+    assert!(
+        refused.to_string().contains("could not be read"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_fresh_voter_is_refused_beside_a_live_process_holding_its_lease_elsewhere() {
+    let config = config();
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    let blob: Arc<dyn BlobStore> = Arc::new(Emulator::new(16 << 20, 3));
+    let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
+    let made = membership(
+        (&config, &MetaRegisters::held_in(Arc::clone(&state))),
+        &blob,
+        &clock,
+        4,
+    )
+    .unwrap();
+    made.set_takeover_probe(false);
+    // No lease: nothing to refuse.
+    refuse_duplicate(&made, "n1", "10.0.0.2:9300").unwrap();
+
+    // ARITH: a test lease one minute ahead of now.
+    let live = NodeLease::new("n1", "other", "10.0.0.1:9300", clock.now_millis() + 60_000);
+    let mut buf = vec![0u8; 1 << 16];
+    let len = live.write(&mut buf).unwrap();
+    let key = lease_key(&config.base, "n1").unwrap();
+    state.create(&key, &buf[..len]).unwrap();
+
+    let refused = refuse_duplicate(&made, "n1", "10.0.0.2:9300").unwrap_err();
+    assert!(refused.to_string().contains("other"), "{refused}");
+    // The same address is this process's own earlier lease, not a duplicate.
+    refuse_duplicate(&made, "n1", "10.0.0.1:9300").unwrap();
+}
+
+#[test]
+fn a_group_that_cannot_answer_lets_a_fresh_voter_start() {
+    let (_, made) = electing(usize::MAX);
+    refuse_duplicate(&made, "n1", "10.0.0.2:9300").unwrap();
 }

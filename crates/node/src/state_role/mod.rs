@@ -35,7 +35,9 @@ mod watchdog;
 
 pub use address_book::{AddressBook, CONFIRMED_FOR, REFUSED_FOR};
 pub use admin::{AdminError, StateAdmin};
-pub use backend::{BOOT_GROUP, FIRST_RANGE, group_backend, group_store, transport_link};
+pub use backend::{
+    BOOT_GROUP, FIRST_RANGE, LeaseView, group_backend, group_store, lease_view, transport_link,
+};
 pub use backup::{
     Backup, BackupHandler, Exporter, ExporterSlot, Remote, Round, Runner, Target as BackupTarget,
     backup_on,

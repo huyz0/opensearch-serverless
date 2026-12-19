@@ -87,6 +87,17 @@ impl MetaRegisters {
         }
     }
 
+    /// The same homes, the node leases (with the members index, digest and
+    /// verdict slots) in `state`. Every node of a deployment must use the
+    /// same.
+    #[must_use]
+    pub fn with_members(self, state: Arc<dyn StateStore>) -> Self {
+        Self {
+            members: Some(state),
+            ..self
+        }
+    }
+
     /// The store the catalog's registers are in when it is not the object
     /// store.
     #[must_use]
