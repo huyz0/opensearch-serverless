@@ -1,8 +1,10 @@
 //! A signed channel to a source peer for checkpoint calls.
 use super::*;
 
+/// The seed's lease is read in `leases`, the home the source keeps its
+/// leases in.
 pub(super) fn connect(
-    store: &LiveStore,
+    (store, leases): (&LiveStore, &dyn StateStore),
     seed: &str,
     config: &NodeConfig,
     budget: oss_mem::MemoryBudget,
@@ -10,8 +12,8 @@ pub(super) fn connect(
     let mut buf = [0; MAX_LEASE_BYTES];
     let base = store.base();
     let key = oss_format::lease_key(base, seed).map_err(|e| e.to_string())?;
-    let r = store
-        .read_register(&key, &mut buf)
+    let r = leases
+        .read(&key, &mut buf)
         .map_err(|e| e.to_string())?
         .ok_or("checkpoint seed missing")?;
     let lease = NodeLease::parse(&buf[..r.len]).map_err(|e| e.to_string())?;

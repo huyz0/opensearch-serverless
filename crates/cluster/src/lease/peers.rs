@@ -60,7 +60,7 @@ impl Membership {
         revoked.revoked = true;
         let len = revoked.write(write)?;
         let value = write.get(..len).unwrap_or_default();
-        Ok(match self.store.swap_register(key, generation, value)? {
+        Ok(match self.store.swap(key, generation, value)? {
             SwapOutcome::Applied(_) => Some(true),
             SwapOutcome::Conflict(_) => None,
         })
@@ -115,7 +115,7 @@ impl Membership {
         let len = lease.write(&mut buf)?;
         let value = buf.get(..len).unwrap_or_default();
         Ok(matches!(
-            self.store.swap_register(&key, generation, value)?,
+            self.store.swap(&key, generation, value)?,
             SwapOutcome::Applied(_)
         ))
     }

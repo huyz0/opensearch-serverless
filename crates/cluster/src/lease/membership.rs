@@ -6,15 +6,17 @@
 //! `selfLeaseValidAt`, `selfLeaseLapsedAt`, `current`).
 
 mod count;
+mod home;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
-    MAX_LEASE_BYTES, MAX_NODE_ID_BYTES, NodeLease, decode_members, encode_members, java_order,
-    lease_digest_key, lease_key, members_index_key,
+    MAX_LEASE_BYTES, MAX_NODE_ID_BYTES, NodeLease, encode_members, java_order, lease_digest_key,
+    lease_key, members_index_key,
 };
 
 mod view;
@@ -43,7 +45,7 @@ struct Own {
 
 /// One node's view of the fleet's leases, and its own lease.
 pub struct Membership {
-    pub(super) store: Arc<dyn BlobStore>,
+    pub(super) store: Arc<dyn StateStore>,
     pub(super) clock: Arc<dyn LeaseClock>,
     pub(super) config: LeaseConfig,
     pub(super) base: String,
@@ -110,7 +112,8 @@ impl Membership {
             }));
         }
         Ok(Self {
-            store,
+            // ALLOC: one adapter, once a node.
+            store: Arc::new(BlobState::new(store)),
             clock,
             config,
             // ALLOC: the base, once a node.
@@ -195,31 +198,6 @@ impl Membership {
         Ok(lease_key(&self.base, node_id)?)
     }
 
-    /// Reads the lease at `key` through `buf`: its generation and lease.
-    pub(super) fn read_lease(
-        &self,
-        key: &str,
-        buf: &mut [u8],
-    ) -> Result<Option<(u64, NodeLease)>, ClusterError> {
-        let Some(read) = self.store.read_register(key, buf)? else {
-            return Ok(None);
-        };
-        let lease = NodeLease::parse(buf.get(..read.len).unwrap_or_default())?;
-        Ok(Some((read.generation, lease)))
-    }
-
-    /// Reads the members index through `buf`: its generation and ids.
-    pub(super) fn read_index(
-        &self,
-        buf: &mut [u8],
-    ) -> Result<Option<(u64, Vec<String>)>, ClusterError> {
-        let Some(read) = self.store.read_register(&self.index_key, buf)? else {
-            return Ok(None);
-        };
-        let ids = decode_members(buf.get(..read.len).unwrap_or_default())?;
-        Ok(Some((read.generation, ids)))
-    }
-
     /// Writes the members index naming `ids` through `buf`: swapped from
     /// `expected`, or created when that is [`ABSENT_GENERATION`].
     pub(super) fn write_index(
@@ -231,9 +209,9 @@ impl Membership {
         let len = encode_members(ids, buf)?;
         let value = buf.get(..len).unwrap_or_default();
         Ok(if expected == ABSENT_GENERATION {
-            self.store.create_register(&self.index_key, value)?
+            self.store.create(&self.index_key, value)?
         } else {
-            self.store.swap_register(&self.index_key, expected, value)?
+            self.store.swap(&self.index_key, expected, value)?
         })
     }
 
@@ -253,9 +231,9 @@ impl Membership {
         // A first write is a create, one request; a swap from an absent
         // generation would read first.
         let mut outcome = if own.generation == ABSENT_GENERATION {
-            self.store.create_register(&key, value)?
+            self.store.create(&key, value)?
         } else {
-            self.store.swap_register(&key, own.generation, value)?
+            self.store.swap(&key, own.generation, value)?
         };
         if let SwapOutcome::Conflict(_) = outcome {
             if own.generation != ABSENT_GENERATION
@@ -272,7 +250,7 @@ impl Membership {
             }
             // Our own renewal that landed with its answer lost: see `own_copy`.
             let mut own_copy = false;
-            let actual = match self.store.read_register(&key, &mut own.read)? {
+            let actual = match self.store.read(&key, &mut own.read)? {
                 Some(read) => {
                     // An unreadable lease is not a duplicate: retry against
                     // whatever generation is stored.
@@ -303,7 +281,7 @@ impl Membership {
             if own.generation != ABSENT_GENERATION && !own_copy {
                 self.revoked_seen.store(true, Ordering::Release);
             }
-            outcome = self.store.swap_register(&key, actual, value)?;
+            outcome = self.store.swap(&key, actual, value)?;
             if let SwapOutcome::Conflict(_) = outcome {
                 return Err(ClusterError::Contended);
             }
@@ -420,8 +398,7 @@ impl Membership {
             let released = renewed_until(&stored, 0, None);
             let len = released.write(&mut own.write)?;
             let value = own.write.get(..len).unwrap_or_default();
-            let SwapOutcome::Applied(released_at) =
-                self.store.swap_register(&key, generation, value)?
+            let SwapOutcome::Applied(released_at) = self.store.swap(&key, generation, value)?
             else {
                 return Ok(());
             };
@@ -430,7 +407,7 @@ impl Membership {
                 self.write_index(&ids, index_generation, &mut own.index)?;
             }
             if self.config.conditional_deletes && stored.node_log.is_empty() {
-                self.store.delete_register(&key, released_at)?;
+                self.store.delete(&key, released_at)?;
             }
         }
         own.generation = ABSENT_GENERATION;

@@ -57,7 +57,11 @@ fn descriptor(index: Option<&str>, bytes: &[u8]) -> oss_blob::BlobResult<()> {
     ))
 }
 
-pub(super) fn recover(catalog: &LiveStore, config: &NodeConfig) {
+pub(super) fn recover(
+    catalog: &LiveStore,
+    leases: &dyn oss_blob::state::StateStore,
+    config: &NodeConfig,
+) {
     if let Err(error) = catalog.expire_due() {
         oss_obs::warn!("branch expiration pending", error = &error.to_string());
     }
@@ -76,7 +80,8 @@ pub(super) fn recover(catalog: &LiveStore, config: &NodeConfig) {
         attempts = attempts.saturating_add(1);
         let check = |bytes: &[u8]| descriptor(index, bytes);
         let result = if global {
-            match super::checkpoint::Fleet::connect_config(&source, &config.node_id, config) {
+            match super::checkpoint::Fleet::connect_config(&source, leases, &config.node_id, config)
+            {
                 Ok(fleet) => source.fork_global(name, index, check, |phase, id, answer| {
                     fleet.global(phase, id, answer)
                 }),
@@ -439,5 +444,5 @@ fn dispatch(
 }
 
 #[cfg(test)]
-#[path = "branch_checks.rs"]
+#[path = "branch_tests.rs"]
 mod checks;
