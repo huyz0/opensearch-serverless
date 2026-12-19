@@ -408,11 +408,10 @@ impl EarlyRevoke {
         let Ok(len) = revoked.write(&mut write) else {
             return Verdict::Declined(Declined::Store);
         };
-        match membership.store.swap_register(
-            &lease_key,
-            generation,
-            write.get(..len).unwrap_or_default(),
-        ) {
+        match membership
+            .store
+            .swap(&lease_key, generation, write.get(..len).unwrap_or_default())
+        {
             Ok(SwapOutcome::Applied(_)) => Verdict::Revoked,
             // Renewed, or revoked by another node: one read tells which.
             Ok(SwapOutcome::Conflict(_)) => {

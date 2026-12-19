@@ -2,14 +2,15 @@
 //! A missed participant can cost a retry. Only authenticated replies are
 //! evidence, and journal discovery still checks every interval.
 mod global;
+mod offline;
 mod relay;
 use super::{
     AuthConfig, Authenticator, BootError, CachedTransportSecrets, LeaseClock, Membership,
     NodeConfig, Registry, SystemClock, TransportSecretStore, cluster,
 };
 use oss_blob::{
-    BlobStore,
     branch::live::{LiveStore, Partitions, WIDE},
+    state::StateStore,
 };
 use oss_format::{MAX_LEASE_BYTES, NodeLease};
 use oss_transport::client::{Client, ClientConfig};
@@ -223,11 +224,13 @@ impl Fleet {
                 env(k)
             }
         })?;
-        Self::connect_config(store, seed, &config)
+        let leases = offline::bucket_leases(store);
+        Self::connect_config(store, leases.as_ref(), seed, &config)
     }
 
     pub(super) fn connect_config(
         store: &LiveStore,
+        leases: &dyn StateStore,
         seed: &str,
         config: &NodeConfig,
     ) -> Result<Self, String> {
@@ -235,7 +238,7 @@ impl Fleet {
         let reservation = budget
             .try_reserve(oss_mem::Pool::RequestBodies, 32 << 20)
             .map_err(|e| e.to_string())?;
-        let (wire, lease) = relay::connect(store, seed, config, budget)?;
+        let (wire, lease) = relay::connect((store, leases), seed, config, budget)?;
         let reply = wire.call(&lease, &[])?;
         let view = ViewResponse::read(&mut Input::new(&reply)).map_err(|e| e.to_string())?;
         // ALLOC: one validated lease per live member, capped at MAX_VIEW_LEASES.
@@ -286,8 +289,11 @@ impl Fleet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boot::{LeaseConfig, TransportServer, transport::describe};
+    use crate::boot::{TransportServer, transport::describe};
+    use crate::meta_registers::MetaRegisters;
+    use oss_blob::BlobStore;
     use oss_blob::{Emulator, SwapOutcome};
+    use oss_cluster::LeaseConfig;
     use oss_mem::{BudgetConfig, MemoryBudget, Pool};
     use oss_transport::server::ServerConfig as TransportConfig;
 
@@ -444,5 +450,34 @@ mod tests {
             let r = cut.read_register(&k[5..], &mut buf).unwrap().unwrap();
             assert_eq!(&buf[..r.len], if global { b"gap" } else { b"old" });
         }
+    }
+
+    #[test]
+    fn the_seed_lease_is_read_where_the_source_keeps_its_leases() {
+        use oss_blob::state::MemState;
+        let backing = Arc::new(Emulator::new(16 << 20, 3));
+        LiveStore::initialize_wide(&*backing, "main/").unwrap();
+        let source = LiveStore::open(backing, "main/").unwrap();
+        let config = NodeConfig::from_lookup(|k| match k {
+            "OSS_STORE" => Some("fs".into()),
+            "OSS_FS_ROOT" => Some(".".into()),
+            "OSS_NODE_ID" => Some("branch".into()),
+            _ => None,
+        })
+        .unwrap();
+        let budget = || MemoryBudget::new(&config.budget().unwrap());
+        let held: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+        let lease = NodeLease::new("one", "process", "127.0.0.1:1", 0);
+        let mut buf = vec![0u8; MAX_LEASE_BYTES];
+        let len = lease.write(&mut buf).unwrap();
+        let key = oss_format::lease_key(source.base(), "one").unwrap();
+        held.create(&key, &buf[..len]).unwrap();
+        let (_, found) =
+            relay::connect((&source, held.as_ref()), "one", &config, budget()).unwrap();
+        assert_eq!(found.node_id, "one");
+        let shared: Arc<dyn BlobStore> = Arc::new(source.clone());
+        let bucket = MetaRegisters::default().lease_state(&shared);
+        let missing = relay::connect((&source, bucket.as_ref()), "one", &config, budget());
+        assert!(missing.is_err(), "the bucket holds no lease for the seed");
     }
 }

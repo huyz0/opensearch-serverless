@@ -37,7 +37,7 @@ pub(in crate::boot) fn start(
     (client, auth, live): (&Arc<Client>, &Arc<Authenticator>, Arc<Live>),
     (slot, state): (&OnceLock<Arc<Repair>>, &Arc<dyn oss_blob::StateStore>),
 ) -> Result<[Renewal; 2], BootError> {
-    let fleet = || MembershipFleet::new(Arc::clone(membership), Arc::clone(store), &config.base);
+    let fleet = || MembershipFleet::new(Arc::clone(membership), &config.base);
     let state = Arc::clone(state);
     let records = || StoreRecords::new(Arc::clone(&state) as _, &config.base);
     let now = {

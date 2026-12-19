@@ -32,6 +32,7 @@ fn log_error(e: impl std::fmt::Display) -> JanitorError {
 /// Dead nodes' write logs, fenced as node `fenced_by` at `term`.
 pub struct StoreNodeLogs {
     store: Arc<dyn BlobStore>,
+    leases: Arc<dyn StateStore>,
     base: String,
     fenced_by: String,
     term: i64,
@@ -40,10 +41,18 @@ pub struct StoreNodeLogs {
 
 impl StoreNodeLogs {
     /// Logs under `base` in `store`, fenced by node `fenced_by` at `term`
-    /// (recorded in each fence for diagnosis).
+    /// (recorded in each fence for diagnosis), each checked against the
+    /// lease in the home `registers` keeps leases in.
     #[must_use]
-    pub fn new(store: Arc<dyn BlobStore>, base: &str, fenced_by: &str, term: i64) -> Self {
+    pub fn new(
+        registers: &MetaRegisters,
+        store: Arc<dyn BlobStore>,
+        base: &str,
+        fenced_by: &str,
+        term: i64,
+    ) -> Self {
         Self {
+            leases: registers.lease_state(&store),
             store,
             // ALLOC: two names, once a node.
             base: base.to_owned(),
@@ -144,7 +153,7 @@ impl NodeLogs for StoreNodeLogs {
             takeover.fence_all().map_err(log_error)?;
             return Ok(Box::new(Fenced(takeover, None)));
         }
-        let store = Arc::clone(&self.store);
+        let leases = Arc::clone(&self.leases);
         let base = self.base.clone();
         // ALLOC: one name, once a log fenced.
         let again = node.to_owned();
@@ -153,7 +162,7 @@ impl NodeLogs for StoreNodeLogs {
             epochs.to_vec(),
             &self.fenced_by,
             self.term,
-            Box::new(move || Ok(lease_epochs(store.as_ref(), &base, &again)?.unwrap_or_default())),
+            Box::new(move || Ok(lease_epochs(leases.as_ref(), &base, &again)?.unwrap_or_default())),
         );
         takeover.fence_all().map_err(log_error)?;
         Ok(Box::new(Fenced(Arc::new(takeover), None)))

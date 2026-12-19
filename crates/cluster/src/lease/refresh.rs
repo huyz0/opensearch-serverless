@@ -139,7 +139,7 @@ impl Membership {
         let probe = {
             let mut view = lock(&self.view);
             self.reads.note(LeaseRead::Index);
-            self.store.read_register(&self.index_key, &mut view.index)?
+            self.store.read(&self.index_key, &mut view.index)?
         };
         match probe {
             Some(read) if read.generation == generation => Ok(None),
@@ -332,7 +332,7 @@ impl Membership {
             let len = marker.write(&mut view.write)?;
             let value = view.write.get(..len).unwrap_or_default();
             // The read found it gone: a failed marker write keeps nothing.
-            return Ok(match self.store.create_register(&key, value) {
+            return Ok(match self.store.create(&key, value) {
                 Ok(SwapOutcome::Applied(generation)) => Member::Prunable(generation),
                 Ok(SwapOutcome::Conflict(_)) | Err(_) => Member::Kept,
             });
@@ -358,7 +358,7 @@ impl Membership {
         let len = lease.write(&mut view.write)?;
         let value = view.write.get(..len).unwrap_or_default();
         // The read found it long dead: a failed swap keeps nothing.
-        Ok(match self.store.swap_register(&key, generation, value) {
+        Ok(match self.store.swap(&key, generation, value) {
             Ok(SwapOutcome::Applied(generation)) => Member::Prunable(generation),
             Ok(SwapOutcome::Conflict(_)) | Err(_) => Member::Kept,
         })
@@ -382,7 +382,7 @@ impl Membership {
         if unlisted && self.config.conditional_deletes {
             for (id, generation) in prunable {
                 if let Ok(key) = self.lease_key(id) {
-                    let _ = self.store.delete_register(&key, *generation);
+                    let _ = self.store.delete(&key, *generation);
                 }
             }
         }
@@ -448,7 +448,7 @@ impl Membership {
         view.digest_read_at = Some(now);
         view.digest_ids.clear();
         self.reads.note(LeaseRead::Digest);
-        let Ok(Some(read)) = self.store.read_register(&self.digest_key, &mut view.digest) else {
+        let Ok(Some(read)) = self.store.read(&self.digest_key, &mut view.digest) else {
             return;
         };
         let Ok(digest) = decode_digest(view.digest.get(..read.len).unwrap_or_default()) else {
@@ -481,7 +481,7 @@ impl Membership {
         // The stored digest is read for its generation first, then the
         // buffer is reused for the new one.
         self.reads.note(LeaseRead::Digest);
-        let current = match self.store.read_register(&self.digest_key, &mut view.digest) {
+        let current = match self.store.read(&self.digest_key, &mut view.digest) {
             Ok(read) => read.map(|r| r.generation),
             Err(_) => return,
         };
@@ -490,10 +490,8 @@ impl Membership {
         };
         let value = view.digest.get(..len).unwrap_or_default();
         let _ = match current {
-            None => self.store.create_register(&self.digest_key, value),
-            Some(generation) => self
-                .store
-                .swap_register(&self.digest_key, generation, value),
+            None => self.store.create(&self.digest_key, value),
+            Some(generation) => self.store.swap(&self.digest_key, generation, value),
         };
     }
 }

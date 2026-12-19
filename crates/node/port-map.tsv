@@ -1356,7 +1356,7 @@ src/boot/checkpoint/global.rs	new		signed per-fork seed decision and observer li
 src/boot/checkpoint/relay.rs	new		signed connection to a branch checkpoint peer
 src/boot/config/lookup.rs	new		build node settings from an injected environment lookup
 src/boot/branch_child.rs	new		refuse gateway-era sources and gate a managed child until it serves
-src/boot/branch_checks.rs	new		live checkpoint recovery checks
+src/boot/branch_tests.rs	new		live checkpoint recovery checks
 src/boot/persisted/node_settings/aliases.rs	new		stock's http and transport host and port settings as the two listen addresses; the Java reads them in InternalSettingsPreparer
 src/boot/persisted/node_settings/args.rs	new		-E arguments and the Docker image's environment-to-E mapping, as stock reads them; the Java reads them in InternalSettingsPreparer
 src/boot/persisted/node_settings/mod.rs	new		the node settings layers: -E, opensearch.yml, then the legacy variable; the Java reads them in InternalSettingsPreparer
@@ -1418,3 +1418,6 @@ src/boot/formation.rs	new		the first start records the metadata backend; a node 
 src/boot/formation_tests.rs	new		tests of the metadata backend record
 src/boot/homes.rs	new		where a node keeps its plugin and catalog registers, from the state settings
 src/state_role/client/pace.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/boot/leases.rs	new		the node membership and its earlier write-log epochs, built in the home the node keeps leases in
+src/boot/leases_tests.rs	new		a restarted node reads its earlier epochs where its leases are kept
+src/boot/checkpoint/offline.rs	new		the branch command line reads its source leases in the bucket

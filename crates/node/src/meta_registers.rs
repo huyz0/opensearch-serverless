@@ -1,8 +1,8 @@
 //! Where a node keeps its deployment's registers, and every store over them,
 //! built here and nowhere else in the node's shipping code: the catalog and
-//! its change stripes, the cluster configuration, points in time, snapshot
-//! captures and restores, shard heads, bucket manifests and commit
-//! registers. `scripts/check-register-wiring.py` refuses their defaulting
+//! its change stripes, the cluster configuration, the node leases, points
+//! in time, snapshot captures and restores, shard heads, bucket manifests
+//! and commit registers. `scripts/check-register-wiring.py` refuses their defaulting
 //! constructors outside this file, so no store of a node reads or writes a
 //! register in the object store while the rest keep it elsewhere.
 //!
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, PooledStore};
 use oss_cluster::heads::{HeadRegisters, ShardHeadStore};
-use oss_cluster::{ClusterError, LeaseClock, LivenessOracle};
+use oss_cluster::{ClusterError, LeaseClock, LeaseConfig, LivenessOracle, Membership};
 use oss_mem::BufferPool;
 use oss_meta::{
     ChangeStripes, ClusterConfig, DeleteMode, DescriptorStore, MetaError, PitClock,
@@ -32,14 +32,16 @@ use crate::index_cache::{IndexCache, StripeWatch};
 /// The register stores a node's metadata lives in, one home a family: the
 /// object store's own registers by default, or one store every node of the
 /// deployment shares. The catalog (names, descriptors, change stripes), the
-/// cluster configuration and the shards' registers (heads, commit
-/// registers, bucket manifests, and the points in time and snapshots that
-/// read them) each have a home, so the
-/// catalog can move while the shards' registers stay where they publish.
+/// cluster configuration, the node leases (with the members index, digest
+/// and verdict slots) and the shards' registers (heads, commit registers,
+/// bucket manifests, and the points in time and snapshots that read them)
+/// each have a home, so the catalog can move while the shards' registers
+/// stay where they publish.
 #[derive(Clone, Default)]
 pub struct MetaRegisters {
     catalog: Option<Arc<dyn StateStore>>,
     config: Option<Arc<dyn StateStore>>,
+    members: Option<Arc<dyn StateStore>>,
     shards: Option<Arc<dyn StateStore>>,
 }
 
@@ -55,6 +57,7 @@ impl fmt::Debug for MetaRegisters {
         f.debug_struct("MetaRegisters")
             .field("catalog", &home(&self.catalog))
             .field("config", &home(&self.config))
+            .field("members", &home(&self.members))
             .field("shards", &home(&self.shards))
             .finish()
     }
@@ -68,12 +71,13 @@ impl MetaRegisters {
         Self {
             catalog: Some(Arc::clone(&state)),
             config: Some(Arc::clone(&state)),
+            members: Some(Arc::clone(&state)),
             shards: Some(state),
         }
     }
 
-    /// The catalog's registers in `state`; the cluster configuration and the
-    /// shards' registers stay in the object store. Every node of a
+    /// The catalog's registers in `state`; the cluster configuration, the
+    /// leases and the shards' registers stay in the object store. Every node of a
     /// deployment must use the same.
     #[must_use]
     pub fn catalog_in(state: Arc<dyn StateStore>) -> Self {
@@ -90,6 +94,32 @@ impl MetaRegisters {
         self.catalog.as_ref()
     }
 
+    /// The register store the node leases are in over `store`: the one held
+    /// elsewhere, else the object store's own registers. Every reader of a
+    /// lease takes it from here, so a successor reads a dead node's
+    /// write-log epochs where that node wrote them.
+    #[must_use]
+    pub fn lease_state(&self, store: &Arc<dyn BlobStore>) -> Arc<dyn StateStore> {
+        held_or_bucket(&self.members, store)
+    }
+
+    /// The membership over the leases under `base`, kept in their home.
+    ///
+    /// # Errors
+    ///
+    /// [`ClusterError`] for a base that cannot prefix a key or a lifetime
+    /// that is not positive.
+    pub fn membership(
+        &self,
+        store: Arc<dyn BlobStore>,
+        base: &str,
+        clock: Arc<dyn LeaseClock>,
+        config: LeaseConfig,
+    ) -> Result<Membership, ClusterError> {
+        let made = Membership::new(store, base, clock, config)?;
+        Ok(apply(made, &self.members, Membership::with_state))
+    }
+
     /// The store the shards' registers are in when it is not the object
     /// store.
     #[must_use]
@@ -101,11 +131,7 @@ impl MetaRegisters {
     /// else the object store's own registers.
     #[must_use]
     pub fn shard_state(&self, store: &Arc<dyn BlobStore>) -> Arc<dyn StateStore> {
-        match &self.shards {
-            Some(held) => Arc::clone(held),
-            // ALLOC: one adapter a caller, once at its construction.
-            None => Arc::new(BlobState::new(Arc::clone(store))),
-        }
+        held_or_bucket(&self.shards, store)
     }
 
     /// The catalog under `base`.
@@ -316,6 +342,18 @@ impl MetaRegisters {
         let made = PooledStore::new(store, buffers);
         let made = apply(made, &self.catalog, PooledStore::with_catalog_registers);
         apply(made, &self.shards, PooledStore::with_shard_registers)
+    }
+}
+
+/// The register store `held` names, else `store`'s own registers.
+fn held_or_bucket(
+    held: &Option<Arc<dyn StateStore>>,
+    store: &Arc<dyn BlobStore>,
+) -> Arc<dyn StateStore> {
+    match held {
+        Some(held) => Arc::clone(held),
+        // ALLOC: one adapter a caller, once at its construction.
+        None => Arc::new(BlobState::new(Arc::clone(store))),
     }
 }
 

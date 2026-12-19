@@ -116,7 +116,8 @@ pub struct DeadLogParts {
     pub heads: Arc<ShardHeadStore>,
     /// The index descriptors.
     pub descriptors: Arc<DescriptorStore>,
-    /// Where the node's registers are: the commit registers' reads.
+    /// Where the node's registers are: the commit registers' and the
+    /// leases' reads.
     pub registers: MetaRegisters,
     /// The store logs and commits are read from.
     pub store: Arc<dyn BlobStore>,
@@ -141,6 +142,7 @@ impl DeadLogPass {
     /// A pass over `parts`, judging time by `clock`.
     pub fn new(parts: DeadLogParts, clock: Box<dyn Fn() -> i64 + Send + Sync>) -> Self {
         let mut logs = StoreNodeLogs::new(
+            &parts.registers,
             Arc::clone(&parts.store),
             &parts.base,
             &parts.node_id,

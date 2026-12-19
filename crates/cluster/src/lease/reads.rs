@@ -158,7 +158,7 @@ impl Membership {
         why: LeaseRead,
     ) -> Result<Option<(u64, NodeLease)>, ClusterError> {
         self.reads.note(why);
-        let Some(read) = self.store.read_register(key, buf)? else {
+        let Some(read) = self.store.read(key, buf)? else {
             return Ok(None);
         };
         let lease = NodeLease::parse(buf.get(..read.len).unwrap_or_default())?;
@@ -171,7 +171,7 @@ impl Membership {
         buf: &mut [u8],
     ) -> Result<Option<(u64, Vec<String>)>, ClusterError> {
         self.reads.note(LeaseRead::Index);
-        let Some(read) = self.store.read_register(&self.index_key, buf)? else {
+        let Some(read) = self.store.read(&self.index_key, buf)? else {
             return Ok(None);
         };
         let ids = decode_members(buf.get(..read.len).unwrap_or_default())?;

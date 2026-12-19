@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use oss_blob::{BlobStore, StateStore};
+use oss_blob::StateStore;
 use oss_cluster::holdings::pending::{Added, PendingRepairs};
 use oss_cluster::holdings::{Cleared, Holdings};
 use oss_cluster::lease::{DeadLease, Membership};
@@ -60,20 +60,21 @@ pub trait Records: Send + Sync {
     fn clear(&self, node: &str, dead: &str) -> Result<Cleared, String>;
 }
 
-/// [`Fleet`] over the node's membership and one store read a lease.
+/// [`Fleet`] over the node's membership and one read a lease, in the
+/// register store the membership keeps its leases in.
 pub struct MembershipFleet {
     membership: Arc<Membership>,
-    store: Arc<dyn BlobStore>,
     base: String,
 }
 
 impl MembershipFleet {
-    /// The fleet `membership` sees, leases read from `store` under `base`.
+    /// The fleet `membership` sees, leases read where it keeps them under
+    /// `base`.
     #[must_use]
-    pub fn new(membership: Arc<Membership>, store: Arc<dyn BlobStore>, base: &str) -> Self {
+    pub fn new(membership: Arc<Membership>, base: &str) -> Self {
         Self {
             membership,
-            store,
+            // ALLOC: the base, once a repair.
             base: base.to_owned(),
         }
     }
@@ -93,8 +94,9 @@ impl Fleet for MembershipFleet {
         // ALLOC: one lease's bytes, at most MAX_LEASE_BYTES, a read.
         let mut buf = vec![0u8; MAX_LEASE_BYTES];
         let Some(read) = self
-            .store
-            .read_register(&key, &mut buf)
+            .membership
+            .state()
+            .read(&key, &mut buf)
             .map_err(|e| e.to_string())?
         else {
             return Ok(None);

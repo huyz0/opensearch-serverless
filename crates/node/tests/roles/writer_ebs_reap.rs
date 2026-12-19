@@ -112,8 +112,14 @@ fn a_dead_writers_quorum_log_is_taken_proactively_then_forgotten_and_its_marker_
     let later = membership(&c, Arc::new(Later));
     let store: Arc<dyn BlobStore> = c.store.clone();
     let heads = heads_of(&c, &later);
-    let logs =
-        StoreNodeLogs::new(Arc::clone(&store), "", "node-2", 2).sharing(Arc::clone(&predecessors));
+    let logs = StoreNodeLogs::new(
+        &oss_node::meta_registers::MetaRegisters::default(),
+        Arc::clone(&store),
+        "",
+        "node-2",
+        2,
+    )
+    .sharing(Arc::clone(&predecessors));
     let commits = StoreCommits::new(&Default::default(), Arc::clone(&store), "");
     let clock = || Later.now_millis();
     let collect = |buf: &mut [u8]| {
