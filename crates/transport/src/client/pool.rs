@@ -86,15 +86,19 @@ impl Client {
                 if let Some(c) = least_busy {
                     return Ok(Joined::new(Arc::clone(c)));
                 }
-                if slot.opening == 0 && waited_at.is_some_and(|n| n != slot.failed_opens) {
+                // An open failed since this call began to wait: it opens
+                // none of its own, and fails once the others are done.
+                let failed_since = waited_at.is_some_and(|n| n != slot.failed_opens);
+                if failed_since && slot.opening == 0 {
                     return Err(CallError::Unreached);
                 }
-                if room {
+                let open_one = room && !failed_since;
+                if open_one {
                     slot.opening = slot.opening.saturating_add(1);
                 } else if waited_at.is_none() {
                     waited_at = Some(slot.failed_opens);
                 }
-                room
+                open_one
             };
             if !open_one {
                 // Every slot is opening: wait for one to finish.

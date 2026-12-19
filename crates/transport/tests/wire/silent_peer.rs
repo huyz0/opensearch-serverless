@@ -138,3 +138,38 @@ fn a_call_out_of_time_on_a_slow_live_peer_fails_alone_and_a_patient_one_gets_thr
     assert!(short.is_err(), "{short:?}");
     assert!(patient.is_ok(), "{patient:?}");
 }
+
+#[test]
+fn with_several_opens_running_a_waiting_call_opens_none_after_one_failed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(
+        ClientConfig {
+            connections_per_peer: 4,
+            connect_timeout: Duration::from_millis(500),
+            ..ClientConfig::default()
+        },
+        budget(),
+    );
+    let peer = at(&listener);
+    let started = Instant::now();
+    let failed: Vec<_> = thread::scope(|s| {
+        let calls: Vec<_> = (0..12)
+            .map(|_| {
+                s.spawn(|| {
+                    client.call_opening_quickly(&peer, call("test:echo", false, 5_000), |_| Ok(()))
+                })
+            })
+            .collect();
+        calls.into_iter().map(|c| c.join().unwrap()).collect()
+    });
+    let took = started.elapsed();
+    assert!(
+        failed
+            .iter()
+            .all(|f| matches!(f, Err(CallError::Unreached))),
+        "{failed:?}"
+    );
+    // One round of opens; a waiter opening after the first failed would
+    // take a second.
+    assert!(took < Duration::from_millis(900), "{took:?}");
+}
