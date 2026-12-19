@@ -202,6 +202,12 @@ pub(super) fn wire(
         (client, auth),
         &config.state_role.addresses,
     );
+    // With the leases on the group, a voter's messages count only from the
+    // process confirmed at its listed address.
+    let gate = crate::state_role::ProcessGate::when(link.addresses(), config.state_role.members);
+    if let Some(gate) = gate {
+        groups.set_gate(gate);
+    }
     let out = ReplicaOutbound::start(
         GROUP,
         peers,

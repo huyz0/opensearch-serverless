@@ -41,6 +41,12 @@ impl TransportLink {
         self
     }
 
+    /// The listed voters' address book, when any voter is listed.
+    #[must_use]
+    pub fn addresses(&self) -> Option<&Arc<AddressBook>> {
+        self.book.as_ref()
+    }
+
     /// The process `node` is now, and whether its address told: what the
     /// address answered as lately (a lease may name a process gone), else
     /// its live lease, else what the address answers as now.

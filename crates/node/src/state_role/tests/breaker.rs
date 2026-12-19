@@ -271,3 +271,56 @@ fn a_lease_naming_a_process_gone_gives_way_to_the_listed_address() {
         .create("x", b"v")
         .expect("reached at the listed addresses");
 }
+
+#[test]
+fn a_voter_s_messages_count_only_from_the_process_at_its_listed_address() {
+    let cluster = Cluster::new("gated", settings());
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let at: Vec<(String, String)> = cluster
+        .addresses
+        .lock()
+        .unwrap()
+        .iter()
+        .take(3)
+        .enumerate()
+        .map(|(i, a)| (node_name(i), a.expect("address").to_string()))
+        .collect();
+    let client = Arc::new(Client::new(ClientConfig::default(), budget()));
+    // Every member takes the others' messages only from the processes
+    // their addresses answer as (e0, e1, e2).
+    let book = Arc::new(AddressBook::over(&at, client));
+    for member in &cluster.members {
+        member
+            .groups
+            .set_gate(crate::state_role::ProcessGate::new(Arc::clone(&book)));
+    }
+    // A message is one empty heartbeat answer's worth: the gate decides
+    // before it is read, and a refusal is an error to the sender.
+    let frame = StateFrame {
+        group: GROUP,
+        body: vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        ..Default::default()
+    };
+    let call = |who: &str| {
+        link(&cluster.addresses, who).call("n0", REPLICA_ACTION, &frame, Duration::from_secs(2))
+    };
+    let send = |who: &str| call(who).is_ok();
+    let until = Instant::now() + Duration::from_secs(5);
+    while !send(&identity("n1", "e1")) {
+        assert!(Instant::now() < until, "n1's own process never taken");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A second process signing as n1, answering at no listed address.
+    // Its refusal is a busy answer to the sender, as a dropped message:
+    // no handshake again, no peer taken as gone.
+    for _ in 0..5 {
+        assert_eq!(call(&identity("n1", "copy")), Err(LinkError::Busy));
+    }
+    assert!(send(&identity("n1", "e1")));
+    // The group still runs with the gate in place: n1 and n2 are taken
+    // from their own processes.
+    let store = cluster.client();
+    store
+        .create("gated", b"v")
+        .expect("a write through the group");
+}

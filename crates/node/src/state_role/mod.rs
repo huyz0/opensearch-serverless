@@ -23,6 +23,7 @@ mod places;
 mod platform;
 mod pool;
 mod pool_admin;
+mod process_gate;
 mod reconcile;
 mod restore;
 mod roster;
@@ -52,6 +53,7 @@ pub use link::{LeaseOf, LinkError, Peer, PeerProcess, ReplicaOutbound, Transport
 pub use members_driver::{MemberDriver, MemberSettings, plan};
 pub use node_groups::NodeGroups;
 pub use platform::{Platform, Stable};
+pub use process_gate::ProcessGate;
 pub use reconcile::{Roots, RootsOver};
 pub use restore::{Restored, restore, restored_marker};
 pub use roster::Roster;

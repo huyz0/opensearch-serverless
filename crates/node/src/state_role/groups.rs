@@ -24,6 +24,7 @@ pub struct GroupSet {
     joiner: RwLock<Option<Arc<dyn super::handlers::Joiner>>>,
     first: std::sync::atomic::AtomicU64,
     exporter: Arc<super::backup::ExporterSlot>,
+    gate: std::sync::OnceLock<Arc<super::process_gate::ProcessGate>>,
 }
 
 impl Default for GroupSet {
@@ -33,6 +34,7 @@ impl Default for GroupSet {
             joiner: RwLock::default(),
             first: std::sync::atomic::AtomicU64::new(super::FIRST_RANGE),
             exporter: Arc::default(),
+            gate: std::sync::OnceLock::new(),
         }
     }
 }
@@ -97,6 +99,18 @@ impl GroupSet {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Takes a listed voter's messages only from the process confirmed at
+    /// its address, from now on (the first gate set stays).
+    pub fn set_gate(&self, gate: Arc<super::process_gate::ProcessGate>) {
+        let _ = self.gate.set(gate);
+    }
+
+    /// The gate on listed voters' processes, once set.
+    #[must_use]
+    pub fn gate(&self) -> Option<&Arc<super::process_gate::ProcessGate>> {
+        self.gate.get()
     }
 
     /// Forgets `group`.

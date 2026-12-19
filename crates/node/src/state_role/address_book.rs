@@ -77,6 +77,12 @@ impl AddressBook {
         self.listed.is_empty()
     }
 
+    /// Whether `node` is listed with an address.
+    #[must_use]
+    pub fn lists(&self, node: &str) -> bool {
+        self.listed.contains_key(node)
+    }
+
     /// The process confirmed at `node`'s address within
     /// [`CONFIRMED_FOR`]. No request.
     #[must_use]

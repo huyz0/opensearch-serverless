@@ -148,6 +148,12 @@ fn sender_node<'a>(request: &'a Request<'_>) -> Option<&'a str> {
     sender_of(header)?.split('/').next()
 }
 
+/// The node and process a verified request came from.
+fn sender_process<'a>(request: &'a Request<'_>) -> Option<(&'a str, &'a str)> {
+    let header = request.variable.header(MAC_HEADER)?;
+    sender_of(header)?.split_once('/')
+}
+
 /// Answers `internal:serverless/state/replica`.
 pub struct ReplicaHandler {
     groups: Arc<GroupSet>,
@@ -182,6 +188,13 @@ impl Handler for ReplicaHandler {
         let from = members
             .voter_of(request)
             .ok_or_else(|| RemoteException::security("not a member of the group", "FORBIDDEN"))?;
+        if let Some(gate) = self.groups.gate()
+            && !sender_process(request).is_some_and(|(node, process)| gate.admits(node, process))
+        {
+            return Err(RemoteException::rejected(
+                "the sender is not the process confirmed at its address",
+            ));
+        }
         let msg = decode_msg(&frame.body).ok_or_else(|| bad("malformed replica message"))?;
         let service = entry
             .slot
