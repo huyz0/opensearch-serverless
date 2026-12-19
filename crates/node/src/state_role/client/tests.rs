@@ -363,3 +363,57 @@ fn a_member_busy_or_unreachable_only_after_a_long_wait_is_passed_over_in_turn() 
         );
     }
 }
+
+// As `Stale`, keeping what each call said it could not reach.
+struct Hinted(Stale, Mutex<Vec<(String, Vec<NodeId>)>>);
+
+impl Peer for Hinted {
+    fn call(
+        &self,
+        node: &str,
+        action: &'static str,
+        frame: &StateFrame,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        self.call_hinted(node, action, frame, timeout, &[])
+    }
+
+    fn call_hinted(
+        &self,
+        node: &str,
+        action: &'static str,
+        frame: &StateFrame,
+        timeout: Duration,
+        unreached: &[NodeId],
+    ) -> Result<Vec<u8>, LinkError> {
+        self.1
+            .lock()
+            .unwrap()
+            .push((node.to_owned(), unreached.to_vec()));
+        self.0.call(node, action, frame, timeout)
+    }
+}
+
+#[test]
+fn a_call_tells_the_next_member_which_it_could_not_reach() {
+    let nodes = Arc::new(Hinted(
+        Stale {
+            asked: Mutex::new(Vec::new()),
+            fails: LinkError::Unreachable,
+        },
+        Mutex::new(Vec::new()),
+    ));
+    let c = Group::new(
+        GROUP,
+        vec![(1, "a".into()), (2, "b".into()), (3, "c".into())],
+        Arc::clone(&nodes) as Arc<dyn Peer>,
+        ClientSettings {
+            backoff: Duration::from_millis(1),
+            ..ClientSettings::default()
+        },
+    );
+    assert_eq!(get(&c), Some(Reply::Value(None)));
+    let calls = nodes.1.lock().unwrap().clone();
+    assert_eq!(calls[0], ("a".to_owned(), Vec::new()), "{calls:?}");
+    assert!(calls[1..].iter().all(|(_, u)| u == &vec![1]), "{calls:?}");
+}

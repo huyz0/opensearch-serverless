@@ -296,7 +296,12 @@ impl Group {
             let attempt = left.min(self.settings.attempt.saturating_add(hold));
             let next = at.saturating_add(1).checked_rem(count).unwrap_or(0);
             let tried = Instant::now();
-            match self.peer.call(node, CALL_ACTION, &frame, attempt) {
+            // The members this call could not reach go with it: a quiet
+            // follower whose leader is one of them campaigns at once.
+            match self
+                .peer
+                .call_hinted(node, CALL_ACTION, &frame, attempt, &down)
+            {
                 Ok(answer) => match body_of(&answer).and_then(|b| decode_reply(&b)) {
                     Some(Reply::NotLeader(hint)) => {
                         // A leader this client does not know: the group has

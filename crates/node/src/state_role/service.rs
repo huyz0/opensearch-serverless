@@ -65,6 +65,8 @@ struct Queues {
     closed: bool,
     // Snapshots asked for a backup.
     exports: Vec<Arc<export::Ask>>,
+    // Members callers could not reach before calling here (at most a group's).
+    unreached: Vec<NodeId>,
 }
 
 struct Shared {
@@ -321,7 +323,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
     let mut unnamed = 0_u64;
     report(shared, out, host.raft().members(), own);
     while !shared.stop.load(Ordering::SeqCst) {
-        let (peers, calls, exports) = {
+        let (peers, calls, exports, unreached) = {
             let mut q = shared.queues.lock().unwrap_or_else(PoisonError::into_inner);
             if q.peers.is_empty()
                 && q.calls.is_empty()
@@ -352,6 +354,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
                 std::mem::take(&mut q.peers),
                 std::mem::take(&mut q.calls),
                 std::mem::take(&mut q.exports),
+                std::mem::take(&mut q.unreached),
             )
         };
         let now = Instant::now();
@@ -365,6 +368,7 @@ fn drive(shared: &Shared, mut host: Host, out: &dyn Outbound) {
         if status::leader_gone(host.raft(), own, out, &mut unnamed) {
             inputs.push(Input::LeaderGone);
         }
+        unreached::ahead(&mut inputs, unreached);
         // Peer messages go ahead of client calls.
         inputs.extend(
             peers
@@ -482,6 +486,7 @@ mod export;
 mod slot;
 mod stall;
 mod status;
+mod unreached;
 mod watch;
 use bounds::{admits, call_bytes};
 use exit::Exit;

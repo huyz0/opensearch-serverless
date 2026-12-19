@@ -296,8 +296,24 @@ impl CallHandler {
             .slot
             .get()
             .ok_or_else(|| RemoteException::rejected("the state role is starting"))?;
+        service.unreached(&unreached_of(request));
         Ok((frame.group, call, service))
     }
+}
+
+// The members a caller says, in its signed header, it could not reach
+// before this call; at most a group's, anything unreadable left out.
+fn unreached_of(request: &Request<'_>) -> Vec<NodeId> {
+    request
+        .variable
+        .header(super::link::UNREACHED_HEADER)
+        .map(|ids| {
+            ids.split(',')
+                .filter_map(|id| id.parse().ok())
+                .take(16)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // The bytes of `reply` as the answer to a call for `group`. After the driver
