@@ -11,7 +11,7 @@ use oss_state::{Input, NodeId};
 use super::Service;
 
 /// The most members a caller may name: a group's voters and learners.
-const MOST: usize = 16;
+pub const MOST_UNREACHED: usize = 16;
 
 impl Service {
     /// Tells the replica that a caller could not reach `ids` before this
@@ -26,7 +26,8 @@ impl Service {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         for id in ids {
-            if q.unreached.len() < MOST && !q.unreached.contains(id) {
+            if q.unreached.len() < MOST_UNREACHED && !q.unreached.contains(id) {
+                // ALLOC: at most MOST_UNREACHED ids, taken with the next batch.
                 q.unreached.push(*id);
             }
         }

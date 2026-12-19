@@ -168,6 +168,13 @@ fn a_header_rust_signs_verifies_and_reads_as_the_javas_format() {
     assert_eq!(parts[4].len(), 64);
     // Header order does not matter: the digest sorts them.
     let reordered = vec![sent[1].clone(), sent[0].clone()];
+    // A header changed on the way does not verify: the digest covers every
+    // header sent.
+    let tampered = vec![sent[0].clone(), ("a".to_owned(), "9".to_owned())];
+    assert_eq!(
+        status(receiver.verify("act", b"body", Some(&header), &tampered)),
+        403
+    );
     receiver
         .verify("act", b"body", Some(&header), &reordered)
         .unwrap();

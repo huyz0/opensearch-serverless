@@ -159,7 +159,12 @@ impl TransportLink {
                 .checked_add(timeout)
                 .unwrap_or_else(Instant::now),
         };
-        match self.client.call(&peer, call, |out| out.bytes(&message)) {
+        // A peer that accepts and never answers costs the connect timeout:
+        // the caller has other members to ask.
+        match self
+            .client
+            .call_opening_quickly(&peer, call, |out| out.bytes(&message))
+        {
             Ok(answer) => Ok(answer.message().to_vec()),
             Err(CallError::Busy) => Err(LinkError::Busy),
             Err(CallError::Remote(e)) if e.http_status() == 429 => Err(LinkError::Busy),

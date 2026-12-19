@@ -486,7 +486,7 @@ mod export;
 mod slot;
 mod stall;
 mod status;
-mod unreached;
+pub(super) mod unreached;
 mod watch;
 use bounds::{admits, call_bytes};
 use exit::Exit;
