@@ -44,10 +44,11 @@ fn bucket(root: &Path) {
 
 fn boot(root: &Path, id: &str, extra: &[(&str, String)]) -> (Node, TempDir) {
     let copies = TempDir::new(&format!("state-backup-{id}"));
-    let (store_root, dir) = (
-        root.display().to_string(),
-        copies.path().display().to_string(),
-    );
+    (boot_in(root, id, copies.path(), extra), copies)
+}
+
+fn boot_in(root: &Path, id: &str, copies: &Path, extra: &[(&str, String)]) -> Node {
+    let (store_root, dir) = (root.display().to_string(), copies.display().to_string());
     let lookup = |key: &str| match key {
         "OSS_NODE_ID" => Some(id.to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
@@ -63,7 +64,7 @@ fn boot(root: &Path, id: &str, extra: &[(&str, String)]) -> (Node, TempDir) {
             .find(|(k, _)| *k == other)
             .map(|(_, v)| v.clone()),
     };
-    (start(&seed::node_config(lookup)).expect("boots"), copies)
+    start(&seed::node_config(lookup)).expect("boots")
 }
 
 fn cluster(root: &Path, extra: &[(&str, String)]) -> Vec<(Node, TempDir)> {
@@ -176,4 +177,108 @@ fn three_new_voters_restore_one_set_elect_and_serve_ahead_of_the_lost_cluster() 
         ask(&nodes, root2.path(), 2, &get("after")),
         Reply::Value(Some(_))
     ));
+}
+
+// docs/specs/ebs-state-role AC-50: a majority of voter volumes is lost and
+// one old voter survives with a volume that holds writes made after the
+// set. The two replaced voters restore the set; the survivor boots on its
+// old volume, follows them, and its later writes are rolled back with the
+// rest; with one restored voter down, the survivor and the other one still
+// form a quorum on the restored log.
+#[test]
+fn an_old_voter_that_survived_follows_the_restored_ones_and_loses_its_later_writes() {
+    let backups = TempDir::new("state-backup-store-old");
+    let target = [
+        ("serverless.state.backup.store", "fs".to_owned()),
+        (
+            "serverless.state.backup.fs.location",
+            backups.path().display().to_string(),
+        ),
+    ];
+    let sets = FsStore::new(backups.path()).unwrap();
+    let mut backing = target.to_vec();
+    backing.push(("serverless.state.backup.enabled", "true".to_owned()));
+    backing.push((
+        "serverless.state.backup.interval_millis",
+        "10000".to_owned(),
+    ));
+    let root = TempDir::new("state-backup-bucket-old");
+    bucket(root.path());
+    let kept: Vec<TempDir> = ["a", "b", "c"]
+        .iter()
+        .map(|id| TempDir::new(&format!("state-backup-old-{id}")))
+        .collect();
+    let old = |extra: &[(&str, String)]| -> Vec<(Node, TempDir)> {
+        ["a", "b", "c"]
+            .iter()
+            .zip(&kept)
+            .map(|(id, dir)| {
+                let node = boot_in(root.path(), id, dir.path(), extra);
+                (node, TempDir::new("state-backup-unused"))
+            })
+            .collect()
+    };
+    let (before, set) = {
+        let nodes = old(&backing);
+        assert!(matches!(
+            ask(&nodes, root.path(), 2, &create("k", 7)),
+            Reply::Swap(_)
+        ));
+        let Reply::Value(Some((generation, _))) = ask(&nodes, root.path(), 2, &get("k")) else {
+            panic!("no register");
+        };
+        let until = Instant::now().checked_add(Duration::from_secs(90)).unwrap();
+        while latest(&sets).is_none() {
+            assert!(Instant::now() < until, "no backup set was written");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        (generation, latest(&sets).unwrap())
+    };
+    {
+        // The old cluster restarts (a new term, past the set's) and writes
+        // once more, on every voter, the survivor included.
+        let nodes = old(&[]);
+        assert!(matches!(
+            ask(&nodes, root.path(), 2, &create("late", 8)),
+            Reply::Swap(_)
+        ));
+    }
+    // b and c lost their volumes and restore; a keeps its own.
+    let mut restoring = target.to_vec();
+    restoring.push(("serverless.state.backup.restore_set", set.to_string()));
+    let b = boot(root.path(), "b", &restoring);
+    let c = boot(root.path(), "c", &restoring);
+    let a = boot_in(root.path(), "a", kept[0].path(), &[]);
+    let mut nodes = vec![b, c, (a, TempDir::new("state-backup-a-unused2"))];
+    match ask(&nodes, root.path(), 2, &get("k")) {
+        Reply::Value(Some((generation, _))) => {
+            assert_eq!(generation, before.saturating_add(1 << 40));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        ask(&nodes, root.path(), 2, &get("late")),
+        Reply::Value(None)
+    ));
+    assert!(matches!(
+        ask(&nodes, root.path(), 2, &create("after", 9)),
+        Reply::Swap(_)
+    ));
+    // One restored voter down: the survivor and the other form a quorum,
+    // so the survivor holds the restored log, not its own.
+    drop(nodes.remove(0));
+    assert!(matches!(
+        ask(&nodes, root.path(), 2, &create("with-survivor", 10)),
+        Reply::Swap(_)
+    ));
+    assert!(matches!(
+        ask(&nodes, root.path(), 2, &get("late")),
+        Reply::Value(None)
+    ));
+    match ask(&nodes, root.path(), 2, &get("k")) {
+        Reply::Value(Some((generation, _))) => {
+            assert_eq!(generation, before.saturating_add(1 << 40));
+        }
+        other => panic!("{other:?}"),
+    }
 }

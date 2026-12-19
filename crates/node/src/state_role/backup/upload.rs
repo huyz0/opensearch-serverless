@@ -91,3 +91,7 @@ pub(super) fn upload(
         key,
     })
 }
+
+#[cfg(test)]
+#[path = "scale_tests.rs"]
+mod scale_tests;
