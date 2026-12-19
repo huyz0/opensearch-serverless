@@ -163,6 +163,24 @@ pub(in crate::boot) fn quorum(
     }))
 }
 
+/// `quorum`, refused when `shards` (the shards' registers on the state
+/// group, where every index is `ebs`) and this node writes no quorum write
+/// log: each create there would otherwise be refused.
+pub(in crate::boot) fn needed_by(
+    shards: bool,
+    quorum: Option<q::QuorumConfig>,
+) -> Result<Option<q::QuorumConfig>, String> {
+    if shards && !quorum.as_ref().is_some_and(|q| q.writes) {
+        return Err(format!(
+            "serverless.state.shards.backend [group] keeps every index on node disks, which \
+             needs the quorum write log: set {} and {} to true",
+            q::REPLICA_ENABLED.setting().key,
+            q::ENABLED.setting().key
+        ));
+    }
+    Ok(quorum)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +328,24 @@ mod tests {
         let mut off = ON.to_vec();
         off.push(("OSS_BUCKETS_ENABLED", "true"));
         assert_eq!(read_with(&off).unwrap().unwrap().confirm, None);
+    }
+
+    // docs/specs/metadata-on-state AC-39
+    #[test]
+    fn shards_on_the_group_need_the_quorum_write_log() {
+        let quorum = |writes| q::QuorumConfig {
+            workers: 1,
+            queue: 1,
+            max_bytes: 1,
+            writes,
+        };
+        let refused = needed_by(true, None).unwrap_err();
+        assert!(refused.contains(q::ENABLED.setting().key), "{refused}");
+        assert!(
+            needed_by(true, Some(quorum(false))).is_err(),
+            "a replica that writes nothing"
+        );
+        assert_eq!(needed_by(true, Some(quorum(true))), Ok(Some(quorum(true))));
+        assert_eq!(needed_by(false, None), Ok(None), "blob shards need none");
     }
 }

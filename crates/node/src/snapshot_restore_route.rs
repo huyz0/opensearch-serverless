@@ -389,6 +389,31 @@ fn read_failed(e: &SnapshotReadError) -> RestError {
     }
 }
 
+/// The restore route of a cluster where every index is `ebs`
+/// (`serverless.state.shards.backend: group`): every restore is refused
+/// (501), since a restore puts an index in the object store and none is
+/// restored onto node disks yet.
+///
+/// # Errors
+///
+/// The route is taken.
+pub fn refused_routes(router: Router) -> Result<Router, RouteError> {
+    router.route(
+        Method::Post,
+        "/_snapshot/{repo}/{name}/_restore",
+        PARAMS,
+        |_: &mut Request<'_>, _: &mut Response<'_>| {
+            Err(refuse(
+                501,
+                "unsupported_operation_exception",
+                "a restore is not supported on this cluster: it keeps every index on node disks \
+                 (serverless.state.shards.backend [group]), and a restore onto node disks is not \
+                 supported yet",
+            ))
+        },
+    )
+}
+
 /// The restore route added to `router`.
 ///
 /// # Errors

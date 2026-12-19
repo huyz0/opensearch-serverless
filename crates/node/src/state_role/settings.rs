@@ -287,7 +287,9 @@ pub const SHARDS_BACKEND: StrSetting = StrSetting::new(
     "Where shard heads, head writers, commit registers, bucket manifests and point-in-time \
      registers are kept: `blob` for the object store, `group` for the state group (needs \
      `serverless.state.membership.backend: group`). Point-in-time states stay in the object \
-     store. With `group` a quorum loss stops every publish and takeover. Set it the same on every \
+     store. With `group` every index is `ebs` (`hybrid` and restores are refused, and the node \
+     needs the quorum write log), and a quorum loss stops every publish and takeover. Set it the \
+     same on every \
      node: the cluster records the first node's choice and a node set otherwise refuses to start.",
 );
 /// `serverless.state.id`: the id a joining replica takes.

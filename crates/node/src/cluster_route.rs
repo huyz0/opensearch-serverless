@@ -25,7 +25,7 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 use oss_types::settings::Registry;
 
 use crate::route_util::{flag, refuse, refused};
-use ebs_checks::{check_ebs_shape, ebs_switch_refusal, names_ebs_shape};
+use ebs_checks::{check_ebs_shape, ebs_off_refusal, ebs_switch_refusal, names_ebs_shape};
 use registry_check::registry_check;
 
 /// The buffer a request reads and writes the register through: written, a
@@ -53,6 +53,7 @@ pub struct ClusterService {
     plugin_settings: Option<std::sync::Arc<crate::plugin_gates::settings::PluginSettings>>,
     gates: Option<crate::plugin_gates::PluginGates>,
     fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
+    ebs_only: bool,
     security_admin: std::sync::OnceLock<AdminGate>,
     admin_check: std::sync::OnceLock<MergedCheck>,
 }
@@ -140,6 +141,7 @@ impl ClusterService {
             plugin_settings: None,
             gates: None,
             fleet: None,
+            ebs_only: false,
             security_admin: std::sync::OnceLock::new(),
             admin_check: std::sync::OnceLock::new(),
         })
@@ -185,6 +187,14 @@ impl ClusterService {
     #[must_use]
     pub fn with_fleet(mut self, fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>) -> Self {
         self.fleet = fleet;
+        self
+    }
+
+    /// Refuses turning `serverless.storage.ebs.enabled` off when `on`: the
+    /// cluster keeps every index on node disks.
+    #[must_use]
+    pub fn with_ebs_only(mut self, on: bool) -> Self {
+        self.ebs_only = on;
         self
     }
 
@@ -342,6 +352,7 @@ impl ClusterService {
             .fleet
             .as_ref()
             .and_then(|f| ebs_switch_refusal(&settings, f))
+            .or_else(|| self.ebs_only.then(|| ebs_off_refusal(&settings)).flatten())
         {
             return Err(refuse(400, "illegal_argument_exception", why));
         }

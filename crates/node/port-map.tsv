@@ -278,6 +278,7 @@ tests/server/data_stream_route/inventory.rs	new		data stream inventory selector,
 src/data_stream_route/render.rs	new		the body of a stream read as core renders it
 src/index_route/aliases.rs	new		the aliases a create body names: parsed before the index exists, added after it with the alias routes' step
 src/index_route/backing.rs	new		the first backing index of a stream, created under the template that wins the stream's name
+src/index_route/ebs_only.rs	new		creates where every index is ebs (shards' registers on the state group): ebs by default, hybrid refused, a create not placeable yet answers 503
 src/rollover_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/RolloverHandler.java	the rollover route for an alias or a data stream: the index first, then one swap of the record; `max_docs` by a count, a body that shapes the index and names aliases for an alias; size conditions are refused
 src/rollover_route/count.rs	new		the document count `max_docs` asks of the old index, over this node's search
 src/rollover_route/render.rs	new		the body of a rollover answer as core renders it

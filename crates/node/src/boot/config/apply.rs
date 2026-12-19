@@ -50,6 +50,7 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
     to.page_cache_eviction_chances = from.tuning.eviction_chances;
     to.page_cache_limits = from.tuning.limits;
     to.index_confirm_millis = from.index_confirm_millis;
+    to.ebs_only = from.state_role.shards;
 }
 
 impl NodeConfig {

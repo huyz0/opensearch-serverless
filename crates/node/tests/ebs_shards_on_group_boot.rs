@@ -1,8 +1,10 @@
-//! docs/specs/metadata-on-state AC-38: a lone voter with
-//! `serverless.state.shards.backend` = `group` keeps its shards' commit
-//! registers on the state group: a refreshed write leaves no commit register
-//! in the bucket, the doc is found by search, and a restarted process finds
-//! it again from the group.
+//! docs/specs/metadata-on-state AC-38, AC-39: three voters in three zones
+//! with `serverless.state.shards.backend` = `group` keep their shards'
+//! registers on the state group: a stock create makes an `ebs` index, a
+//! refreshed write leaves no commit register, shard head or bucket manifest
+//! in the bucket, the doc is found by search, and restarted processes find
+//! it again from the group. `hybrid`, turning the `ebs` switch off and a
+//! restore are refused.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 // ARITH: deadlines a minute ahead; an overflow panics the test.
@@ -29,6 +31,11 @@ fn lookup(
 ) -> impl Fn(&str) -> Option<String> + use<> {
     let voter = ports.contains(&port);
     let state = root.with_extension(id).display().to_string();
+    let copies = root
+        .with_extension(format!("copies-{id}"))
+        .display()
+        .to_string();
+    let zone = ["a", "b", "c"][ports.iter().position(|p| *p == port).unwrap_or(0) % 3];
     let root = root.display().to_string();
     let voters: Vec<String> = ports
         .iter()
@@ -39,7 +46,14 @@ fn lookup(
     move |key: &str| match key {
         "serverless.state.dir" if voter => Some(state.clone()),
         "serverless.state.enabled" if voter => Some("true".to_owned()),
+        "OSS_LOCAL_COPY_DIR" => Some(copies.clone()),
+        "OSS_LOCAL_COPY_BYTES" => Some("16777216".to_owned()),
+        "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("1000".to_owned()),
+        // The members a create checks are set by the dead-log pass.
+        "OSS_JANITOR_EVERY_MS" => Some("200".to_owned()),
         "OSS_NODE_ID" => Some(id.clone()),
+        "OSS_NODE_ATTR_ZONE" => Some(zone.to_owned()),
+        "OSS_CLUSTER_SETTINGS_POLL_MS" => Some("100".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
         "OSS_HTTP_ADDR" => Some("127.0.0.1:0".to_owned()),
@@ -55,8 +69,45 @@ fn lookup(
     }
 }
 
-fn node(root: &Path, port: u16) -> Node {
-    start(&seed::node_config(lookup(root, ("n1", port), &[port]))).expect("starts")
+/// The three voters at `ports`, started together (each waits for a
+/// quorum), the cluster's settings for copies on node disks written first.
+fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
+    let first = lookup(root, ("n1", ports[0]), ports);
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    oss_node::boot::persisted::register(&first)
+        .expect("the register opens")
+        .update(
+            &[
+                (
+                    "cluster.routing.allocation.disk.threshold_enabled",
+                    Some("false"),
+                ),
+                (
+                    "cluster.routing.allocation.awareness.attributes",
+                    Some("zone"),
+                ),
+                ("serverless.copies.holder.enabled", Some("true")),
+                // Every index is `ebs`: the nodes write the quorum write log.
+                ("serverless.wal.node_log.quorum.enabled", Some("true")),
+                (
+                    "serverless.wal.node_log.quorum.replica.enabled",
+                    Some("true"),
+                ),
+            ],
+            &mut buf,
+        )
+        .expect("takes the settings");
+    let started: Vec<_> = (0..3)
+        .map(|i| {
+            let (root, ports) = (root.to_owned(), ports.to_vec());
+            std::thread::spawn(move || {
+                let id = format!("n{}", i + 1);
+                let config = seed::node_config(lookup(&root, (&id, ports[i]), &ports));
+                start(&config).expect("starts")
+            })
+        })
+        .collect();
+    started.into_iter().map(|t| t.join().unwrap()).collect()
 }
 
 fn free_port() -> u16 {
@@ -112,15 +163,38 @@ fn shard_registers(root: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_lone_voter_keeps_its_commits_on_the_group_and_finds_them_again() {
+fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let dir = TempDir::new("shards-on-group");
     let root = dir.path().join("store");
-    let port = free_port();
-    let n = node(&root, port);
-    until(&n, "PUT", "/logs", "{}", 200);
-    until(&n, "PUT", "/logs/_doc/1?refresh=true", r#"{"n":1}"#, 201);
+    let ports: Vec<u16> = (0..3).map(|_| free_port()).collect();
+    let nodes = three(&root, &ports);
+    let n = &nodes[0];
+    until(n, "PUT", "/logs", "{}", 200);
+    let settings = until(n, "GET", "/logs/_settings", "", 200);
+    assert!(
+        settings.contains(r#""ebs""#),
+        "a stock create is ebs: {settings}"
+    );
+    let hybrid = r#"{"settings":{"index.serverless.storage.mode":"hybrid"}}"#;
+    let refused = until(n, "PUT", "/old", hybrid, 400);
+    assert!(
+        refused.contains("serverless.state.shards.backend"),
+        "{refused}"
+    );
+    let off = r#"{"persistent":{"serverless.storage.ebs.enabled":false}}"#;
+    let refused = until(n, "PUT", "/_cluster/settings", off, 400);
+    assert!(refused.contains("cannot be turned off"), "{refused}");
+    let refused = until(n, "POST", "/_snapshot/r/s/_restore", "{}", 501);
+    assert!(refused.contains("restore"), "{refused}");
+    until(
+        &nodes[1],
+        "PUT",
+        "/logs/_doc/1?refresh=true",
+        r#"{"n":1}"#,
+        201,
+    );
     let hits = until(
-        &n,
+        &nodes[1],
         "POST",
         "/logs/_search",
         r#"{"query":{"match_all":{}}}"#,
@@ -132,20 +206,20 @@ fn a_lone_voter_keeps_its_commits_on_the_group_and_finds_them_again() {
         "shard registers in the bucket: {:?}",
         shard_registers(&root)
     );
-    drop(n);
+    drop(nodes);
 
-    let again = node(&root, port);
-    let got = until(&again, "GET", "/logs/_doc/1", "", 200);
+    let again = three(&root, &ports);
+    let got = until(&again[2], "GET", "/logs/_doc/1", "", 200);
     assert!(got.contains(r#""found":true"#), "{got}");
     until(
-        &again,
+        &again[0],
         "PUT",
         "/logs/_doc/2?refresh=true",
         r#"{"n":2}"#,
         201,
     );
     let hits = until(
-        &again,
+        &again[0],
         "POST",
         "/logs/_search",
         r#"{"query":{"match_all":{}}}"#,

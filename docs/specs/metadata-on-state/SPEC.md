@@ -86,6 +86,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 
 - AC-37: The costs ADR 0908 estimated are measured before shard heads and commits move (its G4): a by-hand run prints, for register writes on a three-voter group over the real transport and on the bucket (the emulator on the S3 profile), p50, p99 and p99.9 latency, writes a second, process CPU a write, and replica messages and bytes a write, for 1, 16 and 64 writers, 5 KiB and 256 B values, with no hop and with a 1 ms hop on every call; and the memory the voters hold for each byte of registers. The numbers are written into the ADR, marked provisional.
 - AC-38: A node bootstrap setting `serverless.state.shards.backend: blob|group` (default `blob`, refused unless `serverless.state.membership.backend: group`) puts shard heads, head writers, commit registers, bucket manifests and point-in-time registers on the state group, and every reader of a commit (EBS drain, repair, released and scrub passes, on-disks snapshot capture and export) reads it there. The cluster records it as a third reserved key (`serverless.state.shards.formed`) in the same write as the other two; a node set otherwise refuses to start, naming the setting; an unrecorded cluster whose bucket holds a shard head refuses `group` (one key listed under `shards/`, once in its life; index templates there do not count). A lone voter with it on writes, searches and restarts with no commit register, shard head or bucket manifest in the bucket.
+- AC-39: On a cluster with `serverless.state.shards.backend: group`, a create that names no `index.serverless.storage.mode` (or names it null) makes an `ebs` index with the mode written into its descriptor; `hybrid` from the request or a template is refused (400) naming the setting; an `ebs` create the node cannot place yet (members not read, a live node not serving `ebs`) answers 503; no index joins a shared bucket; every restore is refused (501); `serverless.storage.ebs.enabled` is treated as on and turning it off is refused (400); a node with the setting refuses to start without the quorum write log.
 ## Test plan
 
 - AC-1, AC-2: `crates/blob/tests/state_shaped.rs`.
@@ -123,6 +124,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-35: `crates/node/src/state_role/process_gate_tests.rs`, `crates/node/src/state_role/tests/breaker.rs`.
 - AC-36: `crates/node/tests/ebs_leases_on_group_outage.rs`.
 - AC-37: `crates/node/src/state_role/tests/idle/costs.rs`, run by hand.
+- AC-39: `crates/node/tests/server/index_route/ebs_create.rs`, `crates/node/src/boot/config/local_copy.rs`, `crates/node/tests/ebs_shards_on_group_boot.rs`.
 - AC-38: `crates/node/src/boot/formation_tests.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/ebs_drain/tests/wiring.rs`, `crates/meta/tests/descriptors/snapshot_on_disks_compact.rs`, `crates/node/tests/ebs_shards_on_group_boot.rs`.
 
 ## S3 request budget

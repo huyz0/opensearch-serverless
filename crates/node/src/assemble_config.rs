@@ -34,6 +34,10 @@ pub struct Config {
     /// (`serverless.wal.node_log.quorum.enabled`): a create may then name
     /// `index.serverless.write_log: quorum`.
     pub quorum_writes: bool,
+    /// Whether every index is `ebs` (`serverless.state.shards.backend:
+    /// group`): a create naming no storage mode makes one, `hybrid` and
+    /// restores are refused, and no index joins a shared bucket.
+    pub ebs_only: bool,
     /// The most distinct ip2geo buckets one write request reads; the rest of its addresses are skipped.
     pub geo_max_buckets: usize,
     /// `serverless.geospatial.max_download_bytes`: the largest datasource download.
@@ -237,6 +241,7 @@ impl Config {
             index_templates: false,
             ingest_pipelines: false,
             quorum_writes: false,
+            ebs_only: false,
             fleet: None,
             geo_max_buckets: 64,
             geo_max_download_bytes: 512 << 20,

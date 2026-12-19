@@ -22,6 +22,7 @@ mod auto;
 mod backing;
 mod caller;
 mod created;
+mod ebs_only;
 mod ensure;
 mod get;
 mod mapping;
@@ -98,6 +99,7 @@ pub struct IndexService {
     events: Option<Bus>,
     model_refs: Option<ModelRefHooks>,
     ebs: Option<crate::ebs_accept::EbsAccept>,
+    ebs_only: bool,
 }
 
 impl IndexService {
@@ -125,6 +127,7 @@ impl IndexService {
             events: None,
             model_refs: None,
             ebs: None,
+            ebs_only: false,
         }
     }
 
@@ -298,10 +301,12 @@ impl IndexService {
         mut asked: oss_coordinator::indices::create::CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
     ) -> Result<String, RestError> {
+        ebs_only::settle(self.ebs_only, &mut asked.settings)?;
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
         let ebs_refused = self.ebs_refusal(&asked.settings);
+        ebs_only::unavailable(self.ebs_only, ebs_refused.as_deref())?;
         crate::ebs_accept::refuse_copies(ebs_refused.as_deref() != Some(""), &asked.settings)?;
         let (analysis_members, defined) = custom_analysis(&asked.settings)?;
         let mut read = crate::create_settings::checked_with(

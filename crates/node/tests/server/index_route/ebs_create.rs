@@ -20,6 +20,13 @@ fn lease(id: &str, ebs: bool) -> oss_format::NodeLease {
 
 /// A rig whose creates join buckets, under `service`'s other options.
 fn ebs_rig(quorum: bool, fleet: &[oss_format::NodeLease]) -> Rig {
+    rig_with(quorum, fleet, false)
+}
+
+/// A rig as `ebs_rig`, or, when `only`, as a node of a cluster that keeps
+/// its shards' registers on the state group assembles one: every index
+/// `ebs`, no bucket join.
+fn rig_with(quorum: bool, fleet: &[oss_format::NodeLease], only: bool) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let clock: PitClock = Arc::new(|| NOW);
     let descriptors = || {
@@ -32,11 +39,15 @@ fn ebs_rig(quorum: bool, fleet: &[oss_format::NodeLease]) -> Rig {
     };
     let live = Arc::new(LiveLeases::default());
     live.set(fleet.to_vec().into());
-    let service = IndexService::new(descriptors(), clock, BUF)
-        .with_bucket_join(
+    let mut service = IndexService::new(descriptors(), clock, BUF);
+    if !only {
+        service = service.with_bucket_join(
             Arc::new(|group, _, _| Ok(format!("b-{group}"))),
             Arc::new(|_, _| Ok(())),
-        )
+        );
+    }
+    let service = service
+        .with_ebs_only(only)
         .with_quorum_writes(quorum)
         .with_ebs(EbsAccept::new(Arc::new(AtomicBool::new(true)), Some(live)));
     let budget = MemoryBudget::new(&support::budget_config());
@@ -128,4 +139,53 @@ fn an_ebs_index_is_created_with_two_copies_or_more() {
         "a plain index takes one: {}",
         plain.text()
     );
+}
+
+// docs/specs/metadata-on-state AC-39
+#[test]
+fn on_a_cluster_with_shards_on_the_group_a_stock_create_makes_an_ebs_index() {
+    let r = rig_with(true, &[lease("a", true)], true);
+    let made = call(&r, "PUT", "/logs", Some("{}"));
+    assert_eq!(made.status, 200, "{}", made.text());
+    assert_eq!(format_of(&r, "logs"), Some(oss_format::EBS_FORMAT));
+    let mut buf = vec![0u8; BUF];
+    let rec = r
+        .descriptors
+        .get("logs", &mut buf)
+        .expect("read")
+        .expect("made");
+    let settings = std::str::from_utf8(rec.settings).expect("text");
+    assert!(
+        settings.contains(r#""index.serverless.storage.mode":"ebs""#),
+        "the mode is written down: {settings}"
+    );
+    assert_eq!(rec.bucket, None, "no shared bucket");
+    let bare = call(&r, "PUT", "/bare", None);
+    assert_eq!(bare.status, 200, "{}", bare.text());
+    assert_eq!(format_of(&r, "bare"), Some(oss_format::EBS_FORMAT));
+
+    let hybrid = r#"{"settings":{"index.serverless.storage.mode":"hybrid"}}"#;
+    let refused = call(&r, "PUT", "/old", Some(hybrid));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused.text().contains("serverless.state.shards.backend"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(format_of(&r, "old"), None);
+}
+
+// docs/specs/metadata-on-state AC-39
+#[test]
+fn on_a_cluster_with_shards_on_the_group_a_create_it_cannot_place_yet_is_asked_again() {
+    let r = rig_with(true, &[], true);
+    let early = call(&r, "PUT", "/logs", Some("{}"));
+    assert_eq!(early.status, 503, "{}", early.text());
+    assert!(early.text().contains("members"), "{}", early.text());
+    assert_eq!(format_of(&r, "logs"), None);
+
+    let r = rig_with(true, &[lease("a", true), lease("java", false)], true);
+    let mixed = call(&r, "PUT", "/logs", Some("{}"));
+    assert_eq!(mixed.status, 503, "{}", mixed.text());
+    assert_eq!(format_of(&r, "logs"), None);
 }

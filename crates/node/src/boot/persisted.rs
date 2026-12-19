@@ -354,6 +354,7 @@ pub fn node_config(
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;
+    super::config::local_copy::needed_by(config.state_role.shards, config.quorum_log)?;
     let homes = super::formation::Homes {
         catalog_on_group: config.state_role.metadata,
         members_on_group: config.state_role.members,

@@ -60,3 +60,25 @@ pub(super) fn ebs_switch_refusal(
     // ALLOC: refusal path; one message.
     Some(format!("{} cannot be turned on: {why}", switch.key()))
 }
+
+/// Why `settings` may not turn `serverless.storage.ebs.enabled` off (or
+/// reset it) on a cluster where every index is `ebs`
+/// (`serverless.state.shards.backend: group`), or `None`.
+pub(super) fn ebs_off_refusal(settings: &[Setting]) -> Option<String> {
+    let switch = &crate::copies_setting::STORAGE_EBS_ENABLED;
+    let off = settings
+        .iter()
+        .filter(|(k, _)| k == switch.key())
+        .any(|(_, v)| {
+            v.as_deref()
+                .is_none_or(|v| switch.parse(v.trim()) != Ok(true))
+        });
+    // ALLOC: refusal path; one message.
+    off.then(|| {
+        format!(
+            "{} cannot be turned off: this cluster keeps every index on node disks \
+             (serverless.state.shards.backend [group])",
+            switch.key()
+        )
+    })
+}
