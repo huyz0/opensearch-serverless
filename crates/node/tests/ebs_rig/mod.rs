@@ -38,6 +38,12 @@ pub static ZONES: AtomicUsize = AtomicUsize::new(3);
 /// sets it, while it alone starts a fleet).
 pub static LEASE_TTL_MILLIS: AtomicU64 = AtomicU64::new(3_000);
 
+/// The transport ports of the three state voters (`n1`, `n2`, `n3`, one a
+/// zone) when the fleet keeps its catalog, leases and shards' registers on
+/// the state group; empty for the object store (set by a test while it
+/// alone starts a fleet).
+pub static GROUP: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
 /// Cluster settings a test adds to the fleet's, written before each node
 /// starts.
 pub static EXTRA: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
@@ -105,8 +111,57 @@ pub fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> N
         "OSS_DRAIN_SETTLE_MS" => Some("500".to_owned()),
         _ => None,
     };
-    let config = seed::node_config(lookup);
+    let voters = GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let state = root_dir_of(&copies).join(format!("state-{id}"));
+    let group = group_lookup(id, &voters, &state);
+    let config = seed::node_config(|key: &str| group(key).or_else(|| lookup(key)));
     start(&config).expect("starts")
+}
+
+/// The directory a node's own directories sit in.
+fn root_dir_of(copies: &str) -> PathBuf {
+    Path::new(copies)
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+/// The keys a node of a fleet on the state group takes besides the rest:
+/// a voter (`n1` to `n3`, at `ports`) runs a replica at its fixed port.
+fn group_lookup(id: &str, ports: &[u16], state: &Path) -> impl Fn(&str) -> Option<String> + use<> {
+    let on = !ports.is_empty();
+    let voter = id
+        .strip_prefix('n')
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|n| ports.get(n.wrapping_sub(1)).copied());
+    let voters: Vec<String> = ports
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("{}=n{}@127.0.0.1:{p}", i + 1, i + 1))
+        .collect();
+    let (voters, state) = (voters.join(","), state.display().to_string());
+    move |key: &str| match key {
+        _ if !on => None,
+        "OSS_TRANSPORT_ADDR" => voter.map(|p| format!("127.0.0.1:{p}")),
+        "serverless.state.dir" if voter.is_some() => Some(state.clone()),
+        "serverless.state.enabled" if voter.is_some() => Some("true".to_owned()),
+        "serverless.state.voters" => Some(voters.clone()),
+        "serverless.state.backend"
+        | "serverless.state.metadata.backend"
+        | "serverless.state.membership.backend"
+        | "serverless.state.shards.backend" => Some("group".to_owned()),
+        _ => None,
+    }
+}
+
+/// A free local port.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .expect("a port")
 }
 
 /// Whether `check` holds within `secs` seconds, asked every 200 ms.
@@ -221,12 +276,28 @@ pub fn ebs_fleet(fleet: usize) -> Fleet {
     let root = dir.path().join("store");
     std::fs::create_dir_all(&root).unwrap();
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
-    let nodes: Vec<Option<Node>> = (0..fleet)
+    // Voters on the state group start together: each waits for a quorum.
+    let voters = GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len();
+    let together: Vec<_> = (0..voters.min(fleet))
         .map(|i| {
-            let (id, zone) = Fleet::name(i);
-            Some(zoned(&store, dir.path(), &id, &zone))
+            let (store, base) = (Arc::clone(&store), dir.path().to_owned());
+            std::thread::spawn(move || {
+                let (id, zone) = Fleet::name(i);
+                zoned(&store, &base, &id, &zone)
+            })
         })
         .collect();
+    let mut nodes: Vec<Option<Node>> = together
+        .into_iter()
+        .map(|t| Some(t.join().expect("a voter starts")))
+        .collect();
+    for i in nodes.len()..fleet {
+        let (id, zone) = Fleet::name(i);
+        nodes.push(Some(zoned(&store, dir.path(), &id, &zone)));
+    }
     let first = nodes[0].as_ref().expect("running");
     let on = r#"{"persistent":{"serverless.storage.ebs.enabled":true}}"#;
     let set = support::request(

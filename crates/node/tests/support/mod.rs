@@ -424,7 +424,13 @@ pub fn no_lone_change_hook() {
 /// The segment objects of index `index` in the store at `root`.
 pub fn segment_objects(root: &Path, index: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for shard in std::fs::read_dir(root.join("segments")).unwrap().flatten() {
+    // No `segments/` at all: nothing written there (the commit registers
+    // may be held elsewhere).
+    for shard in std::fs::read_dir(root.join("segments"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         if !shard
             .file_name()
             .to_string_lossy()
