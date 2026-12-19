@@ -214,6 +214,22 @@ LetGo(w) ==
     /\ UNCHANGED <<cat, catGen, made, head, headGen, commit, bucket, disk, queue,
                    cache, written, dpc, dr, rpc, rr, spc, sr, ppc, pr, pits>>
 
+\* ShardHeadStore::release (opener give_back): a writer that has published
+\* everything it acknowledged clears the owner of a head that still names
+\* it at its term for its incarnation, keeping term and uuid; the swap
+\* writes a new generation. Then it stops holding the shard.
+Release(w) ==
+    /\ held[w] # NoHeld
+    /\ pending[w] = {}
+    /\ head # NoHead
+    /\ head.owner = w /\ head.term = held[w].term /\ head.u = held[w].u
+    /\ headGen <= MaxTakes
+    /\ head' = [head EXCEPT !.owner = None, !.gen = headGen]
+    /\ headGen' = headGen + 1
+    /\ held' = [held EXCEPT ![w] = NoHeld]
+    /\ UNCHANGED <<cat, catGen, made, commit, bucket, disk, queue, cache,
+                   pending, written, dpc, dr, rpc, rr, spc, sr, ppc, pr, pits>>
+
 (***************************************************************************)
 (* The purge of one incarnation's shard, run by the delete, the reclaim   *)
 (* or the sweep (actor a). shards::purge and orphans::purge: the pins are  *)
@@ -271,14 +287,14 @@ DelRead ==
        IN dr' = [run |-> dr.run + 1, u |-> cat, gen |-> catGen,
                  hgen |-> IF mine THEN head.gen ELSE 0,
                  hadWriter |-> mine /\ head.owner # None]
-    /\ dpc' = IF Bug = "intent_after_remove" THEN "remove" ELSE "intent"
+    /\ dpc' = "intent"
     /\ UNCHANGED <<cat, catGen, made, head, headGen, commit, bucket, disk, queue,
                    cache, held, pending, written, rpc, rr, spc, sr, ppc, pr, pits>>
 
 DelIntent ==
     /\ dpc = "intent"
     /\ queue' = queue \cup {[id |-> dr.run, u |-> dr.u, hadWriter |-> dr.hadWriter]}
-    /\ dpc' = IF Bug = "intent_after_remove" THEN "heads" ELSE "remove"
+    /\ dpc' = "remove"
     /\ UNCHANGED <<cat, catGen, made, head, headGen, commit, bucket, disk,
                    cache, held, pending, written, dr, rpc, rr, spc, sr, ppc, pr, pits>>
 
@@ -289,7 +305,7 @@ DelRemove ==
     /\ IF catGen = dr.gen /\ cat = dr.u
        THEN /\ cat' = None
             /\ catGen' = catGen + 1
-            /\ dpc' = IF Bug = "intent_after_remove" THEN "intent" ELSE "heads"
+            /\ dpc' = "heads"
        ELSE /\ dpc' = "idle"
             /\ UNCHANGED <<cat, catGen>>
     /\ UNCHANGED <<made, head, headGen, commit, bucket, disk, queue,
@@ -488,6 +504,7 @@ Next ==
     \/ Create \/ Change \/ Cleaners
     \/ \E w \in Writers :
          Refresh(w) \/ Acquire(w) \/ WriteBlob(w) \/ Publish(w) \/ LetGo(w)
+         \/ Release(w)
     \/ \E p \in Pits : PitMark(p) \/ PitRead(p) \/ PitCommit(p) \/ PitVerify(p) \/ PitRelease(p)
 
 Spec == Init /\ [][Next]_vars
