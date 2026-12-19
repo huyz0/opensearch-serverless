@@ -400,3 +400,30 @@ fn two_judgements_of_one_suspect_ask_different_samples() {
 
 #[path = "partition_tests.rs"]
 mod partition;
+
+#[test]
+fn back_from_an_outage_a_node_writes_no_verdict_and_spends_no_slot() {
+    let (m, clock) = fleet(30);
+    m.set_outage_grace(true);
+    // Everyone lapses; this node renews first.
+    clock.pause(std::time::Duration::from_secs(61));
+    m.renew(&lease(0)).expect("renew");
+    assert!(m.in_outage_grace_now());
+    let judge = Judge::new(Arc::clone(&m));
+    let live = live(30);
+    let me = asker(&live, &live[3]);
+    let n3 = ["n3".to_owned()];
+    for _ in 0..cap_per_minute(30) {
+        assert!(judge.act(&dead(&["n3"]), &me, &n3, false, true).is_empty());
+    }
+    assert!(m.read("n3").unwrap().is_some_and(|l| !l.revoked));
+    // A lifetime on, renewing in time, the silent node is judged: its slot
+    // is still there.
+    for _ in 0..3 {
+        clock.pause(std::time::Duration::from_secs(20));
+        m.renew(&lease(0)).expect("renew");
+    }
+    clock.pause(std::time::Duration::from_secs(1));
+    assert!(!m.in_outage_grace_now());
+    assert_eq!(judge.act(&dead(&["n3"]), &me, &n3, false, true), vec!["n3"]);
+}

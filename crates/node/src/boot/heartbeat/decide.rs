@@ -164,7 +164,8 @@ impl Judge {
         anchored: bool,
     ) -> Vec<String> {
         let mut recorded = Vec::new(); // ALLOC: the verdicts of one round, at most the cap.
-        if suspects.is_empty() {
+        // Back from an outage no verdict is written: no slot is spent either.
+        if suspects.is_empty() || self.membership.in_outage_grace_now() {
             return recorded;
         }
         let live: Vec<NodeLease> = self

@@ -86,6 +86,7 @@ pub use node_impl::Node;
 pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     config.plugins.apply_registry_defaults();
     branch_child::refuse_open(config)?;
+    leases::refuse_slow_group(config)?;
     let mount = branch::mounted(config)?;
     let (store, usage) = usage_of(mount.store.clone(), config);
     let ramp_ledger = usage.clone();
@@ -155,7 +156,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .clone()
         .unwrap_or_else(|| transport_server.address().to_string());
     // With leases on the group this node's replica runs before they are read.
-    leases::refuse_slow_group(config)?;
     if copy_confirm::fresh_voter(config) && config.state_role.members {
         leases::refuse_duplicate(&membership, &config.node_id, &advertise)?;
     }
@@ -413,7 +413,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         renew::fence(&renewing, &fencing);
         if let Some(refreshed) = renew::refresh(&renewing, &view, cadence.refresh_due(now)) {
             cadence.refreshed(now);
-            proactive.on_refresh(&refreshed, taking_clock.now_millis());
+            // Back from an outage the others get a lifetime to renew first.
+            if !renewing.in_outage_grace_now() {
+                proactive.on_refresh(&refreshed, taking_clock.now_millis());
+            }
             fleet.refreshed(&renewing);
             posting.post(DeadSnapshot {
                 live: refreshed.live,

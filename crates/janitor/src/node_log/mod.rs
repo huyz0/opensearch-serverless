@@ -87,7 +87,10 @@ impl<'a> Collector<'a> {
         let Some(lease) = self.membership.read(node)? else {
             return Ok(Collected::Nothing);
         };
-        let live = !lease.revoked && !lease.is_expired_at((self.clock)());
+        let now = (self.clock)();
+        // Back from an outage the others get a lifetime to renew first.
+        let live =
+            !lease.revoked && !lease.is_expired_at(now) || self.membership.in_outage_grace(now);
         if live {
             return Ok(Collected::Nothing);
         }

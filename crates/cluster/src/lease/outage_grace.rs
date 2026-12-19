@@ -28,6 +28,11 @@ impl Membership {
         until != OFF && now_millis < until
     }
 
+    /// Whether this node withholds revocations now, by its clock.
+    pub fn in_outage_grace_now(&self) -> bool {
+        self.in_outage_grace(self.clock.now_millis())
+    }
+
     /// Notes a renewal that landed at `now_millis` while the expiry this
     /// node had stamped before it was `before` (0 before the first): one
     /// landing after a lapse starts the grace.
@@ -35,8 +40,8 @@ impl Membership {
         if self.outage_grace.load(Ordering::Acquire) == OFF {
             return;
         }
-        let lapsed = before == 0 || now_millis >= before.saturating_sub(self.skew_margin_millis());
-        if lapsed {
+        // A first renewal (`before` 0) counts as one after a lapse.
+        if now_millis >= before.saturating_sub(self.skew_margin_millis()) {
             let until = now_millis.saturating_add(self.config.ttl_millis);
             self.outage_grace.store(until, Ordering::Release);
         }

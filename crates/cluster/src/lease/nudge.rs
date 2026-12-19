@@ -57,11 +57,12 @@ impl Membership {
     /// this node stamped is still `before`) for a retryable cause; not
     /// failing once one lands, even when what followed it failed.
     pub(super) fn note_renewal<T>(&self, renewed: &Result<T, ClusterError>, before: i64) {
+        // A renewal that landed, answered or not (its enrolment may fail after).
+        if self.own_expires_at_millis() != before {
+            self.note_return(before, self.clock.now_millis());
+        }
         let failing = match renewed {
-            Ok(_) => {
-                self.note_return(before, self.clock.now_millis());
-                false
-            }
+            Ok(_) => false,
             Err(error) => self.own_expires_at_millis() == before && retryable(error),
         };
         self.renew_failing.store(failing, Ordering::Release);

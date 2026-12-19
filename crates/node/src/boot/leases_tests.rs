@@ -230,7 +230,31 @@ fn a_group_too_slow_for_the_renewal_period_is_refused_with_leases_on_it() {
     // An election (1 s) and a client deadline (5 s) against a 4 s renewal.
     let refused = refuse_slow_group(&voter("12000", "group")).unwrap_err();
     assert!(refused.to_string().contains("election_ticks"), "{refused}");
+    // Within the period but over half of it (6 s against 10 s).
+    assert!(refuse_slow_group(&voter("30000", "group")).is_err());
     // A 20 s renewal has room, and leases in the bucket do not wait on it.
     refuse_slow_group(&voter("60000", "group")).unwrap();
     refuse_slow_group(&voter("12000", "blob")).unwrap();
+}
+
+#[test]
+fn the_grace_after_an_outage_is_on_with_the_leases_on_the_group_only() {
+    let blob: Arc<dyn BlobStore> = Arc::new(Emulator::new(16 << 20, 3));
+    let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    for (members, on) in [("group", true), ("blob", false)] {
+        let made = membership(
+            (
+                &voter("60000", members),
+                &MetaRegisters::held_in(Arc::clone(&state)),
+            ),
+            &blob,
+            &clock,
+            4,
+        )
+        .unwrap();
+        made.renew(&NodeLease::new("n1", members, "10.0.0.2:9300", 0))
+            .unwrap();
+        assert_eq!(made.in_outage_grace_now(), on, "{members}");
+    }
 }
