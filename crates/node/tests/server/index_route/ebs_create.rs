@@ -163,6 +163,20 @@ fn on_a_cluster_with_shards_on_the_group_a_stock_create_makes_an_ebs_index() {
     let bare = call(&r, "PUT", "/bare", None);
     assert_eq!(bare.status, 200, "{}", bare.text());
     assert_eq!(format_of(&r, "bare"), Some(oss_format::EBS_FORMAT));
+    let null = r#"{"settings":{"index.serverless.storage.mode":null}}"#;
+    let made = call(&r, "PUT", "/null", Some(null));
+    assert_eq!(made.status, 200, "{}", made.text());
+    assert_eq!(format_of(&r, "null"), Some(oss_format::EBS_FORMAT));
+
+    let joins = r#"{"settings":{"index.serverless.bucket":"auto"}}"#;
+    let refused = call(&r, "PUT", "/joins", Some(joins));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused.text().contains("shared bucket"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(format_of(&r, "joins"), None);
 
     let hybrid = r#"{"settings":{"index.serverless.storage.mode":"hybrid"}}"#;
     let refused = call(&r, "PUT", "/old", Some(hybrid));
@@ -179,6 +193,14 @@ fn on_a_cluster_with_shards_on_the_group_a_stock_create_makes_an_ebs_index() {
 #[test]
 fn on_a_cluster_with_shards_on_the_group_a_create_it_cannot_place_yet_is_asked_again() {
     let r = rig_with(true, &[], true);
+    let bad = r#"{"settings":{"index.serverless.copies.min":1}}"#;
+    let fixable = call(&r, "PUT", "/logs", Some(bad));
+    assert_eq!(
+        fixable.status,
+        400,
+        "what the client can fix first: {}",
+        fixable.text()
+    );
     let early = call(&r, "PUT", "/logs", Some("{}"));
     assert_eq!(early.status, 503, "{}", early.text());
     assert!(early.text().contains("members"), "{}", early.text());

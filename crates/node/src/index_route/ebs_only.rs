@@ -34,6 +34,20 @@ pub(super) fn settle(
     if !on {
         return Ok(());
     }
+    let bucket = oss_writer::bucket::policy::INDEX_POLICY.key();
+    if let Some((_, Some(value))) = settings.iter().find(|(k, _)| k == bucket)
+        && !value.trim().eq_ignore_ascii_case("off")
+    {
+        return Err(refuse(
+            400,
+            "illegal_argument_exception",
+            // ALLOC: refusal path; one message.
+            format!(
+                "{bucket} [{value}] is refused: this cluster keeps every index on node disks \
+                 (serverless.state.shards.backend [group]), and none joins a shared bucket"
+            ),
+        ));
+    }
     match settings.iter_mut().find(|(k, _)| k == STORAGE_MODE) {
         None => {
             // ALLOC: one setting a create, two short strings.
@@ -61,23 +75,31 @@ pub(super) fn settle(
     Ok(())
 }
 
-/// When `on`, why an `ebs` create is refused now (`refused`, empty when
-/// none is) answers 503 to be asked again: on such a cluster a client
-/// cannot ask for another mode, so a refusal it could not fix is not one
-/// it is told to change (the members not read yet, too few nodes serving
-/// `ebs`).
+/// When `on`, takes why an `ebs` create is refused now out of `refused`
+/// (empty when none is), so the create's own checks run as if it were
+/// accepted; [`unavailable`] answers it once they pass. On such a cluster a
+/// client cannot ask for another mode, so a refusal it could not fix is
+/// asked again later (the members not read yet, a live node not serving
+/// `ebs`), and one it can fix comes first.
+pub(super) fn deferred(on: bool, refused: &mut Option<String>) -> Option<String> {
+    match refused {
+        Some(why) if on && !why.is_empty() => refused.take(),
+        _ => None,
+    }
+}
+
+/// The deferred refusal, retryable (503).
 ///
 /// # Errors
 ///
-/// The refusal, retryable (503).
-pub(super) fn unavailable(on: bool, refused: Option<&str>) -> Result<(), RestError> {
-    match refused {
-        Some(why) if on && !why.is_empty() => Err(refuse(
+/// `why` is some.
+pub(super) fn unavailable(why: Option<String>) -> Result<(), RestError> {
+    why.map_or(Ok(()), |why| {
+        Err(refuse(
             503,
             "ebs_unavailable_exception",
             // ALLOC: refusal path; one message.
             format!("an index on node disks cannot be created now, try again: {why}"),
-        )),
-        _ => Ok(()),
-    }
+        ))
+    })
 }

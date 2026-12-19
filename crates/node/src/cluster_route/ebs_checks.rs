@@ -61,24 +61,54 @@ pub(super) fn ebs_switch_refusal(
     Some(format!("{} cannot be turned on: {why}", switch.key()))
 }
 
-/// Why `settings` may not turn `serverless.storage.ebs.enabled` off (or
-/// reset it) on a cluster where every index is `ebs`
-/// (`serverless.state.shards.backend: group`), or `None`.
+/// Why `settings` may not turn off (or reset) a switch a cluster where
+/// every index is `ebs` (`serverless.state.shards.backend: group`) needs
+/// on: `serverless.storage.ebs.enabled`, and the quorum write log every
+/// node of it refuses to start without; or `None`.
 pub(super) fn ebs_off_refusal(settings: &[Setting]) -> Option<String> {
-    let switch = &crate::copies_setting::STORAGE_EBS_ENABLED;
-    let off = settings
-        .iter()
-        .filter(|(k, _)| k == switch.key())
-        .any(|(_, v)| {
-            v.as_deref()
-                .is_none_or(|v| switch.parse(v.trim()) != Ok(true))
-        });
+    use crate::quorum_log_setting as q;
+    let switches = [
+        crate::copies_setting::STORAGE_EBS_ENABLED.setting().key,
+        q::ENABLED.setting().key,
+        q::REPLICA_ENABLED.setting().key,
+    ];
+    let (key, _) = settings.iter().find(|(k, v)| {
+        switches.contains(&k.as_str()) && v.as_deref().map(str::trim) != Some("true")
+    })?;
     // ALLOC: refusal path; one message.
-    off.then(|| {
-        format!(
-            "{} cannot be turned off: this cluster keeps every index on node disks \
-             (serverless.state.shards.backend [group])",
-            switch.key()
-        )
-    })
+    Some(format!(
+        "{key} cannot be turned off: this cluster keeps every index on node disks \
+         (serverless.state.shards.backend [group])"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(key: &str, value: Option<&str>) -> Vec<Setting> {
+        vec![
+            (
+                "cluster.routing.allocation.disk.threshold_enabled".to_owned(),
+                None,
+            ),
+            (key.to_owned(), value.map(str::to_owned)),
+        ]
+    }
+
+    #[test]
+    fn the_switches_an_ebs_only_cluster_needs_stay_on() {
+        for key in [
+            "serverless.storage.ebs.enabled",
+            "serverless.wal.node_log.quorum.enabled",
+            "serverless.wal.node_log.quorum.replica.enabled",
+        ] {
+            for off in [Some("false"), None] {
+                let why = ebs_off_refusal(&one(key, off)).expect("refused");
+                assert!(why.contains(key), "{why}");
+            }
+            assert_eq!(ebs_off_refusal(&one(key, Some("true"))), None);
+        }
+        assert_eq!(ebs_off_refusal(&one("serverless.copies.max", None)), None);
+    }
 }

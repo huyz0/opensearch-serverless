@@ -181,6 +181,31 @@ pub(crate) fn settle(
     Ok(())
 }
 
+/// Stores `serverless.storage.ebs.enabled: true` in `register` on a node
+/// whose shards' registers are on the group (`shards`), when `held`, the
+/// start's read, does not: every index there is `ebs`, and the copy shape
+/// check and the repair walk follow the stored switch. One write, once in a
+/// cluster's life: the cluster settings refuse turning it off there.
+///
+/// # Errors
+///
+/// The register cannot be written.
+pub(crate) fn keep_ebs_on(
+    register: &ClusterConfig,
+    shards: bool,
+    held: &dyn oss_types::settings::Source,
+    buf: &mut [u8],
+) -> Result<bool, String> {
+    let switch = &crate::copies_setting::STORAGE_EBS_ENABLED;
+    if !shards || switch.get(held) == Ok(true) {
+        return Ok(false);
+    }
+    register
+        .update(&[(switch.key(), Some("true"))], buf)
+        .map_err(|e| format!("turning {} on: {e}", switch.key()))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 #[path = "formation_tests.rs"]
 mod tests;

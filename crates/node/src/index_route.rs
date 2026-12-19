@@ -305,8 +305,8 @@ impl IndexService {
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
-        let ebs_refused = self.ebs_refusal(&asked.settings);
-        ebs_only::unavailable(self.ebs_only, ebs_refused.as_deref())?;
+        let mut ebs_refused = self.ebs_refusal(&asked.settings);
+        let unplaced = ebs_only::deferred(self.ebs_only, &mut ebs_refused);
         crate::ebs_accept::refuse_copies(ebs_refused.as_deref() != Some(""), &asked.settings)?;
         let (analysis_members, defined) = custom_analysis(&asked.settings)?;
         let mut read = crate::create_settings::checked_with(
@@ -329,6 +329,7 @@ impl IndexService {
             }
             None => (None, Vec::new()),
         };
+        ebs_only::unavailable(unplaced)?;
         caller.scratch.reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a create, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];

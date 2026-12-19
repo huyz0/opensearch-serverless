@@ -364,6 +364,7 @@ pub fn node_config(
         bucket_shards: &|| super::formation::bucket_shards(store.as_ref(), &base),
     };
     super::formation::settle(&register, read, &homes, &mut buf)?;
+    super::formation::keep_ebs_on(&register, config.state_role.shards, &held, &mut buf)?;
     Ok((config, warned))
 }
 

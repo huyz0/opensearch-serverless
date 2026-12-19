@@ -251,3 +251,28 @@ fn a_cluster_recorded_before_the_shards_record_writes_it_once() {
         assert!(blob.meter().total() > before, "the start read only");
     }
 }
+
+#[test]
+fn a_group_shards_start_stores_the_ebs_switch_on_once() {
+    use super::keep_ebs_on;
+    let blob = Arc::new(Emulator::new(1 << 20, 3));
+    let r = register(&blob);
+    let mut buf = vec![0u8; 1 << 16];
+    let held = r.read(&mut buf).unwrap().settings;
+    assert!(
+        !keep_ebs_on(&r, false, &held, &mut buf).unwrap(),
+        "blob shards: nothing"
+    );
+    assert!(keep_ebs_on(&r, true, &held, &mut buf).unwrap());
+    let held = r.read(&mut buf).unwrap().settings;
+    assert_eq!(
+        crate::copies_setting::STORAGE_EBS_ENABLED.get(&held),
+        Ok(true)
+    );
+    let puts = blob.meter().count(S3Op::Put);
+    assert!(
+        !keep_ebs_on(&r, true, &held, &mut buf).unwrap(),
+        "stored: no write"
+    );
+    assert_eq!(blob.meter().count(S3Op::Put), puts);
+}

@@ -119,7 +119,16 @@ fn free_port() -> u16 {
 }
 
 fn until(node: &Node, method: &str, path: &str, body: &str, want: u16) -> String {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    until_for(node, (method, path, body), want, Duration::from_secs(60))
+}
+
+fn until_for(
+    node: &Node,
+    (method, path, body): (&str, &str, &str),
+    want: u16,
+    patience: Duration,
+) -> String {
+    let deadline = Instant::now() + patience;
     loop {
         let r = support::request(node.addr(), method, path, Some(body.as_bytes()));
         if r.status == want {
@@ -167,8 +176,18 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let dir = TempDir::new("shards-on-group");
     let root = dir.path().join("store");
     let ports: Vec<u16> = (0..3).map(|_| free_port()).collect();
+    let alone = oss_node::boot::persisted::node_config(lookup(&root, ("n1", ports[0]), &ports));
+    let Err(refused) = alone else {
+        panic!("no quorum write log: refused");
+    };
+    assert!(refused.contains("quorum write log"), "{refused}");
     let nodes = three(&root, &ports);
     let n = &nodes[0];
+    let stored = until(n, "GET", "/_cluster/settings?flat_settings=true", "", 200);
+    assert!(
+        stored.contains(r#""serverless.storage.ebs.enabled":"true""#),
+        "the first start stores the switch on: {stored}"
+    );
     until(n, "PUT", "/logs", "{}", 200);
     let settings = until(n, "GET", "/logs/_settings", "", 200);
     assert!(
@@ -184,8 +203,34 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let off = r#"{"persistent":{"serverless.storage.ebs.enabled":false}}"#;
     let refused = until(n, "PUT", "/_cluster/settings", off, 400);
     assert!(refused.contains("cannot be turned off"), "{refused}");
+    let quorum_off = r#"{"persistent":{"serverless.wal.node_log.quorum.enabled":null}}"#;
+    let refused = until(n, "PUT", "/_cluster/settings", quorum_off, 400);
+    assert!(refused.contains("cannot be turned off"), "{refused}");
     let refused = until(n, "POST", "/_snapshot/r/s/_restore", "{}", 501);
-    assert!(refused.contains("restore"), "{refused}");
+    assert!(
+        refused.contains("unsupported_operation_exception")
+            && refused.contains("serverless.state.shards.backend"),
+        "{refused}"
+    );
+    // A template naming hybrid is refused; server-made creates are ebs.
+    let template = r#"{"index_patterns":["h-*"],"template":{"settings":{"index.serverless.storage.mode":"hybrid"}}}"#;
+    until(n, "PUT", "/_index_template/h", template, 200);
+    let refused = until(n, "PUT", "/h-1", "{}", 400);
+    assert!(refused.contains("template"), "{refused}");
+    let streams = r#"{"index_patterns":["ds-*"],"data_stream":{}}"#;
+    until(n, "PUT", "/_index_template/ds", streams, 200);
+    until(n, "PUT", "/_data_stream/ds-a", "", 200);
+    let backing = until(n, "GET", "/.ds-ds-a-000001/_settings", "", 200);
+    assert!(
+        backing.contains(r#""ebs""#),
+        "a backing index is ebs: {backing}"
+    );
+    until(n, "PUT", "/auto/_doc/1", r#"{"n":1}"#, 201);
+    let auto = until(n, "GET", "/auto/_settings", "", 200);
+    assert!(
+        auto.contains(r#""ebs""#),
+        "an auto-created index is ebs: {auto}"
+    );
     until(
         &nodes[1],
         "PUT",
@@ -211,12 +256,13 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let again = three(&root, &ports);
     let got = until(&again[2], "GET", "/logs/_doc/1", "", 200);
     assert!(got.contains(r#""found":true"#), "{got}");
-    until(
+    // A node that wrote before the restart closes its earlier quorum log
+    // epoch first, with its peers still starting: its opens back off.
+    until_for(
         &again[0],
-        "PUT",
-        "/logs/_doc/2?refresh=true",
-        r#"{"n":2}"#,
+        ("PUT", "/logs/_doc/2?refresh=true", r#"{"n":2}"#),
         201,
+        Duration::from_secs(180),
     );
     let hits = until(
         &again[0],
