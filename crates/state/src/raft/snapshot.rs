@@ -53,11 +53,20 @@ impl Raft {
         self.applied_bytes
     }
 
-    /// Whether a follower is being sent the snapshot: taking a new one
-    /// now would restart that transfer.
+    /// Whether a follower that acknowledged a piece within the last two
+    /// election windows is being sent the snapshot: taking a new one now
+    /// would restart that transfer. A follower gone quiet holds nothing.
     #[must_use]
     pub fn sending_snapshot(&self) -> bool {
-        !self.snap_out.is_empty()
+        self.snap_out.values().any(|(_, quiet)| *quiet < 2)
+    }
+
+    /// An election window passed: each follower being sent the snapshot
+    /// has been quiet one more.
+    pub(super) fn age_snapshot_sends(&mut self) {
+        for (_, quiet) in self.snap_out.values_mut() {
+            *quiet = quiet.saturating_add(1);
+        }
     }
 
     /// Starts from a snapshot the host loaded: the registers at `index`.
@@ -104,7 +113,7 @@ impl Raft {
     /// one: called when its next index is inside what the snapshot covers.
     pub(super) fn send_snapshot(&mut self, peer: NodeId) {
         self.snap_wait.insert(peer, 0);
-        let offset = *self.snap_out.entry(peer).or_insert(0);
+        let offset = self.snap_out.entry(peer).or_insert((0, 0)).0;
         let (term, index, snap_term) = (self.term, self.snap_index, self.snap_term);
         self.out.push(Action::ReadSnapshot {
             to: peer,
@@ -120,6 +129,9 @@ impl Raft {
             return;
         }
         self.active.insert(from);
+        if let Some(sent) = self.snap_out.get_mut(&from) {
+            sent.1 = 0;
+        }
         if done {
             self.snap_out.remove(&from);
             self.snap_wait.remove(&from);
@@ -133,13 +145,13 @@ impl Raft {
         } else {
             // A repeated or late answer must not start a second chain of
             // pieces; only a restart from 0 may go back.
-            let at = self.snap_out.get(&from).copied().unwrap_or(0);
+            let at = self.snap_out.get(&from).map_or(0, |s| s.0);
             if offset == at && self.snap_wait.get(&from).is_some_and(|w| *w < SNAP_RESEND)
                 || (offset < at && offset != 0)
             {
                 return;
             }
-            self.snap_out.insert(from, offset);
+            self.snap_out.insert(from, (offset, 0));
             self.send_snapshot(from);
         }
     }

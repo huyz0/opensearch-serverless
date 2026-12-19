@@ -66,8 +66,9 @@ pub struct Raft {
     incoming: Option<(u64, u64)>,
     installing: Option<u64>,
     snap_wait: BTreeMap<NodeId, u32>,
-    // Per follower, the offset of the snapshot piece asked for next.
-    snap_out: BTreeMap<NodeId, u64>,
+    // Per follower, the offset of the snapshot piece asked for next and
+    // the election windows since it last acknowledged a piece.
+    snap_out: BTreeMap<NodeId, (u64, u32)>,
     commit: u64,
     applied: u64,
     // Bytes of the entries applied since the log was last cut.

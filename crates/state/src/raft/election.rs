@@ -27,6 +27,7 @@ impl Raft {
                     return;
                 }
                 self.active = BTreeSet::from([self.id]);
+                self.age_snapshot_sends();
             }
             self.tick_farewell();
             if self.tick_quiesce() {

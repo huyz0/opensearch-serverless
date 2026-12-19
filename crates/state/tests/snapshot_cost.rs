@@ -34,6 +34,11 @@ fn snapshot_write_and_load_time_by_register_bytes() {
             members: Members::bootstrap(&[1, 2, 3]),
         };
         let started = Instant::now();
+        let copy = kv.clone();
+        let cloned = started.elapsed();
+        drop(copy);
+        println!("{mib} MiB of registers: a full copy {cloned:?}");
+        let started = Instant::now();
         let cpu = cpu_seconds();
         snapshot::write(&*disk, meta, &kv, true).expect("written");
         let wrote = (started.elapsed(), cpu_seconds() - cpu);

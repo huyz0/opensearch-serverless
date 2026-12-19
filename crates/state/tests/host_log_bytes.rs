@@ -14,6 +14,9 @@ use oss_state::sim::SimDisk;
 use oss_state::{Config, Input, Msg, NodeId, Op, Role};
 
 const VALUE: usize = 1_024;
+// Messages delivered for each write in the slow transfer: enough that
+// pieces keep arriving, too few to finish before four bounds of writes.
+const DELIVER: usize = 5;
 
 struct Group {
     hosts: Vec<Host>,
@@ -201,7 +204,7 @@ fn a_follower_sent_a_snapshot_catches_up_while_writes_go_on() {
 }
 
 #[test]
-fn a_voter_down_for_good_holds_the_log_to_four_times_the_bound() {
+fn a_voter_down_mid_transfer_holds_the_log_back_for_two_election_windows_at_most() {
     let mut g = Group::new(&settings(4 << 10));
     for i in 0..16u64 {
         g.put(i + 1, &format!("key-{i:03}"));
@@ -225,20 +228,51 @@ fn a_voter_down_for_good_holds_the_log_to_four_times_the_bound() {
     assert!(g.hosts[l].raft().sending_snapshot(), "a transfer started");
     g.cut[down] = true;
     let bound = g.hosts[l].raft().kv().bytes() as u64;
-    let mut cuts = 0;
-    let mut last = g.snapshot_index(l);
-    for i in 0..400u64 {
+    // Three election windows with no piece acknowledged: it is given up
+    // on, and the log goes back to one bound.
+    let election = u64::from(Config::default().election_ticks);
+    g.rounds(usize::try_from(3 * election).unwrap());
+    assert!(!g.hosts[l].raft().sending_snapshot(), "still waiting");
+    for i in 0..200u64 {
+        g.put(200 + i, "key-000");
+        let held = g.hosts[l].raft().applied_bytes();
+        assert!(held < bound + 2 * VALUE as u64, "{held} B after {i} writes");
+    }
+}
+
+#[test]
+fn a_transfer_slower_than_the_writes_holds_the_log_to_four_times_the_bound() {
+    let mut g = Group::new(&settings(4 << 10));
+    for i in 0..16u64 {
+        g.put(i + 1, &format!("key-{i:03}"));
+    }
+    let l = g.leader().unwrap();
+    let lagging = (0..3).find(|i| *i != l).unwrap();
+    g.cut[lagging] = true;
+    for i in 0..80u64 {
         g.put(100 + i, "key-000");
+    }
+    g.cut[lagging] = false;
+    let bound = g.hosts[l].raft().kv().bytes() as u64;
+    let first = g.snapshot_index(l);
+    // The follower keeps acknowledging pieces, too slowly to finish, and
+    // the leader holds the log for it past the bound each time.
+    let mut most_after_a_cut = 0;
+    for i in 0..400u64 {
+        g.propose(1_000 + i, "key-000");
+        g.deliver(DELIVER);
+        g.tick();
         let held = g.hosts[l].raft().applied_bytes();
         assert!(
             held < 4 * bound + 2 * VALUE as u64,
             "{held} B after {i} writes"
         );
-        if g.snapshot_index(l) != last {
-            cuts += 1;
-            last = g.snapshot_index(l);
+        if g.snapshot_index(l) > first {
+            most_after_a_cut = most_after_a_cut.max(held);
         }
     }
-    // The log is still cut, never more than four times the bound apart.
-    assert!(cuts >= 3, "{cuts} cuts");
+    assert!(
+        2 * most_after_a_cut > 7 * bound,
+        "{most_after_a_cut} B at most"
+    );
 }
