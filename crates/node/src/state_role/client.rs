@@ -271,7 +271,13 @@ impl Group {
             .iter()
             .position(|(id, _)| *id == cached)
             .unwrap_or(0);
-        for hop in 0..self.settings.max_hops {
+        // Hops counted against `max_hops`: one that waited the whole capped
+        // pause after `NotLeader` is bounded by the deadline instead, so a
+        // group still electing is asked until the call's time runs out.
+        let mut counted = 0_usize;
+        let mut hop = 0_usize;
+        while counted < self.settings.max_hops {
+            let mut paced = false;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() || count == 0 {
                 break;
@@ -315,7 +321,7 @@ impl Group {
                             .and_then(|h| members.iter().position(|(id, _)| *id == h))
                             .filter(|p| *p != at)
                             .unwrap_or_else(|| next.checked_rem(count).unwrap_or(0));
-                        self.pause(hop, deadline, NOT_LEADER_PAUSE);
+                        paced = self.pause(hop, deadline, NOT_LEADER_PAUSE) >= NOT_LEADER_PAUSE;
                     }
                     Some(Reply::Busy) => {
                         // Nothing was proposed; ask again, and ask the next
@@ -393,6 +399,10 @@ impl Group {
                         deadline,
                     );
                 }
+            }
+            hop = hop.saturating_add(1);
+            if !paced {
+                counted = counted.saturating_add(1);
             }
         }
         // No member answered: the pool is read again on the next call.

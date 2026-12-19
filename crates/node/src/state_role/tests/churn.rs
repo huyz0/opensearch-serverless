@@ -193,8 +193,75 @@ enum Loss {
 // it led has another leader; each group is then written once, timing the
 // first write.
 fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, usize) {
+    let (mut cluster, _dogs, led, rest) = before_loss(tag, quiet);
+    let started = Instant::now();
+    let _hole = lose(&mut cluster, loss);
+    let leads = |c: &Cluster, i: usize, g: u64| {
+        c.members[i]
+            .groups
+            .get(g)
+            .and_then(|e| e.slot.get())
+            .is_some_and(|s| s.status().leader)
+    };
+    let mut elected = None;
+    while started.elapsed() < Duration::from_secs(15) {
+        if led.iter().all(|g| (1..3).any(|i| leads(&cluster, i, *g))) {
+            elected = Some(started.elapsed());
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (mut worst, mut failed) = (Duration::ZERO, 0_usize);
+    for g in &led {
+        match try_create(&rest, *g, "b") {
+            Ok(t) => worst = worst.max(t),
+            Err((reply, after)) => {
+                println!("group {g}: {reply:?} after {after:?}");
+                failed += 1;
+            }
+        }
+    }
+    (elected, worst, failed)
+}
+
+// Stops node 0 as `loss` says and at that moment writes each group it led
+// once, all at once, as clients already sending would: the time from the
+// loss to each group's first write, or none for a write that failed.
+fn from_the_crash(tag: &str, quiet: u32, loss: Loss) -> Vec<Option<Duration>> {
+    let (mut cluster, _dogs, led, rest) = before_loss(tag, quiet);
+    let started = Instant::now();
+    let _hole = lose(&mut cluster, loss);
+    std::thread::scope(|s| {
+        let calls: Vec<_> = led
+            .iter()
+            .map(|g| {
+                let rest = &rest;
+                s.spawn(move || match try_create(rest, *g, "b") {
+                    Ok(_) => Some(started.elapsed()),
+                    Err((reply, after)) => {
+                        println!("group {g}: {reply:?} after {after:?}");
+                        None
+                    }
+                })
+            })
+            .collect();
+        calls.into_iter().map(|c| c.join().ok().flatten()).collect()
+    })
+}
+
+// A cluster of 30 written groups with quiet idle ticks, let settle; the
+// groups node 0 leads; a client that has read the pool.
+fn before_loss(
+    tag: &str,
+    quiet: u32,
+) -> (
+    Cluster,
+    Vec<super::super::Watchdog>,
+    Vec<u64>,
+    super::super::NodeGroups,
+) {
     let groups = 30;
-    let (mut cluster, _dogs) = boot(tag, quiet, groups);
+    let (cluster, dogs) = boot(tag, quiet, groups);
     let warm = patient(&cluster);
     for g in 0..groups {
         assert!(create(&warm, FIRST.saturating_add(g), "a").is_some());
@@ -216,9 +283,14 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
     if let Some(g) = (FIRST..FIRST + groups).find(|g| !led.contains(g)) {
         assert!(create(&rest, g, "pool").is_some());
     }
-    let started = Instant::now();
+    (cluster, dogs, led, rest)
+}
+
+// Stops node 0 as `loss` says; a listener to hold while a blackholed
+// address must stay open.
+fn lose(cluster: &mut Cluster, loss: Loss) -> Option<std::net::TcpListener> {
     cluster.stop(0);
-    let mut _hole = None;
+    let mut hole = None;
     match loss {
         Loss::LeaseGone => cluster.addresses.lock().unwrap()[0] = None,
         Loss::Refused => {
@@ -231,30 +303,12 @@ fn failover(tag: &str, quiet: u32, loss: Loss) -> (Option<Duration>, Duration, u
         Loss::Stalled => {}
         Loss::Blackholed => {
             // Listening, never accepting: held until the measurement ends.
-            let hole = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-            cluster.addresses.lock().unwrap()[0] = Some(hole.local_addr().expect("an address"));
-            _hole = Some(hole);
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            cluster.addresses.lock().unwrap()[0] = Some(listener.local_addr().expect("an address"));
+            hole = Some(listener);
         }
     }
-    let mut elected = None;
-    while started.elapsed() < Duration::from_secs(15) {
-        if led.iter().all(|g| (1..3).any(|i| leads(&cluster, i, *g))) {
-            elected = Some(started.elapsed());
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let (mut worst, mut failed) = (Duration::ZERO, 0_usize);
-    for g in &led {
-        match try_create(&rest, *g, "b") {
-            Ok(t) => worst = worst.max(t),
-            Err((reply, after)) => {
-                println!("group {g}: {reply:?} after {after:?}");
-                failed += 1;
-            }
-        }
-    }
-    (elected, worst, failed)
+    hole
 }
 
 #[test]
@@ -291,5 +345,55 @@ fn steady_writes_keep_every_group_led() {
         let r = churn_for(&format!("steady-{quiet}"), quiet, Duration::from_secs(330));
         println!("quiesce_ticks {quiet}, 330 s: {r:?}");
         assert_eq!(r.6, 0, "quiesce_ticks {quiet}: writes failed");
+    }
+}
+
+// Each led group written at the moment of the loss, quiescing off and at
+// 30 ticks, `CRASH_RUNS` runs: the time from the loss to the first write.
+const CRASH_RUNS: usize = 10;
+
+#[test]
+#[ignore = "a measurement: about half an hour"]
+fn first_writes_timed_from_the_crash_with_quiescing_off_and_on() {
+    for loss in [Loss::Refused, Loss::Stalled, Loss::Blackholed] {
+        for quiet in [0_u32, 30] {
+            let mut took = Vec::new();
+            let mut failed = 0_usize;
+            for run in 0..CRASH_RUNS {
+                for t in from_the_crash(&format!("crash-{quiet}-{loss:?}-{run}"), quiet, loss) {
+                    match t {
+                        Some(t) => took.push(t),
+                        None => failed += 1,
+                    }
+                }
+            }
+            took.sort_unstable();
+            println!(
+                "{loss:?}, quiesce_ticks {quiet}, {CRASH_RUNS} runs: {} writes p50 {:?} p99 {:?} \
+                 max {:?}, {failed} failed",
+                took.len(),
+                pct(&took, 50),
+                pct(&took, 99),
+                took.last()
+            );
+        }
+    }
+}
+
+// The silent host alone, `CRASH_RUNS` runs a setting, as `failover` does.
+#[test]
+#[ignore = "a measurement: about fifteen minutes"]
+fn a_silent_host_fails_no_write_with_quiescing_off_and_on() {
+    for quiet in [0_u32, 30] {
+        let mut failed = 0_usize;
+        let mut worst = Duration::ZERO;
+        for run in 0..CRASH_RUNS {
+            let (_, first, f) = failover(&format!("silent-{quiet}-{run}"), quiet, Loss::Blackholed);
+            failed += f;
+            worst = worst.max(first);
+        }
+        println!(
+            "silent host, quiesce_ticks {quiet}, {CRASH_RUNS} runs: slowest first write {worst:?}, {failed} failed"
+        );
     }
 }

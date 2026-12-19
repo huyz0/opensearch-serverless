@@ -24,7 +24,8 @@ pub(super) fn half_left(deadline: Instant) -> Instant {
 pub(super) const NOT_LEADER_PAUSE: Duration = Duration::from_millis(160);
 
 impl Group {
-    pub(super) fn pause(&self, hop: usize, deadline: Instant, most: Duration) {
+    /// Sleeps before the next hop; returns how long.
+    pub(super) fn pause(&self, hop: usize, deadline: Instant, most: Duration) -> Duration {
         let shift = u32::try_from(hop.min(5)).unwrap_or(5);
         let base = self
             .settings
@@ -41,5 +42,6 @@ impl Group {
             .min(most)
             .min(deadline.saturating_duration_since(Instant::now()));
         thread::sleep(pause);
+        pause
     }
 }

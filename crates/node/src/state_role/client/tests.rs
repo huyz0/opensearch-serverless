@@ -300,3 +300,19 @@ fn pauses_after_not_leader_stay_short_so_a_new_leader_is_found_soon() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_group_still_electing_is_asked_until_the_deadline_not_a_hop_count() {
+    // 20 refusals take about 3 s at the capped pause: more than the 12
+    // hops a call may make, less than its 5 s deadline.
+    let c = Group::new(
+        GROUP,
+        vec![(1, "a".into())],
+        Arc::new(Electing {
+            asked: Mutex::new(0),
+            times: 20,
+        }),
+        ClientSettings::default(),
+    );
+    assert_eq!(get(&c), Some(Reply::Value(None)));
+}
