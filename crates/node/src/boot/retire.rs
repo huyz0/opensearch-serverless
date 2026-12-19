@@ -73,6 +73,10 @@ impl Node {
             _ => HibernatePass::default(),
         };
         drop(self.transport.take());
+        // Nothing serves or fetches now, so the tier is as it will stay.
+        if let Some(cache) = self.kept_cache.take() {
+            super::kept_cache::save(&cache);
+        }
         pass
     }
 }

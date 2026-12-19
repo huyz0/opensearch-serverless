@@ -28,6 +28,8 @@ pub struct Node {
     pub(super) readiness: Arc<crate::lifecycle::Readiness>,
     /// The plugins' event bus, told `node.stopping` when a stop drains.
     pub(super) events: crate::lifecycle_bus::Bus,
+    /// The page cache, when its disk tier is kept: saved as the node retires.
+    pub(super) kept_cache: Option<std::sync::Arc<lucene_store::page_cache::PageCache>>,
 }
 
 impl Node {

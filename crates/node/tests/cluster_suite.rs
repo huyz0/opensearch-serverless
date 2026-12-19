@@ -171,3 +171,69 @@ fn the_same_scenario_runs_on_rustfs() {
     };
     takeover(cluster);
 }
+
+/// The node's `page_cache` counters from `_nodes/stats`.
+fn page_cache_stats(cluster: &Cluster, slot: usize) -> serde_json::Value {
+    let r = cluster.call(slot, "GET", "/_nodes/_local/stats", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&r.text()).expect("JSON");
+    let node = v["nodes"]
+        .as_object()
+        .and_then(|n| n.values().next())
+        .cloned()
+        .expect("one node");
+    node["page_cache"].clone()
+}
+
+/// docs/specs/kept-page-cache AC-2 and AC-4: a node that retires saves its
+/// disk tier, and the same node started again on the same directory reads
+/// it back and serves the same search from it.
+#[test]
+fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
+    let root = std::env::temp_dir().join(format!("oss-kept-tier-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
+    cluster.set("OSS_PAGE_CACHE_DIR", &root.display().to_string());
+    cluster.set("OSS_PAGE_CACHE_BYTES", "268435456");
+    cluster.set("OSS_PAGE_CACHE_KEEP", "true");
+    let slot = cluster.add("k1");
+    let body = r#"{"settings":{"index":{"number_of_shards":1}}}"#;
+    assert_eq!(cluster.call(slot, "PUT", "/kept", Some(body)).status, 200);
+    let mut docs = String::new();
+    for i in 0..3000 {
+        docs.push_str(&format!(
+            "{{\"index\":{{\"_id\":\"{i}\"}}}}\n{{\"n\":{i},\"msg\":\"word{} and more words to fill a page\"}}\n",
+            i % 50
+        ));
+    }
+    let r = cluster.call(slot, "POST", "/kept/_bulk?refresh=true", Some(&docs));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let search = |cluster: &Cluster, slot: usize| {
+        let q = r#"{"query":{"match":{"msg":"word7"}},"size":5,"sort":[{"n":"asc"}]}"#;
+        let r = cluster.call(slot, "POST", "/kept/_search", Some(q));
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert!(r.text().contains(r#""value":60"#), "{}", r.text());
+    };
+    search(&cluster, slot);
+    let first = page_cache_stats(&cluster, slot);
+    assert!(
+        first["store_fetched_bytes"].as_u64().unwrap() > 0,
+        "{first}"
+    );
+    assert_eq!(first["disk_kept_pages"], 0, "{first}");
+    cluster.retire(slot);
+
+    let slot = cluster.add("k1");
+    search(&cluster, slot);
+    let again = page_cache_stats(&cluster, slot);
+    assert!(again["disk_kept_pages"].as_u64().unwrap() > 0, "{again}");
+    assert!(again["disk_hits"].as_u64().unwrap() > 0, "{again}");
+    assert_eq!(again["disk_rejected_pages"], 0, "{again}");
+    assert!(
+        again["store_fetched_bytes"].as_u64().unwrap()
+            < first["store_fetched_bytes"].as_u64().unwrap(),
+        "the restarted node fetched less: {first} then {again}"
+    );
+    cluster.retire(slot);
+    let _ = std::fs::remove_dir_all(&root);
+}

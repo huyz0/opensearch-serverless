@@ -14,12 +14,17 @@ const MAX_BYTES: u64 = 1 << 50;
 /// A disk tier for the page cache.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiskCache {
-    /// The directory the tier lives in; emptied when the node starts.
+    /// The directory the tier lives in; emptied when the node starts unless
+    /// [`Self::keep`] finds a saved tier there.
     pub dir: PathBuf,
     /// The most bytes of slots it holds.
     pub bytes: u64,
     /// The additional bytes available for locally staged Disk HNSW files.
     pub disk_hnsw_spill_bytes: u64,
+    /// `serverless.node.page_cache_keep`: whether the tier is saved at a
+    /// clean stop and loaded at the next start instead of emptied, for a
+    /// directory on a disk that outlives the process.
+    pub keep: bool,
     /// What this node answers a joining reader with; none, and it answers
     /// nothing.
     pub warm: Option<WarmPeer>,
@@ -56,6 +61,24 @@ pub struct WarmPeer {
     pub serve_adaptive: bool,
 }
 
+/// What a kept tier's pages are pages of: the store, the base and the
+/// branch, and the version of the key layout. A tier saved under another is
+/// emptied at start, so a volume moved to another deployment never serves
+/// its pages. Bump `v1` when the reader's cache keys change meaning.
+pub(in crate::boot) fn kept_identity(config: &super::NodeConfig) -> String {
+    let store = match &config.store {
+        super::StoreChoice::Fs { root } => format!("fs {}", root.display()),
+        super::StoreChoice::S3 {
+            endpoint, bucket, ..
+        } => format!("s3 {endpoint} {bucket}"),
+    };
+    format!(
+        "oss-node page keys v1\nstore {store}\nbase {}\nbranch {}",
+        config.base,
+        config.branch.as_deref().unwrap_or("")
+    )
+}
+
 /// The longest a joining node is held out of the readers, in seconds.
 pub const MAX_WAIT_CAP_SECS: u64 = 300;
 
@@ -69,10 +92,14 @@ pub(in crate::boot) fn read(
     flag: &dyn Fn(&str, &str) -> Result<bool, String>,
 ) -> Result<Option<DiskCache>, String> {
     let warm = flag("OSS_WARM_ON_JOIN", "false")?;
+    let keep = flag("OSS_PAGE_CACHE_KEEP", "false")?;
     let disk_hnsw_spill_bytes = bounded("OSS_DISK_HNSW_SPILL_BYTES", "0", 0, MAX_BYTES)?;
     if dir.is_empty() {
         if warm {
             return Err("OSS_WARM_ON_JOIN needs OSS_PAGE_CACHE_DIR".to_owned());
+        }
+        if keep {
+            return Err("serverless.node.page_cache_keep needs OSS_PAGE_CACHE_DIR".to_owned());
         }
         if disk_hnsw_spill_bytes != 0 {
             return Err(
@@ -117,6 +144,7 @@ pub(in crate::boot) fn read(
         dir: PathBuf::from(dir),
         bytes,
         disk_hnsw_spill_bytes,
+        keep,
         warm,
     }))
 }
@@ -338,5 +366,44 @@ mod tests {
         } else {
             assert!(disk.unwrap_err().contains("requires Unix"));
         }
+    }
+}
+
+#[cfg(test)]
+mod kept_identity_tests {
+    use super::super::StoreChoice;
+
+    #[test]
+    fn a_kept_identity_names_the_bucket_and_endpoint() {
+        let mut config = super::super::NodeConfig::from_lookup(|k: &str| {
+            [
+                ("OSS_NODE_ID", "n1"),
+                ("OSS_STORE", "fs"),
+                ("OSS_FS_ROOT", "/data"),
+            ]
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| (*v).to_owned())
+        })
+        .expect("valid");
+        config.store = StoreChoice::S3 {
+            endpoint: "https://s3.example".into(),
+            bucket: "b1".into(),
+            region: "r".into(),
+            access_key: "a".into(),
+            secret_key: "s".into(),
+        };
+        let one = super::kept_identity(&config);
+        assert!(one.contains("store s3 https://s3.example b1"), "{one}");
+        assert!(
+            !one.contains("\ns\n") && !one.contains(" a "),
+            "no credentials: {one}"
+        );
+        if let StoreChoice::S3 { bucket, .. } = &mut config.store {
+            *bucket = "b2".into();
+        }
+        assert_ne!(one, super::kept_identity(&config));
+        config.branch = Some("feature".into());
+        assert!(super::kept_identity(&config).contains("branch feature"));
     }
 }

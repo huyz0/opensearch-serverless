@@ -191,6 +191,9 @@ pub struct Config {
     /// A disk tier for the page cache: its directory and the most bytes of
     /// slots it holds; none keeps nothing past a read.
     pub page_cache_disk: Option<(std::path::PathBuf, u64)>,
+    /// Keeps the disk tier across a clean restart, under this identity:
+    /// what its page keys are keys of (the store, base and branch).
+    pub page_cache_keep: Option<String>,
     /// Additional local disk bytes for Disk HNSW, or zero to disable staging.
     pub disk_hnsw_spill_bytes: u64,
     /// The most bytes of demand-filled pages kept resident; 0 leaves the
@@ -314,6 +317,7 @@ impl Config {
             janitor_pin_reuse_millis: 0,
             janitor_checkpoints: false,
             page_cache_disk: None,
+            page_cache_keep: None,
             disk_hnsw_spill_bytes: 0,
             resident_page_bytes: 0,
             page_cache_eviction_chances: 1,
