@@ -62,6 +62,20 @@ impl StateStore for Flaky {
         // LIST: a test store's bounded page, passed on.
         self.inner.list(prefix, start_after, max_keys, visit)
     }
+
+    // LIST: a test store's bounded page with values.
+    fn list_values(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_bytes: usize,
+        visit: &mut dyn FnMut(&str, u64, &[u8]),
+    ) -> BlobResult<Option<ListPage>> {
+        self.fail()?;
+        // LIST: a test store's bounded page, passed on.
+        self.inner
+            .list_values(prefix, start_after, max_bytes, visit)
+    }
 }
 
 /// The generation `store` holds at `key`, or the absent one.
@@ -94,6 +108,14 @@ fn call(store: &dyn StateStore, op: StateOp, key: &str, value: &[u8]) -> String 
             let page = store.list("k", None, 10, &mut |k, _| keys.push(k.to_owned()));
             format!("{:?} {keys:?}", page.is_ok())
         }
+        StateOp::ListValues => {
+            let mut seen = Vec::new();
+            // LIST: one page of at most ten test values.
+            let page = store.list_values("k", None, 1 << 10, &mut |k, _, v| {
+                seen.push((k.to_owned(), v.to_vec()));
+            });
+            format!("{:?} {seen:?}", page.map(|p| p.map(|p| p.keys)))
+        }
         StateOp::Watch => format!(
             "{:?}",
             store.watch("k", Some(0), 10, std::time::Duration::ZERO)
@@ -113,13 +135,13 @@ fn every_call_is_counted_once_by_kind_failures_too_and_answered_unchanged() {
     let (plain, wrapped) = (flaky(), flaky());
     let counts = Arc::new(StateCounts::new("memory"));
     let metered = MeteredState::new(wrapped, Arc::clone(&counts));
-    let mut issued = [0u64; 6];
+    let mut issued = [0u64; 7];
     let mut seed = 0x9e37_79b9_u64;
     for i in 0..500 {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        let op = StateOp::ALL[(seed % 6) as usize];
+        let op = StateOp::ALL[(seed % 7) as usize];
         let key = format!("k{}", seed % 7);
         let value = format!("v{i}");
         assert_eq!(
@@ -144,7 +166,8 @@ fn every_call_is_counted_once_by_kind_failures_too_and_answered_unchanged() {
     );
     assert!(
         json.contains(&format!("\"list\":{},", issued[4]))
-            && json.ends_with(&format!("\"watch\":{}}}", issued[5])),
+            && json.contains(&format!("\"watch\":{},", issued[5]))
+            && json.ends_with(&format!("\"list_values\":{}}}", issued[6])),
         "{json}"
     );
 }

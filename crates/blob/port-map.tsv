@@ -101,3 +101,4 @@ src/s3/versions.rs	new		signed bucket versioning and exact object version operat
 src/versions.rs	new		optional versioned journal storage interface
 src/state/shaped.rs	new		the object-store shaped writes (put, remove) by register steps, for a StateStore with no PUT or DELETE of its own; the Java has no state seam
 src/state/feed.rs	new		the optional change feed a state store may keep (watch answers, a bounded log for in-process backends); stock has no counterpart
+tests/state_list_values.rs	new		the state store listing with values: not served on an object store, counted once when metered
