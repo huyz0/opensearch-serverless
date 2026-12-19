@@ -398,3 +398,15 @@ Loaded (provisional), `crates/node/tests/heartbeat_load_procs.rs` (`measure_proc
 Members reads fall about 26% under load as idle. Write p99 by fleet pair is within 2%; search p99 swings from 3 ms to 381 ms with how many searches a fleet answered, in both modes (run noise). All reads a minute: 515, 512, 715 off (the 715 fleet answered twice the searches); 555, 460, 459 on.
 
 View counts (`serverless_cost.peer_view`, 2026-12-18), the 20-node pair again (raw: project files zone-loss/z36-peer-view-procs-20-views.txt): idle with the setting, 99.7 members reads a minute against 189.0 off; across the fleet 44.7 views taken a minute at a mean age of 2.6 s, 32.3 refused (each then a store refresh), none unanswered; the digest writer served 18.0 views a minute (0.3 a second). With one node killed: 33.3 taken at a mean age of 5.0 s, 60.7 refused, 2.7 unanswered (the killed node asked), the writer served 22.0; members reads 148.0 against 224.0 off.
+
+## Z37. The peer view deflated (2026-12-19, provisional: one sandbox)
+
+The pull is sent compressed, so the view answer comes back deflated (peer-view AC-24). `peer_view_procs.rs::measure_twenty_node_fleets_with_the_peer_view_off_and_on`, same rig and timing as Z36's booted pairs (raw: project files zone-loss/z37-peer-view-compressed-20.txt):
+
+| 20 nodes | members reads a minute | transport KB a minute | over off |
+|---|---|---|---|
+| off | 189.0 | 291.8 | |
+| on, before (Z36) | 102.3 | 729.7 | +437.9 |
+| on, deflated | 103.0 | 370.9 | +79.1 |
+
+The view traffic is 5.5 times smaller; members reads are unchanged. With one node killed: 418.8 KB on against 325.6 off (+93.2; +325.3 before). Release timing of the handler (`lease_view/wire_tests.rs::measure_answering_and_deflating_views`): answering and deflating a view of 100 members takes 0.43 ms (27.4 KB to 4.2 KB), 400 members 1.95 ms (110 KB to 17.3 KB), 4,096 members 23 ms (1.15 MB to 178 KB). At 400 nodes in 3 zones the digest writer would spend about 1.4% of a core on views (about 7 pulls a second, extrapolated).
