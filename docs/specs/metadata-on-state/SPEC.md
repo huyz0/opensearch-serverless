@@ -93,6 +93,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-43: Six nodes in three zones, three of them the state voters (one a zone), every family on the group: the zone of an `ebs` shard's writer (and a voter) is lost under writes; writes through a survivor resume within three lease lifetimes (the takeover reads the shard head on the group), no acknowledged document is lost, the zone returning serves every document, and the bucket holds no shard head or commit register throughout.
 - AC-44: Three voters, each its own process in its own zone, every family on the group, an `ebs` index written throughout: a quorum lost for a third of a lease lifetime, and for a lease lifetime and 5 s, deletes no file from a node's disk or the bucket while it is lost; afterwards the writer is acknowledged again within 60 s and every voter serves every acknowledged document. A writer that takes its shard again at a newer term over the same generation lets go of the own set it kept itself for the commit before (that set alone; any other set and every extent another set names stay; never a take's seed or the key a take kept the published commit at), so retakes that fall short never pin more than one earlier own set.
 - AC-45: A range split over the real transport under compare-and-swap load on twenty registers, ten each side of the cut, with the node leading the range stopped while the split is pending: the split commits; every register's generation moved by exactly one for each value its writer saw applied (none lost, none applied twice, a lost answer settled by reading back); each ends at its last applied value; and every register took a swap after the split committed.
+- AC-46: A node whose registers are all held in a register store answering every call 50 ms late acknowledges writes written one after another for 3 s with a median within 5 ms of the same node over a store answering at once and a p99 under 50 ms, with at least five commit swaps made during the writes: no acknowledgement waits on a register call.
 ## Test plan
 
 - AC-1, AC-2: `crates/blob/tests/state_shaped.rs`.
@@ -137,6 +138,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-43: `crates/node/tests/ebs_zone_loss_on_group_boot.rs`, `crates/node/tests/ebs_rig/mod.rs`.
 - AC-44: `crates/node/tests/ebs_shards_on_group_outage.rs`, `crates/node/src/copy_gate/tests/own_keep.rs`, `crates/node/src/copy_gate/tests/taken.rs`, `crates/node/src/copy_confirm/tests/own.rs`, `crates/node/src/local_copy/tests/let_go.rs`, `crates/cluster/tests/pins.rs`.
 - AC-45: `crates/node/src/state_role/tests/split_load.rs`.
+- AC-46: `crates/node/tests/server/slow_registers.rs`.
 - AC-38: `crates/node/src/boot/formation_tests.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/ebs_drain/tests/wiring.rs`, `crates/meta/tests/descriptors/snapshot_on_disks_compact.rs`, `crates/node/tests/ebs_shards_on_group_boot.rs`.
 
 ## S3 request budget

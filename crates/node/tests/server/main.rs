@@ -314,6 +314,7 @@ mod security_tenant_refusals;
 mod security_tokens;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod settings_route;
+mod slow_registers;
 mod snapshot_delete;
 mod snapshot_global_race;
 mod snapshot_global_restore;
