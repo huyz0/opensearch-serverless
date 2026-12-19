@@ -90,7 +90,8 @@ pub trait StateStore: Send + Sync {
 
     /// Visits the registers whose key starts with `prefix`, in byte order,
     /// after `start_after` if given, with each one's generation and value,
-    /// until the values visited reach `max_bytes` (one register is visited
+    /// until the keys and values visited reach `max_bytes` or the page holds
+    /// [`crate::store::MAX_LIST_KEYS`] registers (one register is visited
     /// whenever one is left): `Ok(None)`, the default, when the backend
     /// does not serve it. An object store does not: it would be a LIST and
     /// a GET a key, so callers read register by register there instead.

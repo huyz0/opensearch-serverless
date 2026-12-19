@@ -191,8 +191,8 @@ impl StateStore for MemState {
         for (key, (generation, value)) in matching.by_ref() {
             visit(key, *generation, value);
             keys = keys.saturating_add(1);
-            bytes = bytes.saturating_add(value.len());
-            if bytes >= max_bytes {
+            bytes = bytes.saturating_add(key.len()).saturating_add(value.len());
+            if bytes >= max_bytes || keys >= MAX_LIST_KEYS {
                 break;
             }
         }
@@ -312,16 +312,36 @@ mod tests {
             }
             (seen, page.keys, page.truncated)
         };
-        // Stops once the bytes reach the bound: a register over it still comes.
+        // Stops once the keys' and values' bytes reach the bound (5 for a/1,
+        // 6 for a/2): a register over it still comes.
         assert_eq!(
-            page(None, 4),
+            page(None, 6),
             (vec!["a/1=xx".into(), "a/2=yyy".into()], 2, true)
         );
         assert_eq!(page(None, 1), (vec!["a/1=xx".into()], 1, true));
         // Reaching the bound exactly ends the page too.
-        assert_eq!(page(None, 5).1, 2);
+        assert_eq!(page(None, 11).1, 2);
+        assert_eq!(page(None, 12).1, 3);
         assert_eq!(page(Some("a/2"), 100), (vec!["a/3=z".into()], 1, false));
         assert_eq!(page(None, 100).1, 3);
+    }
+
+    #[test]
+    fn a_page_of_values_holds_at_most_a_listing_page_of_keys() {
+        let state = MemState::new(16 << 20);
+        for i in 0..=MAX_LIST_KEYS {
+            state.create(&format!("e/{i:05}"), b"").unwrap();
+        }
+        let mut seen = 0_usize;
+        // LIST: a test's page of the in-memory map.
+        let page = state
+            .list_values("e/", None, usize::MAX, &mut |_, _, _| seen += 1)
+            .unwrap()
+            .expect("served");
+        assert_eq!(
+            (seen, page.keys, page.truncated),
+            (MAX_LIST_KEYS, MAX_LIST_KEYS, true)
+        );
     }
 
     fn state_generation(state: &MemState, key: &str) -> u64 {
