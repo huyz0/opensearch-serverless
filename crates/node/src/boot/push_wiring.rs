@@ -64,6 +64,7 @@ pub(super) fn wire_commit_push(
     departed: &Arc<crate::departed::Departed>,
     partitions: Option<oss_blob::branch::live::Partitions>,
 ) -> Result<Option<Renewal>, BootError> {
+    wire_copy_gates(assembled, (client, auth), membership, config);
     count_wiring::wire(
         assembled,
         (&slots.watch, threshold),
@@ -123,4 +124,67 @@ pub(super) fn wire_commit_push(
     })
     .map(Some)
     .map_err(|e| BootError::Cluster(format!("held-readers thread: {e}")))
+}
+
+/// The confirm timeout before the register's first read: the default of
+/// `serverless.copies.confirm_timeout_millis`.
+const DEFAULT_DEADLINE_MILLIS: u64 = 10_000;
+
+/// Installs the writer's copy gates: each publisher asks holders over the
+/// transport before it swaps, while its shard's mode (its index's or the
+/// cluster's) is on. A writer started with the cluster's mode off gets them
+/// too, at mode off, so an index's own mode or a later cluster change takes
+/// effect without a restart; a shard that is off publishes as before
+/// (docs/specs/ebs-opt-in).
+fn wire_copy_gates(
+    assembled: &crate::assemble::Assembled,
+    (client, auth): (
+        &Arc<oss_transport::client::Client>,
+        &Arc<oss_transport::auth::Authenticator>,
+    ),
+    membership: &Arc<Membership>,
+    config: &NodeConfig,
+) {
+    use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
+    let gate = config.publish_after_copies;
+    let gates = CopyGates::new(
+        &config.node_id,
+        &config.base,
+        // ALLOC: once a node.
+        Arc::new(Held(Arc::clone(membership))),
+        Arc::new(TransportConfirmLink::new(
+            Arc::clone(client),
+            Arc::clone(auth),
+        )),
+        // Off until the register says otherwise: each read puts its mode,
+        // copies, zones, timeout and the holders' pace in force.
+        gate.map_or(
+            GateConfig {
+                mode: Mode::Off,
+                rule: oss_cluster::copies::CopyRule::default(),
+                deadline: Duration::from_millis(DEFAULT_DEADLINE_MILLIS),
+                rate: crate::copy_tuning::DEFAULT_RECOVERY,
+                spare: 0,
+            },
+            |gate| GateConfig {
+                mode: if gate.enforce {
+                    Mode::Enforce
+                } else {
+                    Mode::Observe
+                },
+                rule: gate.rule,
+                deadline: Duration::from_millis(gate.deadline_millis),
+                rate: crate::copy_tuning::DEFAULT_RECOVERY,
+                spare: 0,
+            },
+        ),
+    );
+    if gate.is_some() && config.index_confirm_millis == 0 {
+        oss_obs::warn!(
+            "the publish gate is on with OSS_INDEX_CONFIRM_MS 0: no index cache, so every index is gated at serverless.copies.min, whatever its index.serverless.copies.min"
+        );
+    }
+    if !assembled.role.set_copy_gates(gates) && gate.is_some() {
+        oss_obs::warn!("OSS_EBS_PUBLISH_AFTER_COPIES is on but this node does not publish");
+    }
 }

@@ -10,28 +10,40 @@ mod bucket_heads;
 mod budget;
 mod dead;
 mod dead_hold;
+mod dead_leases;
 mod descriptor_heads;
 mod digest_pace;
 mod early;
 mod early_bounds;
 mod election;
+mod failed_reads;
 mod head_registers;
 mod heads;
 mod heads_on_state;
 mod heads_revoked;
 mod java;
 mod ledger;
+mod listed;
+mod missed;
 mod nudge;
 mod on_state;
+mod outage_grace;
 mod peer_view;
+mod peer_view_joiner;
+mod peer_view_refusals;
 mod phase;
 mod provider;
+mod quorum_log;
+mod read_paths;
 mod refresh;
 mod renew;
 mod revoke;
+mod sample;
 mod secret;
+mod self_fence;
 mod stamp;
 mod takeover;
+mod unnamed_heads;
 mod view;
 mod zone;
 
@@ -179,6 +191,8 @@ pub(crate) struct Racing {
     /// Runs before each register read, outside any lock.
     #[allow(clippy::type_complexity)]
     pub(crate) read_hook: std::sync::Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    /// Register reads of keys ending in one of these answer unavailable.
+    pub(crate) failing: std::sync::Mutex<Vec<String>>,
 }
 
 impl Racing {
@@ -187,6 +201,7 @@ impl Racing {
             inner,
             hook: std::sync::Mutex::new(None),
             read_hook: std::sync::Mutex::new(None),
+            failing: std::sync::Mutex::new(Vec::new()),
         })
     }
 
@@ -261,6 +276,15 @@ impl BlobStore for Racing {
         let hook = self.read_hook.lock().unwrap().clone();
         if let Some(hook) = hook {
             hook(key);
+        }
+        if self
+            .failing
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|end| key.ends_with(end.as_str()))
+        {
+            return Err(oss_blob::BlobError::Unavailable);
         }
         self.inner.read_register(key, buf)
     }

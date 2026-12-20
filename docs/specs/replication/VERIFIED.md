@@ -8,3 +8,4 @@ Run with `cargo test -p oss-replication`, `cargo test -p oss-node --features wri
 - AC-4: `crates/replication/tests/remote.rs::a_manifest_costs_one_get_a_descriptor_one_get_and_nothing_lists`, `an_idle_remote_makes_no_request`. The spec's "1 HEAD when the generation is asked for alone" is dropped: a register's generation is not in a HEAD
 - AC-5: `replication_remotes.rs::seeds_are_accepted_ignored_and_warned_about`, `a_bad_type_alias_or_count_is_400`; `crates/replication/tests/settings.rs`
 - AC-6: `replication_remotes.rs::the_replication_switch_validates_and_changes_nothing_else`, `crates/node/src/boot/config/replication.rs` tests; the existing coordinator and node suites pass unchanged
+- AC-7: NOT-RUN: the follow route is slice 2's and does not exist yet; the leader refusal it will map is held by `crates/replication/tests/remote.rs` (`an_ebs_leader_is_refused_by_its_setting_or_its_format`)

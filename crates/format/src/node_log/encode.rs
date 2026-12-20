@@ -1,13 +1,13 @@
-//! Writing a node-log blob: one window's records with the running index,
-//! or a fence.
+//! Writing a node-log blob: one window's records with the running index
+//! (or, for a quorum log entry, without it), or a fence.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::{
     EncodedNodeLog, FENCE_MAGIC, MAX_HEADER_BYTES, MAX_SLICE_BYTES, MIN_INDEX_BYTES, NodeLogHeader,
-    OrdinalRange, PREFIX_BYTES, RECORDS_MAGIC, RUN_BYTES, SLICE_BYTES, ShardBatch, ShardKey, Slice,
-    VERSION, WHAT, trim_below, with_ordinal,
+    OrdinalRange, PREFIX_BYTES, QUORUM_VERSION, RECORDS_MAGIC, RUN_BYTES, SLICE_BYTES, ShardBatch,
+    ShardKey, Slice, VERSION, WHAT, trim_below, with_ordinal,
 };
 use crate::error::{FormatError, corrupt, len64};
 use crate::mutf8;
@@ -36,6 +36,70 @@ pub fn encode(
     batches: &[ShardBatch<'_>],
     prior: &[(ShardKey, Vec<OrdinalRange>)],
 ) -> Result<EncodedNodeLog, FormatError> {
+    encode_as(
+        VERSION,
+        Blob {
+            node_id,
+            epoch,
+            ordinal,
+            trim_point,
+        },
+        batches,
+        prior,
+    )
+}
+
+/// Encodes one window's records as a quorum log entry, version
+/// [`QUORUM_VERSION`]: the header has no running index (its slices name
+/// the entry's shards), so its bytes depend only on this window's batches.
+/// The returned header's index is empty.
+///
+/// # Errors
+///
+/// As [`encode`], with no prior index to refuse.
+pub fn encode_quorum(
+    node_id: &str,
+    epoch: u64,
+    ordinal: u64,
+    trim_point: u64,
+    batches: &[ShardBatch<'_>],
+) -> Result<EncodedNodeLog, FormatError> {
+    encode_as(
+        QUORUM_VERSION,
+        Blob {
+            node_id,
+            epoch,
+            ordinal,
+            trim_point,
+        },
+        batches,
+        &[],
+    )
+}
+
+/// Where a blob sits: its writer, epoch, slot and trim point.
+struct Blob<'n> {
+    node_id: &'n str,
+    epoch: u64,
+    ordinal: u64,
+    trim_point: u64,
+}
+
+/// `encode` at `version`: the running index is written at [`VERSION`] and
+/// left out at [`QUORUM_VERSION`].
+fn encode_as(
+    version: u8,
+    blob: Blob<'_>,
+    batches: &[ShardBatch<'_>],
+    prior: &[(ShardKey, Vec<OrdinalRange>)],
+) -> Result<EncodedNodeLog, FormatError> {
+    let Blob {
+        node_id,
+        epoch,
+        ordinal,
+        trim_point,
+    } = blob;
+    let indexed = version == VERSION;
     if trim_point > ordinal {
         return Err(corrupt(WHAT, "the trim point is past the blob's ordinal"));
     }
@@ -109,6 +173,10 @@ pub fn encode(
         body_len = body_len.saturating_add(length);
     }
 
+    // A quorum entry keeps no running index; its slices name its shards.
+    if !indexed {
+        index.clear();
+    }
     // Each index named once, in first appearance; a later known name replaces an unknown one.
     // ALLOC: one entry an index named, at most one a slice or index entry.
     let mut names: Vec<(&str, Option<&str>)> =
@@ -140,9 +208,15 @@ pub fn encode(
             .ok_or(corrupt(WHAT, "a shard's index is not named"))
     };
 
+    // Three longs, the name and slice counts, and the index count when written.
+    let counts = if indexed {
+        8 * 3 + 4 + 4 + 4
+    } else {
+        8 * 3 + 4 + 4
+    };
     let mut header_len = 2usize
         .saturating_add(mutf8::encoded_len(node_id))
-        .saturating_add(8 * 3 + 4 + 4 + 4);
+        .saturating_add(counts);
     for (uuid, name) in &names {
         header_len = header_len
             .saturating_add(4)
@@ -164,7 +238,7 @@ pub fn encode(
     // ALLOC: the blob, exactly its length: the window's records, bounded by the committer's window.
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&RECORDS_MAGIC.to_be_bytes());
-    out.push(VERSION);
+    out.push(version);
     out.extend_from_slice(&i32::try_from(header_len).unwrap_or(i32::MAX).to_be_bytes());
     let utf = |text: &str, out: &mut Vec<u8>| {
         mutf8::write(text, out).ok_or(corrupt(
@@ -191,7 +265,9 @@ pub fn encode(
         out.extend_from_slice(&count(slice.records as usize).to_be_bytes());
         out.extend_from_slice(&slice.max_seq_no.to_be_bytes());
     }
-    out.extend_from_slice(&count(index.len()).to_be_bytes());
+    if indexed {
+        out.extend_from_slice(&count(index.len()).to_be_bytes());
+    }
     for (shard, runs) in &index {
         if shard.shard > i32::MAX as u32 {
             return Err(corrupt(WHAT, "a shard past an int"));

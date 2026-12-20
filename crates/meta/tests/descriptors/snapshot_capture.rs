@@ -170,3 +170,30 @@ fn a_bucketed_member_is_read_from_its_bucket_for_one_get() {
         );
     }
 }
+
+// docs/specs/ebs-accept AC-3
+#[test]
+fn an_index_on_node_disks_is_refused_before_any_shard_is_read() {
+    for b in all() {
+        let d = b.descriptors(DeleteMode::Conditional);
+        let t = taker(&b);
+        let set = IndexRecord {
+            settings: br#"{"index.serverless.storage.mode":"ebs"}"#,
+            ..IndexRecord::new("set", "u1", 1)
+        };
+        let marked = IndexRecord {
+            format: oss_format::EBS_FORMAT,
+            ..IndexRecord::new("marked", "u2", 1)
+        };
+        d.create(&set, 1, &mut buf()).unwrap();
+        d.create(&marked, 1, &mut buf()).unwrap();
+        for name in ["set", "marked"] {
+            let out = t.describe(&d, name, &mut buf());
+            assert!(
+                matches!(out, Err(CaptureError::OnNodeDisks)),
+                "{:?} {name} {out:?}",
+                b.kind
+            );
+        }
+    }
+}

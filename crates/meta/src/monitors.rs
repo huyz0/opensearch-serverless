@@ -12,11 +12,12 @@
 
 use std::sync::Arc;
 
+use oss_blob::BlobStore;
 use oss_blob::register::ABSENT_GENERATION;
-use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource};
+use oss_blob::state::StateStore;
 use oss_format::{
     MAX_MONITOR_BYTES, MAX_MONITOR_INDEX_BYTES, MonitorEntry, MonitorIndex, check_tenant_id,
-    monitor_content_key, monitor_index_key,
+    monitor_index_key,
 };
 
 use crate::doc_set::Swapped;
@@ -24,6 +25,7 @@ use crate::error::MetaError;
 use crate::pit::new_id;
 use crate::schedule_registry::AlertRegistry;
 
+mod bodies;
 mod sent;
 mod types;
 
@@ -61,6 +63,15 @@ impl Monitors {
         })
     }
 
+    /// These monitors with their index, and their registry, in `state`
+    /// instead of the plugin state installed for their blob store: one store
+    /// for both, as a put swaps the index and then the registry.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.registry = self.registry.with_state(state);
+        self
+    }
+
     /// The tenant's index and the generation it was read at: one request.
     ///
     /// # Errors
@@ -73,7 +84,7 @@ impl Monitors {
     fn read(&self) -> Result<(MonitorIndex, u64), MetaError> {
         // ALLOC: one index's worth, the most a register here holds, per read.
         let mut buf = vec![0u8; MAX_MONITOR_INDEX_BYTES];
-        match self.store.read_register(&self.index_key, &mut buf)? {
+        match self.registry.state.read(&self.index_key, &mut buf)? {
             None => Ok((MonitorIndex::new(0), ABSENT_GENERATION)),
             Some(read) => Ok((
                 MonitorIndex::parse(buf.get(..read.len).unwrap_or_default())?,
@@ -93,10 +104,11 @@ impl Monitors {
         let len = index.write(&mut buf)?;
         let value = buf.get(..len).unwrap_or_default();
         let outcome = if generation == ABSENT_GENERATION {
-            self.store.create_register(&self.index_key, value)?
+            self.registry.state.create(&self.index_key, value)?
         } else {
-            self.store
-                .swap_register(&self.index_key, generation, value)?
+            self.registry
+                .state
+                .swap(&self.index_key, generation, value)?
         };
         Ok(outcome.into())
     }
@@ -150,46 +162,6 @@ impl Monitors {
         }
         // ALLOC: one id, once, on a damaged set.
         Err(MetaError::MissingContent(id.to_owned()))
-    }
-
-    /// Reads the body `entry` names into the front of `body_buf`: one
-    /// request. `None` when the body is gone, which means the monitor was
-    /// replaced since the index was read.
-    ///
-    /// # Errors
-    ///
-    /// [`MetaError::Format`]; [`MetaError::Blob`] (a body that does not fit).
-    pub fn body_of(
-        &self,
-        entry: &MonitorEntry,
-        body_buf: &mut [u8],
-    ) -> Result<Option<usize>, MetaError> {
-        self.read_body(&entry.content, body_buf)
-    }
-
-    fn read_body(&self, content: &str, body_buf: &mut [u8]) -> Result<Option<usize>, MetaError> {
-        let key = monitor_content_key(&self.base, &self.tenant, content)?;
-        let mut scratch = [0u8; 4096];
-        let mut filled = 0usize;
-        let mut sink = |chunk: &[u8]| -> Result<(), BlobError> {
-            let end = filled.saturating_add(chunk.len());
-            let to = body_buf
-                .get_mut(filled..end)
-                .ok_or(BlobError::InvalidArgument(
-                    "a monitor does not fit the buffer",
-                ))?;
-            to.copy_from_slice(chunk);
-            filled = end;
-            Ok(())
-        };
-        match self
-            .store
-            .get(&key, ByteRange::Full, &mut scratch, &mut sink)
-        {
-            Ok(_) => Ok(Some(filled)),
-            Err(BlobError::NotFound) => Ok(None),
-            Err(other) => Err(other.into()),
-        }
     }
 
     /// Stores `body` as monitor `id` with its schedule, as `guard` allows
@@ -473,21 +445,5 @@ impl Monitors {
             }
         }
         Err(MetaError::Contended)
-    }
-
-    fn write_body(&self, content: &str, body: &[u8]) -> Result<(), MetaError> {
-        let key = monitor_content_key(&self.base, &self.tenant, content)?;
-        let mut scratch = [0u8; 4096];
-        self.store
-            .put(&key, &mut SliceSource::new(body), &mut scratch)?;
-        Ok(())
-    }
-
-    /// Deletes bytes no index names. A failure costs storage and nothing
-    /// else: an unnamed blob is never read.
-    fn drop_body(&self, content: &str) {
-        if let Ok(key) = monitor_content_key(&self.base, &self.tenant, content) {
-            let _ = self.store.delete(&key);
-        }
     }
 }

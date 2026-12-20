@@ -137,6 +137,12 @@ fn snapshot_take_refusals_keep_the_requested_identity_and_retryability() {
             "[live-index]",
         ),
         (
+            CaptureError::OnNodeDisks,
+            501,
+            "unsupported_operation_exception",
+            "node disks",
+        ),
+        (
             CaptureError::NothingPublished(3),
             409,
             "nothing_published",

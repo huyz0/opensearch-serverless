@@ -57,6 +57,8 @@ pub(crate) fn register(
     .map_err(store_error)?
     .with_remotes(crate::remote_roots::RemoteRoots::of(config))
     .with_gates(config.live.clone())
+    .with_fleet(config.fleet.clone())
+    .with_ebs_only(config.ebs_only)
     .with_registry(crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?)
     .with_plugin_settings(Arc::clone(plugin_settings));
     let descriptors = config
@@ -92,6 +94,7 @@ pub(crate) fn register(
                 .with_capture_aliases(config.snapshots_capture_aliases)
                 .with_partial_shards(config.snapshots_partial_shards)
                 .with_capture_global_state(config.snapshots_capture_global_state)
+                .with_on_disks(config.live.snapshot_ebs.clone())
                 .with_stock_export(
                     crate::stock_export_route::StockExportSettings {
                         enabled: config.snapshots_stock_export,

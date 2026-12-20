@@ -10,10 +10,13 @@
 mod adopt;
 mod blob;
 mod checkpoint;
+mod claim;
 mod commit_register;
 mod error;
+mod gate;
 pub mod lazy;
 mod names;
+mod own_files;
 mod packed;
 mod publisher;
 mod register;
@@ -23,6 +26,7 @@ mod upload;
 
 pub use commit_register::{CommitRegister, OwnRegister, RegisterValue};
 pub use error::PublishError;
+pub use gate::{CopyGate, GateCommit, GateVerdict};
 pub use names::segment_name;
 pub use packed::PackPlacement;
 pub use publisher::{Published, ShardPublisher};

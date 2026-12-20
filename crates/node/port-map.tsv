@@ -21,6 +21,7 @@ src/push_retry/tests.rs	new		the push retry's unit tests
 src/push_link.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/CommitPush.java	readerTargets and the send: the ranked search nodes but this one, and the signed call with the 500 ms timeout; the shell resolves peers through its router
 examples/write_commit.rs	new		writes a shard through the Rust writer for a Java reader to open; the Java has no counterpart
 src/writer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/NodeWritePath.java	indexUnderFence and appendOrRelease: apply, stage, release the shard on a failed stage; the fence, back-pressure, pools and reconciler guards are not ported yet
+src/writer/committers.rs	new		the S3 and quorum log committers and which one a shard stages in; no Java counterpart (the Java shell logs to S3 only)
 src/writer/slot.rs	new		a shard's directory and engine owned together (self_cell); the Java's IndexShard owns its store
 src/writer/target.rs	new		the role as a bulk Target; the Java's BulkDispatch calls NodeWritePath directly
 src/writer/heads.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	the ShardAdmission over the shard head: the head names this process at the term; the Java wires its own at node assembly
@@ -30,6 +31,7 @@ src/forward.rs	new		the signed send of a forwarded bulk to the owner named by it
 src/newest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/NewestCommits.java@429b4cbc	handle and local: the writer answers a reader with the manifest its last publish produced; the newerThan side is the reader's
 src/newest_ask.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/NewestCommits.java@429b4cbc	newerThan's ask: a writer not live in the lease snapshot is asked nothing, a call times out at 500 ms; the answer side is src/newest.rs
 src/tail_keep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	the keeping side: acked, published, released, keptAfter, keeps and the three bounds; a commit at the dropped number holds it, so only below it is a gap; pushing is a later piece
+src/tail_keep/pressure.rs	new		which shards near three quarters of the keep's bounds and what a commit must hold to bring them under; the shell drops past its bounds with no early write
 src/tail_serve.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	answerFetch, claimedThrough, gapAfter and the subscription table; a grant is 600 ms on the writer clock; the handler, the push and waiting are later pieces
 src/tail_push.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	acked, flush, send and confirm; the caller flushes after the linger; a shard past 20,000 queued records drops its subscribers; waiting for readers is a later piece
 src/tail_link.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TailPush.java@429b4cbc	the send of a tail push to the reader a lease names, signed, and the fetch action's handler over TailServe
@@ -45,6 +47,7 @@ src/bulk_route.rs	new		the _bulk route over the node's writer role: streamed sli
 src/bulk_streaming_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestBulkStreamingAction.java@3.10.0	streaming bulk parameters and the response on non-streaming channels
 src/open_prefetch.rs	new		whether a cold open prefetches (index, cluster, node, default) and the open_indexes bytes it holds meanwhile
 src/writer/publishing/checkpoint_age.rs	new		the checkpoint age shared by the publish pass and the cluster settings thread; the shell reads CommitStaging's age from the cluster settings it is given
+src/writer/publishing/copy_gating.rs	new		which publish lock and how many threads a shard takes under copy gates, and installing them; no shell counterpart (EBS mode)
 src/writer/publishing.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/BackgroundReconciler.java	the publish pass: lazyPublishDue then SegmentPublisher.publish, the manifest remembered as the newest commit; the timer, per-index refresh_interval age and log ordinal are not ported yet
 src/writer/publish_timer.rs	new		one thread running the publish pass on an interval; the Java reconciler is a scheduled executor task
 src/doc_route.rs	new		the _doc, _create and delete routes over the writer role, each one item through the bulk path; the Java has the REST actions in OpenSearch core
@@ -89,6 +92,8 @@ src/cluster_state_route.rs	port	server/src/main/java/org/opensearch/rest/action/
 src/cluster_plugin_defaults.rs	new		the defaults block of include_defaults for the plugins this node runs; the Java answers it from the plugin's registered settings
 src/cluster_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the register read and write; the plugin check and the node-local apply are not here
 src/cluster_route/describe.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterDescribeSettingsAction.java@3.10.0	describes declared setting metadata from this node's registries
+src/cluster_route/ebs_checks.rs	new		the refusals of a settings update that would leave node-disk storage on under too few copies or zones, or on a member that does not serve it (docs/specs/ebs-settings)
+src/cluster_route/registry_check.rs	new		a settings update checked against this node's registry: refused values, and warnings for keys nothing here reads
 tests/cluster_routes/describe.rs	new		stock settings definition wire selection and validation fixtures
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
@@ -117,6 +122,7 @@ src/writer/refresh.rs	new		a refresh that publishes the commit it makes visible;
 src/cluster_owner.rs	new		owner by rendezvous over the held leases and the forward of a group as one BulkRequest; the Java splits this across FleetPlacement and ForwardedBulkAction
 src/cluster_owner/refresh.rs	new		owner failure classification for forwarded refresh operations
 tests/roles/cluster_owner/refresh.rs	new		refresh classification across the cluster transport seam
+tests/roles/cluster_owner/get.rs	new		a get of a shard another node owns asked of that owner across the read forwarder
 src/boot/mod.rs	new		starts a node from configuration; the Java node is built by the OpenSearch bootstrap and a plugin, with no equivalent single entry
 src/boot/config.rs	new		environment configuration; the Java reads opensearch.yml
 src/boot/renew.rs	new		the lease renewal thread; the Java renews on a scheduled executor
@@ -148,6 +154,7 @@ src/search_validate.rs	port	server/src/main/java/org/opensearch/rest/action/admi
 src/writer/dead_logs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/shard/ShardSettlement.java	collectNodeLog reads: the fenced epochs, the shard names in the headers, the commit checkpoint
 src/search_field_caps.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFieldCapabilitiesAction.java	_field_caps over named indices: type, searchable and aggregatable per field, merged by type
 src/writer/dead_log_pass.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/BackgroundReconciler.java	which dead nodes a node reaps, the collection pass over them and the wait that backs off
+src/writer/dead_log_pass/own.rs	new		the own node's quorum log coverage: looked at only while a closed epoch below the highest stays, takes heads earlier processes hold, forgets once all is published (docs/specs/ebs-quorum-upkeep U3)
 src/search_msearch.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestMultiSearchAction.java	_msearch and _msearch/template: header and body lines streamed, each search run as its line ends, items written as they finish
 src/search_msearch_header.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestMultiSearchAction.java	parseMultiLineRequest: the header line of an item, its index, routing, preference, ignore_unavailable and search_type keys
 src/search_analyze.rs	port	server/src/main/java/org/opensearch/action/admin/indices/analyze/TransportAnalyzeAction.java	_analyze: simpleAnalyze over the standard and keyword analyzers, positions and offsets across texts
@@ -173,6 +180,7 @@ src/writer/routes.rs	new		the writer's seam to the cluster (index lookup, owner,
 src/writer/limit.rs	new		the write limiter admits a group before anything is applied and is told how the log append went, split out of the writer module to keep it under the size limit
 src/boot/config/write_limit.rs	new		the OSS_WRITE_* variables of the write limiter, split out of the boot config to keep it under the size limit
 src/search_template.rs	port	modules/lang-mustache/src/main/java/org/opensearch/script/mustache/RestSearchTemplateAction.java	_render/template and _search/template: render an inline template, then search the rendered body
+src/writer/live_leases.rs	new		the live members the lease thread last saw, and which of them serve ebs indices; the shell reads members per call and has no capability list
 src/writer/orphan_timer.rs	new		which node runs the orphan-shard sweep, on a timer, from the live members; the shell runs collectOrphanedShards from its reconciler on every janitor node
 src/writer/orphan_timer/bucket_orphans.rs	new		takes out a bucket member whose index is gone, at a second sighting after a grace; the shell leaves a member behind when a node dies between a join and its descriptor, and nothing clears it
 src/boot/error.rs	new		BootError, moved out of boot/mod.rs for its size
@@ -271,6 +279,7 @@ tests/server/data_stream_route/inventory.rs	new		data stream inventory selector,
 src/data_stream_route/render.rs	new		the body of a stream read as core renders it
 src/index_route/aliases.rs	new		the aliases a create body names: parsed before the index exists, added after it with the alias routes' step
 src/index_route/backing.rs	new		the first backing index of a stream, created under the template that wins the stream's name
+src/index_route/ebs_only.rs	new		creates where every index is ebs (shards' registers on the state group): ebs by default, hybrid refused, a create not placeable yet answers 503
 src/rollover_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/RolloverHandler.java	the rollover route for an alias or a data stream: the index first, then one swap of the record; `max_docs` by a count, a body that shapes the index and names aliases for an alias; size conditions are refused
 src/rollover_route/count.rs	new		the document count `max_docs` asks of the old index, over this node's search
 src/rollover_route/render.rs	new		the body of a rollover answer as core renders it
@@ -310,7 +319,8 @@ src/usage_extensions.rs	new		what each tenant's extension module calls cost, in 
 src/boot/edge.rs	new		starts the HTTP/2 front beside the HTTP/1.1 server; the Java transports serve HTTP/2 themselves
 src/boot/config/edge.rs	new		OSS_EDGE_* settings of the HTTP/2 front
 src/metadata_block.rs	new		the index.blocks.metadata check shared by the settings, alias and delete routes
-src/assemble_writer.rs	new		the Writer struct, moved out of assemble.rs for its size
+src/assemble_running.rs	new		the Running struct, moved out of assemble.rs for its size
+src/assemble_writer.rs	new		the Writer struct and the writer role built from it, moved out of assemble.rs for its size
 src/search_pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchPipelineHandler.java	put, get and delete routes over the document set; the stored pipeline a search names is read here
 src/search_pipeline_run.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SearchPlanner.java	the search_pipeline parameter: pipeline_missing, _none, the request side before the search
 src/writer/merging.rs	new		the node gate and settings for merging a shard small segments: one merge at a time inside a memory reservation (ADR 0059)
@@ -339,6 +349,7 @@ src/snapshot_restore_aliases.rs	new		the alias step of a restore (ADR 0065); the
 src/writer/gate.rs	new		the publish gate: node-wide, or one a shard when packs are on; the shell holds one lock for the pass
 src/writer/bounded.rs	new		the pass's bounded scoped threads; the shell publishes from its reconciler thread
 src/writer/publish_pass.rs	new		the publish pass split out of the writer role: due shards published at once when packs are on
+src/writer/pressure.rs	new		the pass writes pressed shards' staged commits early or publishes them in full; the shell has no staging
 src/usage_metrics.rs	new		the Prometheus text route over the usage ledger, the memory pools and the search gate; the Java shell has no metrics route
 src/request_stats.rs	new		per-kind request counters and the duration histogram of this node for the Prometheus route; the Java shell has none
 src/process_metrics.rs	new		the node's own process and host gauges for the Prometheus route, read from /proc at scrape time; the Java shell has none
@@ -402,6 +413,7 @@ src/painless_setting.rs	new		the switch that compiles Painless in Rust, and the 
 src/reader_ramp_setting.rs	new		the slow start settings; the shell reads them from ReaderPlacementSettings
 src/boot/config/reader_ramp.rs	new		the slow start variables, split out of the boot config to keep it under the size limit
 src/boot/support/ramp_feed.rs	new		what a joining reader's slow start reads at each lease renewal
+src/boot/support/fleet_tick.rs	new		the renewal thread's fleet work: the load a lease says and the shards handed off after a refresh
 src/search/start_error.rs	new		why a reader node did not start, split out of search.rs
 src/warm_pressure.rs	new		the peer serve rate that follows the slowest search of each second against a quiet baseline: backs off while searches are slowed, climbs back otherwise
 src/warm_pressure/tests.rs	new		tests of the adaptive serve rate on injected instants
@@ -428,8 +440,10 @@ src/plugins/policy.rs	new		the plugin policy: which plugins, from which tier, wi
 src/plugins/registry.rs	new		the registry: each plugin loaded or refused with its reason, route claims and collisions (ADR 0080)
 src/plugins/tests.rs	new		the policy reader and the registry's refusals, tested (ADR 0080)
 src/alerting_route/mod.rs	new		the alerting monitor routes over a tenant's monitor index; the Java plugin is ported natively by ADR 0075
+src/alerting_route/errors.rs	new		the alerting routes' errors: alerting_exception with its wrapped cause, and what a failed store call answers
 src/alerting_route/monitor.rs	new		a monitor body as the plugin takes it: checks, schedule text, bookkeeping fields
 src/alerting_route/routes.rs	new		the route table on /_plugins/_alerting and /_opendistro/_alerting
+src/alerting_route/failed_tests.rs	new		tests: how a store failure under a monitor or alert change answers
 src/alerting_route/workflow.rs	new		the workflow routes: put checks, create, replace, read and delete over the monitor index
 src/alerting_route/workflow_exec.rs	new		a workflow run: delegates in order, chained trigger alerts, acknowledge
 src/alerting_route/workflow_expr.rs	new		the chained trigger expression over the delegates that triggered
@@ -732,6 +746,7 @@ src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bo
 src/plugins/topic_route.rs	new		the route a plugin with no host call names a change through, and the registration of its declared topics
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/writer/hand_back/drain.rs	new		a draining node hands the shards on node disks it writes to the writer placement names
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager; the explicit info path shares the node and metric selector
@@ -749,6 +764,7 @@ src/search_scroll_page.rs	new		read and render a frozen scroll page with its cap
 src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
 src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
 src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexCreation.java@31f9e070	ShardMode.requested/without and withLayout(UnitLayout.initial) at create; the partition refusal is new
+src/index_route/tenancy.rs	new		a create's bucket and cost settings, moved out of index_route.rs
 src/writer/prepare/standby.rs	new		a prepared shard's published commit restored into memory under a reservation; the shell has no warm move
 src/writer/opener/adopt.rs	new		heads this process holds without a swap: a shard that slept here, and a shard handed here, opened from its standby or the whole commit
 src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opener.rs to keep it under the module size limit
@@ -769,6 +785,7 @@ src/boot/persisted_tests.rs	new		tests of the moved knobs over a file store regi
 src/plugin_gates.rs	new		the plugin switches a running node follows from the cluster register; the Java plugins read their enabled settings through ClusterSettings update consumers
 src/tail_facts.rs	new		what a tail fetch answer needs to know of a shard, and the open of a shard handed here at the ask
 src/writer/opener/restore.rs	new		the restore of the commit a taken shard opens from
+src/writer/opener/ebs.rs	new		winning the head of an ebs shard: unnamed, or taken and replayed from quorum logs where this process logged nothing of it unpublished
 src/writer/split/mover.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	split: pin, reserve, build, open the halves, two-phase tail, hold, switch by descriptor CAS, forward, let the unit go; the halves are published to their registers before the switch (the Java after it), so a crash after the switch needs no tail replay of the retired unit, and a waiting group is told the unit moved rather than held
 src/writer/split/forward.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	the old unit's writes after the switch, re-planned item by item onto the halves for the confirm window and a margin; the Java forwards through the unit's hold
 src/writer/split/context.rs	new		the store, descriptors (recording changes in their stripe) and forward window a split needs that the writer role does not hold; the Java's mover is built with them
@@ -804,8 +821,15 @@ src/by_query/tasks/text.rs	new		task registry helpers: action filter, 404, kept-
 src/search_shards_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterSearchShardsAction.java@3.10.0	_search_shards: each shard a search of the indices visits, a started primary on no node, as ClusterSearchShardsResponse#toXContent writes it
 src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	_nodes/stats for the asking node alone and _cluster/stats from the leases, in the shape of NodesStatsResponse and ClusterStatsResponse, with what is not measured as zeros of stock's types
 src/nodes_stats/projection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	metric and index metric validation and projection over the local scrape
+src/nodes_stats/page_cache_tests.rs	new		unit tests for the page cache and thread pool sections of node stats, split from nodes_stats.rs for size
 src/health_route/source.rs	new		health source definitions and a borrowed live membership view
+src/health_route/ebs.rs	new		health of indices on node disks from what live leases say (docs/specs/ebs-health), with no request
+src/health_route/index_render.rs	new		the index-scoped health object, with storage_mode, split from health_route.rs for size
+src/health_route/short.rs	new		the shards writers' leases hold short of copies, per index and in all (docs/specs/ebs-settings)
+src/health_route/store.rs	new		the health source over the stores: node count, descriptor and one head read a shard, short shards from held leases
+src/health_route/copies_section_tests.rs	new		unit tests for the copies section of the health answer, split from health_route.rs for size
 src/nodes_route/late_metric_tests.rs	new		configured plugin collision test for core stats routes
+src/nodes_route/tests.rs	new		unit tests for the node selector path split and how addresses and roles are drawn
 tests/nodes_routes/index_metrics.rs	new		socket fixtures for stock Nodes Stats index metrics
 tests/nodes_routes/info_sections.rs	new		socket fixtures for the os, process and plugins sections of nodes info
 src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM
@@ -849,6 +873,7 @@ src/by_query/tasks/limit.rs	new		the per-user cap on running by-query tasks; no 
 src/writer/percolator_check.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@429b4cbc	parse: the stored query parsed and built with the reader query parser against the index mapping, a missing field refused or read as text (configureContext); a pinned field read as no tokens; a stored script by id refused; processQuery: the built query analysed with the reader port of QueryAnalyzer, unknown when the build read the time, a pinned field or a field read as text
 src/writer/percolator_check_tests.rs	new		tests of the writer check of a stored percolator query
 src/lease_view/mod.rs	new		the answer to and the pull of a peer's fleet view (ADR 0113); the Java has no such action
+src/lease_view/wire_tests.rs	new		a pulled fleet view over a real socket, compressed
 src/assemble_reader_store.rs	new		the reader's hedged store and its buffer count, split from assemble.rs
 src/coordinate_hybrid.rs	new		the hybrid search gate and its one-shard route, split from coordinate.rs
 src/coordinate_sorts.rs	new		the merge order and top_hits lookup, split from coordinate.rs
@@ -859,6 +884,10 @@ src/template_route/legacy.rs	port	server/src/main/java/org/opensearch/rest/actio
 src/boot/heartbeat.rs	new		a node answers a watcher's heartbeat with the process it is and its fresh fields (ADR 0113 stage 2); the Java has no heartbeat
 src/boot/heartbeat/ping.rs	new		a watcher pings the nodes it watches every 5 s and names the ones silent for 15 s, sending nothing while the setting is off (ADR 0113 stage 2); the Java has no heartbeat
 src/boot/heartbeat/decide.rs	new		a watcher turns a silent node into a verdict: it asks the other watchers and three peers outside the ring to ping it, stands down when cut off, and revokes within a per-minute cap (ADR 0113 stage 2); the Java has no heartbeat
+src/boot/heartbeat/decide_tests.rs	new		tests of the verdict judge: evidence, stand-down, the lease witness, the cap and the sample salt
+src/boot/heartbeat/partition_tests.rs	new		partition and propagation tests of the verdict judge over many observers; no Java counterpart
+src/boot/heartbeat/zone_down.rs	new		tells a lost zone from a cut-off observer for a verdict (docs/specs/zone-loss-takeover); the Java has no heartbeat
+src/boot/heartbeat/zone_down_tests.rs	new		simulated-clock tests of the zone verdict
 src/boot/heartbeat/wire.rs	new		the signed ping and probe a watcher sends over the transport (ADR 0113 stage 2); the Java has no heartbeat
 src/boot/heartbeat/anchor.rs	new		stamps the lease for the anchor while every live node answers heartbeats (ADR 0113 stage 2); the Java stamps the lease time only
 src/nodes_route/roles.rs	new		the roles a node is shown with, without the one that is for its peers (ADR 0113 stage 2); moved out of nodes_route.rs
@@ -896,6 +925,260 @@ src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/acti
 src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/peer_blob.rs	new		PeerBlobStore: a read-only BlobStore over one peer's local copies, so the relay copier copies from a peer (ADR 0900); the Java has no peer copy
+src/peer_blob/handler.rs	new		BlobReadHandler: answers peer blob reads from the local copies, only within held extents, reserved from the transport pool
+src/peer_blob/transport.rs	new		BlobPeer over the signed node transport, through the warm-copy TransportPeer
+src/peer_blob/tests.rs	new		the peer blob copy unit tests
+src/peer_blob/tests/faults.rs	new		the peer blob copy tests with peers that break the protocol
+src/peer_blob/tests/one_call.rs	new		the read store's one-call peer reads and its answer to a range held in part
+src/local_copy.rs	new		LocalCopies: a reader node's local copies of the shards it opens, as extents, queued and copied from S3 in the background (ADR 0900 hybrid mode); the Java has no local copy
+src/local_copy/layout.rs	new		moves an older build's copy directories under the versioned names this build keeps its extents and pin logs in
+src/local_copy/held_restore.rs	new		replays the held shards' pin logs at start and names the runs shards on node disks pin, which the rebuild never deletes
+src/local_copy/pin_log/replay.rs	new		replays the pin logs: later formats stop the start untouched, a damaged log of a shard on node disks is kept whole
+src/local_copy/rebuild.rs	new		rebuilds the held extents from the copy directory at start, with no S3 request
+src/local_copy/worker.rs	new		the thread that copies queued extents from a peer that holds them, else from S3, paced
+src/local_copy/tests.rs	new		the local copy unit tests over the emulator and a temp directory
+src/search_local_copy.rs	new		the search service queues each open's file ranges for a local copy
+src/search_local_copy_tests.rs	new		a shard opened by the search service is copied and a cold reopen reads its files from disk
+src/boot/config/local_copy.rs	new		the OSS_LOCAL_COPY_* settings of the local copies
+src/boot/config/copy_gate.rs	new		the OSS_EBS_PUBLISH_AFTER_COPIES settings of the writer's copy gate
+src/boot/config/orphans.rs	new		the OSS_ORPHAN_SLICE_* settings of the janitor's orphan slices
+src/local_copy/named.rs	new		which extents the opened shards name, to find garbage and the shard to give up first
+src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
+src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
+src/local_copy/tests/scrub_repair.rs	new		tests of the scrub's copy-first repair of a bad pinned file
+src/local_copy/tests/scrub_repair/peers.rs	new		tests of the scrub's repair of a shard on node disks from holders, never the object store
+src/local_copy/tests/scrub_repair/missing.rs	new		tests of the scrub copying a missing or short pinned file again, and of a run that is one file
+src/local_copy/tests/scrub.rs	new		tests of the scrub's walk over a holder's pinned files
+src/local_copy/tests/scrub_run.rs	new		tests of the scrub's pace and cursor file
+src/local_copy/tests/checksums.rs	new		tests of copies checked against each file's own footer
+src/local_copy/tests/classes.rs	new		tests that a bulk holder copy is capped at the recovery rate and a writer's is not
+src/copy_confirm.rs	new		the holder side of copy confirmations: copy, record in holdings, then confirm
+src/copy_confirm/activity.rs	new		the holder's confirmations in flight and the last one given, for a drain's barrier
+src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent confirmations
+src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and their fakes
+src/copy_confirm/tests/answering.rs	new		the copy confirm test that a shard is answering from before its copy until after its record write
+src/copy_confirm/tests/flags.rs	new		tests of a confirm ask's deadline (expired asks copy nothing) and bulk mark (copied as the bulk class)
+src/copy_confirm/tests/own.rs	new		tests of the writer's own keep through its holder: recorded after the copy, draining or not
+src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
+src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
+src/node_gc.rs	new		a running holder lets go of deleted indexes' shards through the change stripes and prunes its holdings record (docs/specs/ebs-node-gc)
+src/node_gc/stats.rs	new		the per-node GC's counters and their JSON, split from node_gc.rs for its size
+src/node_gc_tests.rs	new		tests of the per-node GC over fakes
+src/ebs_accept.rs	new		whether a create may make an ebs index: the cluster switch and every live lease serving ebs
+src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
+src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and status
+src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
+src/ebs_drain/wiring.rs	new		the drain's real seams: confirm activity, holdings record, index looks over the store
+src/ebs_drain/tests/asks.rs	new		the drain's tests of what it asks, of whom, and when a shard goes
+src/ebs_drain/tests/pause.rs	new		the drain's tests of a writer paused between its gate and its swap
+src/ebs_drain/tests/writer.rs	new		the drain's tests of keeping the sets of a shard on node disks this node still writes
+src/ebs_drain/writes.rs	new		which shards of an index on node disks this node still writes, for the drain
+src/ebs_repair.rs	new		repair of a lost holder in hybrid mode: rendezvous coordinator, owner probe, pending register, record cleared after the grace (docs/specs/ebs-repair)
+src/ebs_repair/find.rs	new		how the repair finds lost processes: dead leases in the view and nodes that left it, with retries
+src/ebs_repair/end.rs	new		how the repair adds entries and ends those it coordinates: grace, backoff, lease read, clear, removal
+src/ebs_repair/lines.rs	new		what the repair walks found of lines on node disks, waiting and lost, for the node's lease (docs/specs/ebs-health)
+src/ebs_repair/lines_tests.rs	new		unit tests for the lost and waiting lines a lease names
+src/ebs_repair/seams.rs	new		what the repair reads and writes: the fleet's leases, holdings records and pending register, over membership and the state store
+src/ebs_repair/tests.rs	new		scripted tests of the repair coordinator over an in-memory fleet and records
+src/ebs_repair/tests/retries.rs	new		the repair's tests of retries, room in the register and departures
+src/ebs_drain/step.rs	new		the look, keep, look step a drain and a repair walk share
+src/ebs_repair/walk.rs	new		the repair walk: a lost holder's recorded shards copied up before its record is cleared (docs/specs/ebs-repair-walk)
+src/ebs_repair/walking.rs	new		how the repair tick runs walks: one walk thread, kept chunks and index graces and modes carried between walks
+src/ebs_repair/gate_copy.rs	new		the walk's shard copy over the repair's own gates and the shared drain step
+src/ebs_repair/relost.rs	new		the copy-up of the holdings lines a node's start dropped, for shards of indices on node disks (docs/specs/ebs-accept, EA-vi-a3)
+src/ebs_repair/relost_tests.rs	new		tests of the copy-up of dropped lines over a fake shard copy
+src/ebs_repair/relost_file.rs	new		the dropped holdings lines kept on the node's disk until their copy-up ends
+src/ebs_repair/relost_file_tests.rs	new		tests of the relost lines' file: reopen, bound, failed write
+src/ebs_repair/tests/walk.rs	new		the repair walk's tests over an in-memory record, copies and settings
+src/ebs_repair/tests/walk/again.rs	new		the repair walk's tests of retries, the give-up time and a new winner
+src/ebs_repair/tests/walk/ebs.rs	new		the repair walk's tests of lines of indices on node disks: walked with the repair off, never given up, unnamed lines kept
+src/ebs_repair/tests/walk/lost.rs	new		the repair walk's tests of the lost and waiting lines a lease names
+src/ebs_drain/tests/start.rs	new		the drain tests of starting on its own thread and the status JSON
+src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
+src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record
+src/copy_gate/link.rs	new		the signed transport call that asks one holder to confirm
+src/copy_gate/found_none.rs	new		whether a gate's round found no holder with a copy (docs/specs/ebs-health)
+src/copy_gate/config.rs	new		the copy gate settings (mode, rule, deadline) and its counters
+src/copy_gate/rule.rs	new		the rule a shard's copy round takes: index count, cluster cap, forced awareness zones, a drain's floor
+src/copy_gate/short.rs	new		the shards a writer's copy gates find short now, and the node stats section
+src/copies_setting.rs	new		EBS mode copy settings in the cluster register: holder switch, confirm lane, publish gate, copies, zones, timeout
+src/copy_tuning.rs	new		stock recovery keys (indices.recovery/replication max_bytes_per_sec, node_concurrent_outgoing_recoveries) read to pace EBS copies and size a drain walk
+src/disk_class.rs	new		stock disk watermark keys read for a holder's disk class, checked together on update, with hysteresis (docs/specs/ebs-disk-weights)
+src/disk_class_tests.rs	new		tests of the disk class: watermark parsing, ordering, the raw class and its hysteresis
+src/disk_shed.rs	new		a holder past the high disk mark sheds idle held shards each settings poll, stopping on the raw class (docs/specs/ebs-disk-shed)
+src/disk_shed_tests.rs	new		tests of the shed tick and its settings
+src/copy_gate/holder.rs	new		asking one holder for one commit, whole or increment
+src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment or nothing
+src/copy_gate/release.rs	new		after a published commit, one release to each remembered holder the gate did not ask
+src/copy_gate/slots.rs	new		the bound on confirm calls in flight across the node
+src/copy_gate/tests.rs	new		the copy gate's acceptance tests
+src/copy_gate/window.rs	new		how long a writer waits for one holder: the timeout plus its bytes at the holders' pace, capped
+src/copy_gate/tests/window.rs	new		tests of the deadline each holder is given
+src/copy_gate/older.rs	new		holder processes that cannot read the deadline and bulk mark, asked without them
+src/copy_gate/tests/flags.rs	new		tests of the deadline and bulk mark each ask carries, and the older-holder fallback
+src/copy_gate/tests/ask_self.rs	new		tests of a repair's gates asking their own node as a holder, and drains and publishes never doing so
+src/copy_gate/tests/own_keep.rs	new		tests of the gate keeping the writer's own copy before any holder is asked, and refusing without it
+src/copy_gate/tests/sources.rs	new		tests of the sources an ebs ask names and how their refusals are handled
+src/copy_gate/tests/wire.rs	new		tests over a real transport: expired asks refused by the handler, bulk asks on the bulk lane, an older holder's refusal
+src/boot/persisted_bulk_tests.rs	new		tests that the holder's bulk lane is read from the register at start
+src/boot/persisted_copies_tests.rs	new		tests that the local copy, publish gate, holder, peer read and zone settings are read from the register at start
+src/copy_gate/tests/increments.rs	new		the copy gate's whole-list and increment tests
+src/copy_gate/tests/rules.rs	new		tests of the rule a shard's copy round takes
+src/copy_gate/tests/release.rs	new		tests of the gate's releases after a swap
+src/copy_gate/tests/shorts.rs	new		tests of the short shards a writer's gates keep
+src/writer/publishing/copy_gates_tests.rs	new		publishing after copies: no publish before the gates, readiness from the fleet
+src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
+src/local_copy/answer.rs	new		the holder's copiers and its answer to a confirmation with the publish or the bulk class's copier, or the writer's own
+src/local_copy/claim.rs	new		one copy of an extent in flight: a claim taken before copying, let go with waiters woken (moved out of held.rs)
+src/local_copy/let_go.rs	new		a writer's release: every set below a generation dropped, logged and fsynced before deletes
+src/local_copy/scrub_repair.rs	new		the scrub's repair: good files split out of a bad run, the bad one copied again, then the run swapped out; failed copies retried on a backoff
+src/local_copy/scrub.rs	new		the checksum scrub's walk: pinned files inside each held run re-read and checked against their footers
+src/local_copy/scrub_run.rs	new		the checksum scrub's pace over ticks and its advisory cursor file
+src/boot/copy_confirm/scrub.rs	new		the holder's scrub thread, its rate read from the persisted setting at each tick
+src/boot/copy_confirm/scrub_tests.rs	new		tests of where the scrub copies a bad file again from, by its index's mode and commit
+src/boot/copy_confirm/released.rs	new		how the writer looks at a released shard whose log runs wait: its register's term and its descriptor
+src/boot/copy_confirm/released_tests.rs	new		tests of which looks end a released shard's log runs
+src/writer/committers/bound.rs	new		the bound on how long a quorum-log shard may hold records unpublished before its writes are refused 429
+src/writer/committers/released.rs	new		the released shards whose log runs wait, looked at with backoff and marked published once done
+src/writer/committers/released_tests.rs	new		tests of the released-shard list: marks, waits, reopens, bound
+src/writer/committers/roll_publish.rs	new		the publish of every shard with unpublished writes after a quorum-log roll past a failing peer
+src/local_copy/shed.rs	new		shedding one idle held shard: the one freeing the most, never one being answered, pin log removed before deletes
+src/local_copy/scrub_peers.rs	new		where the scrub copies a bad pinned file again from: holders for a shard on node disks, else the object store
+src/local_copy/held_runs.rs	new		a held shard's files joined into runs read with one GET each
+src/local_copy/disk_use.rs	new		what a holder measures for its disk class: filesystem room and the pins' share of the local copies' bounds
+src/local_copy/tests/held.rs	new		the held shard copy tests
+src/local_copy/tests/holder_runs.rs	new		tests of a holder's GETs a run of touching files
+src/local_copy/tests/holder_room.rs	new		tests of a holder refusing past flood stage and on a full filesystem
+src/local_copy/tests/let_go.rs	new		tests of a writer's release on the holder, across a restart
+src/local_copy/tests/layout.rs	new		tests of the versioned copy directories, an older build's start over them, and the shard's mode in its pin log
+src/local_copy/tests/start_keeps.rs	new		tests that a start never deletes files or cuts logs of shards on node disks
+src/local_copy/tests/own_copy.rs	new		tests of the writer's own copy read from its source with no object-store request
+src/local_copy/tests/peer_copy.rs	new		tests of a holder's copy of an ebs commit from the named source nodes with no object-store request
+src/local_copy/peer_hold_tests.rs	new		tests of a holder's named sources: order, hand-over, busy sources, the asker's deadline
+src/local_copy/tests/shed.rs	new		tests of shedding held shards: order, answering, failed log removal, restart
+src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
+src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
+src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec
+src/local_copy/tests/pin_claim.rs	new		tests of a take's claim set on a holder: past the writers' cap, and kept as the claim through a restart
+src/local_copy/tests/pin_restart.rs	new		tests of pins surviving a restart through their log
+src/local_copy/tests/pin_named.rs	new		tests of a held shard's index name surviving a restart
+src/boot/copy_confirm.rs	new		EBS mode copy confirmations wired at boot behind OSS_EBS_COPY_CONFIRM, on their own transport lane
+src/boot/copy_confirm/ebs_drain.rs	new		the node drain wired: its own gates, index looks, and the evacuation built once the record is reconciled
+src/boot/copy_confirm/ebs_repair.rs	new		the repair of lost holders wired on a holder: its thread, seams over membership and the store, the grace from the register, the walk over its own gates
+src/boot/copy_confirm/gc_tick.rs	new		the holder's GC thread, whose close stops the node's drain
+src/local_copy/peers.rs	new		the copier's peer side: who to ask before S3, at most two an extent, misses remembered a while, counters (docs/specs/ebs-peer-reads)
+src/local_copy/tests/peers.rs	new		the peer-first copy tests over emulator peers
+src/peer_source.rs	new		the peers a node copying a shard asks: the gate's holders and the ranking's next, same zone only, behind serverless.copies.peer_reads; a shard on node disks asks every zone and its writer
+src/peer_source_tests.rs	new		the peer source tests over fixed leases and register
+src/peer_blob/transport_tests.rs	new		peer blob reads over the transport: the deadline, busy against gone
+src/boot/copy_confirm/peer_reads.rs	new		installs the peer source on a node's local copies at boot
+src/boot/copy_confirm/lanes.rs	new		the transport lanes of copy confirmations and peer blob reads, holders' copies apart from searches
+src/boot/copy_confirm/quorum_writer.rs	new		the quorum log writer wired at boot: its transport peers, peers from leases, own copy on the replica slot, and committer handed to the writer role; no Java counterpart (the Java shell logs to S3 only)
+src/local_copy/peers/watched.rs	new		a peer store that tells who failed a copy and cuts a peer slower than its allowance
+src/local_copy/peers/tests.rs	new		the peer miss cache and slow-peer tests
+src/local_copy/peers/read_through.rs	new		a search's read missing the local copies asks one same-zone peer before S3 under read_through, a shadow count otherwise (docs/specs/ebs-holder-routing)
+src/local_copy/peers/read_through_tests.rs	new		what a blob key names: a shard's term blob, a node pack, or nothing
+src/local_copy/tests/read_through.rs	new		the read-through tests over emulator peers and S3
+src/local_copy/tests/read_through/long.rs	new		the read-through tests of reads longer than a buffer and blobs held in part
+tests/ebs_peer_reads_boot.rs	new		booted three-node test: a node opening a shard copies it from the holder
+src/quorum_log_setting.rs	new		quorum write log replica settings; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer.rs	new		the quorum log writer's signed transport calls to a peer's replica; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/fleet.rs	new		the quorum log writer's peers and peer processes from this node's leases; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/readers.rs	new		the readers of a predecessor's quorum log a take replays, made over this node's register and peers; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/sealing.rs	new		a successor's seal, read and recover calls to a peer's quorum log replica; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/stats.rs	new		the quorum log writer's counters joined to the replica's stats section; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_peer/tests.rs	new		unit tests of the quorum log transport peer's answer mapping and lease peers
+src/quorum_replica.rs	new		the quorum log replica slot and its stats; no Java counterpart (the Java shell logs to S3 only)
+src/quorum_replica/handler.rs	new		the quorum log replica actions answered from the replica, reads reserved from the transport pool
+src/quorum_replica/open.rs	new		opening the quorum log replica's journal on its own thread with retries
+src/quorum_replica/tests.rs	new		quorum log replica handler and opener tests
+src/boot/copy_confirm/quorum_log.rs	new		boot wiring of the quorum log replica: actions, lane, opener and closer
+tests/ebs_quorum_log_boot.rs	new		booted quorum log replica over signed transport calls
+src/quorum_replica/upkeep.rs	new		the replica's upkeep thread: stale writers' registers read and their dropped epochs forgotten; no Java counterpart
+src/quorum_replica/upkeep/tests.rs	new		quorum log replica upkeep tests
+src/state_role/mod.rs	new		the state role (ADR 0904): no Java counterpart
+src/state_role/service.rs	new		one group driver thread
+src/state_role/handlers.rs	new		the two transport actions of the role
+src/state_role/link.rs	new		signed peer calls and per-peer send lanes
+src/state_role/link/batch.rs	new		several queued replica messages to one peer in one call
+src/state_role/link/batch_tests.rs	new		tests of replica message batches
+src/state_role/link/transport.rs	new		signed peer calls over the transport client
+src/state_role/client.rs	new		StateStore client over the actions
+src/state_role/settings.rs	new		serverless.state.* settings
+src/state_role/tests.rs	new		3-node test over the real transport
+src/boot/config/local_copy/state_role.rs	new		the state role node configuration
+src/boot/copy_confirm/state_role.rs	new		the state role actions, lanes and driver at boot
+src/state_role/tests/members.rs	new		membership change over the real transport
+src/copy_gate/cooling.rs	new		holders cooling down after a refusal, per shard gate
+src/copy_gate/self_keep.rs	new		the writer's own copy of a shard on node disks, kept before any holder is asked
+src/copy_gate/sources.rs	new		the nodes a holder copies an ebs commit from, named in the ask
+src/local_copy/peer_hold.rs	new		a holder's copy of an ebs commit read from the source nodes its asker named, never the object store
+src/copy_gate/keep.rs	new		a drain's ask and a shard's backoff after a verdict
+src/copy_gate/spare.rs	new		warm spares: holders asked besides the counted ones, best effort, not waited for
+src/copy_gate/rank.rs	new		which nodes a shard's gate asks: the placement ranking, this node only for a repair's keep of a shard on node disks
+src/copy_gate/tests/spares.rs	new		tests; no Java counterpart (the Java shell has no copy gate)
+src/write_log.rs	new		which log an index acknowledges writes on (s3 or quorum), read from its descriptor settings
+src/descriptor_routes_write_log_tests.rs	new		tests of the write-log routing of descriptor_routes
+src/cost_tap.rs	new		the bytes the node's transport client exchanges by zone path and action, lock-free, for the EBS cost meter (docs/specs/ebs-cost-meter)
+src/cost_tap_tests.rs	new		tests of the node's exchange counters
+src/local_copy/tests/disk_ops.rs	new		tests of the local copies' disk operation counts
+src/cost_stats.rs	new		the serverless_cost node stats section: state operations, transport bytes by zone path, disk operations; no Java counterpart
+src/cost_stats_tests.rs	new		tests of the serverless_cost section's shape
+src/boot/persisted_merge_tests.rs	new		tests that the node merge settings are read from the register at start
+src/descriptor_routes_tests.rs	new		tests of the descriptor routes, moved out of descriptor_routes.rs
+src/create_settings_tests.rs	new		tests of the create settings, moved out of create_settings.rs
+src/copies_parts.rs	new		the local copies' parts of the serverless_copies stats section
+src/copy_confirm/stats.rs	new		a holder's answers by outcome and class, and what it fetched, for node stats
+src/local_copy/holder_counts.rs	new		a holder's GETs, runs and bytes fetched for confirmations
+src/local_copy/stats.rs	new		the local copies' counters since start and their stats object
+src/state_role/groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/children.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/reconcile.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/members_driver.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/node_groups.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/watch.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/copy_gate/taken.rs	new		a successor writer keeping the commit it opens an ebs shard from, from the live predecessor then ranked nodes
+src/copy_gate/state.rs	new		what a shard's copy gate keeps between commits, the take's claim being asked among it
+src/copy_gate/tests/taken.rs	new		tests of a successor's keep: its sources, refusals, and its first publish as an increment
+src/writer/opener/taken.rs	new		opening a taken shard on node disks: kept from holders, restored from local copies
+src/writer/opener/handed.rs	new		a hand-over standby of a shard on node disks: kept from holders, restored from local copies
+src/writer/opener/role.rs	new		the writer role asking the opener for a shard a write names, split from opener.rs for its size
+src/state_role/backend.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/plugins.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/breaker.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/local_copy/peers/on_disks.rs	new		the shards on node disks a node opened, with the commit's writer, learned at open; bounded (docs/specs/ebs-accept EA-iv)
+src/state_role/splitter.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/local_copy/peers/batch.rs	new		the copier's asks of peers: one batch's peer copiers and one extent's copy from them, every peer for a shard on node disks (moved from peers.rs)
+src/local_copy/peers/on_disks_read.rs	new		reads of a shard on node disks: holders only in their order, cooled last, calls of at most 1 MiB carried on across extents, a retryable NoHolder failure and a short shard cool-down (docs/specs/ebs-accept EA-iv)
+src/local_copy/tests/on_disks_read.rs	new		tests of reads of a shard on node disks from holders only
+src/local_copy/tests/on_disks_copy.rs	new		tests of the copier of a shard on node disks: every peer asked, never the object store
+src/search_older_commit.rs	new		a search no holder answered on an older commit of a node-disk shard is asked once on the newest
+src/search_older_commit_tests.rs	new		the retry on the newest commit and what it counts
+src/state_role/supervise.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/queue_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/ebs_drain/shed.rs	new		past the high disk mark, sheds superseded sets and then copy-first the idle shards kept on node disks
+src/boot/copy_confirm/ebs_shed.rs	new		the thread that runs the copy-first shed past the high disk mark
+src/ebs_drain/tests/shed.rs	new		tests of the copy-first shed over the drain fakes
+src/state_role/service/bounds.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/local_copy/snapshot_peers.rs	new		docs/specs/ebs-snapshots: a snapshot take reads ebs blobs from the nodes its commit names
+src/snapshot_ebs.rs	new		docs/specs/ebs-snapshots: the switch, bound and holders source a take of an ebs index reads
+src/snapshot_ebs_setting.rs	new		docs/specs/ebs-snapshots: serverless.snapshots.take.ebs settings
+src/state_role/health.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/roster.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/forward_lapse.rs	new		docs/specs/zone-loss-takeover Z5: a forward gives up on an owner whose lease this node sees gone
+src/forward_lapse_tests.rs	new		unit tests for when a forward gives up on its owner
+src/state_role/desired.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/admin.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_admin_route.rs	new		GET and PUT /_serverless/state/members: the state role has no Java counterpart (the Java shell keeps registers in the object store)
+src/platform_view.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/platform.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/platform_source.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/heartbeat_counts.rs	new		what the lease heartbeat judged and the store reads judging made, for the serverless_cost node stats section; the Java has no heartbeat
+src/boot/renew_retry_tests.rs	new		tests of the early retry of a lease renewal that did not land; no Java counterpart
+src/boot/renew_pace_tests.rs	new		tests of the lease digest pace on the lease thread; no Java counterpart
+src/boot/renew_tests.rs	new		tests of the lease thread cadence, its ticks and refresh; no Java counterpart
 src/security_authz_ids.rs	new		the routes that continue or release a scroll or point in time by id and the _msearch routes, each held to the stock cluster action; the index is checked per use
 src/index_route/tenant.rs	new		Dashboards tenant saved-object index check and first-write create (ADR 0180)
 src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-object route allowlist (ADR 0180)
@@ -1092,21 +1375,81 @@ src/boot/persisted/node_settings/tests.rs	new		tests of the node settings layers
 src/boot/persisted/node_settings/yaml.rs	new		opensearch.yml flattened to dotted keys, with size and depth bounds; the Java reads them in InternalSettingsPreparer
 src/boot/persisted/node_settings/names.tsv	new		the name table the node settings read
 src/cluster_owner/not_sent.rs	new		docs/specs/host-loss-writes: a forward that sent nothing to an owner that did not answer
-src/forward_lapse.rs	new		docs/specs/host-loss-writes: a forward gives up on an owner whose lease this node sees gone
-src/forward_lapse_tests.rs	new		unit tests for when a forward gives up on its owner
-src/boot/renew_retry_tests.rs	new		tests of the early retry of a lease renewal that did not land; no Java counterpart
-src/boot/renew_pace_tests.rs	new		tests of the lease digest pace on the lease thread; no Java counterpart
 src/boot/renew_view.rs	new		how the lease thread refreshes the fleet's leases (peer view or store) at the digest pace, split from renew.rs for size
 src/writer/merging/policy.rs	new		stock per-index merge policy keys: checks and the policy read from the descriptor
 src/writer/merging/policy/tests.rs	new		tests of the per-index merge policy keys
-src/descriptor_routes_tests.rs	new		tests of the descriptor routes, moved out of descriptor_routes.rs
-src/create_settings_tests.rs	new		tests of the create settings, moved out of create_settings.rs
 src/writer/merging/policy/byte_size.rs	port	libs/core/src/main/java/org/opensearch/core/common/unit/ByteSizeValue.java@3.10.0	a setting's byte size as stock parses it
 tests/roles/index_info.rs	new		the index the role tests write to, split out of writer_role.rs for size
+src/state_role/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/export.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/backup/target.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/backup/holder.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/backup/remote.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/backup/upload.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/backup/scale_tests.rs	new		no Java counterpart (measures a state group backup at the group cap)
+src/state_role/backup/wire.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/idle.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/idle/costs.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/idle/snapshot_stall.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/idle/orphan_cost.rs	new		no Java counterpart: what one slice of the orphan walk over registers on a state group costs
+src/state_role/tests/idle/split_gain.rs	new		no Java counterpart: swaps a second before and after a state range split by write rate
+src/state_role/service/settings.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/snapshots.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/backup_placed.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/quiesce.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/quiet.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/exit.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/slot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/status.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/unreached.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/outbound.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/lease_view/seeds.rs	new		the seed addresses (discovery.seed_hosts) a node asks in turn for its first fleet view; stock reads the same key for its seed hosts provider
 src/boot/config/membership_seeds.rs	new		reads discovery.seed_hosts as host:port entries, default port 9300 as stock
+src/state_role/pool.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/placement.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/pool_admin.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/children/sink.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/placement/tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/reconcile/verify.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/members_driver/tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/pool.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/index_cache/watch.rs	new		the stripe watcher: a held watch on the change stripes' feed confirms cached stripes without reading them; stock has no counterpart
 src/index_cache/watch_tests.rs	new		tests of the index cache with a stripe watcher
+src/state_role/service/watch.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/places.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/placed.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/client/tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/stamped.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/watchdog.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/service/stall.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/voters.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/boot/copy_confirm/state_role/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/replace.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/churn.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/frozen.rs	new		no Java counterpart (test proxy for a host that stops answering with sockets open)
+src/settings/formed.rs	new		the reserved cluster-register key recording where the catalog lives
+src/boot/formation.rs	new		the first start records the metadata backend; a node set otherwise refuses to start
+src/boot/formation_tests.rs	new		tests of the metadata backend record
+src/boot/homes.rs	new		where a node keeps its plugin and catalog registers, from the state settings
+src/state_role/client/pace.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/boot/leases.rs	new		the node membership and its earlier write-log epochs, built in the home the node keeps leases in
 src/boot/leases_tests.rs	new		a restarted node reads its earlier epochs where its leases are kept
 src/boot/checkpoint/offline.rs	new		the branch command line reads its source leases in the bucket
+src/state_role/address_book.rs	new		no Java counterpart (the Java shell keeps registers in the object store): voters found at listed addresses, confirmed by the handshake
+src/state_role/address_book_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store): tests of the voter address book
+src/state_role/process_gate.rs	new		no Java counterpart (the Java shell keeps registers in the object store): a voter's replica messages taken only from the process confirmed at its listed address
+src/state_role/process_gate_tests.rs	new		no Java counterpart (the Java shell keeps registers in the object store): tests of the process gate
+tests/ebs_leases_on_group_boot.rs	new		a lone voter with its leases on the state group starts cold and again from them
+tests/ebs_leases_on_group_outage.rs	new		three voter processes with their leases on the state group through quorum loss, kills and a planted bucket lease
+tests/ebs_shards_on_group_boot.rs	new		a lone voter with its shards' commit registers on the state group
+src/state_role/client/told.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/split_rate.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/split_hot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/split_load.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/snapshots.rs	new		no Java counterpart (the Java shell keeps registers in the object store): when a state replica snapshots and who writes the file
+src/state_role/settings/profile.rs	new		no Java counterpart: the ebs profile that defaults every register backend to the state group
+src/boot/config/local_copy/state_role/tests.rs	new		tests of the state role node configuration, its backends and the ebs profile

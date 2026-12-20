@@ -1,6 +1,6 @@
 # Architecture decision records
 
-One file per decision: `NNNN-short-title.md`, numbered in order, never renumbered or deleted. A decision that is overturned stays, with its status changed to `Superseded by NNNN`.
+One file per decision: `NNNN-short-title.md`, numbered in order, never renumbered or deleted. ADRs written on the long-lived `feature/ebs-mode` branch start at 0900, so they never collide with `main`'s numbers when the branch lands. A decision that is overturned stays, with its status changed to `Superseded by NNNN`.
 
 **When one is required:** a PR that touches blob formats, durability or fencing, a new workspace crate, public API, the S3 request pattern, a default, or security links an ADR or adds one (`scripts/check-pr.py`). A third-party dependency change alone does not ([ADR 0002](0002-runtime-dependencies.md)). A new ADR starts as **Proposed**.
 
@@ -176,3 +176,14 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0215](0215-writable-branches-over-sealed-prefixes.md) | Writable branches over sealed prefixes | Proposed |
 | [0216](0216-detached-branch-security.md) | Detached branch security | Accepted |
 | [0217](0217-node-settings-read-like-stock-opensearch.md) | Node settings are read like stock OpenSearch reads `opensearch.yml` | Accepted |
+| [0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
+| [0901](0901-quorum-write-log-for-ebs-indices.md) | The quorum write log for EBS indices | Accepted (feature/ebs-mode) |
+| [0902](0902-the-state-role-is-a-raft-group-of-registers.md) | The state role is a Raft group of registers, hand-written sans-IO and held to a simulation | Accepted (feature/ebs-mode) |
+| [0903](0903-the-state-role-persists-a-wal-and-snapshots.md) | The state role keeps registers in memory, behind a write-ahead log and snapshots | Accepted (feature/ebs-mode) |
+| [0904](0904-the-state-role-speaks-over-the-transport.md) | The state role speaks over the transport: opaque actions, a driver thread, a deadline-bound client | Accepted (feature/ebs-mode) |
+| [0905](0905-the-state-group-changes-its-members-one-server-at-a-time.md) | The state group changes its members one server at a time: config entries, learners, no reused ids | Accepted (feature/ebs-mode) |
+| [0906](0906-the-state-role-splits-its-keys-into-ranges.md) | The state role splits its keys into ordered ranges, one Raft group each: bounds in the log, split by freeze, local cut, root create as the commit point | Accepted (feature/ebs-mode) |
+| [0907](0907-commit-manifests-name-the-holders-that-confirmed-them.md) | Commit manifests name, in an optional `holders` field (at most 8), the holders the copy gate confirmed before the swap; readers of shards on node disks ask them first | Accepted (feature/ebs-mode) |
+| [0908](0908-ebs-metadata-and-membership-without-the-object-store.md) | EBS mode can keep index metadata, shard heads, commit registers and leases on the `state` role (`serverless.state.metadata.backend: group`), not in a system index or the bucket; discovery adds a `seeds` provider with peer pull; mixed backends refused | Accepted (feature/ebs-mode) |
+| [0909](0909-state-groups-sit-on-subsets-and-idle-groups-go-quiet.md) | State data groups sit on a subset of a pool of state nodes (register `members/pool`, rendezvous target with zones, swap moves); idle groups quiesce (`serverless.state.quiesce_ticks`, default 30 ticks since 2026-12-19) | Accepted (feature/ebs-mode) |
+| [0910](0910-the-state-role-backs-up-its-groups-to-an-object-store.md) | The root group's leader backs every state group up to an object store as a set of snapshot files that tile the key space; a voter's first boot restores a named set with index, term and generations raised past the lost cluster | Accepted (feature/ebs-mode) |

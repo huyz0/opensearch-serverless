@@ -129,16 +129,19 @@ fn cells(cluster: &str, health: &Health) -> [String; 13] {
     let scoped = !health.indices.is_empty();
     let total = health
         .active_shards
-        .saturating_add(health.unservable_shards);
+        .saturating_add(health.unservable_shards)
+        .saturating_add(health.short_shards);
+    let unassigned = health.unservable_shards.saturating_add(health.short_shards);
     let (shards, unassign) = if scoped {
         // ALLOC: two short cells.
         (
             health.active_shards.to_string(),
-            health.unservable_shards.to_string(),
+            // ALLOC: one short cell.
+            unassigned.to_string(),
         )
     } else {
         // ALLOC: two short cells.
-        ("-".to_owned(), "0".to_owned())
+        ("-".to_owned(), health.short_shards.to_string())
     };
     let percent = if scoped && total > 0 {
         100.0 * health.active_shards as f64 / total as f64

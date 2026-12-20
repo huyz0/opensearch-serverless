@@ -15,12 +15,15 @@ use oss_blob::BlobStore;
 use oss_format::DocKind;
 use oss_meta::{DescriptorStore, DocSet, MetaError};
 
-use crate::knn_model_query::{Order, Query, hit, sort_of, source_excludes};
 use crate::knn_model_refs::ModelRefs;
+use knn_model_query::{Order, Query, hit, sort_of, source_excludes};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Value, json};
 
 use crate::route_util::{read_body, refuse};
+
+#[path = "knn_model_query.rs"]
+mod knn_model_query;
 
 /// The most hits a search page returns.
 const MAX_PAGE: usize = 100;

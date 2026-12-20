@@ -16,15 +16,16 @@ use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
     MAX_LEASE_BYTES, MAX_NODE_ID_BYTES, NodeLease, encode_members, java_order, lease_digest_key,
-    lease_key, members_index_key,
+    members_index_key,
 };
 
 mod view;
 
+use super::heartbeat::answers_heartbeats;
 use super::refresh::View;
 use super::{
     ENROL_ATTEMPTS, GENERATION_PROBE_INTERVAL, LeaseClock, LeaseConfig, SKEW_MARGIN_DIVISOR, lock,
-    renewed_until, stamped,
+    renewed_until,
 };
 use crate::error::ClusterError;
 
@@ -54,22 +55,31 @@ pub struct Membership {
     skew_margin: AtomicI64,
     /// From how many live members the digest goes twice a period; 0 never.
     pub(super) digest_fast_min: AtomicUsize,
+    pub(super) reads: Arc<super::LeaseReadCounts>,
     /// Whether a refused connect to a same-id holder lets a restart take it over.
     takeover_probe: AtomicBool,
     own: Mutex<Own>,
     /// The lease this node last renewed, in its own view while unexpired.
     pub(super) own_lease: Mutex<Option<NodeLease>>,
     /// The expiry this node last stamped, 0 before its first renewal.
-    own_expires: AtomicI64,
+    pub(super) own_expires: AtomicI64,
+    /// Whether the last renewal that landed said this node answers
+    /// heartbeats, so a verdict may revoke it two renewals behind.
+    pub(super) fence_early: AtomicBool,
+    /// Set when this process learnt its lease was revoked, until a renewal lands.
+    pub(super) revoked_seen: AtomicBool,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
+    /// Set when a peer's dead notice asks for a fleet refresh at the next tick.
     pub(super) refresh_soon: AtomicBool,
-    /// Set when a renewal found the lease revoked, until the node has let go
-    /// of what it held.
-    pub(super) revoked_seen: AtomicBool,
+    /// Set when a renewal found the lease revoked, lapsed or its register
+    /// moved underneath, until the node has let go of what it held.
+    pub(super) release_due: AtomicBool,
     /// Set while this node's last renewal did not land for a cause a retry
     /// can clear.
     pub(super) renew_failing: AtomicBool,
+    /// Until when takeovers wait after a lapse (see `outage_grace`); MIN off.
+    pub(super) outage_grace: AtomicI64,
     /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
@@ -122,6 +132,7 @@ impl Membership {
             digest_key: lease_digest_key(base)?,
             skew_margin: AtomicI64::new(config.ttl_millis / SKEW_MARGIN_DIVISOR),
             digest_fast_min: AtomicUsize::new(0),
+            reads: Arc::default(),
             takeover_probe: AtomicBool::new(true),
             own: Mutex::new(Own {
                 generation: ABSENT_GENERATION,
@@ -136,10 +147,13 @@ impl Membership {
             }),
             own_lease: Mutex::new(None),
             own_expires: AtomicI64::new(0),
+            fence_early: AtomicBool::new(false),
+            revoked_seen: AtomicBool::new(false),
             renew_soon: AtomicBool::new(false),
             refresh_soon: AtomicBool::new(false),
-            revoked_seen: AtomicBool::new(false),
+            release_due: AtomicBool::new(false),
             renew_failing: AtomicBool::new(false),
+            outage_grace: AtomicI64::new(i64::MIN),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),
@@ -194,10 +208,6 @@ impl Membership {
         Ok(())
     }
 
-    pub(super) fn lease_key(&self, node_id: &str) -> Result<String, ClusterError> {
-        Ok(lease_key(&self.base, node_id)?)
-    }
-
     /// Writes the members index naming `ids` through `buf`: swapped from
     /// `expected`, or created when that is [`ABSENT_GENERATION`].
     pub(super) fn write_index(
@@ -215,16 +225,42 @@ impl Membership {
         })
     }
 
-    pub(super) fn renew_once(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
+    /// Writes or renews this node's lease, stamping its expiry at
+    /// `now + ttl`, and returns the lease as written. A swap from the
+    /// generation this node last wrote: one request once enrolled.
+    ///
+    /// This does not check whether the lease had lapsed: a node whose lease
+    /// lapsed has lost every shard it held, and must let go of them before
+    /// it renews ([`Membership::self_lapsed_at`] is the question to ask
+    /// first).
+    ///
+    /// # Errors
+    ///
+    /// [`ClusterError::Revoked`] when a successor revoked this process's
+    /// lease, which is not written over: the next renewal starts afresh.
+    /// [`ClusterError::Duplicate`] when another live process at another
+    /// address holds the id. [`ClusterError::Contended`] when the register
+    /// moved again under the retry. [`ClusterError::Blob`] when the store
+    /// fails, and [`ClusterError::Format`] for a lease or index that does
+    /// not fit its bound.
+    pub fn renew(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
+        let before = self.own_expires_at_millis();
+        let renewed = self.renew_once(lease);
+        self.note_renewal(&renewed, before);
+        renewed
+    }
+
+    fn renew_once(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();
         // Ran out before this renewal: a peer may hold the shards unrevoked.
         if self.self_lapsed_at(now) {
-            self.revoked_seen.store(true, Ordering::Release);
+            self.release_due.store(true, Ordering::Release);
         }
         let stamp = self.stamp_lifetime_millis();
-        let renewed = self.with_handler_role(stamped(lease, now, stamp));
+        let renewed =
+            self.with_handler_role(renewed_until(lease, now.saturating_add(stamp), Some(stamp)));
         let key = self.lease_key(&lease.node_id)?;
         let len = renewed.write(&mut own.write)?;
         let value = own.write.get(..len).unwrap_or_default();
@@ -243,11 +279,13 @@ impl Membership {
                 own.enrolled = false;
                 self.renew_soon.store(true, Ordering::Release);
                 self.revoked_seen.store(true, Ordering::Release);
+                self.release_due.store(true, Ordering::Release);
                 return Err(ClusterError::Revoked {
                     // ALLOC: the id, once a revocation.
                     node_id: lease.node_id.clone(),
                 });
             }
+            self.reads.note(super::LeaseRead::Own);
             // Our own renewal that landed with its answer lost: see `own_copy`.
             let mut own_copy = false;
             let actual = match self.store.read(&key, &mut own.read)? {
@@ -279,7 +317,7 @@ impl Membership {
             // and finds it gone may have been replaced. Noted before the
             // swap, so a swap whose answer is lost cannot drop it.
             if own.generation != ABSENT_GENERATION && !own_copy {
-                self.revoked_seen.store(true, Ordering::Release);
+                self.release_due.store(true, Ordering::Release);
             }
             outcome = self.store.swap(&key, actual, value)?;
             if let SwapOutcome::Conflict(_) = outcome {
@@ -298,8 +336,11 @@ impl Membership {
         if self.stamp_lifetime_millis() == stamp {
             self.renew_soon.store(false, Ordering::Release);
         }
+        self.fence_early
+            .store(answers_heartbeats(&renewed), Ordering::Release);
         self.own_expires
             .store(renewed.expires_at_millis, Ordering::Release);
+        self.revoked_seen.store(false, Ordering::Release);
         // ALLOC: one lease copy a renewal, bounded by MAX_LEASE_BYTES.
         *lock(&self.own_lease) = Some(renewed.clone());
         if !own.enrolled && self.enrol(&lease.node_id, own)? {
@@ -314,7 +355,7 @@ impl Membership {
     /// unreadable one.
     fn revoked_underneath(&self, key: &str, lease: &NodeLease, buf: &mut [u8]) -> bool {
         matches!(
-            self.read_lease(key, buf),
+            self.read_lease(key, buf, super::LeaseRead::Own),
             Ok(Some((_, stored))) if stored.revoked && stored.ephemeral_id == lease.ephemeral_id
         )
     }
@@ -352,21 +393,6 @@ impl Membership {
         lock(&self.own).enrolled
     }
 
-    /// Whether this node's own lease is still valid by its own clock, with
-    /// no I/O: true before the first renewal, then until its expiry less
-    /// the skew margin.
-    pub fn self_valid_at(&self, now_millis: i64) -> bool {
-        let expiry = self.own_expires.load(Ordering::Acquire);
-        expiry == 0 || now_millis < expiry.saturating_sub(self.skew_margin_millis())
-    }
-
-    /// Whether this node once held a lease and no longer does, by its own
-    /// clock and margin: the question to ask before renewing.
-    pub fn self_lapsed_at(&self, now_millis: i64) -> bool {
-        let expiry = self.own_expires.load(Ordering::Acquire);
-        expiry != 0 && now_millis >= expiry.saturating_sub(self.skew_margin_millis())
-    }
-
     /// The expiry this node last stamped on its own lease, 0 before the
     /// first renewal.
     pub fn own_expires_at_millis(&self) -> i64 {
@@ -388,7 +414,9 @@ impl Membership {
         let own = &mut *own;
         let key = self.lease_key(node_id)?;
         let index = self.read_index(&mut own.index)?;
-        if let Some((generation, stored)) = self.read_lease(&key, &mut own.read)? {
+        if let Some((generation, stored)) =
+            self.read_lease(&key, &mut own.read, super::LeaseRead::Own)?
+        {
             let mine = lock(&self.own_lease).as_ref().is_none_or(|own_lease| {
                 own_lease.node_id != node_id || own_lease.ephemeral_id == stored.ephemeral_id
             });
@@ -406,7 +434,7 @@ impl Membership {
                 ids.retain(|id| id != node_id);
                 self.write_index(&ids, index_generation, &mut own.index)?;
             }
-            if self.config.conditional_deletes && stored.node_log.is_empty() {
+            if self.config.conditional_deletes && !stored.names_epochs() {
                 self.store.delete(&key, released_at)?;
             }
         }

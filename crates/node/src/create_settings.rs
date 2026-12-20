@@ -35,6 +35,24 @@ pub(crate) const SPLIT_MAX_UNIT_BYTES: &str = "index.serverless.split.max_unit_b
 /// shard opens.
 pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmapped_fields_as_text";
 
+/// `index.serverless.copies.min`: the copies an index's commits need in
+/// EBS mode (docs/specs/ebs-settings).
+pub(crate) const COPIES_MIN: &str = "index.serverless.copies.min";
+
+/// `index.serverless.copies.spare`: the warm spares an index's commits ask
+/// (docs/specs/ebs-recopy-time).
+pub(crate) const COPIES_SPARE: &str = "index.serverless.copies.spare";
+
+/// `index.serverless.storage.mode`: hybrid or ebs, final
+/// (docs/specs/ebs-opt-in).
+pub(crate) const STORAGE_MODE: &str = "index.serverless.storage.mode";
+
+/// `index.serverless.write_log`: s3 or quorum, final
+/// (docs/specs/hybrid-quorum-log).
+pub(crate) const WRITE_LOG: &str = "index.serverless.write_log";
+
+/// `index.serverless.copies.publish_gate`: the index's own gate mode.
+pub(crate) const COPIES_PUBLISH_GATE: &str = "index.serverless.copies.publish_gate";
 /// `index.max_result_window`: the most `from + size` a search may reach,
 /// read when a shard opens; dynamic.
 pub(crate) const MAX_RESULT_WINDOW: &str = "index.max_result_window";
@@ -54,7 +72,7 @@ pub(crate) use oss_doc::mapping::limits::{
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 17] = [
+const READ: [&str; 22] = [
     CONTEXT_AWARE,
     MAX_PARTITIONS,
     MAX_RESULT_WINDOW,
@@ -71,6 +89,11 @@ const READ: [&str; 17] = [
     FINAL_PIPELINE,
     SEARCH_DEFAULT_PIPELINE,
     SPLIT_MAX_UNIT_BYTES,
+    COPIES_MIN,
+    COPIES_SPARE,
+    STORAGE_MODE,
+    WRITE_LOG,
+    COPIES_PUBLISH_GATE,
     WILDCARD_BLOCK_SHIFT,
 ];
 
@@ -102,6 +125,8 @@ pub(crate) fn is_static(key: &str) -> bool {
         KNN | PARTITION_SIZE
             | ROUTING_SHARDS
             | PERCOLATOR_UNMAPPED_AS_TEXT
+            | STORAGE_MODE
+            | WRITE_LOG
             | TOTAL_FIELDS_LIMIT
             | DEPTH_LIMIT
             | NESTED_FIELDS_LIMIT
@@ -158,6 +183,18 @@ pub(crate) fn checked(
     shards: u32,
     pipelines: bool,
     search: bool,
+) -> Result<Vec<(String, String)>, RestError> {
+    checked_with(settings, shards, pipelines, search, Err(""))
+}
+
+/// [`checked`] for a create that may make an `ebs` index: `ebs` is Ok when
+/// one is accepted now, else why not (docs/specs/ebs-accept).
+pub(crate) fn checked_with(
+    settings: &[(String, Option<String>)],
+    shards: u32,
+    pipelines: bool,
+    search: bool,
+    ebs: Result<(), &str>,
 ) -> Result<Vec<(String, String)>, RestError> {
     // ALLOC: one entry a setting given, bounded by the body.
     let mut out: Vec<(String, String)> = Vec::new();
@@ -231,6 +268,46 @@ pub(crate) fn checked(
                     return Err(bad(format!(
                         "failed to parse value [{value}] for setting [{key}], must be >= {SPLIT_MIN_UNIT_BYTES}"
                     )));
+                }
+            }
+            COPIES_MIN => {
+                if let Err(e) = crate::copies_setting::INDEX_MIN_COPIES.parse(value) {
+                    return Err(bad(e.message));
+                }
+            }
+            COPIES_SPARE => {
+                if let Err(e) = crate::copies_setting::INDEX_SPARE.parse(value) {
+                    return Err(bad(e.message));
+                }
+            }
+            STORAGE_MODE => match crate::copies_setting::STORAGE_MODE.parse(value) {
+                Ok("hybrid") => {}
+                Ok("ebs") if ebs.is_ok() => {}
+                Ok(_) => {
+                    return Err(refuse(
+                        501,
+                        "unsupported_index_option",
+                        // ALLOC: error path; one message.
+                        match ebs {
+                            Err(why) if !why.is_empty() => {
+                                format!("{key} [{value}] is refused: {why}")
+                            }
+                            _ => format!(
+                                "{key} [{value}] is not supported yet: an index kept on node disks needs the quorum write log and EBS-only repair"
+                            ),
+                        },
+                    ));
+                }
+                Err(e) => return Err(bad(e.message)),
+            },
+            WRITE_LOG => {
+                if let Err(e) = crate::copies_setting::WRITE_LOG.parse(value) {
+                    return Err(bad(e.message));
+                }
+            }
+            COPIES_PUBLISH_GATE => {
+                if let Err(e) = crate::copies_setting::INDEX_PUBLISH_GATE.parse(value) {
+                    return Err(bad(e.message));
                 }
             }
             MAX_RESULT_WINDOW => window_value(value).map_err(bad)?,

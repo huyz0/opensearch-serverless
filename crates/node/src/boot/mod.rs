@@ -11,11 +11,14 @@ mod branch_child;
 mod certs;
 mod checkpoint;
 mod config;
+mod copy_confirm;
 mod edge;
 mod error;
 mod follow;
+pub(crate) mod formation;
 pub mod heartbeat;
 mod hints;
+mod homes;
 mod ip2geo_loop;
 mod ism_loop;
 mod join;
@@ -38,46 +41,40 @@ mod substring_reserve;
 mod support;
 mod tail;
 mod tasks;
-mod transport;
+pub(crate) mod transport;
 
-use std::time::{Duration, Instant};
-use std::{net::TcpListener, sync::Arc};
+use std::{
+    net::TcpListener,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
 use oss_cluster::{EarlyRevoke, LeaseClock, LivenessOracle, Membership, SystemClock, TcpProbe};
 use oss_meta::DeleteMode;
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
-use oss_transport::client::{Client, ClientConfig};
-use oss_transport::server::{Server as TransportServer, ServerConfig as TransportConfig};
+use oss_transport::server::Server as TransportServer;
 use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
 use crate::assemble::{self, Running, Writer};
-use crate::bulk_handler::BulkHandler;
-use crate::cluster_owner::ClusterRoutes;
-use crate::descriptor_routes::DescriptorRoutes;
-use crate::forward::BulkForwarder;
-use crate::read_forward::{GetForwarder, GetHandler};
-use crate::usage_route;
 use crate::writer::{
-    DeadLogParts, DeadLogPass, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission,
-    HeadOpener, OrphanTimer, ShardNames, ShardOpener, Takeover,
+    DeadLogParts, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission, HeadOpener,
+    OrphanTimer, ShardNames, ShardOpener, Takeover,
 };
-use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
+use crate::{cluster_owner::ClusterRoutes, descriptor_routes::DescriptorRoutes, usage_route};
+use crate::{forward::BulkForwarder, read_forward::GetForwarder};
+use crate::{handlers::Registry, health_route::StoreHealth};
 
 pub(crate) use config::WRITE_BUFFER_PERCENT;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice, commits::Logged};
 pub use error::BootError;
 pub use kept_cache::KeptCache;
+pub use node_impl::Node;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
-use support::{Held, INCARNATION_WINDOW, REPLAY_BUFFER, cluster, usage_of};
-
-/// The buffer a descriptor, a head or a lease is read through.
-const READ_BUFFER: usize = 1 << 20;
-
-pub use node_impl::Node;
+use support::{Held, INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER, cluster, usage_of};
 
 /// Starts the lease, write log, roles and HTTP listener from `config`.
 ///
@@ -87,6 +84,7 @@ pub use node_impl::Node;
 pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     config.plugins.apply_registry_defaults();
     branch_child::refuse_open(config)?;
+    leases::refuse_slow_group(config)?;
     let mount = branch::mounted(config)?;
     let (store, usage) = usage_of(mount.store.clone(), config);
     let ramp_ledger = usage.clone();
@@ -94,11 +92,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
     let source = mount.source(&budget);
     let max_members = checkpoint::capacity(source);
-    let registers = crate::meta_registers::MetaRegisters::default();
-    let (membership, inherited) =
-        leases::membership((config, &registers), &store, &clock, max_members)?;
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-    let first_epoch = support::next_epoch(&inherited);
 
     // The transport listens before the lease names its address; its answers wait for the roles.
     let secrets = TransportSecretStore::new(Arc::clone(&store), &config.base, Arc::clone(&clock))
@@ -106,7 +100,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let auth = Arc::new(Authenticator::new(
         AuthConfig {
             identity: oss_transport::auth::identity(&config.node_id, &ephemeral),
-            window_millis: config.lease_ttl_millis,
+            window_millis: limits::auth_window_millis(config.lease_ttl_millis),
             replay_capacity: config.replay_capacity,
         },
         Arc::new(CachedTransportSecrets::new(
@@ -119,10 +113,15 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         },
     ));
     let late = transport::Late::default();
-    let late_slot = late.slot();
     let late_get = transport::Late::default();
-    let late_get_slot = late_get.slot();
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let late_slots = (late.slot(), late_get.slot());
+    let (client, tap) = crate::cost_tap::client(config.zone.as_deref(), budget.clone());
+    // The group's link finds peers by listed address until the membership is set.
+    let view = crate::state_role::LeaseView::default();
+    let (cost, plugin_state, registers) =
+        homes::of(config, (tap, &store), (&view, &clock, &client, &auth));
+    let membership = leases::membership((config, &registers), &store, &clock, max_members)?;
+    view.set(Arc::clone(&membership)).ok();
     let mut registry = Registry::new(Arc::clone(&auth));
     checkpoint::register(&mut registry, source, &membership, &auth, &budget)?;
     let push_slots = push_wiring::register(&mut registry)?;
@@ -137,16 +136,15 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let joined = join::register(&mut registry, &membership, (&client, &auth, config))?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
+    let confirm = copy_confirm::register(&mut registry, config, &budget, &cost)?;
     let mut handlers = registry.into_handlers();
     let tail_slots = tail::Slots::list(&mut handlers);
     let transport_server = TransportServer::bind(
         config.transport,
-        TransportConfig::new(
-            transport::describe(&config.node_id, &ephemeral, config.transport),
-            &config.cluster,
-            max_members,
-        )
-        .counting_in(client.traffic()),
+        copy_confirm::with_lane(
+            config,
+            transport::server_config(config, &ephemeral, max_members).counting_in(client.traffic()),
+        ),
         budget.clone(),
         handlers,
     )
@@ -155,6 +153,19 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .advertise
         .clone()
         .unwrap_or_else(|| transport_server.address().to_string());
+    // With leases on the group this node's replica runs before they are read.
+    if copy_confirm::fresh_voter(config) && config.state_role.members {
+        leases::refuse_duplicate(&membership, &config.node_id, &advertise)?;
+    }
+    let early_state =
+        confirm.start_state_early(config, (&view, &clock), (&client, &auth), &cost)?;
+    let patience = if config.state_role.members {
+        Duration::from_millis(config.lease_ttl_millis.unsigned_abs())
+    } else {
+        Duration::ZERO
+    };
+    let inherited = leases::epochs(config, &membership, patience)?;
+    let first_epoch = support::next_epoch(&inherited);
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
     let catalog = || {
@@ -183,6 +194,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         log.clone(),
         inherited,
     ));
+    let parts = copy_confirm::WriterParts::of(config, &log, (&heads, &names, &ephemeral));
+    load.set_quorum_log(parts.is_some());
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         first_epoch,
@@ -205,6 +218,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     );
     // The take pass reads a dead node's log through the opener's predecessors.
     let predecessors = Arc::clone(&takeover.predecessors);
+    let confirm = confirm.with_writer(parts.map(|p| p.reading(Arc::clone(&predecessors))));
     let opener = HeadOpener::new(
         Arc::clone(&heads),
         Arc::clone(&descriptors),
@@ -218,15 +232,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     .with_open_from_logged(config.commit_logged.opens());
     let opener = support::with_member_commits(opener, buckets.as_ref());
     let opener = support::with_extension_modules(opener, config, &store, &budget);
-    let index_cache = if config.index_confirm_millis == 0 {
-        None
-    } else {
-        Some(Arc::new(IndexCache::new(
-            (registers.stripes(Arc::clone(&store), &config.base)).map_err(cluster)?,
-            Duration::from_millis(config.index_confirm_millis),
-            Box::new(std::time::Instant::now),
-        )))
-    };
+    let index_cache = homes::index_cache(config, &registers, &store)?;
     if mount.origin.is_some() || mount.collector.is_some() {
         let _ = names.live_cache.set(index_cache.clone());
     }
@@ -280,6 +286,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         buckets: buckets.clone(),
     };
     let mut node_config = config::apply::assembly(config, partitions.is_some());
+    node_config.quorum_writes = config.quorum_log.is_some_and(|q| q.writes);
     node_config.registers = registers.clone();
     // The secret front and server share: its preface vouches for the client's address and name.
     let edge_secret = edge::wants_secret(config)
@@ -288,7 +295,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     node_config.trusted_secret.clone_from(&edge_secret);
     node_config.security_certs = Some(Arc::clone(&certs));
     // The members the dead-log thread last saw: the reclaim drain and the sweeps run on one.
-    let live_members = Arc::new(crate::writer::LiveLeases::default());
+    let live_members = support::live_members(&mut node_config);
     node_config.plugin_topics = hints.topics.clone();
     node_config.reclaim_gate = Some(crate::drain_gate::DrainGate::new({
         let live = Arc::clone(&live_members);
@@ -315,6 +322,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))
         .map_err(BootError::Assemble)?;
+    assembled.cost.set(cost).ok();
     branch_child::install(&mut assembled.router, &mount);
     if let Some(buckets) = &buckets {
         buckets.register_open(&config.node_id, Arc::clone(&assembled.role));
@@ -328,17 +336,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&clock),
         (&registers, Arc::clone(&store)),
     )?;
-    let following = follow::start(&assembled, &node_config, Arc::clone(&store), config)?;
+    let following = follow::start(&assembled, &node_config, Arc::clone(&store), config, &load)?;
     let kept_cache = kept_cache::opened(assembled.search.page_cache());
     hints.follow(&following, &assembled.search);
-    let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
-        Arc::clone(&assembled.role),
-        Arc::new(descriptor_routes()?),
-        &config.node_id,
-    ));
-    late_slot.set(handler).ok();
-    let get = GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
-    late_get_slot.set(Arc::new(get)).ok();
+    transport::wire_bulk_get(&assembled, &late_slots, config, &descriptor_routes)?;
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
     tasks::limits(&assembled, config);
     placement::wire(&assembled, &placement_slots, &config.node_id);
@@ -357,11 +358,17 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // Enrolled last: a peer that sees the lease can reach everything it names.
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);
-    membership.renew(&lease_for_enrolment).map_err(cluster)?;
+    load.stamp(&mut lease_for_enrolment);
+    leases::enrol(&membership, &lease_for_enrolment, patience)?;
+    // Claimed only by a process holding its node's lease: renew refuses a duplicate.
+    let (live, held) = (following.live(), (config, ephemeral.as_str(), &store));
+    let at = (&membership, &readiness, &clock, (&client, &auth, live));
+    let repairing = copy_confirm::wire(&confirm, &assembled, held, at)?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, (&client, &auth), &membership, following.live());
-    let pinging = heartbeat::ping::start(&membership, &client, &auth, config, &following)?;
+    let beat = (config, &following, &assembled);
+    let pinging = heartbeat::start(&membership, &client, &auth, beat)?;
     let farewell = join::announce((&membership, &view), client, &auth, config, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
@@ -381,7 +388,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         )
     };
     loops.extend(probe.into_iter().chain(pinging));
-    loops.extend(held_readers);
+    loops.extend(held_readers.into_iter().chain(repairing));
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)
@@ -393,7 +400,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let renewing = Arc::clone(&membership);
     let fencing = Arc::clone(&role);
     renew::stand_for_lease(&role, &membership, &clock);
-    let proactive = reaping::takeover(config, &membership, role, Arc::clone(&predecessors));
+    let proactive = reaping::takeover(config, &membership, Arc::clone(&role), &predecessors);
     let taking_clock = Arc::clone(&clock);
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());
     let renewal = Renewal::spawn(cadence.tick_every(), move || {
@@ -405,7 +412,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         renew::fence(&renewing, &fencing);
         if let Some(refreshed) = renew::refresh(&renewing, &view, cadence.refresh_due(now)) {
             cadence.refreshed(now);
-            proactive.on_refresh(&refreshed, taking_clock.now_millis());
+            // Back from an outage the others get a lifetime to renew first.
+            if !renewing.in_outage_grace_now() {
+                proactive.on_refresh(&refreshed, taking_clock.now_millis());
+            }
             fleet.refreshed(&renewing);
             posting.post(DeadSnapshot {
                 live: refreshed.live,
@@ -414,7 +424,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         }
     })
     .map_err(|e| BootError::Cluster(format!("lease renewal thread: {e}")))?;
-    let collecting = DeadLogPass::new(
+    let collecting = reaping::collecting(
         DeadLogParts {
             membership: Arc::clone(&membership),
             heads: Arc::clone(&heads),
@@ -428,12 +438,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             buffer_bytes: READ_BUFFER,
             first_wait_millis: i64::try_from(node_config.janitor_every.as_millis())
                 .unwrap_or(i64::MAX),
-            predecessors: Some(predecessors),
+            predecessors: Some(Arc::clone(&predecessors)),
         },
-        {
-            let clock = Arc::clone(&clock);
-            Box::new(move || clock.now_millis())
-        },
+        &clock,
+        reaping::own_cover(config, role, predecessors, &ephemeral),
     );
     let dry_run = node_config.sweep.dry_run;
     let orphan_sweep = support::orphan_sweep(
@@ -476,9 +484,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         dead_logs: Some(dead_logs),
         orphan_sweep,
         loops,
+        early_state,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following: Some(following),
-        change_hook: Some(change_hook),
+        hooks: Some((change_hook, plugin_state)),
         membership,
         farewell,
         node_id: config.node_id.clone(),

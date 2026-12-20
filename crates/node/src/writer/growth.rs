@@ -45,7 +45,7 @@ impl WriterRole {
         records: &[WalRecord<'_>],
     ) -> Result<(), String> {
         self.hold_growth(slot, index)?;
-        self.committer
+        self.committer_for(slot)?
             .commit(slot.key(), slot.term(), records)
             .map(|_| ())
             .map_err(|e| format!("the write could not be made durable: {e}"))

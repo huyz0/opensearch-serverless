@@ -1,5 +1,8 @@
 //! The small reads and conversions a node start leans on.
+mod fleet_tick;
 mod ramp_feed;
+
+pub(super) use fleet_tick::FleetTick;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -149,6 +152,10 @@ impl IndexSource for DescriptorRoutes {
 /// far longer than a create takes between its join and its descriptor.
 const BUCKET_MEMBER_GRACE_MILLIS: i64 = 3_600_000;
 
+/// How long after its writer's lease lapsed a head naming a gone
+/// incarnation is left: far longer than a lease lives.
+const HEAD_GRACE_MILLIS: i64 = 3_600_000;
+
 /// The orphan-shard sweep, which the one node ranked to sweep runs once every
 /// `OSS_ORPHAN_SLICE_MS`; nothing for a budget of 0.
 pub(super) fn orphan_sweep(
@@ -173,9 +180,19 @@ pub(super) fn orphan_sweep(
             clock: Arc::new(move || u64::try_from(clock.now_millis()).unwrap_or(0)),
             buckets,
             bucket_grace_millis: BUCKET_MEMBER_GRACE_MILLIS,
+            register_slice: config.orphan_register_slice_budget,
+            head_grace_millis: HEAD_GRACE_MILLIS,
         },
         live,
     )
+}
+
+/// The members the dead-log thread sets, also given to creates that check
+/// every node serves `ebs` indices.
+pub(super) fn live_members(node: &mut crate::assemble::Config) -> Arc<LiveLeases> {
+    let live = Arc::new(LiveLeases::default());
+    node.fleet = Some(Arc::clone(&live));
+    live
 }
 
 /// The janitor's rhythm and switch and the hibernation threshold, from the
@@ -193,6 +210,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.commit_checkpoint_millis = config.commit_checkpoint_millis;
     node.commit_logged = config.commit_logged;
     node.node_packs = config.node_packs;
+    node.copy_gates = config.publish_after_copies.is_some();
     node.merge = config.merge.clone();
     node.geo = config.geo.fields;
     node.geo_max_buckets = config.geo.max_buckets;
@@ -245,72 +263,17 @@ pub(super) fn lease_writer(
     load: &Arc<crate::writer::LoadReport>,
     readiness: &Arc<crate::lifecycle::Readiness>,
 ) -> Box<dyn oss_writer::log::LeaseWrite> {
+    let weak = Arc::downgrade(membership);
+    load.renew_with(Box::new(move || {
+        if let Some(m) = weak.upgrade() {
+            m.request_renewal();
+        }
+    }));
     Box::new(
         crate::writer::MembershipLeaseWrite::new(Arc::clone(membership), lease)
             .with_load(Arc::clone(load))
             .with_readiness(Arc::clone(readiness)),
     )
-}
-
-/// What the renewal thread does for the fleet's sake: reports the node's
-/// load in the lease it renews, and hands idle shards off after a refresh.
-pub(super) struct FleetTick {
-    role: Arc<crate::writer::WriterRole>,
-    load: Arc<crate::writer::LoadReport>,
-    clock: Arc<dyn LeaseClock>,
-    ttl_millis: i64,
-    node_id: String,
-    ramp: Option<ramp_feed::RampFeed>,
-}
-
-impl FleetTick {
-    pub(super) fn new(
-        role: &Arc<crate::writer::WriterRole>,
-        load: Arc<crate::writer::LoadReport>,
-        clock: &Arc<dyn LeaseClock>,
-        config: &NodeConfig,
-    ) -> Self {
-        Self {
-            role: Arc::clone(role),
-            load,
-            clock: Arc::clone(clock),
-            ttl_millis: config.lease_ttl_millis,
-            // ALLOC: one id, once a node.
-            node_id: config.node_id.clone(),
-            ramp: None,
-        }
-    }
-
-    /// Lets the node judge its own slow start (see `ramp_feed`).
-    pub(super) fn with_ramp(
-        mut self,
-        readiness: &Arc<crate::lifecycle::Readiness>,
-        ledger: Option<&Arc<oss_blob::usage::Ledger>>,
-    ) -> Self {
-        self.ramp = ramp_feed::RampFeed::new(readiness, ledger);
-        self
-    }
-
-    /// Before a renewal: the load the lease is about to say.
-    pub(super) fn renewing(&self) {
-        let stats = self.role.shard_cap_stats();
-        self.load.set(stats.held, stats.max);
-        if let Some(feed) = &self.ramp {
-            feed.renewing();
-        }
-    }
-
-    /// After a refresh: hands idle shards to a member with room, and busy
-    /// shards to the node placement names once it has been a member for a
-    /// lease lifetime, each when set.
-    pub(super) fn refreshed(&self, membership: &Membership) {
-        let members = membership.current();
-        let now = self.clock.now_millis();
-        self.role
-            .hand_off(&members, now, self.ttl_millis, &self.node_id);
-        self.role
-            .hand_back(&members, now, self.ttl_millis, &self.node_id);
-    }
 }
 
 /// The lease this node first describes itself with.
@@ -326,7 +289,12 @@ pub(super) fn own_lease(
         crate::read_forward::BUILD_PREFIX,
         env!("CARGO_PKG_VERSION")
     ));
+    // A node serves `ebs` indices only where it writes the quorum log.
+    if config.quorum_log.is_some_and(|q| q.writes) {
+        lease.caps = oss_format::Caps::THIS_BUILD;
+    }
     lease.set_roles(config.roles.iter().map(|r| (*r).to_owned()));
+    lease.set_zone(config.zone.clone());
     lease.node_log = inherited.to_vec();
     lease
 }
@@ -472,7 +440,7 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
     readiness.stamping_ramp(config.reader_ramp.max > 0)
 }
 
-pub(super) use super::limits::{INCARNATION_WINDOW, REPLAY_BUFFER};
+pub(super) use super::limits::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};
 
 /// What `_nodes/stats` measures: the directory a file store keeps its blobs in
 /// and what `traffic` counts.

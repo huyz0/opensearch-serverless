@@ -33,3 +33,5 @@ crates/node/tests/warm_scale_evidence.rs   twin
 crates/node/tests/warm_interleaved_evidence.rs   twin
 crates/blob/tests/hedge_get_rustfs.rs            twin
 crates/node/tests/server/wildcard_rustfs.rs       twin
+crates/node/tests/ebs_state_role_boot.rs         twin
+crates/node/src/state_role/backup/scale_tests.rs  twin

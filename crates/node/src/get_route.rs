@@ -104,6 +104,12 @@ pub(crate) fn index_not_found(index: &str) -> RestError {
     )
 }
 
+/// The answer to a lookup that failed with `error`: 503 when the store
+/// could not answer it, so it is retried, else 400.
+pub(crate) fn lookup_failed(error: Exception) -> RestError {
+    RestError::exception(oss_writer::bulk::lookup_status(&error), error)
+}
+
 /// A boolean parameter, `default` when it is absent.
 fn flag(req: &Request<'_>, name: &str, default: bool) -> Result<bool, RestError> {
     match req.param(name).as_deref() {
@@ -325,7 +331,8 @@ impl GetService {
     ///
     /// # Errors
     ///
-    /// 404 for no index or alias; 400 for an alias of several indexes.
+    /// 404 for no index or alias; 400 for an alias of several indexes; 503
+    /// when the store could not answer the lookup.
     pub(crate) fn resolve(&self, name: &str) -> Result<IndexInfo, RestError> {
         match self.role.resolve_index(name, Purpose::Read) {
             Ok(Some(index)) if index.read_block => Err(RestError::exception(
@@ -338,7 +345,7 @@ impl GetService {
             )),
             Ok(Some(index)) => Ok(index),
             Ok(None) => Err(index_not_found(name)),
-            Err(e) => Err(RestError::exception(400, e)),
+            Err(e) => Err(lookup_failed(e)),
         }
     }
 
@@ -467,4 +474,18 @@ pub fn routes(router: Router, service: Arc<GetService>) -> Result<Router, RouteE
     #[cfg(feature = "reader")]
     let router = crate::mget_route::routes(router, &service)?;
     Ok(router)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // docs/specs/ebs-own-reopen AC-7
+    #[test]
+    fn a_lookup_the_store_did_not_answer_is_503_any_other_failure_400() {
+        let down = lookup_failed(oss_writer::bulk::lookup_unavailable("a", "down"));
+        assert_eq!(down.status(), 503);
+        let other = lookup_failed(Exception::new("illegal_argument_exception", "two"));
+        assert_eq!(other.status(), 400);
+    }
 }

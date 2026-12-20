@@ -1,4 +1,5 @@
-//! `GET /_serverless/ready` and `POST /_serverless/drain`.
+//! `GET /_serverless/ready`, `POST /_serverless/drain` and
+//! `GET /_serverless/drain`.
 //!
 //! Ported from the shell's `ServerlessReadyHandler` and
 //! `ServerlessDrainHandler`.
@@ -30,14 +31,50 @@ pub fn routes(
         &[],
         move |_: &mut Request<'_>, resp: &mut Response<'_>| ready(&probe, resp),
     )?;
-    router.route(
+    let watched = Arc::clone(&readiness);
+    let router = router.route(
         Method::Post,
         "/_serverless/drain",
         &[],
         move |_: &mut Request<'_>, resp: &mut Response<'_>| {
             drain(&readiness, settle, &events, resp)
         },
+    )?;
+    router.route(
+        Method::Get,
+        "/_serverless/drain",
+        &[],
+        move |_: &mut Request<'_>, resp: &mut Response<'_>| {
+            resp.send(200, JSON, drain_status(&watched, settle).as_bytes())
+        },
     )
+}
+
+/// How far the drain is: the evacuation's status when the node holds
+/// copies, else whether it drains and has settled. Every answer names
+/// `drained` and `evacuates`.
+fn drain_status(readiness: &Readiness, settle: Duration) -> String {
+    let settled = readiness.settled(settle);
+    if let Some(evacuation) = readiness.evacuation() {
+        return evacuation.status(settled);
+    }
+    // ALLOC: one short status body a request.
+    format!(
+        r#"{{"drained":{settled},"state":"{}","evacuates":false}}"#,
+        readiness.state()
+    )
+}
+
+/// With copies held, starts draining, then the evacuation, and answers its
+/// status; `None` when the node evacuates nothing.
+fn evacuate(readiness: &Readiness, settle: Duration, events: &Bus) -> Option<String> {
+    let evacuation = readiness.evacuation()?;
+    // Draining is set before the evacuation starts: the holder refuses
+    // every confirm request from here on. The answer says how far it is;
+    // a caller asks again until `drained` is true.
+    begin(readiness, events);
+    evacuation.start();
+    Some(evacuation.status(readiness.settled(settle)))
 }
 
 fn ready(readiness: &Readiness, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -55,6 +92,9 @@ fn drain(
     events: &Bus,
     resp: &mut Response<'_>,
 ) -> Result<(), RestError> {
+    if let Some(status) = evacuate(readiness, settle, events) {
+        return resp.send(200, JSON, status.as_bytes());
+    }
     if !begin(readiness, events) {
         return resp.send(200, JSON, br#"{"drained":false,"already":true}"#);
     }
@@ -113,5 +153,73 @@ mod tests {
         assert!(begin(&readiness, &bus));
         assert!(!begin(&readiness, &bus));
         assert_eq!(*rec.0.lock().unwrap(), ["node.stopping"]);
+    }
+
+    /// Records each start and whether the node drained by then.
+    struct Fake {
+        readiness: Arc<Readiness>,
+        starts: Mutex<Vec<bool>>,
+    }
+
+    impl super::super::Evacuate for Fake {
+        fn start(&self) {
+            let draining = self.readiness.state() == "draining";
+            self.starts.lock().unwrap().push(draining);
+        }
+
+        fn status(&self, settled: bool) -> String {
+            format!("status settled={settled}")
+        }
+    }
+
+    // docs/specs/ebs-drain AC-12
+    #[test]
+    fn a_drain_with_copies_starts_draining_before_the_evacuation_and_answers_its_status() {
+        let readiness = Arc::new(Readiness::new());
+        let fake = Arc::new(Fake {
+            readiness: Arc::clone(&readiness),
+            starts: Mutex::default(),
+        });
+        let bus = Bus::default();
+        assert_eq!(evacuate(&readiness, Duration::ZERO, &bus), None);
+        assert!(readiness.ready(), "nothing to evacuate: the caller drains");
+        assert!(readiness.set_evacuation(fake.clone()));
+        assert!(!readiness.set_evacuation(fake.clone()), "set once");
+        let long = Duration::from_secs(3600);
+        assert_eq!(
+            evacuate(&readiness, long, &bus).as_deref(),
+            Some("status settled=false"),
+            "not settled: the lease may still say search"
+        );
+        assert_eq!(drain_status(&readiness, long), "status settled=false");
+        assert_eq!(
+            evacuate(&readiness, Duration::ZERO, &bus).as_deref(),
+            Some("status settled=true")
+        );
+        assert_eq!(
+            *fake.starts.lock().unwrap(),
+            [true, true],
+            "each start comes after draining is set; the evacuation starts once itself"
+        );
+    }
+
+    // docs/specs/ebs-drain AC-12
+    #[test]
+    fn without_copies_the_drain_status_says_drained_once_draining_has_settled() {
+        let readiness = Readiness::new();
+        let long = Duration::from_secs(3600);
+        assert_eq!(
+            drain_status(&readiness, Duration::ZERO),
+            r#"{"drained":false,"state":"ready","evacuates":false}"#
+        );
+        assert!(readiness.start_draining());
+        assert_eq!(
+            drain_status(&readiness, long),
+            r#"{"drained":false,"state":"draining","evacuates":false}"#
+        );
+        assert_eq!(
+            drain_status(&readiness, Duration::ZERO),
+            r#"{"drained":true,"state":"draining","evacuates":false}"#
+        );
     }
 }

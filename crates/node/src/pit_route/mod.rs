@@ -311,6 +311,9 @@ fn capture_refusal(index: &str, e: CaptureError) -> RestError {
         )),
         CaptureError::Restoring => refuse(503, "cluster_block_exception", e.to_string()),
         CaptureError::Unsupported(why) => unsupported(why),
+        CaptureError::OnNodeDisks => unsupported(format!(
+            "[{index}] keeps its segments on node disks (index.serverless.storage.mode [ebs]), whose holders keep only the newest commits, so a point in time or a scroll over it is not supported; page with search_after"
+        )),
         CaptureError::NothingPublished(shard) => refuse(
             409,
             "nothing_published",

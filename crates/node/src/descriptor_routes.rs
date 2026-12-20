@@ -9,7 +9,7 @@ use std::sync::Arc;
 use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, Target};
 use oss_rest::Exception;
-use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose, WriteBlock};
+use oss_writer::bulk::{IndexGate, IndexInfo, ItemResult, Owner, Planned, Purpose, WriteBlock};
 use oss_writer::mapping::Mapping;
 use oss_writer::mapping::json::{Json, parse};
 
@@ -93,6 +93,107 @@ fn split_max_bytes(settings: &[(String, Json)]) -> Option<u64> {
     }
 }
 
+/// `index.serverless.copies.min`, flat or nested, when set and within the
+/// setting's bounds.
+///
+/// An index on node disks (`on_disks`) takes its own count, never the
+/// cluster's, and never fewer than two (docs/specs/ebs-accept).
+fn min_copies(settings: &[(String, Json)], on_disks: bool) -> Option<usize> {
+    let own = count(settings, &crate::copies_setting::INDEX_MIN_COPIES);
+    if on_disks {
+        let floor = crate::copies_setting::EBS_MIN_COPIES;
+        return Some(own.map_or(floor, |n| n.max(floor)));
+    }
+    own
+}
+
+/// The count `setting` names, flat or nested, when set and within its bounds.
+fn count(settings: &[(String, Json)], setting: &oss_types::settings::IntSetting) -> Option<usize> {
+    let value = settings
+        .iter()
+        .find(|(k, _)| k == setting.key())
+        .map(|(_, v)| v)
+        .or_else(|| nested(settings, setting.key()))?;
+    match value {
+        Json::Num(text) | Json::Str(text) => setting
+            .parse(text.trim())
+            .ok()
+            .and_then(|v| usize::try_from(v).ok()),
+        _ => None,
+    }
+}
+
+/// The value of `key`, flat or nested, when present.
+pub(crate) fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
+    settings
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .or_else(|| nested(settings, key))
+}
+
+/// Whether the settings name a storage mode other than `hybrid`: any value
+/// present that is not the text `hybrid` counts, so an unreadable mode
+/// never relaxes what the index needs (docs/specs/ebs-opt-in).
+pub(crate) fn off_hybrid(settings: &[(String, Json)]) -> bool {
+    value_of(settings, crate::copies_setting::STORAGE_MODE.key()).is_some_and(|v| match v {
+        // A null names no mode, as `oss_format::off_hybrid` reads it.
+        Json::Null => false,
+        Json::Str(text) => text.trim() != "hybrid",
+        _ => true,
+    })
+}
+
+/// [`off_hybrid`] of a descriptor's settings JSON, as every reader of the
+/// stored mode judges it (`oss_format::off_hybrid`): unparseable settings
+/// that name the key count as off hybrid.
+pub(crate) fn storage_off_hybrid(settings: &[u8]) -> bool {
+    oss_format::off_hybrid(settings)
+}
+
+/// The index's own gate mode: always enforce for an index whose storage
+/// mode is not `hybrid` (its copies are its durability), else
+/// `index.serverless.copies.publish_gate` when set to a value it takes.
+fn copy_gate(settings: &[(String, Json)], on_disks: bool) -> Option<IndexGate> {
+    use crate::copies_setting::INDEX_PUBLISH_GATE;
+    if on_disks || off_hybrid(settings) {
+        return Some(IndexGate::Enforce);
+    }
+    let Json::Str(text) = value_of(settings, INDEX_PUBLISH_GATE.key())? else {
+        return None;
+    };
+    match INDEX_PUBLISH_GATE.parse(text.trim()) {
+        Ok("off") => Some(IndexGate::Off),
+        Ok("observe") => Some(IndexGate::Observe),
+        Ok("enforce") => Some(IndexGate::Enforce),
+        _ => None,
+    }
+}
+
+/// `index.unassigned.node_left.delayed_timeout` in a descriptor's settings
+/// JSON, milliseconds, when set to a time value.
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub(crate) fn index_node_left_delayed_millis(settings: &[u8]) -> Option<u64> {
+    const KEY: &str = "index.unassigned.node_left.delayed_timeout";
+    let Ok(Json::Obj(members)) = parse(settings) else {
+        return None;
+    };
+    match value_of(&members, KEY)? {
+        Json::Str(text) => crate::time_value::time_millis(KEY, text.trim()).ok(),
+        _ => None,
+    }
+}
+
+/// `index.serverless.copies.min` in a descriptor's settings, when set and
+/// within bounds; on an `ebs` index, its own count floored at two.
+pub(crate) fn index_min_copies(record: &IndexRecord<'_>) -> Option<usize> {
+    let on_disks = oss_format::on_node_disks(record);
+    match parse(record.settings) {
+        Ok(Json::Obj(members)) => min_copies(&members, on_disks),
+        _ => on_disks.then_some(crate::copies_setting::EBS_MIN_COPIES),
+    }
+}
+
 /// Whether the boolean setting `key` is `true`, as a bool or as text, flat or nested.
 fn is_on(settings: &[(String, Json)], key: &str) -> bool {
     let value = settings
@@ -152,25 +253,39 @@ fn nested<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
 impl DescriptorRoutes {
     /// What `name` stands for, in one register read when no cache holds
     /// it: an index, or with a `purpose`, the member of an alias it picks.
-    fn lookup(&self, name: &str, purpose: Option<Purpose>) -> Result<Option<IndexInfo>, Exception> {
+    /// With `strict`, a read the store did not answer is an error, never none.
+    fn lookup(
+        &self,
+        name: &str,
+        purpose: Option<Purpose>,
+        strict: bool,
+    ) -> Result<Option<IndexInfo>, Exception> {
         let stamp = match self.cache.as_deref().map(|c| c.lookup(name)) {
             Some(Lookup::Hit(info)) => return Ok(Some(info)),
             Some(Lookup::Miss(stamp)) => Some(stamp),
             Some(Lookup::Uncached) | None => None,
         };
-        self.read_index(name, purpose, stamp)
+        self.read_index(name, purpose, strict, stamp)
     }
 
     fn read_index(
         &self,
         name: &str,
         purpose: Option<Purpose>,
+        strict: bool,
         stamp: Option<Stamp>,
     ) -> Result<Option<IndexInfo>, Exception> {
         // ALLOC: one buffer a lookup, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let Ok(held) = self.descriptors.resolve(name, &mut buf) else {
-            return Ok(None);
+        let held = match self.descriptors.resolve(name, &mut buf) {
+            Ok(held) => held,
+            // A write never takes a store that did not answer for a missing
+            // index, which it would try to create (docs/specs/ebs-own-reopen).
+            Err(oss_meta::MetaError::Blob(e)) if strict => {
+                // ALLOC: error path; one message.
+                return Err(oss_writer::bulk::lookup_unavailable(name, &e.to_string()));
+            }
+            Err(_) => return Ok(None),
         };
         match held.target {
             Target::Index(record) => {
@@ -196,7 +311,7 @@ impl DescriptorRoutes {
                     return Ok(None);
                 };
                 let member = doc_alias::member(&alias, purpose)?;
-                self.lookup(member, None)
+                self.lookup(member, None, true)
             }
             Target::Alias(_) | Target::Absent => Ok(None),
         }
@@ -205,11 +320,11 @@ impl DescriptorRoutes {
 
 impl Routes for DescriptorRoutes {
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        self.lookup(name, None).ok().flatten()
+        self.lookup(name, None, false).ok().flatten()
     }
 
     fn resolve(&self, name: &str, purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
-        self.lookup(name, Some(purpose))
+        self.lookup(name, Some(purpose), true)
     }
 
     fn cached(&self, name: &str) -> Option<IndexInfo> {
@@ -284,7 +399,13 @@ fn descriptor_info(
         write_block: write_block(&settings),
         read_block: is_on(&settings, "index.blocks.read"),
         split_max_bytes: split_max_bytes(&settings),
+        min_copies: min_copies(&settings, oss_format::on_node_disks(record)),
+        spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
+        copy_gate: copy_gate(&settings, oss_format::on_node_disks(record)),
         merge: crate::writer::merging::policy::policy(|key| scalar(&settings, key)),
+        // Unparseable settings count as quorum-logged, as the opener reads them.
+        ebs: crate::write_log::storage_quorum_logged(record.settings),
+        on_disks: oss_format::on_node_disks(record),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };
@@ -367,6 +488,10 @@ impl crate::search::LayoutSource for DescriptorRoutes {
         Routes::index(self, index).map(|info| info.layout)
     }
 }
+
+#[cfg(test)]
+#[path = "descriptor_routes_write_log_tests.rs"]
+mod write_log_tests;
 
 #[cfg(test)]
 #[path = "descriptor_routes_tests.rs"]

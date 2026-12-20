@@ -315,3 +315,19 @@ fn ascii_and_mixed_strings_round_trip_on_the_same_bytes() {
     buf.pop();
     assert!(Input::new(&buf).string("a string").is_err());
 }
+
+#[test]
+fn a_reserve_grows_the_buffer_once_and_never_past_the_limit() {
+    let mut buf = Vec::new();
+    let mut out = Output::new(&mut buf, 1_000);
+    out.byte(1).unwrap();
+    out.reserve(900).unwrap();
+    assert!(out.reserve(1_000).is_err(), "past the limit");
+    out.bytes(&[7u8; 900]).unwrap();
+    assert_eq!(out.len(), 901);
+    assert!(
+        buf.capacity() >= 901 && buf.capacity() < 1_802,
+        "{}",
+        buf.capacity()
+    );
+}

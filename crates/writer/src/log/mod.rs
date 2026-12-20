@@ -14,7 +14,9 @@ mod epochs;
 mod fence;
 mod hedge;
 mod keeper;
+pub mod quorum;
 pub mod settings;
+mod span;
 mod store;
 mod takeover;
 mod window;
@@ -25,13 +27,16 @@ use oss_blob::BlobError;
 use oss_format::FormatError;
 
 pub use committer::{
-    AckTimings, CommitError, CommitterConfig, EpochLease, NodeLogCommitter, PinId, PinLapsed,
-    Position, Refusal, ShardAdmission, Staged,
+    AckTimings, CommitError, CommitterConfig, EpochLease, NodeLogCommitter, OwnReopen, PinId,
+    PinLapsed, Position, Refusal, ShardAdmission, Staged,
 };
 pub use hedge::{HedgeOutcome, Spawn, ThreadPerPut};
 pub use keeper::{LeaseKeeper, LeaseWrite, RenewError};
 pub use store::{HEADER_PROBE_BYTES, MAX_READ_BYTES, NodeLogStore};
-pub use takeover::{BodyCache, LeaseReader, MAX_REFENCES, NodeLogTakeover, TakeoverError};
+pub use takeover::{
+    BodyCache, Forgot, LeaseReader, MAX_REFENCES, NodeLogTakeover, OwnEpochs, QuorumReads,
+    QuorumSource, SealTimeout, TakeoverError,
+};
 
 /// A lease's epoch, trim point or landed hint as a number of the log;
 /// a lease never holds a negative one.

@@ -1,5 +1,7 @@
 # The coordinator counts the bytes it exchanges with peers by zone
 
+**Retired** (2026-12-10, [ebs-cost-meter](../ebs-cost-meter/SPEC.md)): nothing called `ZoneMeter` outside its tests, and the transport client's exchange tap now counts every peer call once, so a second recorder would count twice. The text below is kept for history.
+
 ## Serves
 
 Parity plan R12.4 follow-up (zones): the meter in `oss-cluster::zones` counts nothing until a caller records into it; the coordinator is the first caller, on every shard call of a fan-out.

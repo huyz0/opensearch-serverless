@@ -31,6 +31,27 @@ impl<'a> Output<'a> {
         self.buf
     }
 
+    /// Makes room for `additional` more bytes at once, never past the
+    /// limit, so a message whose size is known grows its buffer once
+    /// instead of doubling it.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] when `additional` bytes would pass the limit.
+    pub fn reserve(&mut self, additional: usize) -> Result<(), WireError> {
+        let wanted = self.buf.len().saturating_add(additional);
+        if wanted > self.limit {
+            return Err(WireError::too_large(
+                "a transport message",
+                self.limit,
+                wanted,
+            ));
+        }
+        // ALLOC: the caller's buffer, once, never past `limit`.
+        self.buf.reserve_exact(additional);
+        Ok(())
+    }
+
     /// `write(byte[])`: raw bytes, no length.
     ///
     /// # Errors

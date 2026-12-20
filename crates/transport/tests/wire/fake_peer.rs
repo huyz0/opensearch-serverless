@@ -33,6 +33,7 @@ fn fake(script: impl FnOnce(TcpStream) + Send + 'static) -> PeerId {
     PeerId {
         address,
         ephemeral_id: None,
+        zone: None,
     }
 }
 
@@ -255,7 +256,7 @@ fn a_peer_that_never_answers_its_handshake_is_unreached() {
     assert_eq!(client.sockets(), 0);
 }
 
-/// docs/specs/host-loss-writes AC-1: a timeout after the request was sent
+/// docs/specs/zone-loss-takeover Z2: a timeout after the request was sent
 /// may have reached the handler, so it is `Timeout`, never `Unreached`.
 #[test]
 fn a_request_sent_and_never_answered_is_a_timeout_not_unreached() {
@@ -276,7 +277,7 @@ fn a_request_sent_and_never_answered_is_a_timeout_not_unreached() {
     ));
 }
 
-/// docs/specs/host-loss-writes AC-3: a wait the caller gives up ends with
+/// docs/specs/zone-loss-takeover Z5: a wait the caller gives up ends with
 /// the timeout's answer at the next check, long before the deadline, and
 /// one that never gives up waits the deadline out.
 #[test]
@@ -314,7 +315,7 @@ fn a_call_given_up_ends_as_a_timeout_before_its_deadline() {
     }
 }
 
-/// docs/specs/host-loss-writes AC-3: a peer that accepts and never answers
+/// docs/specs/zone-loss-takeover Z5: a peer that accepts and never answers
 /// its handshake is given up on at the next check, as unreached: nothing
 /// was sent.
 #[test]
@@ -340,7 +341,7 @@ fn a_handshake_given_up_ends_unreached_before_its_deadline() {
     assert_eq!(client.sockets(), 0);
 }
 
-/// docs/specs/host-loss-writes AC-3: a call waiting for room while another
+/// docs/specs/zone-loss-takeover Z5: a call waiting for room while another
 /// call's open to the same peer hangs gives up too, as unreached.
 #[test]
 fn a_call_waiting_for_room_gives_up_unreached() {

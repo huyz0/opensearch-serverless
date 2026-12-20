@@ -14,10 +14,16 @@ pub(crate) struct EpochState {
     pub(crate) retained: BTreeMap<ShardKey, Vec<OrdinalRange>>,
     /// The term each shard was confirmed at for this epoch.
     pub(crate) admitted: BTreeMap<ShardKey, i64>,
-    /// The slot after the last that landed.
+    /// The slot the next window takes: after the last that landed, or
+    /// after a quorum window whose outcome is unknown and stays pending.
     pub(crate) next: u64,
     /// Whether this node still writes it.
     pub(crate) writing: bool,
+    /// Whether it is closed on the register: its entries are read as a
+    /// successor reads them, never unsealed (docs/specs/ebs-own-reopen).
+    pub(crate) closed: bool,
+    /// The bytes of its entries, for the bytes its trim point holds.
+    pub(crate) span: super::span::Span,
 }
 
 impl Default for EpochState {
@@ -31,6 +37,8 @@ impl Default for EpochState {
             admitted: BTreeMap::new(),
             next: 0,
             writing: true,
+            closed: false,
+            span: super::span::Span::default(),
         }
     }
 }

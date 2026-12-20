@@ -6,17 +6,26 @@ src/log/fence.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/n
 src/log/hedge.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogStore.java@429b4cbc	appendHedged and its read-back; Spawn in place of an Executor
 src/log/committer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	commit, enqueue, flushQueued, awaitLanded; records encoded once on the caller's thread
 src/log/committer/write.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	write and openEpoch; admissions one after another (NodeLogAdmissions' concurrency is a later piece)
+src/log/committer/outcome.rs	new		the one table of what an append outcome does to its epoch, shared by the S3 and quorum logs (docs/specs/ebs-quorum-writer)
+src/log/committer/backend.rs	new		where a committer writes its windows: the S3 log or the quorum log (docs/specs/ebs-quorum-writer)
+src/log/committer/held.rs	new		the bytes the log holds for unpublished shards, and the epoch roll past a bound (docs/specs/ebs-accept)
 src/log/committer/write_tests.rs	new		tests for a window whose epoch state is gone
 src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	onPublished (with pins), lastPosition, unpublishedRuns, forget, positions, takeComplete, trimPoint
 src/log/committer/pin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogPins.java@429b4cbc	pin, heldRuns, expire, close (unpin), keptBelow; a pin also lapses past a bound of log blobs, beyond the Java
 src/log/window.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogWindow.java@429b4cbc	the window, with its landed latch as a mutex and condvar
 src/log/epochs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogEpochState.java@429b4cbc	with the pins' retained runs
+src/log/span.rs	new		an epoch's landed bytes with marks, for the bytes at or above its trim point (docs/specs/ebs-accept)
 src/log/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogSettings.java@429b4cbc	window, max bytes and records, hedge delay, idle flush; admission concurrency comes with concurrent admissions
 src/log/committer/join.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	joinAll and join
 src/log/committer/types.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	EpochLease, ShardAdmission, Position; the errors as one enum
 src/log/keeper.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/NodeLogWriter.java@429b4cbc	renew, deleteBehind, withInherited and the lease lock; LeaseWriter as the LeaseWrite trait; pins and flushQueued are the caller's
 src/log/takeover.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogTakeover.java@429b4cbc	fenceAll, ends, named, unfenced and LeaseReader; reading records is a later piece
 src/log/takeover/read.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogTakeover.java@429b4cbc	forEachRecord, forEachRecordAfter, forEachRecordIn, maxSeqNoOf, holds, header and body caches; records stream to a consumer
+src/log/takeover/entries.rs	new		where a successor reads a predecessor's entries: the S3 log or the quorum log's replicas; no Java counterpart
+src/log/takeover/quorum.rs	new		a predecessor's quorum log read by a successor: open epochs closed, whole entries from one replica at a time; no Java counterpart (the Java shell logs to S3 only)
+src/log/takeover/quorum/forget.rs	new		a dead node's closed quorum epochs dropped from its register once a reaper judged them published (docs/specs/ebs-quorum-upkeep U3); no Java counterpart
+src/log/takeover/quorum/scan.rs	new		a quorum log's entries as the takeover reads them, and the running index derived from them at fence (docs/specs/ebs-quorum-index I2); no Java counterpart
+src/log/takeover/quorum/choice.rs	new		which replica a quorum takeover reader asks first (measured read time) and reads sized to the run a take reads (docs/specs/ebs-quorum-index I4); no Java counterpart
 src/log/committer/timings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitTimings.java@429b4cbc	
 src/index/mod.rs	new		the shard engine's module: re-exports and the default request conditions
 src/index/plan.rs	port	server/src/main/java/org/opensearch/index/engine/IndexingStrategyPlanner.java@429b4cbc	planOperationAsPrimary of IndexingStrategyPlanner and DeletionStrategyPlanner; VersionConflictEngineException's messages; DocWriteRequest.validateSeqNoBasedCASParams and IndexRequest.validate's version checks
@@ -38,8 +47,10 @@ src/bulk/run.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/do
 src/bulk/response.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkItemResponse.java@429b4cbc	the bulk response body: took, errors and each item's result or failure
 src/publish/mod.rs	new		the publish module's exports
 src/publish/error.rs	new		the publish error type
+src/publish/gate.rs	new		the copy gate before every commit-register swap (docs/specs/ebs-copy-confirm)
 src/publish/blob.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java	a segment blob as a streamed PUT body
 src/publish/names.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java	the segment name of a Lucene file (IndexFileNames.parseSegmentName)
+src/publish/own_files.rs	new		a commit's fresh files as a ranged-read source over the publisher's directory, so the node keeps its own copy of an ebs commit with no GET; the shell has no node-disk copies
 src/publish/publisher.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java@429b4cbc	publishCommit: fence, upload fresh files by segment, swap the register; staging in staging.rs and checkpoint.rs, node packs and buckets not ported
 src/mapping_growth/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/MappingGrowthPath.java	growMapping: per-index coalescing of additions, one swap for the batch, a failed batch requeued; the node's reconciler refresh is not ported
 src/mapping_growth/attempts.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/MappingGrowthPath.java	growMappingBy: five attempts, jittered backoff min(500, 20 << min(attempt, 6)), uuid check, the descriptor swap
@@ -118,7 +129,32 @@ src/index/shard/percolate.rs	new		the shard parse with a percolator query check 
 src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the index a bulk item names resolved once a request, an alias standing for its write index, and the missing-index and require_alias refusals split from run.rs
 src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
 src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
+src/log/quorum/mod.rs	new		the quorum write log's writer side: seams, settings, outcomes (docs/specs/ebs-quorum-writer); no Java counterpart
+src/log/quorum/close.rs	new		closing a quorum log epoch: seal on the fragment, a seal quorum's L, closed(L) in the register; no Java counterpart
+src/log/quorum/own.rs	new		the node's own earlier quorum epochs closed before the next opens; a deposed process stops; no Java counterpart
+src/log/quorum/close/recover.rs	new		recovery inside a sealed quorum log epoch: lagging replicas filled from their own last entry
+src/log/quorum/open.rs	new		opening a quorum log epoch: register rules, peers, incarnations, one register write
+src/log/quorum/send.rs	new		one quorum append: the own copy, peer runs from where each is, the wait for a write quorum
+src/log/quorum/pick.rs	new		the quorum log's peers by rendezvous, one in each of two other zones
+src/log/quorum/roll.rs	new		rolling a quorum log epoch past a peer behind for roll_after, onto a set that answered first
+src/log/quorum/degraded.rs	new		ending a quorum log epoch whose peers share one zone once two other zones are back, so the next open is on three zones
+src/log/quorum/idle_roll.rs	new		rolling an idle quorum log epoch past a peer gone from the live leases or left behind, from the committer's upkeep
+src/log/quorum/plan.rs	new		a peer's run read back from the own journal on the peer's thread, then the new frame
+src/log/quorum/workers.rs	new		one thread a replica of the fragment, one run out at a time each
+src/log/quorum/stats.rs	new		the quorum log writer's counters
+tests/it/quorum_log.rs	new		the quorum log's writer side over three real replicas, with faults at peers and register
+tests/it/quorum_log/rig.rs	new		the quorum log tests' rig: replicas in temporary directories, a faulty peer link, a fleet, a register
+tests/it/quorum_log/opens.rs	new		opening quorum log epochs: zones, the own replica, the register's rules
+tests/it/quorum_log/roll.rs	new		rolling past a failing peer: when it rolls, onto which set, and when it does not
+tests/it/quorum_log/roll_take.rs	new		takeovers after and racing a roll, a roll's register calls, many rolls with forgets
+tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs
+tests/it/quorum_log/committer.rs	new		the committer on the quorum log: landing, pending slots, an ended epoch, nothing to the lease or S3
+src/log/quorum/forget.rs	new		this process's complete quorum epochs dropped from its register; no Java counterpart (the Java shell logs to S3 only)
 src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
 src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
 src/admission/limiter/tests.rs	new		the limiter's admission, cuts, growth and refusals, tests only
+src/log/quorum/reopen.rs	new		ending the epoch being written, or asking the append path to, and pacing its close, so a shard of this process reopens from its own log
+src/log/committer/reopen.rs	new		whether a shard this process let go of may reopen from its own log, closing the epochs that hold its entries first
 tests/it/registers_on_state.rs	new		commit register, takeover head writes and bucket registers on a state store
+src/publish/claim.rs	new		a take's claim of a gated shard's register: the published commit swapped back in under the taker's term
+tests/it/publish_claim.rs	new		a take's claim swaps the published commit in under its term after the gate kept it, fencing the old writer

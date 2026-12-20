@@ -127,6 +127,8 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
             Arc::new(DescriptorIncarnation::new(Arc::clone(&descriptors))),
             Duration::from_secs(600),
         );
+    // No copy gates here: shards on node disks are taken all the same.
+    role.take_on_disks_ungated();
     if opener {
         let mut inner = HeadOpener::new(
             Arc::clone(&heads),
@@ -158,19 +160,8 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
 
 fn info(name: &str, uuid: &str) -> IndexInfo {
     IndexInfo {
-        name: name.into(),
         uuid: uuid.into(),
-        shards: 1,
-        layout: None,
-        partition_size: 1,
-        routing_shards: 1,
-        routing_required: false,
-        write_block: Default::default(),
-        read_block: false,
-        split_max_bytes: None,
-        default_pipeline: None,
-        final_pipeline: None,
-        merge: Default::default(),
+        ..super::writer_role::info(name, 1)
     }
 }
 
@@ -178,7 +169,7 @@ fn create(r: &Rig, name: &str, uuid: &str) {
     create_with(r, name, uuid, b"{}");
 }
 
-fn create_with(r: &Rig, name: &str, uuid: &str, settings: &[u8]) {
+pub(super) fn create_with(r: &Rig, name: &str, uuid: &str, settings: &[u8]) {
     create_mapped(r, name, uuid, settings, MAPPING);
 }
 

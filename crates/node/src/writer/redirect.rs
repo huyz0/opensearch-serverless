@@ -426,13 +426,14 @@ mod leaving_tests {
 
     #[test]
     fn a_group_waiting_for_a_leaver_reads_the_head_a_handful_of_times() {
+        let wait = LEAVING_WAIT;
         let mut waited = std::time::Duration::ZERO;
         let mut reads = 1u32;
-        while waited < LEAVING_WAIT {
+        while waited < wait {
             waited = waited.saturating_add(leaving_pause(reads - 1));
             reads += 1;
         }
-        assert!(reads <= 12, "{reads} reads of the head in {LEAVING_WAIT:?}");
+        assert!(reads <= 12, "{reads} reads of the head in {wait:?}");
         assert_eq!(leaving_pause(0), LEAVING_PAUSE);
         assert_eq!(leaving_pause(40), LEAVING_PAUSE_MAX);
     }

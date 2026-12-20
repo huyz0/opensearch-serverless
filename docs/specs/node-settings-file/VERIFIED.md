@@ -16,3 +16,4 @@ Run on 2026-12-15 in a Linux sandbox: `cargo test -p oss-node --all-features --l
 - AC-12: `a_node_starts_from_a_file_and_an_argument_alone`
 - AC-13: `python3 scripts/check-node-settings.py` and the four planted cases in `scripts/selftest-checks.py`
 - AC-14: `a_file_over_the_cap_is_refused_unread`, `a_file_deeper_than_the_cap_is_refused`, `what_stock_refuses_is_refused`
+- AC-15: `a_settings_file_and_an_argument_turn_the_role_on`, `a_node_local_key_is_set_by_the_file_or_an_argument_under_its_own_key`, `no_state_setting_is_dynamic_so_only_the_file_sets_it`

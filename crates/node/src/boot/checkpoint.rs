@@ -5,14 +5,15 @@ mod global;
 mod offline;
 mod relay;
 use super::{
-    AuthConfig, Authenticator, BootError, CachedTransportSecrets, Client, ClientConfig, LeaseClock,
-    Membership, NodeConfig, Registry, SystemClock, TransportSecretStore, cluster,
+    AuthConfig, Authenticator, BootError, CachedTransportSecrets, LeaseClock, Membership,
+    NodeConfig, Registry, SystemClock, TransportSecretStore, cluster,
 };
 use oss_blob::{
     branch::live::{LiveStore, Partitions, WIDE},
     state::StateStore,
 };
 use oss_format::{MAX_LEASE_BYTES, NodeLease};
+use oss_transport::client::{Client, ClientConfig};
 use oss_transport::{
     actions::lease::{MAX_VIEW_LEASES, ViewResponse},
     auth::{identity, sender_of},
@@ -160,6 +161,7 @@ impl Channel {
                 .map_err(|_| "invalid checkpoint peer address")?,
             // ALLOC: one ephemeral identifier from a bounded lease.
             ephemeral_id: Some(lease.ephemeral_id.clone()),
+            zone: lease.zone().map(std::sync::Arc::from),
         };
         let recipient = identity(&lease.node_id, &lease.ephemeral_id);
         let signature = self
@@ -287,12 +289,13 @@ impl Fleet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boot::{TransportConfig, TransportServer, transport::describe};
+    use crate::boot::{TransportServer, transport::describe};
     use crate::meta_registers::MetaRegisters;
     use oss_blob::BlobStore;
     use oss_blob::{Emulator, SwapOutcome};
     use oss_cluster::LeaseConfig;
     use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+    use oss_transport::server::ServerConfig as TransportConfig;
 
     #[test]
     fn branch_checkpoint_proves_the_first_new_slot_over_two_signed_connections() {

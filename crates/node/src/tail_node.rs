@@ -6,6 +6,7 @@
 //! here exists and the write path and searches are as they were.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -51,6 +52,8 @@ impl<L: Leases> LiveWriters for LeaseWriters<L> {
             address: lease.address.parse::<SocketAddr>().ok()?,
             // ALLOC: one id a lookup.
             ephemeral_id: lease.ephemeral_id.clone(),
+            // ALLOC: the zone's name, one a lookup.
+            zone: lease.zone().map(std::sync::Arc::from),
         })
     }
 }
@@ -173,6 +176,14 @@ struct Sink {
     serve: Arc<TailServe>,
     keep: Arc<TailKeep>,
     push: Arc<TailPush>,
+    /// Refreshes answered from the tail, and refreshes that fell back to a
+    /// publish, whatever it then did.
+    from_tail: AtomicU64,
+    fell_back: AtomicU64,
+    /// Pressed shards whose staged commit was written, and pressed shards
+    /// published in full.
+    pressure_flushes: AtomicU64,
+    pressure_publishes: AtomicU64,
 }
 
 impl TailSink for Sink {
@@ -195,6 +206,50 @@ impl TailSink for Sink {
         self.push
             .await_search_nodes(uuid, shard, crate::tail_await::WAIT, grants)
             && !self.keep.unheld(uuid, shard)
+    }
+
+    fn refreshed(&self, from_tail: bool) {
+        let counter = if from_tail {
+            &self.from_tail
+        } else {
+            &self.fell_back
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn pressed(&self) -> Vec<crate::tail_keep::Pressed> {
+        self.keep.pressed()
+    }
+
+    fn holds_through(&self, uuid: &str, shard: u32, through: i64) -> bool {
+        self.keep.holds_through(uuid, shard, through)
+    }
+
+    fn relieved(&self, flushed: bool) {
+        let counter = if flushed {
+            &self.pressure_flushes
+        } else {
+            &self.pressure_publishes
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn stats_json(&self) -> Option<String> {
+        let k = self.keep.stats();
+        // ALLOC: one short JSON object, per stats call.
+        Some(format!(
+            "{{\"kept\":{{\"records\":{},\"bytes\":{},\"high_records\":{},\"high_bytes\":{}}},\"unheld_shards\":{},\"dropped\":{},\"refreshes\":{{\"from_tail\":{},\"fell_back\":{}}},\"pressure_flushes\":{},\"pressure_publishes\":{}}}",
+            k.records,
+            k.bytes,
+            k.high_records,
+            k.high_bytes,
+            k.unheld_shards,
+            k.dropped,
+            self.from_tail.load(Ordering::Relaxed),
+            self.fell_back.load(Ordering::Relaxed),
+            self.pressure_flushes.load(Ordering::Relaxed),
+            self.pressure_publishes.load(Ordering::Relaxed),
+        ))
     }
 }
 
@@ -364,6 +419,10 @@ pub fn wire<S: oss_blob::BlobStore + 'static>(
         serve,
         keep: Arc::clone(&keep),
         push: Arc::clone(&push),
+        from_tail: AtomicU64::new(0),
+        fell_back: AtomicU64::new(0),
+        pressure_flushes: AtomicU64::new(0),
+        pressure_publishes: AtomicU64::new(0),
     }));
     let timer = FlushTimer::spawn(move || push.flush(), parts.flush_every);
     let visibility = VisibilityHandle {

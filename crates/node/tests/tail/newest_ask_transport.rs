@@ -151,6 +151,7 @@ fn asker(server: &oss_transport::server::Server, live: bool) -> impl NewestSourc
         Live(live.then(|| LiveWriter {
             address: server.address(),
             ephemeral_id: "eph".into(),
+            zone: None,
         })),
     )
 }
@@ -214,6 +215,7 @@ fn a_signature_the_writer_does_not_accept_is_no_answer() {
             address: server.address(),
             // Not the process the writer is.
             ephemeral_id: "another".into(),
+            zone: None,
         })),
     );
     assert_eq!(wrong.newest("logs", "u1", 0, "node-1"), None);

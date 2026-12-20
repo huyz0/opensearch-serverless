@@ -62,6 +62,9 @@ pub fn cap_per_minute(members: usize) -> usize {
 #[derive(Debug, Default)]
 pub struct Spent {
     at: Vec<u64>,
+    /// Slots taken under a name, each counted once a minute however often
+    /// it is asked for (a lost zone's verdicts).
+    named: Vec<(u64, String)>,
 }
 
 /// A minute, in milliseconds.
@@ -71,14 +74,35 @@ impl Spent {
     /// Takes a verdict slot at `now_millis` if one is free under a cap of
     /// `cap`: true when taken.
     pub fn take(&mut self, now_millis: u64, cap: usize) -> bool {
-        self.at
-            .retain(|t| now_millis.saturating_sub(*t) < MINUTE_MILLIS);
-        if self.at.len() >= cap {
+        if self.spent(now_millis) >= cap {
             return false;
         }
         // ALLOC: at most `cap` timestamps, the verdicts of one minute.
         self.at.push(now_millis);
         true
+    }
+
+    /// Takes the slot named `who`: true when it is already held from the
+    /// last minute, or when one is free under `cap` and is taken now.
+    pub fn take_as(&mut self, now_millis: u64, cap: usize, who: &str) -> bool {
+        let held = self.spent(now_millis);
+        if self.named.iter().any(|(_, w)| w == who) {
+            return true;
+        }
+        if held >= cap {
+            return false;
+        }
+        // ALLOC: one name, at most `cap` a minute.
+        self.named.push((now_millis, who.to_owned()));
+        true
+    }
+
+    /// Slots held from the last minute, after dropping older ones.
+    fn spent(&mut self, now_millis: u64) -> usize {
+        let fresh = |t: u64| now_millis.saturating_sub(t) < MINUTE_MILLIS;
+        self.at.retain(|t| fresh(*t));
+        self.named.retain(|(t, _)| fresh(*t));
+        self.at.len().saturating_add(self.named.len())
     }
 }
 
@@ -155,5 +179,23 @@ mod tests {
         assert!(spent.take(120_000, 2), "both older slots are gone");
         let mut none = Spent::default();
         assert!(!none.take(1, 0), "a cap of zero never takes");
+        assert!(!none.take_as(1, 0, "zone#a"));
+    }
+
+    // docs/specs/zone-loss-takeover AC-2
+    #[test]
+    fn a_named_slot_counts_once_a_minute_against_the_same_cap() {
+        let mut spent = Spent::default();
+        assert!(spent.take_as(1_000, 2, "zone#a"));
+        assert!(spent.take_as(1_100, 2, "zone#a"), "held: no new slot");
+        assert!(spent.take(1_200, 2), "one slot was left");
+        assert!(!spent.take_as(1_300, 2, "zone#b"), "the cap is spent");
+        assert!(spent.take_as(1_400, 2, "zone#a"), "still held");
+        assert!(
+            spent.take_as(61_000, 2, "zone#b"),
+            "zone#a's minute is over"
+        );
+        assert!(!spent.take(61_100, 2), "zone#b and the plain slot");
+        assert!(spent.take(61_200, 2), "the plain slot's minute is over");
     }
 }

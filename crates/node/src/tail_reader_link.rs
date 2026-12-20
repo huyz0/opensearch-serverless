@@ -103,6 +103,7 @@ impl<L: LiveWriters> TransportTailFetch<L> {
         let peer = PeerId {
             address: live.address,
             ephemeral_id: Some(live.ephemeral_id),
+            zone: live.zone.clone(),
         };
         let call = Call {
             action: FETCH_ACTION,

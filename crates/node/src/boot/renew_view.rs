@@ -46,6 +46,9 @@ pub(crate) fn view_source(
     (source, max_age, settings)
 }
 
+/// The longest the lease thread waits between ticks, in millis.
+const MAX_TICK_MILLIS: i64 = super::MAX_TICK.as_millis() as i64;
+
 /// Where a refresh takes a peer's view from, the oldest it takes, and the
 /// cluster settings in force.
 pub(crate) type ViewPlan = (
@@ -71,7 +74,11 @@ pub(crate) fn refresh(
     }
     match source {
         Some(source) => membership
-            .refresh_from_peer(source, *max_age_millis)
+            .refresh_from_peer(
+                source,
+                *max_age_millis,
+                next_refresh_millis(*max_age_millis),
+            )
             .ok()
             .map(|(refreshed, _)| refreshed),
         None => membership.refresh().ok(),
@@ -102,4 +109,11 @@ pub(crate) fn pace(
             }
         }
     }
+}
+
+/// The longest until a node refreshes again after a refresh with a period of
+/// `max_age_millis`: the next comes a period later, at the latest a tick
+/// after, and a tick is never longer than the period.
+pub(crate) fn next_refresh_millis(max_age_millis: i64) -> i64 {
+    max_age_millis.saturating_add(max_age_millis.min(MAX_TICK_MILLIS))
 }

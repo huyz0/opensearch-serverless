@@ -125,3 +125,46 @@ fn with_the_slow_start_off_a_ready_lease_says_nothing_of_it() {
     readiness.stamp(&mut l);
     assert_eq!((l.search_since, l.ramp_permille()), (None, None));
 }
+
+/// An evacuation whose lease phase is fixed.
+struct Phased(Option<oss_format::DrainPhase>);
+
+impl Evacuate for Phased {
+    fn start(&self) {}
+
+    fn status(&self, _settled: bool) -> String {
+        String::new()
+    }
+
+    fn lease_phase(&self) -> Option<oss_format::DrainPhase> {
+        self.0
+    }
+}
+
+// docs/specs/ebs-open-items AC-2
+#[test]
+fn a_draining_lease_says_how_far_its_evacuation_is_and_only_while_draining() {
+    use oss_format::DrainPhase;
+
+    let readiness = Readiness::new();
+    let mut lease = lease(&["search"]);
+    lease.drain = Some(DrainPhase::Drained);
+    readiness.stamp(&mut lease);
+    assert_eq!(lease.drain, None, "no evacuation: nothing said");
+    assert!(readiness.set_evacuation(std::sync::Arc::new(Phased(Some(DrainPhase::Evacuating)))));
+    readiness.stamp(&mut lease);
+    assert_eq!(
+        lease.drain, None,
+        "ready: nothing said, whatever it would say"
+    );
+    assert!(readiness.start_draining());
+    readiness.stamp(&mut lease);
+    assert_eq!(lease.drain, Some(DrainPhase::Evacuating));
+    let other = Readiness::new();
+    assert!(other.set_evacuation(std::sync::Arc::new(Phased(None))));
+    assert!(other.start_draining());
+    let mut quiet = self::lease(&["search"]);
+    quiet.drain = Some(DrainPhase::Evacuating);
+    other.stamp(&mut quiet);
+    assert_eq!(quiet.drain, None, "a stale phase is cleared");
+}

@@ -131,3 +131,15 @@ fn a_process_being_judged_counts_against_the_bound() {
     assert_eq!(other, Verdict::Declined(Declined::Crowded));
     assert_eq!(first.join().unwrap(), Verdict::Revoked);
 }
+
+/// The heartbeat mode and the zone verdict are read again at each settings
+/// poll, so a cluster settings update may change them on a running fleet.
+#[test]
+fn the_heartbeat_settings_are_dynamic() {
+    for setting in [
+        oss_cluster::early_revoke::HEARTBEAT.setting(),
+        oss_cluster::early_revoke::ZONE_VERDICT.setting(),
+    ] {
+        assert!(setting.dynamic, "{} is dynamic", setting.key);
+    }
+}

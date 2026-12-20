@@ -1,0 +1,77 @@
+//! The writer role's side of opening: asking the opener for a shard a
+//! write names and this node does not hold.
+
+use std::sync::{Arc, Mutex};
+
+use oss_writer::bulk::IndexInfo;
+
+use super::{OpenRefused, ShardOpener};
+use crate::writer::{ShardSlot, WriterRole, lock};
+
+impl WriterRole {
+    /// Asks `opener` to open a shard a write names and this node does not
+    /// hold.
+    #[must_use]
+    pub fn with_opener(mut self, opener: Arc<dyn ShardOpener>) -> Self {
+        self.opener = Some(opener);
+        self
+    }
+
+    /// Hands the shards this role opens `models`, the node's resident k-NN
+    /// models; only the first call counts.
+    pub fn set_models(&self, models: Arc<dyn oss_doc::lucene::ModelLookup>) {
+        let _ = self.models.set(models);
+    }
+
+    /// The held shard, opened first through the opener when it is not held.
+    pub(in crate::writer) fn slot_or_open(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+    ) -> Result<Arc<Mutex<ShardSlot>>, OpenRefused> {
+        if let Some(slot) = self.slot(&index.uuid, shard) {
+            return Ok(slot);
+        }
+        let not_open = || {
+            OpenRefused::from(format!(
+                // ALLOC: error path; one message.
+                "cannot index into [{}][{shard}]: not open on this node",
+                index.name
+            ))
+        };
+        let opener = self.opener.as_ref().ok_or_else(not_open)?;
+        let _opening = lock(self.opening.stripe(&index.uuid, shard));
+        // Another group may have opened it while this one waited.
+        if let Some(slot) = self.slot(&index.uuid, shard) {
+            return Ok(slot);
+        }
+        // With a cap, opens go one at a time: the cap is read, then spent.
+        let _admitting = self
+            .cap
+            .get()
+            .filter(|c| c.max > 0)
+            .map(|_| lock(&self.opening.admitting));
+        self.admit_open(index, shard)?;
+        // A shard woken and put to sleep again before it is looked up is
+        // woken again; a threshold near zero is the only way to see it.
+        for _ in 0..3 {
+            opener.open(self, index, shard)?;
+            if let Some(slot) = self.slot(&index.uuid, shard) {
+                return Ok(slot);
+            }
+        }
+        Err(not_open())
+    }
+}
+
+impl WriterRole {
+    /// Holds `shard` of `index`, opening it through the opener when it is
+    /// not held: the take a write would make, made without one.
+    ///
+    /// # Errors
+    ///
+    /// Why the shard cannot be held here.
+    pub fn hold(&self, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused> {
+        self.slot_or_open(index, shard).map(|_| ())
+    }
+}

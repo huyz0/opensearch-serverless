@@ -131,6 +131,12 @@ impl<'a> DescriptorRecord<'a> {
                         }
                     }
                 }
+                "format" => match json.expect_token()? {
+                    Token::Int(n) => {
+                        crate::index_record::known_format(n)?;
+                    }
+                    _ => return Err(json.error("format is an integer")),
+                },
                 // Anything newer: skipped, never decoded.
                 _ => json.skip_value()?,
             }

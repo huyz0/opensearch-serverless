@@ -107,13 +107,14 @@ impl NodeLogCommitter {
                 .is_none_or(|w| w.full(max_bytes, max_records))
         {
             let now = Instant::now();
-            let mut closes_at = paced_close(&self.config, now, inner.last_flush_started);
+            let config = self.window_config();
+            let mut closes_at = paced_close(&config, now, inner.last_flush_started);
             if self.idle_flush.load(Ordering::Relaxed) {
                 // Paced by the last blob: a record finding the log quiet for
                 // a whole window goes at once.
                 let paced = inner
                     .last_flush_started
-                    .and_then(|t| t.checked_add(self.config.window))
+                    .and_then(|t| t.checked_add(config.window))
                     .map_or(now, |t| t.max(now));
                 closes_at = closes_at.min(paced);
             }

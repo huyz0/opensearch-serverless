@@ -8,7 +8,8 @@ it too); an enforced row whose test file does not exist or is no test
 target (a file directly under `tests/`, or `tests/<dir>/main.rs`, or a
 module `tests/<dir>/main.rs` declares); whose `fn <fn>` is missing, carries
 no `#[test]`, or is `#[ignore]`d; or whose function body never names the
-row's key as a string; and a blocked row whose gate cell is empty.
+row's key as a string; a blocked row whose gate cell is empty; and an
+objective whose last segment names no unit on the list.
 
 Cannot catch: a gate that names the key but measures something else, or a
 module declared behind a `cfg` that is off. Review covers what a gate
@@ -21,6 +22,18 @@ from checklib import ROOT, read, report
 
 TABLE = "docs/request-budgets.md"
 KEY = re.compile(r"`([a-z0-9_.]+)`")
+# The units a row may count, named by its objective's last segment
+# (docs/specs/ebs-cost-meter K3): object-store requests and their kinds,
+# round trips, bytes, rates, and the EBS mode's state operations,
+# cross-zone bytes and disk operations.
+UNITS = {
+    "requests", "round_trips", "bytes", "gets", "extra_gets", "puts", "lists",
+    "slot_requests", "listing_nodes", "index_requests_target",
+    "index_requests_per_hour", "node_requests_per_hour", "lists_per_hour",
+    "reader_gets_per_hour", "writer_gets_per_hour", "others_gets_per_hour",
+    "spread_others_gets_per_hour", "reader_swaps_per_hour", "writer_swaps_per_hour",
+    "state_ops", "cross_zone_bytes", "disk_ops", "disk_bytes",
+}
 GATE = re.compile(r"(crates/[A-Za-z0-9_./-]+/tests/[A-Za-z0-9_./-]+\.rs)::([a-z_][a-z0-9_]*)")
 
 
@@ -43,6 +56,10 @@ def rows(text, problems):
         if not cells[2].replace(",", "").isdigit() or cells[3] not in ("exact", "max") \
                 or cells[4] not in ("enforced", "blocked"):
             problems.append(f"{where}: budget must be a number, bound exact or max, status enforced or blocked")
+            continue
+        unit = key.group(1).rsplit(".", 1)[-1]
+        if "." not in key.group(1) or unit not in UNITS:
+            problems.append(f"{where}: objective {key.group(1)} ends in no known unit ({unit}); add it to UNITS with its meaning")
             continue
         if key.group(1) in seen:
             problems.append(f"{where}: objective {key.group(1)} appears twice")

@@ -2,7 +2,7 @@
 //! the nodes this node watches, note who answered, and name who has been
 //! silent too long. It writes nothing; a verdict is another step.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -147,11 +147,12 @@ fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The heartbeat mode in force, put there from the cluster settings each
-/// poll and read by the ping loop each round. A node that has not read the
-/// setting is `Off`.
+/// The heartbeat mode in force, and whether a lost zone may be judged
+/// (`serverless.lease.heartbeat.zone_verdict`), put there from the cluster
+/// settings each poll and read by the ping loop each round. A node that has
+/// not read the settings is `Off`.
 #[derive(Debug, Default)]
-pub(in crate::boot) struct ModeCell(AtomicU8);
+pub(in crate::boot) struct ModeCell(AtomicU8, AtomicBool);
 
 impl ModeCell {
     /// The mode in force.
@@ -163,13 +164,31 @@ impl ModeCell {
         }
     }
 
-    /// Puts the mode `source` names in force (`Off` when it names none). A
+    /// Whether the anchor is in force, so a verdict on one node needs no
+    /// missed renewal.
+    pub(in crate::boot) fn anchored(&self) -> bool {
+        self.get() == Mode::Anchor
+    }
+
+    /// Whether a verdict may judge a lost zone.
+    pub(in crate::boot) fn zones(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
+    /// Puts the mode `source` names in force (the default when it names none). A
     /// value the setting refuses keeps the mode in force.
     pub(in crate::boot) fn apply(&self, source: &dyn Source) {
         match Mode::from_source(source) {
             Ok(mode) => self.0.store(mode as u8, Ordering::Relaxed),
             Err(why) => oss_obs::warn!(
                 "cluster setting refused, the heartbeat mode in force is kept",
+                why = &why.message
+            ),
+        }
+        match oss_cluster::lease::early_revoke::ZONE_VERDICT.get(source) {
+            Ok(on) => self.1.store(on, Ordering::Relaxed),
+            Err(why) => oss_obs::warn!(
+                "cluster setting refused, the zone verdict in force is kept",
                 why = &why.message
             ),
         }
@@ -183,8 +202,11 @@ pub(in crate::boot) fn start(
     membership: &Arc<Membership>,
     client: &Arc<Client>,
     auth: &Arc<Authenticator>,
-    config: &crate::boot::NodeConfig,
-    following: &crate::boot::follow::Following,
+    (config, following, assembled): (
+        &crate::boot::NodeConfig,
+        &crate::boot::follow::Following,
+        &crate::assemble::Assembled,
+    ),
 ) -> Result<Vec<Renewal>, crate::boot::BootError> {
     let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(membership.max_members());
     let pinger = Pinger::new(
@@ -194,7 +216,12 @@ pub(in crate::boot) fn start(
         capacity,
     );
     let mode = following.heartbeat();
-    let judge = super::decide::Judge::new(Arc::clone(membership));
+    let zones = Arc::clone(&mode);
+    // Counted into the node's cost section, which boot sets before this.
+    let cost = assembled.cost.get();
+    cost.inspect(|c| c.set_lease_reads(membership));
+    let counts = cost.map(|c| c.heartbeat()).unwrap_or_default();
+    let judge = super::decide::Judge::new(Arc::clone(membership)).with_counts(counts);
     let judging = Wire::new(client, auth, &config.node_id);
     let node_id = config.node_id.clone(); // ALLOC: this node's id, once.
     // The suspects of the latest round, at most the watched nodes.
@@ -211,7 +238,7 @@ pub(in crate::boot) fn start(
     .map_err(thread)?;
     let verdicts = Renewal::spawn_named("lease-verdict", PING_EVERY, move || {
         let taken = std::mem::take(&mut *suspects.lock().unwrap_or_else(PoisonError::into_inner));
-        judge.act(&judging, &node_id, &taken);
+        judge.act(&judging, &node_id, &taken, zones.zones(), zones.anchored());
     })
     .map_err(thread)?;
     Ok(vec![pinging, verdicts])
@@ -362,14 +389,20 @@ mod tests {
         let named = |v: &str| BTreeMap::from([(key.to_owned(), v.to_owned())]);
         let cell = ModeCell::default();
         assert_eq!(cell.get(), Mode::Off, "unread is off");
+        assert!(!cell.anchored());
         cell.apply(&named("verdict"));
         assert_eq!(cell.get(), Mode::Verdict);
+        assert!(!cell.anchored(), "a verdict needs the lease's witness");
         cell.apply(&named("anchor"));
         assert_eq!(cell.get(), Mode::Anchor);
+        assert!(cell.anchored());
         cell.apply(&named("maybe"));
         assert_eq!(cell.get(), Mode::Anchor, "a bad word keeps the mode");
         cell.apply(&BTreeMap::new());
-        assert_eq!(cell.get(), Mode::Off, "removed means the default");
+        assert_eq!(cell.get(), Mode::Verdict, "removed means the default");
+        assert!(cell.zones(), "and so is the zone verdict");
+        cell.apply(&named("off"));
+        assert_eq!(cell.get(), Mode::Off, "off is still a mode");
     }
 
     fn leases(n: usize) -> Vec<NodeLease> {

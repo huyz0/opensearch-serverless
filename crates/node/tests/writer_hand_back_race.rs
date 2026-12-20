@@ -167,6 +167,9 @@ fn a_group_forwarded_back_to_the_old_holder_is_refused_naming_the_new_owner() {
     assert_eq!(head_owner(&c, &names[0]), None, "not taken back");
 }
 
+/// The most writes one racing writer makes: the move is seen long before.
+const MAX_WRITES: usize = 2_000;
+
 #[test]
 fn writes_racing_a_hand_back_land_once_and_none_is_lost() {
     for depth in [1usize, 8] {
@@ -175,17 +178,37 @@ fn writes_racing_a_hand_back_land_once_and_none_is_lost() {
         one.role.set_pipeline_depth(depth);
         let role = Arc::clone(&one.role);
         let name = names[0].clone();
+        // Writers run until the move is seen and ten more writes each land
+        // after it, so the move always lands while they run, however fast
+        // a build writes.
+        let (landed, seen) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
         let writers: Vec<_> = (0..4)
             .map(|w| {
                 let (role, name) = (Arc::clone(&role), name.clone());
+                let (landed, seen) = (Arc::clone(&landed), Arc::clone(&seen));
                 std::thread::spawn(move || {
-                    (0..40)
-                        .map(|i| write_in(&role, &name, &format!("w{w}-{i}")))
-                        .collect::<Vec<_>>()
+                    let mut out = Vec::new();
+                    let mut after = 0;
+                    for i in 0..MAX_WRITES {
+                        if seen.load(Ordering::Acquire) {
+                            after += 1;
+                            if after > 10 {
+                                break;
+                            }
+                        }
+                        out.push(write_in(&role, &name, &format!("w{w}-{i}")));
+                        landed.fetch_add(1, Ordering::Release);
+                    }
+                    out
                 })
             })
             .collect();
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        while landed.load(Ordering::Acquire) < 8 {
+            std::thread::yield_now();
+        }
         let members = fleet(&[member("node-2", 0, 0)]);
         let mut moved = 0;
         for now in 0..200 {
@@ -194,6 +217,7 @@ fn writes_racing_a_hand_back_land_once_and_none_is_lost() {
                 break;
             }
         }
+        seen.store(true, Ordering::Release);
         let results: Vec<ItemResult> = writers
             .into_iter()
             .flat_map(|w| w.join().expect("writer"))
@@ -209,7 +233,11 @@ fn writes_racing_a_hand_back_land_once_and_none_is_lost() {
                 other => panic!("depth {depth}: {other:?}"),
             }
         }
-        assert_eq!(here.len() + there.len(), 160, "depth {depth}");
+        assert_eq!(here.len() + there.len(), results.len(), "depth {depth}");
+        assert!(
+            results.len() < 4 * MAX_WRITES,
+            "depth {depth}: the writers saw the move"
+        );
         // The move lands while the writers run: a busy shard lets it in.
         assert!(
             !here.is_empty() && !there.is_empty(),

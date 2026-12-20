@@ -1,5 +1,7 @@
 //! A call as a span (docs/specs/request-tracing).
 
+use std::time::Duration;
+
 use super::{Answer, Call, CallError, Client, PeerId};
 use crate::error::WireError;
 use crate::stream::Output;
@@ -44,8 +46,42 @@ impl Client {
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        let mut span = span::child("transport.call", call.action, Kind::Client);
-        let result = self.call_untraced(peer, (call, give_up), write_message);
+        self.call_traced(peer, (call, give_up, None), write_message)
+    }
+
+    /// As [`Client::call`], but a socket this call opens must connect and
+    /// make both handshakes within `open_within` (at most the connect
+    /// timeout), or the call fails as [`CallError::Unreached`]: for a caller
+    /// with somewhere else to ask, to whom a host that accepts and never
+    /// answers costs that long, not its whole deadline.
+    ///
+    /// # Errors
+    ///
+    /// [`CallError`], telling the failures apart.
+    pub fn call_opening_quickly<F>(
+        &self,
+        peer: &PeerId,
+        call: Call<'_>,
+        open_within: Duration,
+        write_message: F,
+    ) -> Result<Answer, CallError>
+    where
+        F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
+    {
+        self.call_traced(peer, (call, &|| false, Some(open_within)), write_message)
+    }
+
+    fn call_traced<F>(
+        &self,
+        peer: &PeerId,
+        how: (Call<'_>, &dyn Fn() -> bool, Option<Duration>),
+        write_message: F,
+    ) -> Result<Answer, CallError>
+    where
+        F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
+    {
+        let mut span = span::child("transport.call", how.0.action, Kind::Client);
+        let result = self.call_untraced(peer, how, write_message);
         if result.is_err() {
             span.failed();
         }

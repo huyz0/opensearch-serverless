@@ -150,6 +150,10 @@ impl WriterRole {
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
         settle: impl FnOnce(&mut ShardSlot) -> Result<Option<Published>, String>,
     ) -> Result<Option<Published>, String> {
+        if let Some(why) = self.refuse_open(index.ebs) {
+            // ALLOC: error path; one message.
+            return Err(format!("[{}][{shard}] {why}", index.name));
+        }
         let key = ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));
         let models = self.models.get().cloned();
         if let Some(models) = &models {
@@ -174,6 +178,13 @@ impl WriterRole {
             self.merging_for_open(&index.name, &index.uuid),
             fill,
         )?;
+        if index.ebs {
+            self.note_ebs(&index.uuid);
+            slot.set_ebs();
+        }
+        if index.on_disks {
+            self.note_on_disks(&index.uuid);
+        }
         if let Some(gate) = &self.native_flush {
             slot.set_native_flush(Arc::clone(gate))?;
         }
@@ -189,6 +200,7 @@ impl WriterRole {
         shards.insert(key.clone(), Arc::new(Mutex::new(slot)));
         // A shard opened again has published nothing yet.
         lock(&self.newest).remove(&key);
+        self.note_reopened(&key);
         if let Some(p) = &self.publishing {
             p.forget(&key);
             if done.is_some() {
@@ -238,8 +250,26 @@ impl WriterRole {
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
     ) -> Result<(), String> {
         let key: Key = (index.uuid.clone(), shard);
+        // A takeover that would publish while the shard's copy gate holds it
+        // back restores nothing: the next write tries again after it.
+        if !head.writers.is_empty()
+            && let Some(publishing) = &self.publishing
+            && !publishing.copies_ready(&key, &index.name)
+        {
+            return Err(oss_writer::publish::PublishError::CopiesShort.to_string());
+        }
         let modules = opening.modules;
         self.open_shard_from(index, shard, head.term, opening, fill, |slot| {
+            // An adopted commit is published over the register as it was
+            // read: a claim would move it on.
+            if index.ebs
+                && adopting.is_none()
+                && let Some(publishing) = &self.publishing
+            {
+                publishing.with_publisher(&key, &index.name, |publisher, node, _| {
+                    slot.claim(publisher, node)
+                })?;
+            }
             if head.writers.is_empty() {
                 return Ok(None);
             }

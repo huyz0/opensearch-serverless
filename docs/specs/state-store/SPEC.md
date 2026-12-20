@@ -2,7 +2,7 @@
 
 ## Serves
 
-[ADR 0900](https://github.com/huyz0/opensearch-serverless/blob/feature/ebs-mode/docs/adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) (on `feature/ebs-mode`), slice 1: the `StateStore` plug, so a later state backend (etcd, the built-in `state` role) can replace object-store registers.
+[ADR 0900](../../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md), slice 1: the `StateStore` plug, so a later state backend (etcd, the built-in `state` role) can replace object-store registers.
 
 ## Change
 

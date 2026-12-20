@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,14 +35,19 @@ use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
 mod close;
+mod peer;
 mod pool;
 mod socket;
+mod tap;
 mod traced;
 
+pub use peer::{Call, PeerId};
 pub use socket::GIVE_UP_EVERY;
 use socket::{
     classify, connect_error, dropped, io_error, remaining, route, send_and_wait, wait_readable,
 };
+pub use tap::ExchangeTap;
+use tap::wire_bytes;
 
 /// Why a call failed.
 #[derive(Debug)]
@@ -83,7 +88,9 @@ pub struct ClientConfig {
     pub connections_per_peer: usize,
     /// Sockets to all peers.
     pub max_outbound_sockets: usize,
-    /// The longest a connect may take, within the caller's deadline.
+    /// The longest a connect may take, within the caller's deadline; for
+    /// [`Client::call_opening_quickly`], the connect and its handshakes
+    /// together (or less, as that call asks).
     pub connect_timeout: Duration,
 }
 
@@ -96,15 +103,6 @@ impl Default for ClientConfig {
             connect_timeout: Duration::from_secs(1),
         }
     }
-}
-
-/// A peer as a lease names it: where it listens and which process it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerId {
-    /// The transport address.
-    pub address: SocketAddr,
-    /// The process's ephemeral id; a node answering under another is refused.
-    pub ephemeral_id: Option<String>,
 }
 
 /// An answered call.
@@ -162,6 +160,8 @@ struct PeerSlot {
     connections: Vec<Arc<Connection>>,
     /// Sockets being opened, counted against the per-peer cap.
     opening: usize,
+    /// Opens to this peer that failed before any request byte, counted.
+    failed_opens: u64,
 }
 
 /// Sends requests to peers.
@@ -171,6 +171,7 @@ pub struct Client {
     peers: Mutex<HashMap<SocketAddr, PeerSlot>>,
     sockets: Arc<AtomicUsize>,
     next_id: AtomicI64,
+    tap: OnceLock<Arc<dyn ExchangeTap>>,
     traffic: Arc<Traffic>,
 }
 
@@ -192,19 +193,6 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// What a call sends.
-#[derive(Debug, Clone, Copy)]
-pub struct Call<'a> {
-    /// The action.
-    pub action: &'a str,
-    /// Request headers (the MAC goes here).
-    pub headers: &'a [(String, String)],
-    /// Whether to compress the request (towards a peer in another zone).
-    pub compress: bool,
-    /// When to give up.
-    pub deadline: Instant,
-}
-
 impl Client {
     /// A client whose frames are charged to `budget`'s transport pool.
     pub fn new(config: ClientConfig, budget: MemoryBudget) -> Self {
@@ -216,8 +204,15 @@ impl Client {
             peers: Mutex::new(HashMap::new()),
             sockets: Arc::new(AtomicUsize::new(0)),
             next_id: AtomicI64::new(1),
+            tap: OnceLock::new(),
             traffic: Arc::new(Traffic::default()),
         }
+    }
+
+    /// Tells `tap` of every call's frames from now on; `false` when a tap
+    /// was set already, which stays.
+    pub fn set_tap(&self, tap: Arc<dyn ExchangeTap>) -> bool {
+        self.tap.set(tap).is_ok()
     }
 
     /// What this client counts, for a server that shares it.
@@ -233,13 +228,13 @@ impl Client {
     fn call_untraced<F>(
         &self,
         peer: &PeerId,
-        (call, give_up): (Call<'_>, &dyn Fn() -> bool),
+        (call, give_up, quick): (Call<'_>, &dyn Fn() -> bool, Option<Duration>),
         write_message: F,
     ) -> Result<Answer, CallError>
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        let connection = self.connection(peer, (call.deadline, give_up))?;
+        let connection = self.connection(peer, (call.deadline, give_up), quick)?;
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         // ALLOC: the call's headers and up to three more, a handful.
         let mut request_headers = call.headers.to_vec();
@@ -275,6 +270,8 @@ impl Client {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(request_id, waiter);
+        let tap = self.tap.get();
+        let zone = peer.zone.as_deref();
         let sent = Cell::new(false);
         let result = send_and_wait(
             &connection,
@@ -282,7 +279,16 @@ impl Client {
             &answer,
             (call.deadline, give_up),
             &self.traffic,
-            || sent.set(true),
+            || {
+                sent.set(true);
+                if let Some(tap) = tap {
+                    tap.sent(
+                        zone,
+                        call.action,
+                        u64::try_from(buf.len()).unwrap_or(u64::MAX),
+                    );
+                }
+            },
         );
         connection
             .waiters
@@ -296,6 +302,9 @@ impl Client {
         }
         drop(connection);
         let frame = result?;
+        if let Some(tap) = tap {
+            tap.received(zone, call.action, wire_bytes(&frame.header));
+        }
         if frame.header.status.is_error() {
             let failure = RemoteException::read(&mut Input::new(&frame.message))
                 .ok()
@@ -311,8 +320,19 @@ impl Client {
         &self,
         peer: &PeerId,
         (deadline, give_up): (Instant, &dyn Fn() -> bool),
+        quick: Option<Duration>,
     ) -> Result<Arc<Connection>, CallError> {
         let left = remaining(deadline)?;
+        // Quick, the connect and both handshakes share the connect timeout
+        // (or the shorter bound asked): a host that accepts and never
+        // answers (a frozen process) is given up as unreached, not held for
+        // the caller's whole deadline.
+        let opened_by = match quick {
+            Some(within) => Instant::now()
+                .checked_add(left.min(self.config.connect_timeout).min(within))
+                .unwrap_or(deadline),
+            None => deadline,
+        };
         let mut stream =
             TcpStream::connect_timeout(&peer.address, left.min(self.config.connect_timeout))
                 .map_err(connect_error)?;
@@ -338,7 +358,7 @@ impl Client {
             action: TCP_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
+        let answer = self.exchange(&mut stream, (meta, (opened_by, give_up)), &variable, |o| {
             request.write(o)
         })?;
         let theirs = TcpHandshakeResponse::read(&mut Input::new(&answer.message))
@@ -358,7 +378,7 @@ impl Client {
             action: TRANSPORT_HANDSHAKE_ACTION.to_owned(),
             ..VariableHeader::default()
         };
-        let answer = self.exchange(&mut stream, (meta, (deadline, give_up)), &variable, |o| {
+        let answer = self.exchange(&mut stream, (meta, (opened_by, give_up)), &variable, |o| {
             TransportHandshakeRequest::default().write(o)
         })?;
         let described = TransportHandshakeResponse::read(&mut Input::new(&answer.message))

@@ -1,0 +1,104 @@
+[package]
+name = "oss-state"
+description = "opensearch-serverless: the state role's replicated register store (a sans-IO Raft group, its simulation and checker)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+# `sim`: the deterministic simulation and the linearizability checker,
+# for tests here and for the crates that host a group.
+sim = []
+
+[dependencies]
+oss-blob = { workspace = true }
+# Exact pin, as oss-quorum-log's.
+crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+oss-blob = { workspace = true, features = ["conformance"] }
+
+[[test]]
+name = "sim"
+required-features = ["sim"]
+
+[[test]]
+name = "quiesce"
+required-features = ["sim"]
+
+[[test]]
+name = "quiet_stall"
+required-features = ["sim"]
+
+[[test]]
+name = "quiet_hint"
+required-features = ["sim"]
+
+[[test]]
+name = "snapshot"
+required-features = ["sim"]
+
+[[test]]
+name = "snapfile"
+required-features = ["sim"]
+
+[[test]]
+name = "wire"
+required-features = ["sim"]
+
+[[test]]
+name = "fsdisk"
+required-features = ["sim"]
+
+[[test]]
+name = "host"
+required-features = ["sim"]
+
+[[test]]
+name = "host_log_bytes"
+required-features = ["sim"]
+
+[[test]]
+name = "host_background"
+required-features = ["sim"]
+
+[[test]]
+name = "host_split"
+required-features = ["sim"]
+
+[[test]]
+name = "wal"
+required-features = ["sim"]
+
+[[test]]
+name = "lin"
+required-features = ["sim"]
+
+[[test]]
+name = "conformance"
+required-features = ["sim"]
+
+[lints]
+workspace = true
+
+[[test]]
+name = "members"
+required-features = ["sim"]
+
+[[test]]
+name = "range"
+required-features = ["sim"]
+
+[[test]]
+name = "range_edges"
+required-features = ["sim"]
+
+[[test]]
+name = "ranges"
+required-features = ["sim"]
+
+[[test]]
+name = "backup"

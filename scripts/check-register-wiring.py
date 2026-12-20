@@ -12,7 +12,9 @@ So in `crates/node/src` those constructors are named only in
 `meta_registers.rs`, which builds each over the node's `MetaRegisters`.
 A renamed import of one of those types is refused too, and
 `MetaRegisters::default()` is named only where boot picks the home. Test
-files and `#[cfg(test)]` items are not scanned.
+files and `#[cfg(test)]` items are not scanned. The plugins' registers are
+not metadata: their bucket backend is wrapped in `cost_stats.rs`, the one
+file that may name `BlobState::new` (`serverless.state.backend` picks it).
 
 Cannot catch: a store built in another crate on a node's behalf, or through
 a helper that hides the constructor.
@@ -38,11 +40,14 @@ DEFAULT = re.compile(r"\bMetaRegisters::default\(\)")
 # before boot, the branch command line (run outside a node, it reads its
 # source's leases in the bucket), and the assembly's defaults for tests.
 DEFAULT_SITES = {
+    "crates/node/src/boot/homes.rs",
     "crates/node/src/boot/checkpoint/offline.rs",
     "crates/node/src/boot/mod.rs",
     "crates/node/src/boot/persisted.rs",
     "crates/node/src/assemble_config.rs",
 }
+# The plugins' own registers, metered, over the bucket.
+PLUGIN_STATE = "crates/node/src/cost_stats.rs"
 ROOT = "crates/node/src/"
 HOME = "crates/node/src/meta_registers.rs"
 
@@ -89,7 +94,10 @@ def main():
         if not rel.startswith(ROOT) or is_test(rel) or rel == HOME:
             continue
         for n, line in shipping(read(rel).splitlines()):
-            if CONSTRUCTOR.search(line) or RENAMED.search(line):
+            found = CONSTRUCTOR.search(line)
+            if found and rel == PLUGIN_STATE and found.group(1) == "BlobState":
+                found = None
+            if found or RENAMED.search(line):
                 hits.append(f"{rel}:{n}: builds a register store's defaulting constructor; "
                             "build it through crate::meta_registers::MetaRegisters")
             if DEFAULT.search(line) and rel not in DEFAULT_SITES:

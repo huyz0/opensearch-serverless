@@ -1,4 +1,5 @@
-//! The object-store request budgets of `docs/request-budgets.md`, compiled
+//! The cost budgets of `docs/request-budgets.md` (object-store requests and,
+//! in EBS mode, state operations, cross-zone bytes and disk operations), compiled
 //! into the test binary, and the one check a gate makes against them.
 //!
 //! Ported from the shell's `RequestBudgets`

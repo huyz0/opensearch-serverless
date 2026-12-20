@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use oss_blob::copy::RangeSource;
 use oss_blob::{BlobError, BlobResult, BlobStore, ChunkSource, CreateOutcome};
 use oss_format::{
     FileLocation, FormatError, ShardCapture, ShardRef, StockFileCheck, is_blob_name,
@@ -16,7 +17,7 @@ use oss_format::{
 };
 
 use crate::pit::new_id;
-use crate::ranged_source::RangedSource;
+use crate::ranged_source::{RangedSource, StoreRanges};
 use crate::snapshot_restore::CopyBuffers;
 use crate::snapshot_take::SnapshotTaker;
 
@@ -71,6 +72,8 @@ pub enum ExportError {
     /// Other takes into the repository kept winning, or took the index's id
     /// from this one; nothing names this take's files.
     Conflict,
+    /// The nodes holding a file of a commit on node disks did not serve it.
+    Holders(BlobError),
 }
 
 impl std::fmt::Display for ExportError {
@@ -83,6 +86,7 @@ impl std::fmt::Display for ExportError {
             Self::Read(e) => write!(f, "{e}"),
             Self::NameTaken => write!(f, "a snapshot of that name is already in the repository"),
             Self::Conflict => write!(f, "the repository changed under the take"),
+            Self::Holders(e) => write!(f, "the nodes holding the commit did not serve it: {e}"),
         }
     }
 }
@@ -105,6 +109,37 @@ impl From<FormatError> for ExportError {
 struct MeasuredSource<'a> {
     inner: RangedSource<'a>,
     check: StockFileCheck,
+    /// Whether a read of the source failed, told apart from the target's.
+    failed: bool,
+}
+
+/// Where an export reads each file from: the bucket, or the nodes holding
+/// a commit on node disks, asked once a file.
+pub(crate) trait FileSources {
+    /// Runs `copy` over the source of one file; false, with `copy` not
+    /// run, when no source is reached.
+    ///
+    /// # Errors
+    ///
+    /// What `copy` answers.
+    fn with_source(
+        &self,
+        copy: &mut dyn FnMut(&dyn RangeSource) -> BlobResult<()>,
+    ) -> BlobResult<bool>;
+
+    /// Whether a failed source read is the holders' ([`ExportError::Holders`]).
+    fn holders(&self) -> bool {
+        false
+    }
+}
+
+impl FileSources for StoreRanges<'_> {
+    fn with_source(
+        &self,
+        copy: &mut dyn FnMut(&dyn RangeSource) -> BlobResult<()>,
+    ) -> BlobResult<bool> {
+        copy(self).map(|()| true)
+    }
 }
 
 impl ChunkSource for MeasuredSource<'_> {
@@ -113,7 +148,7 @@ impl ChunkSource for MeasuredSource<'_> {
     }
 
     fn fill(&mut self, buf: &mut [u8]) -> BlobResult<usize> {
-        let n = self.inner.fill(buf)?;
+        let n = self.inner.fill(buf).inspect_err(|_| self.failed = true)?;
         self.check
             .update(buf.get(..n).unwrap_or(&[]))
             .map_err(|_| BlobError::Stream("a captured file is longer than recorded"))?;
@@ -147,6 +182,27 @@ impl SnapshotTaker {
     /// no Lucene version can be found for; the store's and the record's own.
     pub fn export_shard(
         &self,
+        from: ShardRef<'_>,
+        capture: &ShardCapture,
+        target: &ExportTarget<'_>,
+        index_id: &str,
+        buffers: &mut CopyBuffers<'_>,
+    ) -> Result<Vec<ExportedFile>, ExportError> {
+        let bucket = StoreRanges(self.store.as_ref());
+        self.export_shard_from(&bucket, from, capture, target, index_id, buffers)
+    }
+
+    /// As [`SnapshotTaker::export_shard`], each file read from a source of
+    /// `sources`: the bucket, or the nodes holding a commit on node disks.
+    ///
+    /// # Errors
+    ///
+    /// As [`SnapshotTaker::export_shard`]; [`ExportError::Holders`] for a
+    /// holders' read that failed; [`ExportError::Unsupported`] when no
+    /// source is reached.
+    pub(crate) fn export_shard_from(
+        &self,
+        sources: &dyn FileSources,
         from: ShardRef<'_>,
         capture: &ShardCapture,
         target: &ExportTarget<'_>,
@@ -193,36 +249,57 @@ impl SnapshotTaker {
                     "a captured file has no recorded length",
                 ))?;
             let wants_head = name.ends_with(".si") || name.starts_with("segments_");
-            let mut body = MeasuredSource {
-                inner: RangedSource {
-                    store: self.store.as_ref(),
-                    key: &key,
-                    start: offset,
-                    length,
-                    done: 0,
-                    scratch: &mut *buffers.read,
-                },
-                check: StockFileCheck::measured(length, if wants_head { HEAD_BYTES } else { 0 })
+            let mut check = Some(
+                StockFileCheck::measured(length, if wants_head { HEAD_BYTES } else { 0 })
                     .map_err(ExportError::Mismatch)?,
-            };
+            );
             let blob = format!("__{}", new_id()?); // ALLOC: one blob name a file.
             // ALLOC: one key a file.
             let dest = format!(
                 "{}indices/{index_id}/{}/{blob}",
                 target.prefix, capture.shard
             );
-            match target
-                .store
-                .create_if_absent(&dest, &mut body, &mut *buffers.write)?
-            {
-                CreateOutcome::Created => {}
-                CreateOutcome::AlreadyExists => {
-                    return Err(ExportError::Unsupported(
-                        "a new blob name was already taken",
-                    ));
-                }
+            let (mut outcome, mut source_failed) = (None, false);
+            let reached = sources.with_source(&mut |source| {
+                let mut body = MeasuredSource {
+                    inner: RangedSource {
+                        store: source,
+                        key: &key,
+                        start: offset,
+                        length,
+                        done: 0,
+                        scratch: &mut *buffers.read,
+                    },
+                    check: check
+                        .take()
+                        .ok_or(BlobError::Stream("a file's source was asked twice"))?,
+                    failed: false,
+                };
+                let created = target
+                    .store
+                    .create_if_absent(&dest, &mut body, &mut *buffers.write);
+                source_failed = body.failed;
+                outcome = Some((created?, body.check));
+                Ok(())
+            });
+            if let Err(e) = reached {
+                return Err(if source_failed && sources.holders() {
+                    ExportError::Holders(e)
+                } else {
+                    ExportError::Blob(e)
+                });
             }
-            let crc = body.check.finish_crc().map_err(ExportError::Mismatch)?;
+            let Some((created, measured)) = outcome else {
+                return Err(ExportError::Unsupported(
+                    "this node reaches none of the nodes holding the commit's files",
+                ));
+            };
+            if created == CreateOutcome::AlreadyExists {
+                return Err(ExportError::Unsupported(
+                    "a new blob name was already taken",
+                ));
+            }
+            let crc = measured.finish_crc().map_err(ExportError::Mismatch)?;
             copied.push((
                 ExportedFile {
                     name: blob,
@@ -231,7 +308,7 @@ impl SnapshotTaker {
                     checksum: stock_checksum_string(crc),
                     written_by: String::new(),
                 },
-                body.check.head().to_vec(), // ALLOC: at most HEAD_BYTES, only for .si and segments_N.
+                measured.head().to_vec(), // ALLOC: at most HEAD_BYTES, only for .si and segments_N.
             ));
         }
         versions(&mut copied)?;
@@ -306,7 +383,7 @@ mod tests {
         let mut scratch = [0u8; 8];
         let mut source = MeasuredSource {
             inner: RangedSource {
-                store: &store,
+                store: &StoreRanges(&store),
                 key: "k",
                 start: 0,
                 length: bytes.len() as u64,
@@ -314,6 +391,7 @@ mod tests {
                 scratch: &mut scratch,
             },
             check: StockFileCheck::measured(bytes.len() as u64, 12).unwrap(),
+            failed: false,
         };
         let mut buf = [0u8; 8];
         // A first attempt that fails partway, then starts over.

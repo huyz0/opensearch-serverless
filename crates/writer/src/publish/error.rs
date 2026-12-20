@@ -44,6 +44,13 @@ pub enum PublishError {
     /// The register moved after a predecessor's commit was adopted from its
     /// log: nothing was retried over it, and the shard opens from the register.
     AdoptionLost,
+    /// Too few holders confirmed the commit's files (docs/specs/
+    /// ebs-copy-confirm): nothing was swapped, and the publisher keeps the
+    /// commit and the generation it builds on for the next try.
+    CopiesShort,
+    /// A holder keeps a newer generation of the shard than the one the swap
+    /// was over: nothing was swapped, and the next publish reads the register.
+    CopiesStale,
     /// A file of the commit could not be read from its directory.
     Directory(String),
     /// A published manifest this writer cannot build on.
@@ -81,6 +88,10 @@ impl fmt::Display for PublishError {
             ),
             Self::PackExpired => {
                 write!(f, "the node pack landed too long before the manifest swap")
+            }
+            Self::CopiesShort => f.write_str("too few holders confirmed the commit's files"),
+            Self::CopiesStale => {
+                f.write_str("a holder keeps a newer commit of the shard; read the register")
             }
             Self::Directory(e) => write!(f, "{e}"),
             Self::Unusable(why) => write!(f, "the published commit cannot be built on: {why}"),
@@ -146,6 +157,14 @@ mod tests {
         assert_eq!(
             PublishError::Directory("x: gone".to_owned()).to_string(),
             "x: gone"
+        );
+        assert_eq!(
+            PublishError::CopiesShort.to_string(),
+            "too few holders confirmed the commit's files"
+        );
+        assert_eq!(
+            PublishError::CopiesStale.to_string(),
+            "a holder keeps a newer commit of the shard; read the register"
         );
         assert_eq!(
             PublishError::Unusable("why").to_string(),

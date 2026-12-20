@@ -126,6 +126,7 @@ pub(crate) fn peer(server: &Server) -> PeerId {
     PeerId {
         address: server.address(),
         ephemeral_id: Some("eph-1".into()),
+        zone: None,
     }
 }
 

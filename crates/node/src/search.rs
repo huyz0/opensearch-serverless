@@ -119,6 +119,8 @@ pub struct SearchService<S: BlobStore + 'static> {
     insight_gathers: std::sync::atomic::AtomicUsize,
     /// Loads the modules an index pins; none, and such an index is refused.
     modules: OnceLock<Arc<dyn crate::search_modules::ModuleOpener>>,
+    /// Where each open's files are copied to local disk; none, and none is.
+    copies: OnceLock<Arc<crate::local_copy::LocalCopies>>,
     /// Where `?search_pipeline=` finds its pipelines; none, and naming one
     /// is refused.
     pipelines: OnceLock<(Arc<dyn PipelineSource>, Arc<std::sync::atomic::AtomicBool>)>,
@@ -174,6 +176,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             insight_peers: OnceLock::new(),
             insight_gathers: std::sync::atomic::AtomicUsize::new(0),
             modules: OnceLock::new(),
+            copies: OnceLock::new(),
             pipelines: OnceLock::new(),
             templates: OnceLock::new(),
             aliases: OnceLock::new(),
@@ -335,10 +338,14 @@ mod field_caps;
 mod frozen;
 #[path = "search_knn.rs"]
 pub mod knn_api;
+#[path = "search_local_copy.rs"]
+mod local_copy;
 #[path = "search_msearch.rs"]
 mod msearch;
 #[path = "search_multi.rs"]
 mod multi;
+#[path = "search_older_commit.rs"]
+mod older_commit;
 #[path = "search_open.rs"]
 pub(crate) mod open_shard;
 #[path = "search_rank_eval.rs"]

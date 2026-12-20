@@ -10,6 +10,7 @@ mod apply_group;
 mod bounded;
 mod buckets;
 pub(crate) mod capacity;
+mod committers;
 #[cfg(feature = "reader")]
 mod configure;
 mod dead_log_pass;
@@ -37,6 +38,7 @@ pub(crate) use limit::now_millis;
 use limit::unavailable;
 pub use merging::{MergeConfig, SETTINGS as MERGE_SETTINGS};
 mod count_watch;
+mod live_leases;
 mod newest_commit;
 mod open_logged;
 pub(crate) mod opener;
@@ -45,6 +47,7 @@ pub(crate) mod packs;
 mod pipeline;
 mod pipelined;
 mod predecessors;
+mod pressure;
 pub(crate) mod proactive;
 mod publish_age;
 mod publish_pass;
@@ -76,7 +79,6 @@ use oss_format::WalRecord;
 use oss_writer::admission::{Permit, WriteLimiter};
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::{Refused, Written};
-use oss_writer::log::NodeLogCommitter;
 
 use incarnation::Fenced;
 use publishing::Key;
@@ -88,8 +90,9 @@ pub use capacity::{
     EVICT_AFTER_MILLIS, EVICT_HEADROOM_PERCENT, MAX_SHARDS, PINNED_INDEXES,
     SETTINGS as CAPACITY_SETTINGS, ShardCap, ShardCapStats,
 };
+pub use committers::{Fate, MAX_LOOKS, MAX_RELEASED, ReleasedLook, ReleasedStats};
 pub use dead_log_pass::{
-    DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, REAPERS,
+    DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, OwnCover, REAPERS,
 };
 pub use dead_logs::{StoreCommits, StoreNodeLogs};
 pub use hand_back::{
@@ -104,9 +107,11 @@ pub use hibernate::{
 pub use incarnation::{DescriptorIncarnation, FENCE_WINDOW, Incarnation};
 pub use janitor_pass::{HeldShard, JanitorPass, JanitorReport, PassLimits};
 pub use janitor_timer::{JanitorTimer, SweepConfig};
-pub use lease::{LoadReport, MembershipLeaseWrite};
+pub use lease::{CopiesReport, LoadReport, MembershipLeaseWrite};
+pub use live_leases::LiveLeases;
+pub(crate) use live_leases::lacking_ebs;
 pub use opener::{HandOver, HeadOpener, OpenRefused, ShardOpener, WARM_FETCH_MAX_BYTES};
-pub use orphan_timer::{BucketMemberSweep, LiveLeases, OrphanParts, OrphanTimer};
+pub use orphan_timer::{BucketMemberSweep, OrphanParts, OrphanTimer};
 pub use packs::{PackConfig, SETTINGS as PACK_SETTINGS};
 pub use prepare::{PREPARED_KEPT, PREPARED_MARKERS, PREPARED_NAME_BYTES, Standby};
 pub use proactive::{
@@ -160,7 +165,7 @@ pub const MAX_NEWEST_BYTES: usize = 4 << 20;
 
 /// The shards this node writes, and the log their writes are staged in.
 pub struct WriterRole {
-    committer: Arc<NodeLogCommitter>,
+    committer: committers::Committers,
     /// What limits the writes waiting on the log; none admits every write.
     limiter: OnceLock<WriteLimiter>,
     epoch: Instant,
@@ -195,6 +200,8 @@ pub struct WriterRole {
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
+    /// A draining node's shards that failed to move, backing off.
+    drain_moves: hand_back::DrainMoves,
     /// Retired units whose writes go to their halves here, for a window.
     splits: split::Forwards,
     prepared: prepare::Prepared,
@@ -219,9 +226,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl WriterRole {
     /// A role staging into `committer`, asking `routes` about everything it
     /// does not hold.
-    pub fn new(committer: Arc<NodeLogCommitter>, routes: Arc<dyn Routes>) -> Self {
+    pub fn new(committer: Arc<oss_writer::log::NodeLogCommitter>, routes: Arc<dyn Routes>) -> Self {
         Self {
-            committer,
+            committer: committers::Committers::new(committer),
             limiter: OnceLock::new(),
             epoch: Instant::now(),
             routes,
@@ -248,6 +255,7 @@ impl WriterRole {
             validity: validity::Validity::default(),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
+            drain_moves: hand_back::DrainMoves::default(),
             splits: split::Forwards::default(),
             prepared: prepare::Prepared::default(),
             cap: OnceLock::new(),
@@ -294,19 +302,6 @@ impl WriterRole {
         self
     }
 
-    /// Publishes each held shard the lazy policy finds due, remembering the
-    /// manifest as its newest commit. A shard that fails stays due and the
-    /// pass goes on.
-    pub fn publish_due(&self) -> PublishPass {
-        let Some(publishing) = &self.publishing else {
-            return PublishPass::default();
-        };
-        let mut pass = self.publish_held(publishing);
-        pass.failed.extend(self.checkpoint_staged(publishing));
-        self.log_tick();
-        pass
-    }
-
     /// The shards this node holds that have a name, each with the commit it
     /// last published (none before its first publish).
     pub fn held_shards(&self) -> Vec<HeldShard> {
@@ -350,6 +345,7 @@ impl WriterRole {
             if let Some(p) = &self.publishing {
                 p.forget(&key);
             }
+            self.note_released(&key);
             self.log_forget(&key);
             if let Some(t) = self.tail.get() {
                 t.released(uuid, shard);
@@ -382,7 +378,7 @@ impl WriterRole {
         group: &[Planned<'_>],
     ) -> Vec<Result<Written, Failure>> {
         // Held to the end: given back once the group's records landed or failed.
-        let admitted = match self.admit_group(&index.name, group.len()) {
+        let admitted = match self.admit_shard_group(&slot, (index, shard), group.len()) {
             Ok(permit) => permit,
             Err(refused) => return refused,
         };

@@ -260,7 +260,7 @@ fn a_lease_renewed_within_two_seconds_and_the_skew_margin_declines() {
     );
 }
 
-// docs/specs/host-loss-writes AC-6: the renewal time is the expiry less
+// docs/specs/zone-loss-takeover AC-6: the renewal time is the expiry less
 // the lifetime the lease was stamped for, not less the reader's lease time.
 #[test]
 fn a_lease_stamped_longer_than_the_readers_ttl_is_judged_by_its_own_stamp() {

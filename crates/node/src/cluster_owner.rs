@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
+use oss_cluster::placement::{ShardKey, owner, takes_shards};
 use oss_format::NodeLease;
 use oss_rest::Exception;
 use oss_transport::actions::placement::{
@@ -52,7 +52,8 @@ pub trait IndexSource: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Core's refusal of an alias with no member for `purpose`.
+    /// Core's refusal of an alias with no member for `purpose`; a
+    /// `store_unavailable_exception` when the store did not answer the lookup.
     fn resolve(&self, name: &str, _purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
         Ok(self.index(name))
     }
@@ -216,7 +217,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
 /// can pass its stamp for up to a renewal before the next refresh reads
 /// the renewed one, and the refresh itself drops a lease that lapsed.
 pub(crate) fn live_writer(lease: &NodeLease) -> bool {
-    !lease.revoked && has_role(lease, ROLE_INGEST)
+    !lease.revoked && takes_shards(lease)
 }
 
 /// What a peer's refusal carries when it does not own the shard: the typed

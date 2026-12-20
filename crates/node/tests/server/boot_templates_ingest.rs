@@ -127,3 +127,30 @@ fn a_booted_index_applies_its_default_and_final_pipelines_and_a_node_without_pip
     );
     assert_eq!(status(&node, "PUT", "/docs", Some(create)), 501);
 }
+
+// docs/specs/ebs-accept AC-1: `ebs` through a template stays 501 while
+// the switch is off.
+#[test]
+fn an_ebs_storage_mode_named_by_a_template_is_refused_while_the_switch_is_off() {
+    let dir = TempDir::new("boot-template-ebs");
+    let node = boot(dir.path(), &["OSS_INDEX_TEMPLATES"]);
+    let template = r#"{"index_patterns":["disk-*"],"template":{"settings":{"index.serverless.storage.mode":"ebs"}}}"#;
+    let put = support::request(
+        node.addr(),
+        "PUT",
+        "/_index_template/d",
+        Some(template.as_bytes()),
+    );
+    assert_eq!(put.status, 200, "{}", put.text());
+    let create = support::request(node.addr(), "PUT", "/disk-1", None);
+    assert_eq!(create.status, 501, "{}", create.text());
+    assert!(
+        create
+            .text()
+            .contains("index.serverless.storage.mode [ebs]"),
+        "{}",
+        create.text()
+    );
+    let got = support::request(node.addr(), "GET", "/disk-1", None);
+    assert_eq!(got.status, 404, "nothing created: {}", got.text());
+}

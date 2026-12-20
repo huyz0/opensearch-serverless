@@ -5,8 +5,9 @@
 //! The answer is the leases a node read from the store and the age of that
 //! read, so a view never looks younger for having been passed on. A peer in
 //! the node's own zone is asked first: a view is some hundred bytes a member
-//! and cross-zone traffic is billed. The view is advisory exactly as the
-//! refreshed view is: nothing that decides ownership consults it.
+//! and cross-zone traffic is billed. The view crosses the wire deflated,
+//! about a fifth of its size. The view is advisory exactly as the refreshed
+//! view is: nothing that decides ownership consults it.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -43,12 +44,17 @@ impl ViewHandler {
     pub const ACTION: &'static str = VIEW_ACTION;
 }
 
-fn bytes_of(lease: &NodeLease) -> Option<Vec<u8>> {
-    // ALLOC: one lease buffer a member, at most MAX_LEASE_BYTES.
-    let mut buf = vec![0u8; oss_format::MAX_LEASE_BYTES];
-    let len = lease.write(&mut buf).ok()?;
-    buf.truncate(len);
-    Some(buf)
+/// Each lease's bytes, written through one scratch buffer; a lease that
+/// does not fit it is left out.
+fn encode(leases: &[NodeLease], scratch: &mut [u8]) -> Vec<Vec<u8>> {
+    leases
+        .iter()
+        .filter_map(|lease| {
+            let len = lease.write(scratch).ok()?;
+            // ALLOC: one lease's bytes a member, each at most MAX_LEASE_BYTES.
+            scratch.get(..len).map(<[u8]>::to_vec)
+        })
+        .collect()
 }
 
 impl Handler for ViewHandler {
@@ -57,20 +63,23 @@ impl Handler for ViewHandler {
             .0
             .export_view()
             .ok_or_else(|| RemoteException::status("no view yet", "SERVICE_UNAVAILABLE"))?;
-        let encode = |leases: &[NodeLease]| leases.iter().filter_map(bytes_of).collect::<Vec<_>>();
+        // ALLOC: one scratch buffer an answer, MAX_LEASE_BYTES.
+        let mut scratch = vec![0u8; oss_format::MAX_LEASE_BYTES];
         ViewResponse {
             age_millis: view.age_millis,
             index_generation: view.index_generation,
-            live: encode(&view.live),
-            dead: encode(&view.dead),
+            live: encode(&view.live, &mut scratch),
+            dead: encode(&view.dead, &mut scratch),
         }
         .write(out)
         .map_err(|_| RemoteException::status("lease view answer", "INTERNAL_SERVER_ERROR"))
     }
 }
 
-/// Pulls a view from a random live peer, one in the node's own zone when
-/// there is one, or from a random seed when the node knows no peer yet.
+/// Pulls a view from the digest writer first when it is in this node's
+/// zone, its copies being the freshest, then from a random live peer, one in
+/// the node's own zone when there is one, or from a seed when the node knows
+/// no peer yet.
 pub struct TransportViewSource {
     client: Arc<Client>,
     auth: Arc<Authenticator>,
@@ -125,19 +134,19 @@ impl TransportViewSource {
                 if node_id.is_empty() || node_id == self.node_id {
                     return None;
                 }
-                self.ask(address, &node_id, &ephemeral_id, deadline)
+                self.ask(address, (&node_id, &ephemeral_id, None), deadline)
             })
         });
         seeds.answered(Instant::now(), view.is_some());
         view
     }
 
-    /// The view of the node `node_id` (process `ephemeral_id`) at `address`.
+    /// The view of the node `node_id` (process `ephemeral_id`, in `zone`)
+    /// at `address`.
     fn ask(
         &self,
         address: SocketAddr,
-        node_id: &str,
-        ephemeral_id: &str,
+        (node_id, ephemeral_id, zone): (&str, &str, Option<std::sync::Arc<str>>),
         deadline: Instant,
     ) -> Option<PeerView> {
         let mac = self
@@ -149,11 +158,14 @@ impl TransportViewSource {
             address,
             // ALLOC: one ephemeral id a call.
             ephemeral_id: Some(ephemeral_id.to_owned()),
+            zone,
         };
         let call = Call {
             action: VIEW_ACTION,
             headers: &headers,
-            compress: false,
+            // The answer comes back deflated: a view is some hundred bytes
+            // a member, about a fifth of that deflated.
+            compress: true,
             deadline,
         };
         let answer = self.client.call(&peer, call, |_| Ok(())).ok()?;
@@ -198,6 +210,33 @@ pub(crate) fn choose<'a>(leases: &'a [NodeLease], me: &str, roll: u64) -> Option
     candidates.get(at).copied()
 }
 
+/// The digest writer's lease when it is another live node in this node's
+/// zone: a pull from another zone is billed by the byte, so a writer
+/// elsewhere is not asked first.
+pub(crate) fn near_writer<'a>(
+    leases: &'a [NodeLease],
+    me: &str,
+    writer: &str,
+) -> Option<&'a NodeLease> {
+    let zone = leases.iter().find(|l| l.node_id == me)?.zone();
+    leases
+        .iter()
+        .find(|l| l.node_id == writer && l.node_id != me && !l.revoked && l.zone() == zone)
+}
+
+/// The peer a pull asks: the digest writer when one is named and
+/// [`near_writer`] allows it, else [`choose`]'s pick.
+pub(crate) fn target<'a>(
+    leases: &'a [NodeLease],
+    me: &str,
+    writer: Option<&str>,
+    roll: u64,
+) -> Option<&'a NodeLease> {
+    writer
+        .and_then(|w| near_writer(leases, me, w))
+        .or_else(|| choose(leases, me, roll))
+}
+
 /// A random number, for which peer or seed is asked.
 pub(crate) fn roll() -> u64 {
     use std::hash::BuildHasher;
@@ -205,14 +244,23 @@ pub(crate) fn roll() -> u64 {
 }
 
 impl ViewSource for TransportViewSource {
-    fn pull(&self) -> Option<PeerView> {
+    fn pull(&self, attempt: usize) -> Option<PeerView> {
         let leases = self.membership.current();
-        let Some(lease) = choose(&leases, &self.node_id, roll()) else {
+        let writer = (attempt == 0)
+            .then(|| self.membership.digest_writer())
+            .flatten();
+        let Some(lease) = target(&leases, &self.node_id, writer.as_deref(), roll()) else {
             return self.pull_seed();
         };
         let address: SocketAddr = lease.address.parse().ok()?;
         let deadline = Instant::now().checked_add(self.timeout)?;
-        self.ask(address, &lease.node_id, &lease.ephemeral_id, deadline)
+        // ALLOC: the peer's zone, one short name a call.
+        let zone = lease.zone().map(std::sync::Arc::from);
+        self.ask(
+            address,
+            (&lease.node_id, &lease.ephemeral_id, zone),
+            deadline,
+        )
     }
 }
 
@@ -267,6 +315,52 @@ mod tests {
     }
 
     #[test]
+    fn the_digest_writer_is_asked_first_only_from_its_own_zone() {
+        let mut revoked = lease("w", Some("a"));
+        revoked.revoked = true;
+        let near = |leases: &[NodeLease], me: &str| {
+            near_writer(leases, me, "w").map(|l| l.node_id.clone())
+        };
+        let zoned = [
+            lease("w", Some("a")),
+            lease("me", Some("a")),
+            lease("far", Some("b")),
+        ];
+        assert_eq!(near(&zoned, "me").as_deref(), Some("w"));
+        assert_eq!(near(&zoned, "far"), None, "another zone");
+        assert_eq!(near(&zoned, "w"), None, "this node writes it");
+        assert_eq!(
+            near(&[revoked, lease("me", Some("a"))], "me"),
+            None,
+            "revoked"
+        );
+        assert_eq!(near(&[lease("me", Some("a"))], "me"), None, "not listed");
+        let unzoned = [lease("w", None), lease("me", None)];
+        assert_eq!(near(&unzoned, "me").as_deref(), Some("w"), "one zone");
+        let with_peer = [
+            lease("w", Some("a")),
+            lease("me", Some("a")),
+            lease("c", Some("a")),
+            lease("far", Some("b")),
+            lease("far2", Some("b")),
+        ];
+        let id = |l: Option<&NodeLease>| l.map(|l| l.node_id.clone());
+        for roll in 0..16 {
+            assert_eq!(
+                id(target(&with_peer, "me", Some("w"), roll)).as_deref(),
+                Some("w")
+            );
+            assert_ne!(
+                id(target(&with_peer, "far", Some("w"), roll)).as_deref(),
+                Some("w"),
+                "another zone's writer is not asked: a peer of the own zone is"
+            );
+            assert!(target(&with_peer, "far", Some("w"), roll).is_some());
+            assert!(target(&with_peer, "me", None, roll).is_some(), "none named");
+        }
+    }
+
+    #[test]
     fn the_handler_answers_the_view_it_holds_and_refuses_before_it_has_one() {
         let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
         let membership = Arc::new(
@@ -308,3 +402,7 @@ mod tests {
         assert!(view.age_millis >= 0);
     }
 }
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod wire_tests;

@@ -9,7 +9,9 @@
 //! stamped, compared against the reader's clock. A taker treats a lease as
 //! live until that stamp, exactly as written; the holder treats its own as
 //! gone a skew margin (`ttl / 32`, about a second at the default 30 s)
-//! before it ([`Membership::self_valid_at`]). The margin is for liveness
+//! before it ([`Membership::self_valid_at`]; while it answers heartbeats, a
+//! margin before the two-renewals mark a verdict waits for, and not at all
+//! once it learnt it was revoked). The margin is for liveness
 //! only: it makes a holder stop before a taker starts, so the two rarely
 //! overlap. Correctness never rests on clocks: a taker swaps the lease to a
 //! revoked copy before it takes a shard, the holder's next renewal fails on
@@ -31,9 +33,12 @@ mod ledger;
 mod membership;
 mod nudge;
 mod oracle;
+mod outage_grace;
 mod peer_view;
 mod peers;
+mod reads;
 mod refresh;
+mod self_fence;
 mod stamp;
 pub mod verdict;
 
@@ -43,13 +48,14 @@ use std::time::Duration;
 use oss_format::NodeLease;
 
 pub use dead::DeadOutcome;
-pub use dead_hold::DeadReadPolicy;
+pub use dead_hold::{DeadLease, DeadReadPolicy};
 pub use early_revoke::{
     ConnectProbe, DIGEST_FAST_MIN_MEMBERS, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict,
 };
 pub use membership::Membership;
 pub use oracle::LivenessOracle;
 pub use peer_view::{Origin, PULL_ATTEMPTS, PeerView, ViewSource};
+pub use reads::{LeaseRead, LeaseReadCounts, ViewCount};
 pub use refresh::Refreshed;
 
 /// The Java's default lease lifetime (`NodeSettings.DEFAULT_LEASE_TTL_MILLIS`).
@@ -157,15 +163,6 @@ fn same_member(a: &NodeLease, b: &NodeLease) -> bool {
 /// change under these locks is one whole step.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// `lease` renewed at `now_millis` for `lifetime_millis`, saying so.
-fn stamped(lease: &NodeLease, now_millis: i64, lifetime_millis: i64) -> NodeLease {
-    renewed_until(
-        lease,
-        now_millis.saturating_add(lifetime_millis),
-        Some(lifetime_millis),
-    )
 }
 
 /// `lease` renewed until `expires_at_millis`, saying it was stamped for

@@ -283,7 +283,8 @@ impl WriterRole {
         let Some(index) = self.routes.cached(name).filter(|i| i.uuid == uuid) else {
             return;
         };
-        let Some(layout) = index.layout.as_deref() else {
+        let Some(layout) = index.layout.as_deref().filter(|_| !index.ebs) else {
+            // An `ebs` unit does not split: no thread is started to refuse it.
             return;
         };
         if layout.mode() != ShardMode::Adaptive

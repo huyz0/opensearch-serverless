@@ -18,6 +18,9 @@ pub const HEARTBEAT_ROLE: &str = "heartbeat";
 /// How many nodes watch each node.
 pub const WATCHERS: usize = 3;
 
+/// Of the [`WATCHERS`], how many are taken from other zones first.
+const FAR_WATCHERS: usize = 2;
+
 /// What the setting asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mode {
@@ -80,7 +83,9 @@ fn score(candidate: &str, watched: &str) -> u64 {
 
 /// The ids of the up to [`WATCHERS`] nodes that watch `node`, chosen by
 /// rendezvous hash over the live nodes that answer heartbeats, never the
-/// node itself, with one in another zone first when there is one.
+/// node itself, with up to two in other zones first when there are such
+/// nodes: a lost zone then still leaves each of its nodes two live watchers,
+/// as a verdict needs.
 pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
     // ALLOC: one entry a live node, at most max_members.
     let mut ranked: Vec<(u64, &NodeLease)> = live
@@ -91,11 +96,13 @@ pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.node_id.cmp(&b.1.node_id)));
     // ALLOC: at most WATCHERS ids.
     let mut out: Vec<String> = Vec::with_capacity(WATCHERS);
-    if let Some(far) = ranked
-        .iter()
-        .find(|(_, l)| node.zone().is_some() && l.zone() != node.zone())
-    {
-        out.push(far.1.node_id.clone());
+    if node.zone().is_some() {
+        for (_, far) in ranked.iter().filter(|(_, l)| l.zone() != node.zone()) {
+            if out.len() == FAR_WATCHERS {
+                break;
+            }
+            out.push(far.node_id.clone()); // ALLOC: one id, at most FAR_WATCHERS.
+        }
     }
     for (_, l) in &ranked {
         if out.len() == WATCHERS {
@@ -114,12 +121,38 @@ pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
 /// the same ids pick the same peers, and they are not the watchers.
 pub fn probe_peers(target: &str, live: &[NodeLease], exclude: &[String], n: usize) -> Vec<String> {
     // ALLOC: the salted watched id, one a verdict.
-    let salted = format!("probe\0{target}");
+    ranked_peers(target, &format!("probe\0{target}"), live, exclude, n)
+}
+
+/// The ids of up to `n` live nodes that answer heartbeats for observer `me`
+/// to sample before it judges: never `me` or a node in `exclude`, ranked by
+/// the rendezvous hash under `salt`. A fresh salt each judgement samples
+/// afresh, so no peer stays out of one observer's sample for good.
+pub fn sample_peers(
+    me: &str,
+    live: &[NodeLease],
+    exclude: &[String],
+    n: usize,
+    salt: u64,
+) -> Vec<String> {
+    // ALLOC: the salted observer id, one a judgement.
+    ranked_peers(me, &format!("sample\0{me}\0{salt}"), live, exclude, n)
+}
+
+/// Up to `n` live nodes that answer heartbeats, never `target` or a node in
+/// `exclude`, ranked by their score under `salted`.
+fn ranked_peers(
+    target: &str,
+    salted: &str,
+    live: &[NodeLease],
+    exclude: &[String],
+    n: usize,
+) -> Vec<String> {
     // ALLOC: one entry a live node, at most max_members.
     let mut ranked: Vec<(u64, &str)> = live
         .iter()
         .filter(|l| l.node_id != target && answers_heartbeats(l) && !exclude.contains(&l.node_id))
-        .map(|l| (score(&l.node_id, &salted), l.node_id.as_str()))
+        .map(|l| (score(&l.node_id, salted), l.node_id.as_str()))
         .collect(); // ALLOC: one entry a live node, at most max_members.
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
     ranked
@@ -127,6 +160,38 @@ pub fn probe_peers(target: &str, live: &[NodeLease], exclude: &[String], n: usiz
         .take(n)
         .map(|(_, id)| id.to_owned()) // ALLOC: at most `n` ids.
         .collect() // ALLOC: at most `n` ids.
+}
+
+/// [`probe_peers`] for the probes of a verdict on `target`, taken by
+/// `my_zone`: the same ranking, with peers in a zone neither `target`'s nor
+/// `my_zone` first, then peers outside `target`'s zone, then the rest. A
+/// peer in the suspect's own zone says nothing when that zone is lost, and
+/// one in a third zone tells a dead node from a cut between two zones; it is
+/// preferred, never required.
+pub fn zoned_probe_peers(
+    target: &NodeLease,
+    my_zone: Option<&str>,
+    live: &[NodeLease],
+    exclude: &[String],
+    n: usize,
+) -> Vec<String> {
+    let all = probe_peers(&target.node_id, live, exclude, live.len());
+    let rank = |id: &String| {
+        let zone = live
+            .iter()
+            .find(|l| &l.node_id == id)
+            .and_then(NodeLease::zone);
+        match (target.zone(), zone) {
+            (Some(t), Some(z)) if z != t && Some(z) != my_zone => 0,
+            (Some(t), Some(z)) if z != t => 1,
+            _ => 2,
+        }
+    };
+    // ALLOC: one entry a live node, at most max_members.
+    let mut ranked: Vec<(u8, String)> = all.into_iter().map(|id| (rank(&id), id)).collect();
+    // A stable sort keeps the hash order within each rank.
+    ranked.sort_by_key(|(r, _)| *r);
+    ranked.into_iter().take(n).map(|(_, id)| id).collect() // ALLOC: at most `n` ids.
 }
 
 /// When each watched node last answered, on the watcher's monotonic clock.
@@ -225,8 +290,9 @@ mod tests {
     }
 
     #[test]
-    fn the_setting_is_off_unless_set_and_refuses_an_unknown_word() {
-        assert_eq!(Mode::from_source(&Unset).unwrap(), Mode::Off);
+    fn the_setting_is_verdict_unless_set_and_refuses_an_unknown_word() {
+        assert_eq!(Mode::from_source(&Unset).unwrap(), Mode::Verdict);
+        assert_eq!(Mode::from_source(&One("off")).unwrap(), Mode::Off);
         assert_eq!(Mode::from_source(&One("verdict")).unwrap(), Mode::Verdict);
         assert_eq!(Mode::from_source(&One("anchor")).unwrap(), Mode::Anchor);
         assert!(Mode::from_source(&One("maybe")).is_err());
@@ -278,14 +344,78 @@ mod tests {
         assert_eq!(w, watchers(&live[0], &reversed));
     }
 
+    fn zone_of<'a>(live: &'a [NodeLease], id: &str) -> Option<&'a str> {
+        live.iter()
+            .find(|l| l.node_id == id)
+            .and_then(NodeLease::zone)
+    }
+
+    fn three_zones(n: usize) -> Vec<NodeLease> {
+        (0..n)
+            .map(|i| lease(&format!("n{i}"), ["a", "b", "c"][i % 3], true))
+            .collect()
+    }
+
+    // docs/specs/zone-loss-takeover AC-2: a lost zone leaves each of its
+    // nodes two live watchers.
     #[test]
-    fn one_watcher_is_in_another_zone_when_there_is_one() {
-        let live = fleet(10);
-        for node in &live {
-            let w = watchers(node, &live);
-            let first = live.iter().find(|l| l.node_id == w[0]).unwrap();
-            assert_ne!(first.zone(), node.zone(), "{}", node.node_id);
+    fn two_watchers_are_in_other_zones_when_there_are_such_nodes() {
+        for live in [fleet(10), three_zones(30)] {
+            for node in &live {
+                let w = watchers(node, &live);
+                assert_eq!(w.len(), WATCHERS);
+                for far in &w[..2] {
+                    assert_ne!(zone_of(&live, far), node.zone(), "{}", node.node_id);
+                }
+            }
         }
+        // One node in another zone: one far watcher, the rest by rank.
+        let mut lone = vec![lease("n0", "b", true)];
+        lone.extend((1..6).map(|i| lease(&format!("n{i}"), "a", true)));
+        let w = watchers(&lone[1], &lone);
+        assert_eq!(w.len(), WATCHERS);
+        assert_eq!(w[0], "n0");
+        assert!(w[1..].iter().all(|o| zone_of(&lone, o) == Some("a")));
+    }
+
+    // docs/specs/zone-loss-takeover AC-2
+    #[test]
+    fn zoned_probes_take_a_third_zone_first_then_any_other_zone_then_the_rest() {
+        let live = three_zones(30);
+        let target = &live[0]; // zone a
+        let exclude = watchers(target, &live);
+        let peers = zoned_probe_peers(target, Some("b"), &live, &exclude, 3);
+        assert_eq!(peers.len(), 3);
+        assert!(
+            peers.iter().all(|p| zone_of(&live, p) == Some("c")),
+            "{peers:?}"
+        );
+        assert!(peers.iter().all(|p| p != "n0" && !exclude.contains(p)));
+        let mut reversed = live.clone();
+        reversed.reverse();
+        assert_eq!(
+            peers,
+            zoned_probe_peers(target, Some("b"), &reversed, &exclude, 3)
+        );
+        // Only two nodes in c: the third probe is from b, never from a.
+        let few: Vec<NodeLease> = live
+            .iter()
+            .filter(|l| l.zone() != Some("c") || l.node_id == "n2" || l.node_id == "n5")
+            .cloned()
+            .collect();
+        let peers = zoned_probe_peers(target, Some("b"), &few, &[], 3);
+        let zones: Vec<_> = peers.iter().map(|p| zone_of(&few, p)).collect();
+        assert_eq!(zones, [Some("c"), Some("c"), Some("b")], "{peers:?}");
+        // With no other zone left, the suspect's own zone still probes.
+        let one_zone: Vec<NodeLease> = live
+            .iter()
+            .filter(|l| l.zone() == Some("a"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            zoned_probe_peers(target, Some("a"), &one_zone, &[], 3).len(),
+            3
+        );
     }
 
     #[test]

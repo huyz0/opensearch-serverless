@@ -1,6 +1,7 @@
 //! The blob-store contract, checked against the filesystem store
 //! (docs/specs/fs-store/SPEC.md). Every test asserts exact request counts.
 
+mod disk;
 mod layout;
 mod listing;
 mod writes;

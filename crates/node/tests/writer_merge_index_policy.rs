@@ -1,4 +1,4 @@
-//! docs/specs/index-merge-policy AC-1: an index's own `index.merge.policy.*`
+//! docs/specs/ebs-merge-copies AC-2: an index's own `index.merge.policy.*`
 //! take the node's place for its shards, checked as stock checks them, and
 //! an update reaches a shard already open at its next merge.
 

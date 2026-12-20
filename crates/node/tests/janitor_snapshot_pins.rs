@@ -205,3 +205,46 @@ fn a_shard_a_point_in_time_pins_is_tried_again_not_held() {
     let again = pass.run(hourly);
     assert_eq!(again.swept, 1, "{again:?}");
 }
+
+#[test]
+fn a_deleted_snapshot_s_compact_blobs_go_in_every_term_the_live_one_included() {
+    let (c, one) = published_with_an_orphan();
+    let digest = "0123456789abcdef0123456789abcdef";
+    let compact: Vec<String> = (0..4)
+        .map(|t| format!("segments/logs#u1#0/t={t}/_0~{digest}.seg"))
+        .collect();
+    for key in &compact {
+        put(&c, key, b"taken");
+    }
+    put(&c, "snapshots/s1", br#"{"indices":{"logs":{"uuid":"u1"}}}"#);
+    let pass = janitor(&c, &one.role);
+    assert_eq!(pass.run(LIVE).pinned, 1);
+    assert!(
+        compact.iter().all(|k| present(&c, k)),
+        "held by the snapshot"
+    );
+    c.store.delete("snapshots/s1").expect("deleted");
+    pass.run(LIVE);
+    pass.run(LIVE);
+    for key in &compact {
+        assert!(!present(&c, key), "{key}");
+    }
+    assert!(!present(&c, ORPHAN));
+}
+
+#[test]
+fn a_shut_fence_keeps_compact_blobs_until_a_pass_inside_it() {
+    let (c, one) = published_with_an_orphan();
+    let key = "segments/logs#u1#0/t=9/_0~0123456789abcdef0123456789abcdef.seg";
+    put(&c, key, b"taken");
+    let pass = janitor(&c, &one.role);
+    pass.set_compact_fence_millis(0);
+    pass.run(LIVE);
+    pass.run(LIVE);
+    pass.run(LIVE);
+    assert!(present(&c, key), "no delete outside the fence");
+    assert!(!present(&c, ORPHAN), "a writer's older blob goes as before");
+    pass.set_compact_fence_millis(oss_meta::COMPACT_FENCE_MILLIS);
+    pass.run(LIVE);
+    assert!(!present(&c, key));
+}

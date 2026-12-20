@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::StateStore;
 use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource, SwapOutcome};
 use oss_format::{
     ChunkRef, MAX_CHECKPOINT_MARKER_BYTES, Marker, checkpoint_chunk_key, checkpoint_marker_key,
@@ -45,6 +46,8 @@ pub enum Written {
 /// The checkpoints of one plugin in one deployment.
 pub struct CheckpointStore {
     store: Arc<dyn BlobStore>,
+    /// The markers: the plugin state installed for `store`.
+    state: Arc<dyn StateStore>,
     base: String,
     namespace: String,
 }
@@ -59,12 +62,21 @@ impl CheckpointStore {
     pub fn new(store: Arc<dyn BlobStore>, base: &str, namespace: &str) -> Result<Self, MetaError> {
         checkpoint_marker_key(base, namespace, "t", "d")?;
         Ok(Self {
+            state: crate::plugin_state::plugin_state(&store),
             store,
             // ALLOC: one copy of the base and of the namespace, once a store.
             base: base.to_owned(),
             // ALLOC: as above.
             namespace: namespace.to_owned(),
         })
+    }
+
+    /// This store with its markers in `state` instead of the plugin state
+    /// installed for its blob store.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Reads a detector's marker: one request.
@@ -76,7 +88,7 @@ impl CheckpointStore {
     pub fn read_marker(&self, tenant: &str, detector: &str) -> Result<Loaded, MetaError> {
         let key = checkpoint_marker_key(&self.base, &self.namespace, tenant, detector)?;
         let mut buf = [0u8; MAX_CHECKPOINT_MARKER_BYTES];
-        match self.store.read_register(&key, &mut buf)? {
+        match self.state.read(&key, &mut buf)? {
             None => Ok(Loaded {
                 generation: ABSENT_GENERATION,
                 marker: None,
@@ -159,13 +171,13 @@ impl CheckpointStore {
             let len = u32::try_from(chunk.len()).unwrap_or(u32::MAX);
             refs.push(ChunkRef { nonce, len });
         }
-        let value = Marker::Live {
+        let mine = Marker::Live {
             last_fed_slot,
             // ALLOC: one node id, at most 64 bytes (the encode refuses more).
             node: node.to_owned(),
             chunks: refs,
-        }
-        .encode()?;
+        };
+        let value = mine.encode()?;
         // ALLOC: one key a chunk, at most MAX_CHECKPOINT_CHUNKS.
         let mut keys = Vec::with_capacity(chunks.len());
         for (i, _) in chunks.iter().enumerate() {
@@ -202,9 +214,22 @@ impl CheckpointStore {
         };
         let marker_key = checkpoint_marker_key(&self.base, &self.namespace, tenant, detector)?;
         let outcome = if held == ABSENT_GENERATION {
-            self.store.create_register(&marker_key, &value)?
+            self.state.create(&marker_key, &value)?
         } else {
-            self.store.swap_register(&marker_key, held, &value)?
+            self.state.swap(&marker_key, held, &value)?
+        };
+        let outcome = match outcome {
+            // Refused without a generation: after a lost answer the swap may
+            // have applied, so the marker, read again, tells before the
+            // chunks go.
+            SwapOutcome::Conflict(None) => {
+                let again = self.read_marker(tenant, detector)?;
+                if again.marker.as_ref() != Some(&mine) {
+                    return lost(&keys);
+                }
+                SwapOutcome::Applied(again.generation)
+            }
+            other => other,
         };
         match outcome {
             SwapOutcome::Applied(generation) => {
@@ -233,31 +258,53 @@ impl CheckpointStore {
     pub fn delete(&self, tenant: &str, detector: &str) -> Result<(), MetaError> {
         let marker_key = checkpoint_marker_key(&self.base, &self.namespace, tenant, detector)?;
         let tombstone = Marker::Tombstone.encode()?;
+        // The chunks of the live marker the last refused swap replaced: a
+        // refusal after a lost answer may hide this delete's own tombstone,
+        // and once any tombstone is there nothing names them.
+        let mut replaced: Option<Vec<ChunkRef>> = None;
         for _ in 0..ATTEMPTS {
             let now = self.read_marker(tenant, detector)?;
             if now.marker == Some(Marker::Tombstone) {
-                return Ok(());
-            }
-            let outcome = if now.generation == ABSENT_GENERATION {
-                self.store.create_register(&marker_key, &tombstone)?
-            } else {
-                self.store
-                    .swap_register(&marker_key, now.generation, &tombstone)?
-            };
-            if let SwapOutcome::Applied(_) = outcome {
-                if let Some(Marker::Live { chunks, .. }) = now.marker {
-                    // ALLOC: one key a chunk of the marker, at most 8.
-                    let mut keys = Vec::with_capacity(chunks.len());
-                    for (i, c) in chunks.iter().enumerate() {
-                        keys.push(self.chunk_key(tenant, detector, c.nonce, i)?);
-                    }
-                    self.store
-                        .delete_many(&keys.iter().map(String::as_str).collect::<Vec<_>>())?;
+                if let Some(chunks) = replaced {
+                    self.drop_chunks(tenant, detector, &chunks)?;
                 }
                 return Ok(());
             }
+            let outcome = if now.generation == ABSENT_GENERATION {
+                self.state.create(&marker_key, &tombstone)?
+            } else {
+                self.state.swap(&marker_key, now.generation, &tombstone)?
+            };
+            let chunks = match now.marker {
+                Some(Marker::Live { chunks, .. }) => Some(chunks),
+                _ => None,
+            };
+            if let SwapOutcome::Applied(_) = outcome {
+                if let Some(chunks) = chunks {
+                    self.drop_chunks(tenant, detector, &chunks)?;
+                }
+                return Ok(());
+            }
+            replaced = chunks;
         }
         Err(MetaError::Contended)
+    }
+
+    /// Deletes the chunks a marker named, once nothing names them.
+    fn drop_chunks(
+        &self,
+        tenant: &str,
+        detector: &str,
+        chunks: &[ChunkRef],
+    ) -> Result<(), MetaError> {
+        // ALLOC: one key a chunk of the marker, at most 8.
+        let mut keys = Vec::with_capacity(chunks.len());
+        for (i, c) in chunks.iter().enumerate() {
+            keys.push(self.chunk_key(tenant, detector, c.nonce, i)?);
+        }
+        // ALLOC: one reference a key, at most 8.
+        let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        Ok(self.store.delete_many(&refs)?)
     }
 
     fn chunk_key(

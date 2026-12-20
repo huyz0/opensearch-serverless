@@ -41,6 +41,7 @@ src/bitmap.rs	new		the bit helpers of the active-shard bitmap, split from the re
 src/claim.rs	new		what a slot claim found, split from the registry; no Java counterpart
 src/schedule_registry.rs	new		registration, removal and slot claims over the registry registers (alerting spec, slice 1); no Java counterpart
 src/monitors.rs	new		a tenant's monitors over the index register and the registry (alerting spec, slice 2); no Java counterpart
+src/monitors/bodies.rs	new		a monitor body's content blob: read, written under a new key, and deleted once unnamed; no Java counterpart
 src/monitors/sent.rs	new		how a change of the monitor index ended, and what a put whose swap answer was lost may have done; no Java counterpart
 src/monitors/types.rs	new		the values a monitor put and delete take and return; no Java counterpart
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
@@ -56,6 +57,11 @@ src/commit_segments.rs	new		the segments of a shard's live commit grouped from i
 src/schedule_registry/active.rs	new		the active-shard bitmap's scan, seed, repair and merge; no Java counterpart
 src/snapshots/status.rs	new		bounded snapshot status inventory using published markers and existing name fences
 src/repositories/cleanup.rs	new		native repository marker reclamation follows the shell snapshot register protocol
+src/plugin_state.rs	new		the state store plugin registers go through, installed by a node for its blob store; the Java keeps them in the bucket
+src/snapshot_on_disks.rs	new		docs/specs/ebs-snapshots: a take of a shard on node disks puts its compact blobs in the bucket from holders
+src/snapshot_on_disks/body.rs	new		docs/specs/ebs-snapshots: a compact blob put together from its header and holders ranges, footers checked
+src/snapshot_on_disks/export.rs	new		docs/specs/ebs-snapshots S2: a take of a shard on node disks into a stock repository reads from holders
+src/snapshot_on_disks/layout.rs	new		docs/specs/ebs-snapshots: compact blobs a take puts, keyed by a digest of the writer key and files
 src/directory.rs	new		a security directory set: flat until 1000 names, then 65,536 shards behind a root register (ADR 0190); the Java has no such set
 src/directory/migrate.rs	new		the copy of a flat set into shards and the one swap that points readers at them
 src/directory/page.rs	new		listing a moved set by whole shards

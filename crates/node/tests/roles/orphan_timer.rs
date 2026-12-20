@@ -111,6 +111,8 @@ impl Rig {
             clock: Arc::new(move || u64::try_from(now.load(Ordering::SeqCst)).unwrap_or(0)),
             buckets: None,
             bucket_grace_millis: 0,
+            register_slice: 0,
+            head_grace_millis: 0,
         }
     }
 }
@@ -129,7 +131,12 @@ fn a_budget_of_zero_starts_nothing() {
     let before = rig.requests();
     let live = Arc::new(LiveLeases::default());
     live.set(members(&["n1"]));
-    assert!(OrphanTimer::spawn(rig.parts("n1", 0, false, 64 << 20), live).is_none());
+    assert!(OrphanTimer::spawn(rig.parts("n1", 0, false, 64 << 20), live.clone()).is_none());
+    // The register walk's budget is on by default, and counts for nothing
+    // while the shards' registers are in the bucket.
+    let mut parts = rig.parts("n1", 0, false, 64 << 20);
+    parts.register_slice = 200;
+    assert!(OrphanTimer::spawn(parts, live).is_none());
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(rig.requests(), before);
     assert!(rig.exists(&format!("gone#{U2}#0")));
@@ -190,5 +197,74 @@ fn a_pool_without_room_makes_no_request() {
     let _timer = OrphanTimer::spawn(rig.parts("n1", 100, false, 4 << 10), live).expect("on");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.requests(), before);
+    assert!(rig.exists(&format!("gone#{U2}#0")));
+}
+
+/// docs/specs/metadata-on-state/SPEC.md AC-41: with the shards' registers on
+/// the state group, the named node walks them there with its own budget and
+/// the bucket is not listed.
+#[test]
+fn with_the_commit_registers_on_the_group_the_walk_removes_an_orphan_there() {
+    use oss_blob::state::{MemState, StateStore};
+    let rig = Rig::new();
+    let state: Arc<dyn StateStore> = Arc::new(MemState::new(1 << 20));
+    let registers = oss_node::meta_registers::MetaRegisters::catalog_in(Arc::clone(&state))
+        .with_shards(Arc::clone(&state));
+    registers
+        .descriptors(rig.dyn_store(), "", DeleteMode::Tombstone)
+        .expect("descriptors")
+        .create(&IndexRecord::new("live", U1, 1), 1, &mut vec![0u8; 1 << 16])
+        .expect("created");
+    let live = format!("segments/live#{U1}#0/manifest");
+    let gone = format!("segments/gone#{U2}#0/manifest");
+    for key in [&live, &gone] {
+        state.create(key, b"m").expect("register");
+    }
+    let held = |key: &str| state.read(key, &mut [0u8; 16]).expect("read").is_some();
+    let leases = Arc::new(LiveLeases::default());
+    leases.set(members(&["n1"]));
+    let mut parts = rig.parts("n1", 100, false, 64 << 20);
+    parts.registers = registers;
+    parts.register_slice = 100;
+    let timer = OrphanTimer::spawn(parts, leases).expect("started");
+    until("the orphan's register is removed", || !held(&gone));
+    drop(timer);
+    assert!(held(&live));
+    assert!(
+        rig.exists(&format!("gone#{U2}#0")),
+        "the bucket's containers are not walked"
+    );
+}
+
+/// With the shards' registers on the group and only the container sweep's
+/// budget set, neither walk runs: the bucket holds no container there.
+#[test]
+fn with_the_registers_on_the_group_the_container_budget_alone_walks_nothing() {
+    use oss_blob::state::{MemState, MeteredState, StateCounts, StateOp, StateStore};
+    let rig = Rig::new();
+    let counts = Arc::new(StateCounts::new("group"));
+    let state: Arc<dyn StateStore> = Arc::new(MeteredState::new(
+        Arc::new(MemState::new(1 << 20)),
+        Arc::clone(&counts),
+    ));
+    state
+        .create(&format!("segments/gone#{U2}#0/manifest"), b"m")
+        .expect("register");
+    let registers = oss_node::meta_registers::MetaRegisters::catalog_in(Arc::clone(&state))
+        .with_shards(Arc::clone(&state));
+    let leases = Arc::new(LiveLeases::default());
+    leases.set(members(&["n1"]));
+    let mut parts = rig.parts("n1", 100, false, 64 << 20);
+    parts.registers = registers;
+    let before = rig.requests();
+    let timer = OrphanTimer::spawn(parts, leases);
+    std::thread::sleep(Duration::from_millis(150));
+    drop(timer);
+    assert_eq!(rig.requests(), before, "no bucket request");
+    let calls: u64 = [StateOp::List, StateOp::Delete, StateOp::Swap]
+        .into_iter()
+        .map(|op| counts.count(op))
+        .sum();
+    assert_eq!(calls, 0, "no group walk");
     assert!(rig.exists(&format!("gone#{U2}#0")));
 }

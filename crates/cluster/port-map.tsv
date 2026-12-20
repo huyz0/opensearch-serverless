@@ -5,11 +5,15 @@ src/lease/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/m
 src/lease/membership.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/membership/BlobLeaseMembership.java@3920dc36	renew, revokedUnderneath, enrol, release, enrolledIds, selfLeaseValidAt, selfLeaseLapsedAt, current; a first write is a create; a missing index is created naming the node instead of from a LIST
 src/lease/peers.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/membership/BlobLeaseMembership.java@3920dc36	revoke, revokeOnce, read, forgetNodeLog
 src/lease/refresh.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/membership/BlobLeaseMembership.java@3920dc36	refresh with its pruning, refreshIfOlderThan with the generation probe, writesDigest, mergeDigest, writeDigest; deltas are returned, not delivered to listeners
+src/lease/refresh/view.rs	new		what refreshes keep between them, moved out of refresh.rs
+src/lease/refresh/listed.rs	new		no Java counterpart (a refresh's listing of the leases with their values, where the register store serves one)
 src/lease/oracle.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/LeaseLivenessOracle.java@3920dc36	isLive and revoke with its sharing of a revocation among concurrent takeovers
 tests/leases/main.rs	new		test support: a simulated clock and a store that races a node's swaps
 tests/leases/renew.rs	new		renewal, enrolment, release and self-validity tests
 tests/leases/revoke.rs	new		revocation and liveness oracle tests
 tests/leases/refresh.rs	new		refresh, digest and pruning tests
+tests/leases/listed.rs	new		a refresh taking leases from a listing with values
+tests/leases/dead_leases.rs	new		the dead leases a refresh names until they are pruned (docs/specs/ebs-repair)
 tests/leases/budget.rs	new		request budgets
 tests/leases/java.rs	new		a Java lease on the filesystem store
 src/placement/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ShardAssignment.java@1455ff58	ShardAssignment, and the role names from node/NodeCore.java
@@ -56,12 +60,38 @@ src/lease/dead.rs	new		a verdict that a node is dead: revoke the lease first, th
 src/lease/verdict.rs	new		the rules for deciding a silent node is dead: watchers, probes, stand-down and a rate cap (ADR 0113 stage 2); the Java judges liveness by lease expiry alone
 src/lease/ledger.rs	new		the cluster-wide count of death verdicts a minute, one register taken by compare-and-swap (ADR 0113 stage 2); the Java has no heartbeat
 src/lease/nudge.rs	new		a flag that asks this node to renew at its next tick, set by a dead notice or a revoked renewal (ADR 0113 stage 2); the Java has no heartbeat
+src/lease/self_fence.rs	new		how long a node holds its own lease good: the expiry, the two-renewals mark while it answers heartbeats, and a revocation it learnt
 src/lease/stamp.rs	new		the lifetime a node stamps on its own lease, longer under the anchor (ADR 0113 stage 2); the Java stamps the lease time only
 src/lease/dead_hold.rs	new		a dead lease naming epochs kept between refreshes by a node that cannot reap it (docs/specs/dead-lease-read-backoff); the Java reads it every refresh
 src/lease/membership/count.rs	new		counts live cached leases without cloning the fleet for a response
 src/lease/membership/view.rs	new		borrowed membership inspection alongside the existing owned snapshot
+src/holdings.rs	new		per-node holdings records in the state store, owned by one process at a time and read by a repair coordinator (docs/specs/ebs-holdings); no Java counterpart
+src/holdings/reconcile.rs	new		a restarted process makes its holdings record name exactly the shards it holds on disk (docs/specs/ebs-holdings); no Java counterpart
+src/holdings/clear.rs	new		clears a lost process's holdings record for its repair, keeping chunks a live process relies on (docs/specs/ebs-repair); no Java counterpart
+src/holdings/each.rs	new		reads many chunks of a holdings record at once, so a repair's walk of a lost record takes a fraction of the serial time (docs/specs/ebs-recopy-time); no Java counterpart
+src/holdings/prune.rs	new		a running process takes the lines of shards it no longer holds off its record, deciding each chunk under the add's lock (docs/specs/ebs-node-gc); no Java counterpart
+src/holdings/pending.rs	new		the pending repairs register of lost holders, by conditional swap (docs/specs/ebs-repair)
+tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
+tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
+tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
+tests/holdings/named.rs	new		tests of record lines naming the index, matched by shard name
+tests/holdings/parallel.rs	new		tests that a record's chunks are read several at once with the same requests
+tests/holdings/prune.rs	new		tests that a prune keeps a shard confirmed while it decides
+tests/holdings/pending.rs	new		tests of the pending repairs register and the owner probe
+src/copies.rs	new		EBS-mode copy counts: which holders a writer asks and when confirmations are enough (docs/specs/ebs-copy-confirm); no Java counterpart
+tests/copies.rs	new		tests of the copy-count rules over hand-built leases
+src/pins.rs	new		EBS-mode holder pins: the extents a holder keeps for a held shard until a later publish is proved (docs/specs/ebs-copy-confirm); no Java counterpart
+tests/pins.rs	new		tests of the holder pin transitions, with a property test over writer histories
+src/copies/ranking.rs	new		the ranking a shard's holders are picked from, shared by the writer's gate and a reader's peer copies (docs/specs/ebs-peer-reads)
+src/log_ensemble.rs	new		the quorum write log's ensemble register over the state store: open with a nonce, close, one write an attempt (docs/specs/ebs-quorum-writer); no Java counterpart
+tests/log_ensemble.rs	new		the ensemble register: creates, conflicts, ambiguous errors, late landings, bounds
 src/lease/digest_pace.rs	new		the lease digest written twice a renewal period from a fleet size, its writer re-reading only leases due a renewal
+src/lease/reads.rs	new		each members register read (lease, index, digest) counted by the path that made it
 tests/leases/heads_on_state.rs	new		shard heads on a state store answer as on the bucket
 src/provider/seeds.rs	new		the seeds provider: views from seed addresses, then random peers (ADR 0908)
-src/lease/membership/home.rs	new		the register store the leases, members index, digest and verdict slots live in, and the two reads every lease path shares; the Java keeps them in the bucket only
+tests/leases/peer_view_joiner.rs	new		a joiner's first view from a peer or seed (membership-seeds AC-1)
+src/lease/membership/home.rs	new		the register store the leases, members index, digest and verdict slots live in; the Java keeps them in the bucket only
 tests/leases/on_state.rs	new		a membership over a register store: same answers with nothing in the bucket, and the bucket path request-identical
+tests/leases/outage_grace.rs	new		back from an outage a node gives the others a lifetime to renew
+src/lease/outage_grace.rs	new		a wait before taking over after an outage of the lease store; the Java has none
+tests/pins_claim.rs	new		tests of a take's claim set on a holder: kept past the writers' cap, one a generation

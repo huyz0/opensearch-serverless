@@ -25,12 +25,13 @@ pub use action::{Action, Defaults, Kind};
 pub use block::WriteBlock;
 pub use budget::{BulkBudget, Grant};
 pub use ids::IdGenerator;
-pub use info::IndexMergePolicy;
+pub use info::{IndexGate, IndexMergePolicy};
 pub use ingest::{Ingest, IngestError};
 pub use reader::{BodyReader, Op};
 pub use response::{
     Item, ItemResult, doc_status, item_result, write as write_response, write_doc, write_open,
 };
+pub use run::lookup::{STORE_UNAVAILABLE, lookup_status, lookup_unavailable};
 pub use run::{Bulk, IndexInfo};
 pub use target::{GroupJob, Owner, Planned, Purpose, Target};
 pub use update::{Resolved, UpdateFailure, Updates};

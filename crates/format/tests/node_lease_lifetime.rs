@@ -1,5 +1,5 @@
 //! A lease's `lifetime_millis`: the lifetime its writer stamped, so a peer
-//! reads when it was last renewed (docs/specs/host-loss-writes/SPEC.md,
+//! reads when it was last renewed (docs/specs/zone-loss-takeover/SPEC.md,
 //! AC-6).
 
 // ARITH: sizes here are a lease's, far from overflow; an overflow panics
@@ -30,7 +30,7 @@ fn written(lease: &NodeLease) -> String {
 
 const BASE: &str = r#""node_id":"n","ephemeral_id":"e","address":"a","expires_at_millis":100000"#;
 
-// docs/specs/host-loss-writes AC-6
+// docs/specs/zone-loss-takeover AC-6
 #[test]
 fn a_lease_without_a_lifetime_writes_as_before_and_reads_renewal_from_the_readers_ttl() {
     let plain = NodeLease::new("n1", "e1", "a", 5);
@@ -43,7 +43,7 @@ fn a_lease_without_a_lifetime_writes_as_before_and_reads_renewal_from_the_reader
     assert_eq!(read.renewed_at_millis(60_000), 40_000);
 }
 
-// docs/specs/host-loss-writes AC-6
+// docs/specs/zone-loss-takeover AC-6
 #[test]
 fn a_stamped_lifetime_round_trips_through_a_digest_and_decides_the_renewal_time() {
     let mut lease = NodeLease::new("n1", "e1", "a", 400_000);
@@ -68,7 +68,7 @@ fn a_stamped_lifetime_round_trips_through_a_digest_and_decides_the_renewal_time(
     );
 }
 
-// docs/specs/host-loss-writes AC-6
+// docs/specs/zone-loss-takeover AC-6
 #[test]
 fn a_lifetime_that_is_not_a_positive_number_reads_as_not_said_and_a_repeat_is_refused() {
     for other in [
@@ -89,7 +89,7 @@ fn a_lifetime_that_is_not_a_positive_number_reads_as_not_said_and_a_repeat_is_re
     assert!(NodeLease::parse(twice.as_bytes()).is_err());
 }
 
-// docs/specs/host-loss-writes AC-6
+// docs/specs/zone-loss-takeover AC-6
 #[test]
 fn the_java_reads_every_newer_lease_and_keeps_its_expiry() {
     let cases = fixture("newer.txt");
@@ -98,12 +98,8 @@ fn the_java_reads_every_newer_lease_and_keeps_its_expiry() {
     for (i, (case, java)) in cases.iter().zip(&java).enumerate() {
         assert_ne!(java, "refused", "{case}");
         let rust = NodeLease::parse(case.as_bytes()).unwrap();
-        // The second line also carries fields only the EBS-mode build keeps,
-        // so only the first is written back byte for byte here.
-        if i == 0 {
-            assert_eq!(written(&rust), *case, "the Rust writes this as it stands");
-        }
         if i < 2 {
+            assert_eq!(written(&rust), *case, "the Rust writes these as they stand");
             assert!(rust.lifetime_millis.is_some(), "{case}");
         }
         let as_java = NodeLease::parse(java.as_bytes()).unwrap();

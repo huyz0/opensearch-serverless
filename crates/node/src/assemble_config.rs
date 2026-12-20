@@ -30,6 +30,14 @@ pub struct Config {
     pub index_templates: bool,
     /// Whether ingest pipelines are served and run by the writes that name them.
     pub ingest_pipelines: bool,
+    /// Whether the fleet writes the quorum write log
+    /// (`serverless.wal.node_log.quorum.enabled`): a create may then name
+    /// `index.serverless.write_log: quorum`.
+    pub quorum_writes: bool,
+    /// Whether every index is `ebs` (`serverless.state.shards.backend:
+    /// group`): a create naming no storage mode makes one, `hybrid` and
+    /// restores are refused, and no index joins a shared bucket.
+    pub ebs_only: bool,
     /// The most distinct ip2geo buckets one write request reads; the rest of its addresses are skipped.
     pub geo_max_buckets: usize,
     /// `serverless.geospatial.max_download_bytes`: the largest datasource download.
@@ -40,6 +48,9 @@ pub struct Config {
     pub ml_agent: crate::ml_route::AgentLimits,
     /// The plugin switches a running node follows.
     pub live: crate::plugin_gates::PluginGates,
+    /// The live members as the node's lease thread last saw them, for a
+    /// create that checks every node serves `ebs` indices; none refuses them.
+    pub fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
     pub sql_size_limit: usize,
     /// `serverless.sql.max_request_bytes`: the largest request body.
@@ -153,6 +164,9 @@ pub struct Config {
     pub commit_checkpoint_millis: Option<u64>,
     /// How small segment blobs are packed; none writes a blob each.
     pub node_packs: Option<crate::writer::PackConfig>,
+    /// Whether commits publish only after holders confirm copies: no
+    /// publish until the boot installs the copy gates.
+    pub copy_gates: bool,
     /// Whether staged commits ride the node log; needs staging.
     pub commit_logged: crate::boot::Logged,
     /// Merging a shard's small segments.
@@ -191,6 +205,8 @@ pub struct Config {
     /// A disk tier for the page cache: its directory and the most bytes of
     /// slots it holds; none keeps nothing past a read.
     pub page_cache_disk: Option<(std::path::PathBuf, u64)>,
+    /// Local copies of the shards this node opens; none keeps none.
+    pub local_copy: Option<crate::local_copy::Settings>,
     /// Keeps the disk tier across a clean restart, under this identity:
     /// what its page keys are keys of (the store, base and branch).
     pub page_cache_keep: Option<String>,
@@ -227,6 +243,9 @@ impl Config {
             pit_buffer_bytes: MAX_POINT_IN_TIME_BYTES,
             index_templates: false,
             ingest_pipelines: false,
+            quorum_writes: false,
+            ebs_only: false,
+            fleet: None,
             geo_max_buckets: 64,
             geo_max_download_bytes: 512 << 20,
             geo_tick_secs: 3_600,
@@ -295,6 +314,7 @@ impl Config {
             commit_checkpoint_millis: None,
             commit_logged: crate::boot::Logged::Off,
             node_packs: None,
+            copy_gates: false,
             merge: crate::writer::MergeConfig::off(),
             evict_headroom_percent: 0,
             pinned_indexes: Vec::new(),
@@ -317,6 +337,7 @@ impl Config {
             janitor_pin_reuse_millis: 0,
             janitor_checkpoints: false,
             page_cache_disk: None,
+            local_copy: None,
             page_cache_keep: None,
             disk_hnsw_spill_bytes: 0,
             resident_page_bytes: 0,

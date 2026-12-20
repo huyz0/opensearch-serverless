@@ -74,6 +74,9 @@ impl Default for Prepared {
 struct Prep {
     term: i64,
     generation: i64,
+    /// The node that asked: the shard's holder, the first source of a
+    /// shard on node disks.
+    from: Option<String>,
     until: u64,
     standby: Option<(Standby, u64)>,
 }
@@ -117,10 +120,29 @@ impl WriterRole {
     /// Why this node will not prepare the shard.
     pub fn prepare(
         &self,
-        (index_name, index_uuid): (&str, &str),
+        names: (&str, &str),
         shard: u32,
         term: i64,
         generation: i64,
+    ) -> Result<String, String> {
+        self.prepare_from(names, shard, (term, generation), None)
+    }
+
+    /// [`Self::prepare`] asked by node `from`, the shard's holder: the
+    /// standby of a shard on node disks is kept from the nodes holding its
+    /// commit, `from` first, and restored from this node's local copies
+    /// (docs/specs/ebs-accept, EA-iii design D4), and the hand-over's open
+    /// names `from` first again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prepare`].
+    pub fn prepare_from(
+        &self,
+        (index_name, index_uuid): (&str, &str),
+        shard: u32,
+        (term, generation): (i64, i64),
+        from: Option<&str>,
     ) -> Result<String, String> {
         let Some(opener) = self.opener.as_ref() else {
             return Err("this node takes no shard heads".to_owned());
@@ -134,6 +156,39 @@ impl WriterRole {
         if self.held(index_uuid, shard) {
             return Err("the shard is held here already".to_owned());
         }
+        // An `ebs` shard handed here could not open: refused before the old
+        // holder hands it over, from the index cache (no request). While an
+        // old build is alive an index the cache lacks is read once: the
+        // hand-over's open trusts this prepare and checks the fleet no more.
+        let mut cached = self
+            .routes
+            .cached(index_name)
+            .filter(|i| i.uuid == index_uuid);
+        if cached.is_none()
+            && let Some(why) = self.fleet_lacking_ebs()
+        {
+            cached = self
+                .routes
+                .index(index_name)
+                .filter(|i| i.uuid == index_uuid);
+            if cached.is_none() {
+                // ALLOC: error path; one message.
+                return Err(format!(
+                    "[{index_name}][{shard}] could not be read while {why}"
+                ));
+            }
+        }
+        let ebs = cached.as_ref().is_some_and(|i| i.ebs);
+        let on_disks = cached.as_ref().is_some_and(|i| i.on_disks);
+        if let Some(why) = self.refuse_open(ebs) {
+            // ALLOC: error path; one message.
+            return Err(format!("[{index_name}][{shard}] {why}"));
+        }
+        // Nor while an old build is alive: the old holder keeps serving. A
+        // quorum-logged `hybrid` index is refused too; a move is optional.
+        if let Some(why) = self.refuse_fleet(index_name, shard, ebs) {
+            return Err(why);
+        }
         // ALLOC: one key a prepare, of at most PREPARED_NAME_BYTES.
         let key: Key = (index_uuid.to_owned(), shard);
         let room = self.room_for(&key, term, now_millis())?;
@@ -145,7 +200,12 @@ impl WriterRole {
                     uuid: index_uuid,
                     shard,
                 };
-                opener.standby(&at, (budget, STANDBY_MAX_BYTES))?
+                let budget = (budget, STANDBY_MAX_BYTES);
+                if on_disks {
+                    opener.standby_on_disks(self, &at, budget, from)?
+                } else {
+                    opener.standby(&at, budget)?
+                }
             }
             None => None,
         };
@@ -175,6 +235,8 @@ impl WriterRole {
             Prep {
                 term,
                 generation,
+                // ALLOC: one node id a prepare, at most PREPARED_MARKERS.
+                from: from.map(str::to_owned),
                 until: now.saturating_add(kept),
                 standby: standby.map(|s| (s, now.saturating_add(standby_kept))),
             },
@@ -317,6 +379,18 @@ impl WriterRole {
             .get(&(index_uuid.to_owned(), shard))
             .filter(|p| p.until > now)
             .map(|p| (p.term, p.generation))
+    }
+
+    /// The node that asked to prepare shard `shard` of `index_uuid`, when it
+    /// was prepared, that is not expired and the asker was named.
+    pub(in crate::writer) fn prepared_from(&self, index_uuid: &str, shard: u32) -> Option<String> {
+        let now = now_millis();
+        let shards = lock(&self.prepared.shards);
+        // ALLOC: one key for the lookup, and the id.
+        shards
+            .get(&(index_uuid.to_owned(), shard))
+            .filter(|p| p.until > now)
+            .and_then(|p| p.from.clone())
     }
 
     /// The register generation and bytes of the standby of shard `shard` of

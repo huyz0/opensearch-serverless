@@ -11,11 +11,14 @@ use oss_writer::bulk::{
     Bulk, BulkBudget, ChargedBody, Defaults, StreamConfig, stream, stream_charged, write_open,
 };
 
-use crate::bulk_extra::BeforeItems;
 use crate::id_lanes::IdLanes;
 use crate::ingest_run::IngestPipelines;
 use crate::update_bulk::RoleUpdates;
 use crate::writer::{RoleTarget, WriterRole};
+use bulk_extra::BeforeItems;
+
+#[path = "bulk_extra.rs"]
+mod bulk_extra;
 
 #[path = "bulk_streaming_route.rs"]
 mod streaming;

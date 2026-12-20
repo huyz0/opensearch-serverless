@@ -48,6 +48,8 @@ mod doc_set;
 mod error;
 mod field_bounds;
 mod geo_bounds;
+mod holdings;
+mod holdings_pending;
 mod index_record;
 mod json;
 mod json_write;
@@ -55,7 +57,9 @@ mod key_owner;
 mod keys;
 mod knn_model;
 mod location;
+mod log_ensemble;
 mod manifest;
+mod manifest_holders;
 mod members;
 mod monitor_index;
 mod mutf8;
@@ -88,6 +92,7 @@ mod snapshot_restore;
 mod snapshot_state;
 mod snapshot_write;
 mod stock;
+mod storage_mode;
 mod tombstone;
 mod transport_secret;
 mod unit_layout;
@@ -127,8 +132,18 @@ pub use field_bounds::{
     FieldBounds, KeywordBound, MAX_ABSENT_FIELDS, MAX_BOUND_BYTES, MAX_FIELD_BOUNDS_BYTES,
 };
 pub use geo_bounds::{GeoBound, GeoRange, MAX_GEO_BYTES, MAX_GEO_FIELDS};
+pub use holdings::{
+    HOLDINGS_CHUNKS, HOLDINGS_PREFIX, HoldingsChunk, MAX_EPHEMERAL_BYTES, MAX_HOLDING_INDEX,
+    MAX_HOLDING_NAME, check_ephemeral, check_holding_index, check_holding_line, check_holding_name,
+    decode_holdings_chunk, decode_holdings_owner, encode_holdings_chunk, holding_index,
+    holding_key, holding_line, holdings_chunk_key, holdings_owner_key, holdings_owner_too_long,
+};
+pub use holdings_pending::{
+    MAX_PENDING, PendingRepair, decode_pending_repairs, encode_pending_repairs, pending_repairs_key,
+};
 pub use index_record::{
-    EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
+    EBS_FORMAT, EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, PLAIN_FORMAT, ROUTING_SHARDS,
+    SHARED_ROUTING_SHARDS,
 };
 pub use key_owner::index_of_key;
 pub use keys::{
@@ -143,10 +158,16 @@ pub use knn_model::{
     PQ_ENTRIES, encode as encode_model, parse as parse_model,
 };
 pub use location::{FileLocation, NODE_PACK_PREFIX};
+pub use log_ensemble::{
+    EnsembleEpoch, EnsembleFragment, EnsembleReplica, EnsembleState, LogEnsemble,
+    MAX_ENSEMBLE_BYTES, MAX_ENSEMBLE_EPOCHS, MAX_ENSEMBLE_NUMBER, MAX_EPOCH_FRAGMENTS,
+    MAX_FRAGMENT_REPLICAS, check_log_ensemble, decode_log_ensemble, encode_log_ensemble,
+    log_ensemble_key,
+};
 pub use manifest::{
-    CommitManifest, ManifestEntry, ManifestFile, encode as encode_manifest,
+    CommitManifest, MAX_HOLDERS, ManifestEntry, ManifestFile, encode as encode_manifest,
     encode_with_digest as encode_manifest_with_digest,
-    encode_with_docs as encode_manifest_with_docs,
+    encode_with_docs as encode_manifest_with_docs, with_holders as manifest_with_holders,
 };
 pub use members::{
     LEASE_PREFIX, LeaseDigest, MAX_NODE_ID_BYTES, MEMBERS_PREFIX, check_node_id, decode_digest,
@@ -157,7 +178,10 @@ pub use monitor_index::{
     MAX_MONITOR_INDEX_BYTES, MAX_MONITORS, MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex,
     monitor_content_key, monitor_index_key,
 };
-pub use node_lease::{MAX_LEASE_BYTES, NodeLease, NodeLogEpoch, java_order};
+pub use node_lease::{
+    Caps, CopiesShort, DiskClass, DrainPhase, EbsHealth, EbsNamed, MAX_EBS_UUIDS, MAX_LEASE_BYTES,
+    MAX_SHORT_UUIDS, NodeLease, NodeLogEpoch, java_order,
+};
 pub use node_log::{
     EncodedNodeLog, NodeLogEntry, NodeLogFence, NodeLogHeader, OrdinalRange, ShardBatch, ShardKey,
     Slice, SliceRecords, slice_records, trim_below, with_ordinal,
@@ -224,6 +248,7 @@ pub use stock::{
     snapshot_info_json as stock_snapshot_info_json, to_json as stock_blob_to_json,
     verified_body as stock_verified_body,
 };
+pub use storage_mode::{STORAGE_MODE_KEY, off_hybrid, on_node_disks};
 pub use tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, tombstone_bucket, tombstone_bucket_start};
 pub use verdicts::{
     MAX_VERDICTS, MAX_VERDICTS_BYTES, MAX_WHO_BYTES, Verdict, decode_verdicts, encode_verdicts,
@@ -241,8 +266,9 @@ pub mod node_pack_format {
 /// encoders and decoder.
 pub mod node_log_format {
     pub use crate::node_log::{
-        FENCE_MAGIC, MAX_HEADER_BYTES, MAX_SLICE_BYTES, PREFIX_BYTES, RECORDS_MAGIC, VERSION,
-        decode, encode, encode_fence, header_end,
+        FENCE_MAGIC, MAX_HEADER_BYTES, MAX_SLICE_BYTES, PREFIX_BYTES, QUORUM_VERSION,
+        RECORDS_MAGIC, VERSION, decode, decode_quorum, encode, encode_fence, encode_quorum,
+        header_end,
     };
 }
 

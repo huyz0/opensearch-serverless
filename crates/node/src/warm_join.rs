@@ -19,7 +19,7 @@ use oss_transport::actions::warm::{
     HOT_SET_ACTION, HotSetRequest, HotSetResponse, PAGES_ACTION, PagesRequest, PagesResponse,
 };
 use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
-use oss_transport::client::{Call, Client, PeerId};
+use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::stream::{Input, Output};
 
 use crate::push_link::Leases;
@@ -75,38 +75,88 @@ impl<L: Leases> TransportPeer<L> {
         timeout: Duration,
         write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
     ) -> Option<Vec<u8>> {
+        // ALLOC: one reply copy, at most the frame bound.
+        self.call_with(action, timeout, write, <[u8]>::to_vec)
+    }
+
+    /// One signed call to the peer, its reply's message handed to `read`
+    /// without a copy; `None` when the peer is gone or the call fails.
+    pub(crate) fn call_with<R>(
+        &self,
+        action: &'static str,
+        timeout: Duration,
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Option<R> {
+        self.try_call_with(action, timeout, write, read).ok()
+    }
+
+    /// As [`TransportPeer::call_with`], with why it failed: the client's
+    /// error, or `None` when the peer has no live lease or the request
+    /// could not be written or signed.
+    pub(crate) fn try_call_with<R>(
+        &self,
+        action: &'static str,
+        timeout: Duration,
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, Option<CallError>> {
+        self.try_call_signed(action, (timeout, None), write, read)
+    }
+
+    /// As [`TransportPeer::try_call_with`], with one more request header
+    /// `lane` carries, signed with the message.
+    pub(crate) fn try_call_signed<R>(
+        &self,
+        action: &'static str,
+        (timeout, lane): (Duration, Option<(&str, &str)>),
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, Option<CallError>> {
         let leases = self.leases.current();
         let lease = leases
             .iter()
-            .find(|l| l.node_id == self.node && !l.revoked)?;
-        let address: SocketAddr = lease.address.parse().ok()?;
+            .find(|l| l.node_id == self.node && !l.revoked)
+            .ok_or(None)?;
+        let address: SocketAddr = lease.address.parse().map_err(|_| None)?;
         // ALLOC: one request message, at most MAX_ASK_BYTES.
         let mut message = Vec::new();
-        write(&mut Output::new(&mut message, MAX_ASK_BYTES)).ok()?;
-        let mac = self.auth.sign(
-            action,
-            &message,
-            &identity(&lease.node_id, &lease.ephemeral_id),
-            &[],
-        )?;
+        write(&mut Output::new(&mut message, MAX_ASK_BYTES)).map_err(|_| None)?;
+        // ALLOC: at most one lane header and the MAC header a call.
+        let mut signed: Vec<(String, String)> = Vec::with_capacity(2);
+        if let Some((key, value)) = lane {
+            signed.push((key.to_owned(), value.to_owned()));
+        }
+        let mac = self
+            .auth
+            .sign(
+                action,
+                &message,
+                &identity(&lease.node_id, &lease.ephemeral_id),
+                &signed,
+            )
+            .ok_or(None)?;
+        let mut headers = signed;
         // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
+        headers.push((MAC_HEADER.to_owned(), mac));
         let peer = PeerId {
             address,
             // ALLOC: one ephemeral id a call.
             ephemeral_id: Some(lease.ephemeral_id.clone()),
+            // ALLOC: the peer's zone, one short name a call.
+            zone: lease.zone().map(std::sync::Arc::from),
         };
         let call = Call {
             action,
             headers: &headers,
             compress: false,
-            deadline: Instant::now().checked_add(timeout)?,
+            deadline: Instant::now().checked_add(timeout).ok_or(None)?,
         };
         let answer = self
             .client
             .call(&peer, call, |out| out.bytes(&message))
-            .ok()?;
-        Some(answer.message().to_vec())
+            .map_err(Some)?;
+        Ok(read(answer.message()))
     }
 }
 

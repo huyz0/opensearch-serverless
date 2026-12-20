@@ -6,6 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::IndexService;
 
 impl IndexService {
+    /// Accepts `index.serverless.write_log: quorum` at create when `on`
+    /// (`serverless.wal.node_log.quorum.enabled`); off, it answers 501, as
+    /// no writer could open the index (docs/specs/hybrid-quorum-log).
+    #[must_use]
+    pub fn with_quorum_writes(mut self, on: bool) -> Self {
+        self.quorum_writes = on;
+        self
+    }
+
     /// Accepts a `nested` object in a created index's mapping when `on`
     /// (`serverless.nested.enabled`); off, it is refused as unsupported.
     #[must_use]

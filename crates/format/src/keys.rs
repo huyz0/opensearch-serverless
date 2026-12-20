@@ -318,6 +318,12 @@ fn locate(
             blob,
             offset,
             ..
+        }
+        | FileLocation::OnDisks {
+            term_dir,
+            blob,
+            offset,
+            ..
         } => {
             check_segment(term_dir)?;
             check_relative(blob)?;

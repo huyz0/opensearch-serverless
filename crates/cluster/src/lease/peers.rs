@@ -47,13 +47,16 @@ impl Membership {
         read: &mut [u8],
         write: &mut [u8],
     ) -> Result<Option<bool>, ClusterError> {
-        let Some((generation, lease)) = self.read_lease(key, read)? else {
+        let Some((generation, lease)) = self.read_lease(key, read, super::LeaseRead::Revoke)?
+        else {
             return Ok(Some(true));
         };
         if lease.revoked || ephemeral_id.is_some_and(|e| e != lease.ephemeral_id) {
             return Ok(Some(true));
         }
-        if !lease.is_expired_at(self.clock.now_millis()) {
+        let now = self.clock.now_millis();
+        // Back from an outage, the others get one lifetime to renew first.
+        if !lease.is_expired_at(now) || self.in_outage_grace(now) {
             return Ok(Some(false));
         }
         let mut revoked = lease;
@@ -77,7 +80,11 @@ impl Membership {
         // ALLOC: one lease buffer a read, MAX_LEASE_BYTES.
         let mut buf = vec![0u8; MAX_LEASE_BYTES];
         Ok(self
-            .read_lease(&self.lease_key(node_id)?, &mut buf)?
+            .read_lease(
+                &self.lease_key(node_id)?,
+                &mut buf,
+                super::LeaseRead::Direct,
+            )?
             .map(|(_, lease)| lease))
     }
 
@@ -99,7 +106,9 @@ impl Membership {
         let key = self.lease_key(node_id)?;
         // ALLOC: one lease buffer, MAX_LEASE_BYTES.
         let mut buf = vec![0u8; MAX_LEASE_BYTES];
-        let Some((generation, mut lease)) = self.read_lease(&key, &mut buf)? else {
+        let Some((generation, mut lease)) =
+            self.read_lease(&key, &mut buf, super::LeaseRead::Forget)?
+        else {
             return Ok(true);
         };
         if lease.node_log.is_empty() {
@@ -112,6 +121,45 @@ impl Membership {
         }
         // ALLOC: none.
         lease.node_log = Vec::new();
+        let len = lease.write(&mut buf)?;
+        let value = buf.get(..len).unwrap_or_default();
+        Ok(matches!(
+            self.store.swap(&key, generation, value)?,
+            SwapOutcome::Applied(_)
+        ))
+    }
+
+    /// Stops `node_id`'s lease saying it may hold quorum log epochs, once a
+    /// reaper collected its log ensemble register: by a swap, only while
+    /// the lease is still the dead process `ephemeral_id`'s, so a node that
+    /// came back (a new process, or a renewal) wins. True when the lease no
+    /// longer says so, or is gone.
+    ///
+    /// # Errors
+    ///
+    /// [`ClusterError`] when the read or the swap fails.
+    pub fn forget_quorum_log(
+        &self,
+        node_id: &str,
+        ephemeral_id: &str,
+    ) -> Result<bool, ClusterError> {
+        let key = self.lease_key(node_id)?;
+        // ALLOC: one lease buffer, MAX_LEASE_BYTES.
+        let mut buf = vec![0u8; MAX_LEASE_BYTES];
+        let Some((generation, mut lease)) =
+            self.read_lease(&key, &mut buf, super::LeaseRead::Forget)?
+        else {
+            return Ok(true);
+        };
+        if !lease.quorum_log {
+            return Ok(true);
+        }
+        if lease.ephemeral_id != ephemeral_id
+            || (!lease.revoked && !lease.is_expired_at(self.clock.now_millis()))
+        {
+            return Ok(false);
+        }
+        lease.quorum_log = false;
         let len = lease.write(&mut buf)?;
         let value = buf.get(..len).unwrap_or_default();
         Ok(matches!(

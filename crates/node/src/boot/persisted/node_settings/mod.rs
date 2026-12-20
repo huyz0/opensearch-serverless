@@ -42,6 +42,9 @@ pub struct Inputs<'a> {
     pub file: Option<(String, String)>,
     /// Whether a key is a cluster or index setting, which has one home, the register.
     pub is_persisted: &'a dyn Fn(&str) -> bool,
+    /// Whether a key is a node-local boot value read under its own key (the state
+    /// role's `serverless.state.*`), so a file or `-E` sets it and the register does not.
+    pub is_node_local: &'a dyn Fn(&str) -> bool,
 }
 
 impl NodeSettings {
@@ -63,6 +66,9 @@ impl NodeSettings {
                 origin.entry(name.to_owned()).or_default().push(key.clone());
             } else if STOCK_ADDRESS_KEYS.contains(&key.as_str()) {
                 // Folded into the listen addresses below.
+            } else if (inputs.is_node_local)(key) {
+                values.insert(key.clone(), value.clone());
+                origin.entry(key.clone()).or_default().push(key.clone());
             } else if (inputs.is_persisted)(key) || key.starts_with("index.serverless.") {
                 return Err(format!(
                     "[{key}] is a cluster or index setting: set it with PUT /_cluster/settings or the index settings API, not in the node's settings"

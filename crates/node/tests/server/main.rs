@@ -314,6 +314,7 @@ mod security_tenant_refusals;
 mod security_tokens;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod settings_route;
+mod slow_registers;
 mod snapshot_delete;
 mod snapshot_global_race;
 mod snapshot_global_restore;
@@ -329,6 +330,8 @@ mod snapshot_restore_search;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod snapshot_route;
 mod snapshot_take;
+#[cfg(feature = "writer")]
+mod snapshot_take_ebs;
 mod snapshot_take_size;
 mod sql_cursor;
 mod sql_formats;
@@ -341,6 +344,8 @@ mod sql_window;
 mod stock_diff;
 mod stock_export;
 mod stock_export_budget;
+#[cfg(feature = "writer")]
+mod stock_export_ebs;
 mod stock_export_refusals;
 mod stock_export_restore;
 mod stock_restore;

@@ -15,8 +15,11 @@ pub struct Node {
     /// The loops that run due scheduled work, dropped in order.
     pub(super) loops: Vec<Renewal>,
     pub(super) provider_loop: Option<Renewal>,
+    /// This node's state replica when it started before the lease was read
+    /// (the leases on the group): it outlives the lease's release.
+    pub(super) early_state: Option<Renewal>,
     pub(super) following: Option<follow::Following>,
-    pub(super) change_hook: Option<oss_meta::ChangeHookGuard>,
+    pub(super) hooks: Option<(oss_meta::ChangeHookGuard, oss_meta::PluginStateGuard)>,
     pub(super) membership: Arc<Membership>,
     pub(super) farewell: join::Farewell,
     pub(super) node_id: String,
@@ -83,6 +86,22 @@ impl Node {
             .map(|age| age.get())
     }
 
+    /// The local copies' rates in force, reader's and holder's, which
+    /// follow the cluster register; `None` on a node keeping no copies.
+    #[cfg(all(feature = "reader", feature = "coordinator"))]
+    pub fn copy_rates(&self) -> Option<(Option<u64>, u64)> {
+        let running = self.running.as_ref()?;
+        running.search.local_copies().map(|c| c.rates())
+    }
+
+    /// What the local copies did since start; `None` on a node keeping no
+    /// copies.
+    #[cfg(all(feature = "reader", feature = "coordinator"))]
+    pub fn copy_stats(&self) -> Option<crate::local_copy::Stats> {
+        let running = self.running.as_ref()?;
+        running.search.local_copies().map(|c| c.stats())
+    }
+
     /// Whether the node's searches prune cold shards, by the cluster
     /// register it follows; `None` on a node not running.
     #[cfg(all(feature = "reader", feature = "coordinator"))]
@@ -107,13 +126,21 @@ impl Drop for Node {
         self.loops.clear();
         drop(self.provider_loop.take());
         drop(self.following.take());
-        drop(self.change_hook.take());
-        drop(self.running.take());
-        drop(self.transport.take());
-        // Best effort: an unreleased lease lapses in one lifetime.
-        if !self.crashed {
+        // With the leases on the group the release needs the group, which
+        // may need this node's replica and server: it goes first.
+        let early = self.early_state.take();
+        if early.is_some() && !self.crashed {
             let _ = self.membership.release(&self.node_id);
         }
+        drop(self.running.take());
+        drop(self.transport.take());
+        // After the server: a request in flight still finds its plugin state.
+        drop(self.hooks.take());
+        // Best effort: an unreleased lease lapses in one lifetime.
+        if early.is_none() && !self.crashed {
+            let _ = self.membership.release(&self.node_id);
+        }
+        drop(early);
         if let Some(child) = self.branch_mount.take() {
             child.drain_session();
         }

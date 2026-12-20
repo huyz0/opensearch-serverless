@@ -5,13 +5,22 @@
 // Each test file uses part of the rig.
 #![allow(dead_code)]
 
+#[path = "emulated.rs"]
+mod emulated;
 #[path = "../support/mod.rs"]
-mod support;
+pub mod support;
 
 #[path = "freeze.rs"]
 mod freeze;
+#[path = "listening.rs"]
+mod listening;
+#[path = "sent.rs"]
+mod sent;
 
 pub use freeze::Freezer;
+// Each test file uses part of the rig.
+#[allow(unused_imports)]
+pub use listening::spawn_listening;
 
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
@@ -307,36 +316,6 @@ impl Cluster {
         self.nodes[slot].as_ref().expect("the node is running")
     }
 
-    /// How many `op` requests the emulator has counted.
-    pub fn sent(&self, op: S3Op) -> u64 {
-        use oss_blob::BlobStore;
-        match &self._backing {
-            Backing::Emulated(server) => server.store().meter().count(op),
-            Backing::RustFs(..) => panic!("RustFS has no meter"),
-        }
-    }
-
-    /// How many `op` requests the emulator has counted for keys starting
-    /// with `prefix`.
-    pub fn sent_under(&self, op: S3Op, prefix: &str) -> u64 {
-        match &self._backing {
-            Backing::Emulated(server) => server.store().requests_under(op, prefix),
-            Backing::RustFs(..) => panic!("RustFS has no per-key count"),
-        }
-    }
-
-    /// Every request the emulator has counted, and the bytes it has served.
-    pub fn sent_total(&self) -> (u64, u64) {
-        use oss_blob::BlobStore;
-        match &self._backing {
-            Backing::Emulated(server) => {
-                let meter = server.store().meter();
-                (meter.total(), meter.bytes_read())
-            }
-            Backing::RustFs(..) => panic!("RustFS has no meter"),
-        }
-    }
-
     /// The slot of the node the head of `index` shard `shard` names as its
     /// owner, read from the emulated store; `None` before any take, or when
     /// the owner is not one of this cluster's nodes.
@@ -351,6 +330,20 @@ impl Cluster {
         let head = oss_format::ShardHead::parse(buf.get(..read.len)?).ok()?;
         let owner = head.owner_node_id?;
         self.ids.iter().position(|id| *id == owner)
+    }
+
+    /// The generation of the register at `key` in the emulated store: at
+    /// random on its first write, one more for each swap. The read goes
+    /// through the metered emulator: it counts as a GET and waits its
+    /// latency.
+    pub fn register_generation(&self, key: &str) -> Option<u64> {
+        use oss_blob::BlobStore;
+        let Backing::Emulated(server) = &self._backing else {
+            panic!("the register is read from the emulator");
+        };
+        let mut buf = vec![0u8; 1 << 16];
+        let read = server.store().read_register(key, &mut buf).ok()??;
+        Some(read.generation)
     }
 
     /// The node id the head of `index` shard `shard` names as its owner,

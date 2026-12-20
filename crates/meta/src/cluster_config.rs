@@ -145,4 +145,110 @@ impl ClusterConfig {
         }
         Err(MetaError::Contended)
     }
+
+    /// The value of `key`, written as `value` when the register holds none,
+    /// from `first`, a read already made: nothing more is read or written
+    /// when `first` holds the key. A write that loses to another update
+    /// reads again and keeps a value the other wrote, so two writers of
+    /// different values agree on one; up to 10 attempts.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`].
+    pub fn set_once(
+        &self,
+        key: &str,
+        value: &str,
+        first: ConfigValue,
+        buf: &mut [u8],
+    ) -> Result<String, MetaError> {
+        let mut held = self.set_once_each(&[(key, value)], first, buf)?;
+        // ALLOC: none; the one value asked for.
+        Ok(held.pop().unwrap_or_default())
+    }
+
+    /// [`Self::set_once`] for each `(key, value)` in one write: the values
+    /// the register holds, in order, each written where it held none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`].
+    pub fn set_once_each(
+        &self,
+        pairs: &[(&str, &str)],
+        first: ConfigValue,
+        buf: &mut [u8],
+    ) -> Result<Vec<String>, MetaError> {
+        self.set_once_each_or(pairs, None, first, buf)
+    }
+
+    /// [`Self::set_once_each`], except that a key missing from a register
+    /// that already holds another of `pairs`' keys is written as `absent`
+    /// when given, not as its own value: the other was recorded by a writer
+    /// that did not know this key, read again after each lost write.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`].
+    pub fn set_once_each_or(
+        &self,
+        pairs: &[(&str, &str)],
+        absent: Option<&str>,
+        first: ConfigValue,
+        buf: &mut [u8],
+    ) -> Result<Vec<String>, MetaError> {
+        let mut seen = first;
+        // One pass more than the writes, so a write on the last attempt
+        // that lands is answered.
+        for attempt in 0..=ATTEMPTS {
+            // ALLOC: one entry a key asked for, a handful.
+            let earlier = absent.filter(|_| {
+                pairs
+                    .iter()
+                    .any(|(key, _)| seen.settings.get(key).is_some())
+            });
+            let missing: Vec<(&str, Option<&str>)> = pairs
+                .iter()
+                .filter(|(key, _)| seen.settings.get(key).is_none())
+                .map(|(key, value)| (*key, Some(earlier.unwrap_or(*value))))
+                // ALLOC: as above.
+                .collect();
+            if missing.is_empty() {
+                // ALLOC: one value a key asked for, a handful.
+                return Ok(pairs
+                    .iter()
+                    .map(|(key, _)| match seen.settings.get(key) {
+                        Some(oss_format::Setting::Value(v)) => v.clone(),
+                        // ALLOC: a list where a value belongs, named as one.
+                        Some(oss_format::Setting::List(items)) => items.join(","),
+                        None => String::new(),
+                    })
+                    // ALLOC: as above.
+                    .collect());
+            }
+            if attempt == ATTEMPTS {
+                break;
+            }
+            // ALLOC: the register's settings, once a write.
+            let mut settings = seen.settings.clone();
+            settings.apply(&missing)?;
+            let len = settings.write(buf)?;
+            let bytes = buf.get(..len).unwrap_or_default();
+            let outcome = if seen.generation == ABSENT_GENERATION {
+                self.state.create(&self.key, bytes)?
+            } else {
+                self.state.swap(&self.key, seen.generation, bytes)?
+            };
+            if matches!(outcome, SwapOutcome::Applied(_)) {
+                crate::change_hook::announce_change_in(
+                    &self.store,
+                    crate::change_hook::TOPIC_SETTINGS,
+                );
+                seen.settings = settings;
+                continue;
+            }
+            seen = self.read(buf)?;
+        }
+        Err(MetaError::Contended)
+    }
 }

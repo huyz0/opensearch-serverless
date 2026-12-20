@@ -75,8 +75,13 @@ impl NodeLogCommitter {
     ///
     /// It lapses after `ttl` (a `ttl` past what the clock can hold never
     /// does), or once the log has written more than `max_blobs` blobs
-    /// since. `None` when the shard is pinned already.
+    /// since. `None` when the shard is pinned already, or always on the
+    /// quorum log, which no split reads yet.
     pub fn pin(&self, shard: &ShardKey, ttl: Duration, max_blobs: u64) -> Option<PinId> {
+        if self.backend.is_quorum() {
+            // No split reads the quorum log yet.
+            return None;
+        }
         let blobs = self.blobs();
         let now = Instant::now();
         let mut inner = self.lock();
@@ -125,6 +130,9 @@ impl NodeLogCommitter {
         &self,
         shard: &ShardKey,
     ) -> Result<BTreeMap<u64, Vec<OrdinalRange>>, PinLapsed> {
+        if self.backend.is_quorum() {
+            return Err(PinLapsed);
+        }
         let blobs = self.blobs();
         let mut inner = self.lock();
         Self::expire_locked(&mut inner, Instant::now(), blobs);
@@ -147,7 +155,8 @@ impl NodeLogCommitter {
 
     /// A reader of this node's own log, for the runs [`Self::held_runs`]
     /// names, as `fenced_by`: it fences nothing, and keeps the headers it
-    /// reads until dropped.
+    /// reads until dropped. It reads the S3 log; on the quorum log
+    /// [`Self::held_runs`] names no run, so nothing asks it.
     #[must_use]
     pub fn own_reader(&self, fenced_by: &str) -> crate::log::NodeLogTakeover {
         // ALLOC: one reader a tail read, no epochs; its header cache holds a header a blob read.

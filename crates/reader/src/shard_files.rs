@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use oss_blob::{BlobStore, PooledStore};
 use oss_format::{
-    CommitManifest, DescriptorRecord, FormatError, IndexDescriptor, Register, ShardRef,
-    bucket_manifest_key, descriptor_key, parse_bucket_member,
+    CommitManifest, FormatError, IndexDescriptor, Register, ShardRef, bucket_manifest_key,
+    descriptor_key, parse_bucket_member,
 };
 
 use crate::commit_push::{NewestSource, Stage, newer_commit};
@@ -25,6 +25,7 @@ use crate::error::ReaderError;
 use crate::shared_mapping::SharedMapping;
 
 mod ahead;
+mod meta;
 mod register;
 mod unpublished;
 
@@ -34,6 +35,7 @@ pub use ahead::{
     Committed, ReadAhead, RegisterAhead, committed, read_commit_register, read_descriptor,
     read_shard_head, register_key,
 };
+pub(crate) use meta::{index_of, meta_of};
 
 /// The largest register blob (descriptor or commit manifest) the reader
 /// reads. The shell's manifests list at most 16,384 files of about 100
@@ -68,6 +70,10 @@ pub struct IndexMeta {
     /// The index's settings, flat by dotted key; empty when the descriptor
     /// holds none.
     pub settings: oss_format::ClusterSettings,
+    /// Whether the index keeps its segments on node disks (its settings
+    /// name a storage mode other than `hybrid`): its bytes are read from
+    /// holders, never the object store (docs/specs/ebs-accept EA-iv).
+    pub on_disks: bool,
     /// The analyzers the index defines in `index.analysis`.
     pub analysis: crate::custom_analysis::Defined,
 }
@@ -79,6 +85,8 @@ pub struct ShardFiles {
     pub term: u64,
     stage: Stage,
     files: BTreeMap<String, FileRange>,
+    /// The holders the commit's copy gate confirmed (ADR 0907).
+    holders: Box<[String]>,
 }
 
 impl ShardFiles {
@@ -280,6 +288,8 @@ impl ShardFiles {
                 term: manifest.term,
                 stage: Stage::of(&manifest),
                 files,
+                // ALLOC: at most MAX_HOLDERS short ids a commit.
+                holders: manifest.holders.iter().map(|h| h.to_string()).collect(),
             },
             meta,
         ))
@@ -307,12 +317,18 @@ impl ShardFiles {
             term: 0,
             stage: Stage::new(0, None, -1),
             files,
+            holders: Box::default(),
         }
     }
 
     /// A commit assembled from `term` and its resolved `files`.
     pub(crate) fn assembled(term: u64, stage: Stage, files: BTreeMap<String, FileRange>) -> Self {
-        Self { term, stage, files }
+        Self {
+            term,
+            stage,
+            files,
+            holders: Box::default(),
+        }
     }
 
     /// A commit of `files`, for tests.
@@ -322,6 +338,7 @@ impl ShardFiles {
             term,
             stage: Stage::new(term, None, -1),
             files,
+            holders: Box::default(),
         }
     }
 
@@ -329,6 +346,12 @@ impl ShardFiles {
     /// and Lucene generation.
     pub fn stage(&self) -> &Stage {
         &self.stage
+    }
+
+    /// The holders the commit's copy gate confirmed, at most
+    /// [`oss_format::MAX_HOLDERS`]; empty when its manifest names none.
+    pub fn holders(&self) -> &[String] {
+        &self.holders
     }
 
     /// The commit's files, in name order.
@@ -350,76 +373,6 @@ impl ShardFiles {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
-}
-
-/// The index a descriptor register holds.
-pub(crate) fn index_of(register: &[u8]) -> Result<IndexDescriptor<'_>, ReaderError> {
-    match DescriptorRecord::parse(Register::parse(register)?.value)? {
-        DescriptorRecord::Index(d) => Ok(d),
-        DescriptorRecord::Tombstone => Err(ReaderError::Deleted),
-        DescriptorRecord::Alias => Err(ReaderError::Alias),
-    }
-}
-
-/// What a search needs of the index `descriptor` describes.
-pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, ReaderError> {
-    if descriptor.settings.is_some_and(oss_format::is_restoring) {
-        return Err(ReaderError::Restoring);
-    }
-    let settings = match descriptor.settings {
-        Some(bytes) => oss_format::ClusterSettings::parse(bytes)?,
-        None => oss_format::ClusterSettings::default(),
-    };
-    if matches!(
-        settings.get("index.blocks.read"),
-        Some(oss_format::Setting::Value(on)) if on.trim() == "true"
-    ) {
-        return Err(ReaderError::ReadBlocked(descriptor.name.to_string()));
-    }
-    // An index that pins an analyzer reads its mapping with the pins it holds.
-    let analysis = crate::custom_analysis::Defined::of(descriptor.settings)?;
-    let mut pins: Vec<String> = crate::pin_settings::pins_of(&settings)?
-        .into_iter()
-        .map(|(pin, _)| pin.name)
-        .collect();
-    // The analyzers the index defines are read as its pins are: a field that
-    // names one is searched with it.
-    pins.extend(
-        analysis
-            .registry()
-            .into_iter()
-            .flat_map(|r| r.names())
-            .map(str::to_owned),
-    );
-    // Its normalizers, which a keyword field may name.
-    pins.extend(
-        analysis
-            .registry()
-            .into_iter()
-            .flat_map(|r| r.normalizer_names())
-            .map(|n| format!("{}{n}", oss_doc::mapping::analyzers::NORMALIZER_PREFIX)),
-    );
-    let exact_knn = matches!(
-        settings.get("index.knn"),
-        Some(oss_format::Setting::Value(value)) if value.trim() == "false"
-    );
-    let mapping = if pins.is_empty() {
-        crate::shared_mapping::shared_of(descriptor.mapping_escaped, exact_knn)?
-    } else {
-        crate::shared_mapping::pinned_of(descriptor.mapping_escaped, &pins, exact_knn)?
-    };
-    Ok(IndexMeta {
-        // ALLOC: one uuid an open index.
-        uuid: descriptor.uuid.to_string(),
-        number_of_shards: descriptor.number_of_shards,
-        layout: descriptor
-            .unit_layout
-            .map(crate::index_layout::layout_of)
-            .transpose()?,
-        mapping,
-        settings,
-        analysis,
-    })
 }
 
 fn not_followable(reason: &'static str) -> ReaderError {

@@ -285,6 +285,36 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_COMMIT_OPEN_FROM_LOGGED",
             staging::OPEN_FROM_LOGGED.setting(),
         ),
+        (
+            "OSS_EBS_COPY_CONFIRM",
+            crate::copies_setting::HOLDER_ENABLED.setting(),
+        ),
+        (
+            "OSS_EBS_COPY_CONFIRM_WORKERS",
+            crate::copies_setting::CONFIRM_WORKERS.setting(),
+        ),
+        (
+            "OSS_EBS_COPY_CONFIRM_QUEUE",
+            crate::copies_setting::CONFIRM_QUEUE.setting(),
+        ),
+        // Read at start, then followed while the node runs (the mode only
+        // once the writer started with it on).
+        (
+            "OSS_EBS_PUBLISH_AFTER_COPIES",
+            crate::copies_setting::PUBLISH_GATE.setting(),
+        ),
+        (
+            "OSS_EBS_MIN_COPIES",
+            crate::copies_setting::MIN_COPIES.setting(),
+        ),
+        (
+            "OSS_EBS_MIN_ZONES",
+            crate::copies_setting::MIN_ZONES.setting(),
+        ),
+        (
+            "OSS_EBS_COPY_DEADLINE_MILLIS",
+            crate::copies_setting::CONFIRM_TIMEOUT_MILLIS.setting(),
+        ),
         // Read from the register while the node runs; the variable is not
         // read at all, and named here so a node that has it set says so.
         (

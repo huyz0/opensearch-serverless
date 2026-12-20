@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
     ALERTING_NAMESPACE, MAX_REGISTRY_SHARD_BYTES, REGISTRY_SHARDS, RegistryShard, check_tenant_id,
@@ -60,7 +61,10 @@ pub fn set_active_shards_default(on: bool) {
 
 /// The registry of one plugin in one deployment.
 pub struct ScheduleRegistry {
+    /// The blob store changes are announced for.
     pub(crate) store: Arc<dyn BlobStore>,
+    /// The registers: the plugin state installed for `store`.
+    pub(crate) state: Arc<dyn StateStore>,
     pub(crate) base: String,
     pub(crate) namespace: String,
     /// Whether changes keep the per-tenant counters.
@@ -113,6 +117,7 @@ impl ScheduleRegistry {
     ) -> Result<Self, MetaError> {
         registry_shard_key_in(base, namespace, 0)?;
         let registry = Self {
+            state: crate::plugin_state::plugin_state(&store),
             store,
             // ALLOC: one copy of the base and of the namespace, once a registry.
             base: base.to_owned(),
@@ -127,6 +132,14 @@ impl ScheduleRegistry {
         } else {
             registry
         })
+    }
+
+    /// This registry with its registers in `state` instead of the plugin
+    /// state installed for its blob store.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
     }
 
     /// Keeps the bitmap of active shards: a registration sets its shard's bit
@@ -184,8 +197,8 @@ impl ScheduleRegistry {
         let key = registry_active_key_in(&self.base, &self.namespace)?;
         let mut buf = [0u8; ACTIVE_BYTES];
         Ok(self
-            .store
-            .read_register(&key, &mut buf)?
+            .state
+            .read(&key, &mut buf)?
             .map(|read| (buf, read.generation)))
     }
 
@@ -231,7 +244,7 @@ impl ScheduleRegistry {
             return Ok(true);
         }
         let key = registry_in_use_key_in(&self.base, &self.namespace)?;
-        let found = self.store.read_register(&key, &mut [0u8; 1])?.is_some();
+        let found = self.state.read(&key, &mut [0u8; 1])?.is_some();
         if found {
             self.marked.store(true, Ordering::Relaxed);
         }
@@ -247,7 +260,7 @@ impl ScheduleRegistry {
         }
         let key = registry_in_use_key_in(&self.base, &self.namespace)?;
         // Applied, or someone else created it first: either way it exists.
-        self.store.create_register(&key, b"1")?;
+        self.state.create(&key, b"1")?;
         self.marked.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -386,7 +399,7 @@ impl ScheduleRegistry {
             let from = match generation.take() {
                 Some(g) => g,
                 None => {
-                    let (g, last) = match self.store.read_register(&key, &mut buf)? {
+                    let (g, last) = match self.state.read(&key, &mut buf)? {
                         None => (ABSENT_GENERATION, None),
                         Some(read) => (
                             read.generation,
@@ -404,9 +417,9 @@ impl ScheduleRegistry {
                 }
             };
             let outcome = if from == ABSENT_GENERATION {
-                self.store.create_register(&key, &value)?
+                self.state.create(&key, &value)?
             } else {
-                self.store.swap_register(&key, from, &value)?
+                self.state.swap(&key, from, &value)?
             };
             if let SwapOutcome::Applied(g) = outcome {
                 return Ok(Claim {
@@ -421,7 +434,7 @@ impl ScheduleRegistry {
     pub(crate) fn read(&self, key: &str) -> Result<(RegistryShard, u64), MetaError> {
         // ALLOC: one shard's worth, the most a register here holds, per read.
         let mut buf = vec![0u8; MAX_REGISTRY_SHARD_BYTES];
-        match self.store.read_register(key, &mut buf)? {
+        match self.state.read(key, &mut buf)? {
             None => Ok((RegistryShard::new(), ABSENT_GENERATION)),
             Some(read) => Ok((
                 RegistryShard::parse(buf.get(..read.len).unwrap_or_default())?,
@@ -441,9 +454,9 @@ impl ScheduleRegistry {
         let len = shard.write(&mut buf)?;
         let value = buf.get(..len).unwrap_or_default();
         let outcome = if generation == ABSENT_GENERATION {
-            self.store.create_register(key, value)?
+            self.state.create(key, value)?
         } else {
-            self.store.swap_register(key, generation, value)?
+            self.state.swap(key, generation, value)?
         };
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
     }

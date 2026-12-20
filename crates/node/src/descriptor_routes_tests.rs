@@ -38,8 +38,14 @@ fn refresh_visibility_and_search_effort_read_the_same_descriptor() {
     record.settings = br#"{"index.hidden":false,"index.knn.algo_param.ef_search":"2147483648"}"#;
     assert_eq!(info(&record).expect("document routing").1, None);
     assert!(!refresh_info(&record).expect("refresh routing").1);
+    record.settings = br#"{"index":{"serverless":{"copies":{"spare":"2","min":"3"}}}}"#;
+    let (spared, _) = info(&record).expect("document routing");
+    assert_eq!((spared.spare, spared.min_copies), (Some(2), Some(3)));
+    record.settings = br#"{"index.serverless.copies.spare":"3"}"#;
+    assert_eq!(info(&record).expect("document routing").0.spare, None);
 }
 
+// docs/specs/ebs-merge-copies AC-2
 #[test]
 fn an_indexs_merge_policy_is_read_flat_or_nested() {
     let mut record = IndexRecord::new("logs", "u1", 1);
@@ -65,5 +71,114 @@ fn an_indexs_merge_policy_is_read_flat_or_nested() {
     assert_eq!(
         (numbers.max_merge_at_once, numbers.segments_per_tier),
         (Some(2), Some(2))
+    );
+}
+
+// docs/specs/ebs-accept AC-4
+#[test]
+fn an_ebs_index_takes_its_own_count_and_never_fewer_than_two() {
+    let mut record = IndexRecord::new("e", "u1", 1);
+    assert_eq!(info(&record).expect("routing").0.min_copies, None, "plain");
+    record.settings = br#"{"index.serverless.storage.mode":"ebs"}"#;
+    assert_eq!(
+        info(&record).expect("routing").0.min_copies,
+        Some(2),
+        "unset"
+    );
+    assert_eq!(index_min_copies(&record), Some(2));
+    record.settings =
+        br#"{"index.serverless.storage.mode":"ebs","index.serverless.copies.min":"1"}"#;
+    assert_eq!(
+        info(&record).expect("routing").0.min_copies,
+        Some(2),
+        "under"
+    );
+    assert_eq!(index_min_copies(&record), Some(2));
+    record.settings =
+        br#"{"index.serverless.storage.mode":"ebs","index.serverless.copies.min":"3"}"#;
+    assert_eq!(info(&record).expect("routing").0.min_copies, Some(3));
+    record.settings = b"{}";
+    record.format = oss_format::EBS_FORMAT;
+    assert_eq!(
+        info(&record).expect("routing").0.min_copies,
+        Some(2),
+        "format"
+    );
+    assert_eq!(
+        index_min_copies(&record),
+        Some(2),
+        "the drain reads the format too"
+    );
+    assert_eq!(
+        info(&record).expect("routing").0.copy_gate,
+        Some(IndexGate::Enforce),
+        "the format alone enforces the gate"
+    );
+    record.format = oss_format::PLAIN_FORMAT;
+    record.settings = br#"{"index.serverless.storage.mode":null}"#;
+    let plain = info(&record).expect("routing").0;
+    assert_eq!(
+        (plain.min_copies, plain.copy_gate),
+        (None, None),
+        "a null names no mode"
+    );
+}
+
+// docs/specs/ebs-own-reopen AC-7
+#[test]
+fn a_lookup_the_store_fails_is_an_error_for_a_write_never_a_missing_index() {
+    let emulator = Arc::new(Emulator::new(1 << 20, 1));
+    let store: Arc<dyn BlobStore> = Arc::clone(&emulator) as _;
+    let descriptors = DescriptorStore::new(store, "", DeleteMode::Conditional).unwrap();
+    let routes = DescriptorRoutes::new(descriptors, 4096);
+    assert_eq!(routes.resolve("absent", Purpose::Write), Ok(None));
+    emulator.fail_next(oss_blob::S3Op::Get, 4);
+    let error = routes
+        .resolve("absent", Purpose::Write)
+        .expect_err("not taken for a missing index");
+    assert_eq!(error.kind(), oss_writer::bulk::STORE_UNAVAILABLE);
+    assert!(
+        routes.index("absent").is_none(),
+        "a plain lookup still answers none"
+    );
+}
+
+// docs/specs/ebs-own-reopen AC-7
+#[test]
+fn an_alias_whose_member_the_store_could_not_read_is_an_error_for_a_write() {
+    use oss_blob::emulator::hold::Release;
+    let emulator = Arc::new(Emulator::new(1 << 20, 1));
+    let store: Arc<dyn BlobStore> = Arc::clone(&emulator) as _;
+    let make = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Conditional).unwrap();
+    let writes = make();
+    writes
+        .create(&IndexRecord::new("logs", "u1", 1), 1, &mut vec![0u8; 4096])
+        .unwrap();
+    writes
+        .create_alias(
+            &oss_format::AliasRecord::new("a", &["logs"]),
+            1,
+            &mut vec![0u8; 4096],
+        )
+        .unwrap();
+    let routes = Arc::new(DescriptorRoutes::new(make(), 4096));
+    let alias_read = emulator.hold_next(oss_blob::S3Op::Get, 1).remove(0);
+    let asking = Arc::clone(&routes);
+    let resolved = std::thread::spawn(move || asking.resolve("a", Purpose::Write));
+    assert!(alias_read.wait_arrived(std::time::Duration::from_secs(10)));
+    // The alias is read; every read of its member after it fails.
+    emulator.fail_next(oss_blob::S3Op::Get, 8);
+    alias_read.release(Release::Land);
+    let error = resolved
+        .join()
+        .unwrap()
+        .expect_err("the alias is not taken for a missing index");
+    assert_eq!(error.kind(), oss_writer::bulk::STORE_UNAVAILABLE);
+    emulator.fail_next(oss_blob::S3Op::Get, 0);
+    assert_eq!(
+        routes
+            .resolve("a", Purpose::Write)
+            .map(|i| i.map(|i| i.name)),
+        Ok(Some("logs".to_owned()))
     );
 }

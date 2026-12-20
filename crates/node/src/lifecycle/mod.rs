@@ -11,9 +11,10 @@ mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod stop;
 
+use std::sync::Arc as Shared;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use oss_cluster::placement::ROLE_SEARCH;
 use oss_format::NodeLease;
@@ -25,14 +26,31 @@ pub use stop::{StopDrain, stop_drain};
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 use std::sync::Arc;
-#[cfg(all(feature = "reader", feature = "writer"))]
-use std::time::Duration;
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 use crate::assemble::{AssembleError, Assembled};
 
+/// A drain that evacuates what the node holds before it may stop (EBS
+/// mode's copies): started by the first drain request, and asked how far
+/// it is by every later one.
+pub trait Evacuate: Send + Sync {
+    /// Starts the evacuation once; later calls do nothing.
+    fn start(&self);
+    /// The status as a JSON object, whose `drained` is true once nothing
+    /// is held any more and `settled` (the drain's settle has passed since
+    /// draining started, so the lease no longer says `search`).
+    fn status(&self, settled: bool) -> String;
+    /// Stops the evacuation at its next step, and keeps it from starting
+    /// later; the node calls it when it stops.
+    fn stop(&self) {}
+    /// What the lease says of the evacuation while the node drains; `None`
+    /// when it says nothing.
+    fn lease_phase(&self) -> Option<oss_format::DrainPhase> {
+        None
+    }
+}
+
 /// A node's readiness, shared by its endpoints and its lease writer.
-#[derive(Debug)]
 pub struct Readiness {
     draining: AtomicBool,
     /// When the drain started; unset until it does.
@@ -44,6 +62,17 @@ pub struct Readiness {
     ramp: AtomicI32,
     /// Whether the lease says the slow start's fields; off, a lease is as it always was.
     stamps_ramp: bool,
+    /// What a drain evacuates first, when the node holds copies.
+    evacuation: OnceLock<Shared<dyn Evacuate>>,
+}
+
+impl std::fmt::Debug for Readiness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Readiness")
+            .field("state", &self.state())
+            .field("evacuates", &self.evacuation.get().is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Readiness {
@@ -55,6 +84,7 @@ impl Default for Readiness {
             search_since: AtomicI64::new(0),
             ramp: AtomicI32::new(-1),
             stamps_ramp: false,
+            evacuation: OnceLock::new(),
         }
     }
 }
@@ -99,12 +129,31 @@ impl Readiness {
         self.warming.store(false, Ordering::Release);
     }
 
+    /// Sets what a drain evacuates first; false when one was set already.
+    pub fn set_evacuation(&self, evacuation: Shared<dyn Evacuate>) -> bool {
+        self.evacuation.set(evacuation).is_ok()
+    }
+
+    /// What a drain evacuates first, when the node holds copies.
+    #[must_use]
+    pub fn evacuation(&self) -> Option<&Shared<dyn Evacuate>> {
+        self.evacuation.get()
+    }
+
     /// Starts draining; whether this call did (false when already draining).
     pub fn start_draining(&self) -> bool {
         // The start is set before the flag, so a caller that sees the drain
         // also sees when it started.
         let _ = self.drain_started.get_or_init(Instant::now);
         !self.draining.swap(true, Ordering::AcqRel)
+    }
+
+    /// Whether the node has drained for at least `settle`.
+    #[must_use]
+    pub fn settled(&self, settle: Duration) -> bool {
+        self.drain_started
+            .get()
+            .is_some_and(|at| at.elapsed() >= settle)
     }
 
     /// Whether the node is still warming, so never yet ready, drained or not.
@@ -132,9 +181,16 @@ impl Readiness {
         self.ramp.store(permille.clamp(0, 1000), Ordering::Release);
     }
 
-    /// Takes the `search` role out of `lease` once the node drains, and
-    /// says since when a node that keeps it has held it, and its ramp.
+    /// Takes the `search` role out of `lease` once the node drains, says
+    /// how far its evacuation is, and says since when a node that keeps
+    /// the role has held it, and its ramp.
     pub fn stamp(&self, lease: &mut NodeLease) {
+        // Said only while draining, so other leases keep their bytes.
+        lease.drain = if self.draining.load(Ordering::Acquire) {
+            self.evacuation().and_then(|e| e.lease_phase())
+        } else {
+            None
+        };
         if self.stamps_ramp && self.ready() && lease.roles().iter().any(|r| r == ROLE_SEARCH) {
             let _ = self.search_since.compare_exchange(
                 0,

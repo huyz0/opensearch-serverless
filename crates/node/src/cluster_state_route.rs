@@ -23,9 +23,12 @@ use oss_format::NodeLease;
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
 
 use crate::cat_route::{CatService, DESCRIPTOR_BUFFER};
-use crate::cluster_state_index::Sections;
 use crate::health_route::HealthSource;
 use crate::route_util::{flag, refuse};
+use cluster_state_index::Sections;
+
+#[path = "cluster_state_index.rs"]
+mod cluster_state_index;
 
 /// What the route takes.
 const PARAMS: &[&str] = &[

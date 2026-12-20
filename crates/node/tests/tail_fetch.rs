@@ -99,6 +99,7 @@ fn asker(address: Option<SocketAddr>) -> TransportTailFetch<Live> {
         Live(address.map(|address| LiveWriter {
             address,
             ephemeral_id: "eph".into(),
+            zone: None,
         })),
     )
 }

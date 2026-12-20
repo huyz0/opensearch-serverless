@@ -224,6 +224,39 @@ fn a_refusal_before_the_marker_writes_nothing() {
     }
 }
 
+// docs/specs/ebs-accept AC-7 (EA-vi-e): holders keep only the newest commits
+// of an index on node disks, so no view of one is taken, narrowed or not.
+#[test]
+fn an_index_on_node_disks_is_refused_with_no_marker_and_no_shard_read() {
+    for b in all() {
+        let (d, p) = setup(&b);
+        let set = IndexRecord {
+            settings: br#"{"index.serverless.storage.mode":"ebs"}"#,
+            ..IndexRecord::new("set", "u1", 1)
+        };
+        let marked = IndexRecord {
+            format: oss_format::EBS_FORMAT,
+            ..IndexRecord::new("marked", "u2", 1)
+        };
+        d.create(&set, 1, &mut buf()).unwrap();
+        d.create(&marked, 1, &mut buf()).unwrap();
+        publish(&*b.store, "set", "u1", 0, 3);
+        publish(&*b.store, "marked", "u2", 0, 3);
+        for name in ["set", "marked"] {
+            let (got, sent) = counted(b.meter(), || {
+                p.capture_shards(&d, name, KEEP_ALIVE, Some(&[0]), &mut buf())
+            });
+            assert!(
+                matches!(got, Err(CaptureError::OnNodeDisks)),
+                "{:?} {name} {got:?}",
+                b.kind
+            );
+            assert_eq!(sent, [(Get, 1)], "{:?} {name}: only the descriptor", b.kind);
+            assert!(p.live(&mut buf()).unwrap().is_empty(), "nothing pinned");
+        }
+    }
+}
+
 /// Two live units, 1 and 3, in four slots; 0 and 2 are the halves of a split of
 /// 3 still pending, so a capture that counted them would ask for their commits.
 pub(crate) const LAYOUT: &[u8] = br#"{"mode":"adaptive","declared_shards":2,"next_unit_id":4,"units":[{"id":3,"first":"8000000000000000","last":"ffffffffffffffff"},{"id":1,"first":"0","last":"7fffffffffffffff"}],"pending_split":[{"id":3,"first":"8000000000000000","last":"ffffffffffffffff"},{"id":2,"first":"8000000000000000","last":"bfffffffffffffff"},{"id":0,"first":"c000000000000000","last":"ffffffffffffffff"}]}"#;

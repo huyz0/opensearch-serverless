@@ -1,9 +1,8 @@
 //! The composition root of a node with the reader and writer roles: their
 //! services and routes on one router, and the timers, over one shared store.
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::TcpListener;
 use std::sync::Arc;
-use std::time::Duration;
 
 use oss_blob::{BlobStore, Shared};
 use oss_mem::{BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
@@ -30,6 +29,7 @@ use crate::writer::{JanitorTimer, PublishTimer, WriterRole};
 
 pub use crate::assemble_config::Config;
 pub use crate::assemble_error::AssembleError;
+pub use crate::assemble_running::Running;
 pub use crate::assemble_writer::{Drain, Writer};
 
 /// A node built and not yet listening.
@@ -40,8 +40,7 @@ pub struct Assembled {
     pub search: Arc<SearchService<Shared>>,
     /// The role the write routes write through.
     pub role: Arc<WriterRole>,
-    /// Asynchronous search, when the setting is on: the service that answers
-    /// its routes and the calls other nodes relay.
+    /// Asynchronous search when on: answers its routes and relayed calls.
     pub async_search: Option<Arc<crate::async_search::Service>>,
     /// The bulk service a background writer indexes documents through.
     pub(crate) bulk: Arc<BulkService>,
@@ -73,33 +72,30 @@ pub struct Assembled {
     /// The jobs plugins registered, for the loops that run them.
     #[cfg(feature = "coordinator")]
     pub(crate) schedules: Arc<crate::plugins::PluginSchedules>,
+    /// The repair of lost holders, once a holder starts it: for node stats.
+    pub(crate) repair: Arc<std::sync::OnceLock<Arc<crate::ebs_repair::Repair>>>,
+    /// The per-node GC's stats, once a holder starts it: for node stats.
+    pub(crate) gc: Arc<std::sync::OnceLock<GcStatsJson>>,
+    /// The holder's answers and copies, once a holder starts: for node stats.
+    pub(crate) holder: Arc<std::sync::OnceLock<HolderStatsJson>>,
+    /// The quorum log replica's slot, once boot registers it: for node stats.
+    pub(crate) quorum_log: Arc<std::sync::OnceLock<Arc<crate::quorum_replica::ReplicaSlot>>>,
+    /// The node's cost counters, once boot makes them: for node stats.
+    pub(crate) cost: Arc<std::sync::OnceLock<Arc<crate::cost_stats::CostParts>>>,
+    /// The state role's admin, once boot starts the role: for its routes.
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub(crate) state_admin: crate::state_admin_route::AdminSlot,
+    /// The source a snapshot take of an `ebs` index reads, once boot sets it.
+    pub(crate) snapshot_peers: crate::snapshot_ebs::SnapshotPeers,
+    /// Where the node's metadata registers live, as assembly was given it.
+    pub(crate) registers: crate::meta_registers::MetaRegisters,
 }
 
-/// A node listening.
-pub struct Running {
-    pub(crate) server: Server,
-    /// The search service every `_search` goes through.
-    pub search: Arc<SearchService<Shared>>,
-    /// The role the write routes write through.
-    pub role: Arc<WriterRole>,
-    _timer: PublishTimer,
-    _janitor: JanitorTimer,
-    _drain: Drain,
-    _tail: Option<TailNode>,
-    _cache_records: Option<oss_mem::Reservation>,
-}
+/// Draws the per-node GC's stats as JSON.
+pub(crate) type GcStatsJson = Box<dyn Fn() -> String + Send + Sync>;
 
-impl Running {
-    /// What the tail overlay holds, when it is on.
-    pub fn tail(&self) -> Option<&TailNode> {
-        self._tail.as_ref()
-    }
-
-    /// The address the node listens on.
-    pub fn addr(&self) -> SocketAddr {
-        self.server.local_addr()
-    }
-}
+/// Draws the holder's stats object; `None` until it answered anything.
+pub(crate) type HolderStatsJson = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl Assembled {
     /// The router this node serves, for a listing of its routes.
@@ -138,8 +134,7 @@ impl Assembled {
         self.tail.as_ref().map(|t| t.visibility.clone())
     }
 
-    /// Starts serving on `listener`, the server's buffers charged to
-    /// `budget`.
+    /// Starts serving on `listener`, the server's buffers charged to `budget`.
     ///
     /// # Errors
     ///
@@ -165,7 +160,7 @@ impl Assembled {
             _timer: self.timer,
             _janitor: self.janitor,
             _drain: self.drain,
-            _tail: self.tail,
+            tail: self.tail,
             _cache_records: self.cache_records,
         })
     }
@@ -189,6 +184,8 @@ pub fn assemble(
     let buffers = BufferPool::new(budget, Pool::Transport, SMALL_BUFFER, STORE_BUFFERS)
         .map_err(|e| AssembleError::Memory(format!("{e:?}")))?;
     let (reader, get_hedge) = reader_store(&store, budget);
+    let (reader, copies) =
+        crate::assemble_reader_store::local_copies(config, &store, reader, budget)?;
     let pooled = Arc::new(
         (config.registers.pooled(Shared::new(reader), buffers)).with_wait(config.store_buffer_wait),
     );
@@ -201,33 +198,14 @@ pub fn assemble(
         &config.node_id,
         budget,
     ));
+    if let Some(copies) = copies {
+        search.set_local_copies(copies);
+    }
     crate::search_modules::install(&search, &store, &config.base, budget);
     crate::search::alias::install(&search, &store, config).map_err(AssembleError::Store)?;
-    let mut publishing = config.publishing(Arc::clone(&store));
     #[cfg(feature = "coordinator")]
     let bucket_wiring = writer.buckets.clone();
-    if let Some(buckets) = writer.buckets {
-        publishing = publishing.with_buckets(buckets);
-    }
-    // ALLOC: startup only.
-    let mut role = WriterRole::new(writer.committer, writer.routes)
-        .with_publishing(publishing)
-        .with_hibernation(config.hibernate_after_millis)
-        .with_give_back(config.give_back_after_millis);
-    role.configure(config, budget);
-    if config.commit_logged.writes() {
-        let _ = role.log_commits(Duration::from_millis(config.publish_tick_millis));
-    }
-    if let Some(opener) = writer.opener {
-        role = role.with_opener(opener);
-    }
-    if let Some(names) = writer.names {
-        role = role.with_names(names);
-    }
-    if let Some((check, window)) = writer.incarnation {
-        role = role.with_incarnation(check, window);
-    }
-    let role = Arc::new(role);
+    let role = crate::assemble_writer::role(config, &store, budget, writer);
     let clock: PitClock = Arc::new(now_millis);
     let new_pits = || {
         (config
@@ -297,6 +275,9 @@ pub fn assemble(
     let router = crate::usage_metrics::trace_route::routes(router).map_err(AssembleError::Route)?;
     let router = crate::resolve_route::mount(router, &store, config)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    let (router, state_admin_slot) =
+        crate::state_admin_route::mount(router).map_err(AssembleError::Route)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
     let plugin_settings = Arc::new(crate::plugin_gates::settings::PluginSettings::default());
     let (router, security) = crate::admin_assemble::register(
@@ -496,5 +477,14 @@ pub fn assemble(
         tail: None,
         budget: budget.clone(),
         cache_records,
+        repair: Arc::default(),
+        gc: Arc::default(),
+        holder: Arc::default(),
+        quorum_log: Arc::default(),
+        cost: Arc::default(),
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        state_admin: state_admin_slot,
+        snapshot_peers: config.live.snapshot_ebs.peers.clone(),
+        registers: config.registers.clone(),
     })
 }

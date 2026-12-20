@@ -3,6 +3,8 @@
 
 use oss_types::settings::{Registry, RegistryError, Setting};
 
+#[cfg(feature = "writer")]
+pub(crate) mod formed;
 pub(crate) mod index_cache;
 pub(crate) mod lifecycle;
 pub(crate) mod membership;
@@ -35,6 +37,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::usage_metrics::tracing_setting::SETTINGS,
         #[cfg(feature = "reader")]
         crate::newest_ask::SETTINGS,
+        #[cfg(feature = "reader")]
+        crate::state_role::settings::SETTINGS,
         #[cfg(feature = "reader")]
         crate::search::open_prefetch::SETTINGS,
         #[cfg(feature = "reader")]
@@ -87,6 +91,9 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::search_pipelines_setting::SETTINGS,
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
+        crate::copies_setting::SETTINGS,
+        crate::snapshot_ebs_setting::SETTINGS,
+        crate::quorum_log_setting::SETTINGS,
         search_admission::SETTINGS,
         index_cache::SETTINGS,
         snapshots::SETTINGS,
@@ -222,6 +229,7 @@ mod tests {
                 "serverless.writer.merge.max_merged_segment_mb",
                 "serverless.wal.node_log.commits.staging",
                 "serverless.wal.node_log.commits.checkpoint_millis",
+                "serverless.wal.node_log.commits.pressure_flush",
                 "serverless.wal.node_log.commits.logged",
                 "serverless.wal.node_log.commits.open_from_logged",
             ] {
@@ -288,7 +296,17 @@ mod tests {
             if !provides {
                 continue;
             }
-            for key in defined(&text) {
+            // A provider's own submodules (`<stem>/*.rs`) define keys too.
+            let mut texts = vec![text];
+            let mut subs = Vec::new();
+            let dir = file.with_extension("");
+            if dir.is_dir() {
+                sources(&dir, &mut subs);
+            }
+            for sub in subs {
+                texts.push(std::fs::read_to_string(&sub).expect("reads"));
+            }
+            for key in texts.iter().flat_map(|t| defined(t)) {
                 assert!(
                     registry.get(&key).is_some(),
                     "{key}, defined in {}, is not in the node's registry: add its SETTINGS to providers()",

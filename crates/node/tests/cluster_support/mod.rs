@@ -35,6 +35,8 @@ pub struct Fake {
     pub unreadable: AtomicBool,
     pub indices: Mutex<HashMap<String, IndexInput>>,
     pub members: Mutex<Vec<oss_format::NodeLease>>,
+    /// What each index on node disks is, as leases say (docs/specs/ebs-health).
+    pub ebs: Mutex<HashMap<String, oss_node::health_route::IndexEbs>>,
 }
 
 impl HealthSource for Fake {
@@ -49,6 +51,11 @@ impl HealthSource for Fake {
             .get(name)
             .cloned()
             .unwrap_or(IndexInput::Missing)
+    }
+
+    fn index_ebs(&self, name: &str) -> (IndexInput, usize, oss_node::health_route::IndexEbs) {
+        let ebs = self.ebs.lock().expect("lock").get(name).copied();
+        (self.index(name), 0, ebs.unwrap_or_default())
     }
 
     fn members(&self) -> Option<Vec<oss_format::NodeLease>> {

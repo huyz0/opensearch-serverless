@@ -92,6 +92,10 @@ struct State {
     // snapshot is long-lived, so such a shard is looked at again only after
     // `relist_after_millis`, not on every pass.
     held: HashMap<(String, u32), Held>,
+    // Shards held here whose incarnation the last fresh pin read found a
+    // snapshot naming: one a later read finds let go is swept again, since
+    // the snapshot may have left compact blobs with no new commit.
+    named: HashSet<(String, u32)>,
 }
 
 /// Runs the janitor's sweeps over a [`WriterRole`]'s shards.
@@ -111,6 +115,7 @@ pub struct JanitorPass {
     /// Where the shards' commit registers are.
     registers: MetaRegisters,
     state: Mutex<State>,
+    compact_fence_millis: AtomicU64,
 }
 
 impl JanitorPass {
@@ -149,8 +154,21 @@ impl JanitorPass {
                 swept: HashMap::new(),
                 // ALLOC: one entry a shard a snapshot holds, at most the shards held.
                 held: HashMap::new(),
+                // ALLOC: one entry a shard held that a snapshot names.
+                named: HashSet::new(),
             }),
+            compact_fence_millis: AtomicU64::new(oss_meta::COMPACT_FENCE_MILLIS),
         }
+    }
+
+    /// How long after its pin read a pass may delete a snapshot's compact
+    /// blob; [`oss_meta::COMPACT_FENCE_MILLIS`] unless a test lowers it. A
+    /// take's recheck assumes no more.
+    pub fn set_compact_fence_millis(&self, millis: u64) {
+        self.compact_fence_millis.store(
+            millis.min(oss_meta::COMPACT_FENCE_MILLIS),
+            Ordering::Relaxed,
+        );
     }
 
     /// Enable checkpoint retirement for standalone shards before starting the timer.
@@ -261,8 +279,10 @@ impl JanitorPass {
         let held = self.role.held_shards();
         self.evict(&mut state, &held);
         let due: Vec<HeldShard> = held
-            .into_iter()
+            .iter()
             .filter(|shard| self.due(&state, shard, now, config.relist_after_millis))
+            // ALLOC: one entry a due shard, at most the shards held.
+            .cloned()
             .collect();
         if due.is_empty() {
             return report;
@@ -312,11 +332,29 @@ impl JanitorPass {
             swept,
             held: held_by,
             cached,
+            named,
             ..
         } = &mut *state;
         let Some(cached) = cached.as_ref() else {
             return report;
         };
+        if !reused {
+            // A shard a snapshot named may hold its compact blobs with no new
+            // commit: once a fresh read finds the snapshot gone, it is swept
+            // again. One still named costs nothing more.
+            // ALLOC: one entry a shard held that a snapshot names.
+            let now_named: HashSet<(String, u32)> = held
+                .iter()
+                .filter(|s| cached.snapshotted.contains(&s.name, &s.uuid))
+                .map(|s| (s.uuid.clone(), s.shard))
+                .collect();
+            for key in named.difference(&now_named) {
+                swept.remove(key);
+            }
+            *named = now_named;
+        }
+        let fence_ms = u128::from(self.compact_fence_millis.load(Ordering::Relaxed));
+        let fence = || cached.taken.elapsed().as_millis() < fence_ms;
         // ALLOC: one flag a due shard.
         let by_snapshot: Vec<bool> = due
             .iter()
@@ -324,7 +362,8 @@ impl JanitorPass {
             .collect();
         let pins = SnapshotPins::new(&cached.views, &cached.snapshotted);
         let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config)
-            .under_snapshot(cached.seq);
+            .under_snapshot(cached.seq)
+            .with_compact_fence(&fence);
         let collector = match self.registers.shards_elsewhere() {
             Some(held) => collector.with_registers(held.as_ref()),
             None => collector,

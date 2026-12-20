@@ -114,7 +114,7 @@ impl UpdateService {
         match create.create(name) {
             Ok(true) => match self.role.resolve_index(name, Purpose::Write) {
                 Ok(index) => Ok(index),
-                Err(e) => Err(RestError::exception(400, e)),
+                Err(e) => Err(crate::get_route::lookup_failed(e)),
             },
             Ok(false) => Ok(None),
             Err((status, e)) => Err(RestError::exception(status, e)),
@@ -152,7 +152,7 @@ impl UpdateService {
             Ok(None) => self
                 .made(req, &name, require_alias)?
                 .ok_or_else(|| index_not_found(&name))?,
-            Err(e) => return Err(RestError::exception(400, e)),
+            Err(e) => return Err(crate::get_route::lookup_failed(e)),
         };
         let shard = crate::get_route::shard_of(&index, &id, routing.as_deref())?;
         let plan = crate::security_audit::writes::Plan::of(&self.writes, req.principal());
