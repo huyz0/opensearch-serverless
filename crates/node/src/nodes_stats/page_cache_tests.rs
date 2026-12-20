@@ -20,6 +20,9 @@ fn the_page_caches_counters_are_reported_as_numbers_beside_whether_demand_paging
         "spill_open_bytes",
         "spill_opens",
         "disk_footprint_bytes",
+        "disk_hits",
+        "disk_kept_pages",
+        "disk_rejected_pages",
         "store_requests",
         "store_fetched_bytes",
     ] {

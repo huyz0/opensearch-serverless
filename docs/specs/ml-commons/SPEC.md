@@ -70,3 +70,4 @@ The owner's rule (2026-11-28): a plugin needs no enable flag, or its flag is on 
 - A connector is an outbound request to a user-supplied URL: the allow-list regex, https only, no redirects and the bounds above are the defence; a hostile-endpoint test (slow body, huge body, redirect to loopback) is part of slice 2.
 - Model files are large and a deploy on every reader is a thundering herd of ranged GETs; the first measure is bytes per deploy, and warm-copy from a peer is a follow-up, not assumed.
 - Agents multiply outbound calls per request; slice 5's bounds (AC-15) must be measured before it is on by default.
+- Connectors with `input_processors` or `output_processors` (stock runs them on the request body and the response) answer 501, as connectors with a pre or post process script do: this node runs neither yet. Before the lucene-ml that parses them, they were ignored and the call went out unprocessed.

@@ -61,12 +61,21 @@ fn main() -> std::process::ExitCode {
     for line in oss_node::boot::seams::lines(&config) {
         eprintln!("opensearch-serverless node: {line}");
     }
+    // The handlers are in place before the listening line, so a supervisor
+    // that signals as soon as it reads the line is heard.
+    let stop = match listen_for_stop() {
+        Ok(stop) => stop,
+        Err(why) => {
+            eprintln!("opensearch-serverless node: {why}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     println!(
         "opensearch-serverless node {} listening on {}",
         config.node_id,
         node.addr()
     );
-    match wait_for_stop() {
+    match stop.recv().map_err(|e| format!("signal thread ended: {e}")) {
         // A supervisor's stop drains first; Ctrl-C at a terminal does not.
         Ok(Stop::Terminate) => {
             node.drain_for_stop(config.stop_drain_millis);
@@ -77,13 +86,20 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     }
+    let kept_cache = node.kept_cache();
     let retired = oss_node::boot::retire_within(node, config.retire_timeout_millis);
     // A stop we were asked for is not a crash: the native plugins active in
     // this run are not counted against them at the next start.
     #[cfg(feature = "plugins-native")]
     oss_node::plugins::release_crash_markers();
     let report = match retired {
-        oss_node::boot::Retired::Done(report) => report,
+        oss_node::boot::Retired::Done(report) => {
+            // After the lease is released: the save's syncs hold nothing.
+            if let Some(cache) = kept_cache {
+                cache.save();
+            }
+            report
+        }
         oss_node::boot::Retired::Overran => {
             eprintln!(
                 "opensearch-serverless node: retiring outlasted its limit; leaving the shards to the lease"
@@ -127,11 +143,12 @@ enum Stop {
     Interrupt,
 }
 
-/// Blocks until the process is told to stop (`SIGTERM`, `SIGINT`); a second
-/// signal while the node drains or retires ends the process at once with
-/// status 130, and a killed process leaves its lease to lapse in one lifetime.
+/// Installs the stop handlers (`SIGTERM`, `SIGINT`) and answers the first
+/// signal on the returned channel; a second signal while the node drains or
+/// retires ends the process at once with status 130, and a killed process
+/// leaves its lease to lapse in one lifetime.
 #[cfg(all(unix, feature = "reader", feature = "writer"))]
-fn wait_for_stop() -> Result<Stop, String> {
+fn listen_for_stop() -> Result<std::sync::mpsc::Receiver<Stop>, String> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT])
         .map_err(|e| format!("no signal handler: {e}"))?;
@@ -151,15 +168,16 @@ fn wait_for_stop() -> Result<Stop, String> {
             }
         }
     });
-    wait.recv().map_err(|e| format!("signal thread ended: {e}"))
+    Ok(wait)
 }
 
-/// Without signals to wait for, runs until the process is killed.
+/// Without signals to wait for, runs until the process is killed: the
+/// sender is kept alive, so the channel never answers.
 #[cfg(all(not(unix), feature = "reader", feature = "writer"))]
-fn wait_for_stop() -> Result<Stop, String> {
-    loop {
-        std::thread::park();
-    }
+fn listen_for_stop() -> Result<std::sync::mpsc::Receiver<Stop>, String> {
+    let (send, wait) = std::sync::mpsc::sync_channel(1);
+    std::mem::forget(send);
+    Ok(wait)
 }
 
 #[cfg(not(all(feature = "reader", feature = "writer")))]

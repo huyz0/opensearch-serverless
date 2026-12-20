@@ -50,6 +50,7 @@ OSS_NOTIFICATIONS_PORTS	serverless.node.notifications_ports
 OSS_PAGE_CACHE_BYTES	serverless.node.page_cache_bytes
 OSS_PAGE_CACHE_DIR	serverless.node.page_cache_dir
 OSS_PAGE_CACHE_EVICTION_CHANCES	serverless.node.page_cache_eviction_chances
+OSS_PAGE_CACHE_KEEP	serverless.node.page_cache_keep
 OSS_PLUGINS	serverless.node.plugins
 OSS_PLUGINS_DIR	serverless.node.plugins_dir
 OSS_PLUGINS_STATE_DIR	serverless.node.plugins_state_dir

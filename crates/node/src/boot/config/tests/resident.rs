@@ -166,3 +166,45 @@ fn the_file_limits_default_to_the_engines_and_refuse_what_they_cannot_hold() {
         assert!(err.contains(key), "{key}={bad}: {err}");
     }
 }
+
+// docs/specs/kept-page-cache AC-1 and AC-3
+#[test]
+fn the_kept_tier_is_off_by_default_needs_a_directory_and_names_its_store() {
+    let tier = [
+        ("OSS_PAGE_CACHE_DIR", "/cache"),
+        ("OSS_PAGE_CACHE_BYTES", "1048576"),
+    ];
+    let off = NodeConfig::from_lookup(lookup(&with(&tier))).expect("valid");
+    assert!(!off.page_cache.as_ref().expect("a tier").keep);
+    assert_eq!(
+        crate::boot::config::apply::assembly(&off, false).page_cache_keep,
+        None
+    );
+    let keep = |extra: &[(&'static str, &'static str)]| {
+        let mut all = tier.to_vec();
+        all.push(("OSS_PAGE_CACHE_KEEP", "true"));
+        all.extend_from_slice(extra);
+        let config = NodeConfig::from_lookup(lookup(&with(&all))).expect("valid");
+        assert!(config.page_cache.as_ref().expect("a tier").keep);
+        crate::boot::config::apply::assembly(&config, false)
+            .page_cache_keep
+            .expect("an identity")
+    };
+    let fs = keep(&[]);
+    assert!(fs.contains("store fs /data"), "{fs}");
+    // Another base, another branch or another store is another identity, so
+    // a tier saved under one starts empty under the other.
+    let based = keep(&[("OSS_BASE", "other/")]);
+    assert!(based.contains("base other/"), "{based}");
+    assert_ne!(fs, based);
+    let err = NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_KEEP", "true")])))
+        .expect_err("no directory");
+    assert!(err.contains("page_cache_keep"), "{err}");
+    let err = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_PAGE_CACHE_DIR", "/cache"),
+        ("OSS_PAGE_CACHE_BYTES", "1048576"),
+        ("OSS_PAGE_CACHE_KEEP", "maybe"),
+    ])))
+    .expect_err("not a bool");
+    assert!(err.contains("OSS_PAGE_CACHE_KEEP"), "{err}");
+}

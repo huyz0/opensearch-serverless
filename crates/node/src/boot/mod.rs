@@ -22,6 +22,7 @@ mod homes;
 mod ip2geo_loop;
 mod ism_loop;
 mod join;
+mod kept_cache;
 mod leases;
 mod limits;
 mod loops;
@@ -68,6 +69,7 @@ use crate::{handlers::Registry, health_route::StoreHealth};
 pub(crate) use config::WRITE_BUFFER_PERCENT;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice, commits::Logged};
 pub use error::BootError;
+pub use kept_cache::KeptCache;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
@@ -339,6 +341,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&registers, Arc::clone(&store)),
     )?;
     let following = follow::start(&assembled, &node_config, Arc::clone(&store), config, &load)?;
+    let kept_cache = kept_cache::opened(assembled.search.page_cache());
     hints.follow(&following, &assembled.search);
     transport::wire_bulk_get(&assembled, &late_slots, config, &descriptor_routes)?;
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
@@ -496,5 +499,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         crashed: false,
         readiness,
         events,
+        kept_cache,
     })
 }

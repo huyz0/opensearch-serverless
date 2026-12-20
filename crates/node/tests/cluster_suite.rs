@@ -171,3 +171,96 @@ fn the_same_scenario_runs_on_rustfs() {
     };
     takeover(cluster);
 }
+
+/// The node's `page_cache` counters from `_nodes/stats`.
+fn page_cache_stats(cluster: &Cluster, slot: usize) -> serde_json::Value {
+    let r = cluster.call(slot, "GET", "/_nodes/_local/stats", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&r.text()).expect("JSON");
+    let node = v["nodes"]
+        .as_object()
+        .and_then(|n| n.values().next())
+        .cloned()
+        .expect("one node");
+    node["page_cache"].clone()
+}
+
+/// docs/specs/kept-page-cache AC-2, AC-3 and AC-4: a node that retires
+/// saves its disk tier, and the same node started again on the same
+/// directory reads it back and serves the same search from it without
+/// fetching a page from the store. Started under another base, or with the
+/// setting off, it starts empty.
+#[test]
+fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
+    let root = std::env::temp_dir().join(format!("oss-kept-tier-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
+    cluster.set("OSS_PAGE_CACHE_DIR", &root.display().to_string());
+    cluster.set("OSS_PAGE_CACHE_BYTES", "268435456");
+    cluster.set("OSS_PAGE_CACHE_KEEP", "true");
+    let slot = cluster.add("k1");
+    let body = r#"{"settings":{"index":{"number_of_shards":1}}}"#;
+    assert_eq!(cluster.call(slot, "PUT", "/kept", Some(body)).status, 200);
+    let mut docs = String::new();
+    for i in 0..3000 {
+        docs.push_str(&format!(
+            "{{\"index\":{{\"_id\":\"{i}\"}}}}\n{{\"n\":{i},\"msg\":\"word{} and more words to fill a page\"}}\n",
+            i % 50
+        ));
+    }
+    let r = cluster.call(slot, "POST", "/kept/_bulk?refresh=true", Some(&docs));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let search = |cluster: &Cluster, slot: usize| {
+        let q = r#"{"query":{"match":{"msg":"word7"}},"size":5,"sort":[{"n":"asc"}]}"#;
+        let r = cluster.call(slot, "POST", "/kept/_search", Some(q));
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert!(r.text().contains(r#""value":60"#), "{}", r.text());
+    };
+    let number = |v: &serde_json::Value, key: &str| v[key].as_u64().expect(key);
+    search(&cluster, slot);
+    let first = page_cache_stats(&cluster, slot);
+    assert!(number(&first, "store_fetched_bytes") > 0, "{first}");
+    assert_eq!(number(&first, "disk_kept_pages"), 0, "{first}");
+    cluster.retire(slot);
+
+    let slot = cluster.add("k1");
+    let loaded = page_cache_stats(&cluster, slot);
+    search(&cluster, slot);
+    let again = page_cache_stats(&cluster, slot);
+    assert!(number(&again, "disk_kept_pages") > 0, "{again}");
+    assert!(number(&again, "disk_hits") > 0, "{again}");
+    assert_eq!(number(&again, "disk_rejected_pages"), 0, "{again}");
+    // Every page the search read was kept: none came from the store.
+    assert_eq!(
+        number(&again, "store_fetched_bytes"),
+        number(&loaded, "store_fetched_bytes"),
+        "the restarted node fetched pages: {loaded} then {again}"
+    );
+    cluster.retire(slot);
+
+    // Saved again, but read under another base: not this tier's keys.
+    cluster.set("OSS_BASE", "another-base/");
+    let slot = cluster.add("k1");
+    let other = page_cache_stats(&cluster, slot);
+    assert_eq!(number(&other, "disk_kept_pages"), 0, "{other}");
+    cluster.retire(slot);
+
+    // The setting off: the tier is emptied, as it always was, so even a
+    // later start with it on finds nothing to load.
+    cluster.set("OSS_BASE", "");
+    cluster.set("OSS_PAGE_CACHE_KEEP", "false");
+    let slot = cluster.add("k1");
+    assert_eq!(
+        number(&page_cache_stats(&cluster, slot), "disk_kept_pages"),
+        0
+    );
+    cluster.retire(slot);
+    cluster.set("OSS_PAGE_CACHE_KEEP", "true");
+    let slot = cluster.add("k1");
+    assert_eq!(
+        number(&page_cache_stats(&cluster, slot), "disk_kept_pages"),
+        0
+    );
+    cluster.retire(slot);
+    let _ = std::fs::remove_dir_all(&root);
+}
