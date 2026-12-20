@@ -14,7 +14,7 @@ mod stop;
 
 use std::sync::Arc as Shared;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use oss_cluster::placement::ROLE_SEARCH;
@@ -67,7 +67,16 @@ pub struct Readiness {
     evacuation: OnceLock<Shared<dyn Evacuate>>,
     /// The node's claim on its local-copy disk, when it keeps one.
     disk: OnceLock<disk_mark::DiskMark>,
+    /// Whether the last probe of the disk mark found it lost; read by the
+    /// lease, which never touches the disk itself.
+    disk_lost: AtomicBool,
+    /// Failed reads of the mark in a row.
+    disk_errors: AtomicU32,
 }
+
+/// Failed reads of the disk mark in a row before the disk counts as lost:
+/// a missing or other mark counts at once, an error that may pass does not.
+const DISK_ERRORS_LOST: u32 = 3;
 
 impl std::fmt::Debug for Readiness {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -89,6 +98,8 @@ impl Default for Readiness {
             stamps_ramp: false,
             evacuation: OnceLock::new(),
             disk: OnceLock::new(),
+            disk_lost: AtomicBool::new(false),
+            disk_errors: AtomicU32::new(0),
         }
     }
 }
@@ -115,12 +126,14 @@ impl Readiness {
         !self.draining.load(Ordering::Acquire) && !self.warming.load(Ordering::Acquire)
     }
 
-    /// What the node is doing: `draining`, `warming` or `ready`. A drain
-    /// wins over warming.
+    /// What the node is doing: `draining`, `disk_lost`, `warming` or
+    /// `ready`, the first that holds.
     #[must_use]
     pub fn state(&self) -> &'static str {
         if self.draining.load(Ordering::Acquire) {
             "draining"
+        } else if self.disk_lost() {
+            "disk_lost"
         } else if self.warming.load(Ordering::Acquire) {
             "warming"
         } else {
@@ -134,11 +147,37 @@ impl Readiness {
         self.disk.set(mark).is_ok()
     }
 
-    /// Whether the node's local-copy disk is gone or another: its mark no
-    /// longer reads back. False with no mark set. Reads a small file.
+    /// Reads the disk mark and records whether the disk is lost: at once
+    /// when the mark is gone or another, after [`DISK_ERRORS_LOST`] failed
+    /// reads in a row otherwise. False with no mark set. The ready probe
+    /// calls it; it reads a small file.
+    pub fn probe_disk(&self) -> bool {
+        let Some(mark) = self.disk.get() else {
+            return false;
+        };
+        let lost = match mark.check() {
+            disk_mark::Check::Present => {
+                self.disk_errors.store(0, Ordering::Release);
+                false
+            }
+            disk_mark::Check::Gone => true,
+            disk_mark::Check::Unreadable => {
+                let errors = self
+                    .disk_errors
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                errors >= DISK_ERRORS_LOST || self.disk_lost.load(Ordering::Acquire)
+            }
+        };
+        self.disk_lost.store(lost, Ordering::Release);
+        lost
+    }
+
+    /// Whether the last [`Readiness::probe_disk`] found the disk lost; no
+    /// read of its own.
     #[must_use]
     pub fn disk_lost(&self) -> bool {
-        self.disk.get().is_some_and(|mark| !mark.present())
+        self.disk_lost.load(Ordering::Acquire)
     }
 
     /// Ends warming; the node is ready unless it drains.

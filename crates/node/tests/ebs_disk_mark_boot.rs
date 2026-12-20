@@ -52,6 +52,16 @@ fn a_node_whose_disk_mark_is_gone_answers_not_ready_until_it_reads_back() {
     assert_eq!(lost.status, 503);
     assert_eq!(lost.text(), r#"{"ready":false,"state":"disk_lost"}"#);
 
+    std::fs::write(&mark, &id).expect("writes");
+    let back = support::request(node.addr(), "GET", "/_serverless/ready", None);
+    assert_eq!(back.status, 200, "{}", back.text());
+
+    std::fs::remove_dir_all(&copies).expect("the whole disk goes");
+    let gone = support::request(node.addr(), "GET", "/_serverless/ready", None);
+    assert_eq!(gone.status, 503, "{}", gone.text());
+    std::fs::create_dir_all(&copies).expect("recreated empty");
+    let empty = support::request(node.addr(), "GET", "/_serverless/ready", None);
+    assert_eq!(empty.status, 503, "an empty directory is another disk");
     std::fs::write(&mark, id).expect("writes");
     let back = support::request(node.addr(), "GET", "/_serverless/ready", None);
     assert_eq!(back.status, 200, "{}", back.text());

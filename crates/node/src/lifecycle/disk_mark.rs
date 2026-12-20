@@ -11,6 +11,18 @@ pub const FILE: &str = "disk-mark";
 /// The longest mark read back: an id is 32 hex digits.
 const MAX_BYTES: usize = 64;
 
+/// What one read of a mark found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// The file holds the mark's id.
+    Present,
+    /// The file is missing, empty or holds another id: the disk is gone or
+    /// another.
+    Gone,
+    /// The file could not be read; it may read again.
+    Unreadable,
+}
+
 /// The id this process found or wrote in its local-copy directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskMark {
@@ -31,7 +43,7 @@ impl DiskMark {
             return Ok(Self { path, id });
         }
         std::fs::create_dir_all(dir)?;
-        let id = new_id()?;
+        let id = new_id();
         let staged = dir.join(format!("{FILE}.tmp"));
         {
             let mut file = std::fs::File::create(&staged)?;
@@ -43,11 +55,22 @@ impl DiskMark {
         Ok(Self { path, id })
     }
 
-    /// Whether the file still holds this mark's id; false when it is
-    /// missing, unreadable or holds another.
+    /// What the file says now: this mark's id, gone (missing, empty or
+    /// another id), or an error reading it, which may pass.
+    #[must_use]
+    pub fn check(&self) -> Check {
+        match read(&self.path) {
+            Ok(Some(id)) if id == self.id => Check::Present,
+            Ok(_) => Check::Gone,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Check::Gone,
+            Err(_) => Check::Unreadable,
+        }
+    }
+
+    /// Whether the file still holds this mark's id.
     #[must_use]
     pub fn present(&self) -> bool {
-        matches!(read(&self.path), Ok(Some(id)) if id == self.id)
+        self.check() == Check::Present
     }
 
     /// The mark's id.
@@ -84,7 +107,7 @@ fn read(path: &Path) -> io::Result<Option<String>> {
 /// A 128-bit id in hex, unique in practice: two hashers of the standard
 /// library's per-process random keys over the clock and the process id. It
 /// only tells one disk from another, so it needs no cryptographic source.
-fn new_id() -> io::Result<String> {
+fn new_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -96,7 +119,7 @@ fn new_id() -> io::Result<String> {
         h.write_u8(salt);
         h.finish()
     };
-    Ok(format!("{:016x}{:016x}", half(0), half(1)))
+    format!("{:016x}{:016x}", half(0), half(1))
 }
 
 #[cfg(test)]
@@ -135,7 +158,9 @@ mod tests {
         std::fs::write(dir.join(FILE), format!("{}\n", mark.id())).expect("writes");
         assert!(mark.present(), "its own id again");
         std::fs::remove_file(dir.join(FILE)).expect("removes");
-        assert!(!mark.present(), "file gone");
+        assert_eq!(mark.check(), Check::Gone, "file gone");
+        std::fs::create_dir(dir.join(FILE)).expect("a directory in its place");
+        assert_eq!(mark.check(), Check::Unreadable, "a read that fails");
         std::fs::remove_dir_all(&dir).expect("cleans");
     }
 }

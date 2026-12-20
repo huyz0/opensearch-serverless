@@ -183,8 +183,39 @@ fn a_lease_loses_search_while_the_disk_mark_is_lost_and_keeps_the_rest() {
     readiness.stamp(&mut l);
     assert_eq!(l.roles(), ["ingest", "search"], "disk there: untouched");
     std::fs::remove_dir_all(&dir).expect("removes");
+    assert!(
+        !readiness.disk_lost(),
+        "the lease reads only what a probe found"
+    );
+    assert!(readiness.probe_disk());
     assert!(readiness.disk_lost());
+    assert_eq!(readiness.state(), "disk_lost");
     assert!(readiness.ready(), "the drain state is its own");
     readiness.stamp(&mut l);
     assert_eq!(l.roles(), ["ingest"]);
+}
+
+// docs/specs/ebs-disk-mark AC-2
+#[test]
+fn a_mark_that_fails_to_read_counts_as_lost_only_after_three_in_a_row() {
+    let dir = std::env::temp_dir().join(format!("oss-disk-mark-errors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let readiness = Readiness::new();
+    let mark = disk_mark::DiskMark::claim(&dir).expect("claims");
+    let id = mark.id().to_owned();
+    assert!(readiness.set_disk_mark(mark));
+    let file = dir.join(disk_mark::FILE);
+    std::fs::remove_file(&file).expect("removes");
+    std::fs::create_dir(&file).expect("a directory in its place: reads fail");
+    assert!(!readiness.probe_disk(), "one failed read");
+    assert!(!readiness.probe_disk(), "two");
+    assert!(readiness.probe_disk(), "three in a row");
+    std::fs::remove_dir(&file).expect("removes");
+    std::fs::write(&file, id).expect("its own id again");
+    assert!(!readiness.probe_disk(), "back");
+    std::fs::remove_dir(&file).ok();
+    std::fs::remove_file(&file).expect("removes");
+    std::fs::create_dir(&file).expect("again");
+    assert!(!readiness.probe_disk(), "the count started over");
+    std::fs::remove_dir_all(&dir).expect("cleans");
 }
