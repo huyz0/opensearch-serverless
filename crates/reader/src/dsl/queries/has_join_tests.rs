@@ -286,3 +286,31 @@ fn a_missing_join_or_relation_is_a_shard_failure_unless_ignored() {
         );
     }
 }
+
+#[test]
+fn only_scoped_joins_take_one_nonempty_string_prefix() {
+    for (name, relation) in [
+        ("scoped_has_child", r#""type":"answer""#),
+        ("scoped_has_parent", r#""parent_type":"question""#),
+    ] {
+        let body = |extra: &str| format!(r#"{{{relation},"query":{{"match_all":{{}}}}{extra}}}"#);
+        for invalid in [
+            "",
+            r#","scope_prefix":"""#,
+            r#","scope_prefix":null"#,
+            r#","scope_prefix":2"#,
+            r#","scope_prefix":true"#,
+            r#","scope_prefix":["x"]"#,
+            r#","scope_prefix":{}"#,
+            r#","scope_prefix":"x","scope_prefix":"y""#,
+        ] {
+            assert!(refusal(name, &body(invalid)).1.contains("scope_prefix"));
+        }
+        let valid = body(r#","scope_prefix":"組::""#);
+        assert_eq!(
+            late(built(JOINED, name, &valid).unwrap()).scope_prefix,
+            Some("組::".as_bytes().to_vec())
+        );
+        assert!(parsed(name.trim_start_matches("scoped_"), &valid).is_err());
+    }
+}

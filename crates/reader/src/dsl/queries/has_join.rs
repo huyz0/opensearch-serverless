@@ -26,6 +26,8 @@ use crate::lucene_query::{QueryContext, build, match_none};
 /// A parsed `has_child` or `has_parent` query.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HasJoin {
+    /// Byte prefix of the shared parent ID for scoped queries.
+    pub scope_prefix: Option<String>,
     /// True for `has_child`: parents are found by their children.
     pub child: bool,
     /// `type` (a child relation) or `parent_type`.
@@ -42,12 +44,22 @@ pub struct HasJoin {
     pub ignore_unmapped: bool,
 }
 
+fn query_name(child: bool, scoped: bool) -> &'static str {
+    match (child, scoped) {
+        (true, true) => "scoped_has_child",
+        (false, true) => "scoped_has_parent",
+        (true, false) => "has_child",
+        (false, false) => "has_parent",
+    }
+}
+
 /// `fromXContent` of `has_child` (`child`) or `has_parent`: on the query
 /// object's start, ends on its end. A `null` and an array's brackets are
 /// passed over, as Java's loop passes over any token that is neither an
 /// object nor a value, so an array's members read as the key's values.
-pub fn parse(p: &mut Parser<'_>, child: bool) -> Result<More, DslError> {
-    let name = if child { "has_child" } else { "has_parent" };
+pub fn parse(p: &mut Parser<'_>, child: bool, scoped: bool) -> Result<More, DslError> {
+    let name = query_name(child, scoped);
+    let mut scope_prefix = None;
     let type_key = if child { "type" } else { "parent_type" };
     let (mut ty, mut query, mut boost) = (None, None, 1.0);
     let (mut mode, mut min, mut max, mut ignore) = (ScoreMode::None, 1, i32::MAX, false);
@@ -55,6 +67,19 @@ pub fn parse(p: &mut Parser<'_>, child: bool) -> Result<More, DslError> {
     loop {
         match p.next_token() {
             Some(Kind::EndObject) | None => break,
+            Some(Kind::FieldName) if scoped && p.text() == "scope_prefix" => {
+                if scope_prefix.is_some()
+                    || !matches!(p.next_token(), Some(Kind::String))
+                    || p.text().is_empty()
+                {
+                    return Err(DslError::illegal(
+                        "scope_prefix requires one nonempty string",
+                    ));
+                }
+                // ALLOC: one prefix bounded by the query body.
+                scope_prefix = Some(p.text().to_owned());
+                key = "";
+            }
             Some(Kind::FieldName) => key = p.text(),
             Some(Kind::StartObject) if key == "query" => query = Some(parse_inner(p)?),
             Some(Kind::StartObject) if key == "inner_hits" => {
@@ -98,21 +123,30 @@ pub fn parse(p: &mut Parser<'_>, child: bool) -> Result<More, DslError> {
         )));
     };
     if min < 0 {
-        return Err(DslError::illegal(
-            "[has_child] requires non-negative 'min_children' field",
-        ));
+        // ALLOC: error path; one message.
+        return Err(DslError::illegal(format!(
+            "[{name}] requires non-negative 'min_children' field"
+        )));
     }
     if max < 0 {
-        return Err(DslError::illegal(
-            "[has_child] requires non-negative 'max_children' field",
-        ));
+        // ALLOC: error path; one message.
+        return Err(DslError::illegal(format!(
+            "[{name}] requires non-negative 'max_children' field"
+        )));
     }
     if max < min {
+        // ALLOC: error path; one message.
+        return Err(DslError::illegal(format!(
+            "[{name}] 'max_children' is less than 'min_children'"
+        )));
+    }
+    if scoped && scope_prefix.is_none() {
         return Err(DslError::illegal(
-            "[has_child] 'max_children' is less than 'min_children'",
+            "scope_prefix requires one nonempty string",
         ));
     }
     let q = HasJoin {
+        scope_prefix,
         child,
         ty,
         query,
@@ -143,7 +177,7 @@ fn filtered(query: Clause, filter: Clause) -> Clause {
 /// `doToQuery`: the join of the inner query's documents of one side to the
 /// other side's, by the parent-id field.
 pub fn build_join(cx: &QueryContext<'_>, q: &HasJoin) -> Result<Clause, Failure> {
-    let name = if q.child { "has_child" } else { "has_parent" };
+    let name = query_name(q.child, q.scope_prefix.is_some());
     let Some(join) = cx.mapping.join() else {
         if q.ignore_unmapped {
             return Ok(match_none());
@@ -209,6 +243,8 @@ pub fn build_join(cx: &QueryContext<'_>, q: &HasJoin) -> Result<Clause, Failure>
         ScoreMode::Min => JoinMode::Min,
     };
     let late = LateJoinQuery {
+        // ALLOC: one copy of the parsed prefix.
+        scope_prefix: q.scope_prefix.as_ref().map(|s| s.as_bytes().to_vec()),
         // ALLOC: one field name and two boxes a join query.
         join_field: join.parent_id_field(parent),
         // ALLOC: as `join_field`.

@@ -215,3 +215,62 @@ fn parents_and_children_are_found_by_each_other_s_matches() {
         .contains("[has_child] join field [j] doesn't hold [question] as a child")
     );
 }
+
+#[test]
+fn scoped_joins_use_the_shared_parent_id_across_refreshes() {
+    let cluster = cluster();
+    let child = |prefix: &str| {
+        scored(
+            &cluster,
+            &format!(
+                r#"{{"scoped_has_child":{{"type":"answer","query":{ANSWERS},"scope_prefix":"{prefix}","min_children":2,"score_mode":"sum"}}}}"#
+            ),
+        )
+    };
+    assert_eq!(child("q1"), want(&[("q1", 9.0)]));
+    assert!(child("q2").is_empty());
+    assert_eq!(
+        scored(
+            &cluster,
+            r#"{"scoped_has_parent":{"parent_type":"question","query":{"match_all":{}},"scope_prefix":"q2"}}"#
+        ),
+        want(&[("a3", 1.0)])
+    );
+    assert_eq!(child("q1"), want(&[("q1", 9.0)]));
+    assert!(child("missing").is_empty());
+    assert_eq!(
+        scored(
+            &cluster,
+            r#"{"scoped_has_child":{"type":"answer","scope_prefix":"q","query":{"match_all":{}}}}"#
+        ),
+        want(&[("q1", 1.0), ("q2", 1.0), ("q3", 1.0)])
+    );
+    assert_eq!(
+        scored(
+            &cluster,
+            r#"{"scoped_has_parent":{"parent_type":"question","scope_prefix":"q2","score":true,"query":{"constant_score":{"filter":{"match_all":{}},"boost":3}}}}"#
+        ),
+        want(&[("a3", 3.0)])
+    );
+}
+
+#[test]
+#[ignore = "emulator timing, run in isolation with --ignored --nocapture"]
+fn scoped_join_request_benchmark() {
+    let cluster = cluster();
+    let ordinary = r#"{"bool":{"must":[{"has_child":{"type":"answer","query":{"match_all":{}}}}],"filter":[{"ids":{"values":["q1"]}}]}}"#;
+    let scoped =
+        r#"{"scoped_has_child":{"type":"answer","scope_prefix":"q1","query":{"match_all":{}}}}"#;
+    let want = want(&[("q1", 1.0)]);
+    for (name, query) in [("filtered", ordinary), ("scoped", scoped)] {
+        assert_eq!(scored(&cluster, query), want);
+        let mut samples = Vec::new();
+        for _ in 0..51 {
+            let start = std::time::Instant::now();
+            assert_eq!(scored(&cluster, query), want);
+            samples.push(start.elapsed());
+        }
+        samples.sort();
+        println!("{name} median {:?}", samples[25]);
+    }
+}

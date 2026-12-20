@@ -1,11 +1,7 @@
-//! The queries beyond the first subset: term-level queries (`terms`,
-//! `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`) and compound ones
-//! (`constant_score`, `dis_max`, `match_none`), and the full-text `match_phrase` and `multi_match`.
-//!
-//! Each parser is ported from its builder's `fromXContent` at OpenSearch
-//! 3.10.0 (server/src/main/java/org/opensearch/index/query/), with the same
-//! messages; [`build`] holds their `doToQuery`. A parameter OpenSearch takes
-//! but this reader does not serve yet is refused rather than ignored.
+//! Term-level, compound and full-text queries beyond the first subset.
+//! Parsers follow OpenSearch 3.10.0 builders in server/src/main/java/org/opensearch/index/query/.
+//! [`build`] implements `doToQuery`. Unsupported options are rejected.
+//! Scoped parent-child queries are a server extension (ADR 0911).
 
 pub mod bool_prefix;
 pub mod build;
@@ -108,6 +104,8 @@ pub const NAMES: &[&str] = &[
     "percolate",
     "has_child",
     "has_parent",
+    "scoped_has_child",
+    "scoped_has_parent",
     "combined_fields",
     "common",
     "intervals",
@@ -431,8 +429,10 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "rank_feature" => rank_feature::parse(p),
         "parent_id" => parent_id::parse(p),
         "percolate" => percolate::parse(p),
-        "has_child" => has_join::parse(p, true),
-        "has_parent" => has_join::parse(p, false),
+        "has_child" => has_join::parse(p, true, false),
+        "scoped_has_child" => has_join::parse(p, true, true),
+        "has_parent" => has_join::parse(p, false, false),
+        "scoped_has_parent" => has_join::parse(p, false, true),
         "combined_fields" => combined_fields::parse(p),
         "common" => common::parse(p),
         "intervals" => intervals::parse(p),

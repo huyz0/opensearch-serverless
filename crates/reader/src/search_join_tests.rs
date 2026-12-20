@@ -90,3 +90,11 @@ fn a_named_join_is_counted_again_and_the_search_reserves_it() {
         BITS + 18 * 8
     );
 }
+
+#[test]
+fn scoped_joins_budget_map_and_dictionary_scratch() {
+    let source=parse_chunks([br#"{"query":{"scoped_has_child":{"type":"answer","scope_prefix":"q","query":{"match_all":{}}}}}"#.as_slice()]).unwrap();
+    let q = source.query.unwrap();
+    assert_eq!(super::query_bytes(&q, 18, &|_| 4096), BITS + 18 * 64 + 4096);
+    assert_eq!(super::query_bytes(&q, usize::MAX, &|_| 4096), usize::MAX);
+}

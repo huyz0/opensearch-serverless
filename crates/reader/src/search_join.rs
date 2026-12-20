@@ -45,8 +45,8 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
 }
 
 /// As [`resolve`], against a searcher already built over `reader`'s
-/// segments. The ordinal map is the reader's cached global ordinals of the
-/// join field, so a second search of the same reader builds nothing.
+/// segments. Ordinary joins reuse the reader's global ordinals. Scoped
+/// maps are charged to this search and released with its resolved query.
 ///
 /// # Errors
 /// The engine's failure to read the field's ordinals or run the join.
@@ -58,6 +58,7 @@ pub(crate) fn resolve_on(
     if !has_late_joins(&query) {
         return Ok(query);
     }
+    // Only ordinary joins may retain a map beyond the search reservation.
     let map = |field: &str| reader.global_ords(field).map(|g| Some(g.ordinal_map()));
     // ALLOC: one resolved copy of the query, bounded by its size.
     let resolved = resolve_late_joins(&query, searcher, &map)?;
@@ -70,7 +71,14 @@ pub(crate) fn resolve_on(
 /// for its count under `avg` or a `min_children` or `max_children` bound.
 fn join_bytes(q: &HasJoin, docs: usize) -> usize {
     let bounded = q.min > 1 || q.max < i32::MAX;
-    let mut per = 0usize;
+    // Scoped maps hold at most one key per document, with 8 bytes
+    // of forward and 12 bytes of reverse ordinals. Allow room for
+    // growing buffers and the conversion to shared slices during merge.
+    let mut per = if q.scope_prefix.is_some() {
+        64usize
+    } else {
+        0usize
+    };
     if q.score_mode != ScoreMode::None {
         per = per.saturating_add(8);
     }
@@ -81,13 +89,13 @@ fn join_bytes(q: &HasJoin, docs: usize) -> usize {
 }
 
 /// What the joins in `q` hold over `docs` documents.
-fn query_bytes(q: &Query, docs: usize) -> usize {
+fn query_bytes(q: &Query, docs: usize, scratch: &dyn Fn(&HasJoin) -> usize) -> usize {
     let all = |qs: &mut dyn Iterator<Item = &Query>| {
-        qs.map(|q| query_bytes(q, docs))
+        qs.map(|q| query_bytes(q, docs, scratch))
             .fold(0, usize::saturating_add)
     };
     match q {
-        Query::Named(n) => query_bytes(&n.query, docs),
+        Query::Named(n) => query_bytes(&n.query, docs, scratch),
         Query::Bool(b) => all(&mut b
             .must
             .iter()
@@ -95,12 +103,17 @@ fn query_bytes(q: &Query, docs: usize) -> usize {
             .chain(&b.must_not)
             .chain(&b.filter)),
         Query::More(more) => match &**more {
-            More::HasJoin(h, _) => join_bytes(h, docs).saturating_add(query_bytes(&h.query, docs)),
-            More::ConstantScore { filter, .. } => query_bytes(filter, docs),
+            More::HasJoin(h, _) => join_bytes(h, docs)
+                .saturating_add(scratch(h))
+                .saturating_add(query_bytes(&h.query, docs, scratch)),
+            More::ConstantScore { filter, .. } => query_bytes(filter, docs, scratch),
             More::DisMax { queries, .. } => all(&mut queries.iter()),
             More::FunctionScore(f, _) => all(&mut f.query.iter()),
-            More::Nested(n, _) => query_bytes(&n.query, docs),
-            More::Knn(k) => k.filter.as_ref().map_or(0, |f| query_bytes(f, docs)),
+            More::Nested(n, _) => query_bytes(&n.query, docs, scratch),
+            More::Knn(k) => k
+                .filter
+                .as_ref()
+                .map_or(0, |f| query_bytes(f, docs, scratch)),
             _ => 0,
         },
         _ => 0,
@@ -116,14 +129,56 @@ pub(crate) fn reserved<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
 ) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(usize::MAX);
-    let held = source.query.as_ref().map_or(0, |q| query_bytes(q, docs));
+    let scratch = &|q: &HasJoin| {
+        if q.scope_prefix.is_none() {
+            return 0;
+        }
+        let Some(join) = shard.meta.mapping.join() else {
+            return 0;
+        };
+        let parent = if q.child {
+            let Some(parent) = join.parent_of(&q.ty) else {
+                return 0;
+            };
+            parent
+        } else {
+            q.ty.as_str()
+        };
+        // ALLOC: one field name bounded by the mapping and query.
+        let field = join.parent_id_field(parent);
+        shard
+            .reader
+            .segment_readers()
+            .iter()
+            .fold(0usize, |total, leaf| {
+                // Cursor, offsets and merge heap, plus the decoded block and
+                // two growable copies of the longest key in this dictionary.
+                let leaf_bytes = match lucene_search::global_ords::keyword_column(leaf, &field) {
+                    Ok(Some((_, _, entry))) => usize::try_from(entry.max_block_length)
+                        .unwrap_or(usize::MAX)
+                        .saturating_mul(2)
+                        .saturating_add(
+                            usize::try_from(entry.max_term_length)
+                                .unwrap_or(usize::MAX)
+                                .saturating_mul(8),
+                        ),
+                    Ok(None) => 0,
+                    Err(_) => usize::MAX,
+                };
+                total.saturating_add(2048).saturating_add(leaf_bytes)
+            })
+    };
+    let held = source
+        .query
+        .as_ref()
+        .map_or(0, |q| query_bytes(q, docs, scratch));
     let named = source
         .query
         .iter()
         .chain(&source.post_filter)
         .chain(source.rescore.iter().map(|r| &r.query))
         .filter(|q| !crate::search_named::collect(q).is_empty())
-        .map(|q| query_bytes(q, docs))
+        .map(|q| query_bytes(q, docs, scratch))
         .max()
         .unwrap_or(0);
     held.saturating_add(named)

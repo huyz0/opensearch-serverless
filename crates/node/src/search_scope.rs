@@ -129,7 +129,14 @@ const RETURNING: [&str; 21] = [
 /// The keys a document-level security filter does not reach: a `global`
 /// aggregation runs under `match_all`, and a join query or inner hits read
 /// other documents of the index.
-const UNFILTERED: [&str; 4] = ["global", "has_child", "has_parent", "inner_hits"];
+const UNFILTERED: [&str; 6] = [
+    "global",
+    "scoped_has_parent",
+    "scoped_has_child",
+    "has_child",
+    "has_parent",
+    "inner_hits",
+];
 
 /// The URL parameters that carry field names.
 const FIELD_PARAMS: [&str; 8] = [

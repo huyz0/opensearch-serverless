@@ -387,3 +387,7 @@ An explicit `method_parameters.ef_search` above `k` widens the graph search on L
 ## k-NN stats selection
 
 The stats endpoint reads a comma-separated selection from the path or query. Node selectors apply to the answering reader's published ID. Its local counters require zero object-store requests. [Stats selection contract](specs/knn-stats-selection/SPEC.md).
+
+## Scoped parent-child joins
+
+`scoped_has_child` and `scoped_has_parent` extend the [ordinary join queries](specs/join-queries/SPEC.md) with a required `scope_prefix`. These names are specific to this server. For example, `{"scoped_has_parent":{"parent_type":"question","scope_prefix":"team-1::","query":{"match_all":{}}}}` finds children whose parent IDs start with `team-1::`, regardless of the child ID. The delimiter distinguishes `team-1::` from `team-10::`. Enforce access control separately. Inner hits remain unsupported.

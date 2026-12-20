@@ -102,24 +102,24 @@ proptest = { version = "=1.6.0", default-features = false, features = ["std"] }
 # (docs/adr/0002-runtime-dependencies.md): git crates pinned at one exact
 # `rev`. Bump all of them together. For local cross-repo work, uncomment the
 # [patch] block at the end of this file.
-lucene-store = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-index = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-search = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-expressions = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-codecs = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-analysis = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-util = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-aggs = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-ml = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-highlighter = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-queryparser = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-faiss = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-vector-quant = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-ivf = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-painless = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
-lucene-suggest = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb" }
+lucene-store = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-index = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-search = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-expressions = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-codecs = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-analysis = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-util = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-aggs = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-ml = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-highlighter = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-queryparser = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-faiss = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-vector-quant = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-ivf = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-painless = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
+lucene-suggest = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b" }
 # The function-score node only: the analysis modules (heavy dictionaries) stay off.
-lucene-engine = { git = "https://github.com/huyz0/lucene-rust", rev = "cc2a49e54b71b6e9f1116dc0d1858df4517b6dbb", default-features = false }
+lucene-engine = { git = "https://github.com/huyz0/lucene-rust", rev = "1053fcb9a63a27af995230986e54604d215d612b", default-features = false }
 
 # Any crate may use `unsafe`, item by item, in the five patterns of
 # docs/unsafe.md: each use takes a local `#[allow(unsafe_code)]`, a
