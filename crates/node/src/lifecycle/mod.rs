@@ -6,6 +6,7 @@
 //! their `ingest` role; only the `search` role leaves the lease, so no
 //! coordinator ranks either as a reader until warming ends.
 
+pub mod disk_mark;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -64,6 +65,8 @@ pub struct Readiness {
     stamps_ramp: bool,
     /// What a drain evacuates first, when the node holds copies.
     evacuation: OnceLock<Shared<dyn Evacuate>>,
+    /// The node's claim on its local-copy disk, when it keeps one.
+    disk: OnceLock<disk_mark::DiskMark>,
 }
 
 impl std::fmt::Debug for Readiness {
@@ -85,6 +88,7 @@ impl Default for Readiness {
             ramp: AtomicI32::new(-1),
             stamps_ramp: false,
             evacuation: OnceLock::new(),
+            disk: OnceLock::new(),
         }
     }
 }
@@ -122,6 +126,19 @@ impl Readiness {
         } else {
             "ready"
         }
+    }
+
+    /// Watches the node's local-copy disk through `mark`; whether this call
+    /// set it (false when a mark was already set).
+    pub fn set_disk_mark(&self, mark: disk_mark::DiskMark) -> bool {
+        self.disk.set(mark).is_ok()
+    }
+
+    /// Whether the node's local-copy disk is gone or another: its mark no
+    /// longer reads back. False with no mark set. Reads a small file.
+    #[must_use]
+    pub fn disk_lost(&self) -> bool {
+        self.disk.get().is_some_and(|mark| !mark.present())
     }
 
     /// Ends warming; the node is ready unless it drains.
@@ -181,7 +198,8 @@ impl Readiness {
         self.ramp.store(permille.clamp(0, 1000), Ordering::Release);
     }
 
-    /// Takes the `search` role out of `lease` once the node drains, says
+    /// Takes the `search` role out of `lease` once the node drains or its
+    /// disk is lost (docs/specs/ebs-disk-mark), says
     /// how far its evacuation is, and says since when a node that keeps
     /// the role has held it, and its ramp.
     pub fn stamp(&self, lease: &mut NodeLease) {
@@ -191,7 +209,8 @@ impl Readiness {
         } else {
             None
         };
-        if self.stamps_ramp && self.ready() && lease.roles().iter().any(|r| r == ROLE_SEARCH) {
+        let serving = self.ready() && !self.disk_lost();
+        if self.stamps_ramp && serving && lease.roles().iter().any(|r| r == ROLE_SEARCH) {
             let _ = self.search_since.compare_exchange(
                 0,
                 oss_cluster::placement::now_millis().max(1),
@@ -202,7 +221,7 @@ impl Readiness {
             let ramp = self.ramp.load(Ordering::Acquire);
             lease.set_ramp_permille((ramp >= 0).then_some(ramp));
         }
-        if self.ready() || !lease.roles().iter().any(|r| r == ROLE_SEARCH) {
+        if serving || !lease.roles().iter().any(|r| r == ROLE_SEARCH) {
             return;
         }
         let kept: Vec<String> = lease

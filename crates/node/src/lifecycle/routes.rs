@@ -78,7 +78,10 @@ fn evacuate(readiness: &Readiness, settle: Duration, events: &Bus) -> Option<Str
 }
 
 fn ready(readiness: &Readiness, resp: &mut Response<'_>) -> Result<(), RestError> {
-    if readiness.ready() {
+    if readiness.disk_lost() {
+        // The local-copy disk is gone or another (docs/specs/ebs-disk-mark).
+        resp.send(503, JSON, br#"{"ready":false,"state":"disk_lost"}"#)
+    } else if readiness.ready() {
         resp.send(200, JSON, br#"{"ready":true,"state":"ready"}"#)
     } else {
         let body = format!(r#"{{"ready":false,"state":"{}"}}"#, readiness.state());

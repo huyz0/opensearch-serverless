@@ -168,3 +168,23 @@ fn a_draining_lease_says_how_far_its_evacuation_is_and_only_while_draining() {
     other.stamp(&mut quiet);
     assert_eq!(quiet.drain, None, "a stale phase is cleared");
 }
+
+// docs/specs/ebs-disk-mark AC-4
+#[test]
+fn a_lease_loses_search_while_the_disk_mark_is_lost_and_keeps_the_rest() {
+    let dir = std::env::temp_dir().join(format!("oss-disk-mark-stamp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let readiness = Readiness::new();
+    assert!(!readiness.disk_lost(), "no mark: nothing watched");
+    let mark = disk_mark::DiskMark::claim(&dir).expect("claims");
+    assert!(readiness.set_disk_mark(mark.clone()));
+    assert!(!readiness.set_disk_mark(mark), "set once");
+    let mut l = lease(&["ingest", "search"]);
+    readiness.stamp(&mut l);
+    assert_eq!(l.roles(), ["ingest", "search"], "disk there: untouched");
+    std::fs::remove_dir_all(&dir).expect("removes");
+    assert!(readiness.disk_lost());
+    assert!(readiness.ready(), "the drain state is its own");
+    readiness.stamp(&mut l);
+    assert_eq!(l.roles(), ["ingest"]);
+}
