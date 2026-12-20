@@ -27,8 +27,12 @@
 //! epoch's trim point is the lowest of them; an epoch no longer written and
 //! holding nothing unpublished is complete, deletable, and leaves the lease.
 
+mod backend;
+mod held;
 mod join;
+mod outcome;
 mod pin;
+mod reopen;
 mod staged;
 mod timings;
 mod track;
@@ -38,6 +42,7 @@ mod write;
 mod write_tests;
 
 pub use pin::{PinId, PinLapsed};
+pub use reopen::OwnReopen;
 pub use staged::Staged;
 pub use timings::AckTimings;
 pub(crate) use types::epoch_entry;
@@ -90,7 +95,12 @@ pub struct NodeLogCommitter {
     pub(crate) records: AtomicU64,
     pub(crate) hedges: AtomicU64,
     pub(crate) hedges_won: AtomicU64,
+    /// The bytes the tracked epochs hold for their trim points, as last
+    /// counted by [`NodeLogCommitter::span_upkeep`].
+    pub(crate) held: AtomicU64,
     pub(crate) timings: CommitTimings,
+    /// Where windows are written: the S3 log or the quorum log.
+    pub(crate) backend: backend::Backend,
 }
 
 impl fmt::Debug for NodeLogCommitter {
@@ -112,7 +122,26 @@ impl NodeLogCommitter {
         admission: Box<dyn ShardAdmission>,
         config: CommitterConfig,
     ) -> Self {
+        Self::with_backend(
+            store,
+            first_epoch,
+            lease,
+            admission,
+            config,
+            backend::Backend::S3,
+        )
+    }
+
+    fn with_backend(
+        store: NodeLogStore,
+        first_epoch: u64,
+        lease: Box<dyn EpochLease>,
+        admission: Box<dyn ShardAdmission>,
+        config: CommitterConfig,
+        backend: backend::Backend,
+    ) -> Self {
         Self {
+            backend,
             store,
             lease,
             admission,
@@ -142,6 +171,7 @@ impl NodeLogCommitter {
             hedges: AtomicU64::new(0),
             timings: CommitTimings::default(),
             hedges_won: AtomicU64::new(0),
+            held: AtomicU64::new(0),
         }
     }
 
@@ -223,7 +253,7 @@ impl NodeLogCommitter {
             // Another writer will write it, or the windows before it, when
             // due: wait for it to land without the lock.
             let patience = self
-                .config
+                .window_config()
                 .window
                 .saturating_mul(4)
                 .max(Duration::from_secs(1));

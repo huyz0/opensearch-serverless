@@ -32,6 +32,7 @@ fn fake_many(scripts: Vec<Script>) -> PeerId {
     PeerId {
         address,
         ephemeral_id: None,
+        zone: None,
     }
 }
 

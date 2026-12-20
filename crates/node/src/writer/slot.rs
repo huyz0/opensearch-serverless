@@ -11,7 +11,7 @@ use oss_writer::index::{Expect, Fetched, Refused, Shard, Written};
 
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::ShardPublisher;
-use oss_writer::takeover::{Adopted, ShardEngine, adopt};
+use oss_writer::takeover::{Adopted, LogClass, ShardEngine, adopt_from};
 
 use super::Takeover;
 use super::pipeline::Pipeline;
@@ -44,6 +44,9 @@ pub(super) struct ShardSlot {
     pipeline: Arc<Pipeline>,
     /// The first sequence number of each such group, oldest first.
     unacked: VecDeque<i64>,
+    /// Whether its index is in the `ebs` storage mode: its writes go to the
+    /// quorum log. Final, as the mode is.
+    ebs: bool,
 }
 
 /// The analyzers a shard is opened with: its pins' modules, the models its
@@ -146,12 +149,24 @@ impl ShardSlot {
             used_at: super::now_millis(),
             pipeline: Arc::default(),
             unacked: VecDeque::new(),
+            ebs: false,
         })
     }
 
     /// The shard's identity in the node log.
     pub(super) fn key(&self) -> &ShardKey {
         &self.key
+    }
+
+    /// Marks the shard's index as in the `ebs` storage mode, before any
+    /// write reaches it.
+    pub(super) fn set_ebs(&mut self) {
+        self.ebs = true;
+    }
+
+    /// Whether its index is in the `ebs` storage mode.
+    pub(super) fn ebs(&self) -> bool {
+        self.ebs
     }
 
     /// The primary term the shard was opened under.
@@ -297,6 +312,23 @@ impl ShardSlot {
             .with_dependent_mut(|_, shard| shard.get(id, realtime))
     }
 
+    /// Claims the shard's register for `writer` before its first publish
+    /// ([`ShardPublisher::claim`]): an `ebs` shard only, whose holders keep
+    /// its commits; any other's take swaps nothing more.
+    pub(super) fn claim(
+        &mut self,
+        publisher: &mut ShardPublisher,
+        writer: &str,
+    ) -> Result<Option<u64>, String> {
+        if !self.ebs() {
+            return Ok(None);
+        }
+        let term = u64::try_from(self.term).map_err(|e| e.to_string())?;
+        self.cell
+            .with_dependent_mut(|dir, _| publisher.claim(dir, term, writer))
+            .map_err(|e| e.to_string())
+    }
+
     /// Brings the shard to a published commit under the head `won`: replays
     /// what the head's writers logged and did not publish, publishes it
     /// through `publisher`, and clears those writers from the head.
@@ -309,12 +341,20 @@ impl ShardSlot {
         won: &ShardHead,
     ) -> Result<Adopted, String> {
         let key = self.key.clone();
+        // An `ebs` shard's writers logged to their quorum logs, any other's
+        // to their S3 logs (docs/specs/ebs-quorum-takeover D8).
+        let class = if self.ebs() {
+            LogClass::Quorum
+        } else {
+            LogClass::S3
+        };
         self.cell.with_dependent_mut(|dir, shard| {
             let mut engine = ShardEngine::new(shard, dir, publisher, writer, now_millis);
-            adopt(
+            adopt_from(
                 &key,
                 won,
                 &takeover.predecessors,
+                class,
                 &mut engine,
                 &takeover.heads,
                 takeover.max_buffer_bytes,

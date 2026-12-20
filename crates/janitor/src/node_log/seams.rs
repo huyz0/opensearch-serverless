@@ -62,6 +62,33 @@ pub trait NodeLogs {
     fn delete_range(&self, node: &str, epoch: u64, from: u64, to: u64) -> Result<(), JanitorError>;
 }
 
+/// A dead node's quorum log with every open epoch closed
+/// (docs/specs/ebs-quorum-upkeep U3): what its closed epochs hold, and the
+/// forget that ends it once all of that is published.
+pub trait FencedQuorumLog: FencedLog {
+    /// Drops every closed epoch of the register as the fence read it, by
+    /// one swap on that read, never the register's highest epoch: whether
+    /// it landed (false when the register moved since).
+    ///
+    /// # Errors
+    ///
+    /// [`JanitorError`] when the swap fails with no answer.
+    fn forget(&self) -> Result<bool, JanitorError>;
+}
+
+/// The quorum logs of the nodes in a deployment, read through their log
+/// ensemble registers.
+pub trait QuorumLogs {
+    /// Closes every open epoch of `node`'s quorum log and answers what its
+    /// closed epochs hold. Called before anything is judged.
+    ///
+    /// # Errors
+    ///
+    /// [`JanitorError`] when a close or a read fails, or this node reads
+    /// no quorum log.
+    fn fence(&self, node: &str) -> Result<Box<dyn FencedQuorumLog + '_>, JanitorError>;
+}
+
 /// A shard's published commit, as far as the log's judgment needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Committed {

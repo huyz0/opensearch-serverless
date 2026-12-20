@@ -193,6 +193,7 @@ fn settings(url: &str, dir: &std::path::Path) -> Settings {
         ca_file: None,
         port_name: "transport".to_owned(),
         pod_is_node_id: true,
+        label_selector: None,
     }
 }
 
@@ -269,6 +270,29 @@ fn poll_answers_from_memory_once_per_change_and_the_request_names_the_service() 
     );
     assert_eq!(first_request.auth.as_deref(), Some("Bearer tok-1"));
     let _ = before;
+}
+
+#[test]
+fn a_configured_selector_is_added_to_the_listing_request_escaped() {
+    let list = list_of(&[slice(true, "10.0.0.1", "n-0")], "1");
+    let fake = Fake::start(Box::new(move |seen, _| {
+        if seen.line.contains("watch=true") {
+            (200, String::new())
+        } else {
+            (200, list.clone())
+        }
+    }));
+    let dir = tempdir::Dir::new();
+    let mut set = settings(&fake.url, dir.path());
+    set.label_selector = Some("app=state,tier in (a,b)".to_owned());
+    let p = KubernetesProvider::spawn(set, timing()).expect("spawn");
+    wait_for("first list", || p.poll(Token(0)).expect("poll").is_some());
+    let line = fake.lists()[0].line.clone();
+    assert!(
+        line.contains("labelSelector=kubernetes.io/service-name%3Doss%2Capp%3Dstate%2Ctier"),
+        "{line}"
+    );
+    assert!(!line.contains(' ') || line.ends_with("HTTP/1.1"), "{line}");
 }
 
 #[test]

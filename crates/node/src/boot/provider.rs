@@ -82,13 +82,20 @@ impl ProviderLoop {
             self.next_poll = now.saturating_add(self.period);
             if let Ok(first) = self.provider.start(&self.me) {
                 self.token = first.token;
+                crate::platform_view::shared().set(names_of(&first));
                 self.trigger.changed(now, &first);
             }
         } else if now >= self.next_poll {
             self.next_poll = now.saturating_add(self.period);
-            if let Ok(Some(changed)) = self.provider.poll(self.token) {
-                self.token = changed.token;
-                self.trigger.changed(now, &changed);
+            match self.provider.poll(self.token) {
+                Ok(Some(changed)) => {
+                    self.token = changed.token;
+                    crate::platform_view::shared().set(names_of(&changed));
+                    self.trigger.changed(now, &changed);
+                }
+                // Unchanged: the listing still holds, as of now.
+                Ok(None) => crate::platform_view::shared().touch(),
+                Err(_) => {}
             }
         }
         let stamps = self.clock.stamps();
@@ -115,6 +122,16 @@ impl ProviderLoop {
     pub fn stop(&self) {
         self.provider.stop(&self.me);
     }
+}
+
+// The node names of an answer, the ones the platform could name.
+fn names_of(answer: &oss_cluster::provider::Candidates) -> Vec<String> {
+    // ALLOC: one list of node names a provider answer, at most the fleet.
+    answer
+        .items
+        .iter()
+        .filter_map(|c| c.node_id.clone())
+        .collect()
 }
 
 /// The membership seam (ADR 0197): `serverless.membership.provider` names a
@@ -214,6 +231,7 @@ fn kubernetes(config: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, BootEr
         ca_file: k.api.starts_with("https").then(|| k.ca_file.clone().into()),
         port_name: k.port_name.clone(),
         pod_is_node_id: k.pod_is_node_id,
+        label_selector: k.label_selector.clone(),
     };
     KubernetesProvider::spawn(settings, Timing::production(config.membership.poll))
         .map(|p| Arc::new(p) as Arc<dyn MembershipProvider>)

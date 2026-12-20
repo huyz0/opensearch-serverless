@@ -12,6 +12,7 @@ mod alert_routes;
 mod bucket_path;
 mod comments;
 mod doc_trigger;
+mod errors;
 mod execute;
 mod execute_bucket;
 mod execute_docs;
@@ -31,14 +32,15 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use oss_blob::BlobStore;
-use oss_format::{FormatError, MAX_MONITOR_BYTES};
+use oss_format::MAX_MONITOR_BYTES;
 use oss_meta::{
-    DescriptorStore, MetaError, MonitorDeleted, Monitors, PutGuard, PutOutcome, PutRefusal, new_id,
+    DescriptorStore, MonitorDeleted, Monitors, PutGuard, PutOutcome, PutRefusal, new_id,
 };
 use oss_rest::{Exception, JSON, Request, Response, RestError};
 use serde_json::{Value, json};
 
 use crate::route_util::{read_body, refuse};
+use errors::{alerting, bad, failed, not_found, refused, status_cause};
 use monitor::{Checked, Refused};
 pub use notify::ActionSender;
 pub use routes::{install, routes};
@@ -99,58 +101,10 @@ pub struct AlertingService {
 /// health source exists, which is after the routes are mounted.
 pub type ClusterHealth = std::sync::OnceLock<Box<dyn Fn() -> Option<Value> + Send + Sync>>;
 
-fn bad(reason: impl Into<String>) -> RestError {
-    refuse(400, "illegal_argument_exception", reason)
-}
-
-/// The plugin's `alerting_exception`, with the Java exception it wraps as
-/// the cause.
-fn alerting(status: u16, reason: impl Into<String>, cause: Option<String>) -> RestError {
-    let mut exception = Exception::new("alerting_exception", reason).with_own_root();
-    if let Some(cause) = cause {
-        exception = exception.caused_by(Exception::new("exception", cause));
-    }
-    RestError::exception(status, exception)
-}
-
-/// A status exception of an OpenSearch action, as the plugin wraps it.
-fn status_cause(reason: &str) -> Option<String> {
-    // ALLOC: error path; one message.
-    Some(format!(
-        "org.opensearch.OpenSearchStatusException: {reason}"
-    ))
-}
-
-fn not_found() -> RestError {
-    alerting(
-        404,
-        "Monitor not found.",
-        status_cause("Monitor not found."),
-    )
-}
-
-fn refused(r: Refused) -> RestError {
-    alerting(r.status, r.reason, r.cause)
-}
-
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
-/// What a failed store call answers.
-fn failed(e: &MetaError) -> RestError {
-    match e {
-        MetaError::Contended => refuse(503, "alerting_exception", e.to_string()),
-        // A full index or registry shard.
-        MetaError::Format(FormatError::TooLarge { .. }) => {
-            refuse(429, "too_many_requests_exception", e.to_string())
-        }
-        MetaError::Format(_) | MetaError::InvalidArgument(_) => bad(e.to_string()),
-        // ALLOC: error path; one message.
-        other => refuse(500, "alerting_exception", other.to_string()),
-    }
 }
 
 impl AlertingService {
@@ -492,3 +446,6 @@ impl AlertingService {
         resp.send(200, JSON, body.to_string().as_bytes())
     }
 }
+
+#[cfg(test)]
+mod failed_tests;

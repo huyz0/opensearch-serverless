@@ -1,15 +1,13 @@
 //! The node writer role on the emulator: applied, staged in the node's one log, then acked.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{collections::BTreeSet, sync::Arc, sync::Mutex, time::Duration};
 
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_format::{NodeLogEntry, NodeLogEpoch, ShardKey};
 use oss_node::writer::{RoleTarget, Routes, WriterRole};
 use oss_writer::bulk::{
-    Bulk, BulkBudget, Defaults, IdGenerator, IndexInfo, Item, ItemResult, Owner, Planned,
-    StreamConfig, stream,
+    Bulk, BulkBudget, Defaults, IdGenerator, IndexInfo, Item, ItemResult, Kind, Op, Owner, Planned,
+    StreamConfig, Target, stream,
 };
 use oss_writer::log::{
     CommitterConfig, EpochLease, NodeLogCommitter, NodeLogStore, Refusal, ShardAdmission,
@@ -237,7 +235,6 @@ fn a_group_of_fifty_is_one_blob_and_two_shards_are_one_blob() {
     let items = bulk(&r, "one", &docs((0..50).map(|i| i.to_string())));
     assert_eq!(written(&items), 50);
     assert_eq!(puts(&r), 1, "fifty items, one record group, one blob");
-
     open(&r, "wide", 4);
     let before = puts(&r);
     let items = bulk(&r, "wide", &docs((0..64).map(|i| i.to_string())));
@@ -323,7 +320,6 @@ fn deletes_and_routed_writes_are_staged_and_a_refresh_reaches_the_engine() {
 
 #[test]
 fn one_item_applied_alone_is_staged_too() {
-    use oss_writer::bulk::{Kind, Op, Target};
     let r = rig();
     open(&r, "logs", 1);
     let i = info("logs", 1);

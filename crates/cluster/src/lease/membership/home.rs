@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use oss_blob::state::StateStore;
-use oss_format::{NodeLease, decode_members};
+
+use oss_format::NodeLease;
 
 use super::Membership;
 use crate::error::ClusterError;
@@ -29,28 +30,34 @@ impl Membership {
         &self.store
     }
 
-    /// Reads the lease at `key` through `buf`: its generation and lease.
-    pub(in crate::lease) fn read_lease(
+    /// The lease of another live process holding `node_id` at another
+    /// address than `address`, by the test [`Membership::renew`] refuses a
+    /// duplicate by: live, elsewhere, and not a holder whose port refuses a
+    /// connect while the takeover probe is on. One read.
+    ///
+    /// # Errors
+    ///
+    /// [`ClusterError::Blob`] when the store fails, [`ClusterError::Format`]
+    /// for a lease that does not parse.
+    pub fn live_duplicate(
         &self,
-        key: &str,
-        buf: &mut [u8],
-    ) -> Result<Option<(u64, NodeLease)>, ClusterError> {
-        let Some(read) = self.store.read(key, buf)? else {
-            return Ok(None);
-        };
-        let lease = NodeLease::parse(buf.get(..read.len).unwrap_or_default())?;
-        Ok(Some((read.generation, lease)))
+        node_id: &str,
+        address: &str,
+    ) -> Result<Option<NodeLease>, ClusterError> {
+        let now = self.clock.now_millis();
+        let probe = self
+            .takeover_probe
+            .load(std::sync::atomic::Ordering::Relaxed);
+        Ok(self.read(node_id)?.filter(|other| {
+            !other.revoked
+                && other.expires_at_millis > now
+                && other.address != address
+                && !(probe && crate::lease::early_revoke::holder_is_gone(&other.address))
+        }))
     }
 
-    /// Reads the members index through `buf`: its generation and ids.
-    pub(in crate::lease) fn read_index(
-        &self,
-        buf: &mut [u8],
-    ) -> Result<Option<(u64, Vec<String>)>, ClusterError> {
-        let Some(read) = self.store.read(&self.index_key, buf)? else {
-            return Ok(None);
-        };
-        let ids = decode_members(buf.get(..read.len).unwrap_or_default())?;
-        Ok(Some((read.generation, ids)))
+    /// The key of `node_id`'s lease in the register store.
+    pub(in crate::lease) fn lease_key(&self, node_id: &str) -> Result<String, ClusterError> {
+        Ok(oss_format::lease_key(&self.base, node_id)?)
     }
 }

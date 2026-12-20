@@ -13,6 +13,7 @@
 
 mod body;
 mod clock;
+mod control;
 mod delete;
 pub mod faults;
 pub mod hold;
@@ -36,9 +37,9 @@ use crate::store::{
     BlobStore, ByteRange, CreateOutcome, GetOutcome, ListPage, ObjectMeta, check_buf, check_key,
     check_list,
 };
-use body::{span, stream};
-use faults::{Decision, Faults, Latency, OpControl, SplitMix64};
-use hold::{Hold, Holds, Release};
+use body::{StreamRate, span, stream};
+use faults::{Decision, OpControl, SplitMix64};
+use hold::{Holds, Release};
 
 /// The bytes a GET is about to send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +90,7 @@ pub struct Emulator {
     holds: Holds,
     meter: Meter,
     known: KnownVersions,
+    stream: StreamRate,
     keys: keys::KeyCounts,
 }
 
@@ -117,56 +119,8 @@ impl Emulator {
             meter: Meter::new(),
             known: KnownVersions::default(),
             keys: keys::KeyCounts::default(),
+            stream: StreamRate::default(),
         }
-    }
-
-    /// Sets how long each request of kind `op` takes.
-    pub fn set_latency(&self, op: S3Op, latency: Latency) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.latency = latency;
-        }
-    }
-
-    /// Sets the random failure and throttle rates of kind `op`.
-    pub fn set_faults(&self, op: S3Op, faults: Faults) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.faults = faults;
-        }
-    }
-
-    /// Fails the next `n` requests of kind `op` with
-    /// [`BlobError::Unavailable`].
-    pub fn fail_next(&self, op: S3Op, n: u32) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.fail_next = n;
-        }
-    }
-
-    /// Throttles the next `n` requests of kind `op` with
-    /// [`BlobError::Throttled`].
-    pub fn throttle_next(&self, op: S3Op, n: u32) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.throttle_next = n;
-        }
-    }
-
-    /// Lets the next `n` requests of kind `op` take effect and then answers
-    /// them [`BlobError::Unavailable`], as when S3 commits a write but the
-    /// response never reaches the client. A retried conditional create then
-    /// finds its own object and gets [`CreateOutcome::AlreadyExists`].
-    pub fn lose_response_next(&self, op: S3Op, n: u32) {
-        if let Some(c) = lock(&self.control).get_mut(op.index()) {
-            c.lose_next = n;
-        }
-    }
-
-    /// Holds the next `n` requests of kind `op`, each at its own hold in
-    /// the order they arrive, until the hold is released: a request is
-    /// counted when it arrives and does nothing while held. A hold decides
-    /// the request's end, so it overrides any fault or lost response already
-    /// set for it; one never released fails after 60 s.
-    pub fn hold_next(&self, op: S3Op, n: u32) -> Vec<Arc<Hold>> {
-        self.holds.queue(op, n)
     }
 
     /// Bytes of object bodies stored now.
@@ -267,6 +221,7 @@ impl Emulator {
                 tag,
             })?;
             let mut sent = 0u64;
+            let streaming = std::time::Instant::now();
             for piece in body.chunks(buf.len()) {
                 let out = buf
                     .get_mut(..piece.len())
@@ -276,6 +231,7 @@ impl Emulator {
                 let n = u64::try_from(piece.len()).unwrap_or(u64::MAX);
                 self.meter.add_bytes_read(n);
                 sent = sent.saturating_add(n);
+                self.stream.wait(streaming, sent);
             }
             Ok(GetOutcome {
                 object_len: u64::try_from(data.len()).unwrap_or(u64::MAX),

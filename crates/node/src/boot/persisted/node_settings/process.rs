@@ -29,6 +29,7 @@ impl NodeSettings {
             env,
             file,
             is_persisted: &|key| persisted.contains(key),
+            is_node_local: &node_local_key,
         })
     }
 }
@@ -65,6 +66,20 @@ pub fn read_file(env: &[(String, String)]) -> Result<Option<(String, String)>, S
         return Err(format!("{shown}: more than {} bytes", yaml::MAX_BYTES));
     }
     Ok(Some((shown, text)))
+}
+
+/// Whether `key` is a node-local boot value read under its own key: the state role's.
+#[cfg(feature = "reader")]
+fn node_local_key(key: &str) -> bool {
+    crate::state_role::settings::SETTINGS
+        .iter()
+        .any(|setting| setting.key == key && !setting.dynamic)
+}
+
+/// Without the reader role there is no state role to set.
+#[cfg(not(feature = "reader"))]
+fn node_local_key(_key: &str) -> bool {
+    false
 }
 
 #[cfg(test)]

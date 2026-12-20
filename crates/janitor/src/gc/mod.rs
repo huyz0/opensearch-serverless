@@ -116,6 +116,7 @@ pub struct Collector<'a> {
     clock: &'a dyn Fn() -> i64,
     config: Config,
     snapshot_seq: Option<u64>,
+    compact_fence: Option<&'a dyn Fn() -> bool>,
     checkpoints: bool,
 }
 
@@ -136,6 +137,7 @@ impl<'a> Collector<'a> {
             clock,
             config,
             snapshot_seq: None,
+            compact_fence: None,
             checkpoints: false,
         }
     }
@@ -164,6 +166,25 @@ impl<'a> Collector<'a> {
     pub fn under_snapshot(mut self, seq: u64) -> Self {
         self.snapshot_seq = Some(seq);
         self
+    }
+
+    /// Judges snapshots' compact blobs (`t=<term>/<stem>~<hex>.seg`) in
+    /// every term, the live one included, by the same rules, and deletes
+    /// one only while `fresh` answers true right before the delete. The
+    /// caller answers true only while the pins it swept under were read
+    /// recently enough that a take which found the blob present will look
+    /// for it again after this delete (docs/specs/ebs-snapshots). Without
+    /// it, only older terms are judged, compact blobs among them.
+    #[must_use]
+    pub fn with_compact_fence(mut self, fresh: &'a dyn Fn() -> bool) -> Self {
+        self.compact_fence = Some(fresh);
+        self
+    }
+
+    /// Whether the sweep judges `key` at all.
+    fn judged(&self, key: &str, path: &str, live: u64) -> bool {
+        terms::is_older_term_blob(key, path, live)
+            || (self.compact_fence.is_some() && terms::is_compact_blob(key, path))
     }
 
     /// Sweeps `shard`: reads its manifest into `buf` (a pooled buffer big
@@ -244,7 +265,7 @@ impl<'a> Collector<'a> {
         let mut due: Vec<String> = Vec::new();
         let mut pin_kept = 0usize;
         let mut judge = |key: &str| {
-            if !terms::is_older_term_blob(key, &path, live_term) || referenced.contains(key) {
+            if !self.judged(key, &path, live_term) || referenced.contains(key) {
                 return;
             }
             if pinned_keys.contains(key) {
@@ -315,6 +336,13 @@ impl<'a> Collector<'a> {
             // the switch flips deletes it at once.
             sweep.would_delete = due;
         } else {
+            // Compact blobs wait, still watched, while the fence is shut.
+            if let Some(fresh) = self.compact_fence
+                && due.iter().any(|key| terms::is_compact_blob(key, &path))
+                && !fresh()
+            {
+                due.retain(|key| !terms::is_compact_blob(key, &path));
+            }
             if !due.is_empty()
                 && let Some((slot, record)) = retirement
             {
@@ -336,7 +364,7 @@ impl<'a> Collector<'a> {
         let names: HashSet<String> = referenced
             .into_iter()
             .chain(pinned_keys)
-            .filter(|key| terms::is_older_term_blob(key, &path, live_term))
+            .filter(|key| self.judged(key, &path, live_term))
             .chain(watching.keys().cloned())
             .collect();
         memory.set(

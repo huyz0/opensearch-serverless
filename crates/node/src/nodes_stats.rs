@@ -62,6 +62,10 @@ const METRICS: &[&str] = &[
     "page_cache",
     "native_allocator",
     "concurrency_limiter",
+    "serverless_copies",
+    "serverless_cost",
+    "serverless_quorum_log",
+    "serverless_tail",
 ];
 
 /// The names that select the asking node, beside its own id and name: no
@@ -288,6 +292,26 @@ impl NodesService {
         if wants.has("breaker") {
             out.write_all(b",\"breakers\":{}")?;
         }
+        if wants.has("serverless_copies")
+            && let Some(section) = self.copies.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_copies\":{section}")?;
+        }
+        if wants.has("serverless_cost")
+            && let Some(section) = self.cost.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_cost\":{section}")?;
+        }
+        if wants.has("serverless_quorum_log")
+            && let Some(section) = self.quorum_log.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_quorum_log\":{section}")?;
+        }
+        if wants.has("serverless_tail")
+            && let Some(section) = self.tail.as_ref().and_then(|draw| draw())
+        {
+            write!(out, ",\"serverless_tail\":{section}")?;
+        }
         write!(
             out,
             ",\"native_memory\":{{\"total_estimated_bytes\":{native_bytes}}}"
@@ -431,68 +455,36 @@ pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Rout
     Ok(router)
 }
 
-#[cfg(test)]
-mod page_cache_tests {
-    use super::{thread_pool, write_page_cache};
-    use crate::nodes_route::GateCounts;
-    use lucene_store::page_cache::{PageCache, PageCacheConfig};
-
-    // docs/specs/page-cache-file-limits AC-4
-    #[test]
-    fn the_page_caches_counters_are_reported_as_numbers_beside_whether_demand_paging_works() {
-        let cache = PageCache::new(PageCacheConfig::default()).expect("cache");
-        let mut out = b"{\"x\":0".to_vec();
-        write_page_cache(&mut out, &cache).expect("written");
-        out.push(b'}');
-        let v: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
-        let section = &v["page_cache"];
-        for key in [
-            "heap_open_bytes",
-            "heap_opens",
-            "demand_paged_opens",
-            "spill_open_bytes",
-            "spill_opens",
-            "disk_footprint_bytes",
-            "disk_hits",
-            "disk_kept_pages",
-            "disk_rejected_pages",
-            "store_requests",
-            "store_fetched_bytes",
-        ] {
-            assert_eq!(section[key], 0, "{key} of a cache nothing has read");
-        }
-        assert_eq!(
-            section["demand_paging_available"],
-            lucene_store::page_cache::demand_paging_available()
-        );
+impl super::NodesService {
+    /// Draws the `serverless_tail` stats section with `section`.
+    #[must_use]
+    pub fn with_tail(mut self, section: super::StatsSection) -> Self {
+        self.tail = Some(section);
+        self
     }
 
-    // docs/specs/node-stats AC-7
-    #[test]
-    fn the_search_pool_is_the_search_gates_counters_and_the_others_stay_zeros() {
-        let draw = |gate| {
-            let mut out = b"{\"x\":0".to_vec();
-            thread_pool(&mut out, gate).expect("written");
-            out.push(b'}');
-            serde_json::from_slice::<serde_json::Value>(&out).expect("JSON")["thread_pool"].clone()
-        };
-        let gate = GateCounts {
-            slots: 8,
-            in_use: 3,
-            waiting: 2,
-            admitted: 41,
-            overflow: 6,
-        };
-        let pools = draw(Some(gate));
-        let search = &pools["search"];
-        assert_eq!(search["threads"], 8);
-        assert_eq!(search["largest"], 8);
-        assert_eq!(search["active"], 3);
-        assert_eq!(search["queue"], 2);
-        assert_eq!(search["completed"], 41);
-        assert_eq!(search["rejected"], 6, "searches that ran past a full gate");
-        assert_eq!(pools["write"]["completed"], 0);
-        assert_eq!(pools["get"]["threads"], 0);
-        assert_eq!(draw(None)["search"]["threads"], 0, "no gate installed");
+    /// Draws the `serverless_cost` stats section with `section`.
+    #[must_use]
+    pub fn with_cost(mut self, section: super::StatsSection) -> Self {
+        self.cost = Some(section);
+        self
+    }
+
+    /// Draws the `serverless_quorum_log` stats section with `section`.
+    #[must_use]
+    pub fn with_quorum_log(mut self, section: super::StatsSection) -> Self {
+        self.quorum_log = Some(section);
+        self
+    }
+
+    /// Draws the `serverless_copies` stats section with `copies`.
+    #[must_use]
+    pub fn with_copies(mut self, copies: super::StatsSection) -> Self {
+        self.copies = Some(copies);
+        self
     }
 }
+
+#[cfg(test)]
+#[path = "nodes_stats/page_cache_tests.rs"]
+mod page_cache_tests;

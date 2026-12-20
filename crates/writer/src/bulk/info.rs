@@ -35,6 +35,25 @@ pub struct IndexInfo {
     /// `index.serverless.split.max_unit_bytes`, when the index sets it: the
     /// published bytes past which a unit of it splits.
     pub split_max_bytes: Option<u64>,
+    /// `index.serverless.copies.min`, when the index sets it: the copies its
+    /// commits need before they publish, in EBS mode.
+    pub min_copies: Option<usize>,
+    /// `index.serverless.copies.spare`, when the index sets it: the warm
+    /// spares its commits ask besides the copies they need.
+    pub spare: Option<usize>,
+    /// `index.serverless.copies.publish_gate`, when the index sets it (an
+    /// index in the `ebs` storage mode always enforces): how its writer's
+    /// copy gate treats its commits in place of the cluster's mode.
+    pub copy_gate: Option<IndexGate>,
+    /// Whether its writes go to the node's quorum write log, never to the S3
+    /// log: `index.serverless.storage.mode` names anything but `hybrid` (an
+    /// unreadable value counts; docs/specs/ebs-quorum-writer), or
+    /// `index.serverless.write_log` is `quorum` (docs/specs/hybrid-quorum-log).
+    pub ebs: bool,
+    /// Whether its segments are on node disks: the `ebs` storage mode (its
+    /// descriptor's format or `index.serverless.storage.mode` off `hybrid`),
+    /// whose writer keeps its own copy of each commit (docs/specs/ebs-accept).
+    pub on_disks: bool,
     /// Its own merge policy (`index.merge.policy.*`), each value in place of
     /// the node's when set.
     pub merge: IndexMergePolicy,
@@ -51,6 +70,18 @@ pub struct IndexMergePolicy {
     pub max_merge_at_once: Option<u64>,
     /// `index.merge.policy.max_merged_segment`, in bytes.
     pub max_merged_segment_bytes: Option<u64>,
+}
+
+/// How one index's commits are gated on copies, in place of the cluster's
+/// `serverless.copies.publish_gate` (docs/specs/ebs-opt-in).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexGate {
+    /// Published without asking holders.
+    Off,
+    /// Holders asked and answers counted; published whatever they answer.
+    Observe,
+    /// Published only with enough copies.
+    Enforce,
 }
 
 impl IndexInfo {
@@ -112,6 +143,11 @@ mod routing_tests {
             write_block: WriteBlock::default(),
             read_block: false,
             split_max_bytes: None,
+            min_copies: None,
+            spare: None,
+            copy_gate: None,
+            ebs: false,
+            on_disks: false,
             merge: IndexMergePolicy::default(),
         }
     }

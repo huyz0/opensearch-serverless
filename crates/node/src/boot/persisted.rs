@@ -13,7 +13,7 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 use oss_meta::ClusterConfig;
-use oss_types::settings::{Kind, Source};
+use oss_types::settings::{Kind, Setting, Source};
 use oss_writer::publish::staging;
 
 use super::config::NodeConfig;
@@ -22,28 +22,74 @@ mod moved;
 pub mod node_settings;
 pub use moved::moved;
 
-/// The environment, with each moved variable answered from `held` or, when
-/// `held` does not set it or sets a value its setting refuses, by its default.
+/// The settings read once at start by their own key, that no environment
+/// variable ever set.
+#[must_use]
+pub fn at_start() -> [&'static Setting; 9] {
+    use crate::quorum_log_setting as quorum;
+    [
+        crate::copies_setting::PEER_READ_WORKERS.setting(),
+        crate::copies_setting::PEER_READ_QUEUE.setting(),
+        crate::copies_setting::CONFIRM_BULK_WORKERS.setting(),
+        crate::copies_setting::CONFIRM_BULK_QUEUE.setting(),
+        quorum::REPLICA_ENABLED.setting(),
+        quorum::REPLICA_WORKERS.setting(),
+        quorum::REPLICA_QUEUE.setting(),
+        quorum::REPLICA_MAX_BYTES.setting(),
+        quorum::ENABLED.setting(),
+    ]
+}
+
+/// Whether `name` is the awareness attribute list or one entry of its
+/// array form.
+fn is_awareness_list(name: &str) -> bool {
+    let list = oss_cluster::zones::AWARENESS_ATTRIBUTES;
+    name.strip_prefix(list).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix('.')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The environment, with each moved variable, and each [`at_start`] key,
+/// answered from `held` or, when `held` does not set it or sets a value its
+/// setting refuses, by its default.
 pub fn over<'a>(
     env: impl Fn(&str) -> Option<String> + 'a,
     held: &'a dyn Source,
 ) -> impl Fn(&str) -> Option<String> + 'a {
     let moved = moved();
-    move |name| match moved.iter().find(|(var, _)| *var == name) {
-        // Partitioned sources default to hand-back only when the register
-        // has no explicit choice. Preserve absence through the lookup.
-        Some(("OSS_HAND_BACK", setting)) => held
-            .value(setting.key)
-            .filter(|v| setting.check(v).is_ok())
-            .map(str::to_owned),
-        Some((var, setting)) => Some(moved::membership::vetted(
-            var,
-            held.value(setting.key)
+    let keys = at_start();
+    move |name| {
+        if is_awareness_list(name) {
+            // Read from the register only: which node attribute is the zone.
+            // ALLOC: one short value, at start.
+            return held.value(name).map(str::to_owned);
+        }
+        match moved.iter().find(|(var, _)| *var == name) {
+            // Partitioned sources default to hand-back only when the register
+            // has no explicit choice. Preserve absence through the lookup.
+            Some(("OSS_HAND_BACK", setting)) => held
+                .value(setting.key)
                 .filter(|v| setting.check(v).is_ok())
-                .map_or_else(|| default_text(setting.kind), str::to_owned),
-            held,
-        )),
-        None => env(name),
+                .map(str::to_owned),
+            Some((var, setting)) => Some(moved::membership::vetted(
+                var,
+                held.value(setting.key)
+                    .filter(|v| setting.check(v).is_ok())
+                    .map_or_else(|| default_text(setting.kind), str::to_owned),
+                held,
+            )),
+            None => match keys.iter().copied().find(|s| s.key == name) {
+                Some(setting) => Some(
+                    held.value(setting.key)
+                        .filter(|v| setting.check(v).is_ok())
+                        .map_or_else(|| default_text(setting.kind), str::to_owned),
+                ),
+                None => env(name),
+            },
+        }
     }
 }
 
@@ -80,10 +126,86 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
             ));
         }
     }
+    for setting in at_start() {
+        if let Some(value) = held.value(setting.key)
+            && let Err(e) = setting.check(value)
+        {
+            out.push(format!(
+                "the cluster setting [{}] is ignored and its default used: {}",
+                setting.key, e.message
+            ));
+        }
+    }
     out.extend(moved::membership::warnings(held));
     out.extend(derived_off(held));
     out.extend(raised_heap(held));
+    out.extend(holder_off(env, held));
+    out.extend(replica_off(env, held));
+    if env("OSS_LOCAL_COPY_BYTES_PER_SECOND").is_some() {
+        out.push(format!(
+            "OSS_LOCAL_COPY_BYTES_PER_SECOND is ignored: {} and {} are cluster settings now; set them with PUT /_cluster/settings",
+            crate::copy_tuning::RECOVERY_RATE,
+            crate::copy_tuning::REPLICATION_RATE
+        ));
+    }
     out
+}
+
+/// A warning when the register turns the holder on and this node holds
+/// for nobody: it keeps no local copies, or it serves buckets.
+fn holder_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option<String> {
+    let key = crate::copies_setting::HOLDER_ENABLED;
+    if key.get(held) != Ok(true) {
+        return None;
+    }
+    let why = if env("OSS_LOCAL_COPY_DIR").is_none_or(|d| d.is_empty()) {
+        "it keeps no local copies (OSS_LOCAL_COPY_DIR)"
+    } else if buckets_on(held) {
+        "it serves buckets, whose copies a drain cannot evacuate yet"
+    } else {
+        return None;
+    };
+    // ALLOC: one line, at start.
+    Some(format!(
+        "[{}] is on, but this node confirms no copies: {why}",
+        key.setting().key
+    ))
+}
+
+/// Whether the register turns buckets on (a node without the writer role
+/// serves none).
+#[cfg(feature = "writer")]
+fn buckets_on(held: &dyn Source) -> bool {
+    oss_writer::bucket::settings::ENABLED.get(held) == Ok(true)
+}
+
+/// Whether the register turns buckets on (a node without the writer role
+/// serves none).
+#[cfg(not(feature = "writer"))]
+fn buckets_on(_held: &dyn Source) -> bool {
+    false
+}
+
+/// A warning when the register turns the quorum log replica on and this
+/// node has no local copy directory to keep its journal in.
+fn replica_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option<String> {
+    use crate::quorum_log_setting::{ENABLED, REPLICA_ENABLED as key};
+    if ENABLED.get(held) == Ok(true) && key.get(held) != Ok(true) {
+        // ALLOC: one line, at start.
+        return Some(format!(
+            "[{}] is on, but this node writes no quorum log: [{}] is off, and the writer's own copy is its replica",
+            ENABLED.setting().key,
+            key.setting().key
+        ));
+    }
+    if key.get(held) != Ok(true) || env("OSS_LOCAL_COPY_DIR").is_some_and(|d| !d.is_empty()) {
+        return None;
+    }
+    // ALLOC: one line, at start.
+    Some(format!(
+        "[{}] is on, but this node keeps no quorum log replica: it has no local copy directory (OSS_LOCAL_COPY_DIR)",
+        key.setting().key
+    ))
 }
 
 /// A warning when the register's heap bound is under the 16 MiB floor the
@@ -122,6 +244,30 @@ fn derived_off(held: &dyn Source) -> Vec<String> {
     out
 }
 
+/// Refuses to start a node whose environment asks for a stronger guarantee
+/// than the register gives: `OSS_EBS_PUBLISH_AFTER_COPIES=enforce` with a
+/// register that does not say `enforce` would silently publish commits with
+/// fewer copies after an upgrade.
+///
+/// # Errors
+///
+/// What the operator must set.
+pub fn refusals(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Result<(), String> {
+    let gate = crate::copies_setting::PUBLISH_GATE;
+    if env("OSS_EBS_PUBLISH_AFTER_COPIES").as_deref() == Some("enforce")
+        && gate.get(held).ok() != Some("enforce")
+    {
+        return Err(format!(
+            "OSS_EBS_PUBLISH_AFTER_COPIES=enforce, but the cluster setting [{}] is not enforce: \
+             set it with PUT /_cluster/settings before this node starts. To start a lone node \
+             first, unset the variable, start, PUT enforce and restart; until then this writer \
+             publishes ungated",
+            gate.setting().key
+        ));
+    }
+    Ok(())
+}
+
 /// The cluster register of the store the bootstrap variables in `env`
 /// name. A named deployment checks its seal or branch root at mount.
 ///
@@ -129,6 +275,13 @@ fn derived_off(held: &dyn Source) -> Vec<String> {
 ///
 /// The environment's own refusal, or a store that cannot be opened.
 pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, String> {
+    Ok(mounted(env)?.0)
+}
+
+/// [`register`], with the object store and base it was built over.
+fn mounted(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<(ClusterConfig, Arc<dyn BlobStore>, String), String> {
     let none = oss_format::ClusterSettings::default();
     let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
     let store: Arc<dyn BlobStore> = super::branch::mounted(&bootstrap)
@@ -137,7 +290,10 @@ pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, S
     // Read before the node knows where its registers are: the object
     // store's, until a bootstrap value names another home.
     let registers = crate::meta_registers::MetaRegisters::default();
-    (registers.cluster_config(store, &bootstrap.base)).map_err(|e| e.to_string())
+    let register = registers
+        .cluster_config(Arc::clone(&store), &bootstrap.base)
+        .map_err(|e| e.to_string())?;
+    Ok((register, store, bootstrap.base))
 }
 
 /// The node's configuration: the environment for what stays there, and one
@@ -151,16 +307,17 @@ pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, S
 pub fn node_config(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<(NodeConfig, Vec<String>), String> {
-    let register = register(&env)?;
+    let (register, store, base) = mounted(&env)?;
     // ALLOC: one buffer at start; written, a control character takes six bytes.
     let mut buf = vec![0u8; 6 * MAX_CLUSTER_SETTINGS_BYTES];
-    let held = register
+    let read = register
         .read(&mut buf)
-        .map_err(|e| format!("cluster settings: {e}"))?
-        .settings;
+        .map_err(|e| format!("cluster settings: {e}"))?;
+    let held = read.settings.clone();
     if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
         return Err(refusal);
     }
+    refusals(&env, &held)?;
     let mut warned = warnings(&env, &held);
     let mut config = NodeConfig::from_lookup(over(&env, &held))
         .map_err(|e| crate::security_setting::knobs::name_settings(&e))?;
@@ -194,9 +351,26 @@ pub fn node_config(
         replay.default()
     });
     config.replay_capacity = usize::try_from(capacity).unwrap_or(config.replay_capacity);
+    config.orphan_register_slice_budget = usize::try_from(
+        oss_janitor::settings::ORPHAN_REGISTER_SLICE_BUDGET
+            .get(&held)
+            .map_err(|e| e.message)?,
+    )
+    .unwrap_or(0);
     config.janitor_checkpoints = oss_janitor::settings::CHECKPOINTS
         .get(&held)
         .map_err(|e| e.message)?;
+    super::config::local_copy::needed_by(config.state_role.shards, config.quorum_log)?;
+    let homes = super::formation::Homes {
+        catalog_on_group: config.state_role.metadata,
+        members_on_group: config.state_role.members,
+        bucket_catalog: &|| super::formation::bucket_catalog(store.as_ref(), &base),
+        bucket_members: &|| super::formation::bucket_members(store.as_ref(), &base),
+        shards_on_group: config.state_role.shards,
+        bucket_shards: &|| super::formation::bucket_shards(store.as_ref(), &base),
+    };
+    super::formation::settle(&register, read, &homes, &mut buf)?;
+    super::formation::keep_ebs_on(&register, config.state_role.shards, &held, &mut buf)?;
     Ok((config, warned))
 }
 

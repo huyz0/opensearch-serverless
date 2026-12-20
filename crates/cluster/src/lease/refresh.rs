@@ -14,76 +14,21 @@
 //! ([`super::LivenessOracle`]), so being wrong here costs a retry, never a
 //! shard.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
 use oss_blob::SwapOutcome;
-use oss_blob::register::ABSENT_GENERATION;
-use oss_format::{MAX_LEASE_BYTES, NodeLease, decode_digest, encode_digest, java_order, lease_key};
+use oss_format::{NodeLease, decode_digest, encode_digest, java_order, lease_key};
 
-use super::dead_hold::{DeadHeld, Found, Member};
-use super::membership::{Membership, index_bytes};
-use super::{DEAD_LEASE_PRUNE_TTLS, LeaseConfig, MembershipDelta, lock, same_member};
+use super::dead_hold::{DeadLease, Found, Member};
+use super::membership::Membership;
+use super::{DEAD_LEASE_PRUNE_TTLS, LeaseRead, MembershipDelta, lock, same_member};
 use crate::error::ClusterError;
 
-/// What refreshes keep between them, and their buffers.
-pub(crate) struct View {
-    /// Each member's lease as last read, while its stamp is in the future.
-    pub(super) last_read: HashMap<String, NodeLease>,
-    /// When the last refresh ran, by the lease clock.
-    pub(super) refreshed_at: Option<i64>,
-    /// The index's generation at the last refresh.
-    pub(super) index_generation: u64,
-    /// When this node last read the digest, or wrote it.
-    pub(super) digest_read_at: Option<i64>,
-    pub(super) digest_written_at: Option<i64>,
-    /// The live leases the last digest named.
-    pub(super) digest_ids: Vec<String>,
-    pub(super) lease: Vec<u8>,
-    pub(super) write: Vec<u8>,
-    pub(super) index: Vec<u8>,
-    pub(super) digest: Vec<u8>,
-    /// When the S3 reads this view derives from were made, by the lease
-    /// clock: this refresh's time, or a peer's less the age it reported.
-    pub(super) source_read_at: Option<i64>,
-    /// The dead members naming write-log epochs, as the last refresh found them.
-    pub(super) dead: Vec<NodeLease>,
-    /// Dead members naming epochs, as read, until their next read is due.
-    pub(super) dead_held: HashMap<String, DeadHeld>,
-}
+mod listed;
+mod view;
 
-impl View {
-    pub(super) fn new(config: &LeaseConfig) -> Self {
-        let digest = config
-            .max_members
-            .saturating_mul(MAX_LEASE_BYTES.saturating_add(4))
-            .saturating_add(13);
-        Self {
-            // ALLOC: one entry a member, at most max_members.
-            last_read: HashMap::new(),
-            refreshed_at: None,
-            index_generation: ABSENT_GENERATION,
-            digest_read_at: None,
-            digest_written_at: None,
-            // ALLOC: one id a member, at most max_members.
-            digest_ids: Vec::new(),
-            // ALLOC: the refresh's buffers, once a node, bounded by max_members.
-            lease: vec![0; MAX_LEASE_BYTES],
-            // ALLOC: as above.
-            write: vec![0; MAX_LEASE_BYTES],
-            // ALLOC: as above.
-            index: vec![0; index_bytes(config.max_members)],
-            // ALLOC: as above.
-            digest: vec![0; digest],
-            source_read_at: None,
-            // ALLOC: the dead members that name epochs, at most max_members.
-            dead: Vec::new(),
-            // ALLOC: as above.
-            dead_held: HashMap::new(),
-        }
-    }
-}
+pub(crate) use view::View;
 
 /// What one refresh saw.
 #[derive(Debug, Clone)]
@@ -129,6 +74,7 @@ impl Membership {
         }
         let probe = {
             let mut view = lock(&self.view);
+            self.reads.note(LeaseRead::Index);
             self.store.read(&self.index_key, &mut view.index)?
         };
         match probe {
@@ -140,8 +86,9 @@ impl Membership {
     /// Reads who is live: the index, the digest when it saves reads, and
     /// each listed lease whose held copy has run out. Prunes a lease the
     /// index lists that is gone, or expired for ten lifetimes and naming no
-    /// write-log epoch. An unreadable lease is skipped: it can only make
-    /// this view smaller, and nothing about safety depends on it.
+    /// write-log epoch. A lease whose read fails keeps the copy this view
+    /// holds while that copy is live, else is skipped; nothing about safety
+    /// depends on it.
     ///
     /// # Errors
     ///
@@ -164,6 +111,7 @@ impl Membership {
         let mut view = lock(&self.view);
         let view = &mut *view;
         let now = self.clock.now_millis();
+        view.listed.start();
         let index = self.read_index(&mut view.index)?;
         let ids = match &index {
             Some((generation, ids)) => {
@@ -212,7 +160,14 @@ impl Membership {
                 deferred.push(at);
                 continue;
             }
-            let read = self.read_member(view, id, now, index.is_some() && at < listed);
+            let why = match view.last_read.get(id) {
+                Some(_) if writing_digest => LeaseRead::Writer,
+                Some(_) => LeaseRead::RunDown,
+                None if at >= listed => LeaseRead::Named,
+                None if view.expired.iter().any(|d| &d.node_id == id) => LeaseRead::Dead,
+                None => LeaseRead::Unheld,
+            };
+            let read = self.read_member(view, id, now, (index.is_some() && at < listed, why));
             self.settle(view, id, read, now, policy.is_some(), &mut found);
         }
         // Each held copy is read again only by a node that may reap its
@@ -222,11 +177,13 @@ impl Membership {
             let Some(id) = ids.get(at) else { continue };
             let may_reap = policy.as_ref().is_some_and(|p| p(id, &found.live));
             let Some(held) = view.dead_held.get(id).filter(|_| !may_reap) else {
-                let read = self.read_member(view, id, now, index.is_some() && at < listed);
+                let indexed = index.is_some() && at < listed;
+                let read = self.read_member(view, id, now, (indexed, LeaseRead::Reap));
                 self.settle(view, id, read, now, true, &mut found);
                 continue;
             };
             oldest = oldest.min(held.read_at);
+            found.expired.push(DeadLease::of(&held.lease));
             // ALLOC: as above.
             found.dead.push(held.lease.clone());
         }
@@ -234,7 +191,9 @@ impl Membership {
             live,
             prunable,
             dead,
+            expired,
         } = found;
+        view.expired = expired;
         if let Some((generation, ids)) = &index
             && !prunable.is_empty()
         {
@@ -296,10 +255,10 @@ impl Membership {
         view: &mut View,
         id: &str,
         now: i64,
-        indexed: bool,
+        (indexed, why): (bool, LeaseRead),
     ) -> Result<Member, ClusterError> {
         let key = self.lease_key(id)?;
-        let Some((generation, lease)) = self.read_lease(&key, &mut view.lease)? else {
+        let Some((generation, lease)) = self.read_listed(view, &key, why)? else {
             // Listed and gone: a clean leave whose index swap was lost.
             // Claimed by a marker first, so a renewal racing the prune moves
             // the generation and re-enrols.
@@ -309,9 +268,10 @@ impl Membership {
             let marker = NodeLease::new(id, "", "", 0);
             let len = marker.write(&mut view.write)?;
             let value = view.write.get(..len).unwrap_or_default();
-            return Ok(match self.store.create(&key, value)? {
-                SwapOutcome::Applied(generation) => Member::Prunable(generation),
-                SwapOutcome::Conflict(_) => Member::Kept,
+            // The read found it gone: a failed marker write keeps nothing.
+            return Ok(match self.store.create(&key, value) {
+                Ok(SwapOutcome::Applied(generation)) => Member::Prunable(generation),
+                Ok(SwapOutcome::Conflict(_)) | Err(_) => Member::Kept,
             });
         };
         if !lease.is_expired_at(now) {
@@ -320,22 +280,24 @@ impl Membership {
         }
         let dead_for = now.saturating_sub(lease.expires_at_millis);
         let long_dead = dead_for >= DEAD_LEASE_PRUNE_TTLS.saturating_mul(self.config.ttl_millis);
-        // Never one that names write-log epochs: it is the only place a
-        // successor finds them.
-        if !lease.node_log.is_empty() {
+        // Never one that names write-log epochs or may hold quorum log
+        // epochs: it is the only place a successor finds them.
+        if lease.names_epochs() {
             // ALLOC: one lease a dead member that names epochs.
             return Ok(Member::Dead(Box::new(lease)));
         }
         if !indexed || !long_dead {
-            return Ok(Member::Kept);
+            // ALLOC: one lease a dead member kept, bounded by MAX_LEASE_BYTES.
+            return Ok(Member::Expired(Box::new(lease)));
         }
         // The same value swapped, so the generation moves and a renewal
         // racing this prune finds it moved and enrols again.
         let len = lease.write(&mut view.write)?;
         let value = view.write.get(..len).unwrap_or_default();
-        Ok(match self.store.swap(&key, generation, value)? {
-            SwapOutcome::Applied(generation) => Member::Prunable(generation),
-            SwapOutcome::Conflict(_) => Member::Kept,
+        // The read found it long dead: a failed swap keeps nothing.
+        Ok(match self.store.swap(&key, generation, value) {
+            Ok(SwapOutcome::Applied(generation)) => Member::Prunable(generation),
+            Ok(SwapOutcome::Conflict(_)) | Err(_) => Member::Kept,
         })
     }
 
@@ -370,7 +332,9 @@ impl Membership {
     /// think so for a moment each write a correct digest. With `listed`, the
     /// ids the index names as just read, a member the index no longer names
     /// does not count: a verdict removed it, so the next-lowest id writes at
-    /// this refresh instead of one refresh later.
+    /// this refresh instead of one refresh later. A dead writer a verdict
+    /// left listed counts until the copy held reads revoked: the verdict
+    /// taker and a node told of it read that lease again at once.
     pub(super) fn writes_digest(&self, view: &View, now: i64, listed: Option<&[String]>) -> bool {
         let own = lock(&self.own_lease);
         let Some(own) = own.as_ref() else {
@@ -420,6 +384,7 @@ impl Membership {
         }
         view.digest_read_at = Some(now);
         view.digest_ids.clear();
+        self.reads.note(LeaseRead::Digest);
         let Ok(Some(read)) = self.store.read(&self.digest_key, &mut view.digest) else {
             return;
         };
@@ -452,6 +417,7 @@ impl Membership {
         view.digest_ids = live.iter().map(|l| l.node_id.clone()).collect();
         // The stored digest is read for its generation first, then the
         // buffer is reused for the new one.
+        self.reads.note(LeaseRead::Digest);
         let current = match self.store.read(&self.digest_key, &mut view.digest) {
             Ok(read) => read.map(|r| r.generation),
             Err(_) => return,

@@ -49,6 +49,10 @@ pub struct PluginGates {
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
     /// pipeline a search runs and `index.search.default_pipeline`.
     pub search_pipelines: Arc<AtomicBool>,
+    /// `serverless.storage.ebs.enabled`: creates of `ebs` indices.
+    pub ebs: Arc<AtomicBool>,
+    /// `serverless.snapshots.take.ebs.*`: snapshot takes of `ebs` indices.
+    pub snapshot_ebs: crate::snapshot_ebs::OnDisksTake,
     /// `serverless.security.multitenancy.enabled`: tenants are isolated.
     pub tenancy: Arc<AtomicBool>,
     /// `serverless.security.multitenancy.private_tenant_enabled`.
@@ -106,6 +110,11 @@ impl PluginGates {
                 &self.search_pipelines,
                 &crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED,
             ),
+            (&self.ebs, &crate::copies_setting::STORAGE_EBS_ENABLED),
+            (
+                &self.snapshot_ebs.enabled,
+                &crate::snapshot_ebs_setting::TAKE_EBS_ENABLED,
+            ),
         ];
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         all.extend([
@@ -125,6 +134,11 @@ impl PluginGates {
             if let Ok(on) = setting.get(held) {
                 flag.store(on, Ordering::Relaxed);
             }
+        }
+        if let Ok(bytes) = crate::snapshot_ebs_setting::TAKE_EBS_MAX_UPLOAD_BYTES.get(held) {
+            self.snapshot_ebs
+                .max_upload_bytes
+                .store(u64::try_from(bytes).unwrap_or(0), Ordering::Relaxed);
         }
         if let Ok(ms) = crate::ism_setting::ISM_ACTION_TIMEOUT_MS.get(held) {
             self.ism_action_timeout_ms

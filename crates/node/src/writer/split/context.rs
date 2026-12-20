@@ -227,6 +227,11 @@ mod tests {
             write_block: Default::default(),
             read_block: false,
             split_max_bytes: None,
+            min_copies: None,
+            spare: None,
+            copy_gate: None,
+            ebs: false,
+            on_disks: false,
             merge: Default::default(),
         };
         assert!(

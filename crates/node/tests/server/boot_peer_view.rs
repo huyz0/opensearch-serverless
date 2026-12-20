@@ -20,8 +20,14 @@ fn boot(root: &str, id: &str, peer_view: bool) -> Node {
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
-                "OSS_LEASE_TTL_MS" => "900",
+                // A tick (at most 5 s) shorter than the 10 s refresh period,
+                // as at the shipped 60 s: with a tick as long as the period a
+                // pulled view is mostly too old to keep every copy to the
+                // next refresh, and is refused for the store.
+                "OSS_LEASE_TTL_MS" => "30000",
                 "OSS_LEASE_PEER_VIEW" if peer_view => "true",
+                // Off set explicitly: on is the default.
+                "OSS_LEASE_PEER_VIEW" => "false",
                 _ => return None,
             }
             .to_owned(),
@@ -63,7 +69,7 @@ fn window(peer_view: bool) -> f64 {
         std::thread::sleep(Duration::from_millis(100));
     }
     let before = gets(&b) + gets(&c);
-    std::thread::sleep(Duration::from_secs(6));
+    std::thread::sleep(Duration::from_secs(20));
     let used = gets(&b) + gets(&c) - before;
     // Whatever the views came from, each node still sees the whole fleet.
     for node in [&a, &b, &c] {
@@ -77,7 +83,7 @@ fn window(peer_view: bool) -> f64 {
 fn a_node_taking_its_view_from_a_peer_reads_the_store_less() {
     let without = window(false);
     let with = window(true);
-    println!("MEASURE GETs of two nodes in 6 s: {without} without, {with} with peer view");
+    println!("MEASURE GETs of two nodes in 20 s: {without} without, {with} with peer view");
     assert!(
         with < without,
         "peer view {with} GETs against {without} without"

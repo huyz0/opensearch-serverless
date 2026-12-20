@@ -149,6 +149,12 @@ impl IndexCache {
         self
     }
 
+    /// Whether the cache confirms stripes through a change feed as well.
+    #[must_use]
+    pub fn watches(&self) -> bool {
+        self.watch.is_some()
+    }
+
     /// Whether the feed named `stripe` after `at`.
     fn named_after(&self, stripe: usize, at: Instant) -> bool {
         self.watch

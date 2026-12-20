@@ -14,6 +14,8 @@ src/exception.rs	port	server/src/main/java/org/opensearch/OpenSearchException.ja
 src/channel.rs	port	server/src/main/java/org/opensearch/transport/InboundPipeline.java@429b4cbc	with InboundDecoder and InboundAggregator: whole frames from a blocking stream into reserved memory, and frames that cannot be held dropped and answered
 src/server/mod.rs	port	server/src/main/java/org/opensearch/transport/InboundHandler.java@429b4cbc	with TcpTransport's server side and TransportService's handshake handler: blocking reader threads and a worker pool instead of Netty
 src/server/reply.rs	port	server/src/main/java/org/opensearch/transport/OutboundHandler.java@429b4cbc	sendResponse and sendErrorResponse with TcpTransportChannel's wrapping as RemoteTransportException, and the TCP handshake's answer; the workers that run handlers
+src/server/lanes.rs	new		which queue a request waits on: a lane by action and request header, by action, or the shared workers
+src/server/inbound.rs	port	server/src/main/java/org/opensearch/transport/InboundHandler.java@429b4cbc	the accept loop and a channel's reader thread: pings, the TCP handshake, refusals and queueing a request for its lane, split from server/mod.rs for size
 src/client/mod.rs	port	server/src/main/java/org/opensearch/transport/TcpTransport.java@429b4cbc	with TransportHandshaker and TransportService.connectToNode's validation: a small per-peer pool instead of the 13-channel profile
 src/client/socket.rs	port	server/src/main/java/org/opensearch/transport/TransportService.java@429b4cbc	ResponseHandlers' routing of answers by request id, and failures told apart for the caller
 src/actions/mod.rs	new		the forwarded actions, one module a family
@@ -51,9 +53,24 @@ src/actions/held.rs	new		a reader names the shards it has open to their new writ
 src/actions/threshold.rs	new		a shard writer tells the owner of a managed index its document count reached the threshold, between Rust nodes; a Java node answers it as an unknown action
 src/actions/watch.rs	new		the owner of a managed index tells a shard writer the document count at which to report, between Rust nodes; a Java node answers it as an unknown action
 src/actions/probe.rs	new		the indirect probe of a silent node; Rust nodes only, the Java shell has no such action
+src/actions/blob.rs	new		the peer blob read messages between Rust nodes: a ranged read of a local copy and its answer; Java answers this action with an unknown-action refusal
+src/actions/copy_confirm.rs	new		the EBS-mode copy confirmation messages between Rust nodes (docs/specs/ebs-copy-confirm); Java answers this action with an unknown-action refusal
+src/actions/copy_confirm/files.rs	new		the files a copy confirmation names and cutting a commit into requests
+src/actions/copy_confirm/refusal.rs	new		why a holder did not confirm a copy, and its wire code
+src/actions/copy_confirm/tests.rs	new		the copy confirmation wire tests
+src/actions/quorum_log/mod.rs	new		the quorum write log replica actions between Rust nodes (docs/specs/ebs-quorum-log); Java answers them with an unknown-action refusal
+src/actions/quorum_log/failure.rs	new		the status byte of a quorum log answer and each replica refusal
+src/actions/quorum_log/run.rs	new		a run of quorum log frames for append and recover, and its answer
+src/actions/quorum_log/seal.rs	new		the quorum log incarnation and seal messages
+src/actions/quorum_log/read.rs	new		the quorum log read of a sealed epoch and its answer
+src/actions/quorum_log/tests.rs	new		the quorum log wire tests
+src/actions/state.rs	new		the state role's replica and client-call frames between Rust nodes (docs/specs/ebs-state-role, ADR 0904); Java answers these actions with an unknown-action refusal
+src/actions/state_tests.rs	new		the state frame tests
+src/client/tap.rs	new		the client's exchange tap: request and answer frame bytes by peer zone and action, for the EBS cost meter
+src/client/peer.rs	new		PeerId and Call, split from client/mod.rs for its size
+src/client/pool.rs	new		choosing the socket a call goes on, split from client/mod.rs for its size
 src/client/close.rs	new		end the calls waiting on a process judged dead by closing its sockets; the Java has no such notion
 src/client/traced.rs	new		a call recorded as a span when its request is sampled
-src/client/pool.rs	new		choosing the socket a call goes on, split from client/mod.rs for its size
 src/actions/insights.rs	new		this project's own top queries call between nodes; no Java peer sends or answers it
 src/traffic.rs	new		frame and byte counters the server and client write once per frame; stock counts them in its TcpTransport stats
 src/server/later.rs	new		answers a handler sends after it returned (long polls); stock answers through TcpTransportChannel from any thread

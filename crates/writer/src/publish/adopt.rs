@@ -67,7 +67,9 @@ impl ShardPublisher {
     /// used: the next publish builds on the register.
     pub fn drop_adopted(&mut self) {
         if self.adopted.take().is_some() {
+            // A commit kept short over the adopted one goes with it.
             self.last = None;
+            self.staged = None;
         }
     }
 

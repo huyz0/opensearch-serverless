@@ -111,7 +111,7 @@ impl ScheduleRegistry {
         let key = registry_rev_key_in(&self.base, &self.namespace, shard)?;
         // ALLOC: one register's worth, the most a `.rev` holds, per read.
         let mut buf = vec![0u8; MAX_REV_BYTES];
-        Ok(match self.store.read_register(&key, &mut buf)? {
+        Ok(match self.state.read(&key, &mut buf)? {
             None => None,
             Some(read) => Some((
                 RegistryRevs::parse(buf.get(..read.len).unwrap_or_default())?,
@@ -181,9 +181,9 @@ impl ScheduleRegistry {
     ) -> Result<bool, MetaError> {
         let value = revs.to_bytes();
         let outcome = if generation == ABSENT_GENERATION {
-            self.store.create_register(key, &value)?
+            self.state.create(key, &value)?
         } else {
-            self.store.swap_register(key, generation, &value)?
+            self.state.swap(key, generation, &value)?
         };
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
     }

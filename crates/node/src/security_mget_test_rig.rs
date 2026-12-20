@@ -54,6 +54,11 @@ fn info(name: &str) -> IndexInfo {
         write_block: Default::default(),
         read_block: false,
         split_max_bytes: None,
+        min_copies: None,
+        spare: None,
+        copy_gate: None,
+        ebs: false,
+        on_disks: false,
         default_pipeline: None,
         final_pipeline: None,
         merge: Default::default(),
@@ -82,6 +87,16 @@ impl Routes for Names {
             }
             _ => None,
         }
+    }
+    fn resolve(
+        &self,
+        name: &str,
+        _: oss_writer::bulk::Purpose,
+    ) -> Result<Option<IndexInfo>, oss_rest::Exception> {
+        if name == "down" {
+            return Err(oss_writer::bulk::lookup_unavailable(name, "store down"));
+        }
+        Ok(self.index(name))
     }
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
         Owner::Local

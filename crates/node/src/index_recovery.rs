@@ -15,6 +15,9 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use crate::cat_route::{CatService, DESCRIPTOR_BUFFER};
 use crate::route_util::flag;
 
+#[path = "index_segments.rs"]
+mod index_segments;
+
 /// What the routes take: `ignore_unavailable`, and the hints stock reads
 /// that change nothing here.
 const PARAMS: &[&str] = &[
@@ -57,7 +60,7 @@ impl CatService {
     }
 }
 
-/// Registers the four paths, and the [`crate::index_segments`] ones.
+/// Registers the four paths, and the [`index_segments`] ones.
 ///
 /// # Errors
 ///
@@ -80,5 +83,5 @@ pub(crate) fn routes(router: Router, service: &Arc<CatService>) -> Result<Router
             },
         )?;
     }
-    crate::index_segments::routes(router, service)
+    index_segments::routes(router, service)
 }

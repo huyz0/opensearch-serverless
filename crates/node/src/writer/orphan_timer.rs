@@ -14,11 +14,10 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::BucketWiring;
+use super::{BucketWiring, LiveLeases};
 use oss_blob::BlobStore;
 use oss_cluster::placement::reapers_for;
-use oss_format::NodeLease;
-use oss_janitor::orphans::{Config, PointInTimeSource, SnapshotSource, Sweeper};
+use oss_janitor::orphans::{Config, GroupSweeper, PointInTimeSource, SnapshotSource, Sweeper};
 use oss_mem::{MemoryBudget, Pool};
 use oss_meta::{DeleteMode, PitClock};
 
@@ -34,29 +33,6 @@ const SNAPSHOT_RECORD_BYTES: usize = 1 << 16;
 /// What a slice may hold at once: its descriptor buffer, one point-in-time
 /// record (at most 1 MiB) and one snapshot record, with room to spare.
 const SLICE_RESERVE: usize = 2 << 20;
-
-/// The live members, as the node's lease thread last saw them.
-#[derive(Default)]
-pub struct LiveLeases(Mutex<Arc<[NodeLease]>>);
-
-impl LiveLeases {
-    /// Replaces the members.
-    pub fn set(&self, live: Arc<[NodeLease]>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = live;
-    }
-
-    /// Whether `node_id` ranks first among the live members for `role`: the
-    /// one node of the fleet that runs a job named `role`. False while no
-    /// refresh has been seen, so a node that has just booted asks for nothing.
-    pub fn designated(&self, role: &str, node_id: &str) -> bool {
-        let live = self.get();
-        oss_cluster::placement::reapers_for(role, live.iter(), 1).contains(&node_id)
-    }
-
-    fn get(&self) -> Arc<[NodeLease]> {
-        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-}
 
 /// What the timer reads and writes through.
 pub struct OrphanParts {
@@ -83,6 +59,11 @@ pub struct OrphanParts {
     pub buckets: Option<Arc<BucketWiring>>,
     /// How long a member must stay a candidate before it is taken out.
     pub bucket_grace_millis: i64,
+    /// Registers a slice of the walk over the state group judges; 0 is off.
+    pub register_slice: usize,
+    /// How long after its writer's lease lapsed a gone incarnation's head
+    /// is left.
+    pub head_grace_millis: i64,
 }
 
 /// Runs a slice every interval until dropped.
@@ -92,9 +73,12 @@ pub struct OrphanTimer {
 }
 
 impl OrphanTimer {
-    /// Starts the thread, or nothing for a slice budget of 0.
+    /// Starts the thread, or nothing when no walk has a budget: the
+    /// register walk's counts only with the shards' registers on the state
+    /// group, so a bucket cluster with the container sweep off starts none.
     pub fn spawn(parts: OrphanParts, live: Arc<LiveLeases>) -> Option<Self> {
-        if parts.slice == 0 {
+        let registers = parts.registers.shards_elsewhere().is_some() && parts.register_slice > 0;
+        if parts.slice == 0 && !registers {
             return None;
         }
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
@@ -136,18 +120,34 @@ fn run(parts: &OrphanParts, live: &LiveLeases, signal: &(Mutex<bool>, Condvar)) 
         max_records,
         SNAPSHOT_RECORD_BYTES,
     );
-    let sweeper = Sweeper::new(
-        parts.store.as_ref(),
-        &descriptors,
-        &parts.base,
-        Config {
-            dry_run: parts.dry_run,
-            max_pins,
-            descriptor_bytes: DESCRIPTOR_BYTES,
-        },
-        &point_in_time,
-        &snapshots,
-    );
+    let config = Config {
+        dry_run: parts.dry_run,
+        max_pins,
+        descriptor_bytes: DESCRIPTOR_BYTES,
+    };
+    // With the commit registers on the state group, the bucket holds no
+    // shard container: its walk would list nothing, and the group's walk
+    // takes its place.
+    let elsewhere = descriptors.shard_registers_elsewhere();
+    let sweeper = (!elsewhere && parts.slice > 0).then(|| {
+        Sweeper::new(
+            parts.store.as_ref(),
+            &descriptors,
+            &parts.base,
+            config,
+            &point_in_time,
+            &snapshots,
+        )
+    });
+    let group = (elsewhere && parts.register_slice > 0).then(|| {
+        GroupSweeper::new(
+            (descriptors.shard_registers().as_ref(), &descriptors),
+            &parts.base,
+            config,
+            (&point_in_time, &snapshots),
+            parts.head_grace_millis,
+        )
+    });
     let bucket_sweep = parts.buckets.as_ref().and_then(|wiring| {
         let descriptors = parts
             .registers
@@ -183,9 +183,14 @@ fn run(parts: &OrphanParts, live: &LiveLeases, signal: &(Mutex<bool>, Condvar)) 
         };
         // A failed slice leaves the cursor where it was and is tried again
         // at the next interval; the sweeper skips a page that keeps failing.
-        let _ = sweeper.slice(parts.slice);
+        let now = i64::try_from((parts.clock)()).unwrap_or(i64::MAX);
+        if let Some(sweeper) = &sweeper {
+            let _ = sweeper.slice(parts.slice);
+        }
+        if let Some(group) = &group {
+            let _ = group.slice(parts.register_slice, now);
+        }
         if let Some(bucket_sweep) = &bucket_sweep {
-            let now = i64::try_from((parts.clock)()).unwrap_or(i64::MAX);
             let _ = bucket_sweep.slice(now);
         }
     }

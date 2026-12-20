@@ -30,7 +30,7 @@ pub use ramp::{
 };
 pub use rendezvous::{
     journal_key, owner, owner_weighted, owner_with_added, publication_key, readers_for,
-    readers_for_at, reapers_for,
+    readers_for_at, readers_tiered, readers_tiered_at, reapers_for,
 };
 pub use spread::{
     DEFAULT_MAX_READERS, DEFAULT_TARGET_PER_SECOND, HotShardSpread, MAX_TRACKED, Nanos, Running,
@@ -76,6 +76,14 @@ pub const ROLE_SEARCH: &str = "search";
 /// Whether `lease` names `role`.
 pub fn has_role(lease: &NodeLease, role: &str) -> bool {
     lease.roles().iter().any(|r| r == role)
+}
+
+/// Whether `lease` may be given shards to write: it takes writes
+/// ([`ROLE_INGEST`]) and does not drain (its lease says no `drain` phase),
+/// so placement, take-overs and hand-backs never pick a node about to
+/// stop. A draining node keeps the shards it holds until it hands them on.
+pub fn takes_shards(lease: &NodeLease) -> bool {
+    has_role(lease, ROLE_INGEST) && lease.drain.is_none()
 }
 
 /// A shard this node owns, and the shard-head term it took it at

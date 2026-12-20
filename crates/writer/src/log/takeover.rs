@@ -24,9 +24,14 @@ use oss_format::{NodeLogEpoch, NodeLogHeader, ShardKey};
 
 use crate::log::{LogError, NodeLogStore, Refusal, lease_slot};
 
+mod entries;
+mod quorum;
 mod read;
 
+pub use quorum::{Forgot, OwnEpochs, QuorumReads, QuorumSource, SealTimeout};
 pub use read::BodyCache;
+
+use entries::Entries;
 
 /// How many times a fence is searched for again after the predecessor's
 /// lease moved past it (the Java's `MAX_REFENCES`).
@@ -62,6 +67,9 @@ pub enum TakeoverError {
     /// for [`MAX_REFENCES`] rereads: the fence may sit in a hole, so nothing
     /// is cached and a later call tries again.
     StillMoving,
+    /// The predecessor's quorum log: its register, a close of an open
+    /// epoch, or an entry no replica served, with why.
+    Quorum(String),
 }
 
 impl fmt::Display for TakeoverError {
@@ -73,11 +81,22 @@ impl fmt::Display for TakeoverError {
                 f,
                 "the predecessor's lease deleted past the fence {MAX_REFENCES} times in a row"
             ),
+            Self::Quorum(why) => write!(f, "the predecessor's quorum log: {why}"),
         }
     }
 }
 
 impl std::error::Error for TakeoverError {}
+
+impl S3Log {
+    fn end_of(&self, epoch: u64, from: u64) -> Result<u64, LogError> {
+        if self.fence {
+            self.log.fence(epoch, from, &self.fenced_by, self.term)
+        } else {
+            self.log.first_free(epoch, from)
+        }
+    }
+}
 
 impl From<LogError> for TakeoverError {
     fn from(e: LogError) -> Self {
@@ -94,16 +113,32 @@ pub(crate) struct Fenced {
     /// Per epoch, the last header below its end and at or above its trim
     /// point; `None` when it held no records there.
     pub(crate) last_headers: BTreeMap<u64, Option<Arc<NodeLogHeader<'static>>>>,
+    /// The most header bytes read for one epoch's index: its last header
+    /// for the S3 log, every header scanned for a quorum log.
+    pub(crate) scanned: u64,
 }
 
-/// A successor's hold on one predecessor's log.
-pub struct NodeLogTakeover {
+/// The predecessor's S3 log and how it is fenced.
+struct S3Log {
     log: NodeLogStore,
-    epochs: Vec<NodeLogEpoch>,
     fenced_by: String,
     term: i64,
     reread: Option<Box<dyn LeaseReader>>,
     fence: bool,
+}
+
+/// Where a predecessor's entries are.
+enum Source {
+    /// Its S3 log, fenced epoch by epoch.
+    S3(S3Log),
+    /// Its quorum log, epochs closed in its ensemble register.
+    Quorum(Box<QuorumSource>),
+}
+
+/// A successor's hold on one predecessor's log.
+pub struct NodeLogTakeover {
+    source: Source,
+    epochs: Vec<NodeLogEpoch>,
     fenced: Mutex<Option<Arc<Fenced>>>,
     /// Headers read for one shard, kept for the others in the same blob.
     headers: Mutex<BTreeMap<(u64, u64), Arc<NodeLogHeader<'static>>>>,
@@ -157,14 +192,31 @@ impl NodeLogTakeover {
         reread: Option<Box<dyn LeaseReader>>,
         fence: bool,
     ) -> Self {
-        Self {
-            log,
+        Self::of(
+            Source::S3(S3Log {
+                log,
+                // ALLOC: one node id, once a reader.
+                fenced_by: fenced_by.to_owned(),
+                term,
+                reread,
+                fence,
+            }),
             epochs,
-            // ALLOC: one node id, once a reader.
-            fenced_by: fenced_by.to_owned(),
-            term,
-            reread,
-            fence,
+        )
+    }
+
+    /// A reader of a predecessor's quorum log: its epochs are the ones its
+    /// ensemble register keeps, each open one closed before it is read.
+    #[must_use]
+    pub fn quorum(source: QuorumSource) -> Self {
+        // ALLOC: one boxed source, once a reader.
+        Self::of(Source::Quorum(Box::new(source)), Vec::new())
+    }
+
+    fn of(source: Source, epochs: Vec<NodeLogEpoch>) -> Self {
+        Self {
+            source,
+            epochs,
             fenced: Mutex::new(None),
             // ALLOC: one header a blob holding a shard asked about, bounded by the predecessor's unpublished blobs.
             headers: Mutex::new(BTreeMap::new()),
@@ -172,7 +224,8 @@ impl NodeLogTakeover {
         }
     }
 
-    /// The epochs this reads, as the predecessor's lease named them.
+    /// The epochs this reads, as the predecessor's lease named them;
+    /// empty for a quorum log, whose epochs are in its register.
     #[must_use]
     pub fn epochs(&self) -> &[NodeLogEpoch] {
         &self.epochs
@@ -181,7 +234,112 @@ impl NodeLogTakeover {
     /// The node whose log this reads.
     #[must_use]
     pub fn predecessor(&self) -> &str {
-        self.log.node_id()
+        match &self.source {
+            Source::S3(s3) => s3.log.node_id(),
+            Source::Quorum(q) => q.node(),
+        }
+    }
+
+    /// What a quorum log reader asked of the replicas; `None` for an S3
+    /// log.
+    #[must_use]
+    pub fn quorum_reads(&self) -> Option<QuorumReads> {
+        match &self.source {
+            Source::S3(_) => None,
+            Source::Quorum(q) => Some(q.reads()),
+        }
+    }
+
+    /// Where entries are read from.
+    fn entries(&self) -> &dyn Entries {
+        match &self.source {
+            Source::S3(s3) => &s3.log,
+            Source::Quorum(q) => q.as_ref(),
+        }
+    }
+
+    /// The epochs to read, oldest first: the lease's for an S3 log, the
+    /// ones fencing found for a quorum log.
+    fn order(&self, fenced: &Fenced) -> Vec<u64> {
+        match &self.source {
+            // ALLOC: one number an epoch the register keeps, at most 64.
+            Source::Quorum(_) => fenced.last_headers.keys().copied().collect(),
+            // ALLOC: one number an epoch the lease names, a handful.
+            Source::S3(_) => self.epochs.iter().map(|e| lease_slot(e.epoch)).collect(),
+        }
+    }
+
+    /// For a quorum log, reads the predecessor's register again and drops
+    /// what fencing found when it moved, so the next read closes and reads
+    /// any epoch opened since: after each head taken, as the predecessor
+    /// may be alive and have admitted the shard to a later epoch. Nothing
+    /// for an S3 log, whose fences already end every epoch.
+    ///
+    /// # Errors
+    ///
+    /// When the register cannot be read.
+    pub fn refresh(&self) -> Result<(), TakeoverError> {
+        // Nothing fenced yet: the next read reads the register anyway.
+        if self.lock().is_none() {
+            return Ok(());
+        }
+        if let Source::Quorum(q) = &self.source
+            && q.moved()?
+        {
+            *self.lock() = None;
+        }
+        Ok(())
+    }
+
+    /// The generation of the register read a quorum log's fence took, if
+    /// one is held; `None` for an S3 log. A judgment that started from it
+    /// passes it to [`NodeLogTakeover::forget_fenced`].
+    pub fn fenced_generation(&self) -> Option<u64> {
+        match &self.source {
+            Source::Quorum(q) if self.lock().is_some() => q.fenced_generation(),
+            _ => None,
+        }
+    }
+
+    /// For a dead node's quorum log whose named shards were all judged
+    /// published on the fence at generation `judged`: drops every closed
+    /// epoch of the register as that fence found it, by one swap on that
+    /// read, never its highest (docs/specs/ebs-quorum-upkeep U3). The
+    /// register as it left it when it landed; `None` when the register
+    /// moved since the fence, or when the reader, shared with takes, was
+    /// fenced afresh since (that fence is left alone). A fence at `judged`
+    /// is dropped either way.
+    ///
+    /// # Errors
+    ///
+    /// For an S3 log, a log not fenced, or a swap with no answer.
+    pub fn forget_fenced(&self, judged: u64) -> Result<Option<Forgot>, TakeoverError> {
+        let Source::Quorum(q) = &self.source else {
+            return Err(TakeoverError::Quorum("an S3 log forgets no epochs".into()));
+        };
+        match q.forget_judged(judged)? {
+            quorum::Judged::Refenced => Ok(None),
+            quorum::Judged::Moved => {
+                *self.lock() = None;
+                Ok(None)
+            }
+            quorum::Judged::Forgotten(forgot) => {
+                *self.lock() = None;
+                Ok(Some(forgot))
+            }
+        }
+    }
+
+    /// Drops the whole entries a quorum log's reader kept for the take
+    /// that ends; nothing for an S3 log.
+    pub fn release(&self) {
+        if let Source::Quorum(q) = &self.source {
+            q.release();
+        }
+    }
+
+    fn is_quorum(&self) -> bool {
+        matches!(self.source, Source::Quorum(_))
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Arc<Fenced>>> {
@@ -203,25 +361,31 @@ impl NodeLogTakeover {
         self.fenced_within(None)
     }
 
-    /// As `fenced`, refusing a last header over `cap` bytes; nothing is
-    /// kept then, so a reader without the cap starts over.
+    /// As `fenced`, refusing an epoch whose index took over `cap` header
+    /// bytes to read (`Fenced::scanned`); nothing is kept then, so a reader
+    /// without the cap starts over.
     pub(crate) fn fenced_within(&self, cap: Option<u64>) -> Result<Arc<Fenced>, TakeoverError> {
         let mut held = self.lock();
         if let Some(fenced) = held.as_ref() {
-            let over = cap.and_then(|cap| {
-                fenced
-                    .last_headers
-                    .values()
-                    .flatten()
-                    .map(|h| h.body_offset)
-                    .find(|len| *len > cap)
-                    .map(|bytes| (bytes, cap))
-            });
-            if let Some((bytes, cap)) = over {
-                return Err(LogError::HeaderTooLarge { bytes, cap }.into());
+            if let Some(cap) = cap
+                && fenced.scanned > cap
+            {
+                return Err(LogError::HeaderTooLarge {
+                    bytes: fenced.scanned,
+                    cap,
+                }
+                .into());
             }
             return Ok(Arc::clone(fenced));
         }
+        let s3 = match &self.source {
+            Source::S3(s3) => s3,
+            Source::Quorum(q) => {
+                let fenced = Arc::new(q.fenced(cap)?);
+                *held = Some(Arc::clone(&fenced));
+                return Ok(fenced);
+            }
+        };
         // ALLOC: one entry an epoch the lease names, a handful.
         let mut ends = BTreeMap::new();
         // ALLOC: as above.
@@ -229,9 +393,9 @@ impl NodeLogTakeover {
         for entry in &self.epochs {
             let epoch = lease_slot(entry.epoch);
             floors.insert(epoch, lease_slot(entry.trim));
-            ends.insert(epoch, self.end_of(epoch, lease_slot(entry.landed))?);
+            ends.insert(epoch, s3.end_of(epoch, lease_slot(entry.landed))?);
         }
-        if let Some(reread) = &self.reread {
+        if let Some(reread) = &s3.reread {
             let mut settled = false;
             for _ in 0..MAX_REFENCES {
                 let mut moved = false;
@@ -251,7 +415,7 @@ impl NodeLogTakeover {
                     if trim > end {
                         // Deleted past the end after the lease this
                         // started from: the fence may be in a hole.
-                        ends.insert(epoch, self.end_of(epoch, lease_slot(now.landed))?);
+                        ends.insert(epoch, s3.end_of(epoch, lease_slot(now.landed))?);
                         moved = true;
                     }
                 }
@@ -270,20 +434,22 @@ impl NodeLogTakeover {
         let mut last_headers = BTreeMap::new();
         for (&epoch, &end) in &ends {
             let floor = floors.get(&epoch).copied().unwrap_or(0);
-            let last = self.log.last_header_below_within(epoch, end, floor, cap)?;
+            let last = s3.log.last_header_below_within(epoch, end, floor, cap)?;
             last_headers.insert(epoch, last.map(Arc::new));
         }
-        let fenced = Arc::new(Fenced { ends, last_headers });
+        let scanned = last_headers
+            .values()
+            .flatten()
+            .map(|h: &Arc<NodeLogHeader<'static>>| h.body_offset)
+            .max()
+            .unwrap_or(0);
+        let fenced = Arc::new(Fenced {
+            ends,
+            last_headers,
+            scanned,
+        });
         *held = Some(Arc::clone(&fenced));
         Ok(fenced)
-    }
-
-    fn end_of(&self, epoch: u64, from: u64) -> Result<u64, LogError> {
-        if self.fence {
-            self.log.fence(epoch, from, &self.fenced_by, self.term)
-        } else {
-            self.log.first_free(epoch, from)
-        }
     }
 
     /// Per epoch, the slot the fence took, or the first free slot for a

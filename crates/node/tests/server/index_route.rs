@@ -14,6 +14,7 @@ use oss_node::index_templates::TemplateSets;
 use oss_rest::{Router, Server};
 
 mod create_settings;
+mod ebs_create;
 mod get_index;
 mod knn_engine_origin;
 mod knn_faiss_admission;

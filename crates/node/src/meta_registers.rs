@@ -11,6 +11,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, PooledStore};
@@ -25,6 +26,8 @@ use oss_writer::bucket::{BucketStore, ManifestWrite};
 use oss_writer::pack::{CommitReferences, IndexHolds, PackError};
 use oss_writer::publish::{OwnRegister, PublishError, ShardPublisher};
 use oss_writer::takeover::HeadWriters;
+
+use crate::index_cache::{IndexCache, StripeWatch};
 
 /// The register stores a node's metadata lives in, one home a family: the
 /// object store's own registers by default, or one store every node of the
@@ -81,6 +84,28 @@ impl MetaRegisters {
         Self {
             catalog: Some(state),
             ..Self::default()
+        }
+    }
+
+    /// The same homes, the node leases (with the members index, digest and
+    /// verdict slots) in `state`. Every node of a deployment must use the
+    /// same.
+    #[must_use]
+    pub fn with_members(self, state: Arc<dyn StateStore>) -> Self {
+        Self {
+            members: Some(state),
+            ..self
+        }
+    }
+
+    /// The same homes, the shards' registers (heads, head writers, commit
+    /// registers, bucket manifests, points in time) in `state`. Every node
+    /// of a deployment must use the same.
+    #[must_use]
+    pub fn with_shards(self, state: Arc<dyn StateStore>) -> Self {
+        Self {
+            shards: Some(state),
+            ..self
         }
     }
 
@@ -163,6 +188,28 @@ impl MetaRegisters {
     ) -> Result<ChangeStripes, MetaError> {
         let made = ChangeStripes::new(store, base)?;
         Ok(apply(made, &self.catalog, ChangeStripes::with_state))
+    }
+
+    /// The index cache over the change stripes under `base`, trusting a
+    /// confirmation for `window` and judging time by `now`. A catalog held
+    /// elsewhere is also watched through its store's change feed, so a
+    /// stripe read once stays confirmed until the feed names a change; the
+    /// object store has no feed, and its cache reads stripes as before.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] for a base that cannot prefix a key.
+    pub fn index_cache(
+        &self,
+        (store, base): (Arc<dyn BlobStore>, &str),
+        window: Duration,
+        now: Box<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Result<IndexCache, MetaError> {
+        let cache = IndexCache::new(self.stripes(store, base)?, window, now);
+        Ok(match &self.catalog {
+            Some(held) => cache.with_watch(StripeWatch::new(Arc::clone(held), base, window)),
+            None => cache,
+        })
     }
 
     /// The cluster configuration under `base`.

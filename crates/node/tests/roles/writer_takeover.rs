@@ -12,17 +12,17 @@ use oss_format::{CommitManifest, IndexRecord, NodeLease, ShardRef};
 use oss_meta::{DeleteMode, DescriptorStore};
 use oss_node::descriptor_routes::DescriptorRoutes;
 use oss_node::writer::{
-    DescriptorIncarnation, HeadAdmission, HeadOpener, MembershipLeaseWrite, Publishing, RoleTarget,
-    ShardNames, Takeover, WriterRole,
+    DescriptorIncarnation, HeadAdmission, HeadOpener, MembershipLeaseWrite, Publishing, ShardNames,
+    Takeover, WriterRole,
 };
-use oss_writer::bulk::{
-    Bulk, BulkBudget, Defaults, IdGenerator, IndexInfo, ItemResult, StreamConfig, stream,
-};
+use oss_writer::bulk::{IndexInfo, ItemResult};
 use oss_writer::log::{
     CommitterConfig, LeaseKeeper, NodeLogCommitter, NodeLogStore, NodeLogTakeover,
 };
 use oss_writer::publish::lazy::Policy;
 use oss_writer::takeover::{HeadWriters, Predecessors};
+
+pub(crate) use super::writer_calls::{seq, write, write_source, write_to};
 
 const MAPPING: &str = r#"{"properties":{"n":{"type":"integer"}}}"#;
 
@@ -48,6 +48,18 @@ pub(crate) struct Node {
     pub(crate) role: Arc<WriterRole>,
     pub(crate) committer: Arc<NodeLogCommitter>,
     pub(crate) log: NodeLogStore,
+    /// What this node's head admission reads: its heads, its shards'
+    /// names, its id and its process.
+    pub(crate) admits: (Arc<ShardHeadStore>, Arc<ShardNames>, String, String),
+}
+
+impl Node {
+    /// A head admission as this node's own committer has: a shard is
+    /// admitted to an epoch only while its head names this process.
+    pub(crate) fn head_admission(&self) -> HeadAdmission {
+        let (heads, names, id, eph) = &self.admits;
+        HeadAdmission::new(Arc::clone(heads), Arc::clone(names), id, eph)
+    }
 }
 
 pub(crate) fn cluster() -> Cluster {
@@ -136,11 +148,34 @@ pub(crate) fn node_built(
     later: bool,
     takeover: Option<Takeover>,
     staging: Option<Duration>,
+    modes: (bool, bool, Option<Duration>),
+    extras: (
+        Option<oss_node::writer::PackConfig>,
+        Option<Arc<dyn oss_node::writer::ModuleLoader>>,
+    ),
+) -> Node {
+    let lazy = (Policy::new(0, 0, 250), Box::new(|| 1_000_u64) as Clock);
+    node_lazy(c, id, term, later, takeover, staging, modes, extras, lazy)
+}
+
+/// The publish clock a node reads, in milliseconds.
+pub(crate) type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+
+/// [`node_built`] publishing by the lazy `policy` read against `clock`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn node_lazy(
+    c: &Cluster,
+    id: &str,
+    term: u64,
+    later: bool,
+    takeover: Option<Takeover>,
+    staging: Option<Duration>,
     (logging, opening, deadline): (bool, bool, Option<Duration>),
     (packs, loader): (
         Option<oss_node::writer::PackConfig>,
         Option<Arc<dyn oss_node::writer::ModuleLoader>>,
     ),
+    (policy, publish_clock): (Policy, Clock),
 ) -> Node {
     let clock: Arc<dyn LeaseClock> = if later {
         Arc::new(Later)
@@ -161,7 +196,11 @@ pub(crate) fn node_built(
         .expect("membership"),
     );
     let dynstore: Arc<dyn BlobStore> = c.store.clone();
-    let eph = format!("e{}", &id[5..]);
+    // `node-2@x` is node-2 run as process `x`; else node-<n> is process e<n>.
+    let (id, eph) = match id.split_once('@') {
+        Some((id, eph)) => (id, eph.to_owned()),
+        None => (id, format!("e{}", &id[5..])),
+    };
     let heads = Arc::new(
         ShardHeadStore::new(
             Arc::clone(&dynstore),
@@ -174,6 +213,7 @@ pub(crate) fn node_built(
     );
     let log = NodeLogStore::new(Arc::clone(&dynstore), "", id).expect("names");
     let names = Arc::new(ShardNames::default());
+    let (heads_kept, names_kept) = (Arc::clone(&heads), Arc::clone(&names));
     let mut lease = NodeLease::new(id, &eph, "a1", 0);
     lease.set_roles(["ingest".to_owned()]);
     let keeper = Arc::new(LeaseKeeper::new(
@@ -222,8 +262,8 @@ pub(crate) fn node_built(
         dynstore,
         "",
         id,
-        Policy::new(0, 0, 250),
-        Box::new(|| 1_000),
+        policy,
+        publish_clock,
     );
     if let Some(age) = staging {
         publishing = publishing.with_staging(age);
@@ -242,6 +282,8 @@ pub(crate) fn node_built(
         )
         .with_publishing(publishing)
         .with_opener(Arc::new(opener));
+    // No copy gates here: shards on node disks are taken all the same.
+    role.take_on_disks_ungated();
     if logging {
         assert!(role.log_commits(Duration::from_millis(10)));
     }
@@ -249,6 +291,7 @@ pub(crate) fn node_built(
         role: Arc::new(role),
         committer,
         log,
+        admits: (heads_kept, names_kept, id.to_owned(), eph.clone()),
     }
 }
 
@@ -272,53 +315,14 @@ pub(crate) fn info() -> IndexInfo {
         write_block: Default::default(),
         read_block: false,
         split_max_bytes: None,
+        min_copies: None,
+        spare: None,
+        copy_gate: None,
+        ebs: false,
+        on_disks: false,
         default_pipeline: None,
         final_pipeline: None,
         merge: Default::default(),
-    }
-}
-
-pub(crate) fn write(role: &WriterRole, id: &str) -> ItemResult {
-    write_to(role, "logs", id)
-}
-
-/// [`write`] into index `index`.
-pub(crate) fn write_to(role: &WriterRole, index: &str, id: &str) -> ItemResult {
-    write_source(role, index, id, r#"{"n":1}"#)
-}
-
-/// [`write_to`] with the document `source`.
-pub(crate) fn write_source(role: &WriterRole, index: &str, id: &str, source: &str) -> ItemResult {
-    let defaults = Defaults {
-        index: Some(index.into()),
-        ..Defaults::default()
-    };
-    let budget = BulkBudget::new(1 << 20, 2);
-    let config = StreamConfig {
-        slice_bytes: 1 << 20,
-        max_wait: Duration::from_secs(5),
-    };
-    let mut target = RoleTarget::new(role);
-    let mut ids = IdGenerator::new(0, [0; 6]);
-    let mut buffer = [0u8; 4096];
-    let mut run = Bulk::new(&mut target, &mut ids, 1, false);
-    let body = format!("{{\"index\":{{\"_id\":\"{id}\"}}}}\n{source}\n");
-    stream(
-        &mut body.as_bytes(),
-        &mut buffer,
-        &defaults,
-        &budget,
-        config,
-        &mut run,
-    )
-    .expect("streams");
-    run.finish().expect("finishes").remove(0).result
-}
-
-pub(crate) fn seq(result: &ItemResult) -> i64 {
-    match result {
-        ItemResult::Written { written, .. } => written.seq_no,
-        other => panic!("{other:?}"),
     }
 }
 

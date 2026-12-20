@@ -3,12 +3,16 @@
 //! renews (spec `docs/specs/lease-heartbeat`).
 //!
 //! The answer is advisory like the fleet view: it decides who is silent, and
-//! a verdict is written down by `Membership::revoke_dead`, never by this.
+//! a verdict is written down by `Membership::revoke_missed` (or
+//! `Membership::revoke_dead` under the anchor), never by this.
 
 pub mod anchor;
 pub mod decide;
 pub mod ping;
 pub(in crate::boot) mod wire;
+pub mod zone_down;
+
+pub(in crate::boot) use ping::start;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -52,12 +56,13 @@ impl Handler for HeartbeatHandler {
 }
 
 /// Hears that a verdict declared a process dead (`internal:serverless/lease/dead`).
-/// A notice naming this process asks for a renewal at the next tick, so a
-/// node that is alive after all renews at once. One naming another process
-/// asks for a fleet refresh at the next tick, so the view drops the dead
-/// node within seconds, not at the next period. A notice for an earlier
-/// process of this node does nothing. The notice is advisory: it decides
-/// when to read the leases, never what they say.
+/// A notice naming this process stops it holding its lease good and asks
+/// for a renewal at the next tick, so a node that is alive after all renews
+/// at once. One naming another process asks for a fleet refresh at the next
+/// tick, so the view drops the dead node within seconds, not at the next
+/// period. A notice for an earlier process of this node does nothing. The
+/// notice is advisory: it decides when to read the leases, never what they
+/// say.
 pub struct DeadHandler(
     pub Arc<Membership>,
     /// The client whose calls to the process named are failed at once.
@@ -78,11 +83,14 @@ impl Handler for DeadHandler {
             .own()
             .is_some_and(|own| own.ephemeral_id == notice.ephemeral_id);
         if mine {
-            self.0.request_renewal();
+            self.0.heard_revoked();
         } else {
             // Another process was judged dead: the view that lists it is
             // out of date, so it is read again at the next tick, and the
-            // calls this node has waiting on it end now.
+            // calls this node has waiting on it end now. The copy held of
+            // it is dropped, so that read is not skipped: a dead writer
+            // stays on the index for the reapers.
+            self.0.forget_held_copy(&notice.ephemeral_id);
             self.0.request_refresh();
             if let Some(client) = &self.1
                 && let Some(lease) = self

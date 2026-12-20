@@ -13,6 +13,8 @@
 //! - `digest`: the pruning digest ([`PruningDigest`]);
 //! - `docs`: the commit's live document count (ADR 0111), absent from a
 //!   Java writer's;
+//! - `holders`: the holders its copy gate confirmed, at most
+//!   [`MAX_HOLDERS`] (ADR 0907), absent from a Java writer's;
 //! - anything else is skipped, as the Java skips it.
 //!
 //! Differences from the Java, each stricter: a file named twice in `files` or
@@ -27,6 +29,7 @@ use crate::field_bounds::FieldBounds;
 use crate::json::{Reader, Token};
 use crate::json_write::{push_string, push_u64};
 use crate::location::FileLocation;
+pub use crate::manifest_holders::{MAX_HOLDERS, with_holders};
 use crate::pruning_digest::PruningDigest;
 
 const WHAT: &str = "commit manifest";
@@ -223,6 +226,9 @@ pub struct CommitManifest<'a> {
     /// The live documents of the commit, or negative when the manifest does
     /// not say (a Java writer's): unknown, never zero.
     pub docs: i64,
+    /// The holders the commit's copy gate confirmed, at most
+    /// [`MAX_HOLDERS`]; empty when the manifest names none.
+    pub holders: Vec<Cow<'a, str>>,
     files: Vec<ManifestFile<'a>>,
 }
 
@@ -243,6 +249,8 @@ impl<'a> CommitManifest<'a> {
         let mut stage_sequence = -1i64;
         let mut digest = None;
         let mut docs = -1i64;
+        // ALLOC: none until a manifest names holders, at most MAX_HOLDERS.
+        let mut holders = Vec::new();
         let mut saw_files = false;
         // ALLOC: one entry a file, at most MAX_FILES (checked before each push).
         let mut files: Vec<ManifestFile<'a>> = Vec::new();
@@ -260,6 +268,7 @@ impl<'a> CommitManifest<'a> {
                     | "wal_ordinal"
                     | "stage_seq"
                     | "writer"
+                    | "holders"
             ) {
                 json.skip_value()?;
                 continue;
@@ -284,6 +293,10 @@ impl<'a> CommitManifest<'a> {
                 }
                 let bounds = FieldBounds::read(&mut json)?;
                 digest = Some(digest.unwrap_or_default().with_bounds(bounds));
+                continue;
+            }
+            if field == "holders" {
+                holders = crate::manifest_holders::read_holders(&mut json)?;
                 continue;
             }
             let token = json.expect_token()?;
@@ -358,6 +371,7 @@ impl<'a> CommitManifest<'a> {
             stage_sequence,
             digest,
             docs,
+            holders,
             files,
         })
     }

@@ -5,23 +5,18 @@
 //! over) and the refusals' words are `oss_coordinator::cluster::health`'s;
 //! this asks a [`HealthSource`], polls while a wait holds and draws the
 //! answer. The colours mean what that module says: green is every shard
-//! asked about can be served, red is some cannot be, and yellow never occurs.
+//! asked about can be served, red is some cannot be, and yellow is a
+//! writer's lease saying it holds commits back for want of copies.
 
-use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oss_cluster::LeaseClock;
-use oss_cluster::LivenessOracle;
-use oss_cluster::Membership;
-use oss_cluster::heads::ShardHeadStore;
 use oss_coordinator::cat::health::answer;
 use oss_coordinator::cluster::health::{
-    ActiveShards, HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState,
-    Status, compute, invalid, refuse,
+    ActiveShards, Ebs, Health, NodeCondition, Params, Short, Status, compute_with_ebs, invalid,
+    refuse,
 };
-use oss_meta::DescriptorStore;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
 use crate::route_util::{flag, refuse as error, send_table};
@@ -37,119 +32,19 @@ const DEFAULT_TIMEOUT_MILLIS: u64 = 30_000;
 /// How often a wait reads again.
 const POLL: Duration = Duration::from_millis(200);
 
-/// The most bytes a descriptor read holds.
-const DESCRIPTOR_BUFFER: usize = 1 << 20;
-
+mod ebs;
+mod index_render;
+use index_render::index;
+mod short;
 mod source;
+mod store;
+pub use ebs::IndexEbs;
 pub use source::{HealthSource, LiveMembers};
+pub use store::StoreHealth;
 
-/// A [`HealthSource`] over the stores: the node count from the membership's
-/// last refresh (no request), each index from its descriptor and one head
-/// read a shard.
-pub struct StoreHealth {
-    membership: Arc<Membership>,
-    oracle: Arc<LivenessOracle>,
-    heads: ShardHeadStore,
-    descriptors: DescriptorStore,
-    clock: Arc<dyn LeaseClock>,
-}
-
-impl StoreHealth {
-    /// A source over these stores, telling the time by `clock`.
-    pub fn new(
-        membership: Arc<Membership>,
-        oracle: Arc<LivenessOracle>,
-        heads: ShardHeadStore,
-        descriptors: DescriptorStore,
-        clock: Arc<dyn LeaseClock>,
-    ) -> Self {
-        Self {
-            membership,
-            oracle,
-            heads,
-            descriptors,
-            clock,
-        }
-    }
-}
-
-impl HealthSource for StoreHealth {
-    fn nodes(&self) -> Option<usize> {
-        let now = self.clock.now_millis();
-        Some(self.membership.live_count_at(now))
-    }
-
-    fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
-        let now = self.clock.now_millis();
-        Some(
-            self.membership
-                .current()
-                .iter()
-                .filter(|lease| !lease.is_expired_at(now))
-                .cloned()
-                // ALLOC: one lease a live node, bounded by the cluster's nodes.
-                .collect(),
-        )
-    }
-
-    fn visit_members(&self, read: &mut dyn FnMut(LiveMembers<'_>)) -> bool {
-        let now = self.clock.now_millis();
-        self.membership.with_current(|observed, local| {
-            read(LiveMembers {
-                observed: &observed,
-                local,
-                now: Some(now),
-            });
-        });
-        true
-    }
-
-    fn index(&self, name: &str) -> IndexInput {
-        // ALLOC: one descriptor buffer an index asked about.
-        let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
-        let shards = match self.descriptors.get(name, &mut buf) {
-            Ok(Some(record)) => oss_cluster::routing::IndexRouting::live_of(
-                record.number_of_shards,
-                record.unit_layout,
-            ),
-            Ok(None) => return IndexInput::Missing,
-            Err(_) => return IndexInput::Unreadable,
-        };
-        let now = self.clock.now_millis();
-        // Whether each owner whose stamp lapsed is alive, asked once an owner:
-        // an index whose thousand shards one node holds costs one lease
-        // read, not a thousand.
-        // ALLOC: one entry an owner of the index.
-        let mut alive: HashMap<String, bool> = HashMap::new();
-        // ALLOC: one entry a shard of an index asked about.
-        let reads = shards
-            .into_iter()
-            .map(|shard| {
-                let read = match self.heads.read(name, shard) {
-                    Err(_) => HeadRead::Unreadable,
-                    Ok(None) => HeadRead::Unowned,
-                    Ok(Some(head)) => match head.owner_node_id.as_deref() {
-                        None => HeadRead::Unowned,
-                        Some(owner) => HeadRead::Owned {
-                            held: head.is_held_at(now)
-                                || *alive
-                                    .entry(format!(
-                                        "{owner}/{}",
-                                        head.owner_ephemeral_id.as_deref().unwrap_or("")
-                                    ))
-                                    .or_insert_with(|| {
-                                        self.oracle
-                                            .is_live(owner, head.owner_ephemeral_id.as_deref())
-                                    }),
-                        },
-                    },
-                };
-                (shard, read)
-            })
-            .collect();
-        IndexInput::Shards(reads)
-    }
-}
+/// Each index asked about kept on node disks, and the most such indices a
+/// live node keeps copies of (docs/specs/ebs-health).
+type OnDisks = (Vec<bool>, u32);
 
 /// Serves the health routes over a [`HealthSource`].
 pub struct HealthService {
@@ -189,26 +84,59 @@ impl HealthService {
         let health = self.compute(&ask);
         // ALLOC: the body, a few hundred bytes with no index.
         let mut out = Vec::new();
-        self.render(&mut out, &health, &ask, true).ok()?;
+        self.render(&mut out, (&health.0, &health.1), &ask, true)
+            .ok()?;
         serde_json::from_slice(&out).ok()
     }
 
-    fn compute(&self, ask: &Ask) -> Health {
+    /// The health, and what leases say of indices on node disks: each
+    /// index's flag and the lower bound of such indices.
+    fn compute(&self, ask: &Ask) -> (Health, OnDisks) {
         // ALLOC: one entry an index asked about.
-        let inputs: Vec<(String, IndexInput)> = ask
-            .indices
-            .iter()
-            .map(|name| (name.clone(), self.source.index(name)))
-            .collect();
-        compute(self.source.nodes().ok_or(()), &inputs, ask.per_shard)
+        let mut inputs = Vec::with_capacity(ask.indices.len());
+        // ALLOC: as above.
+        let mut per_index = Vec::with_capacity(ask.indices.len());
+        // ALLOC: as above.
+        let mut ebs_status = Vec::with_capacity(ask.indices.len());
+        // ALLOC: as above.
+        let mut flags = Vec::with_capacity(ask.indices.len());
+        for name in &ask.indices {
+            let (input, short, each) = self.source.index_ebs(name);
+            inputs.push((name.clone(), input));
+            per_index.push(short);
+            ebs_status.push(each.status);
+            flags.push(each.on_disks);
+        }
+        let leases = ebs::leases(self.source.as_ref());
+        let total = if ask.indices.is_empty() {
+            self.source.short_total()
+        } else {
+            0
+        };
+        let short = Short {
+            total,
+            per_index: &per_index,
+        };
+        let ebs = Ebs {
+            cluster: leases.cluster(),
+            per_index: &ebs_status,
+        };
+        let health = compute_with_ebs(
+            self.source.nodes().ok_or(()),
+            &inputs,
+            ask.per_shard,
+            short,
+            ebs,
+        );
+        (health, (flags, leases.at_least()))
     }
 
     /// Reads until the wait holds or `timeout` passes.
-    fn await_health(&self, ask: &Ask, timeout: Duration) -> Health {
+    fn await_health(&self, ask: &Ask, timeout: Duration) -> (Health, OnDisks) {
         let deadline = Instant::now().checked_add(timeout);
         let mut health = self.compute(ask);
         loop {
-            if health.satisfied(
+            if health.0.satisfied(
                 ask.wait_for_status.as_deref(),
                 ask.wait_for_nodes.as_ref(),
                 ask.wait_for_active,
@@ -284,7 +212,7 @@ impl HealthService {
     ) -> Result<(), RestError> {
         let (ask, timeout, format) = Self::ask(req)?;
         let verbose = flag(req, "v", false);
-        let health = self.await_health(&ask, timeout);
+        let (health, on_disks) = self.await_health(&ask, timeout);
         if let Some(missing) = &health.missing {
             return Err(crate::get_route::index_not_found(missing));
         }
@@ -312,14 +240,14 @@ impl HealthService {
         let status = if satisfied { 200 } else { 408 };
         // ALLOC: the body, bounded by the indices and shards asked about.
         let mut out = Vec::new();
-        self.render(&mut out, &health, &ask, satisfied)?;
+        self.render(&mut out, (&health, &on_disks), &ask, satisfied)?;
         resp.send(status, JSON, &out)
     }
 
     fn render(
         &self,
         out: &mut Vec<u8>,
-        health: &Health,
+        (health, (flags, at_least)): (&Health, &OnDisks),
         ask: &Ask,
         satisfied: bool,
     ) -> Result<(), RestError> {
@@ -337,9 +265,12 @@ impl HealthService {
             n = health.nodes
         )?;
         if scoped {
+            // As stock: the copies missing count in the whole, so the
+            // percent falls while shards are short.
             let total = health
                 .active_shards
-                .saturating_add(health.unservable_shards);
+                .saturating_add(health.unservable_shards)
+                .saturating_add(health.short_shards);
             let percent = if total == 0 {
                 100.0
             } else {
@@ -352,22 +283,27 @@ impl HealthService {
                  \"dormant_shards\":{d},\"active_shards_percent_as_number\":{percent:?},\
                  \"active_shards_percent\":\"{percent:.1}%\"",
                 a = health.active_shards,
-                u = health.unservable_shards,
+                u = health.unservable_shards.saturating_add(health.short_shards),
                 d = health.dormant_shards,
             )?;
         } else {
             // Active shards are not counted without an index (that would read
             // every one); these are true without reading any: nothing
             // relocates, initializes or waits for allocation here.
-            out.write_all(
-                b",\"complete\":false,\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":0,\
-                  \"delayed_unassigned_shards\":0,\"active_shards_percent_as_number\":100.0,\"active_shards_percent\":\"100.0%\"",
+            write!(
+                out,
+                ",\"complete\":false,\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":{},\
+                 \"delayed_unassigned_shards\":0,\"active_shards_percent_as_number\":100.0,\"active_shards_percent\":\"100.0%\"",
+                health.short_shards,
             )?;
         }
-        out.write_all(
-            b",\"number_of_pending_tasks\":0,\"number_of_in_flight_fetch\":0,\"task_max_waiting_in_queue_millis\":0,\
-              \"replication\":\"object-store\",\"yellow_reachable\":false",
+        write!(
+            out,
+            ",\"number_of_pending_tasks\":0,\"number_of_in_flight_fetch\":0,\"task_max_waiting_in_queue_millis\":0,\
+             \"replication\":\"object-store\",\"yellow_reachable\":{}",
+            health.status == Status::Yellow,
         )?;
+        ebs::presence(out, *at_least)?;
         if scoped {
             out.write_all(b",\"indices\":{")?;
             for (i, (name, each)) in health.indices.iter().enumerate() {
@@ -376,48 +312,18 @@ impl HealthService {
                 }
                 write_json_str(&mut *out, name)?;
                 out.write_all(b":")?;
-                index(out, each, ask.per_shard)?;
+                index(
+                    out,
+                    each,
+                    flags.get(i).copied().unwrap_or(false),
+                    ask.per_shard,
+                )?;
             }
             out.write_all(b"}")?;
         }
         out.write_all(b"}")?;
         Ok(())
     }
-}
-
-fn index(out: &mut Vec<u8>, each: &IndexHealth, per_shard: bool) -> Result<(), RestError> {
-    write!(
-        out,
-        "{{\"status\":\"{}\",\"number_of_shards\":{},\"number_of_replicas\":0,\"active_primary_shards\":{a},\
-         \"active_shards\":{a},\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":{},\
-         \"dormant_shards\":{}",
-        each.status.as_str(),
-        each.counts.shards,
-        each.counts.unservable,
-        each.counts.dormant,
-        a = each.counts.active,
-    )?;
-    if per_shard {
-        out.write_all(b",\"shards\":{")?;
-        for (i, (shard, state)) in each.per_shard.iter().enumerate() {
-            if i > 0 {
-                out.write_all(b",")?;
-            }
-            let (colour, word) = match state {
-                ShardState::Owned => (Status::Green, "owned"),
-                ShardState::Dormant => (Status::Green, "dormant"),
-                ShardState::Unservable => (Status::Red, "unservable"),
-            };
-            write!(
-                out,
-                "\"{shard}\":{{\"status\":\"{}\",\"state\":\"{word}\",\"number_of_replicas\":0}}",
-                colour.as_str()
-            )?;
-        }
-        out.write_all(b"}")?;
-    }
-    out.write_all(b"}")?;
-    Ok(())
 }
 
 /// The routes of cluster health and the cat health table.
@@ -461,6 +367,11 @@ impl crate::assemble::Assembled {
         io: crate::nodes_route::io::NodeIo,
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
+        let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
+        let (gc, holder) = (Arc::clone(&self.gc), Arc::clone(&self.holder));
+        let search = Arc::clone(&self.search);
+        let (quorum, writer) = (Arc::clone(&self.quorum_log), Arc::clone(&self.role));
+        let tail_writer = Arc::clone(&self.role);
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_page_cache(Arc::clone(self.search.page_cache()))
@@ -473,7 +384,31 @@ impl crate::assemble::Assembled {
                             .search_slots_report()
                             .map(|r| crate::nodes_route::gate_counts(&r))
                     })
-                }),
+                })
+                .with_quorum_log(Box::new(move || {
+                    let replica = quorum.get().and_then(|s| s.stats_json());
+                    crate::quorum_peer::section(replica, writer.quorum_log_section_stats())
+                }))
+                .with_tail(Box::new(move || tail_writer.tail_stats_json()))
+                .with_cost(crate::cost_stats::stats_section(
+                    Arc::clone(&self.cost),
+                    Arc::clone(&self.search),
+                ))
+                .with_copies(Box::new(move || {
+                    let holder_part = holder.get().and_then(|draw| draw());
+                    let local = (search.local_copies())
+                        .filter(|c| holder_part.is_some() || c.peer_hold().json().is_some())
+                        .map(|c| c.stats().json());
+                    // ALLOC: the section's few parts, once a stats call.
+                    let mut parts = vec![
+                        ("repair", repair.get().map(|r| r.stats().json())),
+                        ("gc", gc.get().map(|draw| draw())),
+                    ];
+                    parts.extend(crate::copies_parts::local_parts(search.local_copies()));
+                    parts.extend([("holder", holder_part), ("local", local)]);
+                    parts.push(("released_runs", role.released_stats().json()));
+                    copies_section(role.gating_copy_gates().map(|g| g.stats_json()), &parts)
+                })),
         );
         let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
         let for_monitors = Arc::clone(&health);
@@ -493,3 +428,46 @@ impl crate::assemble::Assembled {
         Ok(self)
     }
 }
+
+/// The `serverless_copies` stats section: the publish gates' object, with
+/// each of `parts` that is there under its name: the repair's under
+/// `repair` (docs/specs/ebs-repair AC-6), the peer copies' under
+/// `peer_reads` (docs/specs/ebs-peer-reads AC-7), the sheds' under `shed`
+/// (docs/specs/ebs-disk-shed AC-8), the per-node GC's under `gc`
+/// (docs/specs/ebs-node-gc), the holder's answers and fetches under
+/// `holder` and its local copies' counters under `local`
+/// (docs/specs/ebs-open-items).
+#[cfg(feature = "reader")]
+fn copies_section(gates: Option<String>, parts: &[(&str, Option<String>)]) -> Option<String> {
+    let mut there = parts
+        .iter()
+        .filter_map(|(name, part)| part.as_deref().map(|p| (*name, p)))
+        .peekable();
+    if there.peek().is_none() {
+        return gates;
+    }
+    // The gates' object without its last brace, unless it is empty.
+    let open = gates
+        .as_deref()
+        .and_then(|g| g.trim_end().strip_suffix('}'))
+        .filter(|g| g.trim_end() != "{");
+    // ALLOC: one stats section a call.
+    let mut out = String::with_capacity(256);
+    let mut first = open.is_none();
+    out.push_str(open.unwrap_or("{"));
+    for (name, part) in there {
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push('"');
+        out.push_str(name);
+        out.push_str("\":");
+        out.push_str(part);
+    }
+    out.push('}');
+    Some(out)
+}
+
+#[cfg(all(test, feature = "reader"))]
+mod copies_section_tests;

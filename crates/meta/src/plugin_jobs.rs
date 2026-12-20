@@ -1,4 +1,4 @@
-//! The jobs a plugin schedules, kept in the blob store: for each tenant one
+//! The jobs a plugin schedules, kept in registers: for each tenant one
 //! register of `<id> <period>` lines, and the tenant's name in the namespace's
 //! schedule registry so a scheduler finds it (docs/specs/job-framework,
 //! slice 5b).
@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
     FormatError, MAX_PLUGIN_JOBS_BYTES, PluginJobs, check_tenant_id, plugin_jobs_key_in,
@@ -23,7 +24,6 @@ const ATTEMPTS: u32 = 8;
 
 /// One plugin kind's jobs, in the namespace its registry and claims use.
 pub struct PluginJobStore {
-    store: Arc<dyn BlobStore>,
     base: String,
     namespace: String,
     registry: ScheduleRegistry,
@@ -42,12 +42,19 @@ impl PluginJobStore {
         // A kind nobody registered a job in is one read, not 256.
         registry.mark = true;
         Ok(Self {
-            store,
             // ALLOC: one copy of the base and of the namespace, once a store.
             base: base.to_owned(),
             namespace: namespace.to_owned(),
             registry,
         })
+    }
+
+    /// This store with its registers, and its registry's, in `state`
+    /// instead of the plugin state installed for its blob store.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.registry = self.registry.with_state(state);
+        self
     }
 
     /// The registry that names the tenants holding jobs and holds the claims.
@@ -150,7 +157,7 @@ impl PluginJobStore {
         let key = self.key(tenant)?;
         // ALLOC: one tenant's job set, the most a register here holds, per read.
         let mut buf = vec![0u8; MAX_PLUGIN_JOBS_BYTES];
-        match self.store.read_register(&key, &mut buf)? {
+        match self.registry.state.read(&key, &mut buf)? {
             None => Ok((PluginJobs::new(), ABSENT_GENERATION)),
             Some(read) => Ok((
                 PluginJobs::parse(buf.get(..read.len).unwrap_or_default())?,
@@ -163,9 +170,9 @@ impl PluginJobStore {
         let key = self.key(tenant)?;
         let value = jobs.to_bytes();
         let outcome = if generation == ABSENT_GENERATION {
-            self.store.create_register(&key, &value)?
+            self.registry.state.create(&key, &value)?
         } else {
-            self.store.swap_register(&key, generation, &value)?
+            self.registry.state.swap(&key, generation, &value)?
         };
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
     }

@@ -27,8 +27,12 @@ OSS_GEOSPATIAL_HOSTS	serverless.node.geospatial_hosts
 OSS_HTTP_ADDR	serverless.node.http_addr
 OSS_HTTP_MAX_CONNECTIONS	serverless.node.http_max_connections
 OSS_JOBS	serverless.node.jobs
+OSS_LOCAL_COPY_BYTES	serverless.node.local_copy_bytes
+OSS_LOCAL_COPY_DIR	serverless.node.local_copy_dir
+OSS_LOCAL_COPY_MAX_EXTENTS	serverless.node.local_copy_max_extents
 OSS_MEMBERSHIP_K8S_API	serverless.membership.k8s.api
 OSS_MEMBERSHIP_K8S_CA_FILE	serverless.membership.k8s.ca_file
+OSS_MEMBERSHIP_K8S_LABEL_SELECTOR	serverless.membership.k8s.label_selector
 OSS_MEMBERSHIP_K8S_TOKEN_FILE	serverless.membership.k8s.token_file
 OSS_MEMORY_BYTES	serverless.node.memory_bytes
 OSS_ML_LIBTORCH_PATH	serverless.node.ml_libtorch_path

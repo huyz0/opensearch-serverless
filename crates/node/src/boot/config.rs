@@ -4,19 +4,20 @@
 
 use std::net::SocketAddr;
 
-use oss_janitor::settings::{ORPHAN_SLICE_BUDGET, ORPHAN_SLICE_INTERVAL_MILLIS};
-
 use crate::tail_overlay::REFRESH_VISIBILITY;
 
 mod activation;
 pub(super) mod apply;
 pub(super) mod authoring;
 pub(super) mod commits;
+pub(super) mod copy_gate;
 pub(super) mod edge;
 pub(super) mod geo;
+pub(super) mod local_copy;
 pub(super) mod ltr;
 pub(super) mod membership;
 pub(super) mod ml;
+mod orphans;
 mod packs;
 pub(super) mod page_cache;
 pub(super) mod plugin_policy;
@@ -66,7 +67,7 @@ pub struct NodeConfig {
     pub lease_ttl_millis: i64,
     /// How often the node reads the fleet's leases again; unset, as often as a lease is renewed (a third of its lifetime).
     pub lease_refresh_millis: Option<u64>,
-    /// `serverless.lease.peer_view`: take the fleet view from a peer that read the store lately. Off by default.
+    /// `serverless.lease.peer_view`: take the fleet view from a peer that read the store lately. On by default.
     pub lease_peer_view: bool,
     /// How long a writer trusts an index it read before confirming it by the change stripes; zero reads every lookup.
     pub index_confirm_millis: u64,
@@ -101,14 +102,11 @@ pub struct NodeConfig {
     pub drain_settle_millis: u64,
     /// `serverless.activation.hibernate_after_millis`; 0 never hibernates.
     pub hibernate_after_millis: u64,
-    /// `serverless.search.commit_push.enabled`: push a published commit to the
-    /// shard's other readers. On, but off by default with the tail overlay on
-    /// (the overlay serves freshness, and the push made its readers reopen cold).
+    /// `serverless.search.commit_push.enabled`: push a published commit to the shard's other readers; off by default with the tail overlay on.
     pub commit_push: bool,
     /// `serverless.activation.give_back_after_millis`; 0 never gives back.
     pub give_back_after_millis: u64,
-    /// `OSS_RETIRE_TIMEOUT_MS`: how long a node told to stop spends publishing
-    /// its shards and giving their heads back; 0 skips it (the lease takes them).
+    /// `OSS_RETIRE_TIMEOUT_MS`: how long a stopping node spends publishing shards and giving heads back; 0 skips it.
     pub retire_timeout_millis: u64,
     /// `serverless.lifecycle.stop_drain_millis`: how long a node told to stop
     /// drains before it retires; 0 retires at once.
@@ -216,6 +214,18 @@ pub struct NodeConfig {
     pub edge: edge::EdgeSettings,
     /// `OSS_PAGE_CACHE_DIR` and `OSS_PAGE_CACHE_BYTES`: a disk tier for the page cache.
     pub page_cache: Option<page_cache::DiskCache>,
+    /// `OSS_LOCAL_COPY_*`: local copies of the shards this node opens; none is off.
+    pub local_copy: Option<crate::local_copy::Settings>,
+    /// The lane serving peers' reads of the local copies; none without them.
+    pub peer_reads: Option<crate::local_copy::ConfirmLane>,
+    /// The quorum log replica this node runs (none without local copies).
+    pub quorum_log: Option<crate::quorum_log_setting::QuorumConfig>,
+    /// The state role's replica (`serverless.state.*`); none when off.
+    pub state_role: local_copy::state_role::StateSection,
+    /// `OSS_NODE_ATTR_ZONE` (stock's `node.attr.zone`): the zone the lease names.
+    pub zone: Option<String>,
+    /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
+    pub publish_after_copies: Option<copy_gate::PublishAfterCopies>,
     /// The page cache's resident bound, eviction chances and file limits.
     pub tuning: page_cache::Tuning,
     /// `OSS_ROLES`: the lease's roles, `ingest` and `search`; none is coordinating-only.
@@ -226,12 +236,15 @@ pub struct NodeConfig {
     pub orphan_slice_budget: usize,
     /// `serverless.janitor.orphan_slice_interval_millis`.
     pub orphan_slice_millis: u64,
+    /// `serverless.janitor.orphan_register_slice_budget`: registers a slice of
+    /// the walk over the state group judges; 0 is off. Read from the
+    /// cluster register only.
+    pub orphan_register_slice_budget: usize,
     /// `serverless.takeover.proactive.enabled`: take a dead node's named shards early.
     pub proactive_takeover: bool,
     /// `serverless.lease.early_revoke` (`OSS_LEASE_EARLY_REVOKE`).
     pub early_revoke: bool,
-    /// Whether a node that cannot reap a dead node reads its lease less often
-    /// (`OSS_DEAD_LEASE_BACKOFF`, off).
+    /// `OSS_DEAD_LEASE_BACKOFF` (off): a node that cannot reap reads a dead lease less often.
     pub dead_lease_backoff: bool,
     /// `serverless.takeover.proactive.reapers`.
     pub proactive_reapers: usize,

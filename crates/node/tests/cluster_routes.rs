@@ -9,6 +9,8 @@ mod listing;
 #[path = "cluster_routes/describe.rs"]
 mod describe;
 
+#[path = "cluster_routes/stock_keys.rs"]
+mod stock_keys;
 #[path = "cluster_routes/waits.rs"]
 mod waits;
 

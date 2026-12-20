@@ -69,8 +69,13 @@ impl Api {
 
     fn url(&self, query: &str) -> String {
         let s = &self.settings;
+        // The service's own label, and any more the operator asks for.
+        let extra = s
+            .label_selector
+            .as_deref()
+            .map_or_else(String::new, |l| format!("%2C{}", encode_selector(l)));
         format!(
-            "{}/apis/discovery.k8s.io/v1/namespaces/{}/endpointslices?labelSelector=kubernetes.io/service-name%3D{}{query}",
+            "{}/apis/discovery.k8s.io/v1/namespaces/{}/endpointslices?labelSelector=kubernetes.io/service-name%3D{}{extra}{query}",
             s.api.trim_end_matches('/'),
             s.namespace,
             s.service
@@ -252,4 +257,32 @@ pub fn parse_list(body: &[u8], port_name: &str, pod_is_node_id: bool) -> Result<
         candidates,
         resource_version,
     })
+}
+
+/// A label selector as a query value: `,` and `=` and anything unsafe
+/// escaped.
+fn encode_selector(selector: &str) -> String {
+    let mut out = String::with_capacity(selector.len());
+    for b in selector.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' => {
+                out.push(char::from(b));
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::encode_selector;
+
+    #[test]
+    fn a_selector_is_escaped_for_the_query() {
+        assert_eq!(
+            encode_selector("app=state,tier in (a)"),
+            "app%3Dstate%2Ctier%20in%20%28a%29"
+        );
+    }
 }

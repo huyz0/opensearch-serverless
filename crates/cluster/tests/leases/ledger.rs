@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use oss_blob::S3Op;
+use oss_blob::{BlobStore, S3Op};
 use oss_testkit::budget;
 
 use crate::Fleet;
@@ -120,4 +120,76 @@ fn a_peer_with_a_fast_clock_cannot_hold_slots_past_a_window_or_break_the_order()
     assert!(!node.take_verdict_slot("n3#e", 2).unwrap(), "both count");
     fleet.clock.advance(70_000);
     assert!(node.take_verdict_slot("n3#e", 2).unwrap(), "both aged out");
+}
+
+/// Moves the register at `key` to a new generation with the same value,
+/// as another observer's verdict would.
+fn bump(store: &oss_blob::Emulator, key: &str) {
+    let mut buf = vec![0u8; 1 << 16];
+    let read = store.read_register(key, &mut buf).unwrap().unwrap();
+    store
+        .swap_register(key, read.generation, &buf[..read.len])
+        .unwrap();
+}
+
+#[test]
+fn a_slot_lost_to_a_moving_register_three_times_is_refused_after_three_reads() {
+    let fleet = Fleet::new();
+    assert!(fleet.node().take_verdict_slot("n1#e", 3).unwrap());
+    let racing = crate::Racing::new(fleet.store.clone());
+    let node = fleet.node_on(racing.clone());
+    let key = format!("{}cluster/members/members-verdicts", crate::BASE);
+    let (inner, watched) = (fleet.store.clone(), key.clone());
+    let swaps = std::sync::Arc::new(AtomicUsize::new(0));
+    // The requests the competing writes send, kept apart from the node's.
+    let theirs = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (counted, bumped) = (swaps.clone(), theirs.clone());
+    racing.set(move |k| {
+        if k == watched {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let before = inner.meter().count(S3Op::Get) + inner.meter().count(S3Op::Put);
+            bump(&inner, &watched);
+            let after = inner.meter().count(S3Op::Get) + inner.meter().count(S3Op::Put);
+            bumped.fetch_add(after - before, Ordering::SeqCst);
+        }
+    });
+    let reads = node.lease_reads().count(oss_cluster::LeaseRead::Verdict);
+    let sent = fleet.count(S3Op::Get) + fleet.count(S3Op::Put);
+    assert!(
+        !node.take_verdict_slot("n2#e", 3).unwrap(),
+        "every swap lost: no slot"
+    );
+    assert_eq!(swaps.load(Ordering::SeqCst), 3, "three swaps tried");
+    assert_eq!(
+        node.lease_reads().count(oss_cluster::LeaseRead::Verdict) - reads,
+        3,
+        "one register read a try"
+    );
+    let ours =
+        fleet.count(S3Op::Get) + fleet.count(S3Op::Put) - sent - theirs.load(Ordering::SeqCst);
+    // The emulator answers a swap over a generation it has seen superseded
+    // without a request, so each lost try shows as its one read.
+    assert_eq!(ours, 3, "a read a try, by the store's meter");
+    *racing.hook.lock().unwrap() = None;
+    assert!(
+        node.take_verdict_slot("n2#e", 3).unwrap(),
+        "a still register gives the slot"
+    );
+}
+
+#[test]
+fn a_cap_that_drops_after_a_verdict_counts_the_slots_already_taken() {
+    // 150 members allow three verdicts a minute; after one, 149 allow two.
+    let fleet = Fleet::new();
+    let node = fleet.node();
+    assert!(node.take_verdict_slot("n1#e", 3).unwrap());
+    assert!(node.take_verdict_slot("n2#e", 2).unwrap(), "two of two");
+    assert!(
+        !node.take_verdict_slot("n3#e", 2).unwrap(),
+        "the third is refused at the smaller cap"
+    );
+    assert!(
+        node.take_verdict_slot("n1#e", 2).unwrap(),
+        "a held slot stays held"
+    );
 }

@@ -71,10 +71,11 @@ pub const LEASE_TTL: LongSetting = LongSetting::new(
 
 /// `serverless.lease.peer_view`: take the fleet view from a peer when one
 /// holds a young one, and read the store only when none does. Default
-/// `false` until measured on a fleet (the switch rule); read when a node starts.
+/// `true`, on its fleet measurements (docs/specs/peer-view); read when a
+/// node starts.
 pub const PEER_VIEW: BoolSetting = BoolSetting::new(
     "serverless.lease.peer_view",
-    false,
+    true,
     Scope::Node,
     "Take the fleet's lease view from a peer that read the store within one refresh period, \
      and read the store only when no peer has one. Read when a node starts.",
@@ -82,15 +83,33 @@ pub const PEER_VIEW: BoolSetting = BoolSetting::new(
 
 /// `serverless.lease.heartbeat`: off, `verdict` (peers may declare a silent
 /// node dead and revoke its lease early) or `anchor` (the lease is also
-/// stamped long and renewed rarely). Default `off`.
+/// stamped long and renewed rarely). Default `verdict`, measured on fleets
+/// (docs/specs/zone-loss-takeover).
 pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
     "serverless.lease.heartbeat",
-    "off",
+    "verdict",
     &["off", "verdict", "anchor"],
     Scope::Node,
     "Judge peers by heartbeats: off, verdict (revoke a silent peer early) \
      or anchor (also stamp the lease long and renew it rarely).",
-);
+)
+.dynamic();
+
+/// `serverless.lease.heartbeat.zone_verdict`: under `verdict` or `anchor`,
+/// an observer whose unanswered sampled peers are all in the suspect's zone,
+/// in a fleet of three zones or more, judges instead of standing down, and
+/// revokes only a lease that missed two renewals, a lost zone counting as one
+/// verdict against the cap (docs/specs/zone-loss-takeover). Default `true`,
+/// measured on fleets with the heartbeat.
+pub const ZONE_VERDICT: BoolSetting = BoolSetting::new(
+    "serverless.lease.heartbeat.zone_verdict",
+    true,
+    Scope::Node,
+    "With heartbeat verdicts on, take a verdict when the peers that do not answer are all in the \
+     suspect's zone (three zones or more), revoking only a lease that missed two renewals, and count \
+     a lost zone as one verdict against the cap.",
+)
+.dynamic();
 
 /// `serverless.lease.digest.fast_min_members`: from how many live members
 /// the digest is written every sixth of a lifetime instead of every third
@@ -112,6 +131,7 @@ pub static SETTINGS: &[&Setting] = &[
     LEASE_TTL.setting(),
     PEER_VIEW.setting(),
     HEARTBEAT.setting(),
+    ZONE_VERDICT.setting(),
     DIGEST_FAST_MIN_MEMBERS.setting(),
 ];
 
@@ -352,11 +372,12 @@ impl EarlyRevoke {
         };
         // ALLOC: two lease buffers a revocation, MAX_LEASE_BYTES each.
         let (mut read, mut write) = (vec![0u8; MAX_LEASE_BYTES], vec![0u8; MAX_LEASE_BYTES]);
-        let (generation, lease) = match membership.read_lease(&lease_key, &mut read) {
-            Ok(Some(found)) => found,
-            Ok(None) => return Verdict::Gone,
-            Err(_) => return Verdict::Declined(Declined::Store),
-        };
+        let (generation, lease) =
+            match membership.read_lease(&lease_key, &mut read, super::LeaseRead::Revoke) {
+                Ok(Some(found)) => found,
+                Ok(None) => return Verdict::Gone,
+                Err(_) => return Verdict::Declined(Declined::Store),
+            };
         let now = membership.clock.now_millis();
         if lease.revoked || lease.ephemeral_id != ephemeral_id || lease.is_expired_at(now) {
             return Verdict::Gone;
@@ -393,13 +414,15 @@ impl EarlyRevoke {
         {
             Ok(SwapOutcome::Applied(_)) => Verdict::Revoked,
             // Renewed, or revoked by another node: one read tells which.
-            Ok(SwapOutcome::Conflict(_)) => match membership.read_lease(&lease_key, &mut read) {
-                Ok(Some((_, now_held))) if !now_held.revoked => {
-                    Verdict::Declined(Declined::Renewed)
+            Ok(SwapOutcome::Conflict(_)) => {
+                match membership.read_lease(&lease_key, &mut read, super::LeaseRead::Revoke) {
+                    Ok(Some((_, now_held))) if !now_held.revoked => {
+                        Verdict::Declined(Declined::Renewed)
+                    }
+                    Ok(_) => Verdict::Gone,
+                    Err(_) => Verdict::Declined(Declined::Store),
                 }
-                Ok(_) => Verdict::Gone,
-                Err(_) => Verdict::Declined(Declined::Store),
-            },
+            }
             Err(_) => Verdict::Declined(Declined::Store),
         }
     }

@@ -216,15 +216,15 @@ fn a_plugin_provider_is_named_plugin_colon_its_id() {
 }
 
 #[test]
-fn the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused() {
+fn the_lease_peer_view_is_on_unless_set_off_and_a_bad_value_is_refused() {
     assert!(
-        !NodeConfig::from_lookup(lookup(FS))
+        NodeConfig::from_lookup(lookup(FS))
             .expect("valid")
             .lease_peer_view
     );
-    let on =
-        NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "true")]))).expect("valid");
-    assert!(on.lease_peer_view);
+    let off =
+        NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "false")]))).expect("valid");
+    assert!(!off.lease_peer_view);
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "maybe")]))).is_err());
 }
 

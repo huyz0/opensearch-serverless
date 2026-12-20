@@ -11,6 +11,7 @@ use oss_blob::{BlobStore, Emulator};
 use oss_format::{NodeLogEpoch, ShardKey};
 use oss_mem::MemoryBudget;
 use oss_node::doc_route::{DocService, routes};
+use oss_node::get_route::GetService;
 use oss_node::update_route::{UpdateService, routes as update_routes};
 use oss_node::writer::{Routes, WriterRole};
 use oss_rest::{Router, Server};
@@ -36,7 +37,8 @@ impl ShardAdmission for Admit {
     }
 }
 
-/// One index, `docs`, of one shard held here; any other name is unknown.
+/// One index, `docs`, of one shard held here; `down` cannot be looked up;
+/// any other name is unknown.
 struct Local;
 
 fn info() -> IndexInfo {
@@ -51,6 +53,11 @@ fn info() -> IndexInfo {
         write_block: Default::default(),
         read_block: false,
         split_max_bytes: None,
+        min_copies: None,
+        spare: None,
+        copy_gate: None,
+        ebs: false,
+        on_disks: false,
         default_pipeline: None,
         final_pipeline: None,
         merge: Default::default(),
@@ -60,6 +67,18 @@ fn info() -> IndexInfo {
 impl Routes for Local {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         (name == "docs").then(info)
+    }
+
+    /// `down` stands for a name whose lookup the store did not answer.
+    fn resolve(
+        &self,
+        name: &str,
+        _: oss_writer::bulk::Purpose,
+    ) -> Result<Option<IndexInfo>, oss_rest::Exception> {
+        if name == "down" {
+            return Err(oss_writer::bulk::lookup_unavailable(name, "store down"));
+        }
+        Ok(self.index(name))
     }
 
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
@@ -99,8 +118,13 @@ fn rig() -> Rig {
     .expect("opens");
     let service = Arc::new(DocService::new(Arc::clone(&role), [0; 6]));
     let router = routes(Router::new(), service).expect("routes");
+    let router = update_routes(
+        router,
+        Arc::new(UpdateService::new(Arc::clone(&role), [0; 6])),
+    )
+    .expect("update routes");
     let router =
-        update_routes(router, Arc::new(UpdateService::new(role, [0; 6]))).expect("update routes");
+        oss_node::get_route::routes(router, Arc::new(GetService::new(role))).expect("get routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server = Server::start(
         listener,
@@ -319,4 +343,25 @@ fn an_update_answers_the_source_it_wrote_when_asked() {
     let none = get("?_source=false", 5);
     assert!(none["get"].get("_source").is_none(), "{none}");
     assert_eq!(none["get"]["found"], true);
+}
+
+// docs/specs/ebs-own-reopen AC-7
+#[test]
+fn a_name_the_store_could_not_look_up_answers_503_to_an_update_and_a_get() {
+    let r = rig();
+    let updated = call(
+        &r,
+        "POST",
+        "/down/_update/1",
+        Some(r#"{"doc":{"n":1},"doc_as_upsert":true}"#),
+    );
+    assert_eq!(updated.status, 503, "{}", updated.text());
+    assert!(
+        updated.text().contains("store_unavailable_exception"),
+        "{}",
+        updated.text()
+    );
+    let got = call(&r, "GET", "/down/_doc/1", None);
+    assert_eq!(got.status, 503, "{}", got.text());
+    assert_eq!(call(&r, "GET", "/nothing/_doc/1", None).status, 404);
 }

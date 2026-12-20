@@ -1,4 +1,4 @@
-//! The roles a node binary can be built with.
+//! The roles a node binary can serve, and which this build has.
 
 /// A role a node can serve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

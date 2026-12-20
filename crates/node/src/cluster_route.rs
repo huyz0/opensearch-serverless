@@ -7,16 +7,17 @@
 //! it.
 
 mod describe;
+mod ebs_checks;
 #[path = "query_settings.rs"]
 mod query_settings;
+mod registry_check;
 
 use std::io::Write;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::cluster::settings::{
-    BUCKET_KEY, CHECKPOINT_KEY, REFRESH_VISIBILITY_KEY, REPLICATION_KEY, SEGMENT_PLACEMENT_KEY,
-    Setting, Shown, TAIL_OVERLAY_KEY, ack_body, parse_update_noted, settings_body_with,
+    Setting, Shown, ack_body, parse_update_noted, settings_body_with,
 };
 use oss_format::{ClusterSettings, MAX_CLUSTER_SETTINGS_BYTES, Setting as Held};
 use oss_meta::{ClusterConfig, MetaError};
@@ -24,6 +25,8 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 use oss_types::settings::Registry;
 
 use crate::route_util::{flag, refuse, refused};
+use ebs_checks::{check_ebs_shape, ebs_off_refusal, ebs_switch_refusal, names_ebs_shape};
+use registry_check::registry_check;
 
 /// The buffer a request reads and writes the register through: written, a
 /// control character takes six bytes.
@@ -49,6 +52,8 @@ pub struct ClusterService {
     registry: Option<Registry>,
     plugin_settings: Option<std::sync::Arc<crate::plugin_gates::settings::PluginSettings>>,
     gates: Option<crate::plugin_gates::PluginGates>,
+    fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
+    ebs_only: bool,
     security_admin: std::sync::OnceLock<AdminGate>,
     admin_check: std::sync::OnceLock<MergedCheck>,
 }
@@ -73,71 +78,13 @@ fn hidden_key(key: &str) -> bool {
     admin_only_key(key) && !crate::settings::snapshots::ROOT_KEYS.contains(&key)
 }
 
-/// The keys the register holds that the Java shell reads and this node's
-/// registry does not define: checked by the coordinator, never warned of.
-const SHELL_KEYS: &[&str] = &[
-    BUCKET_KEY,
-    SEGMENT_PLACEMENT_KEY,
-    TAIL_OVERLAY_KEY,
-    REFRESH_VISIBILITY_KEY,
-    REPLICATION_KEY,
-    CHECKPOINT_KEY,
-];
-
-/// Whether `key` names a replication remote's store, which the remote check reads.
-fn is_remote_store(key: &str) -> bool {
-    key.strip_prefix("cluster.remote.")
-        .and_then(|rest| rest.split_once('.'))
-        .is_some_and(|(alias, field)| !alias.is_empty() && field.starts_with("store"))
-}
-
-/// Checks the settings an update sets against `registry`: a value a
-/// registered setting refuses, and any `index.serverless.` key, refuse the
-/// update; a key that nothing on this node reads is named in a warning.
-fn registry_check(
-    registry: &Registry,
-    plugin: Option<&crate::plugin_gates::settings::PluginSettings>,
-    settings: &[Setting],
-    warnings: &mut Vec<String>,
-) -> Result<(), RestError> {
-    for (key, value) in settings {
-        // Whether a setting may change while a node runs is not judged here:
-        // the register is read by Java nodes too, which follow keys this
-        // node reads once at boot.
-        let known = registry
-            .get(key)
-            .or_else(|| plugin.and_then(|p| p.get(key)));
-        let refused = match known {
-            Some(setting) => value
-                .as_deref()
-                .and_then(|v| setting.check(v).err())
-                .map(|e| e.message),
-            None if key.starts_with(oss_types::settings::INDEX_PREFIX) => registry
-                .check_update(key, value.as_deref())
-                .err()
-                .map(|e| e.message),
-            None => crate::cluster_plugin_keys::refusal(key, value.as_deref()),
-        };
-        if let Some(message) = refused {
-            // ALLOC: error path; the refusal's words.
-            return Err(refuse(400, "illegal_argument_exception", message));
-        }
-        if known.is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
-            continue;
-        }
-        if value.is_some()
-            && !SHELL_KEYS.contains(&key.as_str())
-            && !is_remote_store(key)
-            && key != oss_coordinator::auto_create::KEY
-            && !admin_only_key(key)
-        {
-            // ALLOC: one message a key nothing reads, bounded by the body.
-            warnings.push(format!(
-                "[{key}] is stored and not read by this node: it is not a setting this node defines"
-            ));
-        }
-    }
-    Ok(())
+/// Whether `key` is an awareness setting EBS copies read: the attributes,
+/// or an attribute's forced values.
+fn is_awareness(key: &str) -> bool {
+    key == oss_cluster::zones::AWARENESS_ATTRIBUTES
+        || key
+            .strip_prefix("cluster.routing.allocation.awareness.force.")
+            .is_some_and(|rest| rest.ends_with(".values"))
 }
 
 fn shown(settings: &ClusterSettings) -> Vec<(String, Shown)> {
@@ -145,6 +92,7 @@ fn shown(settings: &ClusterSettings) -> Vec<(String, Shown)> {
     settings
         .settings()
         .iter()
+        .filter(|(key, _)| !crate::settings::formed::reserved(key))
         .map(|(key, value)| {
             let value = match value {
                 Held::Value(v) => Shown::Value(v.clone()),
@@ -192,6 +140,8 @@ impl ClusterService {
             registry: None,
             plugin_settings: None,
             gates: None,
+            fleet: None,
+            ebs_only: false,
             security_admin: std::sync::OnceLock::new(),
             admin_check: std::sync::OnceLock::new(),
         })
@@ -229,6 +179,22 @@ impl ClusterService {
         settings: std::sync::Arc<crate::plugin_gates::settings::PluginSettings>,
     ) -> Self {
         self.plugin_settings = Some(settings);
+        self
+    }
+
+    /// Refuses turning `serverless.storage.ebs.enabled` on while a member
+    /// `fleet` last saw does not serve `ebs` indices.
+    #[must_use]
+    pub fn with_fleet(mut self, fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>) -> Self {
+        self.fleet = fleet;
+        self
+    }
+
+    /// Refuses turning `serverless.storage.ebs.enabled` off when `on`: the
+    /// cluster keeps every index on node disks.
+    #[must_use]
+    pub fn with_ebs_only(mut self, on: bool) -> Self {
+        self.ebs_only = on;
         self
     }
 
@@ -357,6 +323,17 @@ impl ClusterService {
             &|flat: &[Setting]| remotes.check(flat),
         )
         .map_err(refused)?;
+        if let Some((key, _)) = settings
+            .iter()
+            .find(|(key, _)| crate::settings::formed::reserved(key))
+        {
+            return Err(refuse(
+                400,
+                "illegal_argument_exception",
+                // ALLOC: error path; the refusal's words.
+                format!("[{key}] records where the cluster keeps its metadata: no update sets it"),
+            ));
+        }
         if let Some(gate) = self.security_admin.get()
             && settings.iter().any(|(key, _)| admin_only_key(key))
             && let Some((status, body)) = gate(req)?
@@ -371,6 +348,14 @@ impl ClusterService {
                 &mut warnings,
             )?;
         }
+        if let Some(why) = self
+            .fleet
+            .as_ref()
+            .and_then(|f| ebs_switch_refusal(&settings, f))
+            .or_else(|| self.ebs_only.then(|| ebs_off_refusal(&settings)).flatten())
+        {
+            return Err(refuse(400, "illegal_argument_exception", why));
+        }
         // ALLOC: one pair of references a setting, bounded by the body.
         let changes: Vec<(&str, Option<&str>)> = settings
             .iter()
@@ -383,6 +368,10 @@ impl ClusterService {
         let names_switch = changes
             .iter()
             .any(|(key, _)| oss_writer::publish::staging::is_switch(key));
+        let names_mark = changes
+            .iter()
+            .any(|(key, _)| crate::disk_class::names_mark(key));
+        let names_shape = changes.iter().any(|(key, _)| names_ebs_shape(key));
         let admin_check = self
             .admin_check
             .get()
@@ -394,10 +383,15 @@ impl ClusterService {
                     check(merged)?;
                 }
                 if names_switch {
-                    oss_writer::publish::staging::check_switches(merged)
-                } else {
-                    Ok(())
+                    oss_writer::publish::staging::check_switches(merged)?;
                 }
+                if names_mark {
+                    crate::disk_class::check(merged)?;
+                }
+                if names_shape {
+                    check_ebs_shape(merged)?;
+                }
+                Ok(())
             })
             .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {

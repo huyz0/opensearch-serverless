@@ -32,7 +32,8 @@ pub(crate) fn index_service(
         .record_changes_in(stripes);
     let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes)
         .with_alias_lease(ALIAS_LEASE_TTL_MILLIS);
-    if let Some(buckets) = bucket_wiring {
+    // A cluster where every index is `ebs` joins none to a shared bucket.
+    if let Some(buckets) = bucket_wiring.filter(|_| !config.ebs_only) {
         let (joiner, leaver) = (Arc::clone(buckets), Arc::clone(buckets));
         indices = indices.with_bucket_join(
             Arc::new(move |group, name, uuid| joiner.join(group, name, uuid)),
@@ -84,6 +85,17 @@ pub(crate) fn index_service(
             .with_knn_faiss_hnsw_gate(Arc::clone(&config.live.knn_faiss_hnsw))
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
+            .with_quorum_writes(config.quorum_writes)
+            .with_ebs_only(config.ebs_only)
+            .with_ebs(crate::ebs_accept::EbsAccept::new(
+                // Where every index is `ebs`, the switch is always on.
+                if config.ebs_only {
+                    Arc::new(true.into())
+                } else {
+                    Arc::clone(&config.live.ebs)
+                },
+                config.fleet.clone(),
+            ))
             .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),
     );
     config.live.auto_create.bind(Arc::clone(&indices) as _);
@@ -201,6 +213,11 @@ pub(crate) fn restore_routes(
 > {
     if !config.snapshots {
         return Ok((router, None));
+    }
+    if config.ebs_only {
+        return crate::snapshot_restore_route::refused_routes(router)
+            .map(|router| (router, None))
+            .map_err(crate::assemble::AssembleError::Route);
     }
     let restores = crate::restore_background::BackgroundRestores::new(
         config.restore_background,

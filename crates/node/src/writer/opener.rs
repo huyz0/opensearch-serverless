@@ -13,9 +13,7 @@ use oss_meta::DescriptorStore;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::mapping::MappingInterner;
 
-use std::sync::Mutex;
-
-use super::prepare::standby::{Standby, restore_standby};
+use super::prepare::standby::Standby;
 use oss_mem::MemoryBudget;
 
 mod adopt;
@@ -27,10 +25,14 @@ pub(crate) fn context_aware_enabled(settings: &[u8]) -> bool {
     context_aware::of(settings).is_some()
 }
 mod contract;
+mod ebs;
+mod handed;
 mod locks;
 mod restore;
+mod role;
+mod taken;
 use super::takeover::Opening;
-use super::{ModuleLoader, ShardSlot, Takeover, WriterRole, lock, publish_age_of};
+use super::{ModuleLoader, Takeover, WriterRole, publish_age_of};
 pub use adopt::WARM_FETCH_MAX_BYTES;
 pub use contract::{HandOver, OpenRefused, ShardOpener};
 pub(super) use locks::OpenLocks;
@@ -143,15 +145,17 @@ impl ShardOpener for HeadOpener {
         at: &ShardRef<'_>,
         budget: (&MemoryBudget, u64),
     ) -> Result<Option<Standby>, String> {
-        let registers = self.descriptors.shard_registers().as_ref();
-        restore_standby(
-            registers,
-            self.store.as_ref(),
-            &self.base,
-            at,
-            self.buffer_bytes,
-            budget,
-        )
+        self.standby_restored(at, budget)
+    }
+
+    fn standby_on_disks(
+        &self,
+        role: &WriterRole,
+        at: &ShardRef<'_>,
+        budget: (&MemoryBudget, u64),
+        from: Option<&str>,
+    ) -> Result<Option<Standby>, String> {
+        self.standby_kept(role, at, budget, from)
     }
 
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
@@ -216,6 +220,18 @@ impl HeadOpener {
         shard: u32,
         handed: Option<adopt::Transferred>,
     ) -> Result<(), OpenRefused> {
+        // A shard its copy gate holds back is not taken, before any read or
+        // head: nothing it took could be published. One handed over is
+        // checked by the takeover, which knows whether it publishes.
+        if handed.is_none()
+            && let Some(publishing) = &role.publishing
+            // ALLOC: one key an open.
+            && !publishing.copies_ready(&(index.uuid.clone(), shard), &index.name)
+        {
+            return Err(OpenRefused::from(
+                oss_writer::publish::PublishError::CopiesShort.to_string(),
+            ));
+        }
         // ALLOC: one buffer a shard opened, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
         let record = self
@@ -237,6 +253,25 @@ impl HeadOpener {
                 .map_err(OpenRefused::from)?,
             None => None,
         };
+        // Refused before any head is taken; opened as decided here.
+        let decided = role.decide_ebs(index, shard, &record)?;
+        let index = decided.as_ref().unwrap_or(index);
+        let ebs = index.ebs;
+        // Its gates keep the writer's own copy, whatever the cache says.
+        let on_disks = oss_format::on_node_disks(&record);
+        if on_disks {
+            role.note_on_disks(&index.uuid);
+        }
+        // An index on node disks never joins a bucket (docs/specs/ebs-accept):
+        // a record saying both is refused, never read from the object store,
+        // before this node takes a head.
+        if on_disks && record.bucket.is_some() {
+            return Err(format!(
+                "[{}][{shard}] is kept on node disks and names a shared bucket",
+                index.name
+            )
+            .into());
+        }
         // The analyzers the index defines are built before the head is
         // claimed too: a descriptor this node cannot build is refused, never
         // indexed with the standard analyzer.
@@ -248,6 +283,13 @@ impl HeadOpener {
             None => {
                 let slept = role.take_asleep(&index.uuid, shard);
                 let ours = self.still_ours(index, shard, slept);
+                // A new head is not taken while an old build is alive; one
+                // still ours, or handed over after a prepare, opens.
+                if ours.is_none()
+                    && let Some(why) = role.refuse_fleet(&index.name, shard, on_disks)
+                {
+                    return Err(OpenRefused::from(why));
+                }
                 // A bucket member's head is never handed over.
                 let handed = (ours.is_none() && record.bucket.is_none())
                     .then(|| self.transferred(role, index, shard))
@@ -259,11 +301,17 @@ impl HeadOpener {
         let mut handed = handed;
         let known = handed.as_mut().and_then(|h| h.register.take());
         let woke = ours.is_some();
+        // A take of a shard on node disks needs its keeper: refused before
+        // any head is taken, so no writer is fenced for nothing.
+        if on_disks && !woke && handed.is_none() {
+            self.taken_ready(role, index, shard)?;
+        }
         let won = match ours.or_else(|| handed.as_ref().map(|t| t.head.clone())) {
             Some(head) => Acquisition::Won {
                 head,
                 taken_from: None,
             },
+            None if ebs => self.acquire_ebs(role, index, shard)?,
             None => self
                 .heads
                 .acquire(
@@ -275,8 +323,8 @@ impl HeadOpener {
                 )
                 .map_err(|e| OpenRefused::from(e.to_string()))?,
         };
-        let head = match won {
-            Acquisition::Won { head, .. } => head,
+        let (head, predecessor) = match won {
+            Acquisition::Won { head, taken_from } => (head, taken_from),
             Acquisition::HeldByAnother(other) => {
                 return Err(OpenRefused {
                     reason: format!(
@@ -324,6 +372,9 @@ impl HeadOpener {
         let member = member.flatten();
         let committed = member.is_some() || register.is_some();
         let history = committed || !head.writers.is_empty();
+        if let Some(why) = role.refuse_open(ebs) {
+            return Err(format!("[{}][{shard}] {why}", index.name).into());
+        }
         if history && self.takeover.is_none() && handed.is_none() {
             return Err(format!("[{}][{shard}]: {TAKEOVER}", index.name).into());
         }
@@ -371,7 +422,8 @@ impl HeadOpener {
         let adopting = self
             .takeover
             .as_ref()
-            .filter(|_| self.open_from_logged && !bucketed && !head.writers.is_empty())
+            .filter(|_| self.open_from_logged && !ebs && !on_disks && !bucketed)
+            .filter(|_| !head.writers.is_empty())
             .and_then(|takeover| {
                 let shard_key =
                     ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));
@@ -384,12 +436,34 @@ impl HeadOpener {
                 )
             });
         if let Some(handed) = handed {
-            self.open_transferred(role, (index, shard), handed, opening, (&at, register))?;
+            // On node disks: what the standby lacks is kept from holders, the
+            // old holder first, and read from local copies.
+            let (local, seed) = if on_disks {
+                let from = handed.from.clone();
+                self.keep_taken(role, &at, register.as_ref(), (false, from.as_deref()))?
+            } else {
+                (None, None)
+            };
+            let reads = (&at, register, local.as_deref());
+            self.open_transferred(role, (index, shard), handed, opening, reads)?;
+            self.seed_taken(role, &at, seed);
         } else {
             match self.takeover.as_ref().filter(|_| history) {
                 None => role
                     .open_shard_from(index, shard, head.term, opening, |_| Ok(()), |_| Ok(None))
                     .map(|_| ())?,
+                // On node disks: kept from holders, restored from local copies.
+                // A shard woken here restores the sets this node kept.
+                Some(takeover) if on_disks => {
+                    let register = register.as_ref();
+                    let taken = predecessor.as_deref();
+                    let (local, seed) = self.keep_taken(role, &at, register, (woke, taken))?;
+                    // Planted first: the take's claim keeps its own copy over it.
+                    self.seed_taken(role, &at, seed);
+                    role.open_taken(index, shard, &head, opening, (takeover, None), |dir| {
+                        self.restore_local(dir, &at, register, local.as_deref())
+                    })?;
+                }
                 Some(takeover) => {
                     let first = role.open_taken(
                         index,
@@ -422,73 +496,5 @@ impl HeadOpener {
             role.woke(&index.uuid, shard);
         }
         Ok(())
-    }
-}
-
-impl WriterRole {
-    /// Asks `opener` to open a shard a write names and this node does not
-    /// hold.
-    #[must_use]
-    pub fn with_opener(mut self, opener: Arc<dyn ShardOpener>) -> Self {
-        self.opener = Some(opener);
-        self
-    }
-
-    /// Hands the shards this role opens `models`, the node's resident k-NN
-    /// models; only the first call counts.
-    pub fn set_models(&self, models: Arc<dyn oss_doc::lucene::ModelLookup>) {
-        let _ = self.models.set(models);
-    }
-
-    /// The held shard, opened first through the opener when it is not held.
-    pub(super) fn slot_or_open(
-        &self,
-        index: &IndexInfo,
-        shard: u32,
-    ) -> Result<Arc<Mutex<ShardSlot>>, OpenRefused> {
-        if let Some(slot) = self.slot(&index.uuid, shard) {
-            return Ok(slot);
-        }
-        let not_open = || {
-            OpenRefused::from(format!(
-                // ALLOC: error path; one message.
-                "cannot index into [{}][{shard}]: not open on this node",
-                index.name
-            ))
-        };
-        let opener = self.opener.as_ref().ok_or_else(not_open)?;
-        let _opening = lock(self.opening.stripe(&index.uuid, shard));
-        // Another group may have opened it while this one waited.
-        if let Some(slot) = self.slot(&index.uuid, shard) {
-            return Ok(slot);
-        }
-        // With a cap, opens go one at a time: the cap is read, then spent.
-        let _admitting = self
-            .cap
-            .get()
-            .filter(|c| c.max > 0)
-            .map(|_| lock(&self.opening.admitting));
-        self.admit_open(index, shard)?;
-        // A shard woken and put to sleep again before it is looked up is
-        // woken again; a threshold near zero is the only way to see it.
-        for _ in 0..3 {
-            opener.open(self, index, shard)?;
-            if let Some(slot) = self.slot(&index.uuid, shard) {
-                return Ok(slot);
-            }
-        }
-        Err(not_open())
-    }
-}
-
-impl WriterRole {
-    /// Holds `shard` of `index`, opening it through the opener when it is
-    /// not held: the take a write would make, made without one.
-    ///
-    /// # Errors
-    ///
-    /// Why the shard cannot be held here.
-    pub fn hold(&self, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused> {
-        self.slot_or_open(index, shard).map(|_| ())
     }
 }

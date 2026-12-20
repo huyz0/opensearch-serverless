@@ -244,6 +244,10 @@ impl SnapshotRestoreService {
 /// the identity provider every node trusts, so only the security administrator writes them,
 /// through `PUT _cluster/settings`; a restore leaves them as they are (docs/adr/0146).
 fn restorable(key: &str) -> bool {
+    // The cluster's own record of its metadata backend, never a snapshot's.
+    if crate::settings::formed::reserved(key) {
+        return false;
+    }
     if crate::security_runtime::admin_only_setting(key) {
         oss_obs::warn!(
             "snapshot restore leaves a setting as it is: only the security administrator sets it",
@@ -353,5 +357,12 @@ mod tests {
         assert!(restorable("serverless.snapshots.stock.enabled"));
         assert!(restorable("plugins.security.restapi.roles_enabled"));
         assert!(restorable("serverless.sql.enabled"));
+    }
+
+    // docs/specs/metadata-on-state AC-25
+    #[test]
+    fn a_restore_leaves_the_record_of_the_metadata_backend_alone() {
+        assert!(!restorable(crate::settings::formed::FORMED));
+        assert!(restorable("serverless.state.metadata"));
     }
 }

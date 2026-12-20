@@ -12,15 +12,26 @@ crates/format/src/keys.rs	format
 crates/format/src/lib.rs	format	
 crates/format/src/location.rs	format	
 crates/format/src/manifest.rs	format	
+crates/format/src/manifest_holders.rs	format	
 crates/format/src/snapshot_restore.rs	format	
 crates/janitor/src/gc/checkpoint.rs	source	Standalone checkpoints reject manifests containing node pack locations.
 crates/janitor/src/gc/mod.rs	source	
 crates/janitor/src/gc/point_in_time.rs	source	
 crates/meta/src/commit_bytes.rs	source	reads a shard's live manifest for its file lengths; persists and copies nothing
 crates/meta/src/commit_segments.rs	source	reads a shard's live manifest for its segment files' names and lengths; persists and copies nothing
+crates/node/src/copy_gate/plan.rs	source	resolves a commit's locations to extents holders copy to local disk; persists no reference in the store
+crates/node/src/copy_gate/taken.rs	source	resolves the register's manifest a successor opens from to extents it keeps from holders; persists no reference in the store
+crates/node/src/writer/opener/handed.rs	source	resolves the register's manifest a hand-over standby is kept from to its files' lengths; persists no reference in the store
+crates/node/src/ebs_drain/wiring.rs	source	reads a held shard's live manifest to ask other holders to copy its extents; persists no reference in the store
+crates/node/src/ebs_drain/tests/wiring.rs	source	writes manifests into the S3 emulator for the drain's look tests
+crates/node/src/boot/copy_confirm/scrub_tests.rs	source	writes a manifest into the S3 emulator for the scrub's source tests
+crates/node/src/boot/copy_confirm/released_tests.rs	source	writes a manifest into the S3 emulator for the released-runs look tests
 crates/node/src/writer/split/trigger.rs	source	reads the manifest a publish just wrote for its file lengths; persists and copies nothing
 crates/meta/src/pit/capture.rs	source	
 crates/meta/src/snapshot_capture.rs	source	
+crates/meta/src/snapshot_on_disks.rs	source	a snapshot take of a shard on node disks: puts the compact blobs layout.rs names; such shards never node-pack
+crates/meta/src/snapshot_on_disks/export.rs	source	a stock export of a shard on node disks: reads its commit with OnDisks locations as recorded and the holders it names; such shards never node-pack
+crates/meta/src/snapshot_on_disks/layout.rs	source	a snapshot record of a shard on node disks: OnDisks files named as Packed ranges of compact blobs the snapshot owns; such shards never node-pack
 crates/meta/src/snapshot_restore.rs	source	
 crates/meta/src/stock_export.rs	source	
 crates/meta/src/stock_restore.rs	source	
@@ -35,6 +46,8 @@ crates/writer/src/bucket/store.rs	source
 crates/writer/src/pack/commit_refs.rs	source	
 crates/writer/src/pack/store.rs	source	
 crates/writer/src/publish/adopt.rs	source	
+crates/writer/src/publish/claim.rs	source	swaps the register's own manifest back in under a new term: names no location the register did not
+crates/writer/src/publish/own_files.rs	source	reads fresh files' locations from the writer's own directory; skips node-packed ones
 crates/writer/src/publish/register.rs	source	
 crates/writer/src/publish/upload.rs	source	
 crates/writer/src/takeover/checkpoint.rs	source	

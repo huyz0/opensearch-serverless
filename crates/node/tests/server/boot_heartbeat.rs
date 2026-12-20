@@ -45,8 +45,19 @@ fn a_node_whose_cluster_settings_name_verdict_advertises_the_heartbeat_role() {
 }
 
 #[test]
-fn a_node_on_the_default_never_advertises_it() {
+fn a_node_on_a_cluster_that_never_wrote_a_setting_advertises_it() {
+    // No cluster settings register at all: the default, `verdict`, is in force.
+    let dir = TempDir::new("boot-heartbeat-default");
+    let _node = start(&config_tail(dir.path(), "n1", "30000", None, None)).expect("starts");
+    wait_for("the lease names the heartbeat role", || {
+        advertises(dir.path(), "n1")
+    });
+}
+
+#[test]
+fn a_node_whose_cluster_settings_name_off_never_advertises_it() {
     let dir = TempDir::new("boot-heartbeat-off");
+    set_mode(dir.path(), "off");
     let _node = start(&config_tail(dir.path(), "n1", "30000", None, None)).expect("starts");
     // Past the first ping tick (5 s) and renewal ticks.
     std::thread::sleep(std::time::Duration::from_secs(7));

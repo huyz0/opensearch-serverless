@@ -7,6 +7,7 @@
 // panics the test in a debug build, which fails it.
 #![allow(clippy::arithmetic_side_effects)]
 
+mod answers;
 mod async_search;
 mod deferred;
 mod exceptions;
@@ -16,6 +17,7 @@ mod frames;
 mod held;
 mod identify;
 mod insights;
+mod lanes;
 mod loopback;
 mod mac_rotation;
 mod macs;
@@ -26,10 +28,12 @@ mod raw;
 mod read;
 mod reader;
 mod redelivery;
+mod silent_peer;
 mod stale_socket;
 mod stream;
 mod support;
 mod tail;
+mod tap;
 mod tasks;
 mod threshold;
 mod trace_context;

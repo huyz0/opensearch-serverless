@@ -18,6 +18,8 @@ members = [
     "crates/doc",
     "crates/reader",
     "crates/writer",
+    "crates/quorum-log",
+    "crates/state",
     "crates/janitor",
     "crates/replication",
     "crates/meta",
@@ -58,6 +60,7 @@ onig = { version = "=6.5.3", default-features = false }
 # The H3 cell of a point (`geohex_grid`, docs/specs/geotile-geohex-grid): BSD-3-Clause, no unsafe, no default features.
 h3o = { version = "=0.11.1", default-features = false }
 oss-types = { path = "crates/types" }
+oss-quorum-log = { path = "crates/quorum-log" }
 oss-ext = { path = "crates/ext" }
 oss-ext-wasm = { path = "crates/ext-wasm" }
 oss-ext-grpc = { path = "crates/ext-grpc" }
@@ -71,6 +74,7 @@ oss-query = { path = "crates/query" }
 oss-edge = { path = "crates/edge" }
 oss-testkit = { path = "crates/testkit" }
 oss-blob = { path = "crates/blob" }
+oss-state = { path = "crates/state" }
 oss-format = { path = "crates/format" }
 oss-replication = { path = "crates/replication" }
 oss-meta = { path = "crates/meta" }

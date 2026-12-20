@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use oss_cluster::placement::{ROLE_INGEST, has_role};
+use oss_cluster::placement::takes_shards;
 use oss_format::NodeLease;
 use oss_types::settings::{BoolSetting, Scope, Setting};
 
@@ -25,7 +25,9 @@ use oss_writer::bulk::{IndexInfo, Owner};
 
 use super::{HandOver, Key, WriterRole, lock, now_millis};
 
+mod drain;
 mod place;
+pub(super) use drain::DrainMoves;
 mod warm;
 use place::Placed;
 use warm::Warm;
@@ -192,7 +194,7 @@ impl WriterRole {
         // ALLOC: one entry a member, at most the fleet, once a refresh.
         let writers: Vec<&NodeLease> = members
             .iter()
-            .filter(|l| !l.revoked && has_role(l, ROLE_INGEST))
+            .filter(|l| !l.revoked && takes_shards(l))
             .collect();
         if !writers.iter().any(|l| l.node_id == local) {
             return 0;
@@ -393,7 +395,7 @@ impl WriterRole {
         // Held from here to the release: a publish that took its snapshot
         // first lands before the head moves, and one after finds the slot
         // released, so this node writes no commit after its hand-over.
-        let gate = self.publishing.as_ref().map(|p| p.gate(key));
+        let gate = self.publishing.as_ref().map(|p| p.gate(key, name));
         let (mut held, quiet) = super::pipelined::quiet_slot(&slot);
         if held.asleep() || held.released() || held.failed() {
             return Moved::Gone;

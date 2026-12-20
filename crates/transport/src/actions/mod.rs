@@ -2,6 +2,8 @@
 //! one module per action family, each as the Java shell writes it.
 
 pub mod async_search;
+pub mod blob;
+pub mod copy_confirm;
 pub mod held;
 pub mod insights;
 pub mod lease;
@@ -9,9 +11,11 @@ pub mod meta;
 pub mod placement;
 pub mod probe;
 pub mod push;
+pub mod quorum_log;
 pub mod read;
 pub mod search_shard;
 pub mod security_certs;
+pub mod state;
 pub mod tail;
 pub mod tasks;
 pub mod threshold;

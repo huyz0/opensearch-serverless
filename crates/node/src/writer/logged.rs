@@ -17,7 +17,7 @@ impl WriterRole {
     pub fn log_commits(&self, window: Duration) -> bool {
         self.logged
             .set(LoggedCommits::new(
-                std::sync::Arc::clone(&self.committer),
+                std::sync::Arc::clone(self.committer.s3()),
                 window,
             ))
             .is_ok()

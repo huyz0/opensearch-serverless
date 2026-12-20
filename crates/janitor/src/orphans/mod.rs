@@ -8,10 +8,12 @@
 //! page with one conditional swap of the cursor, and only then deletes the
 //! candidates no pin names. Off unless the caller asks for a slice.
 
+mod group;
 mod name;
 mod pins;
 mod purge;
 
+pub use group::{GroupSlice, GroupSweeper, REGISTER_CURSOR};
 pub use pins::{IndexPins, PinSource, PointInTimeSource, SnapshotSource};
 
 use std::collections::BTreeMap;
@@ -32,7 +34,7 @@ pub const CURSOR_REGISTER: &str = "gc/orphan-sweep-cursor";
 const CURSOR_BYTES: usize = 1024;
 
 /// A page that fails this many times in a row is skipped.
-const SKIP_AFTER: u32 = 3;
+pub(super) const SKIP_AFTER: u32 = 3;
 
 /// How a slice behaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

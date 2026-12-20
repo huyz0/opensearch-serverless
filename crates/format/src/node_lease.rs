@@ -13,14 +13,31 @@
 //! Where the Java coerces a JSON type it never writes there (a number as
 //! text, `null` as absent), or keeps the last of a repeated field, this
 //! refuses: such a lease came from no shell node (`fixtures/node-leases/strict.txt`).
-
-use std::cmp::Ordering;
+//!
+//! `copies_short` is the Rust writer's own field, which the Java skips: see
+//! the `copies` module.
 
 use crate::error::FormatError;
+use crate::json::Reader;
 use crate::json::out::Out;
-use crate::json::{Reader, Token};
+use fields::Fields;
 
+mod caps;
+mod copies;
+mod disk;
+mod drain;
+mod ebs;
+mod epochs;
+mod fields;
 mod lifetime;
+mod read;
+
+pub use caps::Caps;
+pub use copies::{CopiesShort, MAX_SHORT_UUIDS};
+pub use disk::DiskClass;
+pub use drain::DrainPhase;
+pub use ebs::{EbsHealth, EbsNamed, MAX_EBS_UUIDS};
+pub use read::java_order;
 
 const WHAT: &str = "node lease";
 
@@ -79,19 +96,28 @@ pub struct NodeLease {
     ramp_permille: Option<i32>,
     /// The write-log epochs a successor must fence and replay, oldest first.
     pub node_log: Vec<NodeLogEpoch>,
+    /// The shards this writer holds back short of copies; `None` when none
+    /// (a `shards` of 0 is written as none).
+    pub copies_short: Option<CopiesShort>,
+    /// How full the node's disk is, for holder picks; `Ok` is not written.
+    pub disk: DiskClass,
+    /// How far the node's evacuation is; `None` (not written) unless the
+    /// node drains.
+    pub drain: Option<DrainPhase>,
+    /// The node serves an open quorum log replica, for writers picking
+    /// peers; false is not written.
+    pub quorum: bool,
+    /// The node may hold quorum log epochs in its log ensemble register: a
+    /// dead lease that says so is listed dead and never pruned until a
+    /// reaper collected the register; false is not written.
+    pub quorum_log: bool,
+    /// What this node's build serves; none is not written.
+    pub caps: Caps,
+    /// What the node knows of indices on node disks; empty is not written.
+    pub ebs: EbsHealth,
     /// The lifetime the writer stamped on this renewal, milliseconds; `None`
     /// (not written) when the lease does not say, as from an older build.
     pub lifetime_millis: Option<i64>,
-}
-
-/// The Java's `String.compareTo`: by UTF-16 code unit, which differs from
-/// byte order only between characters above U+FFFF and those from U+E000.
-pub fn java_order(a: &str, b: &str) -> Ordering {
-    // Equal strings, the common case for keys of one index, compare as bytes.
-    if a == b {
-        return Ordering::Equal;
-    }
-    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 impl NodeLease {
@@ -119,8 +145,23 @@ impl NodeLease {
             ramp_permille: None,
             // ALLOC: none until epochs are set.
             node_log: Vec::new(),
+            copies_short: None,
+            disk: DiskClass::Ok,
+            drain: None,
+            quorum: false,
+            quorum_log: false,
+            caps: Caps::default(),
+            ebs: EbsHealth::default(),
             lifetime_millis: None,
         }
+    }
+
+    /// Whether a successor may have to replay something of this node: its
+    /// lease names S3 write-log epochs or says it may hold quorum log
+    /// epochs. A dead lease that does is never pruned.
+    #[must_use]
+    pub fn names_epochs(&self) -> bool {
+        !self.node_log.is_empty() || self.quorum_log
     }
 
     /// The roles, sorted and without repeats.
@@ -186,8 +227,60 @@ impl NodeLease {
     /// # Errors
     ///
     /// [`FormatError::TooLarge`] when the lease is longer than `buf` or than
-    /// [`MAX_LEASE_BYTES`]: `actual` is the length it needs.
+    /// [`MAX_LEASE_BYTES`] even without `copies_short`: `actual` is the
+    /// length it needs. What does not fit is cut: the `ebs` field's parts
+    /// as [`EbsHealth::cuts`] orders them, then `copies_short`'s uuids,
+    /// then the whole of it, then the `quorum` flag, then `lost`'s uuids
+    /// and the rest of the field ([`EbsHealth::last_cuts`]).
     pub fn write(&self, buf: &mut [u8]) -> Result<usize, FormatError> {
+        let cuts = self.ebs.cuts();
+        let (last, earlier) = cuts.split_last().unwrap_or((&cuts[0], &[]));
+        for ebs in earlier {
+            match self.write_with(
+                buf,
+                self.copies_short
+                    .as_ref()
+                    .filter(|c| c.shards > 0)
+                    .map(short_of),
+                self.quorum,
+                ebs,
+            ) {
+                Err(FormatError::TooLarge { .. }) => {}
+                other => return other,
+            }
+        }
+        let written = copies::fit(self.copies_short.as_ref(), |short| {
+            self.write_with(buf, short, self.quorum, last)
+        });
+        let written = match written {
+            // The quorum flag goes next: without it the node is only no
+            // writer's peer, where a lease past its bound is a dead node.
+            Err(FormatError::TooLarge { .. }) if self.quorum => {
+                self.write_with(buf, None, false, last)
+            }
+            other => other,
+        };
+        // Last, `lost`'s uuids, then the whole field: a lease that fitted
+        // before the field always fits.
+        let mut written = written;
+        for ebs in &last.last_cuts() {
+            match written {
+                Err(FormatError::TooLarge { .. }) => {
+                    written = self.write_with(buf, None, false, ebs);
+                }
+                other => return other,
+            }
+        }
+        written
+    }
+
+    fn write_with(
+        &self,
+        buf: &mut [u8],
+        short: Option<(u32, &[String])>,
+        quorum: bool,
+        ebs: &EbsHealth,
+    ) -> Result<usize, FormatError> {
         let cap = buf.len().min(MAX_LEASE_BYTES);
         let mut out = Out::new(buf.get_mut(..cap).unwrap_or_default());
         out.start_object();
@@ -239,7 +332,21 @@ impl NodeLease {
             }
             out.end_array();
         }
+        disk::write(&mut out, self.disk);
+        drain::write(&mut out, self.drain);
+        caps::write(&mut out, self.caps);
         lifetime::write(&mut out, self.lifetime_millis);
+        // Never cut: a dead node's quorum log is found by it alone.
+        if self.quorum_log {
+            out.bool_field("quorum_log", true);
+        }
+        if quorum {
+            out.bool_field("quorum", true);
+        }
+        if let Some((shards, uuids)) = short {
+            copies::write(&mut out, shards, uuids);
+        }
+        ebs::write(&mut out, ebs);
         out.end_object();
         out.finish(WHAT)
     }
@@ -272,222 +379,7 @@ impl NodeLease {
     }
 }
 
-/// The fields read so far, each at most once.
-struct Fields {
-    seen: u32,
-    node_id: Option<String>,
-    ephemeral_id: Option<String>,
-    address: Option<String>,
-    roles: Vec<String>,
-    expires: i64,
-    name: Option<String>,
-    version: Option<String>,
-    revoked: bool,
-    counts: [i32; 4],
-    zone: Option<String>,
-    search_since: Option<i64>,
-    ramp: Option<i64>,
-    node_log: Vec<NodeLogEpoch>,
-    lifetime: Option<i64>,
-}
-
-// The fields seen are bits of a `u32`.
-const _: () = assert!(FIELDS.len() <= 32);
-
-const FIELDS: [&str; 17] = [
-    "node_id",
-    "ephemeral_id",
-    "address",
-    "roles",
-    "expires_at_millis",
-    "name",
-    "version",
-    "revoked",
-    "held",
-    "cap",
-    "in_use",
-    "refused",
-    "zone",
-    "node_log",
-    "search_since",
-    "ramp_permille",
-    "lifetime_millis",
-];
-
-impl Fields {
-    fn new() -> Self {
-        Self {
-            seen: 0,
-            node_id: None,
-            ephemeral_id: None,
-            address: None,
-            // ALLOC: none until roles are read.
-            roles: Vec::new(),
-            expires: 0,
-            name: None,
-            version: None,
-            revoked: false,
-            // Absent shard counts are -1, as the Java's defaults.
-            counts: [-1; 4],
-            zone: None,
-            search_since: None,
-            ramp: None,
-            // ALLOC: none until epochs are read.
-            node_log: Vec::new(),
-            lifetime: None,
-        }
-    }
-
-    fn read(&mut self, json: &mut Reader<'_>, field: &str) -> Result<(), FormatError> {
-        let Some(at) = FIELDS.iter().position(|f| *f == field) else {
-            return json.skip_value();
-        };
-        let bit = 1u32 << at;
-        if self.seen & bit != 0 {
-            return Err(json.error("a lease field is repeated"));
-        }
-        self.seen |= bit;
-        match at {
-            0 => self.node_id = Some(text(json)?),
-            1 => self.ephemeral_id = Some(text(json)?),
-            2 => self.address = Some(text(json)?),
-            3 => self.roles = roles(json)?,
-            4 => self.expires = int(json)?,
-            5 => self.name = Some(text(json)?),
-            6 => self.version = Some(text(json)?),
-            7 => {
-                let Token::Bool(revoked) = json.expect_token()? else {
-                    return Err(json.error("revoked is a boolean"));
-                };
-                self.revoked = revoked;
-            }
-            8..=11 => {
-                let n = i32::try_from(int(json)?)
-                    .map_err(|_| json.error("a lease's shard count is an int"))?;
-                if let Some(slot) = self.counts.get_mut(at.saturating_sub(8)) {
-                    *slot = n;
-                }
-            }
-            12 => self.zone = Some(text(json)?),
-            13 => self.node_log = epochs(json)?,
-            14 => self.search_since = Some(int(json)?),
-            15 => self.ramp = Some(int(json)?),
-            _ => self.lifetime = lifetime::read(json)?,
-        }
-        Ok(())
-    }
-
-    fn lease(self, json: &Reader<'_>) -> Result<NodeLease, FormatError> {
-        let (Some(node_id), Some(ephemeral_id), Some(address)) =
-            (self.node_id, self.ephemeral_id, self.address)
-        else {
-            return Err(json.error("a lease needs node_id, ephemeral_id and address"));
-        };
-        let [held, cap, in_use, refused] = self.counts.map(|n| if n < 0 { -1 } else { n });
-        let mut lease = NodeLease {
-            node_id,
-            ephemeral_id,
-            address,
-            // ALLOC: none; set below.
-            roles: Vec::new(),
-            expires_at_millis: self.expires,
-            name: self.name,
-            version: self.version,
-            revoked: self.revoked,
-            held,
-            cap,
-            in_use,
-            refused,
-            zone: None,
-            search_since: self.search_since,
-            ramp_permille: None,
-            node_log: self.node_log,
-            lifetime_millis: self.lifetime,
-        };
-        lease.set_ramp_permille(
-            self.ramp
-                .map(|r| i32::try_from(r.clamp(0, 1000)).unwrap_or(0)),
-        );
-        lease.set_roles(self.roles);
-        lease.set_zone(self.zone);
-        Ok(lease)
-    }
-}
-
-fn text(json: &mut Reader<'_>) -> Result<String, FormatError> {
-    match json.expect_token()? {
-        Token::Str(s) => Ok(s.into_owned()),
-        _ => Err(json.error("a lease's text field is a string")),
-    }
-}
-
-fn int(json: &mut Reader<'_>) -> Result<i64, FormatError> {
-    match json.expect_token()? {
-        Token::Int(n) => Ok(n),
-        _ => Err(json.error("a lease's number is an integer")),
-    }
-}
-
-fn roles(json: &mut Reader<'_>) -> Result<Vec<String>, FormatError> {
-    if json.expect_token()? != Token::StartArray {
-        return Err(json.error("roles is an array"));
-    }
-    // ALLOC: the lease's roles, bounded by MAX_LEASE_BYTES.
-    let mut roles = Vec::new();
-    loop {
-        match json.expect_token()? {
-            Token::EndArray => return Ok(roles),
-            Token::Str(s) => roles.push(s.into_owned()),
-            _ => return Err(json.error("a role is a string")),
-        }
-    }
-}
-
-fn epochs(json: &mut Reader<'_>) -> Result<Vec<NodeLogEpoch>, FormatError> {
-    if json.expect_token()? != Token::StartArray {
-        return Err(json.error("node_log is an array"));
-    }
-    // ALLOC: the lease's epochs, bounded by MAX_LEASE_BYTES.
-    let mut epochs = Vec::new();
-    loop {
-        match json.expect_token()? {
-            Token::EndArray => return Ok(epochs),
-            Token::StartObject => epochs.push(epoch(json)?),
-            _ => return Err(json.error("a node_log entry is an object")),
-        }
-    }
-}
-
-fn epoch(json: &mut Reader<'_>) -> Result<NodeLogEpoch, FormatError> {
-    let mut found: [Option<i64>; 3] = [None; 3];
-    while let Some(field) = json.next_field()? {
-        let at = match field.as_ref() {
-            "epoch" => 0,
-            "trim" => 1,
-            "landed" => 2,
-            _ => {
-                json.skip_value()?;
-                continue;
-            }
-        };
-        let n = int(json)?;
-        if let Some(slot) = found.get_mut(at)
-            && slot.replace(n).is_some()
-        {
-            return Err(json.error("a node_log field is repeated"));
-        }
-    }
-    let [epoch, trim, landed] = found;
-    let Some(epoch) = epoch else {
-        return Err(json.error("a node_log entry has no epoch"));
-    };
-    let (trim, landed) = (trim.unwrap_or(0), landed.unwrap_or(0));
-    if epoch < 0 || trim < 0 || landed < 0 {
-        return Err(json.error("a node_log entry's numbers are not negative"));
-    }
-    Ok(NodeLogEpoch {
-        epoch,
-        trim,
-        landed,
-    })
+/// A `copies_short` as written whole.
+fn short_of(short: &CopiesShort) -> (u32, &[String]) {
+    (short.shards, short.uuids.as_slice())
 }

@@ -95,7 +95,10 @@ pub(super) fn announce(
     ephemeral_id: &str,
 ) -> Result<Farewell, BootError> {
     match &view.0 {
-        Some(source) => drop(membership.refresh_from_peer(source, view.1)),
+        Some(source) => {
+            let next = super::renew::next_refresh_millis(view.1);
+            drop(membership.refresh_from_peer(source, view.1, next));
+        }
         None => drop(membership.refresh()),
     }
     let announcer = Arc::new(Announcer::new(

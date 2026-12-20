@@ -34,33 +34,6 @@ fn retryable(error: &ClusterError) -> bool {
 }
 
 impl Membership {
-    /// Writes or renews this node's lease, stamping its expiry at
-    /// `now + ttl`, and returns the lease as written. A swap from the
-    /// generation this node last wrote: one request once enrolled.
-    ///
-    /// This does not check whether the lease had lapsed: a node whose lease
-    /// lapsed has lost every shard it held, and must let go of them before
-    /// it renews ([`Membership::self_lapsed_at`] is the question to ask
-    /// first).
-    ///
-    /// # Errors
-    ///
-    /// [`ClusterError::Revoked`] when a successor revoked this process's
-    /// lease, which is not written over: the next renewal starts afresh.
-    /// [`ClusterError::Duplicate`] when another live process at another
-    /// address holds the id. [`ClusterError::Contended`] when the register
-    /// moved again under the retry. [`ClusterError::Blob`] when the store
-    /// fails, and [`ClusterError::Format`] for a lease or index that does
-    /// not fit its bound.
-    pub fn renew(&self, lease: &NodeLease) -> Result<NodeLease, ClusterError> {
-        let before = self.own_expires_at_millis();
-        let renewed = self.renew_once(lease);
-        self.note_renewal(&renewed, before);
-        renewed
-    }
-}
-
-impl Membership {
     /// Asks for a renewal at the next tick: a node was told its lease was
     /// revoked, or found it so.
     pub fn request_renewal(&self) {
@@ -84,6 +57,10 @@ impl Membership {
     /// this node stamped is still `before`) for a retryable cause; not
     /// failing once one lands, even when what followed it failed.
     pub(super) fn note_renewal<T>(&self, renewed: &Result<T, ClusterError>, before: i64) {
+        // A renewal that landed, answered or not (its enrolment may fail after).
+        if self.own_expires_at_millis() != before {
+            self.note_return(before, self.clock.now_millis());
+        }
         let failing = match renewed {
             Ok(_) => false,
             Err(error) => self.own_expires_at_millis() == before && retryable(error),
@@ -109,11 +86,11 @@ impl Membership {
 }
 
 impl Membership {
-    /// Whether a renewal found this process's lease revoked since the last
-    /// call, and clears the mark: the node must let go of every shard it
+    /// Whether a renewal found this process's lease revoked, lapsed or its
+    /// register moved since the last call, and clears the mark: the node must let go of every shard it
     /// held, since a peer may hold them by now.
     pub fn take_revoked(&self) -> bool {
-        self.revoked_seen.swap(false, Ordering::AcqRel)
+        self.release_due.swap(false, Ordering::AcqRel)
     }
 }
 

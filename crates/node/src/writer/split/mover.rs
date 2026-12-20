@@ -81,6 +81,14 @@ impl WriterRole {
         unit: u32,
         whole_halves: bool,
     ) -> Result<SplitDone, String> {
+        if index.ebs {
+            // ALLOC: error path; one message.
+            return Err(format!(
+                "[{}][{unit}] {}",
+                index.name,
+                super::super::committers::NO_EBS_SPLIT
+            ));
+        }
         let publishing = self
             .publishing
             .as_ref()
@@ -102,9 +110,22 @@ impl WriterRole {
             ));
         }
         let parent = self.slot_or_open(index, unit).map_err(|e| e.reason)?;
-        let log_key = lock(&parent).key().clone();
+        let (log_key, ebs) = {
+            let slot = lock(&parent);
+            (slot.key().clone(), slot.ebs())
+        };
+        if ebs {
+            // The slot's mark decides as well as the index the caller gave.
+            // ALLOC: error path; one message.
+            return Err(format!(
+                "[{}][{unit}] {}",
+                index.name,
+                super::super::committers::NO_EBS_SPLIT
+            ));
+        }
         let pin = self
             .committer
+            .s3()
             .pin(&log_key, PIN_TTL, PIN_MAX_BLOBS)
             // ALLOC: error path; one message.
             .ok_or_else(|| format!("[{}][{unit}] is splitting already", index.name))?;
@@ -115,13 +136,13 @@ impl WriterRole {
             (unit, &log_key, whole_halves),
             &parent,
         );
-        self.committer.unpin(&log_key, pin);
+        self.committer.s3().unpin(&log_key, pin);
         let (done, last) = done?;
         // The halves' commits hold every record of the unit the log kept.
         if let Some(at) = last {
-            self.committer.on_published(&log_key, at);
+            self.committer.s3().on_published(&log_key, at);
         }
-        self.committer.forget(&log_key);
+        self.committer.s3().forget(&log_key);
         Ok(done)
     }
 
@@ -312,7 +333,7 @@ impl WriterRole {
             split,
             now_millis().saturating_add(ctx.forward_millis),
         );
-        let last = self.committer.last_position(log_key);
+        let last = self.committer.s3().last_position(log_key);
         let mut held = lock(parent);
         // ALLOC: one id a split.
         held.move_to(ctx.node.clone());
@@ -361,9 +382,10 @@ impl WriterRole {
     ) -> Result<(Option<Position>, u64), String> {
         let held = self
             .committer
+            .s3()
             .held_runs(log_key)
             .map_err(|e| e.to_string())?;
-        let own = self.committer.own_reader(&ctx.node);
+        let own = self.committer.s3().own_reader(&ctx.node);
         let mut replayed = 0u64;
         let end = read_tail(
             &own,

@@ -1990,6 +1990,7 @@ dependencies = [
 name = "oss-blob"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "getrandom 0.4.3",
  "hmac",
  "md-5",
@@ -2012,6 +2013,7 @@ dependencies = [
  "oss-testkit",
  "oss-transport",
  "oss-types",
+ "proptest",
 ]
 
 [[package]]
@@ -2171,6 +2173,7 @@ dependencies = [
  "oss-blob",
  "oss-format",
  "oss-testkit",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -2192,6 +2195,7 @@ dependencies = [
  "base64 0.22.1",
  "bcrypt",
  "bytes",
+ "crc32fast",
  "flate2",
  "h2",
  "h3",
@@ -2224,9 +2228,11 @@ dependencies = [
  "oss-ml",
  "oss-obs",
  "oss-query",
+ "oss-quorum-log",
  "oss-reader",
  "oss-replication",
  "oss-rest",
+ "oss-state",
  "oss-testkit",
  "oss-transport",
  "oss-types",
@@ -2296,6 +2302,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-quorum-log"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "getrandom 0.4.3",
+ "oss-testkit",
+]
+
+[[package]]
 name = "oss-reader"
 version = "0.1.0"
 dependencies = [
@@ -2358,6 +2373,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-state"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "oss-blob",
+]
+
+[[package]]
 name = "oss-testkit"
 version = "0.1.0"
 dependencies = [
@@ -2390,6 +2413,7 @@ name = "oss-writer"
 version = "0.1.0"
 dependencies = [
  "chunkjson",
+ "getrandom 0.4.3",
  "lucene-analysis",
  "lucene-codecs",
  "lucene-engine",
@@ -2402,8 +2426,10 @@ dependencies = [
  "oss-ext",
  "oss-format",
  "oss-meta",
+ "oss-quorum-log",
  "oss-rest",
  "oss-testkit",
+ "oss-transport",
  "oss-types",
  "rustix",
  "serde_json",

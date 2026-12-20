@@ -25,14 +25,14 @@ mod assemble_publishing;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_reader_store;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod assemble_running;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_writer;
 #[cfg(feature = "reader")]
 pub mod async_search;
 pub mod async_search_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod boot;
-#[cfg(feature = "writer")]
-mod bulk_extra;
 #[cfg(feature = "writer")]
 pub mod bulk_handler;
 #[cfg(feature = "writer")]
@@ -45,8 +45,6 @@ pub mod by_query;
 mod cat_help;
 #[cfg(feature = "writer")]
 pub mod cat_node_route;
-#[cfg(feature = "writer")]
-mod cat_nodeattrs;
 #[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
@@ -65,15 +63,25 @@ mod cluster_plugin_keys;
 #[cfg(feature = "writer")]
 pub mod cluster_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
-mod cluster_state_index;
-#[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod cluster_state_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod commit_push;
+#[cfg(feature = "reader")]
+mod copies_parts;
+pub mod copies_setting;
+#[cfg(feature = "reader")]
+pub mod copy_confirm;
+#[cfg(feature = "writer")]
+pub mod copy_gate;
+pub mod copy_tuning;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod core_settings;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod cost_header;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod cost_stats;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod cost_tap;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod create_settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -82,10 +90,18 @@ pub mod data_stream_route;
 pub mod departed;
 #[cfg(feature = "writer")]
 pub mod descriptor_routes;
+#[cfg(any(feature = "reader", feature = "writer"))]
+pub mod disk_class;
 #[cfg(feature = "writer")]
 pub mod doc_route;
 #[cfg(feature = "writer")]
 pub mod drain_gate;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub mod ebs_accept;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ebs_drain;
+#[cfg(feature = "reader")]
+pub mod ebs_repair;
 #[cfg(feature = "extensions")]
 pub mod extension_host;
 #[cfg(all(feature = "extensions", feature = "writer"))]
@@ -113,6 +129,7 @@ pub mod get_route;
 pub mod handlers;
 #[cfg(feature = "writer")]
 pub mod health_route;
+pub mod heartbeat_counts;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod held_announce;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -131,8 +148,6 @@ pub mod index_delete;
 mod index_recovery;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_route;
-#[cfg(feature = "writer")]
-mod index_segments;
 #[cfg(feature = "writer")]
 mod index_stats;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -166,8 +181,6 @@ pub mod knn_model_cache;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) mod knn_model_doc;
 #[cfg(all(feature = "reader", feature = "writer"))]
-pub(crate) mod knn_model_query;
-#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_refs;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_resident;
@@ -196,6 +209,8 @@ pub mod lease_view;
 #[cfg(feature = "writer")]
 pub mod lifecycle;
 pub mod lifecycle_bus;
+#[cfg(feature = "reader")]
+pub mod local_copy;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ltr_route;
 pub mod ltr_setting;
@@ -222,6 +237,8 @@ pub mod nested_setting;
 pub mod newest;
 #[cfg(feature = "reader")]
 pub mod newest_ask;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod node_gc;
 #[cfg(feature = "writer")]
 pub mod nodes_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -247,12 +264,17 @@ mod page_cache_disk;
 pub mod page_cache_setting;
 #[cfg(feature = "reader")]
 pub mod painless_setting;
+#[cfg(feature = "reader")]
+pub mod peer_blob;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod peer_source;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod pin_policy;
 #[cfg(feature = "writer")]
 pub mod pipeline_route;
 #[cfg(feature = "writer")]
 pub mod pit_route;
+pub mod platform_view;
 pub mod plugin_gates;
 #[cfg(feature = "writer")]
 pub mod plugin_proxy;
@@ -276,6 +298,11 @@ mod push_open;
 pub(crate) mod push_retry;
 #[cfg(feature = "writer")]
 pub mod push_sender;
+pub mod quorum_log_setting;
+#[cfg(feature = "writer")]
+pub mod quorum_peer;
+#[cfg(feature = "reader")]
+pub mod quorum_replica;
 #[cfg(feature = "writer")]
 pub mod read_forward;
 pub mod reader_ramp_setting;
@@ -292,6 +319,7 @@ pub mod resolve_route;
 pub mod restore_background;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod restore_settings;
+mod role;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod rollover_route;
 #[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
@@ -365,6 +393,8 @@ pub mod settings;
 pub mod settings_route;
 #[cfg(feature = "writer")]
 pub mod shard_matches;
+pub mod snapshot_ebs;
+pub mod snapshot_ebs_setting;
 #[cfg(feature = "writer")]
 pub(crate) mod snapshot_global_capture;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -384,6 +414,10 @@ pub mod split_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod sql_route;
 pub mod sql_setting;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod state_admin_route;
+#[cfg(feature = "reader")]
+pub mod state_role;
 #[cfg(feature = "writer")]
 pub mod stock_export_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
@@ -416,8 +450,6 @@ pub mod tail_push;
 pub mod tail_reader_link;
 #[cfg(feature = "writer")]
 pub mod tail_serve;
-#[cfg(feature = "writer")]
-mod tail_subscription;
 #[cfg(feature = "writer")]
 pub mod template_route;
 #[cfg(feature = "writer")]
@@ -458,9 +490,9 @@ pub mod warm_rate;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod warm_setting;
 #[cfg(feature = "writer")]
+pub(crate) mod write_log;
+#[cfg(feature = "writer")]
 pub mod writer;
-
-mod role;
 pub use role::{Role, enabled_roles};
 
 #[cfg(test)]

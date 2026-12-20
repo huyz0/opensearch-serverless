@@ -17,11 +17,14 @@ use oss_writer::publish::ShardPublisher;
 use crate::meta_registers::MetaRegisters;
 
 use super::BucketWiring;
-use super::gate::{Gate, Gates};
+use super::gate::Gates;
 use super::packs::{PackConfig, Packs};
 use oss_writer::publish::lazy::{LazyPublish, Policy, PublishAge};
 
 mod checkpoint_age;
+#[cfg(test)]
+mod copy_gates_tests;
+mod copy_gating;
 
 pub use checkpoint_age::CheckpointAge;
 
@@ -66,7 +69,24 @@ pub struct Publishing {
     packs: Option<Packs>,
     /// Shards with a staged commit, the register behind them.
     pending: Mutex<HashMap<Key, Pending>>,
+    /// The copy gates every publisher asks before a swap, once the node
+    /// installs them (docs/specs/ebs-copy-confirm).
+    copy_gates: OnceLock<Arc<crate::copy_gate::CopyGates>>,
+    /// Index uuids opened here on node disks, as their descriptors name them.
+    on_disks: copy_gating::OnDisks,
+    /// Whether this node publishes after copies: fixed when made, so the
+    /// kind of publish gate never changes under a publish in flight, and
+    /// nothing publishes before the copy gates are installed.
+    gated: bool,
+    /// On a node not made to publish after copies, the shards whose copy
+    /// gate was last found on (docs/specs/ebs-opt-in): while none is and the
+    /// cluster's mode is off, passes and flushes run as they always did.
+    on: Mutex<std::collections::HashSet<Key>>,
 }
+
+/// How many shards a pass publishes at once with copy gates on, at least:
+/// a shard waits on its holders, so one slow holder must not hold the rest.
+const GATED_PASS_THREADS: usize = 8;
 
 /// What a shard's staged commits cover, to be marked published when the
 /// register is written.
@@ -76,6 +96,8 @@ struct Pending {
     logged: Option<(ShardKey, Position)>,
     /// The highest sequence number they hold.
     through: i64,
+    /// When the oldest write they hold was marked.
+    since: u64,
 }
 
 /// By how much a shard's publish age is stretched: its index uuid in, the
@@ -118,6 +140,11 @@ impl Publishing {
             packs: None,
             // ALLOC: one entry a shard with a staged commit.
             pending: Mutex::new(HashMap::new()),
+            copy_gates: OnceLock::new(),
+            on_disks: Mutex::default(),
+            gated: false,
+            // ALLOC: one entry a shard whose index gates its copies.
+            on: Mutex::default(),
         }
     }
 
@@ -188,10 +215,14 @@ impl Publishing {
         logged: Option<(ShardKey, Position)>,
         max_seq_no: i64,
     ) {
+        // Read first: `unpublished` takes the lazy lock, then the pending.
+        let since = lock(&self.lazy).unpublished_since(key);
+        let since = since.unwrap_or_else(|| (self.clock)());
         let mut pending = lock(&self.pending);
         let held = pending.entry(key.clone()).or_insert(Pending {
             logged: None,
             through: -1,
+            since,
         });
         held.through = held.through.max(max_seq_no);
         held.logged = match (held.logged.take(), logged) {
@@ -220,6 +251,12 @@ impl Publishing {
         (logged, through)
     }
 
+    /// The highest sequence number `key`'s staged commits hold; `None` when
+    /// nothing is staged.
+    pub(super) fn staged_through(&self, key: &Key) -> Option<i64> {
+        lock(&self.pending).get(key).map(|held| held.through)
+    }
+
     /// The shards with a staged commit.
     pub(super) fn staged_keys(&self) -> Vec<Key> {
         // ALLOC: one key a shard with a staged commit, once a pass.
@@ -240,18 +277,6 @@ impl Publishing {
         self.stretch.set(stretch).is_ok()
     }
 
-    /// Held across taking `key`'s snapshot and publishing it: with packs on,
-    /// the shard's own gate, so shards publish together and share a pack;
-    /// else the one every shard shares.
-    pub(super) fn gate(&self, key: &Key) -> Gate<'_> {
-        self.gates.take(key, self.packs.is_some())
-    }
-
-    /// How many shards a pass may publish at once: 1 with packs off.
-    pub(super) fn pass_threads(&self) -> usize {
-        self.packs.as_ref().map_or(1, Packs::threads)
-    }
-
     /// A write reached `key`.
     pub(super) fn written(&self, key: &Key) {
         let now = (self.clock)();
@@ -270,6 +295,10 @@ impl Publishing {
             drop(lock(&dropped));
         }
         lock(&self.ages).remove(key);
+        lock(&self.on).remove(key);
+        if let Some(gates) = self.copy_gates.get() {
+            gates.forget_short(&key.0, key.1);
+        }
     }
 
     /// How long `key`'s index lets a write wait, from its settings.
@@ -300,6 +329,20 @@ impl Publishing {
         lock(&self.lazy).unpublished(key, max_seq_no) || lock(&self.pending).contains_key(key)
     }
 
+    /// How long `key`'s oldest unpublished write has waited, in
+    /// milliseconds; `None` when none waits or its index never publishes
+    /// by age (`index.refresh_interval` -1).
+    pub(super) fn waiting_millis(&self, key: &Key) -> Option<u64> {
+        if lock(&self.ages).get(key) == Some(&PublishAge::Never) {
+            return None;
+        }
+        // A staged commit's writes stay in the log until its register lands.
+        let staged = lock(&self.pending).get(key).map(|p| p.since);
+        let since = lock(&self.lazy).unpublished_since(key);
+        let since = since.into_iter().chain(staged).min()?;
+        Some((self.clock)().saturating_sub(since))
+    }
+
     /// `key` was published through `max_seq_no`.
     pub(super) fn published(&self, key: &Key, max_seq_no: i64) {
         lock(&self.lazy).published(key.clone(), max_seq_no);
@@ -323,6 +366,10 @@ impl Publishing {
         index: &str,
         run: impl FnOnce(&mut ShardPublisher, &str, u64) -> Result<T, String>,
     ) -> Result<T, String> {
+        if self.gated && self.copy_gates.get().is_none() {
+            // ALLOC: error path; one message.
+            return Err(String::from("copy gates not installed yet"));
+        }
         let known = lock(&self.publishers).get(key).map(Arc::clone);
         let publisher = match known {
             Some(publisher) => publisher,
@@ -354,6 +401,11 @@ impl Publishing {
             }
         };
         let mut publisher = lock(&publisher);
+        if let Some(gates) = self.copy_gates.get()
+            && !publisher.has_copy_gate()
+        {
+            publisher.copy_gate(Some(self.gate_for(gates, index, key)));
+        }
         publisher.use_staging(self.staging.as_ref().map(CheckpointAge::get));
         if let Some(packs) = &self.packs {
             let placement = packs.placement(
@@ -366,16 +418,5 @@ impl Publishing {
             publisher.use_packs(Some(placement));
         }
         run(&mut publisher, &self.node_id, (self.clock)())
-    }
-}
-
-impl super::WriterRole {
-    /// The checkpoint age this role stages commits for, when it publishes
-    /// and stages.
-    #[must_use]
-    pub fn checkpoint_age(&self) -> Option<CheckpointAge> {
-        self.publishing
-            .as_ref()
-            .and_then(Publishing::checkpoint_age)
     }
 }

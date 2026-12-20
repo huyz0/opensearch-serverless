@@ -47,7 +47,8 @@ pub trait Routes: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Core's refusal of an alias with no member for `purpose`.
+    /// Core's refusal of an alias with no member for `purpose`; a
+    /// `store_unavailable_exception` when the store did not answer the lookup.
     fn resolve(&self, name: &str, _purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
         Ok(self.index(name))
     }

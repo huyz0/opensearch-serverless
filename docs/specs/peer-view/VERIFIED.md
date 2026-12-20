@@ -9,10 +9,21 @@
 - AC-7: `an_idle_hour_with_peer_views_costs_what_the_table_says` (cluster, rows `lease.peer_view.idle.*`).
 - AC-8: `a_view_round_trips_and_a_truncated_or_oversized_one_is_refused` (transport).
 - AC-9: `a_peer_of_the_own_zone_is_chosen_first_and_never_this_node_or_a_revoked_one` and `the_handler_answers_the_view_it_holds_and_refuses_before_it_has_one` (node).
-- AC-10: `a_node_taking_its_view_from_a_peer_reads_the_store_less` (node, `tests/server/boot_peer_view.rs`).
-- AC-11: `the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused` (node config).
+- AC-10: `a_node_taking_its_view_from_a_peer_reads_the_store_less` (node, `tests/server/boot_peer_view.rs`): 2026-12-17, 30 s leases, 20 s window: 10 GETs with the setting against 16 without, 3 runs alike. At the 900 ms leases it used before, where a tick is a whole period, views are mostly refused and the two modes were within noise (54 to 94 against 84 to 100).
+- AC-11: `the_lease_peer_view_is_on_unless_set_off_and_a_bad_value_is_refused` (node config; on by default since 2026-12-18).
 - AC-12: `this_nodes_own_lease_is_in_the_adopted_view_and_it_is_not_reported_as_having_left` (cluster).
 - AC-13: `a_member_that_died_naming_epochs_is_dead_in_the_adopted_view_not_missing` (cluster).
 - AC-14: `a_view_that_is_not_newer_than_the_one_held_is_refused` and `a_clock_that_went_back_withholds_the_view_until_it_is_replaced` (cluster).
 - AC-15: `a_repeated_or_malformed_id_in_a_pulled_view_is_dropped` (cluster).
 - AC-16: `an_idle_hour_with_nodes_ticking_spread_over_the_period_costs_what_the_table_says` (cluster, row `lease.peer_view.idle.spread_others_gets_per_hour`).
+- AC-17: `a_view_with_a_copy_that_runs_out_before_the_next_refresh_is_refused_for_the_store` (cluster, `tests/leases/peer_view_refusals.rs`).
+- AC-18: `an_expired_or_revoked_lease_in_a_pulled_view_is_dropped_and_a_long_list_refused` (cluster: the lapsed copy and the left-out member).
+- AC-19: `a_view_read_before_a_dead_notice_or_showing_dead_a_member_held_live_is_refused` (cluster, `tests/leases/peer_view_refusals.rs`).
+- AC-20: `an_idle_hour_with_peer_views_costs_what_the_table_says` and `an_idle_hour_with_nodes_ticking_spread_over_the_period_costs_what_the_table_says` assert it on every refresh (cluster).
+- AC-21: `the_first_pull_of_a_refresh_asks_the_digest_writer` (cluster, `tests/leases/peer_view_refusals.rs`) and `the_digest_writer_is_asked_first_only_from_its_own_zone` (node, `src/lease_view.rs`).
+- Planted 2026-12-17: dropping the lapsed-copy check, the left-out/dead check, the dead-notice check or the half-lifetime floor each turned a test above red.
+- Booted fleets (not an AC, provisional): `crates/node/tests/peer_view_procs.rs` (ignored, run by hand 2026-12-17; zone-loss-takeover RESULTS Z36): members reads a minute 185 off against 137 on at 12 nodes, 189 against 102 at 20, transport +170 KB and +440 KB a minute.
+- AC-22: `a_digest_writer_that_stops_answering_views_delays_no_renewal` (node, `tests/peer_view_procs.rs`): 2026-12-18, gaps 20.0 to 20.1 s, the stopped writer's zone peer 21.1 s; a planted 30 s pull deadline turned it red.
+- AC-23: `each_view_count_adds_apart_in_order` (cluster, `src/lease/reads.rs`), `a_view_with_a_copy_that_runs_out_before_the_next_refresh_is_refused_for_the_store` (cluster, `tests/leases/peer_view_refusals.rs`) and `members_reads_show_by_reason_once_set` (node, `src/cost_stats_tests.rs`).
+- With the setting on (2026-12-18, the default changed locally to true, not committed): the node lib tests, the `server` and `roles` binaries and every boot group of the chain (ebs, zone loss, zone verdict, frozen processes, takeovers, heartbeat, the peer view processes) ran; all passed but the three tests that pin the off default or compare against it (`the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused`, `each_moved_knob_is_registered_and_its_default_is_the_environments`, `a_node_taking_its_view_from_a_peer_reads_the_store_less`).
+- AC-24: `a_pulled_view_crosses_the_wire_compressed_and_reads_back_whole` (node, `src/lease_view/wire_tests.rs`): 100 members over a real socket, the answer frame counted by the client's tap; red with the pull uncompressed (27,313 wire bytes for a 27,288-byte view), green compressed. Booted 20-node fleets (2026-12-19, provisional, zone-loss-takeover RESULTS Z37): the view's extra transport 437.9 KB a minute before, 79.1 after; members reads unchanged (102.3, 103.0).

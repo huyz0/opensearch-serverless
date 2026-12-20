@@ -15,6 +15,7 @@ impl NodeConfig {
                 .unwrap_or_else(|| default.to_owned())
         };
         let node_id = required("OSS_NODE_ID")?;
+        let state_role = local_copy::state_role::read(&or, &node_id)?;
         let store = StoreChoice::read(&required)?;
         let (base, branch) = store::deployment(&get)?;
         let http = or("OSS_HTTP_ADDR", "127.0.0.1:9200")
@@ -47,7 +48,7 @@ impl NodeConfig {
             other => Err(format!("{key} is [{other}], not true or false")),
         };
         let janitor_every_millis = bounded("OSS_JANITOR_EVERY_MS", "60000", 1, u64::MAX)?;
-        let lease_peer_view = flag("OSS_LEASE_PEER_VIEW", "false")?;
+        let lease_peer_view = flag("OSS_LEASE_PEER_VIEW", "true")?;
         let janitor_dry_run = flag("OSS_JANITOR_DRY_RUN", "false")?;
         let buckets_enabled = flag("OSS_BUCKETS_ENABLED", "false")?;
         let snapshots = snapshots::read(&flag, &or)?;
@@ -113,18 +114,7 @@ impl NodeConfig {
         let proactive_reapers = bounded("OSS_PROACTIVE_REAPERS", "2", 1, 16)?;
         let proactive_max_concurrent = bounded("OSS_PROACTIVE_MAX_CONCURRENT", "16", 1, 64)?;
         let tombstone_sweep_millis = bounded("OSS_TOMBSTONE_SWEEP_MS", "3600000", 0, 604_800_000)?;
-        let orphan_slice_budget = ORPHAN_SLICE_BUDGET
-            .parse(&or(
-                "OSS_ORPHAN_SLICE_BUDGET",
-                &ORPHAN_SLICE_BUDGET.default().to_string(),
-            ))
-            .map_err(|e| format!("OSS_ORPHAN_SLICE_BUDGET: {e}"))?;
-        let orphan_slice_millis = ORPHAN_SLICE_INTERVAL_MILLIS
-            .parse(&or(
-                "OSS_ORPHAN_SLICE_MS",
-                &ORPHAN_SLICE_INTERVAL_MILLIS.default().to_string(),
-            ))
-            .map_err(|e| format!("OSS_ORPHAN_SLICE_MS: {e}"))?;
+        let (orphan_slice_budget, orphan_slice_millis) = orphans::read(&or)?;
         let proactive_pass_millis = bounded("OSS_PROACTIVE_PASS_MS", "60000", 1, 3_600_000)?;
         let search_shard_action = flag("OSS_SEARCH_SHARD_ACTION", "true")?;
         let search_shard_max_lease_age_millis = bounded(
@@ -164,9 +154,16 @@ impl NodeConfig {
             edge: edge::read(&get, &bounded)?,
             tuning: page_cache::read_tuning(page_cache.is_some(), &bounded, &flag)?,
             page_cache,
+            local_copy: local_copy::read(&or, &bounded)?,
+            peer_reads: local_copy::serving(&or, &bounded)?,
+            quorum_log: local_copy::quorum(&or, &bounded)?,
+            state_role,
+            zone: roles::zone(&get),
+            publish_after_copies: copy_gate::read(&or, &bounded)?,
             roles,
-            orphan_slice_budget: usize::try_from(orphan_slice_budget).unwrap_or(0),
-            orphan_slice_millis: u64::try_from(orphan_slice_millis).unwrap_or(u64::MAX),
+            orphan_slice_budget,
+            orphan_slice_millis,
+            orphan_register_slice_budget: 0,
             janitor_dry_run,
             branch_drain_seconds: 0,
             janitor_checkpoints: oss_janitor::settings::CHECKPOINTS.default(),

@@ -8,9 +8,10 @@ use std::collections::HashSet;
 
 use lucene_store::Directory;
 
+use oss_blob::BlobStore;
 use oss_format::{CommitManifest, ShardHead, ShardRef};
 use oss_writer::bulk::IndexInfo;
-use oss_writer::takeover::{FileAt, restore_files, restore_value};
+use oss_writer::takeover::{FileAt, Reads, restore_files_as, restore_value_as};
 
 use super::super::hibernate::Slept;
 use super::super::prepare::standby::Standby;
@@ -22,6 +23,14 @@ use super::{HeadOpener, WriterRole};
 /// shard opens from the whole commit.
 pub const WARM_FETCH_MAX_BYTES: u64 = 64 << 20;
 
+/// Where a hand-over's open reads: the shard, the commit register (its
+/// bytes and generation) and, for a shard on node disks, its local copies.
+pub(super) type HandedReads<'a, 'b> = (
+    &'a ShardRef<'b>,
+    Option<(Vec<u8>, u64)>,
+    Option<&'a dyn BlobStore>,
+);
+
 /// A head another node handed to this process: the head read, the term it
 /// was prepared at, and the standby restored then, when the head is at that
 /// term plus one.
@@ -32,6 +41,8 @@ pub(in crate::writer) struct Transferred {
     /// The commit register (its bytes and generation) when the old holder's
     /// word named the standby's generation, so it is not read.
     pub(in crate::writer) register: Option<(Vec<u8>, u64)>,
+    /// The node that asked to prepare it: the old holder.
+    pub(in crate::writer) from: Option<String>,
 }
 
 impl HeadOpener {
@@ -158,11 +169,13 @@ impl HeadOpener {
             return None;
         }
         let standby = role.take_standby(&index.uuid, shard);
+        let from = role.prepared_from(&index.uuid, shard);
         Some(Transferred {
             head,
             prepared_term,
             standby,
             register: None,
+            from,
         })
     }
 
@@ -171,7 +184,9 @@ impl HeadOpener {
     /// generation: the files the standby holds are copied, the rest fetched,
     /// when the commit was written at the prepared term, builds on the
     /// standby's generation and adds at most [`WARM_FETCH_MAX_BYTES`];
-    /// otherwise the whole commit is restored.
+    /// otherwise the whole commit is restored. With `local` (a shard on node
+    /// disks, its commit kept there first) every file is read from those
+    /// local copies alone, one read a run of touching files.
     ///
     /// # Errors
     ///
@@ -183,7 +198,7 @@ impl HeadOpener {
         (index, shard): (&IndexInfo, u32),
         transferred: Transferred,
         opening: Opening<'_>,
-        (at, register): (&ShardRef<'_>, Option<(Vec<u8>, u64)>),
+        (at, register, local): HandedReads<'_, '_>,
     ) -> Result<(), String> {
         let term = transferred.head.term;
         let Some((bytes, generation)) = register else {
@@ -205,7 +220,10 @@ impl HeadOpener {
         role.note_transfer_open(plan.is_some());
         // ALLOC: one buffer a shard opened, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let store = self.store.as_ref();
+        let (store, reads) = match local {
+            Some(local) => (local, Reads::Runs),
+            None => (self.store.as_ref(), Reads::Spans),
+        };
         let adopt = Some((bytes.as_slice(), generation));
         let fill = |dir: &lucene_store::ByteBuffersDirectory| {
             match (&plan, &transferred.standby) {
@@ -218,10 +236,18 @@ impl HeadOpener {
                         dir.copy_from(&standby.dir, name, name)
                             .map_err(|e| e.to_string())?;
                     }
-                    restore_files(store, fetch, dir, &mut buf)
+                    restore_files_as(store, fetch, dir, &mut buf, reads)
                 }
-                _ => restore_value(store, &self.base, at, &bytes, generation, dir, &mut buf)
-                    .map(|_| ()),
+                _ => restore_value_as(
+                    store,
+                    &self.base,
+                    at,
+                    (&bytes, generation),
+                    dir,
+                    &mut buf,
+                    reads,
+                )
+                .map(|_| ()),
             }
             .map_err(|e| e.to_string())
         };

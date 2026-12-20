@@ -25,7 +25,11 @@
 
 pub mod lease;
 pub use lease::early_revoke;
+pub mod copies;
 pub mod heads;
+pub mod holdings;
+pub mod log_ensemble;
+pub mod pins;
 pub mod placement;
 pub mod provider;
 pub mod routing;
@@ -36,6 +40,6 @@ mod error;
 
 pub use error::ClusterError;
 pub use lease::{
-    ConnectProbe, DeadReadPolicy, EarlyRevoke, LeaseClock, LeaseConfig, LivenessOracle, Membership,
-    MembershipDelta, Refreshed, SystemClock, TcpProbe, Verdict,
+    ConnectProbe, DeadReadPolicy, EarlyRevoke, LeaseClock, LeaseConfig, LeaseRead, LeaseReadCounts,
+    LivenessOracle, Membership, MembershipDelta, Refreshed, SystemClock, TcpProbe, Verdict,
 };

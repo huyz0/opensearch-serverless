@@ -10,7 +10,7 @@ tools must stay outside these prefixes.
 
 ## Crate map
 
-Dependencies point downward only (`scripts/check-layering.py`): `oss-types`, `oss-mem`, `oss-testkit` (layer 0) ← `oss-blob`, `oss-format`, `oss-rest`, `oss-transport` (1, siblings) ← `oss-meta`, `oss-cluster`, `oss-doc` (2, siblings) ← `oss-reader`, `oss-writer`, `oss-janitor` (3, siblings that never depend on each other) ← `oss-coordinator` (4) ← `oss-node` (5) ← `oss-compat` (6). The graph below is generated from `cargo metadata` by `scripts/gen-crate-map.py`; dashed edges are optional (a role behind its Cargo feature). CI fails when it is stale.
+Dependencies point downward only (`scripts/check-layering.py`): `oss-types`, `oss-mem`, `oss-testkit` (layer 0) ← `oss-blob`, `oss-format`, `oss-rest`, `oss-transport` (1, siblings) ← `oss-meta`, `oss-cluster`, `oss-doc`, `oss-quorum-log` (2, siblings) ← `oss-reader`, `oss-writer`, `oss-janitor` (3, siblings that never depend on each other) ← `oss-coordinator` (4) ← `oss-node` (5) ← `oss-compat` (6). The graph below is generated from `cargo metadata` by `scripts/gen-crate-map.py`; dashed edges are optional (a role behind its Cargo feature). CI fails when it is stale.
 
 <!-- crate-map:start -->
 ```mermaid
@@ -66,9 +66,11 @@ graph TD
     oss-node -.-> oss-ml
     oss-node --> oss-obs
     oss-node -.-> oss-query
+    oss-node -.-> oss-quorum-log
     oss-node -.-> oss-reader
     oss-node -.-> oss-replication
     oss-node -.-> oss-rest
+    oss-node -.-> oss-state
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer
@@ -79,6 +81,7 @@ graph TD
     oss-plugin-sdk --> oss-ext
     oss-plugin-sdk-echo --> oss-plugin-sdk
     oss-query
+    oss-quorum-log
     oss-reader --> oss-blob
     oss-reader --> oss-cluster
     oss-reader --> oss-doc
@@ -91,6 +94,7 @@ graph TD
     oss-rest --> chunkjson
     oss-rest --> oss-mem
     oss-rest --> oss-obs
+    oss-state --> oss-blob
     oss-testkit
     oss-transport --> oss-mem
     oss-transport --> oss-obs
@@ -102,6 +106,7 @@ graph TD
     oss-writer --> oss-ext
     oss-writer --> oss-format
     oss-writer --> oss-meta
+    oss-writer --> oss-quorum-log
     oss-writer --> oss-rest
     oss-writer --> oss-types
     oss-xmldsig
@@ -122,6 +127,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 | `oss-format` | the Java shell's blob formats (segment blobs, node packs, commit descriptors) | [crates/format](../crates/format/README.md) |
 | `oss-rest` | HTTP server, streaming bodies, routing | [crates/rest](../crates/rest/README.md) |
 | `oss-meta` | names, index descriptors and tombstones on registers | [crates/meta](../crates/meta/README.md) |
+| `oss-quorum-log` | the replica of a node's quorum write log (EBS indices): segmented journal, seal floors, incarnation id | [crates/quorum-log](../crates/quorum-log/README.md) |
 | `oss-transport` | OpenSearch's native transport wire, spoken with Java nodes | [crates/transport](../crates/transport/README.md) |
 | `oss-cluster` | fleet membership by node leases, placement computed from them, and document routing | [crates/cluster](../crates/cluster/README.md) |
 | `oss-reader` | published-commit reads, page cache, query phase | [crates/reader](../crates/reader/README.md) |

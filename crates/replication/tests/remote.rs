@@ -164,3 +164,41 @@ fn an_idle_remote_makes_no_request() {
         "an idle remote",
     );
 }
+
+// docs/specs/ebs-accept AC-3
+#[test]
+fn an_ebs_leader_is_refused_by_its_setting_or_its_format() {
+    let emulator = Arc::new(Emulator::new(64 << 20, 1));
+    let store = Arc::clone(&emulator) as Arc<dyn BlobStore>;
+    let descriptors =
+        DescriptorStore::new(Arc::clone(&store), BASE, DeleteMode::Conditional).unwrap();
+    let set = IndexRecord {
+        settings: br#"{"index.serverless.storage.mode":"ebs"}"#,
+        ..IndexRecord::new("set", UUID, 1)
+    };
+    let marked = IndexRecord {
+        format: oss_format::EBS_FORMAT,
+        ..IndexRecord::new("marked", UUID, 1)
+    };
+    for record in [&set, &marked] {
+        descriptors
+            .create(record, 1, &mut vec![0u8; 1 << 16])
+            .unwrap();
+    }
+    descriptors
+        .create(
+            &IndexRecord::new("plain", UUID, 1),
+            1,
+            &mut vec![0u8; 1 << 16],
+        )
+        .unwrap();
+    let remote = RemoteStore::new(store, BASE).unwrap();
+    for name in ["set", "marked"] {
+        assert_eq!(
+            remote.index_descriptor(name).unwrap_err(),
+            RemoteError::OnNodeDisks,
+            "{name}"
+        );
+    }
+    assert!(remote.index_descriptor("plain").is_ok());
+}

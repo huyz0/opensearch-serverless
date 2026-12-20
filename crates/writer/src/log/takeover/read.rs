@@ -16,7 +16,7 @@ use oss_format::{
 };
 
 use super::{NodeLogTakeover, TakeoverError};
-use crate::log::{LogError, NodeLogStore, Position, lease_slot};
+use crate::log::{LogError, NodeLogStore, Position};
 
 /// How a reader keeps bodies it read whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,8 +83,7 @@ impl NodeLogTakeover {
     pub fn max_seq_no_of(&self, shard: &ShardKey) -> Result<i64, TakeoverError> {
         let fenced = self.fenced()?;
         let mut max = UNASSIGNED_SEQ_NO;
-        for entry in &self.epochs {
-            let epoch = lease_slot(entry.epoch);
+        for epoch in self.order(&fenced) {
             let Some(Some(last)) = fenced.last_headers.get(&epoch) else {
                 continue;
             };
@@ -155,8 +154,7 @@ impl NodeLogTakeover {
         each: &mut Consumer<'_, E>,
     ) -> Result<(), E> {
         let fenced = self.fenced()?;
-        for entry in &self.epochs {
-            let epoch = lease_slot(entry.epoch);
+        for epoch in self.order(&fenced) {
             if after.is_some_and(|a| epoch < a.epoch) {
                 continue;
             }
@@ -243,7 +241,21 @@ impl NodeLogTakeover {
         through: Option<i64>,
         each: &mut Consumer<'_, E>,
     ) -> Result<(), E> {
+        if self.is_quorum() {
+            // A quorum log's epochs are known only once fenced.
+            self.fenced()?;
+        }
+        let mut reach = None;
         for run in runs {
+            if reach.is_none_or(|to| run.from > to) {
+                // A read covers this run and the next ones while the gaps
+                // between them stay small: a few other entries' bytes cost
+                // less than a round trip each, a long gap more.
+                let to = reach_of(runs, run);
+                self.entries()
+                    .reading_run(epoch, OrdinalRange { from: run.from, to });
+                reach = Some(to);
+            }
             for ordinal in run.from..=run.to {
                 let Some(header) = self.header(epoch, ordinal, last)? else {
                     continue;
@@ -268,10 +280,7 @@ impl NodeLogTakeover {
                             NodeLogStore::parse_slice(body, slice).map_err(TakeoverError::Log)?
                         }
                         None => {
-                            read = self
-                                .log
-                                .read_slice(epoch, &header, slice)
-                                .map_err(TakeoverError::Log)?;
+                            read = self.entries().read_slice(epoch, &header, slice)?;
                             read.as_slice()
                         }
                     };
@@ -299,7 +308,7 @@ impl NodeLogTakeover {
         if let Some(kept) = locked(&self.headers).get(&(epoch, ordinal)) {
             return Ok(Some(Arc::clone(kept)));
         }
-        match self.log.read_entry(epoch, ordinal)? {
+        match self.entries().read_entry(epoch, ordinal)? {
             None => Ok(None),
             Some(NodeLogEntry::Records(header)) => {
                 let header = Arc::new(header);
@@ -357,7 +366,7 @@ impl NodeLogTakeover {
             bodies.since.get_or_insert(now);
             slot
         };
-        match self.log.read_body(epoch, header) {
+        match self.entries().read_body(epoch, header) {
             Ok(body) => {
                 let body = Arc::new(body);
                 *slot = Some(Arc::clone(&body));
@@ -370,7 +379,7 @@ impl NodeLogTakeover {
                     bodies.kept.remove(&key);
                     bodies.bytes = bodies.bytes.saturating_sub(length);
                 }
-                Err(TakeoverError::Log(e))
+                Err(e)
             }
         }
     }
@@ -388,4 +397,21 @@ impl NodeLogTakeover {
     pub fn kept_body_bytes(&self) -> u64 {
         locked(&self.bodies).bytes
     }
+}
+
+/// The most entries of other shards a take's read covers between two
+/// runs of its shard.
+const MAX_GAP: u64 = 16;
+
+/// The end of `run` and of the runs after it in `runs` that each start
+/// within [`MAX_GAP`] entries of the one before.
+fn reach_of(runs: &[OrdinalRange], run: &OrdinalRange) -> u64 {
+    let mut to = run.to;
+    for next in runs.iter().filter(|r| r.from > run.to) {
+        if next.from.saturating_sub(to) > MAX_GAP.saturating_add(1) {
+            break;
+        }
+        to = to.max(next.to);
+    }
+    to
 }

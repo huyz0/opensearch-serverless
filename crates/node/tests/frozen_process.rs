@@ -7,10 +7,10 @@
 mod suite_rig;
 
 use std::net::SocketAddr;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use suite_rig::{Cluster, Reply, wait_for};
+use suite_rig::{Cluster, Reply, spawn_listening, wait_for};
 
 const TTL_MS: u64 = 3_000;
 
@@ -47,20 +47,12 @@ impl Drop for Proc {
     }
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
-}
-
 fn spawn(cluster: &Cluster, id: &str) -> Proc {
     // The process reads its lease lifetime from the register, not the environment.
     cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
     let (endpoint, bucket, region, access, secret) = cluster.store();
-    let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
-    let child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oss-node"));
+    command
         .env("OSS_NODE_ID", id)
         .env("OSS_STORE", "s3")
         .env("OSS_S3_ENDPOINT", endpoint)
@@ -68,15 +60,10 @@ fn spawn(cluster: &Cluster, id: &str) -> Proc {
         .env("OSS_S3_REGION", region)
         .env("OSS_S3_ACCESS_KEY", access)
         .env("OSS_S3_SECRET_KEY", secret)
-        .env("OSS_HTTP_ADDR", http.to_string())
-        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
         .env("OSS_MEMORY_BYTES", "8589934592")
         .env("OSS_TAIL_OVERLAY", "true")
-        .env("OSS_REFRESH_VISIBILITY", "everywhere")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the node binary starts");
+        .env("OSS_REFRESH_VISIBILITY", "everywhere");
+    let (child, http) = spawn_listening(command, id);
     let proc = Proc { child, http };
     wait_for("the process answers", 30, || {
         std::net::TcpStream::connect(http).is_ok()

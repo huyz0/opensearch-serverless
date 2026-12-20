@@ -16,6 +16,7 @@
 pub mod branch;
 mod children;
 pub mod chunk;
+pub mod copy;
 pub mod cost;
 #[cfg(feature = "emulator")]
 pub mod emulator;
@@ -47,9 +48,10 @@ mod usage_store;
 pub mod versions;
 
 pub use chunk::{ChunkSink, ChunkSource, SliceSource};
+pub use copy::{LocalFirst, RelayCopier, ShardCopier};
 #[cfg(feature = "emulator")]
 pub use emulator::Emulator;
-pub use error::{BlobError, BlobResult};
+pub use error::{BlobError, BlobResult, NO_HOLDER};
 pub use export_store::ExportStore;
 pub use fs::FsStore;
 pub use hedge_delay::HedgeDelay;

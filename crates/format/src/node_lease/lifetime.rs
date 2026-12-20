@@ -1,4 +1,4 @@
-//! A lease's `lifetime_millis` (docs/specs/host-loss-writes): the lifetime
+//! A lease's `lifetime_millis` (docs/specs/zone-loss-takeover): the lifetime
 //! the writer stamped on this renewal, so a peer reads when the lease was
 //! last renewed as the expiry minus this, not minus its own lease time. The
 //! Rust node's own field: the Java skips it as unknown

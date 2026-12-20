@@ -40,7 +40,8 @@ impl WriterRole {
     ///
     /// # Errors
     ///
-    /// Core's refusal of an alias with no member for `purpose`.
+    /// Core's refusal of an alias with no member for `purpose`; a
+    /// `store_unavailable_exception` when the store did not answer the lookup.
     pub fn resolve_index(
         &self,
         name: &str,
