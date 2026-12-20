@@ -86,6 +86,12 @@ impl Node {
             .map(|age| age.get())
     }
 
+    /// The window a write forwarded to a gone owner waits for the next one,
+    /// which follows the cluster register; `None` on a node not running.
+    pub fn write_hold(&self) -> Option<std::time::Duration> {
+        self.running.as_ref().map(|r| r.role.hold_window())
+    }
+
     /// The local copies' rates in force, reader's and holder's, which
     /// follow the cluster register; `None` on a node keeping no copies.
     #[cfg(all(feature = "reader", feature = "coordinator"))]

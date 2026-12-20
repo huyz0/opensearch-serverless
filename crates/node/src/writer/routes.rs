@@ -62,6 +62,13 @@ pub trait Routes: Send + Sync {
     /// Who owns `shard` of `index`, asked when this node does not hold it.
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner;
 
+    /// Who would own `shard` of `index` with node `left_out` left out of
+    /// placement: where a group goes when that owner's lease ran out while
+    /// the view still names it. A route without placement names this node.
+    fn owner_without(&self, _index: &IndexInfo, _shard: u32, _left_out: &str) -> Owner {
+        Owner::Local
+    }
+
     /// Sends a group to the node that owns its shard, once, and answers
     /// each item's outcome in the group's order.
     fn forward(

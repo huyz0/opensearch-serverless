@@ -24,6 +24,8 @@ struct Dying {
     sent: Mutex<Vec<String>>,
     kind: &'static str,
     reason: &'static str,
+    /// Where placement names without the peer; this node when none.
+    without: Option<&'static str>,
 }
 
 impl Routes for Dying {
@@ -37,6 +39,11 @@ impl Routes for Dying {
         } else {
             Owner::Local
         }
+    }
+
+    fn owner_without(&self, _: &IndexInfo, _: u32, _: &str) -> Owner {
+        self.without
+            .map_or(Owner::Local, |node| Owner::Node(node.to_owned()))
     }
 
     fn forward(&self, node: &str, _: &IndexInfo, _: u32, group: &[Planned<'_>]) -> Vec<ItemResult> {
@@ -59,6 +66,16 @@ fn run(
     kind: &'static str,
     reason: &'static str,
 ) -> (ItemResult, Arc<Dying>, Duration) {
+    run_placed(window, named, (kind, reason), None)
+}
+
+/// As [`run`], placement naming `without` when the peer is left out.
+fn run_placed(
+    window: Option<&str>,
+    named: usize,
+    (kind, reason): (&'static str, &'static str),
+    without: Option<&'static str>,
+) -> (ItemResult, Arc<Dying>, Duration) {
     let c = cluster();
     let one = first_writer(&c);
     let calls = Arc::new(AtomicUsize::new(0));
@@ -74,6 +91,7 @@ fn run(
         sent: Mutex::new(Vec::new()),
         kind,
         reason,
+        without,
     });
     let kept = Arc::clone(&routes);
     let two = node_routed(&c, "node-2", 2, true, Some(take), move |_| kept);
@@ -126,27 +144,24 @@ fn a_group_whose_owner_was_unreached_waits_for_the_new_owner() {
     assert_eq!(*routes.sent.lock().expect("lock"), ["peer", "peer"]);
 }
 
-// docs/specs/host-loss-writes: an owner whose lease ran out by this node's
-// clock is not marked departed, so the view can still place the shard on it.
-// The group waits for the view to name the next owner instead of this node
-// taking the shard: taken here, it would be held away from the owner its
-// readers tell (docs/specs/reader-held-shards AC-7).
+// docs/specs/host-loss-writes AC-9: an owner whose lease ran out by this
+// node's clock is not marked departed, so the view can still place the shard
+// on it. The group goes where placement names without it, not to this node:
+// taken here, the shard would sit away from the next owner its readers tell
+// (docs/specs/reader-held-shards AC-7). With placement naming this node, it
+// is taken here.
 #[test]
-fn a_group_whose_owner_lapsed_waits_for_the_view_to_name_the_next_owner() {
-    let lapsed = "the owner's lease ran out";
-    let (result, routes, _) = run(Some("10000"), 3, "owner_gone_exception", lapsed);
-    assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");
-    assert_eq!(
-        *routes.sent.lock().expect("lock"),
-        ["peer", "peer"],
-        "sent again once the pause passed, not taken while the view named the peer"
-    );
-    let (result, routes, _) = run(None, usize::MAX, "owner_gone_exception", lapsed);
+fn a_group_whose_owner_lapsed_goes_where_placement_names_without_it() {
+    let lapsed = ("owner_gone_exception", "the owner's lease ran out");
+    let (result, routes, _) = run_placed(None, usize::MAX, lapsed, Some("next"));
     assert!(
         matches!(result, ItemResult::Failed { status: 503, .. }),
-        "{result:?}"
+        "the next owner answered as gone too: {result:?}"
     );
-    assert_eq!(*routes.sent.lock().expect("lock"), ["peer"], "asked once");
+    assert_eq!(*routes.sent.lock().expect("lock"), ["peer", "next"]);
+    let (result, routes, _) = run_placed(None, usize::MAX, lapsed, None);
+    assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");
+    assert_eq!(*routes.sent.lock().expect("lock"), ["peer"], "taken here");
 }
 
 // AC-12
@@ -225,6 +240,7 @@ fn a_node_holds_no_more_groups_than_its_cap_and_fails_the_rest_at_once() {
         sent: Mutex::new(Vec::new()),
         kind: "unavailable_shards_exception",
         reason: REFUSED,
+        without: None,
     });
     let kept = Arc::clone(&routes);
     let two = node_routed(&c, "node-2", 2, true, Some(take), move |_| kept);

@@ -33,12 +33,13 @@ Not changed: forwards whose request may have been sent are never re-sent. Early 
 - AC-6: a renewal writes the lifetime it stamped; a lease without it is written byte for byte as before; a value that is not a positive whole number reads as not said; the Java reads every such lease and keeps its expiry; early revoke judges a lease by its own stamp.
 - AC-7: the setting is dynamic, on by default, and the register turns it off and on again.
 - AC-8: a call that timed out after its request was sent, given up or at its deadline, leaves its socket out of the pool: the next call to that peer goes out on a fresh socket and is answered, calls already on the old socket still get their answers or are ended at once when the peer is closed as dead, and the old socket closes once its last call ends.
+- AC-9: a group refused as gone by an owner whose lease ran out, while this node's view still places the shard on that owner, goes where placement names over the view with that owner left out: to the next owner, which takes the shard where its readers tell it (docs/specs/reader-held-shards AC-7), or taken here when placement names this node. One placement over the leases held, no store request. Test `write_hold::a_group_whose_owner_lapsed_goes_where_placement_names_without_it`; booted, `held_readers_wired`.
 
 ## S3 request budget
 
 None added while the fleet is healthy. The give-up reads only the lease view the node holds: one in-memory view scan every 250 ms for each forward still waiting after 250 ms. The lease field rides the renewal already written, about 26 bytes of the 2 KiB bound.
 
-A forward that gives up as `Lapsed` is answered as an owner gone, so the hold's re-placement reaches `take_after_refusal`, which reads the shard head (and takes the shard if the owner's lease is really gone). For a dead owner that is the takeover's own read. For a live owner it happens only while this node's view is stale, or its clock is ahead by more than a 32nd of the lease lifetime. In that case the cost is one head read per held group per hold attempt, at most about 10 attempts in the 10 s window (250 ms pauses doubling to 2 s), across at most `serverless.write.hold_max_groups` (32) groups at once. It ends at the next view refresh. Before this change those writes were sent to the owner with no store request.
+A forward that gives up as `Lapsed` is answered as an owner gone. While this node's view still places the shard on that owner, the group goes at once to the owner placement names with it left out (no store request); that node, or this one when it is named, reaches `take_after_refusal`, which reads the shard head (and takes the shard if the owner's lease is really gone). For a dead owner that is the takeover's own read. For a live owner it happens only while this node's view is stale, or its clock is ahead by more than a 32nd of the lease lifetime. In that case the cost is one head read per held group per hold attempt, at most about 10 attempts in the 10 s window (250 ms pauses doubling to 2 s), across at most `serverless.write.hold_max_groups` (32) groups at once. It ends at the next view refresh. Before this change those writes were sent to the owner with no store request.
 
 ## Switch
 
@@ -47,5 +48,5 @@ A forward that gives up as `Lapsed` is answered as an owner gone, so the hold's 
 ## Risks
 
 - A forward already sent whose owner the view then shows gone (a stale view, or a revoke of a live node) ends as a timeout. The owner may still apply and acknowledge it, so the client sees a 503 for a write that landed. The forward timeout has the same outcome later. The system never re-sends it, but a client retry of an auto-id document can duplicate it, as after any timeout.
-- A node whose own view stops refreshing reads a live owner as lapsed. Its writes then go to the takeover's head read, which finds the lease renewed. The conditional writes keep this correct.
+- A node whose own view stops refreshing reads a live owner as lapsed. Its writes then go to the takeover's head read on the next owner placement names without it, which finds the lease renewed. The conditional writes keep this correct.
 - A host that accepts TCP and stalls the handshake past the forward's deadline still costs that deadline on the first send. The hold's own resends are capped by its window.

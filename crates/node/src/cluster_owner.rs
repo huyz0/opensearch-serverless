@@ -11,12 +11,10 @@ use std::sync::Arc;
 use oss_cluster::placement::{ShardKey, owner, takes_shards};
 use oss_format::NodeLease;
 use oss_rest::Exception;
-use oss_transport::actions::placement::{
-    HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
-};
+use oss_transport::actions::placement::{HandedResponse, PrepareRequest, PrepareResponse};
 use oss_transport::actions::read::GetRequest;
 use oss_transport::actions::tail::ShardRef;
-use oss_transport::actions::write::{BulkRequest, BulkResponse};
+use oss_transport::actions::write::BulkRequest;
 use oss_transport::client::CallError;
 use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose};
 use oss_writer::index::Fetched;
@@ -26,14 +24,16 @@ use crate::departed::Departed;
 mod not_sent;
 mod owner_cache;
 mod refresh;
+mod send;
 mod wire;
-use crate::forward::{BulkForwarder, ForwardError};
+use crate::forward::ForwardError;
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
 use crate::writer::{PrepareOutcome, RefreshFailure, Routes};
 pub(crate) use not_sent::{
     REFUSED_MARK, UNAVAILABLE_MARK, UNREACHED_MARK, wire_reason, without_marks,
 };
+pub use send::BulkSend;
 use wire::failed_all;
 use wire::{operation, result_of};
 
@@ -56,66 +56,6 @@ pub trait IndexSource: Send + Sync {
     /// `store_unavailable_exception` when the store did not answer the lookup.
     fn resolve(&self, name: &str, _purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
         Ok(self.index(name))
-    }
-}
-
-/// The call a forward makes to an owner.
-pub trait BulkSend: Send + Sync {
-    /// Sends `request` to node `node_id` and reads its answer.
-    ///
-    /// # Errors
-    ///
-    /// [`ForwardError`]: nothing sent, the owner gone, or the call failed.
-    fn bulk(&self, node_id: &str, request: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError>;
-
-    /// Asks node `node_id` to prepare a shard about to be handed to it. A
-    /// sender with no transport asks no one.
-    ///
-    /// # Errors
-    ///
-    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
-    fn prepare(
-        &self,
-        _node_id: &str,
-        _request: &PrepareRequest,
-    ) -> Result<PrepareResponse, ForwardError> {
-        Err(ForwardError::NoPeer)
-    }
-
-    /// Tells node `node_id` a shard's head was handed to it. A sender with
-    /// no transport tells no one.
-    ///
-    /// # Errors
-    ///
-    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
-    fn handed(
-        &self,
-        _node_id: &str,
-        _request: &HandedRequest,
-    ) -> Result<HandedResponse, ForwardError> {
-        Err(ForwardError::NoPeer)
-    }
-}
-
-impl<L: Leases> BulkSend for BulkForwarder<L> {
-    fn bulk(&self, node_id: &str, request: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError> {
-        BulkForwarder::bulk(self, node_id, request)
-    }
-
-    fn prepare(
-        &self,
-        node_id: &str,
-        request: &PrepareRequest,
-    ) -> Result<PrepareResponse, ForwardError> {
-        BulkForwarder::prepare(self, node_id, request)
-    }
-
-    fn handed(
-        &self,
-        node_id: &str,
-        request: &HandedRequest,
-    ) -> Result<HandedResponse, ForwardError> {
-        BulkForwarder::handed(self, node_id, request)
     }
 }
 
@@ -170,11 +110,18 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
 
     /// The owner of `shard` of `index` among the live writers of `leases`
     /// that are not left out of placement.
-    fn place(&self, leases: &[NodeLease], index: &IndexInfo, shard: u32) -> Owner {
+    fn place(
+        &self,
+        leases: &[NodeLease],
+        index: &IndexInfo,
+        shard: u32,
+        left_out: Option<&str>,
+    ) -> Owner {
         let key = self.placement_key(&index.name, shard);
         let ids = leases
             .iter()
             .filter(|l| live_writer(l) && !self.gone.is(&l.node_id, &l.ephemeral_id))
+            .filter(|l| left_out != Some(l.node_id.as_str()))
             .map(|l| l.node_id.as_str());
         match owner(key, ids) {
             Some(id) if id != self.self_id => Owner::Node(id.to_owned()),
@@ -252,7 +199,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         let quiet = self.gone.quiet();
         let leases = self.leases.current();
         if !quiet {
-            return self.place(&leases, index, shard);
+            return self.place(&leases, index, shard, None);
         }
         // Thousands of logical shards sharing one journal need one ranking
         // per membership view. Direct sources retain their exact shard key.
@@ -261,8 +208,14 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
             .map_or((index.name.as_str(), shard), |layout| {
                 ("", u32::from(layout.partition(&index.name, shard)))
             });
-        self.owners
-            .owner(&leases, marks, key, || self.place(&leases, index, shard))
+        self.owners.owner(&leases, marks, key, || {
+            self.place(&leases, index, shard, None)
+        })
+    }
+
+    fn owner_without(&self, index: &IndexInfo, shard: u32, left_out: &str) -> Owner {
+        // No cache: asked only after a forward to a lapsed owner.
+        self.place(&self.leases.current(), index, shard, Some(left_out))
     }
 
     fn refresh_remote(&self, node: &str, index: &IndexInfo, shard: u32) -> Result<(), String> {
