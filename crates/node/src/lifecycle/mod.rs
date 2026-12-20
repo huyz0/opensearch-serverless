@@ -148,7 +148,7 @@ impl Readiness {
     }
 
     /// Reads the disk mark and records whether the disk is lost: at once
-    /// when the mark is gone or another, after [`DISK_ERRORS_LOST`] failed
+    /// when the mark is gone or another, after three failed
     /// reads in a row otherwise. False with no mark set. The ready probe
     /// calls it; it reads a small file.
     pub fn probe_disk(&self) -> bool {
