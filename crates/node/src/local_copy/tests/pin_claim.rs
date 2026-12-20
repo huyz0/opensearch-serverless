@@ -19,7 +19,7 @@ fn key(term: u64, generation: u64) -> CommitKey {
 fn file(n: u64) -> CopyFile {
     CopyFile {
         key: "pack/p".to_owned(),
-        offset: n * 1_000,
+        offset: n.checked_mul(1_000).expect("a small run"),
         len: 1_000,
     }
 }

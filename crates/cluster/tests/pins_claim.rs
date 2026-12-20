@@ -1,5 +1,8 @@
 //! docs/specs/metadata-on-state AC-51: a take's claim set on a holder.
 
+// ARITH: test terms and extents are small; an overflow panics the test.
+#![allow(clippy::arithmetic_side_effects)]
+
 use std::collections::BTreeSet;
 
 use oss_cluster::pins::{Applied, CommitKey, Files, MAX_AT_GENERATION, PinRefusal, ShardPins};

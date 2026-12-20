@@ -110,7 +110,7 @@ const CONFIG: Config = Config {
 fn orphan_walk_slices_on_a_group() {
     let (_cluster, counts, state, descriptors) = filled("costs-orphans");
     let config = CONFIG;
-    let now = i64::try_from(oss_cluster::placement::now_millis()).expect("now");
+    let now = oss_cluster::placement::now_millis();
     for budget in [100, 200, 1_000] {
         let sweeper = GroupSweeper::new(
             (state.as_ref(), &descriptors),
@@ -173,7 +173,7 @@ fn writes_during_orphan_walk_slices() {
     // A hop between zones keeps the calls under the rig's replay cache
     // (100,000 nonces a window), which writes with no hop fill in 15 s.
     let _hop = Hop::set(1_000);
-    let now = i64::try_from(oss_cluster::placement::now_millis()).expect("now");
+    let now = oss_cluster::placement::now_millis();
     for budget in [0, 200, 1_000, 0] {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let (mut slices, mut failed, mut last) = (0, 0, String::new());

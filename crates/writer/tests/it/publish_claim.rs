@@ -153,7 +153,7 @@ fn ac51_a_claim_swaps_the_published_commit_in_under_the_takers_term_and_fences_t
     // The taker publishes over its claim, asked as an ordinary commit.
     taker.publish(&dir, &b, 7, "node-2", 1, 3).expect("taker");
     assert_eq!(register(&store).0, g + 2);
-    assert_eq!(taker_gate.asked()[1].3, false);
+    assert!(!taker_gate.asked()[1].3);
     assert_eq!(taker_gate.asked()[1].1, g + 1);
 }
 
