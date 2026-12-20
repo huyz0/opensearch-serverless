@@ -81,7 +81,9 @@ fn a_held_watch_is_answered_by_a_write_under_its_prefix_and_by_no_other() {
     assert_eq!(keys, ["w/1"]);
     assert!(token >= from);
     assert!(events[0].generation.is_some());
-    assert_eq!(held(&cluster), 0);
+    // The count is published once a turn of the group's loop, which may
+    // come just after the answer reached the client.
+    cluster.wait("no watch held", |c| held(c) == 0);
 }
 
 #[test]
