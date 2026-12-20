@@ -15,6 +15,118 @@ fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
 }
 
+#[test]
+fn document_reads_require_routing_even_with_one_shard() {
+    let cluster = cluster();
+    let made = cluster.call(
+        0,
+        "PUT",
+        "/routed",
+        Some(r#"{"settings":{"number_of_shards":1},"mappings":{"_routing":{"required":true},"properties":{"t":{"type":"text"}}}}"#),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let put = cluster.call(
+        0,
+        "PUT",
+        "/routed/_doc/a?routing=k&refresh=true",
+        Some(r#"{"t":"fox"}"#),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    for path in [
+        "/routed/_explain/a?q=t:fox",
+        "/routed/_termvectors/a?fields=t",
+    ] {
+        let r = cluster.call(0, "GET", path, None);
+        assert_eq!(r.status, 400, "{}", r.text());
+        let e = json_of(&r.text());
+        assert_eq!(e["error"]["type"], "routing_missing_exception");
+        assert_eq!(e["error"]["reason"], "routing is required for [routed]/[a]");
+    }
+    let body = r#"{"docs":[{"_id":"a"},{"_id":"a","routing":"k"}]}"#;
+    wait_for("routed reads find the document", 40, || {
+        let r = cluster.call(0, "GET", "/routed/_explain/a?q=t:fox&routing=k", None);
+        json_of(&r.text())["matched"] == true
+    });
+    let r = cluster.call(0, "POST", "/routed/_mtermvectors", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let result = json_of(&r.text());
+    assert_eq!(
+        result["docs"][0]["error"]["type"],
+        "routing_missing_exception"
+    );
+    assert_eq!(result["docs"][1]["found"], true);
+    let alias = cluster.call(0, "PUT", "/routed/_alias/books", None);
+    assert_eq!(alias.status, 200, "{}", alias.text());
+    wait_for("term vectors use the resolved index", 40, || {
+        let single = cluster.call(0, "GET", "/books/_termvectors/a?routing=k", None);
+        let multi = cluster.call(0, "GET", "/books/_mtermvectors?ids=a&routing=k", None);
+        json_of(&single.text())["_index"] == "routed"
+            && json_of(&multi.text())["docs"][0]["_index"] == "routed"
+    });
+    let mixed = cluster.call(0, "POST", "/books/_mtermvectors", Some(body));
+    assert_eq!(mixed.status, 200, "{}", mixed.text());
+    let items = json_of(&mixed.text());
+    assert_eq!(items["docs"][0]["_index"], "routed");
+    assert_eq!(
+        items["docs"][0]["error"]["type"],
+        "routing_missing_exception"
+    );
+    assert_eq!(items["docs"][1]["_index"], "routed");
+    assert_eq!(items["docs"][1]["found"], true);
+}
+
+#[test]
+fn term_vector_parameters_reject_invalid_booleans() {
+    let cluster = cluster();
+    for path in ["/docs/_termvectors/a?", "/docs/_mtermvectors?ids=a&"] {
+        for name in [
+            "field_statistics",
+            "term_statistics",
+            "fieldStatistics",
+            "termStatistics",
+            "offsets",
+            "positions",
+            "payloads",
+            "realtime",
+        ] {
+            let target = format!("{path}{name}=typo");
+            let r = cluster.call(0, "GET", &target, None);
+            assert_eq!(r.status, 400, "{target} {}", r.text());
+            assert_eq!(
+                json_of(&r.text())["error"]["type"],
+                "illegal_argument_exception"
+            );
+        }
+    }
+}
+
+#[test]
+fn term_vector_statistics_accept_both_url_spellings() {
+    let cluster = cluster();
+    for path in ["/docs/_termvectors/a?", "/docs/_mtermvectors?ids=a&"] {
+        for (options, enabled) in [
+            ("fieldStatistics=false&termStatistics=true", true),
+            (
+                "fieldStatistics=false&termStatistics=true&field_statistics=true&term_statistics=false",
+                false,
+            ),
+        ] {
+            let target = format!("{path}fields=t&{options}");
+            let r = cluster.call(0, "GET", &target, None);
+            assert_eq!(r.status, 200, "{target} {}", r.text());
+            let result = json_of(&r.text());
+            let doc = result.pointer("/docs/0").unwrap_or(&result);
+            let field = &doc["term_vectors"]["t"];
+            assert_eq!(field["field_statistics"].is_object(), !enabled, "{doc}");
+            assert_eq!(
+                field["terms"]["fox"]["doc_freq"].is_number(),
+                enabled,
+                "{doc}"
+            );
+        }
+    }
+}
+
 fn cluster() -> Cluster {
     let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
     cluster.add("n1");

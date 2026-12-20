@@ -60,6 +60,7 @@ const GET_POST: &[Method] = &[Method::Get, Method::Post];
 const POST: &[Method] = &[Method::Post];
 const GET_HEAD: &[Method] = &[Method::Get, Method::Head];
 const SQL: Rule = Rule::Body("indices:data/read/search");
+const SEARCH: Rule = Rule::Filtered("indices:data/read/search");
 const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 const NODES_INFO: Rule = Rule::Cluster("cluster:monitor/nodes/info");
 const NODES_STATS: Rule = Rule::Cluster("cluster:monitor/nodes/stats");
@@ -84,6 +85,11 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Open,
     ),
     (GET, "/_cluster/health", HEALTH),
+    (
+        GET,
+        "/_ingest/processor/grok",
+        Rule::Cluster("cluster:admin/ingest/processor/grok/get"),
+    ),
     (GET, "/_cluster/settings", CLUSTER_STATE),
     (
         GET,
@@ -112,26 +118,14 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (WRITES, "/{index}/_bulk", Rule::Bulk),
     (WRITES, "/_bulk/stream", Rule::Bulk),
     (WRITES, "/{index}/_bulk/stream", Rule::Bulk),
-    (
-        GET_POST,
-        "/{index}/_search",
-        Rule::Filtered("indices:data/read/search"),
-    ),
-    (
-        GET_POST,
-        "/{index}/_count",
-        Rule::Filtered("indices:data/read/search"),
-    ),
+    (GET_POST, "/{index}/_search", SEARCH),
+    (GET_POST, "/{index}/_count", SEARCH),
     (
         GET_POST,
         "/{index}/_search_shards",
         Rule::Index("indices:admin/shards/search_shards"),
     ),
-    (
-        GET,
-        "/_cat/count/{index}",
-        Rule::Filtered("indices:data/read/search"),
-    ),
+    (GET, "/_cat/count/{index}", SEARCH),
     (
         GET_HEAD,
         "/{index}/_doc/{id}",

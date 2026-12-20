@@ -95,6 +95,7 @@ pub use crate::mapping_types::{Engine, FieldType, Join, KnnField, Space};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mapping {
     fields: BTreeMap<String, Field>,
+    routing_required: bool,
     exact_knn: bool,
     /// The full paths of the `nested` objects.
     nested: BTreeSet<String>,
@@ -174,6 +175,11 @@ impl Mapping {
         }
         mapping.object(&mut p, "", pins)?;
         Ok(mapping)
+    }
+
+    /// Whether single-document operations need an explicit routing value.
+    pub fn routing_required(&self) -> bool {
+        self.routing_required
     }
 
     /// The `join` field, when the mapping has one.
@@ -286,6 +292,15 @@ impl Mapping {
             p.next_token();
             if key == "properties" && p.current_token() == Some(Kind::StartObject) {
                 self.properties(p, (prefix, None), pins)?;
+            } else if key == "_routing" && p.current_token() == Some(Kind::StartObject) {
+                while let Some(Kind::FieldName) = p.next_token() {
+                    let required = p.text() == "required";
+                    p.next_token();
+                    if required {
+                        self.routing_required = p.text() == "true";
+                    }
+                    p.skip_children();
+                }
             } else {
                 p.skip_children();
             }

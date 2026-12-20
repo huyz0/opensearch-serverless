@@ -446,6 +446,26 @@ fn a_pin_in_any_spelling_needs_all_access_to_create() {
 }
 
 #[test]
+fn grok_discovery_requires_only_its_cluster_action() {
+    let path = "/_ingest/processor/grok";
+    let denied =
+        node_with(r#"{"cluster_permissions":["cluster:monitor/main"],"index_permissions":[]}"#);
+    let response = send(&denied, USER, "GET", path, None);
+    assert_eq!(response.0, 403, "{response:?}");
+    assert!(
+        response
+            .1
+            .contains("cluster:admin/ingest/processor/grok/get")
+    );
+    let allowed = node_with(
+        r#"{"cluster_permissions":["cluster:admin/ingest/processor/grok/get"],"index_permissions":[]}"#,
+    );
+    let response = send(&allowed, USER, "GET", path, None);
+    assert_eq!(response.0, 200, "{response:?}");
+    assert!(response.1.contains("\"patterns\""));
+}
+
+#[test]
 fn remote_transport_info_requires_the_remote_info_cluster_action() {
     let denied =
         node_with(r#"{"cluster_permissions":["cluster:monitor/main"],"index_permissions":[]}"#);

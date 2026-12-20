@@ -25,6 +25,8 @@ use crate::search::{Answer, SearchService, send};
 const PARAMS: &[&str] = &[
     "ids",
     "fields",
+    "fieldStatistics",
+    "termStatistics",
     "field_statistics",
     "term_statistics",
     "offsets",
@@ -103,6 +105,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             )));
         }
         let view = self.security_view_for(req, "indices:data/read/mtv")?;
+        let resolved = req.path_param("index");
         let mut out = resp
             .start(200, Some(JSON), Length::Chunked, &[])
             .map_err(Answer::Rest)?;
@@ -113,7 +116,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 out.write_all(b",").map_err(io)?;
             }
             let started = Instant::now();
-            let got = if secured && path.as_deref() != Some(item.index.as_str()) {
+            let names_path = path.as_deref() == Some(item.index.as_str());
+            let index = if names_path {
+                resolved.as_deref().unwrap_or(&item.index)
+            } else {
+                &item.index
+            };
+            let got = if secured && !names_path {
                 Err(Answer::Rest(RestError::exception(
                     403,
                     oss_rest::Exception::new(
@@ -122,17 +131,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     ),
                 )))
             } else {
-                self.vectors_of(view.as_ref(), &item.index, item.id.as_deref(), &item.ask)
+                self.vectors_of(view.as_ref(), index, item.id.as_deref(), &item.ask)
             };
             let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             match got {
                 Ok(found) => write_doc(
                     &mut out,
-                    (&item.index, item.id.as_deref()),
+                    (index, item.id.as_deref()),
                     found.as_ref(),
                     (&item.ask, took),
                 ),
-                Err(e) => write_failure(&mut out, item, &e),
+                Err(e) => write_failure(&mut out, index, item.id.as_deref(), &e),
             }
             .map_err(io)?;
         }
@@ -146,7 +155,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
 /// URL's options and the body's `parameters`, as `MultiTermVectorsRequest#add`
 /// reads them.
 fn items(req: &mut Request<'_>, path: Option<&str>) -> Result<Vec<Item>, RestError> {
-    let mut template = ask_params(req);
+    let mut template = ask_params(req, super::defaults())?;
     let mut ids: Vec<String> = req
         .param("ids")
         .map(|v| {
@@ -262,7 +271,12 @@ fn items(req: &mut Request<'_>, path: Option<&str>) -> Result<Vec<Item>, RestErr
 
 /// A failed item: its index, its id and the `error` object its error's body
 /// holds, as `MultiTermVectorsResponse` draws a failure.
-fn write_failure(out: &mut dyn Write, item: &Item, e: &Answer) -> std::io::Result<()> {
+fn write_failure(
+    out: &mut dyn Write,
+    index: &str,
+    id: Option<&str>,
+    e: &Answer,
+) -> std::io::Result<()> {
     // ALLOC: error path; the error's body.
     let mut body = Vec::new();
     match e {
@@ -273,9 +287,9 @@ fn write_failure(out: &mut dyn Write, item: &Item, e: &Answer) -> std::io::Resul
         .ok()
         .and_then(|mut v| v.get_mut("error").map(Value::take));
     out.write_all(b"{\"_index\":")?;
-    write_json_str(&mut *out, &item.index)?;
+    write_json_str(&mut *out, index)?;
     out.write_all(b",\"_id\":")?;
-    match &item.id {
+    match id {
         Some(id) => write_json_str(&mut *out, id)?,
         None => out.write_all(b"null")?,
     }

@@ -34,6 +34,7 @@ One shard open, the same as a routed search of that shard, with the plan's descr
 
 One `_id` lookup and one document explained, against the query's clauses. 64 KiB is charged to the request pool before the explanation is built.
 
-## Risks
+## Required routing
 
-- A `routing_required` index asked without `routing` looks on the id's shard and answers 404, where stock answers `routing_missing_exception`.
+The [document read contract](../core-document-reads/SPEC.md) covers the
+400 `routing_missing_exception` response when a mapping requires routing.
