@@ -49,9 +49,9 @@ jobs:
     # Drafts cost nothing until they are marked ready.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
-    # A cold root dependency change can use 25 minutes before mutation tests.
-    # Leave room for their separate 7-minute cap and job cleanup.
-    timeout-minutes: 35
+    # Cold builds and the EBS fleet tests can take over 35 minutes.
+    # Leave room for the separate 7-minute mutation cap and job cleanup.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,6 +134,13 @@ jobs:
       - name: toolchain
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         run: rustup show
+
+      # Keep room for relinking the workspace test binaries during mutation testing.
+      - name: reclaim the unused Android SDK on disposable runners
+        if: runner.environment == 'github-hosted' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        run: |
+          sudo rm -rf -- /usr/local/lib/android/sdk
+          df -h "$GITHUB_WORKSPACE"
 
       # Only main writes the cache, so PR branches cannot fill the 10 GB. The
       # action's key hashes the crates' manifests and Cargo.lock but not the

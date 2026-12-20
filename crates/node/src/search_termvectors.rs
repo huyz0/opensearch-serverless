@@ -32,6 +32,8 @@ mod multi;
 /// The URL parameters the routes take.
 const PARAMS: &[&str] = &[
     "fields",
+    "fieldStatistics",
+    "termStatistics",
     "field_statistics",
     "term_statistics",
     "offsets",
@@ -88,10 +90,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
     fn term_vectors(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), Answer> {
         let started = Instant::now();
         let ask = ask(req).map_err(Answer::Rest)?;
-        let index = req
-            .path_param("index")
-            .map(|i| i.into_owned())
-            .unwrap_or_default();
         let id = req.path_param("id").map(|i| i.into_owned());
         if id.is_none() && ask.doc.is_none() {
             return Err(Answer::Rest(RestError::illegal_argument(
@@ -105,6 +103,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             )));
         }
         let view = self.security_view_for(req, "indices:data/read/tv")?;
+        let index = req.path_param("index").unwrap_or_default();
         let found = self.vectors_of(view.as_ref(), &index, id.as_deref(), &ask)?;
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut out = resp
@@ -166,9 +165,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let mut visible = SearchSource::default();
         crate::search::scope::narrow(&mut visible, view)?;
         let _admitted = self.slots.get().and_then(|slots| slots.admit(index));
-        let routed_id = id.unwrap_or("_artificial");
-        let (shard, held) = self.held_for(index, routed_id, ask.routing.as_deref())?;
-        let (held, fresh) = self.fresh_held(held.0, held.1)?;
+        let (shard, (held, fresh)) = self.document_shard(index, id, ask.routing.as_deref())?;
         let open = fresh.as_deref().unwrap_or(&held.shard);
         shard_term_vectors(
             open,
@@ -194,19 +191,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 }
 
-/// A boolean parameter: `default` when absent, and anything but `false`,
-/// `0`, `off` and `no` true, so a bare `?v` is true.
-fn flag(req: &Request<'_>, name: &str, default: bool) -> bool {
-    req.param(name)
-        .map_or(default, |v| !matches!(&*v, "false" | "0" | "off" | "no"))
-}
-
-/// The request's parameters, then its body's keys over them.
+/// RestTermVectorsAction applies the URL options after the single body.
 fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
-    let mut ask = ask_params(req);
+    let mut ask = defaults();
     let body = read_body(req, MAX_BODY, "a term vectors body is at most 1 MiB")?;
     if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(ask);
+        return ask_params(req, ask);
     }
     let Value::Object(keys) = serde_json::from_slice::<Value>(&body)
         .map_err(|e| RestError::illegal_argument(format!("the body is not JSON: {e}")))?
@@ -214,29 +204,53 @@ fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
         return Err(RestError::illegal_argument("the body is not a JSON object"));
     };
     apply_keys(&mut ask, keys)?;
-    Ok(ask)
+    ask_params(req, ask)
 }
 
-/// What the request's URL parameters ask for.
-fn ask_params(req: &Request<'_>) -> Ask {
+fn defaults() -> Ask {
     Ask {
-        fields: req.param("fields").map(|f| {
-            f.split(',')
+        fields: None,
+        want: Want {
+            field_statistics: true,
+            term_statistics: false,
+        },
+        positions: true,
+        offsets: true,
+        doc: None,
+        routing: None,
+    }
+}
+
+/// RestTermVectorsAction.readURIParameters, also used for the multi template.
+fn ask_params(req: &Request<'_>, mut ask: Ask) -> Result<Ask, RestError> {
+    let flag = |name: &str, default: bool| match req.param(name) {
+        None => Ok(default),
+        Some(v) if !v.is_empty() && v.trim().is_empty() => Ok(default),
+        Some(v) => crate::search::multi::parse_flag(Some(&v)),
+    };
+    ask.offsets = flag("offsets", ask.offsets)?;
+    ask.positions = flag("positions", ask.positions)?;
+    flag("payloads", true)?;
+    flag("realtime", true)?;
+    let terms = flag("termStatistics", ask.want.term_statistics)?;
+    ask.want.term_statistics = flag("term_statistics", terms)?;
+    let fields = flag("fieldStatistics", ask.want.field_statistics)?;
+    ask.want.field_statistics = flag("field_statistics", fields)?;
+    if let Some(routing) = req.param("routing") {
+        ask.routing = Some(routing.into_owned());
+    }
+    if let Some(names) = req.param("fields") {
+        // ALLOC: field names bounded by the parameter and the capped body.
+        let selected = ask.fields.get_or_insert_with(Vec::new);
+        selected.extend(
+            names
+                .split(',')
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                // ALLOC: the names in one parameter, bounded by its length.
-                .collect()
-        }),
-        want: Want {
-            field_statistics: flag(req, "field_statistics", true),
-            term_statistics: flag(req, "term_statistics", false),
-        },
-        positions: flag(req, "positions", true),
-        offsets: flag(req, "offsets", true),
-        doc: None,
-        routing: req.param("routing").map(|r| r.into_owned()),
+                .map(str::to_owned),
+        );
     }
+    Ok(ask)
 }
 
 /// A term vectors body's keys over what `ask` already holds.

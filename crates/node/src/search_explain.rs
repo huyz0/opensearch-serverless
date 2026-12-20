@@ -41,6 +41,19 @@ const EXPLAIN_PARAMS: &[&str] = &[
 /// The shard a document is on, opened, and whether the index has it alone.
 type Routed<S> = (Arc<super::Held<S>>, bool);
 
+/// The single-document error returned by TransportExplainAction and
+/// TransportTermVectorsAction before looking up the document.
+fn missing_routing(index: &str, id: &str) -> Answer {
+    // ALLOC: error path, bounded index and document names.
+    let error = oss_rest::Exception::new(
+        "routing_missing_exception",
+        format!("routing is required for [{index}]/[{id}]"),
+    )
+    .with_meta("index", oss_rest::Meta::Str(index.to_owned()))
+    .with_meta("index_uuid", oss_rest::Meta::Str("_na_".to_owned()));
+    Answer::Rest(RestError::exception(400, error))
+}
+
 /// The bytes one explanation and its answer are charged before it is
 /// built: an explanation's tree is bounded by its query's.
 const EXPLAIN_BYTES: usize = 64 * 1024;
@@ -132,8 +145,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 oss_rest::Exception::new(error.failure.kind, error.failure.reason),
             ))
         })?;
-        let (shard, held) = self.held_for(&index, &id, routing.as_deref())?;
-        let (held, fresh) = self.fresh_held(held.0, held.1)?;
+        let (shard, (held, fresh)) = self.document_shard(&index, Some(&id), routing.as_deref())?;
         let open = fresh.as_deref().unwrap_or(&held.shard);
         let found = explain_id(
             open,
@@ -162,6 +174,23 @@ impl<S: BlobStore + 'static> SearchService<S> {
         .map_err(Answer::Rest)
     }
 
+    /// Recheck the mapping after any reopen. A cached shard count alone
+    /// cannot tell us whether a recreated index still requires routing.
+    fn document_shard(
+        &self,
+        index: &str,
+        id: Option<&str>,
+        routing: Option<&str>,
+    ) -> Result<(u32, super::overlay::FreshHeld<S>), Answer> {
+        let (shard, (held, single)) = self.held_for(index, id, routing)?;
+        let (held, fresh) = self.fresh_held(held, single)?;
+        let open = fresh.as_deref().unwrap_or(&held.shard);
+        if routing.is_none() && open.meta.mapping.routing_required() {
+            return Err(missing_routing(index, id.unwrap_or("null")));
+        }
+        Ok((shard, (held, fresh)))
+    }
+
     /// The shard document `id` of `index` routes to with `routing`, as a
     /// write routes it (the id and the routing each one value), opened as a
     /// routed search opens it, and whether the index has that shard alone.
@@ -169,12 +198,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
     fn held_for(
         &self,
         index: &str,
-        id: &str,
+        document: Option<&str>,
         routing: Option<&str>,
     ) -> Result<(u32, Routed<S>), Answer> {
         use oss_cluster::routing::{DocumentRouting, IndexRouting};
         let mut reads = super::plan::PlanReads::default();
         let planned = self.plan_indexes(&[index], &mut reads)?;
+        if routing.is_none()
+            && reads
+                .meta(index)
+                .is_some_and(|m| m.mapping.routing_required())
+        {
+            return Err(missing_routing(index, document.unwrap_or("null")));
+        }
+        let id = document.unwrap_or("_artificial");
         let routed = match planned.first().map(|p| &p.shape) {
             None => Ok(None),
             Some(shape) => match shape.layout.clone() {
@@ -190,6 +227,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             },
         }
         .map_err(|e| {
+            if matches!(e, oss_cluster::routing::RoutingError::RoutingMissing) {
+                return missing_routing(index, document.unwrap_or("null"));
+            }
             Answer::Rest(RestError::illegal_argument(format!(
                 "the document [{id}] of [{index}] cannot be routed: {e:?}"
             )))
@@ -204,7 +244,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     fn held_for(
         &self,
         index: &str,
-        _id: &str,
+        _id: Option<&str>,
         _routing: Option<&str>,
     ) -> Result<(u32, Routed<S>), Answer> {
         Ok((0, (self.shard(index)?, true)))

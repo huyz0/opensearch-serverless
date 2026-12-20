@@ -44,6 +44,38 @@ fn text(r: &support::Reply) -> String {
 }
 
 #[test]
+fn grok_discovery_reads_only_builtins() {
+    let r = rig();
+    let path = "/_ingest/processor/grok";
+    let raw = call(&r, "GET", path, None);
+    assert_eq!(raw.status, 200, "{}", text(&raw));
+    let body: serde_json::Value = serde_json::from_slice(&raw.body).expect("json");
+    let patterns = body["patterns"].as_object().expect("patterns");
+    assert!(patterns.len() > 300);
+    assert_eq!(patterns["WORD"], r"\b\w+\b");
+    for suffix in ["?s", "?s=true", "?s=false", "?s=%20"] {
+        let result = call(&r, "GET", &format!("{path}{suffix}"), None);
+        assert_eq!(result.status, 200);
+        let value: serde_json::Value = serde_json::from_slice(&result.body).expect("json");
+        assert_eq!(body, value);
+        if matches!(suffix, "?s" | "?s=true") {
+            let sorted: std::collections::BTreeMap<_, _> = patterns.iter().collect();
+            let encoded = serde_json::to_string(&sorted).expect("patterns");
+            assert_eq!(text(&result), format!(r#"{{"patterns":{encoded}}}"#));
+        }
+    }
+    for suffix in ["?s=typo", "?unknown=true"] {
+        assert_eq!(
+            call(&r, "GET", &format!("{path}{suffix}"), None).status,
+            400
+        );
+    }
+    for op in S3Op::ALL {
+        assert_eq!(r.store.meter().count(op), 0);
+    }
+}
+
+#[test]
 fn a_pipeline_is_stored_read_listed_and_removed() {
     let r = rig();
     let put = call(&r, "PUT", "/_ingest/pipeline/p1", Some(SET));

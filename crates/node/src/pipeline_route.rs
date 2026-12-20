@@ -6,7 +6,8 @@
 //! `oss-coordinator`'s `pipeline_admin`; and `_simulate`, which runs a stored
 //! or an inline pipeline over sample documents and stores nothing.
 
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, OnceLock};
 
 use oss_blob::BlobStore;
 use oss_coordinator::ingest::{Pipeline, Pipelines};
@@ -14,7 +15,9 @@ use oss_coordinator::pipeline_admin::{concrete_id, render, select, validate};
 use oss_coordinator::pipeline_simulate::{self, read};
 use oss_format::{DocKind, MAX_DOC_BYTES};
 use oss_meta::{DocSet, DocSetCache, MetaError};
-use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{
+    JSON, Length, Method, Request, Response, RestError, RouteError, Router, write_json_str,
+};
 
 use crate::route_util::{read_body, refuse, refused};
 
@@ -153,6 +156,52 @@ impl PipelineService {
     }
 }
 
+/// GrokProcessorGetAction returns the built-in bank, never pipeline overrides.
+fn grok(req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    let sorted = match req.param("s").as_deref() {
+        None | Some("false") => false,
+        Some("" | "true") => true,
+        Some(v) if v.trim().is_empty() => false,
+        Some(v) => {
+            // ALLOC: error path, one bounded URL value.
+            return Err(RestError::illegal_argument(format!(
+                "Failed to parse value [{v}] as only [true] or [false] are allowed."
+            )));
+        }
+    };
+    let bank = oss_coordinator::ingest::grok_patterns();
+    let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
+    out.write_all(b"{\"patterns\":{")?;
+    let mut first = true;
+    let mut entry = |(name, pattern): (&str, &str)| -> std::io::Result<()> {
+        if !first {
+            out.write_all(b",")?;
+        }
+        first = false;
+        write_json_str(&mut out, name)?;
+        out.write_all(b":")?;
+        write_json_str(&mut out, pattern)
+    };
+    if sorted {
+        static SORTED: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+        let pairs = SORTED.get_or_init(|| {
+            // ALLOC: once per process, one pair of references per built-in pattern.
+            let mut pairs: Vec<_> = bank.iter().map(|(&k, &v)| (k, v)).collect();
+            pairs.sort_unstable_by_key(|&(k, _)| k);
+            pairs
+        });
+        for &pair in pairs {
+            entry(pair)?;
+        }
+    } else {
+        for (&name, &pattern) in bank {
+            entry((name, pattern))?;
+        }
+    }
+    out.write_all(b"}}")?;
+    out.finish()
+}
+
 /// What a failed store call answers.
 fn failed(e: &MetaError) -> RestError {
     match e {
@@ -172,7 +221,7 @@ fn failed(e: &MetaError) -> RestError {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<PipelineService>) -> Result<Router, RouteError> {
-    let mut router = router;
+    let mut router = router.route(Method::Get, "/_ingest/processor/grok", &["s"], grok)?;
     for method in [Method::Put, Method::Post, Method::Get, Method::Delete] {
         let service = Arc::clone(service);
         router = router.route(

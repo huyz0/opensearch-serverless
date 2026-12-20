@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn grok_discovery_requires_the_stock_cluster_action() {
+    let path = "/_ingest/processor/grok";
+    assert_eq!(
+        rule(Some(Method::Get), path),
+        Some(Rule::Cluster("cluster:admin/ingest/processor/grok/get"))
+    );
+    assert_eq!(rule(Some(Method::Post), path), None);
+}
+
+#[test]
 fn clearing_knn_cache_requires_its_index_action_for_post_and_get() {
     let pattern = "/_plugins/_knn/clear_cache/{index}";
     for method in [Method::Post, Method::Get] {

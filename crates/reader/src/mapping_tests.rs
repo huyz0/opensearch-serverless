@@ -7,6 +7,15 @@ fn ty(m: &Mapping, name: &str) -> Option<FieldType> {
 }
 
 #[test]
+fn only_the_root_routing_option_requires_routing() {
+    let optional = Mapping::from_json(r#"{"_meta":{"required":true}}"#).expect("metadata");
+    assert!(!optional.routing_required());
+    let required =
+        Mapping::from_json(r#"{"_doc":{"_routing":{"required":true}}}"#).expect("typed mapping");
+    assert!(required.routing_required());
+}
+
+#[test]
 fn types_objects_and_multi_fields() {
     let m = Mapping::from_json(
         r#"{"dynamic":"strict","properties":{"title":{"type":"text","fields":{"raw":{"type":"keyword"}}},

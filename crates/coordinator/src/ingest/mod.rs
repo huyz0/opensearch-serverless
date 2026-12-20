@@ -113,6 +113,11 @@ mod dissect;
 mod foreach;
 mod grok;
 mod grok_expand;
+
+/// The fixed pattern bank used by the Grok processor before local overrides.
+pub fn grok_patterns() -> &'static std::collections::HashMap<&'static str, &'static str> {
+    grok_expand::builtin()
+}
 mod gsub;
 mod kv;
 mod more;
