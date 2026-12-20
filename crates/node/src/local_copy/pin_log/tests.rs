@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use oss_cluster::pins::{CommitKey, Files};
+use oss_cluster::pins::{CommitKey, Files, ShardPins};
 
 use super::codec::{
     MAX_FRAME, Parsed, VERSION, frame, op_payload, parse, read_frame, shard_payload,
     shard_payload_v1,
 };
-use super::{Op, PinFiles};
+use super::{LogState, Op, PinFiles};
 use crate::local_copy::named::Run;
 
 fn key(term: u64, generation: u64) -> CommitKey {
@@ -42,9 +42,12 @@ fn ac21_every_op_and_the_shard_round_trip() {
     for op in [
         Op::Apply(key(1, 5), Files::Whole, runs.clone()),
         Op::Apply(key(2, 7), Files::Over(key(1, 6)), Vec::new()),
+        Op::Apply(key(4, 7), Files::Claim(None), runs.clone()),
+        Op::Apply(key(4, 7), Files::Claim(Some(key(1, 6))), Vec::new()),
         Op::Release(u64::MAX),
         Op::Restore(key(3, 9), runs.clone()),
         Op::Restore(key(3, 9), Vec::new()),
+        Op::Claimed(key(4, 7)),
     ] {
         assert_eq!(reread(&framed(&op)), Some(Parsed::Op(op)));
     }
@@ -109,7 +112,16 @@ fn a_later_format_is_told_apart_and_a_bad_magic_or_earlier_version_refused() {
         parse(&versioned(later), &mut intern),
         Some(Parsed::Later(later))
     );
-    assert_eq!(parse(&versioned(VERSION - 1), &mut intern), None);
+    assert_eq!(parse(&versioned(1), &mut intern), None);
+    // Format 2, written before claims, reads as it did.
+    assert_eq!(
+        parse(&versioned(2), &mut intern),
+        Some(Parsed::Shard(
+            "idx/3".to_owned(),
+            Some("logs".to_owned()),
+            true
+        ))
+    );
     let mut bad = versioned(VERSION);
     bad[1] ^= 1;
     assert_eq!(parse(&bad, &mut intern), None);
@@ -166,7 +178,7 @@ fn ac21_a_short_or_corrupt_frame_and_a_bad_payload_are_refused() {
         &[3, 1, 2][..],
         &[3, 0, 0, 0, 0, 0, 0, 0, 0, 7][..],
         &[
-            2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0,
+            2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0,
         ][..],
     ] {
         assert_eq!(parse(payload, &mut intern), None, "{payload:?}");
@@ -222,4 +234,25 @@ fn ac21_a_frame_past_its_bounds_is_refused_and_appends_nothing() {
         .is_err()
     );
     assert_eq!(out, vec![7u8], "nothing appended");
+}
+
+// docs/specs/metadata-on-state AC-51
+#[test]
+fn a_rewritten_log_replays_which_set_is_the_claim() {
+    let dir = oss_testkit::TempDir::new("pin-log-claim");
+    let files = PinFiles::new(dir.path().join("pins.v2")).unwrap();
+    let mut pins: ShardPins<Run> = ShardPins::new();
+    pins.apply(key(1, 4), Files::Whole, &[run("seg/a", 0, 10)]);
+    pins.apply(key(2, 5), Files::Over(key(1, 4)), &[run("seg/b", 0, 10)]);
+    pins.apply(key(9, 5), Files::Claim(Some(key(1, 4))), &[]);
+    assert_eq!(pins.claim_at(5), Some(key(9, 5)));
+    let mut state = LogState::default();
+    files
+        .rewrite(("i/0", Some("logs"), true), &mut state, &pins)
+        .unwrap();
+    let replayed = files.replay().unwrap();
+    let (_, _, _, back, _) = &replayed.shards[0];
+    assert_eq!(back.claim_at(5), Some(key(9, 5)));
+    assert_eq!(back.pinned(), pins.pinned());
+    assert_eq!(back.sets(), pins.sets());
 }

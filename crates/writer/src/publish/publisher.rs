@@ -406,6 +406,7 @@ impl ShardPublisher {
                 generation,
                 entries: &refs,
                 source: own.as_ref().map(|own| own as &dyn RangeSource),
+                claim: false,
             };
             // Every pack the manifest names: this publish's, an adopted
             // commit's, and a staged or short commit's whose files it reuses.

@@ -32,9 +32,10 @@ pub const TAKEN_DEADLINE: Duration = Duration::from_secs(30);
 pub const STANDBY_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Shards whose kept commit waits for their gate's first keep, at most: a
-/// seed is planted only once its shard opened and is taken by that shard's
-/// first publish, so the few held are of shards opened and not published
-/// yet. Each holds the commit's extent list and at most
+/// seed is planted as its shard opens (before the take's claim) and is
+/// taken by that shard's first keep, so the few held are of shards opening
+/// or opened and not published yet; one whose open failed is replaced by
+/// the shard's next take or forgotten when full. Each holds the commit's extent list and at most
 /// `MAX_CONFIRM_SOURCES` node ids of at most 64 bytes.
 const SEEDS_MAX: usize = 4_096;
 
@@ -156,7 +157,8 @@ impl CopyGates {
     }
 
     /// Hands shard `at`'s gate `seed`, the set its successor kept, for its
-    /// first own keep; planted once the shard opened.
+    /// first own keep; planted as the shard opens, before the take's claim
+    /// keeps the writer's own copy over it.
     pub fn seed_taken(&self, at: &ShardRef<'_>, seed: TakenSeed) {
         self.own.seeds.put(at.uuid, at.shard, seed);
     }

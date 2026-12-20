@@ -454,6 +454,20 @@ impl LocalCopies {
             .collect()
     }
 
+    /// The keys of `shard`'s claim sets.
+    pub fn claims(&self, shard: &str) -> Vec<CommitKey> {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // ALLOC: at most one key a kept generation, a few.
+        pins.by_shard
+            .get(shard)
+            .map(|held| held.pins.claims().collect())
+            .unwrap_or_default()
+    }
+
     /// Gives up every pin of `shard` (a drain or repair let it go) and
     /// lets go of the extents nothing else names.
     pub fn release_held(&self, shard: &str) {

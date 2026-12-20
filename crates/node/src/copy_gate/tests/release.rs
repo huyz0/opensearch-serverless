@@ -17,6 +17,7 @@ fn swapped(gate: &dyn CopyGate, generation: u64) {
         generation,
         entries: &entries,
         source: None,
+        claim: false,
     });
 }
 

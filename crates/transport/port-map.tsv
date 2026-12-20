@@ -56,6 +56,7 @@ src/actions/probe.rs	new		the indirect probe of a silent node; Rust nodes only, 
 src/actions/blob.rs	new		the peer blob read messages between Rust nodes: a ranged read of a local copy and its answer; Java answers this action with an unknown-action refusal
 src/actions/copy_confirm.rs	new		the EBS-mode copy confirmation messages between Rust nodes (docs/specs/ebs-copy-confirm); Java answers this action with an unknown-action refusal
 src/actions/copy_confirm/files.rs	new		the files a copy confirmation names and cutting a commit into requests
+src/actions/copy_confirm/refusal.rs	new		why a holder did not confirm a copy, and its wire code
 src/actions/copy_confirm/tests.rs	new		the copy confirmation wire tests
 src/actions/quorum_log/mod.rs	new		the quorum write log replica actions between Rust nodes (docs/specs/ebs-quorum-log); Java answers them with an unknown-action refusal
 src/actions/quorum_log/failure.rs	new		the status byte of a quorum log answer and each replica refusal

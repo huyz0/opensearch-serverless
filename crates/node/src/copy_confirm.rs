@@ -400,9 +400,14 @@ impl Holder {
             term: ask.term,
             generation: ask.generation,
         };
-        let shape = ask.base.map_or(Files::Whole, |(term, generation)| {
-            Files::Over(CommitKey { term, generation })
-        });
+        let base = ask
+            .base
+            .map(|(term, generation)| CommitKey { term, generation });
+        let shape = match (ask.claim, base) {
+            (true, base) => Files::Claim(base),
+            (false, None) => Files::Whole,
+            (false, Some(base)) => Files::Over(base),
+        };
         let named = (shard.as_str(), ask.index_name.as_deref());
         let copied = match own {
             Some(source) => self.copier.copy_from(named, key, shape, &ask.files, source),

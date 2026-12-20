@@ -46,6 +46,7 @@ crates/writer/src/bucket/store.rs	source
 crates/writer/src/pack/commit_refs.rs	source	
 crates/writer/src/pack/store.rs	source	
 crates/writer/src/publish/adopt.rs	source	
+crates/writer/src/publish/claim.rs	source	swaps the register's own manifest back in under a new term: names no location the register did not
 crates/writer/src/publish/own_files.rs	source	reads fresh files' locations from the writer's own directory; skips node-packed ones
 crates/writer/src/publish/register.rs	source	
 crates/writer/src/publish/upload.rs	source	

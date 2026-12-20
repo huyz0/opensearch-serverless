@@ -26,6 +26,7 @@ mod on_disks_read;
 mod own_copy;
 mod peer_copy;
 mod peers;
+mod pin_claim;
 mod pin_named;
 mod pin_restart;
 mod read_through;

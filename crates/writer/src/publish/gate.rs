@@ -30,6 +30,10 @@ pub struct GateCommit<'a> {
     /// source when it was first asked, a staged commit's never were, so a
     /// gate that needs its own copy must not let its shard stage.
     pub source: Option<&'a dyn oss_blob::copy::RangeSource>,
+    /// A take's claim ([`ShardPublisher::claim`]): the commit the register
+    /// holds, swapped back in under `term`, which holders keep as the
+    /// generation's one claim set.
+    pub claim: bool,
 }
 
 impl std::fmt::Debug for GateCommit<'_> {
@@ -39,6 +43,7 @@ impl std::fmt::Debug for GateCommit<'_> {
             .field("generation", &self.generation)
             .field("entries", &self.entries)
             .field("source", &self.source.is_some())
+            .field("claim", &self.claim)
             .finish()
     }
 }

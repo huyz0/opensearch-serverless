@@ -10,6 +10,7 @@
 mod adopt;
 mod blob;
 mod checkpoint;
+mod claim;
 mod commit_register;
 mod error;
 mod gate;

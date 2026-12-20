@@ -128,6 +128,7 @@ impl Prober {
             deadline_millis: Some(1_000),
             bulk: false,
             sources: Vec::new(),
+            claim: false,
         };
         let mut message = Vec::new();
         request

@@ -167,6 +167,7 @@ fn the_first_publish_after_a_take_keeps_only_what_it_adds() {
             generation: 7,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     );
@@ -203,6 +204,7 @@ fn a_refused_or_unreadable_keep_refuses_and_leaves_no_base() {
             generation: 7,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     );
@@ -232,6 +234,7 @@ fn a_kept_set_not_planted_leaves_the_first_publish_whole() {
             generation: 7,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     );
@@ -304,6 +307,7 @@ fn the_nodes_a_take_copied_from_are_let_go_after_the_first_publish_unless_asked(
         generation: 7,
         entries: &entries,
         source: Some(&Directory),
+        claim: false,
     };
     assert_eq!(gate.confirm(&commit, LONG), GateVerdict::Enough);
     let sent = link.sent();
@@ -380,6 +384,7 @@ fn observing_gate_short(mode: Mode) {
         generation: 7,
         entries: &entries,
         source: Some(&Directory),
+        claim: false,
     };
     assert_eq!(
         gate.confirm(&commit, LONG),
@@ -404,6 +409,7 @@ fn publish_at(gate: &ShardGate, (term, generation): (u64, u64)) -> GateVerdict {
             generation,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     )
@@ -436,4 +442,45 @@ fn a_retake_never_lets_go_of_the_set_a_take_kept_the_published_commit_at() {
         keeper.dropped.lock().unwrap().is_empty(),
         "the taken key went"
     );
+}
+
+// docs/specs/metadata-on-state AC-51
+#[test]
+fn a_takes_claim_is_asked_as_a_claim_of_every_holder_and_the_next_commit_is_not() {
+    let (gates, keeper, link) = linked(fleet(), None);
+    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
+    gates.seed_taken(&AT, seed);
+    let gate = gates.for_shard("logs", "u1", 0);
+    // The claim: the register's commit under the taker's term 3.
+    let claimed = entries(&["_0.cfs", "_0.si"]);
+    let claim = GateCommit {
+        term: 3,
+        generation: 7,
+        entries: &claimed,
+        source: Some(&Directory),
+        claim: true,
+    };
+    assert_eq!(gate.confirm(&claim, LONG), GateVerdict::Enough);
+    {
+        let own = keeper.own.lock().unwrap();
+        assert!(own[0].claim, "the writer's own copy");
+        assert_eq!((own[0].base, own[0].files.len()), (Some((2, 7)), 0));
+    }
+    let sent = link.sent();
+    assert!(!sent.is_empty());
+    assert!(sent.iter().all(|(_, ask)| ask.claim && ask.term == 3));
+    gate.swapped(&claim);
+    // The first commit over the claim is an ordinary one, over 8.
+    let next = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
+    let commit = GateCommit {
+        term: 3,
+        generation: 8,
+        entries: &next,
+        source: Some(&Directory),
+        claim: false,
+    };
+    assert_eq!(gate.confirm(&commit, LONG), GateVerdict::Enough);
+    assert!(!keeper.own.lock().unwrap()[1].claim);
+    let after = link.sent();
+    assert!(after[sent.len()..].iter().all(|(_, ask)| !ask.claim));
 }

@@ -245,7 +245,9 @@ impl ShardGate {
             ephemeral: OWN.to_owned(),
             files: held_after(last.as_ref(), OWN, key, all),
         });
-        if kept.is_some() && mine {
+        // A claim's own set at a newer term over the same generation is
+        // not yet swapped in: the earlier one may still publish until it is.
+        if kept.is_some() && mine && !self.claims(key) {
             self.drop_retaken(keep, last.as_ref(), key);
         }
         kept

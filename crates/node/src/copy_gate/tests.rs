@@ -163,6 +163,7 @@ fn ask(gate: &ShardGate, generation: u64, names: &[&'static str]) -> GateVerdict
             generation,
             entries: &entries,
             source: None,
+            claim: false,
         },
         LONG,
     )
@@ -386,6 +387,7 @@ fn ac33_calls_in_flight_are_bounded_and_a_late_slot_is_busy() {
             generation: 10,
             entries: &entries,
             source: None,
+            claim: false,
         },
         Duration::from_millis(20),
     );
@@ -437,6 +439,7 @@ fn ac33_a_holder_skipped_for_want_of_a_slot_does_not_cool_down() {
         generation: 10,
         entries: &entries,
         source: None,
+        claim: false,
     };
     assert_eq!(
         gate.confirm(&commit, Duration::from_millis(20)),

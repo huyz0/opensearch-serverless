@@ -15,6 +15,16 @@
 //! publish (the register is past it) and is refused. Pure: the caller
 //! copies, names and deletes.
 //!
+//! A take claims the register before its first publish (the claim): it
+//! swaps the commit the register holds back in under its own term, so a
+//! deposed writer's swap over the same generation loses. The claim's files
+//! are that commit's, which every claim over the generation shares, so a
+//! holder keeps one claim set a generation, beside the
+//! [`MAX_AT_GENERATION`] writers' sets: a claim at a newer term takes the
+//! older claim's set over, and one at an older term is stale. Retakes
+//! during an outage therefore never fill a generation: each claims, and
+//! the writer whose claim lands publishes over the next generation.
+//!
 //! The premise, which the writer keeps (the spec's obligations on the
 //! writer's gate): the generation is the shard's own commit counter, which
 //! only grows and which only the shard's own swaps advance, and a writer
@@ -33,8 +43,9 @@ pub struct CommitKey {
     pub generation: u64,
 }
 
-/// The most writers' sets kept over one generation; another writer's
-/// request over it is refused until a publish moves the register on.
+/// The most writers' sets kept over one generation, besides its claim
+/// set; another writer's request over it is refused until a publish moves
+/// the register on.
 pub const MAX_AT_GENERATION: usize = 4;
 
 /// Why a request was not applied: nothing was added.
@@ -58,6 +69,12 @@ pub enum Files {
     Whole,
     /// New files over the commit `base`, which this holder holds.
     Over(CommitKey),
+    /// A take's claim: the commit the register holds, swapped back in
+    /// under the request's term. Its files are that commit's whole list or
+    /// a part of it (`None`), or what it adds to `base` (`Some`). Kept as
+    /// the generation's one claim set, never refused for the writers' sets
+    /// kept over it.
+    Claim(Option<CommitKey>),
 }
 
 /// What [`ShardPins::apply`] did.
@@ -78,6 +95,10 @@ pub struct ShardPins<E> {
     /// last request's and that one, each with at most
     /// [`MAX_AT_GENERATION`] sets.
     sets: BTreeMap<(u64, u64), BTreeSet<E>>,
+    /// By generation, the term of its claim set, which `sets` holds: at
+    /// most one a kept generation. Not written by [`Self::each`]: a set
+    /// restored counts as a writer's.
+    claims: BTreeMap<u64, u64>,
 }
 
 impl<E> Default for ShardPins<E> {
@@ -85,6 +106,8 @@ impl<E> Default for ShardPins<E> {
         Self {
             // ALLOC: none until a set is kept.
             sets: BTreeMap::new(),
+            // ALLOC: none until a claim is kept.
+            claims: BTreeMap::new(),
         }
     }
 }
@@ -135,6 +158,14 @@ impl<E: Ord + Clone> ShardPins<E> {
         self.sets.get(&(key.generation, key.term))
     }
 
+    /// The key of the claim set kept over `generation`, if any.
+    #[must_use]
+    pub fn claim_at(&self, generation: u64) -> Option<CommitKey> {
+        self.claims
+            .get(&generation)
+            .map(|&term| CommitKey { term, generation })
+    }
+
     /// Whether nothing is pinned.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -149,7 +180,9 @@ impl<E: Ord + Clone> ShardPins<E> {
     /// Refused, adding nothing: a request below the newest generation kept
     /// ([`PinRefusal::Stale`]); an increment whose base is not kept
     /// ([`PinRefusal::NeedWhole`]); a new writer's set over a generation
-    /// that has [`MAX_AT_GENERATION`] already ([`PinRefusal::TooManyTerms`]).
+    /// that has [`MAX_AT_GENERATION`] already ([`PinRefusal::TooManyTerms`]);
+    /// a claim at an older term than the generation's claim set
+    /// ([`PinRefusal::Stale`]).
     pub fn apply(&mut self, key: CommitKey, files: Files, extents: &[E]) -> Applied<E> {
         let mut released = self.release_below(key.generation);
         let refused = self.add(key, files, extents).err();
@@ -171,12 +204,7 @@ impl<E: Ord + Clone> ShardPins<E> {
             // ALLOC: none: nothing is let go.
             return Vec::new();
         };
-        let kept = self.sets.split_off(&(newest, 0));
-        let dropped = std::mem::replace(&mut self.sets, kept);
-        // ALLOC: one entry an extent of the sets let go, bounded by them.
-        let mut released: BTreeSet<E> = dropped.into_values().flatten().collect();
-        released.retain(|e| !self.pins(e));
-        released.into_iter().collect()
+        self.split_below(newest)
     }
 
     /// Lets go of every set below generation `g`, the newest kept one
@@ -187,6 +215,12 @@ impl<E: Ord + Clone> ShardPins<E> {
     /// last seen, so a late request below `g` is taken, not refused stale:
     /// a set that cannot count, kept until a later request lets it go.
     pub fn drop_below(&mut self, g: u64) -> Vec<E> {
+        self.split_below(g)
+    }
+
+    /// Lets go of every set below generation `g`, and of their claims.
+    fn split_below(&mut self, g: u64) -> Vec<E> {
+        self.claims = self.claims.split_off(&g);
         let kept = self.sets.split_off(&(g, 0));
         let dropped = std::mem::replace(&mut self.sets, kept);
         // ALLOC: one entry an extent of the sets let go, bounded by them.
@@ -205,6 +239,9 @@ impl<E: Ord + Clone> ShardPins<E> {
             // ALLOC: none: nothing is let go.
             return Vec::new();
         };
+        if self.claims.get(&key.generation) == Some(&key.term) {
+            self.claims.remove(&key.generation);
+        }
         // ALLOC: one entry an extent of the set let go, bounded by it.
         dropped.into_iter().filter(|e| !self.pins(e)).collect()
     }
@@ -219,20 +256,30 @@ impl<E: Ord + Clone> ShardPins<E> {
             return Err(PinRefusal::Stale);
         }
         let slot = (key.generation, key.term);
-        let base = match files {
-            Files::Whole => None,
-            Files::Over(base) => Some(
+        let (base, claim) = match files {
+            Files::Whole => (None, false),
+            Files::Over(base) => (Some(base), false),
+            Files::Claim(base) => (base, true),
+        };
+        let claimed = self.claims.get(&key.generation).copied();
+        if claim && claimed.is_some_and(|t| t > key.term) {
+            return Err(PinRefusal::Stale);
+        }
+        let base = match base {
+            None => None,
+            Some(base) => Some(
                 self.sets
                     .get(&(base.generation, base.term))
                     .ok_or(PinRefusal::NeedWhole)?,
             ),
         };
-        if !self.sets.contains_key(&slot) {
+        if !claim && !self.sets.contains_key(&slot) {
+            let claims = usize::from(claimed.is_some());
             let at = self
                 .sets
                 .range((key.generation, 0)..=(key.generation, u64::MAX))
                 .count();
-            if at >= MAX_AT_GENERATION {
+            if at.saturating_sub(claims) >= MAX_AT_GENERATION {
                 return Err(PinRefusal::TooManyTerms);
             }
         }
@@ -240,6 +287,16 @@ impl<E: Ord + Clone> ShardPins<E> {
         // the commit's files.
         let mut add: Vec<E> = base.into_iter().flatten().cloned().collect();
         add.extend(extents.iter().cloned());
+        if claim {
+            // A newer claim takes the older one's set over: the files are
+            // the same commit's, so nothing is let go.
+            if let Some(older) = claimed.filter(|&t| t < key.term)
+                && let Some(set) = self.sets.remove(&(key.generation, older))
+            {
+                add.extend(set);
+            }
+            self.claims.insert(key.generation, key.term);
+        }
         self.sets.entry(slot).or_default().extend(add);
         Ok(())
     }
@@ -261,11 +318,26 @@ impl<E: Ord + Clone> ShardPins<E> {
             .extend(extents);
     }
 
+    /// The keys of the claim sets kept, in generation order: what a
+    /// snapshot of these pins writes after the sets.
+    pub fn claims(&self) -> impl Iterator<Item = CommitKey> + '_ {
+        self.claims
+            .iter()
+            .map(|(&generation, &term)| CommitKey { term, generation })
+    }
+
+    /// Marks `key`'s set as its generation's claim set, with no check:
+    /// restores what a snapshot of these pins wrote, never a request's.
+    pub fn restore_claim(&mut self, key: CommitKey) {
+        self.claims.insert(key.generation, key.term);
+    }
+
     /// Lets go of everything (a drain or repair gave the shard up).
     /// Returns what was pinned.
     pub fn clear(&mut self) -> BTreeSet<E> {
         let all = self.pinned();
         self.sets.clear();
+        self.claims.clear();
         all
     }
 }

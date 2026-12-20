@@ -330,5 +330,6 @@ pub(super) fn request(
         deadline_millis: None,
         bulk: false,
         sources: Vec::new(),
+        claim: gate.claims(key),
     }
 }

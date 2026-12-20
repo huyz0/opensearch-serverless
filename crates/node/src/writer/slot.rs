@@ -312,6 +312,23 @@ impl ShardSlot {
             .with_dependent_mut(|_, shard| shard.get(id, realtime))
     }
 
+    /// Claims the shard's register for `writer` before its first publish
+    /// ([`ShardPublisher::claim`]): an `ebs` shard only, whose holders keep
+    /// its commits; any other's take swaps nothing more.
+    pub(super) fn claim(
+        &mut self,
+        publisher: &mut ShardPublisher,
+        writer: &str,
+    ) -> Result<Option<u64>, String> {
+        if !self.ebs() {
+            return Ok(None);
+        }
+        let term = u64::try_from(self.term).map_err(|e| e.to_string())?;
+        self.cell
+            .with_dependent_mut(|dir, _| publisher.claim(dir, term, writer))
+            .map_err(|e| e.to_string())
+    }
+
     /// Brings the shard to a published commit under the head `won`: replays
     /// what the head's writers logged and did not publish, publishes it
     /// through `publisher`, and clears those writers from the head.

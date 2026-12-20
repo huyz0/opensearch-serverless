@@ -458,10 +458,11 @@ impl HeadOpener {
                     let register = register.as_ref();
                     let taken = predecessor.as_deref();
                     let (local, seed) = self.keep_taken(role, &at, register, (woke, taken))?;
+                    // Planted first: the take's claim keeps its own copy over it.
+                    self.seed_taken(role, &at, seed);
                     role.open_taken(index, shard, &head, opening, (takeover, None), |dir| {
                         self.restore_local(dir, &at, register, local.as_deref())
                     })?;
-                    self.seed_taken(role, &at, seed);
                 }
                 Some(takeover) => {
                     let first = role.open_taken(

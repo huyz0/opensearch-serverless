@@ -260,6 +260,16 @@ impl WriterRole {
         }
         let modules = opening.modules;
         self.open_shard_from(index, shard, head.term, opening, fill, |slot| {
+            // An adopted commit is published over the register as it was
+            // read: a claim would move it on.
+            if index.ebs
+                && adopting.is_none()
+                && let Some(publishing) = &self.publishing
+            {
+                publishing.with_publisher(&key, &index.name, |publisher, node, _| {
+                    slot.claim(publisher, node)
+                })?;
+            }
             if head.writers.is_empty() {
                 return Ok(None);
             }

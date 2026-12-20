@@ -65,6 +65,7 @@ fn publish(gate: &ShardGate, generation: u64) -> GateVerdict {
             generation,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     )

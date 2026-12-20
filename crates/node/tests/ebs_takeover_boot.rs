@@ -234,17 +234,18 @@ fn a_successor_opens_an_ebs_shard_from_its_holders_and_keeps_only_what_it_adds()
     assert!(
         until(60, || {
             let _ = support::request(survivor.addr(), "POST", "/taken/_refresh", None);
+            // metadata-on-state AC-51: the take claimed the register first.
             successor = nodes.iter().flatten().map(stats).find(|s| {
                 count(s, "taken_kept").is_some_and(|n| n > 0)
                     && count(s, "own_kept").is_some_and(|n| n > 0)
+                    && count(s, "claims").is_some_and(|n| n > 0)
             });
             successor.is_some()
         }),
-        "no successor kept the commit from holders and then its own: {:?}",
+        "no successor kept the commit from holders, claimed and kept its own: {:?}",
         nodes.iter().flatten().map(stats).collect::<Vec<_>>()
     );
-    // Its own keep reads nothing from the object store: a base its
-    // directory lacks would refuse it, never be read from the bucket.
+    // Its own keep reads nothing from the object store: a missing base is refused, not read.
     let text = successor.expect("a successor");
     assert!(part(&text, "local").is_some(), "local part: {text}");
     // The restored commit is served under the successor's publish: both

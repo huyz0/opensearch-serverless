@@ -221,7 +221,7 @@ impl CopyGates {
             "{{\"mode\":\"{}\",\"commits\":{},\"calls\":{},\"enough\":{},\"short\":{},\"stale\":{},\
              \"resent_whole\":{},\"busy\":{},\"substitutes\":{},\"infeasible\":{},\
              \"observed_short\":{},\"released\":{},\"spares\":{},\"spares_confirmed\":{},\"spares_skipped\":{},\
-             \"own_kept\":{},\"own_refused\":{},\"own_released\":{},\"own_uncounted\":{},\"taken_kept\":{},\"taken_refused\":{},\"standby_kept\":{},\"standby_refused\":{},\
+             \"own_kept\":{},\"own_refused\":{},\"own_released\":{},\"own_uncounted\":{},\"taken_kept\":{},\"taken_refused\":{},\"claims\":{},\"standby_kept\":{},\"standby_refused\":{},\
              \"no_source\":{},\
              \"confirm_time_in_millis\":{},\"short_shards\":{},\
              \"short_shards_capped\":{},\"short_names\":[",
@@ -250,6 +250,7 @@ impl CopyGates {
             s.own_uncounted.load(Relaxed),
             s.taken_kept.load(Relaxed),
             s.taken_refused.load(Relaxed),
+            s.claims.load(Relaxed),
             s.standby_kept.load(Relaxed),
             s.standby_refused.load(Relaxed),
             s.no_source.load(Relaxed),

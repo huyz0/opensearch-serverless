@@ -61,6 +61,8 @@ pub(super) enum Op<R> {
     Release(u64),
     /// Runs added to a set as they are, from a rewrite.
     Restore(CommitKey, Vec<R>),
+    /// The set at this key is its generation's claim set, from a rewrite.
+    Claimed(CommitKey),
 }
 
 /// Where a held shard's log stands: its valid length, its length after its
@@ -282,6 +284,9 @@ impl PinFiles {
                     break;
                 }
             }
+        }
+        for key in pins.claims() {
+            frame(&mut bytes, |p| op_payload(p, &Op::Claimed(key)))?;
         }
         out.write_all(&bytes)?;
         len = len.saturating_add(bytes.len() as u64);

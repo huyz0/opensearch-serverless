@@ -171,6 +171,7 @@ fn a_spare_that_confirmed_is_not_released_and_is_sent_only_what_it_lacks() {
             generation,
             entries: &super::entries(&["_0.cfs"]),
             source: None,
+            claim: false,
         });
     };
     let settled = || {

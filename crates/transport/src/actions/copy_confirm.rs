@@ -6,7 +6,8 @@
 //! refusal. A request names the shard, the commit (its term and the
 //! register generation it is published over), whether its files are the
 //! commit's whole list or add to a base commit the holder holds (the
-//! `OVER` flag), optionally the index's name (the `NAMED` flag, at most
+//! `OVER` flag), whether it is a take's claim of the commit the register
+//! holds (the `CLAIM` flag), optionally the index's name (the `NAMED` flag, at most
 //! [`MAX_CONFIRM_NAME_BYTES`]; any other flag is refused, so a later
 //! meaning fails loudly on an older node: holders are upgraded before
 //! writers), and at most [`MAX_CONFIRM_FILES`] extents of blobs within
@@ -16,8 +17,10 @@
 //! comes from its lease, never from the answer.
 
 mod files;
+mod refusal;
 
 pub use files::{CopyFile, file_bytes, split_files};
+pub use refusal::Refusal;
 
 use crate::error::WireError;
 use crate::stream::{Input, Output, TaskId};
@@ -80,6 +83,11 @@ const FLAG_BULK: i64 = 16;
 /// index on node disks, docs/specs/ebs-accept).
 const FLAG_SOURCES: i64 = 32;
 
+/// Flag: a take's claim, the commit the register holds swapped back in
+/// under the request's term (docs/specs/metadata-on-state AC-51), which a
+/// holder keeps as the generation's one claim set. Never with a release.
+const FLAG_CLAIM: i64 = 64;
+
 const CONFIRMED: u8 = 0;
 const REFUSED: u8 = 1;
 
@@ -125,72 +133,12 @@ pub struct CopyConfirmRequest {
     /// never from the object store. Empty: copied from the object store. A
     /// holder that does not read it refuses the request as malformed.
     pub sources: Vec<String>,
-}
-
-/// Why a holder did not confirm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
-    /// The holder is draining and confirms no copies.
-    Draining,
-    /// Another process owns the holder's holdings record.
-    NotOwned,
-    /// The holder's own lease is not self-valid.
-    NotValid,
-    /// The holder has no capacity now; asking again may succeed.
-    Busy,
-    /// A file could not be copied.
-    CopyFailed,
-    /// EBS mode is off on the holder.
-    Off,
-    /// The holder's disk is past its watermark: ask another node.
-    NoRoom,
-    /// The request is from a deposed writer or for a superseded commit.
-    Stale,
-    /// The base is not the commit the holder holds: send the whole list.
-    NeedWhole,
-    /// The request waited on the holder past the asker's deadline: nothing
-    /// was copied.
-    Expired,
-    /// No source the request named held a run of its files (answered
-    /// only to a request naming sources): nothing was read from the object
-    /// store.
-    NoPeerCopy,
-}
-
-impl Refusal {
-    const ALL: [Self; 11] = [
-        Self::Draining,
-        Self::NotOwned,
-        Self::NotValid,
-        Self::Busy,
-        Self::CopyFailed,
-        Self::Off,
-        Self::NoRoom,
-        Self::Stale,
-        Self::NeedWhole,
-        Self::Expired,
-        Self::NoPeerCopy,
-    ];
-
-    fn code(self) -> u8 {
-        match self {
-            Self::Draining => 0,
-            Self::NotOwned => 1,
-            Self::NotValid => 2,
-            Self::Busy => 3,
-            Self::CopyFailed => 4,
-            Self::Off => 5,
-            Self::NoRoom => 6,
-            Self::Stale => 7,
-            Self::NeedWhole => 8,
-            Self::Expired => 9,
-            Self::NoPeerCopy => 10,
-        }
-    }
-
-    fn of(code: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|r| r.code() == code)
-    }
+    /// A take's claim: the files are the commit the register holds,
+    /// swapped back in under `term` before the take's first publish, so a
+    /// holder keeps them as the generation's one claim set, past the
+    /// writers' cap. A holder that does not read it refuses the request as
+    /// malformed.
+    pub claim: bool,
 }
 
 /// What a holder answered. An answer that does not read, an unknown
@@ -299,6 +247,9 @@ impl CopyConfirmRequest {
         if self.release && !self.sources.is_empty() {
             return Err(WireError::malformed(WHAT, "a release names no sources"));
         }
+        if self.release && self.claim {
+            return Err(WireError::malformed(WHAT, "a release is no claim"));
+        }
         if self.files.len() > MAX_CONFIRM_FILES {
             return Err(WireError::too_large(
                 WHAT,
@@ -331,7 +282,8 @@ impl CopyConfirmRequest {
         } else {
             FLAG_SOURCES
         };
-        out.vlong(named | over | release | deadline | bulk | sources)?;
+        let claim = if self.claim { FLAG_CLAIM } else { 0 };
+        out.vlong(named | over | release | deadline | bulk | sources | claim)?;
         if let Some((term, generation)) = self.base {
             write_u64(out, term, WHAT)?;
             write_u64(out, generation, WHAT)?;
@@ -380,12 +332,17 @@ impl CopyConfirmRequest {
         let term = read_u64(input, WHAT)?;
         let generation = read_u64(input, WHAT)?;
         let flags = input.vlong(WHAT)?;
-        let known =
-            FLAG_OVER | FLAG_NAMED | FLAG_RELEASE | FLAG_DEADLINE | FLAG_BULK | FLAG_SOURCES;
+        let known = FLAG_OVER
+            | FLAG_NAMED
+            | FLAG_RELEASE
+            | FLAG_DEADLINE
+            | FLAG_BULK
+            | FLAG_SOURCES
+            | FLAG_CLAIM;
         if flags & !known != 0 {
             return Err(WireError::malformed(
                 WHAT,
-                "only the base, name, release, deadline, bulk and sources flags are defined",
+                "only the base, name, release, deadline, bulk, sources and claim flags are defined",
             ));
         }
         let release = flags & FLAG_RELEASE != 0;
@@ -394,6 +351,9 @@ impl CopyConfirmRequest {
         }
         if release && flags & FLAG_SOURCES != 0 {
             return Err(WireError::malformed(WHAT, "a release names no sources"));
+        }
+        if release && flags & FLAG_CLAIM != 0 {
+            return Err(WireError::malformed(WHAT, "a release is no claim"));
         }
         let base = if flags & FLAG_OVER == 0 {
             None
@@ -449,6 +409,7 @@ impl CopyConfirmRequest {
             deadline_millis,
             bulk: flags & FLAG_BULK != 0,
             sources,
+            claim: flags & FLAG_CLAIM != 0,
         })
     }
 }

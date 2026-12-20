@@ -33,6 +33,7 @@ fn request(files: Vec<CopyFile>) -> CopyConfirmRequest {
         deadline_millis: Some(u64::MAX >> 1),
         bulk: true,
         sources: Vec::new(),
+        claim: false,
     }
 }
 
@@ -340,6 +341,39 @@ fn a_deadline_and_the_bulk_mark_round_trip_and_are_left_out_when_unset() {
         bytes_of(|out| bulk_only.write(out)).len(),
         plain_bytes.len()
     );
+}
+
+// docs/specs/metadata-on-state AC-51
+#[test]
+fn a_claim_round_trips_and_is_never_a_release() {
+    let plain = request(vec![file(1, 8)]);
+    let claim = CopyConfirmRequest {
+        claim: true,
+        ..plain.clone()
+    };
+    let claim_bytes = bytes_of(|out| claim.write(out));
+    assert_eq!(reads(&claim_bytes).unwrap(), claim);
+    // An unset claim changes no byte: an older holder reads such a request
+    // as before.
+    let plain_bytes = bytes_of(|out| plain.write(out));
+    assert_eq!(claim_bytes.len(), plain_bytes.len());
+    assert!(!reads(&plain_bytes).unwrap().claim);
+    let release = CopyConfirmRequest {
+        base: None,
+        files: Vec::new(),
+        release: true,
+        ..claim
+    };
+    let mut buf = Vec::new();
+    assert!(release.write(&mut Output::new(&mut buf, 1 << 20)).is_err());
+    let forged = forged("u", 0, 64 | 4, 0, |_| Ok(()));
+    assert!(reads(&forged).is_err(), "a claimed release");
+    assert!(reads(&forged_claim()).unwrap().claim);
+}
+
+/// A claim with no base, no name and no files, forged.
+fn forged_claim() -> Vec<u8> {
+    forged("u", 0, 64, 0, |_| Ok(()))
 }
 
 /// The most sources a request names, each at its longest.

@@ -16,6 +16,12 @@ pub trait Held: Send + Sync {
     /// The sets `shard` keeps at `generation` or above, in generation
     /// order, each with its extents sorted.
     fn sets_from(&self, shard: &str, generation: u64) -> Vec<(CommitKey, Arc<[CopyFile]>)>;
+    /// The keys of `shard`'s claim sets (docs/specs/metadata-on-state
+    /// AC-51), handed on as claims.
+    fn claims(&self, _shard: &str) -> Vec<CommitKey> {
+        // ALLOC: none: an empty list.
+        Vec::new()
+    }
     /// Gives up every pin of `shard`.
     fn release_held(&self, shard: &str);
 }
@@ -27,6 +33,10 @@ impl Held for crate::local_copy::LocalCopies {
 
     fn sets_from(&self, shard: &str, generation: u64) -> Vec<(CommitKey, Arc<[CopyFile]>)> {
         Self::sets_from(self, shard, generation)
+    }
+
+    fn claims(&self, shard: &str) -> Vec<CommitKey> {
+        Self::claims(self, shard)
     }
 
     fn release_held(&self, shard: &str) {

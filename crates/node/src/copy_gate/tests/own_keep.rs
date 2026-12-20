@@ -132,6 +132,7 @@ fn publish(gate: &ShardGate, source: Option<&dyn RangeSource>) -> GateVerdict {
             generation: 10,
             entries: &entries,
             source,
+            claim: false,
         },
         LONG,
     )
@@ -207,6 +208,7 @@ fn publish_at(gate: &ShardGate, generation: u64, names: &[&'static str]) -> Gate
             generation,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     )
@@ -256,6 +258,7 @@ fn swapped(gate: &ShardGate, generation: u64) {
         generation,
         entries: &entries,
         source: None,
+        claim: false,
     });
 }
 
@@ -332,6 +335,7 @@ fn the_manifest_names_the_holders_that_confirmed_a_shard_on_node_disks_and_only_
         generation,
         entries: &entries,
         source: None,
+        claim: false,
     };
     assert_eq!(
         r.gate.holders(&at(11)),
@@ -369,6 +373,7 @@ fn a_round_that_does_not_find_its_commit_enough_names_no_earlier_rounds_holders(
         generation: 10,
         entries: &entries,
         source: None,
+        claim: false,
     };
     assert!(r.gate.holders(&commit).is_empty());
 }
@@ -433,6 +438,7 @@ fn keep_at(gate: &ShardGate, (term, generation): (u64, u64)) -> GateVerdict {
             generation,
             entries: &entries,
             source: Some(&Directory),
+            claim: false,
         },
         LONG,
     )

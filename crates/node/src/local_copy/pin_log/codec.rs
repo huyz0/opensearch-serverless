@@ -30,12 +30,19 @@ const TAG_RELEASE: u8 = 3;
 const TAG_RESTORE: u8 = 4;
 const TAG_SHARD_NAMED: u8 = 5;
 const TAG_SHARD_V2: u8 = 6;
+const TAG_CLAIMED: u8 = 7;
 
 /// Opens a [`TAG_SHARD_V2`] frame's fields.
 const MAGIC: &[u8; 4] = b"OSPL";
 
-/// The log format this build writes; a later one is never read.
-pub(super) const VERSION: u8 = 2;
+/// The log format this build writes; a later one is never read. 3 adds
+/// claims (docs/specs/metadata-on-state AC-51), which a build reading only
+/// 2 would take for damage: it refuses the log as a later format instead.
+pub(super) const VERSION: u8 = 3;
+
+/// The oldest format of a shard frame this build reads: 2 is 3 without
+/// claims.
+const OLDEST: u8 = 2;
 
 /// Appends one frame whose payload `write` puts in.
 ///
@@ -153,6 +160,11 @@ pub(super) fn op_payload(out: &mut Vec<u8>, op: &Op<Run>) -> bool {
                     out.push(1);
                     put_key(out, *base);
                 }
+                Files::Claim(None) => out.push(2),
+                Files::Claim(Some(base)) => {
+                    out.push(3);
+                    put_key(out, *base);
+                }
             }
             put_runs(out, runs)
         }
@@ -165,6 +177,11 @@ pub(super) fn op_payload(out: &mut Vec<u8>, op: &Op<Run>) -> bool {
             out.push(TAG_RESTORE);
             put_key(out, *key);
             put_runs(out, runs)
+        }
+        Op::Claimed(key) => {
+            out.push(TAG_CLAIMED);
+            put_key(out, *key);
+            true
         }
     }
 }
@@ -229,7 +246,7 @@ pub(super) fn parse(payload: &[u8], intern: &mut dyn FnMut(&str) -> Arc<str>) ->
             if version > VERSION {
                 return Some(Parsed::Later(version));
             }
-            if version < VERSION {
+            if version < OLDEST {
                 return None;
             }
             let on_disks = match at.u8()? {
@@ -250,6 +267,8 @@ pub(super) fn parse(payload: &[u8], intern: &mut dyn FnMut(&str) -> Arc<str>) ->
             let files = match at.u8()? {
                 0 => Files::Whole,
                 1 => Files::Over(at.key()?),
+                2 => Files::Claim(None),
+                3 => Files::Claim(Some(at.key()?)),
                 _ => return None,
             };
             Parsed::Op(Op::Apply(key, files, at.runs(intern)?))
@@ -259,6 +278,7 @@ pub(super) fn parse(payload: &[u8], intern: &mut dyn FnMut(&str) -> Arc<str>) ->
             let key = at.key()?;
             Parsed::Op(Op::Restore(key, at.runs(intern)?))
         }
+        TAG_CLAIMED => Parsed::Op(Op::Claimed(at.key()?)),
         _ => return None,
     };
     at.0.is_empty().then_some(parsed)

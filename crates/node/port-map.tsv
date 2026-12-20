@@ -1059,6 +1059,7 @@ src/local_copy/tests/shed.rs	new		tests of shedding held shards: order, answerin
 src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
 src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
 src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec
+src/local_copy/tests/pin_claim.rs	new		tests of a take's claim set on a holder: past the writers' cap, and kept as the claim through a restart
 src/local_copy/tests/pin_restart.rs	new		tests of pins surviving a restart through their log
 src/local_copy/tests/pin_named.rs	new		tests of a held shard's index name surviving a restart
 src/boot/copy_confirm.rs	new		EBS mode copy confirmations wired at boot behind OSS_EBS_COPY_CONFIRM, on their own transport lane
@@ -1138,6 +1139,7 @@ src/state_role/node_groups.rs	new		no Java counterpart (the Java shell keeps reg
 src/state_role/tests/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/watch.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/copy_gate/taken.rs	new		a successor writer keeping the commit it opens an ebs shard from, from the live predecessor then ranked nodes
+src/copy_gate/state.rs	new		what a shard's copy gate keeps between commits, the take's claim being asked among it
 src/copy_gate/tests/taken.rs	new		tests of a successor's keep: its sources, refusals, and its first publish as an increment
 src/writer/opener/taken.rs	new		opening a taken shard on node disks: kept from holders, restored from local copies
 src/writer/opener/handed.rs	new		a hand-over standby of a shard on node disks: kept from holders, restored from local copies

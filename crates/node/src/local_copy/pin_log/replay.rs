@@ -144,6 +144,7 @@ impl PinFiles {
                         pins.release_below(generation);
                     }
                     Op::Restore(key, runs) => pins.restore(key, runs),
+                    Op::Claimed(key) => pins.restore_claim(key),
                 },
                 _ => break,
             }

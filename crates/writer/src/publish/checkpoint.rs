@@ -96,6 +96,7 @@ impl ShardPublisher {
             generation: last.generation,
             entries: &refs,
             source: None,
+            claim: false,
         };
         let swapped = self.swap_commit(&commit, &staged.manifest, Some(staged.oldest), gated);
         drop(refs);

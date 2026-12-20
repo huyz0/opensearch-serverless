@@ -34,6 +34,7 @@ mod short;
 mod slots;
 mod sources;
 mod spare;
+mod state;
 mod taken;
 #[cfg(test)]
 mod tests;
@@ -49,9 +50,10 @@ pub use taken::{STANDBY_DEADLINE, TAKEN_DEADLINE, TakenSeed};
 pub use window::CAP;
 
 use holder::Answer;
-use plan::Remembered;
+
 use rank::lease_of;
 use slots::Slots;
+use state::State;
 use window::Window;
 
 /// The most confirm calls in flight across the node at once.
@@ -209,36 +211,6 @@ impl CopyGates {
         }
         *held = config;
     }
-}
-
-/// What a shard's gate keeps between commits.
-#[derive(Debug, Default)]
-struct State {
-    /// What each holder last confirmed in full, least recent first.
-    remembered: Vec<(String, Remembered)>,
-    /// The nodes a successor named as sources for the commit it opened
-    /// from, at most MAX_CONFIRM_SOURCES: let go of after its first
-    /// publish, unless asked for it.
-    taken_from: Vec<String>,
-    /// Holders not asked first until the instant.
-    cooling: Vec<(String, Instant)>,
-    /// Not ready until the instant; the wait that set it.
-    backoff: Option<(Instant, Duration)>,
-    /// The commit last asked about and every holder asked for it.
-    asked: Option<(plan::Key, Vec<String>)>,
-    /// The commit last found enough and the holders that confirmed it.
-    confirmed: Option<(plan::Key, Vec<String>)>,
-    /// The commit whose round found enough: what lets a shard on node disks
-    /// release the nodes it stopped asking (release.rs).
-    enough_at: Option<plan::Key>,
-    /// Spares with an ask still out, at most the spare count.
-    spares: Vec<String>,
-    /// What the writer's own copy last kept in full (self_keep.rs).
-    own: Option<Remembered>,
-    /// The key a take last kept this shard's published commit at.
-    taken: Option<plan::Key>,
-    /// The last round found no holder with a copy (found_none.rs).
-    found_none: bool,
 }
 
 /// One shard's gate.
@@ -461,6 +433,12 @@ impl CopyGate for ShardGate {
             budget.min(CAP),
             config.rate,
         );
+        // A take's claim is asked as one, of every holder it asks, a
+        // spare's ask after the round included.
+        if commit.claim {
+            self.note_claim((commit.term, commit.generation));
+            g.stats.claims.fetch_add(1, Ordering::Relaxed);
+        }
         let verdict = self.decide((self.rule(&config), self.spare(&config)), commit, window);
         g.stats.micros.fetch_add(
             u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),

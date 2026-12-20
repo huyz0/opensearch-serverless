@@ -423,6 +423,10 @@ impl Evacuation {
         (index, uuid, number): (&str, &str, u32),
     ) -> Result<Step, Waiting> {
         let gate = self.gates.for_shard(index, uuid, number);
+        // A claim set goes on as one, so no writer's set crowds it out.
+        for key in self.held.claims(shard) {
+            gate.note_claim((key.term, key.generation));
+        }
         let writer = if self.config.regional {
             WriterCopy::Regional
         } else {

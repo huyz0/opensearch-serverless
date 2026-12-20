@@ -55,6 +55,7 @@ fn timed(
             generation,
             entries: &entries,
             source: None,
+            claim: false,
         },
         budget,
     );

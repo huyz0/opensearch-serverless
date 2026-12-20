@@ -88,6 +88,9 @@ pub struct GateStats {
     pub taken_kept: AtomicU64,
     /// Such keeps refused; each refused its open.
     pub taken_refused: AtomicU64,
+    /// Takes' claims of a shard's register asked (docs/specs/metadata-on-state
+    /// AC-51), whatever their verdict.
+    pub claims: AtomicU64,
     /// Commits kept the same way for a hand-over's standby, before the
     /// shard was handed here.
     pub standby_kept: AtomicU64,

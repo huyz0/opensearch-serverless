@@ -49,6 +49,9 @@ pub(in crate::local_copy) fn restore(files: &PinFiles, shared: &Shared) -> std::
         for (key, set) in replayed_pins.each() {
             shared_keys.restore(key, set.iter().map(|(k, o, l)| (named.intern(k), *o, *l)));
         }
+        for key in replayed_pins.claims() {
+            shared_keys.restore_claim(key);
+        }
         pins.stored = pins.stored.saturating_add(shared_keys.stored());
         let bytes = pinned_bytes(&shared_keys);
         pins.bytes = pins.bytes.saturating_add(bytes);
