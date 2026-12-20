@@ -123,7 +123,7 @@ impl Runner {
             .map(|(g, e)| (*g, e.range.clone()))
             .chain(far.iter().map(|(g, got)| (*g, got.range.clone())))
             .collect();
-        let unnamed = match sets::tiles(&map, &ranges) {
+        let unnamed = match sets::tiles(&map, self.groups.first_range(), &ranges) {
             Ok(u) => u,
             Err(gap) => return Ok(Round::Retry(format!("{gap:?}"))),
         };
@@ -187,8 +187,9 @@ impl Runner {
         self.write_set(entries.into_values().collect())
     }
 
-    // The snapshots of the groups the root map names that this node does
-    // not hold, each from its own leader; none without remote exports.
+    // The snapshots of the groups the root map names (the first range
+    // when it names none) that this node does not hold, each from its own
+    // leader; none without remote exports.
     fn export_remote(&self, prev: Option<&Manifest>) -> Result<BTreeMap<u64, remote::Got>, String> {
         let Some(remote) = self.remote.as_ref() else {
             return Ok(BTreeMap::new());
@@ -204,8 +205,8 @@ impl Runner {
         let kv = oss_state::snapshot::load_file(root.file.as_ref(), self.max_bytes, 0)
             .ok_or_else(|| "the root snapshot does not read back".to_owned())?;
         let held = self.held();
-        let mut far: Vec<u64> = sets::root_map(&kv.kv)
-            .into_values()
+        let mut far: Vec<u64> = sets::named(&sets::root_map(&kv.kv), self.groups.first_range())
+            .into_iter()
             .filter(|g| *g != ROOT && !held.contains(g))
             .collect();
         far.sort_unstable();

@@ -72,7 +72,7 @@ pub fn restore(
         }
     }
     let map = map.ok_or("the set has no root group")?;
-    match sets::tiles(&map, &ranges) {
+    match sets::tiles(&map, super::FIRST_RANGE, &ranges) {
         Ok(extra) if extra.is_empty() => {}
         Ok(extra) => {
             return Err(format!(

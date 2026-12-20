@@ -182,3 +182,52 @@ fn each_placed_range_is_exported_by_its_own_leader() {
         e.stop();
     }
 }
+
+// docs/specs/ebs-state-role AC-49: before any range is mapped, the first
+// range serves every key, and the root's leader does not hold it: the set
+// still names it, exported by its own leader, or a restore from the set
+// would come back without it.
+#[test]
+fn with_no_map_yet_the_first_range_is_exported_by_its_own_leader() {
+    let mut cluster = Cluster::with_spares("backup-first", settings(), 1);
+    cluster.wait("a leader", |c| c.leader().is_some());
+    let client = cluster.client();
+    retry("a write", || client.create("k", b"v").ok());
+    // Group 1 on the spare alone: it leads the root and holds no range.
+    cluster.start_joiner(3);
+    cluster.members[3]
+        .starter
+        .as_ref()
+        .expect("starter")
+        .start(
+            1,
+            &[3],
+            Some(&oss_state::Kv::new(Config::default().max_bytes)),
+        )
+        .expect("root");
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let target = || Target::new(Arc::clone(&store) as Arc<dyn BlobStore>, "bk");
+    let mut exporters = Vec::new();
+    for m in &cluster.members {
+        let e = Exporter::start(Arc::clone(&m.groups), target(), PRINT, Duration::ZERO)
+            .expect("exporter");
+        *m.groups.exporter().write().expect("slot") = Some(Arc::clone(&e));
+        exporters.push(e);
+    }
+    // The asks are signed as a root voter the ranges' nodes know.
+    let mut runner = vec![
+        Runner::new(
+            Arc::clone(&cluster.members[3].groups),
+            target(),
+            2,
+            Config::default().max_bytes,
+        )
+        .with_remote(Remote::new(Arc::new(over(&cluster, &node_name(0))), PRINT)),
+    ];
+    assert_eq!(round(&mut runner), Round::Written(1));
+    let named: Vec<u64> = latest(&store).groups.iter().map(|e| e.group).collect();
+    assert_eq!(named, vec![1, GROUP]);
+    for e in &exporters {
+        e.stop();
+    }
+}

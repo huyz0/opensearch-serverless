@@ -114,16 +114,16 @@ fn the_root_map_skips_tombstones_and_other_keys() {
 fn snapshots_tile_only_when_every_mapped_group_has_its_exact_bounds() {
     let map = BTreeMap::from([(String::new(), 2), ("m".to_owned(), 9)]);
     let good = BTreeMap::from([(2, range("", Some("m"))), (9, range("m", None))]);
-    assert_eq!(tiles(&map, &good), Ok(Vec::new()));
+    assert_eq!(tiles(&map, 2, &good), Ok(Vec::new()));
     // A child cut and not yet mapped is left out, not a failure.
     let mut extra = good.clone();
     extra.insert(11, range("t", None));
-    assert_eq!(tiles(&map, &extra), Ok(vec![11]));
+    assert_eq!(tiles(&map, 2, &extra), Ok(vec![11]));
     // The parent before it shrank: it still serves the child's keys.
     let wide = BTreeMap::from([(2, range("", None)), (9, range("m", None))]);
-    assert_eq!(tiles(&map, &wide), Err(Gap::Bounds(2)));
+    assert_eq!(tiles(&map, 2, &wide), Err(Gap::Bounds(2)));
     let missing = BTreeMap::from([(2, range("", Some("m")))]);
-    assert_eq!(tiles(&map, &missing), Err(Gap::Missing(9)));
+    assert_eq!(tiles(&map, 2, &missing), Err(Gap::Missing(9)));
     let mut splitting = good.clone();
     splitting.get_mut(&9).unwrap().pending = Some(Pending {
         at: "q".into(),
@@ -132,13 +132,22 @@ fn snapshots_tile_only_when_every_mapped_group_has_its_exact_bounds() {
         digest: 0,
         len: 0,
     });
-    assert_eq!(tiles(&map, &splitting), Err(Gap::Splitting(9)));
+    assert_eq!(tiles(&map, 2, &splitting), Err(Gap::Splitting(9)));
     let unbounded = BTreeMap::from([(2, RangeState::default()), (9, range("m", None))]);
-    assert_eq!(tiles(&map, &unbounded), Err(Gap::Bounds(2)));
-    // Before any map, only unbounded groups make a set.
-    assert_eq!(tiles(&BTreeMap::new(), &good), Err(Gap::Bounds(2)));
+    assert_eq!(tiles(&map, 2, &unbounded), Err(Gap::Bounds(2)));
+    // Before any map, only unbounded groups make a set, and the first
+    // range, which serves every key, must be one of them.
+    assert_eq!(tiles(&BTreeMap::new(), 2, &good), Err(Gap::Bounds(2)));
     let first = BTreeMap::from([(2, RangeState::default())]);
-    assert_eq!(tiles(&BTreeMap::new(), &first), Ok(Vec::new()));
+    assert_eq!(tiles(&BTreeMap::new(), 2, &first), Ok(Vec::new()));
+    assert_eq!(
+        tiles(&BTreeMap::new(), 2, &BTreeMap::new()),
+        Err(Gap::Missing(2))
+    );
+    let other = BTreeMap::from([(2, RangeState::default()), (5, RangeState::default())]);
+    assert_eq!(tiles(&BTreeMap::new(), 2, &other), Ok(vec![5]));
+    assert_eq!(named(&BTreeMap::new(), 2), vec![2]);
+    assert_eq!(named(&map, 2), vec![2, 9]);
 }
 
 #[test]

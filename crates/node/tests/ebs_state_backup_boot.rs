@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use oss_blob::{BlobStore, ByteRange, FsStore};
 use oss_node::boot::{Node, start};
 use oss_state::command::{Op, Query, Reply};
+use oss_state::disk::Disk as _;
+use oss_state::fsdisk::FsDisk;
 use oss_state::wire::Request;
 use oss_testkit as _;
 use oss_testkit::TempDir;
@@ -75,7 +77,9 @@ fn cluster(root: &Path, extra: &[(&str, String)]) -> Vec<(Node, TempDir)> {
         .collect()
 }
 
-// Asks every node until one answers `request` for real (the leader).
+// Asks every node until one answers `request` for real (the leader). An
+// ambiguous write (its leader stepped down before it knew the outcome) is
+// asked again: a create that did apply then answers as a swap that lost.
 fn ask(nodes: &[(Node, TempDir)], root: &Path, group: u64, request: &Request) -> Reply {
     let until = Instant::now()
         .checked_add(Duration::from_secs(120))
@@ -83,7 +87,7 @@ fn ask(nodes: &[(Node, TempDir)], root: &Path, group: u64, request: &Request) ->
     loop {
         for (node, _) in nodes {
             match call_group(node, root, group, request) {
-                Some(Reply::NotLeader(_) | Reply::Busy) | None => {}
+                Some(Reply::NotLeader(_) | Reply::Busy | Reply::Ambiguous) | None => {}
                 Some(reply) => return reply,
             }
         }
@@ -103,6 +107,46 @@ fn latest(store: &FsStore) -> Option<u64> {
         .get("latest", ByteRange::Full, &mut buf, &mut sink)
         .ok()?;
     std::str::from_utf8(&out).ok()?.trim().parse().ok()
+}
+
+// Whether the latest set holds register `key` in group 2. A round that
+// exported before a write and wrote its set after holds a set without it,
+// so a test waits for the set it restores to hold what it checks.
+fn latest_holding(backups: &Path, key: &str) -> Option<u64> {
+    let sets = FsStore::new(backups).ok()?;
+    let seq = latest(&sets)?;
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(backups).ok()?);
+    let manifest = oss_node::state_role::BackupTarget::new(store, "")
+        .set(seq)
+        .ok()??;
+    let entry = manifest.groups.iter().find(|e| e.group == 2)?;
+    let mut bytes = Vec::new();
+    let mut buf = vec![0u8; 64 << 10];
+    let mut sink = |c: &[u8]| {
+        bytes.extend_from_slice(c);
+        Ok(())
+    };
+    sets.get(&entry.key, ByteRange::Full, &mut buf, &mut sink)
+        .ok()?;
+    let scratch = TempDir::new("state-backup-peek");
+    let disk = FsDisk::open(scratch.path()).ok()?;
+    let file = disk.open("g2", true).ok()?;
+    file.append(&bytes).ok()?;
+    let max = oss_state::Config::default().max_bytes;
+    let loaded = oss_state::snapshot::load_file(file.as_ref(), max, 0)?;
+    loaded.kv.iter().any(|(k, _, _)| k == key).then_some(seq)
+}
+
+// Waits for a set that holds `key` in group 2.
+fn wait_for_set_holding(backups: &Path, key: &str) -> u64 {
+    let until = Instant::now().checked_add(Duration::from_secs(90)).unwrap();
+    loop {
+        if let Some(seq) = latest_holding(backups, key) {
+            return seq;
+        }
+        assert!(Instant::now() < until, "no backup set holds {key}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 fn create(key: &str, rand: u64) -> Request {
@@ -127,7 +171,6 @@ fn three_new_voters_restore_one_set_elect_and_serve_ahead_of_the_lost_cluster() 
             backups.path().display().to_string(),
         ),
     ];
-    let sets = FsStore::new(backups.path()).unwrap();
     let mut backing = target.to_vec();
     backing.push(("serverless.state.backup.enabled", "true".to_owned()));
     backing.push((
@@ -144,14 +187,9 @@ fn three_new_voters_restore_one_set_elect_and_serve_ahead_of_the_lost_cluster() 
         let Reply::Value(Some((generation, _))) = ask(&nodes, root.path(), 2, &get("k")) else {
             panic!("no register");
         };
-        let until = Instant::now().checked_add(Duration::from_secs(90)).unwrap();
-        while latest(&sets).is_none() {
-            assert!(Instant::now() < until, "no backup set was written");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        generation
+        (generation, wait_for_set_holding(backups.path(), "k"))
     };
-    let set = latest(&sets).unwrap();
+    let (before, set) = before;
     // Every volume and the bucket are gone; three new voters restore.
     let root2 = TempDir::new("state-backup-bucket2");
     let mut restoring = target.to_vec();
@@ -195,7 +233,6 @@ fn an_old_voter_that_survived_follows_the_restored_ones_and_loses_its_later_writ
             backups.path().display().to_string(),
         ),
     ];
-    let sets = FsStore::new(backups.path()).unwrap();
     let mut backing = target.to_vec();
     backing.push(("serverless.state.backup.enabled", "true".to_owned()));
     backing.push((
@@ -227,12 +264,7 @@ fn an_old_voter_that_survived_follows_the_restored_ones_and_loses_its_later_writ
         let Reply::Value(Some((generation, _))) = ask(&nodes, root.path(), 2, &get("k")) else {
             panic!("no register");
         };
-        let until = Instant::now().checked_add(Duration::from_secs(90)).unwrap();
-        while latest(&sets).is_none() {
-            assert!(Instant::now() < until, "no backup set was written");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        (generation, latest(&sets).unwrap())
+        (generation, wait_for_set_holding(backups.path(), "k"))
     };
     {
         // The old cluster restarts (a new term, past the set's) and writes
@@ -309,7 +341,6 @@ fn a_boot_that_stopped_inside_a_restore_is_redone_before_its_marker_and_kept_aft
             backups.path().display().to_string(),
         ),
     ];
-    let sets = FsStore::new(backups.path()).unwrap();
     let mut backing = target.to_vec();
     backing.push(("serverless.state.backup.enabled", "true".to_owned()));
     backing.push((
@@ -323,21 +354,12 @@ fn a_boot_that_stopped_inside_a_restore_is_redone_before_its_marker_and_kept_aft
             ask(&nodes, root.path(), 2, &create("k", 7)),
             Reply::Swap(_)
         ));
-        let until = Instant::now().checked_add(Duration::from_secs(90)).unwrap();
-        while latest(&sets).is_none() {
-            assert!(Instant::now() < until, "no backup set was written");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        let first = latest(&sets).unwrap();
+        let first = wait_for_set_holding(backups.path(), "k");
         assert!(matches!(
             ask(&nodes, root.path(), 2, &create("k2", 8)),
             Reply::Swap(_)
         ));
-        while latest(&sets).is_none_or(|s| s == first) {
-            assert!(Instant::now() < until, "no second set was written");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        (first, latest(&sets).unwrap())
+        (first, wait_for_set_holding(backups.path(), "k2"))
     };
     let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(backups.path()).unwrap());
     let from = oss_node::state_role::BackupTarget::new(store, "");
