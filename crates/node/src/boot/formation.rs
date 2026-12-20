@@ -206,11 +206,55 @@ pub(crate) fn settle(
     Ok(())
 }
 
-/// Stores `serverless.storage.ebs.enabled: true` in `register` on a node
-/// whose shards' registers are on the group (`shards`), when `held`, the
-/// start's read, does not: every index there is `ebs`, and the copy shape
-/// check and the repair walk follow the stored switch. One write, once in a
-/// cluster's life: the cluster settings refuse turning it off there.
+/// The switches read at start that a cluster where every index is `ebs`
+/// (the shards' registers on the group) needs on: copy confirmations and
+/// the quorum write log, its replica and its writes.
+pub(crate) const EBS_ONLY_SWITCHES: [&str; 3] = [
+    "serverless.copies.holder.enabled",
+    "serverless.wal.node_log.quorum.replica.enabled",
+    "serverless.wal.node_log.quorum.enabled",
+];
+
+/// The start's read of the register, with each of [`EBS_ONLY_SWITCHES`] it
+/// does not set taken as `true` when the shards' registers are on the
+/// group: a new all-`ebs` cluster starts with no setting written first, and
+/// [`keep_ebs_on`] then stores them. A value the register sets still wins,
+/// so one turned off is refused at start as before.
+pub(crate) struct EbsOnlyDefaults<'a> {
+    /// The register as the start read it.
+    pub held: &'a dyn oss_types::settings::Source,
+    /// Whether the shards' registers are on the group.
+    pub shards: bool,
+}
+
+impl oss_types::settings::Source for EbsOnlyDefaults<'_> {
+    fn value(&self, key: &str) -> Option<&str> {
+        self.held
+            .value(key)
+            .or_else(|| (self.shards && EBS_ONLY_SWITCHES.contains(&key)).then_some("true"))
+    }
+
+    fn with_prefix(&self, prefix: &str) -> Vec<(&str, &str)> {
+        let mut out = self.held.with_prefix(prefix);
+        if self.shards {
+            for key in EBS_ONLY_SWITCHES {
+                if key.starts_with(prefix) && self.held.value(key).is_none() {
+                    out.push((key, "true"));
+                }
+            }
+            out.sort_unstable();
+        }
+        out
+    }
+}
+
+/// Stores, on a node whose shards' registers are on the group (`shards`),
+/// `serverless.storage.ebs.enabled: true` when `held`, the start's read,
+/// does not hold it, and each of [`EBS_ONLY_SWITCHES`] `held` does not set:
+/// every index there is `ebs`, the copy shape check and the repair walk
+/// follow the stored switch, and the cluster settings then show what the
+/// nodes run with. One write, once in a cluster's life: the cluster
+/// settings refuse turning any of them off there.
 ///
 /// # Errors
 ///
@@ -221,13 +265,26 @@ pub(crate) fn keep_ebs_on(
     held: &dyn oss_types::settings::Source,
     buf: &mut [u8],
 ) -> Result<bool, String> {
+    if !shards {
+        return Ok(false);
+    }
     let switch = &crate::copies_setting::STORAGE_EBS_ENABLED;
-    if !shards || switch.get(held) == Ok(true) {
+    // ALLOC: at most four keys, once in a cluster's life.
+    let mut writes: Vec<(&str, Option<&str>)> = Vec::new();
+    if switch.get(held) != Ok(true) {
+        writes.push((switch.key(), Some("true")));
+    }
+    for key in EBS_ONLY_SWITCHES {
+        if held.value(key).is_none() {
+            writes.push((key, Some("true")));
+        }
+    }
+    if writes.is_empty() {
         return Ok(false);
     }
     register
-        .update(&[(switch.key(), Some("true"))], buf)
-        .map_err(|e| format!("turning {} on: {e}", switch.key()))?;
+        .update(&writes, buf)
+        .map_err(|e| format!("storing the switches every index on node disks needs: {e}"))?;
     Ok(true)
 }
 

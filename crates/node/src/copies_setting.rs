@@ -12,7 +12,7 @@ pub const HOLDER_ENABLED: BoolSetting = BoolSetting::new(
     "serverless.copies.holder.enabled",
     false,
     Scope::Node,
-    "Whether a node with local copies confirms copies writers ask it to keep (EBS mode); read at start.",
+    "Whether a node with local copies confirms copies writers ask it to keep (EBS mode); read at start. True by default, and stored at the first start, where every index is ebs (serverless.state.shards.backend: group).",
 );
 
 /// `serverless.copies.confirm.workers` (was `OSS_EBS_COPY_CONFIRM_WORKERS`):

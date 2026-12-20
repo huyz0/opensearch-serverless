@@ -173,7 +173,8 @@ pub(in crate::boot) fn needed_by(
     if shards && !quorum.as_ref().is_some_and(|q| q.writes) {
         return Err(format!(
             "serverless.state.shards.backend [group] keeps every index on node disks, which \
-             needs the quorum write log: set {} and {} to true",
+             needs the quorum write log: give the node a local copy directory \
+             (serverless.node.local_copy_dir) and leave {} and {} on (they default to true there)",
             q::REPLICA_ENABLED.setting().key,
             q::ENABLED.setting().key
         ));

@@ -40,9 +40,10 @@ pub(in crate::boot) fn read(value: Option<String>) -> Result<Vec<&'static str>, 
         .collect())
 }
 
-/// The environment variable holding node attribute `attribute`: stock's
-/// `node.attr.<attribute>`, as `OSS_NODE_ATTR_<ATTRIBUTE>`, upper case,
-/// anything but a letter or digit an underscore.
+/// The name the boot lookup answers node attribute `attribute` under:
+/// stock's `node.attr.<attribute>` (from `opensearch.yml` or `-E`), and the
+/// legacy variable, as `OSS_NODE_ATTR_<ATTRIBUTE>`, upper case, anything but
+/// a letter or digit an underscore.
 pub(in crate::boot) fn attribute_variable(attribute: &str) -> String {
     let name: String = attribute
         .chars()

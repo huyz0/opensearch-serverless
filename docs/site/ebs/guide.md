@@ -20,13 +20,10 @@ Node-local values, read at start: in `opensearch.yml`, as `-E key=value`, or as 
 serverless.node.local_copy_dir: /data/local-copies     # on the persistent volume
 serverless.node.local_copy_bytes: 500000000000         # what the copies may take, at least 1 MiB
 serverless.node.local_copy_max_extents: 100000         # the default
+node.attr.zone: us-east-1a                             # the node's zone, as in stock
 ```
 
-and the zone, as an environment variable:
-
-```bash
-OSS_NODE_ATTR_ZONE=us-east-1a
-```
+The zone can also be passed as `-Enode.attr.zone=us-east-1a`. The legacy variable `OSS_NODE_ATTR_ZONE` still works, with a deprecation warning.
 
 A node without a local copy directory holds no copies and keeps no quorum log replica. A node without a zone cannot be placed: bulks fail with "too few holders confirmed".
 
@@ -89,8 +86,8 @@ serverless.state.enabled: true                # only on the voters
 ```
 
 - **Voters** are one, three or five nodes, named by node id (`id=node_id@host:port`), each with an address so they are reached while no lease names them; put them in three zones. A voter keeps its Raft log and snapshots under `state/` in the local copy directory, or in `serverless.state.dir`. Other nodes list the same voters and run no replica.
-- **What the profile does.** Index names and descriptors, node leases, shard heads and commits all live on the state role. A create that names no mode makes an `ebs` index; `hybrid` from a request or a template is refused (400), and every restore is refused (501) until a restore onto node disks exists. `serverless.storage.ebs.enabled` is stored on at the first start and cannot be turned off, nor can the quorum log.
-- **The quorum log must already be on.** A node with shards on the state role refuses to start unless `serverless.wal.node_log.quorum.replica.enabled` and `serverless.wal.node_log.quorum.enabled` are true in the cluster settings register, and those are read from the register only. On a new bucket there is no supported tool yet that writes them before the first start (the booted tests seed the register directly); this is a known gap.
+- **What the profile does.** Index names and descriptors, node leases, shard heads and commits all live on the state role. A create that names no mode makes an `ebs` index; `hybrid` from a request or a template is refused (400), and every restore is refused (501) until a restore onto node disks exists. `serverless.storage.ebs.enabled` is stored on at the first start and cannot be turned off, nor can copy confirmations or the quorum log.
+- **No cluster settings to write first.** With shards on the state role, `serverless.copies.holder.enabled`, `serverless.wal.node_log.quorum.replica.enabled` and `serverless.wal.node_log.quorum.enabled` default to true, so a new bucket forms with only the node settings above. The first start stores them, with `serverless.storage.ebs.enabled`, in the cluster settings. A value already in the cluster settings wins, so a cluster that turned the quorum log off refuses to start. Every node needs a local copy directory; one without is refused, naming the setting.
 - **The choice is recorded.** The first node to start records the backends; a node set otherwise refuses to start. Changing a backend means a new cluster.
 - **Membership.** Pick a discovery provider with the cluster setting `serverless.membership.provider` (read at start): `seeds` with stock `discovery.seed_hosts`, or `kubernetes`. The root group's members are changed with `PUT /_serverless/state/members`; `GET` shows voters, learners and any change in flight.
 - **Back up the state role.** `serverless.state.backup.enabled: true` with `serverless.state.backup.store` (`fs` or `s3`) and its location; without it the state role's registers have no copy outside the voters.

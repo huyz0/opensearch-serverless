@@ -14,7 +14,7 @@ pub const REPLICA_ENABLED: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.quorum.replica.enabled",
     false,
     Scope::Node,
-    "Whether this node keeps replicas of other nodes' quorum write logs in its local copy directory; read at start.",
+    "Whether this node keeps replicas of other nodes' quorum write logs in its local copy directory; read at start. True by default, and stored at the first start, where every index is ebs (serverless.state.shards.backend: group).",
 );
 
 /// `serverless.wal.node_log.quorum.replica.workers`: workers of the lane that
@@ -58,7 +58,7 @@ pub const ENABLED: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.quorum.enabled",
     false,
     Scope::Node,
-    "Whether this node writes ebs shards' records to a quorum write log; read at start.",
+    "Whether this node writes ebs shards' records to a quorum write log; read at start. True by default, and stored at the first start, where every index is ebs (serverless.state.shards.backend: group).",
 );
 
 /// `serverless.wal.node_log.quorum.ack_timeout_millis`: how long one

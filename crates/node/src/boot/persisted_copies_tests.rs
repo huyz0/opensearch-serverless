@@ -192,3 +192,70 @@ fn the_zone_is_the_node_attribute_the_registers_awareness_names() {
     let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
     assert_eq!(c.zone.as_deref(), Some("us-east-1a"));
 }
+
+// docs/specs/metadata-on-state AC-55
+#[test]
+fn a_new_all_ebs_cluster_starts_with_no_setting_written_first() {
+    use oss_blob::{BlobStore, FsStore};
+    use oss_types::settings::Source;
+    let dir = std::env::temp_dir().join(format!("oss-persisted-ebs-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let root = dir.join("bucket").to_string_lossy().into_owned();
+    let copies = dir.join("copies").to_string_lossy().into_owned();
+    let pairs = [
+        ("OSS_FS_ROOT", root.as_str()),
+        ("OSS_LOCAL_COPY_DIR", copies.as_str()),
+        ("OSS_LOCAL_COPY_BYTES", "16777216"),
+        ("serverless.state.profile", "ebs"),
+        (
+            "serverless.state.voters",
+            "1=n1@127.0.0.1:9301,2=n2@127.0.0.1:9302,3=n3@127.0.0.1:9303",
+        ),
+    ];
+    std::fs::create_dir_all(&root).expect("bucket");
+    let (c, _) = crate::boot::persisted::node_config(env(&pairs)).expect("starts");
+    assert!(c.state_role.shards);
+    assert!(
+        c.quorum_log.is_some_and(|q| q.writes),
+        "the quorum log is on"
+    );
+    assert!(
+        c.local_copy.as_ref().is_some_and(|l| l.confirm.is_some()),
+        "copy confirmations are on"
+    );
+    // Stored once the formation is settled, so the cluster settings show them.
+    let store: std::sync::Arc<dyn BlobStore> =
+        std::sync::Arc::new(FsStore::new(&root).expect("store"));
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    let held = oss_meta::ClusterConfig::new(store, "")
+        .expect("register")
+        .read(&mut buf)
+        .expect("read")
+        .settings;
+    for key in [
+        "serverless.storage.ebs.enabled",
+        "serverless.copies.holder.enabled",
+        "serverless.wal.node_log.quorum.replica.enabled",
+        "serverless.wal.node_log.quorum.enabled",
+    ] {
+        assert_eq!(held.value(key), Some("true"), "{key}");
+    }
+    // A cluster that turned the quorum log off is still refused.
+    let off = dir.join("off").to_string_lossy().into_owned();
+    std::fs::create_dir_all(&off).expect("bucket");
+    let store: std::sync::Arc<dyn BlobStore> =
+        std::sync::Arc::new(FsStore::new(&off).expect("store"));
+    oss_meta::ClusterConfig::new(store, "")
+        .expect("register")
+        .update(
+            &[("serverless.wal.node_log.quorum.enabled", Some("false"))],
+            &mut buf,
+        )
+        .expect("update");
+    let mut refused = pairs;
+    refused[0] = ("OSS_FS_ROOT", off.as_str());
+    let why = crate::boot::persisted::node_config(env(&refused)).expect_err("refused");
+    assert!(why.contains("quorum write log"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -49,6 +49,7 @@ Unchanged: the file is read once at start from local disk; no store request.
 None: with no file and no `-E`, the lookup is the legacy variable lookup unchanged, so there is no downside to switch off.
 
 - AC-15: the state role's `serverless.state.*` keys (registered, not dynamic) are node-local boot values read under their own key (no `OSS_*` name, no table row): `opensearch.yml` and `-E` set them, the cluster register does not, and the same keys are no longer refused as cluster settings in the file.
+- AC-16: stock's `node.attr.<attribute>` in `opensearch.yml`, `-E` or a dotted environment variable sets the node attribute the zone lookup reads (`OSS_NODE_ATTR_<ATTRIBUTE>`, upper case, anything but a letter or digit an underscore), with no table row and no unread-setting report; the legacy `OSS_NODE_ATTR_<ATTRIBUTE>` variable still answers below them, named as deprecated, or as ignored where a `node.attr.` key sets the same attribute.
 
 ## Risks
 

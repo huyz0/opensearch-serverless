@@ -222,7 +222,7 @@ pub struct NodeConfig {
     pub quorum_log: Option<crate::quorum_log_setting::QuorumConfig>,
     /// The state role's replica (`serverless.state.*`); none when off.
     pub state_role: local_copy::state_role::StateSection,
-    /// `OSS_NODE_ATTR_ZONE` (stock's `node.attr.zone`): the zone the lease names.
+    /// Stock's `node.attr.zone` (legacy `OSS_NODE_ATTR_ZONE`): the zone the lease names.
     pub zone: Option<String>,
     /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
     pub publish_after_copies: Option<copy_gate::PublishAfterCopies>,

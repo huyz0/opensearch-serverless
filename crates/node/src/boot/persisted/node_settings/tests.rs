@@ -234,3 +234,44 @@ fn a_node_local_key_is_set_by_the_file_or_an_argument_under_its_own_key() {
     let err = run(&args, file, &none).unwrap_err();
     assert!(err.contains("PUT /_cluster/settings"), "{err}");
 }
+
+// docs/specs/node-settings-file AC-16
+#[test]
+fn a_node_attribute_is_read_as_stock_sets_it() {
+    let file = "node.attr.zone: us-east-1a\nnode:\n  attr:\n    rack_id: r7\n";
+    let s = load(&[], &[], Some(file)).unwrap();
+    assert_eq!(s.get("OSS_NODE_ATTR_ZONE").as_deref(), Some("us-east-1a"));
+    assert_eq!(s.get("OSS_NODE_ATTR_RACK_ID").as_deref(), Some("r7"));
+    assert!(s.warnings().is_empty(), "{:?}", s.warnings());
+    // -E and the stock image's dotted variable win over the file.
+    let arg = load(&["-Enode.attr.zone=b"], &[], Some(file)).unwrap();
+    assert_eq!(arg.get("OSS_NODE_ATTR_ZONE").as_deref(), Some("b"));
+    let docker = load(&[], &[("node.attr.zone", "c")], Some(file)).unwrap();
+    assert_eq!(docker.get("OSS_NODE_ATTR_ZONE").as_deref(), Some("c"));
+    // The legacy variable still answers, named as deprecated; set beside
+    // the stock key it is ignored and named so.
+    let legacy = [("OSS_NODE_ATTR_ZONE", "legacy")];
+    let old = load(&[], &legacy, None).unwrap();
+    assert_eq!(old.get("OSS_NODE_ATTR_ZONE").as_deref(), Some("legacy"));
+    assert!(
+        old.warnings()
+            .iter()
+            .any(|w| w.contains("OSS_NODE_ATTR_ZONE is deprecated") && w.contains("node.attr.")),
+        "{:?}",
+        old.warnings()
+    );
+    let both = load(&[], &legacy, Some(file)).unwrap();
+    assert_eq!(
+        both.get("OSS_NODE_ATTR_ZONE").as_deref(),
+        Some("us-east-1a")
+    );
+    assert!(
+        both.warnings()
+            .iter()
+            .any(|w| w.contains("OSS_NODE_ATTR_ZONE is ignored")),
+        "{:?}",
+        both.warnings()
+    );
+    // An attribute the node does not read is no unread-setting warning.
+    assert!(!s.unread().iter().any(|k| k.starts_with("node.attr.")));
+}

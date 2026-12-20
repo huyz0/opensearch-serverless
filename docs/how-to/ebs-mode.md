@@ -8,7 +8,7 @@ Node-local values, read at start ([node settings](node-settings.md)):
 
 - `serverless.node.local_copy_dir` (`OSS_LOCAL_COPY_DIR`): the directory that holds this node's copies and its quorum log replica. A node without one holds nothing and writes no quorum log.
 - `serverless.node.local_copy_bytes` and `serverless.node.local_copy_max_extents` (`OSS_LOCAL_COPY_BYTES`, `OSS_LOCAL_COPY_MAX_EXTENTS`): how much that directory may hold.
-- `OSS_NODE_ATTR_ZONE`: the node's zone. Copies and quorum log peers are spread across zones, so a fleet needs nodes in at least three.
+- `node.attr.zone` (stock's key, in `opensearch.yml` or `-E`; the legacy `OSS_NODE_ATTR_ZONE` still works, deprecated): the node's zone. Copies and quorum log peers are spread across zones, so a fleet needs nodes in at least three.
 
 ## The cluster
 
@@ -39,7 +39,7 @@ A `hybrid` index created with `"index.serverless.write_log": "quorum"` acknowled
 
 ## Every index on node disks
 
-The node setting `serverless.state.profile: ebs` puts index metadata, node leases, shard heads and commits on the state role ([ADR 0908](../adr/0908-ebs-metadata-and-membership-without-the-object-store.md)); every index is then `ebs` and `hybrid` is refused. The voters need addresses (`serverless.state.voters: 1=a@host:9300,...`, `serverless.state.enabled` on each voter), and the quorum log settings above must be in the cluster settings register before the first start ([metadata-on-state](../specs/metadata-on-state/SPEC.md) AC-39).
+The node setting `serverless.state.profile: ebs` puts index metadata, node leases, shard heads and commits on the state role ([ADR 0908](../adr/0908-ebs-metadata-and-membership-without-the-object-store.md)); every index is then `ebs` and `hybrid` is refused. The voters need addresses (`serverless.state.voters: 1=a@host:9300,...`, `serverless.state.enabled` on each voter), and each node needs a local copy directory. Copy confirmations and the quorum log settings above then default to true and the first start stores them, so nothing is written to the cluster settings beforehand; a value already there wins ([metadata-on-state](../specs/metadata-on-state/SPEC.md) AC-39, AC-55).
 
 ## Check it
 
