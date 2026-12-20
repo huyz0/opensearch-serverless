@@ -71,6 +71,13 @@ impl WriterParts {
     }
 }
 
+/// Where the closer of a gone node's epochs goes, on a node with the route.
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub(super) type ForceSlot = crate::quorum_peer::force::ForceSlot;
+/// No route on a node without both roles.
+#[cfg(not(all(feature = "reader", feature = "writer")))]
+pub(super) type ForceSlot = ();
+
 /// The node's replica, once its slot opened.
 struct Own(Arc<ReplicaSlot>);
 
@@ -93,7 +100,7 @@ pub(super) fn install(
         &Arc<Authenticator>,
         &Arc<oss_types::settings::Live>,
     ),
-    state: &Arc<dyn StateStore>,
+    (state, force): (&Arc<dyn StateStore>, Option<&ForceSlot>),
 ) -> Result<Arc<NodeLogCommitter>, BootError> {
     let millis: PeerClock = {
         let clock = Arc::clone(clock);
@@ -135,7 +142,11 @@ pub(super) fn install(
         &config.node_id,
         &config.base,
         Arc::clone(&state),
-        Box::new(LeasePeers::new(&config.node_id, leases, millis)),
+        Box::new(LeasePeers::new(
+            &config.node_id,
+            leases,
+            Arc::clone(&millis),
+        )),
         Arc::clone(&link),
         Box::new(Own(Arc::clone(slot))),
         crate::quorum_log_setting::writer_config(&*live.current()),
@@ -151,6 +162,24 @@ pub(super) fn install(
         let timeout: SealTimeoutNow = Arc::new(move || {
             crate::quorum_log_setting::writer_config(&*live.current()).seal_timeout
         });
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        if let Some(slot) = force {
+            let live_now = Arc::clone(&timeout);
+            let leases = Arc::clone(membership);
+            let clock = Arc::clone(&millis);
+            let closer = crate::quorum_peer::force::QuorumForce::new(
+                (Arc::clone(&state), &config.base),
+                Arc::clone(&link),
+                Box::new(move || live_now()),
+                Box::new(move |node: &str| {
+                    // A lease read that fails counts as live: nothing closes.
+                    leases
+                        .read(node)
+                        .map_or(true, |l| l.is_some_and(|l| l.expires_at_millis > clock()))
+                }),
+            );
+            slot.set(Arc::new(closer)).ok();
+        }
         let readers = QuorumReaders::new(
             (&config.node_id, &config.base),
             state,

@@ -1083,6 +1083,7 @@ src/local_copy/peers/read_through_tests.rs	new		what a blob key names: a shard's
 src/local_copy/tests/read_through.rs	new		the read-through tests over emulator peers and S3
 src/local_copy/tests/read_through/long.rs	new		the read-through tests of reads longer than a buffer and blobs held in part
 tests/ebs_peer_reads_boot.rs	new		booted three-node test: a node opening a shard copies it from the holder
+src/quorum_peer/force.rs	new		POST /_serverless/quorum_log/{node}/_close_open_epochs: a gone node's open quorum epochs closed on an operator's word
 src/quorum_log_setting.rs	new		quorum write log replica settings; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer.rs	new		the quorum log writer's signed transport calls to a peer's replica; no Java counterpart (the Java shell logs to S3 only)
 src/quorum_peer/fleet.rs	new		the quorum log writer's peers and peer processes from this node's leases; no Java counterpart (the Java shell logs to S3 only)

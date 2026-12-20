@@ -228,7 +228,14 @@ fn an_empty_epoch_closes_holding_nothing() {
     let epoch = r.log.open_epoch().unwrap();
     r.link.set("w", Mode::Down);
     let closed = close(&r, epoch).unwrap();
-    assert_eq!(closed, Closed::default());
+    assert_eq!(
+        closed,
+        Closed {
+            answered: 2,
+            ..Closed::default()
+        },
+        "two peers answered; nothing held, recovered or forced"
+    );
     assert_eq!(state_of(&r, epoch), EnsembleState::Closed(None));
 }
 

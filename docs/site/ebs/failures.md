@@ -13,6 +13,7 @@ An acknowledged write survives the loss of any one zone, before and after it is 
 | One quorum log peer is slow | The acknowledgement rides on the other peer | p99 6.2 to 10.1 ms at one writer |
 | One peer fails or stays behind | After `roll_after_seconds` (30) the writer rolls to a new epoch without it and publishes every shard | about 100 ms stall per roll |
 | The writer node crashes | A successor raises the log's epoch floor, seals on 2 of 3 replicas, recovers to the sealed last entry, closes the epoch and replays | under 0.8 s for a minute of writes |
+| The writer crashes and two of its epoch's three replica disks are then lost for good | No seal quorum can form, so the node name and every takeover of its shards stay refused. An operator closes the epoch with `POST /_serverless/quorum_log/{node}/_close_open_epochs?accept_data_loss=true`, naming in `lost` any replica that no longer answers; see below | tested in the writer's quorum log suite |
 | A holder's zone is lost | Writes go on; repair copies the lost copies back up to the rule from survivors | 0 refused writes; copies back in about 6 s for a tiny shard |
 | The writer's zone is lost, three zones | The successor opens a degraded epoch with both peers in the one remaining other zone, so every acknowledgement is still on two zones | writes resume 2.4 s after the loss; 1 in-flight write refused |
 | Same, with `degraded_zones` off | The open is refused (too few zones); writes answer 503 until the zone returns | writes resume about 4 s after the zone's nodes restart |
@@ -23,6 +24,17 @@ An acknowledged write survives the loss of any one zone, before and after it is 
 | A disk fills | The node reports a full disk class: ranked last, no new copies past the flood stage, unasked copies shed past the high mark | |
 | The state role loses quorum (registers on `group`) | Register calls wait; with leases on the group every node is fenced until the group is back, and the lease reaper waits out a grace before revoking anyone | |
 | An old binary joins | `ebs` descriptors, manifests and pin logs use forms older parsers refuse, and turning the mode on, a create or a new writer head is refused while a live node lacks the capability | |
+
+## Closing an epoch that lost its seal quorum
+
+`POST /_serverless/quorum_log/{node}/_close_open_epochs?accept_data_loss=true[&lost=n1,n2]`, on any node running the quorum log, closes the open epochs of `{node}`. It first tries an ordinary close. If that fails, it closes with the replicas that answered, but only with proof that no write quorum of the epoch can form again:
+
+- the writer's own replica answered the seal: every acknowledged entry is on it, so nothing acknowledged is lost, and the seal fences the writer; or
+- every replica that did not answer either answered with another incarnation (its disk was rebuilt) or is named in `lost`.
+
+Silence alone never counts, because a partition looks the same as a lost disk. Before naming a replica, check that its disk is gone for good and that the writer's process is stopped. A node with a live lease is refused with 409.
+
+The answer lists, per epoch, `last`, `forced`, `answered`, `own_copy`, `wrong_incarnation` and `possibly_lossy`. `possibly_lossy` is true when the survivor is a peer: acknowledged entries that only the other peer held, above `last` and not yet published, are lost. Until replay publishes, the closed epoch has one copy. With no replica answering, nothing closes.
 
 ## Exposure that remains
 

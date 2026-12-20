@@ -85,6 +85,9 @@ pub struct Assembled {
     /// The state role's admin, once boot starts the role: for its routes.
     #[cfg(all(feature = "reader", feature = "writer"))]
     pub(crate) state_admin: crate::state_admin_route::AdminSlot,
+    /// Where boot puts the closer of a gone node's quorum log epochs.
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub(crate) quorum_force: crate::quorum_peer::force::ForceSlot,
     /// The source a snapshot take of an `ebs` index reads, once boot sets it.
     pub(crate) snapshot_peers: crate::snapshot_ebs::SnapshotPeers,
     /// Where the node's metadata registers live, as assembly was given it.
@@ -278,6 +281,9 @@ pub fn assemble(
     #[cfg(all(feature = "reader", feature = "writer"))]
     let (router, state_admin_slot) =
         crate::state_admin_route::mount(router).map_err(AssembleError::Route)?;
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    let (router, quorum_force_slot) =
+        crate::quorum_peer::force::mount(router).map_err(AssembleError::Route)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
     let plugin_settings = Arc::new(crate::plugin_gates::settings::PluginSettings::default());
     let (router, security) = crate::admin_assemble::register(
@@ -484,6 +490,8 @@ pub fn assemble(
         cost: Arc::default(),
         #[cfg(all(feature = "reader", feature = "writer"))]
         state_admin: state_admin_slot,
+        #[cfg(all(feature = "reader", feature = "writer"))]
+        quorum_force: quorum_force_slot,
         snapshot_peers: config.live.snapshot_ebs.peers.clone(),
         registers: config.registers.clone(),
     })
