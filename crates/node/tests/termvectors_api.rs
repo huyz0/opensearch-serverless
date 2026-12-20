@@ -106,6 +106,8 @@ fn term_vector_statistics_accept_both_url_spellings() {
     for path in ["/docs/_termvectors/a?", "/docs/_mtermvectors?ids=a&"] {
         for (options, enabled) in [
             ("fieldStatistics=false&termStatistics=true", true),
+            ("field_statistics=false&term_statistics", true),
+            ("term_statistics=%20", false),
             (
                 "fieldStatistics=false&termStatistics=true&field_statistics=true&term_statistics=false",
                 false,

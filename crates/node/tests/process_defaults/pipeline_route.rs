@@ -53,12 +53,12 @@ fn grok_discovery_reads_only_builtins() {
     let patterns = body["patterns"].as_object().expect("patterns");
     assert!(patterns.len() > 300);
     assert_eq!(patterns["WORD"], r"\b\w+\b");
-    for suffix in ["?s", "?s=true", "?s=false"] {
+    for suffix in ["?s", "?s=true", "?s=false", "?s=%20"] {
         let result = call(&r, "GET", &format!("{path}{suffix}"), None);
         assert_eq!(result.status, 200);
         let value: serde_json::Value = serde_json::from_slice(&result.body).expect("json");
         assert_eq!(body, value);
-        if suffix != "?s=false" {
+        if matches!(suffix, "?s" | "?s=true") {
             let sorted: std::collections::BTreeMap<_, _> = patterns.iter().collect();
             let encoded = serde_json::to_string(&sorted).expect("patterns");
             assert_eq!(text(&result), format!(r#"{{"patterns":{encoded}}}"#));
