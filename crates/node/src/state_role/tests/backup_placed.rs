@@ -227,6 +227,10 @@ fn with_no_map_yet_the_first_range_is_exported_by_its_own_leader() {
     assert_eq!(round(&mut runner), Round::Written(1));
     let named: Vec<u64> = latest(&store).groups.iter().map(|e| e.group).collect();
     assert_eq!(named, vec![1, GROUP]);
+    // Nothing changed: one call to the range's leader, no store request.
+    let before = requests(&store);
+    assert_eq!(round(&mut runner), Round::Unchanged);
+    assert_eq!(requests(&store), before);
     for e in &exporters {
         e.stop();
     }
