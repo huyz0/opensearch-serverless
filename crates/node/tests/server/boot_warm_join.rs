@@ -26,7 +26,10 @@ fn boot_at(root: &str, id: &str, tier: &std::path::Path, warm: bool, rate: Optio
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
-                "OSS_LEASE_TTL_MS" => "600",
+                // Renewed every second: a 600 ms lease lapsed mid-bulk when a
+                // loaded runner held the renewal back 400 ms, and the node
+                // let its shards go (503).
+                "OSS_LEASE_TTL_MS" => "3000",
                 "OSS_PAGE_CACHE_DIR" => &tier,
                 "OSS_PAGE_CACHE_BYTES" => "67108864",
                 "OSS_WARM_ON_JOIN" if warm => "true",

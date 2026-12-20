@@ -79,7 +79,9 @@ fn every_node_with_the_shard_open_hears_the_new_writers_commit_after_a_crash() {
         while total(&cluster, slot) != 2 {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
-                "node {slot} never counted the write after the crash"
+                "node {slot} never counted the write after the crash: node {first} crashed, \
+                 {:?} holds the shard now",
+                cluster.owner_id("logs", 0)
             );
             std::thread::sleep(Duration::from_millis(50));
         }

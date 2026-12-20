@@ -132,3 +132,18 @@ fn a_node_starts_with_what_the_register_names_and_follows_it_with_the_overlay_of
         Limits::current().ir_nodes == Limits::DEFAULT.ir_nodes
     });
 }
+
+// docs/specs/write-hold-during-takeover AC-16: a node on a cluster whose
+// register was never written holds writes for the default window, not none,
+// and follows the register once it is written.
+#[test]
+fn a_node_on_a_register_never_written_holds_writes_for_the_default_window() {
+    let _turn = Turn::take();
+    let dir = TempDir::new("follow-hold-default");
+    let node = start(&config(dir.path(), "true")).expect("starts");
+    assert_eq!(node.write_hold(), Some(Duration::from_secs(10)));
+    assert_eq!(put(&node, "serverless.write.hold_millis", "2500"), 200);
+    wait_for("the window follows the register", || {
+        node.write_hold() == Some(Duration::from_millis(2500))
+    });
+}

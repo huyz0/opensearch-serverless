@@ -120,12 +120,6 @@ pub(super) fn start(
                 let held = feed.live().current();
                 gates.apply(&*held);
                 apply(&*held, checkpoint.as_ref(), &get_hedge);
-                if let Err(why) = role.apply_hold(&*held) {
-                    oss_obs::warn!(
-                        "cluster setting refused, the write hold in force is kept",
-                        why = &why.to_string()
-                    );
-                }
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }
@@ -147,6 +141,17 @@ pub(super) fn start(
                     .and_then(|s| s.replica())
                     .is_some_and(|r| !r.stats().broken),
             );
+            // Every read: a register never written leaves the first read
+            // not newer, and the hold would stay off (0) instead of taking
+            // its default window.
+            if let Err(why) = role.apply_hold(&*now)
+                && matches!(read, Ok(true))
+            {
+                oss_obs::warn!(
+                    "cluster setting refused, the write hold in force is kept",
+                    why = &why.to_string()
+                );
+            }
             role.set_quorum_log_config(crate::quorum_log_setting::writer_config(&*now));
             role.set_unpublished_bound(crate::quorum_log_setting::unpublished_bound(&*now));
             role.set_unpublished_bytes(crate::quorum_log_setting::unpublished_bytes(&*now));

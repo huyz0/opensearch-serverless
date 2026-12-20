@@ -253,17 +253,18 @@ pub(in crate::boot) fn deleted_check(
 }
 
 /// Lets go of the held shards whose index is gone, unless a confirmation
-/// of one is being answered or was answered since the look-up, and takes
+/// of one is being answered or was answered since `looked`, and takes
 /// the lines of every shard no longer held off `holdings`, deciding each
 /// under the record's lock so a confirmation that adds its line meanwhile
-/// keeps it: one descriptor read an index held. Returns how many were let
-/// go.
+/// keeps it: one descriptor read an index held. `looked` is taken before
+/// the holder starts answering, so a confirmation answered before the
+/// look-up ran still keeps its shard. Returns how many were let go.
 pub(in crate::boot) fn release_deleted(
     commits: &DrainCommits,
     copies: &LocalCopies,
     holdings: &Arc<Holdings>,
+    looked: std::time::Instant,
 ) -> usize {
-    let looked = std::time::Instant::now();
     let released: Vec<String> = commits
         .looks(&copies.held_shards())
         .gone
