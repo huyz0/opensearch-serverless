@@ -1,5 +1,14 @@
 # OpenSearch compatibility
 
+On a concrete index, `GET /logs/_mapping/field/event.*,*raw` selects
+stored leaf mappings by full path, including multi-fields. Object containers
+are omitted. Synthetic metadata fields are outside this projection and
+`include_defaults` is supported only for `geo_point`. Setting selectors
+such as `GET /logs/_settings/index.*shards` also accept stars anywhere,
+including when filtering registered defaults. Bare keys remain accepted.
+Global metadata discovery remains outside these named reads.
+See [index metadata selectors](specs/index-metadata-selectors/SPEC.md).
+
 Faiss HNSW `encoder: {"name":"binary"}` is explicitly refused for new
 mappings, mapping updates and resolved template-based index creation.
 Stock accepts and quantizes it; this node does not implement that encoder.

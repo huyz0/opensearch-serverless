@@ -4,6 +4,42 @@ use super::{NOW, call, ops, record, rig};
 
 use oss_blob::S3Op;
 
+#[test]
+fn metadata_selectors_filter_stored_and_default_settings() {
+    let r = rig();
+    made(&r);
+    let before = ops(&r);
+    let reply = call(
+        &r,
+        "GET",
+        "/a/_settings/i*.pri*ty,*_shards?flat_settings",
+        None,
+    );
+    assert_eq!(
+        reply.text(),
+        r#"{"a":{"settings":{"index.number_of_shards":"2","index.priority":"3"}}}"#
+    );
+    super::mapping_get::assert_one_get(&r, &before);
+    let key = oss_node::settings::registry()
+        .expect("registry")
+        .index_scoped()
+        .next()
+        .expect("setting")
+        .key;
+    let reply = call(
+        &r,
+        "GET",
+        &format!("/a/_settings/*{key}?include_defaults&flat_settings"),
+        None,
+    );
+    let body: serde_json::Value = serde_json::from_str(&reply.text()).expect("response");
+    assert!(body["a"]["defaults"][key].is_string(), "{}", reply.text());
+    assert_eq!(
+        body["a"]["defaults"].as_object().expect("defaults").len(),
+        1
+    );
+}
+
 fn uuid_of(r: &super::Rig, name: &str) -> String {
     record(r, name).expect("created").0
 }

@@ -1,7 +1,8 @@
 # oss-node
 
-The [core REST sweep](../../docs/core-rest-sweep.md) covers Grok discovery
-and routing checks for document explanations and term vectors.
+The [core REST sweep](../../docs/core-rest-sweep.md) covers Grok discovery,
+field and setting selectors on named indices, and routing checks for
+document explanations and term vectors.
 
 Use [live branches](../../docs/how-to/live-branches.md) to fork a catalog-backed
 deployment or one index while writers run. New live sources place journal

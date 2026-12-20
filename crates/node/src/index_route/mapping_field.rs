@@ -9,9 +9,9 @@ use serde_json::{Map, Value};
 
 use super::IndexService;
 use super::mapping::not_found;
-use crate::route_util::refuse;
+use crate::route_util::{refuse, simple_match};
 
-/// The query parameters a field mapping read accepts and has nothing to do for.
+/// The query parameters a field mapping read accepts.
 const GET_PARAMS: &[&str] = &[
     "local",
     "include_defaults",
@@ -63,6 +63,44 @@ fn find<'m>(mapping: &'m Value, name: &str) -> Option<&'m Map<String, Value>> {
     None
 }
 
+fn container(def: &Map<String, Value>) -> bool {
+    def.contains_key("properties")
+        || matches!(
+            def.get("type").and_then(Value::as_str),
+            Some("object" | "nested")
+        )
+}
+
+/// Visit each mapped leaf once, using one path buffer across siblings.
+/// The JSON decoder bounds the mapping depth.
+fn visit(
+    fields: Option<&Value>,
+    path: &mut String,
+    emit: &mut impl FnMut(&str, &Map<String, Value>) -> Result<(), RestError>,
+) -> Result<(), RestError> {
+    let Some(fields) = fields.and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let prefix = path.len();
+    for (name, value) in fields {
+        let Some(def) = value.as_object() else {
+            continue;
+        };
+        if prefix != 0 {
+            path.push('.');
+        }
+        path.push_str(name);
+        if container(def) {
+            visit(def.get("properties"), path, emit)?;
+        } else {
+            emit(path, def)?;
+            visit(def.get("fields"), path, emit)?;
+        }
+        path.truncate(prefix);
+    }
+    Ok(())
+}
+
 impl IndexService {
     /// Renders the named fields of one concrete index as stock does.
     pub fn field_mapping(
@@ -77,7 +115,7 @@ impl IndexService {
         let fields = req
             .path_param("fields")
             .ok_or_else(|| RestError::illegal_argument("a field is required"))?;
-        let defaults = req.param("include_defaults").is_some_and(|v| v == "true");
+        let (_, defaults) = super::get::read_options(req)?;
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a request, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
@@ -85,21 +123,20 @@ impl IndexService {
         let oss_meta::Target::Index(record) = target else {
             return Err(not_found(&index));
         };
-        let mapping: Value = serde_json::from_str(record.mapping.as_deref().unwrap_or("{}"))
+        let stored = record.mapping.as_deref().unwrap_or("{}");
+        // ALLOC: JSON decoding, path scratch and copies of leaf definitions.
+        req.body().reserve(stored.len().saturating_mul(64))?;
+        let mapping: Value = serde_json::from_str(stored)
             .map_err(|e| refuse(500, "mapping_failure", e.to_string()))?;
-        // ALLOC: one entry a named field, bounded by the request's path.
+        // ALLOC: one entry per matching leaf. A long shared object prefix can
+        // appear many times in the reply, so charge each expanded path.
         let mut found = Map::new();
-        for name in fields.split(',') {
-            if name.contains('*') {
-                return Err(refuse(
-                    400,
-                    "illegal_argument_exception",
-                    "a wildcard field name is not supported by this node yet",
-                ));
+        let mut add = |name: &str, def: &Map<String, Value>| {
+            if found.contains_key(name) {
+                return Ok(());
             }
-            let Some(def) = find(&mapping, name) else {
-                continue;
-            };
+            req.body()
+                .reserve(2048usize.saturating_add(name.len().saturating_mul(40)))?;
             let rendered = if defaults {
                 match def.get("type").and_then(Value::as_str) {
                     Some("geo_point") => geo_point_defaults(def),
@@ -121,6 +158,27 @@ impl IndexService {
             entry.insert("full_name".into(), name.into());
             entry.insert("mapping".into(), Value::Object(one));
             found.insert(name.into(), Value::Object(entry));
+            Ok(())
+        };
+        if fields.contains('*') {
+            visit(
+                mapping.get("properties"),
+                &mut String::new(),
+                &mut |name, def| {
+                    if fields.split(',').any(|pattern| simple_match(pattern, name)) {
+                        add(name, def)?;
+                    }
+                    Ok(())
+                },
+            )?;
+        } else {
+            for name in fields.split(',') {
+                if let Some(def) = find(&mapping, name)
+                    && !container(def)
+                {
+                    add(name, def)?;
+                }
+            }
         }
         let mut inner = Map::new();
         inner.insert("mappings".into(), Value::Object(found));
