@@ -322,7 +322,7 @@ pub(crate) mod restore_settings;
 mod role;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod rollover_route;
-#[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
+#[cfg(any(feature = "writer", feature = "reader"))]
 pub(crate) mod route_util;
 #[cfg(feature = "writer")]
 pub mod script_route;

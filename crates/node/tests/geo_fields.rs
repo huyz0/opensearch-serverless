@@ -91,8 +91,9 @@ fn a_field_mapping_read_names_the_fields_and_refuses_what_it_cannot_serve() {
         None,
     );
     assert_eq!(r.status, 400, "{}", r.text());
-    let r = cluster.call(0, "GET", "/places/_mapping/field/l*", None);
-    assert_eq!(r.status, 400, "{}", r.text());
+    let r = cluster.call(0, "GET", "/places/_mapping/field/l*?include_defaults", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(r.text().contains(r#""doc_values":true"#), "{}", r.text());
     let r = cluster.call(0, "GET", "/absent/_mapping/field/loc", None);
     assert_eq!(r.status, 404, "{}", r.text());
 }

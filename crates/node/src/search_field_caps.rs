@@ -16,6 +16,7 @@ use oss_doc::mapping::{FieldType, Mapping, Value};
 use oss_rest::{Exception, JSON, Meta, Method, Request, Response, RestError, RouteError, Router};
 
 use super::{Answer, SearchService, send};
+use crate::route_util::simple_match;
 
 /// The URL parameters `_field_caps` takes. `expand_wildcards` changes
 /// nothing, since a pattern is refused.
@@ -60,29 +61,6 @@ struct Cap {
     aggregatable: bool,
 }
 
-/// `*` matches any run of characters, as the Java's `Regex.simpleMatch`.
-fn glob(pattern: &str, name: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == name,
-        Some((head, rest)) => {
-            let Some(mut tail) = name.strip_prefix(head) else {
-                return false;
-            };
-            let mut parts = rest.split('*').peekable();
-            while let Some(part) = parts.next() {
-                if parts.peek().is_none() {
-                    return tail.ends_with(part);
-                }
-                match tail.find(part) {
-                    Some(at) => tail = tail.get(at.saturating_add(part.len())..).unwrap_or(""),
-                    None => return false,
-                }
-            }
-            true
-        }
-    }
-}
-
 fn flag(leaf: &oss_doc::mapping::Leaf, name: &str) -> bool {
     matches!(
         leaf.get(name),
@@ -94,7 +72,7 @@ fn caps_of(mapping: &Mapping, patterns: &[&str]) -> BTreeMap<String, Cap> {
     let mut out = BTreeMap::new();
     let leaves = mapping.leaves();
     for (name, leaf) in &leaves {
-        if !patterns.iter().any(|p| glob(p, name)) {
+        if !patterns.iter().any(|p| simple_match(p, name)) {
             continue;
         }
         // An alias reports its target's capabilities, as stock does.

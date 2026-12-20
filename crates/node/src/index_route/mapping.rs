@@ -93,6 +93,7 @@ impl IndexService {
             .path_param("index")
             .ok_or_else(|| RestError::illegal_argument("an index is required"))?;
         check_name(&index, false).map_err(refusal)?;
+        super::get::read_options(req)?;
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a request, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];

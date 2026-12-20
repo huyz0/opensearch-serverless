@@ -20,7 +20,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use oss_types::settings::{Kind, Registry};
 
 use super::{IndexService, refusal};
-use crate::route_util::{flag, refuse};
+use crate::route_util::{refuse, simple_match};
 use crate::settings_route::{flat_members, text_of};
 
 /// The query parameters a read accepts; the hints have one answer here.
@@ -83,17 +83,41 @@ pub(crate) fn default_text(kind: Kind) -> String {
 }
 
 /// Whether the dotted `key` (with its `index.` prefix) is one `wanted` asks
-/// for: a comma list of names, each with or without `index.`, a trailing `*`
-/// matching a prefix.
+/// for. Match the full key and keep the shorthand without `index.`.
 fn wanted_key(key: &str, wanted: &str) -> bool {
     let bare = key.strip_prefix("index.").unwrap_or(key);
-    wanted.split(',').map(str::trim).any(|each| {
-        let name = each.strip_prefix("index.").unwrap_or(each);
-        match name.strip_suffix('*') {
-            Some(prefix) => bare.starts_with(prefix),
-            None => bare == name,
-        }
-    })
+    wanted
+        .split(',')
+        .map(str::trim)
+        .any(|name| simple_match(name, key) || simple_match(name, bare))
+}
+
+/// Stock RestRequest.paramAsBoolean treats a bare option as true.
+fn read_flag(req: &Request<'_>, name: &str) -> Result<bool, RestError> {
+    match req.param(name).as_deref() {
+        Some("" | "true") => Ok(true),
+        None | Some("false") => Ok(false),
+        Some(s) if s.trim().is_empty() => Ok(false),
+        Some(s) => Err(RestError::illegal_argument(format!(
+            "Failed to parse value [{s}] as only [true] or [false] are allowed."
+        ))),
+    }
+}
+
+/// Validate the common options even when they cannot change this projection.
+pub(super) fn read_options(req: &Request<'_>) -> Result<(bool, bool), RestError> {
+    for key in [
+        "local",
+        "ignore_unavailable",
+        "allow_no_indices",
+        "include_type_name",
+    ] {
+        read_flag(req, key)?;
+    }
+    Ok((
+        read_flag(req, "flat_settings")?,
+        read_flag(req, "include_defaults")?,
+    ))
 }
 
 /// The settings a descriptor stands for, by dotted key: what the descriptor
@@ -232,8 +256,7 @@ impl IndexService {
             .ok_or_else(|| RestError::illegal_argument("an index is required"))?
             .into_owned();
         let only = req.path_param("name").map(|n| n.into_owned());
-        let flat = flag(req, "flat_settings", false);
-        let with_defaults = flag(req, "include_defaults", false);
+        let (flat, with_defaults) = read_options(req)?;
         let names: Vec<&str> = expression.split(',').map(str::trim).collect();
         if names.len() > MAX_NAMES {
             return Err(refuse(
