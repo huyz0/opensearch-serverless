@@ -39,8 +39,10 @@ fn a_bulk_copy_is_held_to_the_recovery_rate_and_a_writers_copy_is_not() {
     )
     .unwrap();
     marks_off(&copies);
-    // Holder rate 64 MiB/s, recovery rate 1 MiB/s.
-    copies.set_rates(1 << 20, 64 << 20);
+    // Holder rate 64 MiB/s, recovery rate 128 KiB/s: the bulk copy is held
+    // for 4 s, far past what a writer's copy of the same size takes on a
+    // loaded runner, so the two are told apart.
+    copies.set_rates(128 * KIB as u64, 64 << 20);
     let key = |generation| CommitKey {
         term: 1,
         generation,
@@ -57,6 +59,6 @@ fn a_bulk_copy_is_held_to_the_recovery_rate_and_a_writers_copy_is_not() {
         .copy_bulk(("i/1", None), key(1), Files::Whole, &bulk)
         .unwrap();
     let drains = started.elapsed();
-    assert!(writers < Duration::from_millis(300), "{writers:?}");
-    assert!(drains >= Duration::from_millis(400), "{drains:?}");
+    assert!(writers < Duration::from_secs(2), "{writers:?}");
+    assert!(drains >= Duration::from_millis(3200), "{drains:?}");
 }
