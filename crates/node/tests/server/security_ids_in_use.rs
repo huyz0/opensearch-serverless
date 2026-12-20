@@ -76,6 +76,8 @@ fn a_dls_user_cannot_run_a_global_aggregation_or_a_join_query() {
     let n = node_with(&dir, OWNED);
     for body in [
         r#"{"size":0,"aggs":{"g":{"global":{},"aggs":{"c":{"value_count":{"field":"n"}}}}}}"#,
+        r#"{"query":{"scoped_has_child":{"type":"x","scope_prefix":"a","query":{"match_all":{}}}}}"#,
+        r#"{"query":{"scoped_has_parent":{"parent_type":"x","scope_prefix":"a","query":{"match_all":{}}}}}"#,
         r#"{"query":{"has_child":{"type":"x","query":{"match_all":{}}}}}"#,
     ] {
         let r = send(&n, USER, "POST", "/docs/_search", Some(body));

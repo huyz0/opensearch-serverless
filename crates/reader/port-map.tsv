@@ -525,7 +525,7 @@ src/dsl/queries/rank_feature.rs	port	modules/mapper-extras/src/main/java/org/ope
 src/dsl/queries/rank_feature_tests.rs	new		tests of the rank_feature query parser
 src/dsl/queries/parent_id.rs	port	modules/parent-join/src/main/java/org/opensearch/join/query/ParentIdQueryBuilder.java@3.10.0	fromXContent and doToQuery
 src/dsl/queries/parent_id_tests.rs	new		tests of the parent_id query parser and builder
-src/dsl/queries/has_join.rs	port	modules/parent-join/src/main/java/org/opensearch/join/query/HasChildQueryBuilder.java@3.10.0	fromXContent and doToQuery of has_child and has_parent (HasParentQueryBuilder), and LateParsingQuery
+src/dsl/queries/has_join.rs	port	modules/parent-join/src/main/java/org/opensearch/join/query/HasChildQueryBuilder.java@3.10.0	fromXContent and doToQuery of has_child and has_parent (HasParentQueryBuilder), and LateParsingQuery with the scoped prefix extension (ADR 0911)
 src/dsl/queries/has_join_tests.rs	new		tests of the has_child and has_parent parsers and builder
 src/dsl/sort_options.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	PARSER's missing, mode, unmapped_type and numeric_type; SortMode.fromString, setNumericType, SortOrder.fromString
 src/dsl/sort_options_tests.rs	new		tests of sort_options.rs
