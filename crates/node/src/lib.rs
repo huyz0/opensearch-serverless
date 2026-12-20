@@ -66,7 +66,6 @@ pub mod cluster_route;
 pub mod cluster_state_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod commit_push;
-// Drawn only by the health route, which is the writer's.
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod copies_parts;
 pub mod copies_setting;

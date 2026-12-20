@@ -126,6 +126,29 @@ fn a_group_whose_owner_was_unreached_waits_for_the_new_owner() {
     assert_eq!(*routes.sent.lock().expect("lock"), ["peer", "peer"]);
 }
 
+// docs/specs/host-loss-writes: an owner whose lease ran out by this node's
+// clock is not marked departed, so the view can still place the shard on it.
+// The group waits for the view to name the next owner instead of this node
+// taking the shard: taken here, it would be held away from the owner its
+// readers tell (docs/specs/reader-held-shards AC-7).
+#[test]
+fn a_group_whose_owner_lapsed_waits_for_the_view_to_name_the_next_owner() {
+    let lapsed = "the owner's lease ran out";
+    let (result, routes, _) = run(Some("10000"), 3, "owner_gone_exception", lapsed);
+    assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");
+    assert_eq!(
+        *routes.sent.lock().expect("lock"),
+        ["peer", "peer"],
+        "sent again once the pause passed, not taken while the view named the peer"
+    );
+    let (result, routes, _) = run(None, usize::MAX, "owner_gone_exception", lapsed);
+    assert!(
+        matches!(result, ItemResult::Failed { status: 503, .. }),
+        "{result:?}"
+    );
+    assert_eq!(*routes.sent.lock().expect("lock"), ["peer"], "asked once");
+}
+
 // AC-12
 #[test]
 fn a_held_group_stops_waiting_once_the_client_has_gone() {

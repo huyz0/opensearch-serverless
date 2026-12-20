@@ -391,15 +391,16 @@ fn holder(
                 Arc::clone(&activity),
             );
             let holder = Arc::new(holder);
+            // Before the holder answers or keeps the writer's own copies: a
+            // confirmation answered from here on keeps its shard through the
+            // deleted-index pass below.
+            let looked = std::time::Instant::now();
             // The writer keeps its own copies of indices on node disks
             // through its holder: until now, their shards are not ready.
             if let Some(gates) = &own_gates {
                 gates.set_on_disks_store(Arc::new(copies.local_only()));
                 gates.set_own_keep(Arc::clone(&holder) as Arc<dyn crate::copy_gate::OwnKeep>);
             }
-            // Before the holder answers: a confirmation answered from here
-            // on keeps its shard through the deleted-index pass below.
-            let looked = std::time::Instant::now();
             slot.set(Arc::new(ConfirmHandler::new(Some(holder)))).ok();
             let (stripes, looks, gc, stats) = collect;
             let watch = Arc::new(crate::node_gc::Watch::new(

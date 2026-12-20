@@ -183,9 +183,16 @@ impl WriterRole {
                 Owner::Node(next) if next != node => {
                     self.routes.forward(&next, index, shard, group)
                 }
+                // The view still places the shard on the owner whose lease ran
+                // out (docs/specs/host-loss-writes: a lapsed owner is not marked
+                // departed). Nothing was sent: the hold places the group again
+                // once the view names the next owner. Taking the shard here
+                // would hold it away from that owner, whose readers would then
+                // hear nothing of its commits (docs/specs/reader-held-shards).
+                Owner::Node(_) => results,
                 // Applied here or sent where the head names, never forwarded
                 // through this method again.
-                _ => self.take_after_refusal(node, index, shard, group, results),
+                Owner::Local => self.take_after_refusal(node, index, shard, group, results),
             };
         }
         if results
