@@ -149,15 +149,13 @@ fn a_group_whose_owner_was_unreached_waits_for_the_new_owner() {
 // on it. The group goes where placement names without it, not to this node:
 // taken here, the shard would sit away from the next owner its readers tell
 // (docs/specs/reader-held-shards AC-7). With placement naming this node, it
-// is taken here.
+// is taken here, and so it is when the next owner is gone too.
 #[test]
 fn a_group_whose_owner_lapsed_goes_where_placement_names_without_it() {
     let lapsed = ("owner_gone_exception", "the owner's lease ran out");
+    // The next owner answers as gone too (a stopped zone): taken here.
     let (result, routes, _) = run_placed(None, usize::MAX, lapsed, Some("next"));
-    assert!(
-        matches!(result, ItemResult::Failed { status: 503, .. }),
-        "the next owner answered as gone too: {result:?}"
-    );
+    assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");
     assert_eq!(*routes.sent.lock().expect("lock"), ["peer", "next"]);
     let (result, routes, _) = run_placed(None, usize::MAX, lapsed, None);
     assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");

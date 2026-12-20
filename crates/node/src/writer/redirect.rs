@@ -189,9 +189,16 @@ impl WriterRole {
                 // so the shard is taken by the next owner, which its readers
                 // tell (docs/specs/reader-held-shards), not by whichever node
                 // the write entered.
+                // When that owner is gone too (a stopped zone), this node
+                // takes the shard as before.
                 Owner::Node(_) => match self.routes.owner_without(index, shard, node) {
                     Owner::Node(next) if next != node => {
-                        self.routes.forward(&next, index, shard, group)
+                        let sent = self.routes.forward(&next, index, shard, group);
+                        if sent.first().is_some_and(refused_as_gone) {
+                            self.take_after_refusal(node, index, shard, group, sent)
+                        } else {
+                            sent
+                        }
                     }
                     _ => self.take_after_refusal(node, index, shard, group, results),
                 },
