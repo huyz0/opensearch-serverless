@@ -397,6 +397,9 @@ fn holder(
                 gates.set_on_disks_store(Arc::new(copies.local_only()));
                 gates.set_own_keep(Arc::clone(&holder) as Arc<dyn crate::copy_gate::OwnKeep>);
             }
+            // Before the holder answers: a confirmation answered from here
+            // on keeps its shard through the deleted-index pass below.
+            let looked = std::time::Instant::now();
             slot.set(Arc::new(ConfirmHandler::new(Some(holder)))).ok();
             let (stripes, looks, gc, stats) = collect;
             let watch = Arc::new(crate::node_gc::Watch::new(
@@ -408,7 +411,7 @@ fn holder(
             // The marks first: a delete after the start's look-up began is
             // seen at the first pass.
             watch.mark();
-            ebs_drain::release_deleted(&deleted, &copies, &holdings);
+            ebs_drain::release_deleted(&deleted, &copies, &holdings, looked);
             let drawn = Arc::clone(&watch);
             stats.set(Box::new(move || drawn.stats().json())).ok();
             gc.set(watch).ok();

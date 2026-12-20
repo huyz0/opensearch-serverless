@@ -73,13 +73,22 @@ fn every_node_with_the_shard_open_hears_the_new_writers_commit_after_a_crash() {
         live.iter()
             .all(|s| cluster.nodes_seen(*s) == (NODES - 1) as u64)
     });
-    write(&cluster, live[0], "b");
+    // Through the node write routing names now, which takes the shard. A
+    // write through another node can reach the routed writer before it has
+    // taken over: refused there, the sending node takes the shard itself, and
+    // the readers, which told the routed writer, hear of that holder only
+    // once a write through a third node teaches the routed writer, or at
+    // their next reminder (docs/specs/reader-held-shards, Risks).
+    let routed = cluster.ism_owner_slot("logs").expect("a routed writer");
+    write(&cluster, routed, "b");
     for slot in live {
         let started = Instant::now();
         while total(&cluster, slot) != 2 {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
-                "node {slot} never counted the write after the crash"
+                "node {slot} never counted the write after the crash: node {first} crashed, \
+                 {:?} holds the shard now",
+                cluster.owner_id("logs", 0)
             );
             std::thread::sleep(Duration::from_millis(50));
         }
