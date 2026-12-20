@@ -254,8 +254,7 @@ impl oss_types::settings::Source for EbsOnlyDefaults<'_> {
 /// every index there is `ebs`, the copy shape check and the repair walk
 /// follow the stored switch, and the cluster settings then show what the
 /// nodes run with. One write, once in a cluster's life: the cluster
-/// settings refuse turning the `ebs` switch or the quorum write log off
-/// there.
+/// settings refuse turning any of them off there.
 ///
 /// # Errors
 ///

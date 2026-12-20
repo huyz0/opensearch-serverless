@@ -70,7 +70,8 @@ fn lookup(
 }
 
 /// The three voters at `ports`, started together (each waits for a
-/// quorum), with only the zone and disk settings written first.
+/// quorum), with only the sandbox's disk check turned off first (its
+/// temporary disk can be past the watermarks).
 fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
     let first = lookup(root, ("n1", ports[0]), ports);
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
@@ -81,10 +82,6 @@ fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
                 (
                     "cluster.routing.allocation.disk.threshold_enabled",
                     Some("false"),
-                ),
-                (
-                    "cluster.routing.allocation.awareness.attributes",
-                    Some("zone"),
                 ),
                 // Copy confirmations and the quorum write log are not
                 // written: a cluster where every index is `ebs` starts with

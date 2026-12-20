@@ -63,12 +63,13 @@ pub(super) fn ebs_switch_refusal(
 
 /// Why `settings` may not turn off (or reset) a switch a cluster where
 /// every index is `ebs` (`serverless.state.shards.backend: group`) needs
-/// on: `serverless.storage.ebs.enabled`, and the quorum write log every
-/// node of it refuses to start without; or `None`.
+/// on: `serverless.storage.ebs.enabled`, copy confirmations, and the
+/// quorum write log every node of it refuses to start without; or `None`.
 pub(super) fn ebs_off_refusal(settings: &[Setting]) -> Option<String> {
     use crate::quorum_log_setting as q;
     let switches = [
         crate::copies_setting::STORAGE_EBS_ENABLED.setting().key,
+        crate::copies_setting::HOLDER_ENABLED.setting().key,
         q::ENABLED.setting().key,
         q::REPLICA_ENABLED.setting().key,
     ];
@@ -100,6 +101,7 @@ mod tests {
     fn the_switches_an_ebs_only_cluster_needs_stay_on() {
         for key in [
             "serverless.storage.ebs.enabled",
+            "serverless.copies.holder.enabled",
             "serverless.wal.node_log.quorum.enabled",
             "serverless.wal.node_log.quorum.replica.enabled",
         ] {
