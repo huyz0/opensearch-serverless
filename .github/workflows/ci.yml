@@ -135,6 +135,13 @@ jobs:
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         run: rustup show
 
+      # Keep room for relinking the workspace test binaries during mutation testing.
+      - name: reclaim the unused Android SDK on disposable runners
+        if: runner.environment == 'github-hosted' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        run: |
+          sudo rm -rf -- /usr/local/lib/android/sdk
+          df -h "$GITHUB_WORKSPACE"
+
       # Only main writes the cache, so PR branches cannot fill the 10 GB. The
       # action's key hashes the crates' manifests and Cargo.lock but not the
       # root manifest, whose [profile] tables change every compiled artifact:
