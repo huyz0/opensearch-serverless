@@ -66,12 +66,20 @@ impl Node {
             running.server.shutdown();
             role
         });
-        let pass = match role {
+        let pass = match &role {
             Some(role) if timeout_millis > 0 => {
                 role.retire(now, now.saturating_add(timeout_millis))
             }
             _ => HibernatePass::default(),
         };
+        // An epoch left open is closed by the next process of this name,
+        // which needs two of its replicas; a drained node's disk is
+        // released, so it is closed now, while the peers still answer
+        // (docs/specs/ebs-quorum-retire).
+        let retired = role.as_ref().filter(|_| timeout_millis > 0);
+        if let Some(closed) = retired.and_then(|role| role.quorum_retire()) {
+            oss_obs::info!("quorum log retired", closed = closed);
+        }
         drop(self.transport.take());
         pass
     }

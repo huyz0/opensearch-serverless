@@ -8,7 +8,7 @@ use oss_cluster::log_ensemble::{EnsembleError, Ensembles};
 use oss_format::{EnsembleFragment, EnsembleReplica};
 
 use super::stats::bump;
-use super::{Epoch, Live, OpenRefusal, QuorumLog, pick, workers};
+use super::{Epoch, Live, OpenRefusal, QuorumLog, pick, retire, workers};
 
 /// The longest wait between refused opens.
 pub(super) const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -31,6 +31,11 @@ impl QuorumLog {
         }
         if let Some(epoch) = &live.epoch {
             return Ok(epoch.epoch);
+        }
+        if live.retiring {
+            bump(&self.counters.refused_terminal);
+            // ALLOC: one short message, on a refusal only.
+            return Err(OpenRefusal::Terminal(retire::RETIRING.to_owned()));
         }
         if live.next_open.is_some_and(|at| Instant::now() < at) {
             return Err(OpenRefusal::Backoff);

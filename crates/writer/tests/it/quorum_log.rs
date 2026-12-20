@@ -21,6 +21,7 @@ mod own;
 mod read;
 mod reap;
 mod reopen;
+mod retire;
 mod rig;
 mod roll;
 mod roll_take;

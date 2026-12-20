@@ -22,6 +22,7 @@ mod own;
 mod pick;
 mod plan;
 mod reopen;
+mod retire;
 mod roll;
 mod send;
 mod stats;
@@ -321,6 +322,8 @@ struct Live {
     /// tried to.
     written_at: Option<Instant>,
     terminal: Option<String>,
+    /// The node is leaving: no epoch opens again (docs/specs/ebs-quorum-retire).
+    retiring: bool,
     next_open: Option<Instant>,
     backoff: Duration,
     /// Peers that refused an incarnation call, and when.
