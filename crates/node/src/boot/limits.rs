@@ -3,6 +3,9 @@
 
 use std::time::Duration;
 
+/// The buffer a descriptor, a head or a lease is read through.
+pub(super) const READ_BUFFER: usize = 1 << 20;
+
 /// The bytes a takeover's replay buffers before it commits locally.
 pub(super) const REPLAY_BUFFER: usize = 16_777_216;
 

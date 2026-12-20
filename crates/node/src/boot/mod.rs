@@ -70,15 +70,11 @@ pub(crate) use config::WRITE_BUFFER_PERCENT;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice, commits::Logged};
 pub use error::BootError;
 pub use kept_cache::KeptCache;
+pub use node_impl::Node;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
-use support::{Held, INCARNATION_WINDOW, REPLAY_BUFFER, cluster, usage_of};
-
-/// The buffer a descriptor, a head or a lease is read through.
-const READ_BUFFER: usize = 1 << 20;
-
-pub use node_impl::Node;
+use support::{Held, INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER, cluster, usage_of};
 
 /// Starts the lease, write log, roles and HTTP listener from `config`.
 ///
