@@ -64,6 +64,11 @@ impl NodeSettings {
             if let Some(name) = names::name_of(key) {
                 values.insert(name.to_owned(), value.clone());
                 origin.entry(name.to_owned()).or_default().push(key.clone());
+            } else if let Some(name) = attribute_name(key) {
+                // Stock's node attributes: read by the name the zone
+                // lookup asks, and never an unread-setting warning, since a
+                // node reads only the attribute the awareness names.
+                values.insert(name, value.clone());
             } else if STOCK_ADDRESS_KEYS.contains(&key.as_str()) {
                 // Folded into the listen addresses below.
             } else if (inputs.is_node_local)(key) {
@@ -91,6 +96,7 @@ impl NodeSettings {
                 });
             }
         }
+        warnings.extend(legacy_attributes(&inputs.env, &values));
         Ok(Self {
             values,
             origin,
@@ -136,6 +142,32 @@ impl NodeSettings {
         out.sort();
         out
     }
+}
+
+/// Stock's `node.attr.<attribute>`, as the name the node reads it under
+/// (`OSS_NODE_ATTR_<ATTRIBUTE>`); `None` for any other key or an empty
+/// attribute.
+fn attribute_name(key: &str) -> Option<String> {
+    let attribute = key.strip_prefix("node.attr.")?;
+    (!attribute.is_empty()).then(|| crate::boot::config::roles::attribute_variable(attribute))
+}
+
+/// A warning for each legacy `OSS_NODE_ATTR_*` variable: ignored where a
+/// `node.attr.` key sets the same attribute, else deprecated.
+fn legacy_attributes(env: &[(String, String)], values: &BTreeMap<String, String>) -> Vec<String> {
+    env.iter()
+        .filter(|(name, _)| name.starts_with("OSS_NODE_ATTR_"))
+        // ALLOC: one line a legacy attribute variable, at start.
+        .map(|(name, _)| {
+            if values.contains_key(name) {
+                format!("{name} is ignored: a [node.attr.] key sets the same attribute")
+            } else {
+                format!(
+                    "{name} is deprecated: set [node.attr.<attribute>] in opensearch.yml or with -E"
+                )
+            }
+        })
+        .collect()
 }
 
 /// Stock's own address settings, which become the two listen addresses.

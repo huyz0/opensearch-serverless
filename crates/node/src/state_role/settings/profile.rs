@@ -12,8 +12,9 @@ pub const PROFILE: StrSetting = StrSetting::new(
     "Empty, or `ebs`: every register backend (`serverless.state.backend`, \
      `serverless.state.metadata.backend`, `serverless.state.membership.backend` and \
      `serverless.state.shards.backend`) then defaults to `group`, which makes the whole cluster \
-     EBS-only: every index is `ebs`, hybrid indices and restores are refused, and the voters must \
-     give their addresses (`id=node_id@host:port`). A backend set explicitly still wins. Set it the \
+     EBS-only: every index is `ebs`, hybrid indices and restores are refused, copy confirmations \
+     and the quorum write log default to on and are stored at the first start, and the voters \
+     must give their addresses (`id=node_id@host:port`). A backend set explicitly still wins. Set it the \
      same on every node; the cluster records the backends of the first node to start.",
 );
 

@@ -38,7 +38,6 @@ An acknowledged write survives the loss of any one zone, before and after it is 
 | CCR follow of an `ebs` leader | 501 |
 | `_clone`, `_split`, `_shrink` of an `ebs` index, and index splits of an `ebs` shard | refused |
 | Changing an index's storage mode | set at create only; reindex into a new index |
-| A tool that writes the quorum log settings into a new bucket before an all-`ebs` cluster's first start | the node refuses to start without them; see [Run EBS mode](guide.md#a-cluster-where-every-index-is-ebs) |
 | A cluster with no object store at all | the cluster settings and the formation record stay in the bucket |
 | Removing state role voters automatically | the root group's members change only through `PUT /_serverless/state/members`; the `platform` source only adds |
 | A default for `serverless.storage.ebs.enabled` | off; to be decided from end-to-end measurements |

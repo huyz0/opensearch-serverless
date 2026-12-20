@@ -275,13 +275,21 @@ pub fn refusals(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Resu
 ///
 /// The environment's own refusal, or a store that cannot be opened.
 pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, String> {
-    Ok(mounted(env)?.0)
+    Ok(mounted(env)?.register)
+}
+
+/// The cluster register a node reads at start, and what it was built over.
+struct Mounted {
+    register: ClusterConfig,
+    /// Whether the node keeps the shards' registers on the state group (a
+    /// node setting, so known before the register is read).
+    shards: bool,
+    store: Arc<dyn BlobStore>,
+    base: String,
 }
 
 /// [`register`], with the object store and base it was built over.
-fn mounted(
-    env: impl Fn(&str) -> Option<String>,
-) -> Result<(ClusterConfig, Arc<dyn BlobStore>, String), String> {
+fn mounted(env: impl Fn(&str) -> Option<String>) -> Result<Mounted, String> {
     let none = oss_format::ClusterSettings::default();
     let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
     let store: Arc<dyn BlobStore> = super::branch::mounted(&bootstrap)
@@ -293,7 +301,12 @@ fn mounted(
     let register = registers
         .cluster_config(Arc::clone(&store), &bootstrap.base)
         .map_err(|e| e.to_string())?;
-    Ok((register, store, bootstrap.base))
+    Ok(Mounted {
+        register,
+        shards: bootstrap.state_role.shards,
+        store,
+        base: bootstrap.base,
+    })
 }
 
 /// The node's configuration: the environment for what stays there, and one
@@ -307,13 +320,24 @@ fn mounted(
 pub fn node_config(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<(NodeConfig, Vec<String>), String> {
-    let (register, store, base) = mounted(&env)?;
+    let Mounted {
+        register,
+        shards,
+        store,
+        base,
+    } = mounted(&env)?;
     // ALLOC: one buffer at start; written, a control character takes six bytes.
     let mut buf = vec![0u8; 6 * MAX_CLUSTER_SETTINGS_BYTES];
     let read = register
         .read(&mut buf)
         .map_err(|e| format!("cluster settings: {e}"))?;
-    let held = read.settings.clone();
+    let stored = read.settings.clone();
+    // A new cluster where every index is `ebs` starts with the switches it
+    // needs on; `keep_ebs_on` stores them once the formation is settled.
+    let held = super::formation::EbsOnlyDefaults {
+        held: &stored,
+        shards,
+    };
     if let Some(refusal) = crate::security_setting::knobs::stale_jwt_rules(&env) {
         return Err(refusal);
     }
@@ -370,7 +394,7 @@ pub fn node_config(
         bucket_shards: &|| super::formation::bucket_shards(store.as_ref(), &base),
     };
     super::formation::settle(&register, read, &homes, &mut buf)?;
-    super::formation::keep_ebs_on(&register, config.state_role.shards, &held, &mut buf)?;
+    super::formation::keep_ebs_on(&register, config.state_role.shards, &stored, &mut buf)?;
     Ok((config, warned))
 }
 

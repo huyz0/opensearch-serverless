@@ -353,10 +353,91 @@ fn a_group_shards_start_stores_the_ebs_switch_on_once() {
         crate::copies_setting::STORAGE_EBS_ENABLED.get(&held),
         Ok(true)
     );
+    // The switches read at start are stored with it (metadata-on-state AC-55).
+    for key in super::EBS_ONLY_SWITCHES {
+        assert_eq!(
+            oss_types::settings::Source::value(&held, key),
+            Some("true"),
+            "{key}"
+        );
+    }
     let puts = blob.meter().count(S3Op::Put);
     assert!(
         !keep_ebs_on(&r, true, &held, &mut buf).unwrap(),
         "stored: no write"
     );
     assert_eq!(blob.meter().count(S3Op::Put), puts);
+}
+
+// docs/specs/metadata-on-state AC-55
+#[test]
+fn a_switch_the_register_sets_is_kept_and_only_the_unset_ones_are_stored() {
+    use super::keep_ebs_on;
+    use oss_types::settings::Source;
+    let blob = Arc::new(Emulator::new(1 << 20, 3));
+    let r = register(&blob);
+    let mut buf = vec![0u8; 1 << 16];
+    r.update(
+        &[("serverless.copies.holder.enabled", Some("false"))],
+        &mut buf,
+    )
+    .unwrap();
+    let held = r.read(&mut buf).unwrap().settings;
+    assert!(keep_ebs_on(&r, true, &held, &mut buf).unwrap());
+    let held = r.read(&mut buf).unwrap().settings;
+    assert_eq!(
+        held.value("serverless.copies.holder.enabled"),
+        Some("false")
+    );
+    assert_eq!(
+        held.value("serverless.wal.node_log.quorum.enabled"),
+        Some("true")
+    );
+}
+
+// docs/specs/metadata-on-state AC-55
+#[test]
+fn the_switches_an_all_ebs_cluster_needs_read_true_until_the_register_sets_them() {
+    use oss_types::settings::Source;
+    let mut stored = std::collections::BTreeMap::new();
+    stored.insert(
+        "serverless.wal.node_log.quorum.enabled".to_owned(),
+        "false".to_owned(),
+    );
+    let on = super::EbsOnlyDefaults {
+        held: &stored,
+        shards: true,
+    };
+    assert_eq!(
+        on.value("serverless.wal.node_log.quorum.replica.enabled"),
+        Some("true")
+    );
+    assert_eq!(on.value("serverless.copies.holder.enabled"), Some("true"));
+    assert_eq!(
+        on.value("serverless.wal.node_log.quorum.enabled"),
+        Some("false"),
+        "the register wins"
+    );
+    assert_eq!(on.value("serverless.storage.ebs.enabled"), None);
+    let listed = on.with_prefix("serverless.wal.node_log.quorum.");
+    assert_eq!(
+        listed,
+        vec![
+            ("serverless.wal.node_log.quorum.enabled", "false"),
+            ("serverless.wal.node_log.quorum.replica.enabled", "true"),
+        ]
+    );
+    let off = super::EbsOnlyDefaults {
+        held: &stored,
+        shards: false,
+    };
+    assert_eq!(off.value("serverless.copies.holder.enabled"), None);
+    assert_eq!(off.with_prefix("serverless.copies.").len(), 0);
+    // The names are the settings' own.
+    assert!(super::EBS_ONLY_SWITCHES.contains(&crate::copies_setting::HOLDER_ENABLED.key()));
+    assert!(super::EBS_ONLY_SWITCHES.contains(&crate::quorum_log_setting::ENABLED.setting().key));
+    assert!(
+        super::EBS_ONLY_SWITCHES
+            .contains(&crate::quorum_log_setting::REPLICA_ENABLED.setting().key)
+    );
 }

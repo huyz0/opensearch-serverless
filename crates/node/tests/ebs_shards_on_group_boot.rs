@@ -70,7 +70,7 @@ fn lookup(
 }
 
 /// The three voters at `ports`, started together (each waits for a
-/// quorum), the cluster's settings for copies on node disks written first.
+/// quorum), with only the zone and disk settings written first.
 fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
     let first = lookup(root, ("n1", ports[0]), ports);
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
@@ -86,13 +86,9 @@ fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
                     "cluster.routing.allocation.awareness.attributes",
                     Some("zone"),
                 ),
-                ("serverless.copies.holder.enabled", Some("true")),
-                // Every index is `ebs`: the nodes write the quorum write log.
-                ("serverless.wal.node_log.quorum.enabled", Some("true")),
-                (
-                    "serverless.wal.node_log.quorum.replica.enabled",
-                    Some("true"),
-                ),
+                // Copy confirmations and the quorum write log are not
+                // written: a cluster where every index is `ebs` starts with
+                // them on and stores them (docs/specs/metadata-on-state AC-55).
             ],
             &mut buf,
         )
@@ -167,11 +163,6 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let dir = TempDir::new("shards-on-group");
     let root = dir.path().join("store");
     let ports: Vec<u16> = (0..3).map(|_| free_port()).collect();
-    let alone = oss_node::boot::persisted::node_config(lookup(&root, ("n1", ports[0]), &ports));
-    let Err(refused) = alone else {
-        panic!("no quorum write log: refused");
-    };
-    assert!(refused.contains("quorum write log"), "{refused}");
     let nodes = three(&root, &ports);
     let n = &nodes[0];
     let stored = until(n, "GET", "/_cluster/settings?flat_settings=true", "", 200);
@@ -179,6 +170,16 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
         stored.contains(r#""serverless.storage.ebs.enabled":"true""#),
         "the first start stores the switch on: {stored}"
     );
+    for key in [
+        "serverless.copies.holder.enabled",
+        "serverless.wal.node_log.quorum.replica.enabled",
+        "serverless.wal.node_log.quorum.enabled",
+    ] {
+        assert!(
+            stored.contains(&format!(r#""{key}":"true""#)),
+            "the first start stores {key} on: {stored}"
+        );
+    }
     until(n, "PUT", "/logs", "{}", 200);
     let settings = until(n, "GET", "/logs/_settings", "", 200);
     assert!(
