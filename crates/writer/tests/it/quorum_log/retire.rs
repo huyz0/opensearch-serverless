@@ -11,6 +11,8 @@ use oss_format::EnsembleState;
 use oss_testkit::TempDir;
 use oss_writer::log::quorum::{Appended, LogPeer, OpenRefusal, QuorumLog};
 
+const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
+
 use super::rig::*;
 
 fn state_of(r: &Rig, epoch: u64) -> Option<EnsembleState> {
@@ -99,7 +101,9 @@ fn a_retire_while_an_append_may_be_in_flight_ends_nothing_but_opens_no_more() {
     assert!(r.log.retire(Some(epoch)));
     assert_eq!(state_of(&r, epoch), Some(EnsembleState::Closed(Some(1))));
     assert!(matches!(r.log.open_epoch(), Err(OpenRefusal::Terminal(_))));
+    let before = r.counts.total();
     assert!(r.log.retire(None), "nothing left open: idempotent");
+    assert_eq!(r.counts.total(), before, "and no register request");
 }
 
 // docs/specs/ebs-quorum-retire AC-4
@@ -152,10 +156,28 @@ fn a_retiring_committer_closes_its_idle_epoch_and_takes_no_more_windows() {
     r.committer.commit(&shard(1), 1, &[rec("a", 1)]).unwrap();
     r.committer.commit(&shard(2), 1, &[rec("b", 1)]).unwrap();
     r.settle();
-    assert!(r.committer.quorum_retire());
+    assert!(r.committer.quorum_retire(SECOND));
     assert_eq!(state_of(&r.rig, 1), Some(EnsembleState::Closed(Some(1))));
     assert!(r.committer.commit(&shard(1), 1, &[rec("c", 2)]).is_err());
     assert_eq!(state_of(&r.rig, 2), None, "no epoch opened");
-    assert!(r.committer.quorum_retire(), "idempotent");
+    assert!(r.committer.quorum_retire(SECOND), "idempotent");
     assert_eq!(r.committer.quorum_stats().unwrap().ended, 1);
+}
+
+// docs/specs/ebs-quorum-retire AC-7
+#[test]
+fn a_retire_past_its_deadline_ends_the_epoch_and_leaves_the_close_to_a_later_try() {
+    let r = rig(config());
+    let epoch = r.log.open_epoch().unwrap();
+    assert_eq!(r.log.append(epoch, 0, 0, &frame(0)), Appended::Landed);
+    assert!(r.log.begin_retire(Some(epoch)));
+    let before = r.counts.total();
+    assert!(
+        !r.log.finish_retire(std::time::Duration::ZERO),
+        "no time left"
+    );
+    assert_eq!(r.counts.total(), before, "no request with no time left");
+    assert_eq!(state_of(&r, epoch), Some(EnsembleState::Open));
+    assert!(r.log.finish_retire(SECOND));
+    assert_eq!(state_of(&r, epoch), Some(EnsembleState::Closed(Some(0))));
 }

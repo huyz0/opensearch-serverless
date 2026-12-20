@@ -18,7 +18,9 @@ No acked write was lost (the retire had published them), but the shards stayed u
 At retire, after the writer role published its shards and gave their heads back and before the transport goes, the node ends its quorum log: no epoch opens from then on, the epoch being written is ended when no window is queued or being written, and every epoch this process ended is closed in the register, one seal and one register write each, while its own copy and its peers still answer. This is the close the next process would make, made earlier by the epoch's own writer after its last append, as the degraded return already does (`end_degraded` then `close_ended`).
 
 - A close that fails (no seal quorum now) is left to the next process, as before.
-- A retire with a window in flight ends nothing: the epoch stays open and is written on, and only further opens are refused.
+- The committer ends the epoch under its own lock (committer lock, then the log's, as the degraded return does), so no window starts on it; a retire with a window queued or being written ends nothing, and only further opens are refused (an append-path roll may still end that epoch later; the next process closes it).
+- The seals wait at most what is left of the retire deadline (none once it passed), so the transport drop and the lease release still happen within the retire's grace. A retire with a zero timeout closes nothing.
+- A refused open while retiring counts in `refused.terminal`; the `terminal` gauge stays false.
 - No new setting: the close costs one seal round and one register write a node stop, nothing while running ([principles](../../principles.md#switches-and-defaults)).
 
 Not in this change: a crash or a retire that overruns its deadline still leaves an epoch open, and a node and a peer both losing their disks after that still wedge it. Draining a node that holds quorum log replicas of other writers' open epochs does not wait for those writers to roll away.
@@ -31,3 +33,4 @@ Not in this change: a crash or a retire that overruns its deadline still leaves 
 - AC-4: a retire with both peers down closes nothing and leaves the epoch to the next process, which closes it as before.
 - AC-5: a retire with no epoch opened makes no register request.
 - AC-6: the node closes its quorum log at retire, after the shards are given back and before the transport is dropped, and logs whether every epoch closed.
+- AC-7: a retire whose deadline has passed ends the epoch and makes no request; a later close with time left closes it.

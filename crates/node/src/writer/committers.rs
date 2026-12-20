@@ -230,10 +230,10 @@ impl WriterRole {
     /// Ends the quorum log for the node leaving, once its shards are given
     /// back (docs/specs/ebs-quorum-retire): no epoch opens again, and the
     /// epoch being written is ended and closed while the own copy and its
-    /// peers still answer. Whether none of this process is left open;
-    /// `None` on a node writing none.
-    pub fn quorum_retire(&self) -> Option<bool> {
-        Some(self.committer.quorum.get()?.quorum_retire())
+    /// peers still answer, each seal waiting at most `within`. Whether
+    /// none of this process is left open; `None` on a node writing none.
+    pub fn quorum_retire(&self, within: std::time::Duration) -> Option<bool> {
+        Some(self.committer.quorum.get()?.quorum_retire(within))
     }
 
     /// Stops tracking what the quorum log held in epochs its register no

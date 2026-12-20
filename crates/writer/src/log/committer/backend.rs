@@ -243,18 +243,22 @@ impl NodeLogCommitter {
     }
 
     /// On a quorum committer, ends its log for a node leaving
-    /// (docs/specs/ebs-quorum-retire, [`QuorumLog::retire`]): no epoch
-    /// opens again, and the epoch being written is ended, with this lock
-    /// held so no window starts on it, and closed once the lock is let go.
+    /// (docs/specs/ebs-quorum-retire): no epoch opens again, and the epoch
+    /// being written is ended with this lock held, so no window starts on
+    /// it, then closed once the lock is let go, each seal waiting at most
+    /// `within` ([`QuorumLog::begin_retire`], [`QuorumLog::finish_retire`]).
     /// A window queued or being written leaves the epoch open. Whether no
     /// epoch of this process is left open; true on the S3 log.
-    pub fn quorum_retire(&self) -> bool {
+    pub fn quorum_retire(&self, within: std::time::Duration) -> bool {
         let Backend::Quorum(log) = &self.backend else {
             return true;
         };
         let mut inner = self.lock();
         let idle = !inner.flushing && inner.windows.is_empty();
         let current = inner.current.filter(|_| idle);
+        if !log.begin_retire(current) {
+            return false;
+        }
         if let Some(epoch) = current {
             if let Some(state) = inner.epochs.get_mut(&epoch) {
                 state.writing = false;
@@ -262,7 +266,7 @@ impl NodeLogCommitter {
             inner.current = None;
         }
         drop(inner);
-        let closed = log.retire(current);
+        let closed = log.finish_retire(within);
         apply_closed(&mut self.lock(), log.take_closed());
         closed
     }
