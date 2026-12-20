@@ -110,6 +110,24 @@ fn metadata_selectors_reject_bad_flags_before_storage() {
         assert!(reply.text().contains("only [true] or [false]"));
     }
     assert!(ops(&r).is_empty());
+    create(&r, "logs", Some(&format!(r#"{{"mappings":{MAPPING}}}"#)));
+    let blank = call(
+        &r,
+        "GET",
+        "/logs/_mapping/field/n?include_defaults=%20",
+        None,
+    );
+    assert_eq!(blank.status, 200, "{}", blank.text());
+    assert_eq!(
+        blank.text(),
+        call(
+            &r,
+            "GET",
+            "/logs/_mapping/field/n?include_defaults=false",
+            None
+        )
+        .text()
+    );
 }
 
 const MAPPING: &str = r#"{"properties":{"n":{"type":"integer"},"t":{"type":"keyword"}}}"#;
