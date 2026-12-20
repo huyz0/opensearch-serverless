@@ -5,7 +5,9 @@
 
 use oss_writer::bulk::ItemResult;
 
-use super::writer_ebs_takeover::{create_ebs, give_quorum_log, head_of, quorum, takeover};
+use super::writer_ebs_takeover::{
+    create_ebs, give_quorum_log, give_quorum_log_admitting, head_of, quorum, takeover,
+};
 use super::writer_takeover::{cluster, node_with, seq, write};
 
 #[test]
@@ -60,11 +62,14 @@ fn a_successor_racing_the_reopen_leaves_one_head_holder_and_loses_nothing() {
     let (taking, predecessors) = takeover(&c);
     // node-1 judges heads by the clock; node-2 an hour on, so it may take
     // node-1's head at any moment.
+    // Both committers check the head as a node's do: two live writers race.
     let one = node_with(&c, "node-1", 1, false, Some(taking), None);
-    give_quorum_log(&c, &q, "node-1", &one, Some(&predecessors));
+    let admits = Box::new(one.head_admission());
+    give_quorum_log_admitting(&c, &q, ("node-1", &one), Some(&predecessors), admits);
     let (taking_two, predecessors_two) = takeover(&c);
     let two = node_with(&c, "node-2", 2, true, Some(taking_two), None);
-    give_quorum_log(&c, &q, "node-2", &two, Some(&predecessors_two));
+    let admits = Box::new(two.head_admission());
+    give_quorum_log_admitting(&c, &q, ("node-2", &two), Some(&predecessors_two), admits);
     assert_eq!(seq(&write(&one.role, "a")), 0);
     assert_eq!(seq(&write(&one.role, "b")), 1);
     q.replicas.kill("node-2");
