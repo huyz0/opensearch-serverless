@@ -170,3 +170,29 @@ pub(super) fn detail(
     let _ = write!(out, "]}}}}");
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_builtins_charge_json_escapes_and_requested_bytes() {
+        let mut emitter = Emitter {
+            out: String::new(),
+            last_position: -1,
+            last_offset: 0,
+            count: 0,
+            gap: 0,
+            ext: None,
+        };
+        let fixed = emitter.token_bytes("");
+        for (term, encoded) in [("\u{1}", 6), ("\"", 2), ("\\", 2), ("é", 2)] {
+            assert_eq!(emitter.token_bytes(term), fixed + 3 * encoded);
+        }
+        emitter.ext = Some(Ext {
+            attributes: vec!["BYTES".into()],
+            keyword: false,
+        });
+        assert_eq!(emitter.token_bytes("é"), fixed + 3 * (2 + 6));
+    }
+}
