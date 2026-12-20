@@ -9,8 +9,8 @@ pub(super) fn assert_one_get(r: &Rig, before: &[(S3Op, u64)]) {
             .find(|(kind, _)| *kind == op)
             .map_or(0, |(_, n)| *n);
         assert_eq!(
-            r.store.meter().count(op) - previous,
-            u64::from(op == S3Op::Get),
+            r.store.meter().count(op).checked_sub(previous),
+            Some(u64::from(op == S3Op::Get)),
             "{op:?}"
         );
     }
