@@ -72,7 +72,9 @@ pub fn restore(
         }
     }
     let map = map.ok_or("the set has no root group")?;
-    match sets::tiles(&map, &ranges) {
+    // A booted node's first range is always FIRST_RANGE: only a test
+    // cluster names another, and none restores a set taken with no map.
+    match sets::tiles(&map, super::FIRST_RANGE, &ranges) {
         Ok(extra) if extra.is_empty() => {}
         Ok(extra) => {
             return Err(format!(

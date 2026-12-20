@@ -152,6 +152,16 @@ pub fn root_map(root: &Kv) -> BTreeMap<String, u64> {
         .collect()
 }
 
+/// The data groups `map` names; with no map yet, `first`, which serves
+/// every key until the first split.
+#[must_use]
+pub fn named(map: &BTreeMap<String, u64>, first: u64) -> Vec<u64> {
+    if map.is_empty() {
+        return vec![first];
+    }
+    map.values().copied().filter(|g| *g != ROOT).collect()
+}
+
 /// Why a round's snapshots do not make a set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gap {
@@ -166,26 +176,31 @@ pub enum Gap {
 /// Whether `ranges` (group -> bounds, data groups only) tile the key space
 /// exactly as `map` says: every mapped group present with bounds
 /// `[start, next start)` (the last open-ended) and no split pending.
-/// With no map at all (no range was ever mapped), every group must be
-/// unbounded. Groups a map does not name are returned, and the caller
-/// leaves them out; every other gap fails the round.
+/// With no map at all (no range was ever mapped), group `first` serves
+/// every key: it must be present, and every group unbounded. Groups a map
+/// does not name are returned, and the caller leaves them out; every other
+/// gap fails the round.
 ///
 /// # Errors
 /// The first gap that fails the round.
 pub fn tiles(
     map: &BTreeMap<String, u64>,
+    first: u64,
     ranges: &BTreeMap<u64, RangeState>,
 ) -> Result<Vec<u64>, Gap> {
     if map.is_empty() {
         // No range was ever mapped: the first range serves everything
         // with no bounds yet, and nothing has split.
-        return match ranges
+        if let Some((g, _)) = ranges
             .iter()
             .find(|(_, r)| r.bounded || r.pending.is_some())
         {
-            Some((g, _)) => Err(Gap::Bounds(*g)),
-            None => Ok(Vec::new()),
-        };
+            return Err(Gap::Bounds(*g));
+        }
+        if !ranges.contains_key(&first) {
+            return Err(Gap::Missing(first));
+        }
+        return Ok(ranges.keys().copied().filter(|g| *g != first).collect());
     }
     let starts: Vec<(&String, &u64)> = map.iter().collect();
     for (i, (start, group)) in starts.iter().enumerate() {
