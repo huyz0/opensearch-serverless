@@ -60,9 +60,11 @@ impl QuorumForce {
     }
 
     /// Closes `node`'s open epochs, oldest first, stopping at the first that
-    /// stays open; each epoch's outcome as a JSON object.
-    fn close_open(&self, node: &str, force: &Force) -> Result<String, RestError> {
+    /// stays open; each epoch's outcome as a JSON object, and whether every
+    /// open epoch closed.
+    fn close_open(&self, node: &str, force: &Force) -> Result<(String, bool), RestError> {
         if (self.live)(node) {
+            // ALLOC: one refusal's reason, once a refused call.
             return Err(refuse(
                 409,
                 "illegal_state_exception",
@@ -88,6 +90,7 @@ impl QuorumForce {
         };
         // ALLOC: one object an open epoch, at most the register's bound.
         let mut out = Vec::with_capacity(open.len());
+        let mut all = true;
         for epoch in open {
             match force_close_epoch(&register, &self.link, (node, epoch), config, force) {
                 Ok(closed) => {
@@ -105,15 +108,17 @@ impl QuorumForce {
                         r#"{{"epoch":{epoch},"closed":false,"reason":{}}}"#,
                         serde_json::Value::String(e.to_string())
                     ));
+                    all = false;
                     break;
                 }
             }
         }
-        Ok(format!(
+        let body = format!(
             r#"{{"node":{},"epochs":[{}]}}"#,
             serde_json::Value::String(node.to_owned()),
             out.join(",")
-        ))
+        );
+        Ok((body, all))
     }
 }
 
@@ -164,6 +169,7 @@ fn lost(req: &Request<'_>) -> Result<Vec<String>, RestError> {
         .map(str::to_owned)
         .collect();
     if names.len() > MAX_LOST {
+        // ALLOC: one refusal's reason, once a refused call.
         return Err(refuse(
             400,
             "illegal_argument_exception",
@@ -192,8 +198,9 @@ fn handle(slot: &ForceSlot, req: &Request<'_>, resp: &mut Response<'_>) -> Resul
     let node = req
         .path_param("node")
         .ok_or_else(|| refuse(400, "illegal_argument_exception", "no node named"))?;
-    let body = force.close_open(&node, &Force { lost: lost(req)? })?;
-    resp.send(200, JSON, body.as_bytes())
+    let (body, all) = force.close_open(&node, &Force { lost: lost(req)? })?;
+    // 409 while an epoch stays open: the body says which and why.
+    resp.send(if all { 200 } else { 409 }, JSON, body.as_bytes())
 }
 
 /// Mounts the route on `router` and returns it with the slot boot fills.
@@ -261,7 +268,7 @@ mod tests {
         let refused = closer(true).close_open("w", &Force::default());
         assert_eq!(refused.err().map(|e| e.status()), Some(409));
         let none = closer(false).close_open("w", &Force::default()).unwrap();
-        assert_eq!(none, r#"{"node":"w","epochs":[]}"#);
+        assert_eq!(none, (r#"{"node":"w","epochs":[]}"#.to_owned(), true));
     }
 
     // docs/specs/ebs-quorum-force-close AC-8

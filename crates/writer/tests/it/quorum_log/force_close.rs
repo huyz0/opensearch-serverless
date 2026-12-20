@@ -165,3 +165,45 @@ fn a_seal_quorum_makes_an_ordinary_close() {
     assert!(!closed.forced);
     assert_eq!(closed.last, Some(2));
 }
+
+// docs/specs/ebs-quorum-force-close AC-6: the seal waits its timeout
+#[test]
+fn a_slow_replica_answering_within_the_seal_timeout_counts_and_one_past_it_is_silent() {
+    let r = rig(config());
+    let (epoch, peers) = written(&r);
+    let dir = TempDir::new("force-close-slow");
+    let _again = on_a_new_disk(&r, &dir);
+    // Within the timeout: it answers, a seal quorum forms, nothing forced.
+    let r2 = rig(config());
+    let (epoch2, peers2) = written(&r2);
+    let dir2 = TempDir::new("force-close-slow-2");
+    let _again2 = on_a_new_disk(&r2, &dir2);
+    r2.link
+        .set(&peers2[0], Mode::Slow(Duration::from_millis(50)));
+    let closed = force(&r2, epoch2, &[]).expect("closes");
+    assert!(!closed.forced, "the slow answer made the quorum");
+    // Past the timeout: silence, refused unless named.
+    r.link
+        .set(&peers[0], Mode::Slow(Duration::from_millis(1500)));
+    let Err(CloseError::Refused(why)) = force(&r, epoch, &[]) else {
+        panic!("an answer after the timeout is no proof");
+    };
+    assert!(why.contains(&peers[0]), "{why}");
+}
+
+// docs/specs/ebs-quorum-force-close AC-4
+#[test]
+fn a_forced_close_whose_survivor_holds_nothing_of_the_epoch_is_refused() {
+    let r = rig(config());
+    let epoch = r.log.open_epoch().unwrap();
+    let mut peers = peers_of(&r, epoch);
+    peers.retain(|p| p != "w");
+    let dir = TempDir::new("force-close-empty");
+    let _again = on_a_new_disk(&r, &dir);
+    r.link.set(&peers[0], Mode::Down);
+    let Err(CloseError::Refused(why)) = force(&r, epoch, &[&peers[0]]) else {
+        panic!("nothing to close at");
+    };
+    assert!(why.contains("no entry"), "{why}");
+    assert_eq!(state_of(&r, epoch), Some(EnsembleState::Open));
+}

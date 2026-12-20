@@ -13,9 +13,9 @@
 //! fresh seal.
 
 mod force;
+mod recover;
 
 pub use force::Force;
-mod recover;
 
 use std::fmt;
 use std::sync::Arc;
@@ -200,6 +200,13 @@ fn close_with(
             force::allowed(&fragment, writer, &answers, &wrong, force)?;
         }
         let mut closed = recover::recover(link.as_ref(), writer, epoch, &answers)?;
+        if forced && closed.last.is_none() {
+            // A forced close at no entry would drop the whole epoch on the
+            // word of replicas that hold none of it (docs/specs/
+            // ebs-quorum-force-close option D, left out).
+            // ALLOC: one refusal's reason, once a refused close.
+            return Err(CloseError::Refused(force::HOLDS_NOTHING.to_owned()));
+        }
         closed.wrong_incarnation = u32::try_from(wrong.len()).unwrap_or(u32::MAX);
         closed.forced = forced;
         closed.answered = u32::try_from(answers.len()).unwrap_or(u32::MAX);

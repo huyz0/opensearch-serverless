@@ -14,6 +14,10 @@ use super::{Answer, CloseError};
 /// Why a close with no answer is refused.
 const NO_ANSWER: &str = "no replica answered the seal with the fragment's incarnation, so no entry of the epoch can be read";
 
+/// Why a forced close whose answers hold no entry of the epoch is refused.
+pub(super) const HOLDS_NOTHING: &str =
+    "the replicas that answered hold no entry of the epoch, so closing would drop it whole";
+
 /// What a forced close is told beyond the seal's answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Force {

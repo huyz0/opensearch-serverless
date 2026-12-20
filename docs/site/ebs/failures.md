@@ -34,7 +34,7 @@ An acknowledged write survives the loss of any one zone, before and after it is 
 
 Silence alone never counts, because a partition looks the same as a lost disk. Before naming a replica, check that its disk is gone for good and that the writer's process is stopped. A node with a live lease is refused with 409.
 
-The answer lists, per epoch, `last`, `forced`, `answered`, `own_copy`, `wrong_incarnation` and `possibly_lossy`. `possibly_lossy` is true when the survivor is a peer: acknowledged entries that only the other peer held, above `last` and not yet published, are lost. Until replay publishes, the closed epoch has one copy. With no replica answering, nothing closes.
+The answer lists, per epoch, `last`, `forced`, `answered`, `own_copy`, `wrong_incarnation` and `possibly_lossy`. `possibly_lossy` is true when the survivor is a peer: acknowledged entries that only the other peer held, above `last` and not yet published, are lost. Until replay publishes, the closed epoch has one copy. With no replica answering, or none holding an entry of the epoch, nothing closes. The call answers 409 while an epoch stays open.
 
 ## Exposure that remains
 
