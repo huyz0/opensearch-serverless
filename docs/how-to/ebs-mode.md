@@ -1,13 +1,13 @@
 # Run `ebs` indices
 
-An `ebs` index keeps its acknowledged writes and its segments on node disks instead of the object store ([ADR 0900](../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md)). It is opt-in for each index: `hybrid`, where the object store keeps every write, is the default, and none of the settings below changes a `hybrid` index ([ebs-opt-in](../specs/ebs-opt-in/SPEC.md)).
+An `ebs` index keeps its acknowledged writes and its segments on node disks instead of the object store ([ADR 0900](../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md)). It is opt-in for each index: `hybrid`, where the object store keeps every write, is the default, and none of the settings below changes a `hybrid` index ([ebs-opt-in](../specs/ebs-opt-in/SPEC.md)). The doc site has the full guide: [Run EBS mode](../site/ebs/guide.md), with the [design](../site/ebs/design.md), [settings](../site/ebs/settings.md) and [failures and limits](../site/ebs/failures.md).
 
 ## Each node
 
 Node-local values, read at start ([node settings](node-settings.md)):
 
-- `OSS_LOCAL_COPY_DIR`: the directory that holds this node's copies and its quorum log replica. A node without one holds nothing and writes no quorum log.
-- `OSS_LOCAL_COPY_BYTES` and `OSS_LOCAL_COPY_MAX_EXTENTS`: how much that directory may hold.
+- `serverless.node.local_copy_dir` (`OSS_LOCAL_COPY_DIR`): the directory that holds this node's copies and its quorum log replica. A node without one holds nothing and writes no quorum log.
+- `serverless.node.local_copy_bytes` and `serverless.node.local_copy_max_extents` (`OSS_LOCAL_COPY_BYTES`, `OSS_LOCAL_COPY_MAX_EXTENTS`): how much that directory may hold.
 - `OSS_NODE_ATTR_ZONE`: the node's zone. Copies and quorum log peers are spread across zones, so a fleet needs nodes in at least three.
 
 ## The cluster
@@ -34,6 +34,12 @@ PUT /orders
 ```
 
 The mode is set at create only. `index.serverless.copies.publish_gate` (`off`, `observe`, `enforce`; dynamic) overrides the cluster's `serverless.copies.publish_gate` for this index.
+
+A `hybrid` index created with `"index.serverless.write_log": "quorum"` acknowledges on the quorum write log too, while the bucket keeps its segments ([hybrid-quorum-log](../specs/hybrid-quorum-log/SPEC.md)).
+
+## Every index on node disks
+
+The node setting `serverless.state.profile: ebs` puts index metadata, node leases, shard heads and commits on the state role ([ADR 0908](../adr/0908-ebs-metadata-and-membership-without-the-object-store.md)); every index is then `ebs` and `hybrid` is refused. The voters need addresses (`serverless.state.voters: 1=a@host:9300,...`, `serverless.state.enabled` on each voter), and the quorum log settings above must be in the cluster settings register before the first start ([metadata-on-state](../specs/metadata-on-state/SPEC.md) AC-39).
 
 ## Check it
 

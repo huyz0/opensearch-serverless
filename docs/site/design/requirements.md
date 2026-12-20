@@ -46,7 +46,7 @@ Each decision has a price, and the repository records it:
 
 - **Blocking I/O and thread-per-request** instead of async: simple to meter and to bound, but capped at hundreds of in-flight requests a node, not tens of thousands. It is revisited if a measured workload needs more.
 - **Eventual freshness, not read-your-writes.** The in-memory overlay is as fresh as its last finished build, and it is dropped when it cannot be trusted.
-- **A write window adds latency** in exchange for one PUT covering every shard on the node.
+- **A write window adds latency** in exchange for one PUT covering every shard on the node. An index that cannot pay it can opt into [EBS mode](../ebs/index.md), which acknowledges on a quorum of node disks across zones and pays in cross-zone bytes and disks that own data instead.
 - **Switches that stay off.** Node packs, commit staging, idle hibernation and warm copy each trade a cost for another, so each is a setting that is off until a measurement shows it wins. A new behaviour is on by default only when it costs nothing measured. [Settings reference](site:generated/settings.md) lists every default as the code declares it.
 
 ## How the claims are held

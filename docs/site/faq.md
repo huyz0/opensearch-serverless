@@ -20,6 +20,8 @@
 
 **Why are wildcard index patterns refused?** At this scale a pattern would fan out over millions of indices. Use an alias.
 
+**Can a write be acknowledged faster than the write window?** Yes, per index. An `ebs` index, or a `hybrid` one created with `index.serverless.write_log: quorum`, is acknowledged once a quorum of node disks across zones holds the write: a few milliseconds in the sandbox against about 130 ms. See [EBS mode at a glance](ebs/index.md).
+
 ## Cost and scale
 
 **What does it cost to run?** Object-store requests are the bill. They scale with nodes and bytes, never with documents, indices or elapsed time per index, and an idle index makes zero. Every operation's budget is in [Request budgets](../request-budgets.md), and a test pins each count.
@@ -33,5 +35,7 @@
 **How do I configure it?** Operational knobs are persisted cluster or index settings, changed through the settings API; environment variables are for bootstrap and node-local values only. See the [Settings reference](site:generated/settings.md) and [Environment variables](site:generated/environment.md).
 
 **How do I split write and search load?** Run two pools with `OSS_ROLES=ingest` and `OSS_ROLES=search` behind one ingress ([Deployment](../deployment.md)).
+
+**Do I need EBS volumes?** Only for `ebs` indices or the state role: each such node needs a disk that outlives its process, and the fleet three zones. See [Run EBS mode](ebs/guide.md).
 
 **How do I stop a node safely?** Call the drain route in `preStop`, then let `SIGTERM` hand its shards back ([Deployment](../deployment.md)).
