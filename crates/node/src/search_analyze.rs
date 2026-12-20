@@ -1,13 +1,7 @@
 //! `GET|POST [/{index}]/_analyze`: the tokens an analyzer makes of a text.
 //!
-//! Ported from `RestAnalyzeAction`, `AnalyzeAction` and
-//! `TransportAnalyzeAction.simpleAnalyze`
-//! (server/src/main/java/org/opensearch/rest/action/admin/indices/RestAnalyzeAction.java,
-//! server/src/main/java/org/opensearch/action/admin/indices/analyze/)
-//! at OpenSearch 3.10.0 for the `text` and `analyzer` keys over the
-//! `standard`, `keyword` and native `english` analyzers, and for the name of an analyzer the
-//! index pins, which runs the module and never falls back (`_analyze` of
-//! docs/specs/extension-analyzer).
+//! Ported from OpenSearch 3.10 RestAnalyzeAction and TransportAnalyzeAction.
+//! An index pin runs its module and never falls back to a built-in.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -19,6 +13,7 @@ use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError
 use oss_doc::lucene::custom::{Component, inline_analyzer};
 
 use super::{Answer, SearchService, record_body};
+use crate::search_modules::native_english as native;
 
 #[path = "search_analyze_body.rs"]
 mod body;
@@ -34,14 +29,7 @@ const MAX_TOKENS: usize = 10_000;
 const INDEX_POSITION_GAP: i32 = 100;
 
 /// Built-in analyzers of OpenSearch this node does not have.
-const LACKING: &[&str] = &[
-    "simple",
-    "whitespace",
-    "stop",
-    "classic",
-    "pattern",
-    "fingerprint",
-];
+const LACKING: &[&str] = &["pattern", "fingerprint"];
 
 /// The routes of `_analyze`, with and without an index, by GET and POST.
 pub(super) fn routes<S: BlobStore + 'static>(
@@ -135,6 +123,28 @@ struct Emitter {
 }
 
 impl Emitter {
+    /// JSON can escape a control byte as six bytes. Explained tokens can
+    /// also include a bracketed hex dump. Cover the old string and its
+    /// doubled replacement during growth, plus the fixed token members.
+    fn token_bytes(&self, term: &str) -> usize {
+        let escaped = term.bytes().fold(0usize, |n, byte| {
+            n.saturating_add(match byte {
+                0..=31 => 6,
+                b'"' | b'\\' => 2,
+                _ => 1,
+            })
+        });
+        let hex = if self.ext.as_ref().is_some_and(|ext| ext.wants("bytes")) {
+            term.len().saturating_mul(3)
+        } else {
+            0
+        };
+        escaped
+            .saturating_add(hex)
+            .saturating_mul(3)
+            .saturating_add(360)
+    }
+
     /// Appends every token of one text from `stream`, then moves the
     /// position and offset past the text.
     fn stream(
@@ -167,7 +177,7 @@ impl Emitter {
                     ),
                 ));
             }
-            body.reserve(a.term().len().saturating_add(360))?;
+            body.reserve(self.token_bytes(a.term()))?;
             if self.count > 1 {
                 self.out.push(',');
             }
@@ -236,13 +246,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
             if asked.analyzer.is_none() && !inline && asked.normalizer.is_none() {
                 match (asked.field, index.as_deref()) {
                     (Some(field), Some(index)) => match self.open_shard(index, 0, false) {
-                        Ok(h) => match field_target(&h.shard.meta.mapping, field)? {
-                            Target::Analyzer(name) => name,
-                            Target::Normalizer(name) => {
-                                field_normalizer = Some(name);
-                                None
+                        Ok(h) => {
+                            let target = field_target(&h.shard.meta.mapping, field)?;
+                            held = Some(h);
+                            match target {
+                                Target::Analyzer(name) => name,
+                                Target::Normalizer(name) => {
+                                    field_normalizer = Some(name);
+                                    None
+                                }
                             }
-                        },
+                        }
                         Err(Answer::Rest(e)) => return Err(e),
                         Err(Answer::Search(e)) => return resp.send(e.status, JSON, &e.to_body()),
                     },
@@ -292,7 +306,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         "failed to find normalizer [{name}]"
                     )));
                 };
-                match self.open_shard(index, 0, false) {
+                match held
+                    .take()
+                    .map_or_else(|| self.open_shard(index, 0, false), Ok)
+                {
                     Ok(h)
                         if h.shard
                             .meta
@@ -315,10 +332,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
             (None | Some("standard"), _) => Some(Analyzer::standard(None)),
             (Some("keyword"), _) => Some(Analyzer::keyword()),
-            (Some("english"), false) => Some(crate::search_modules::native_english::make_with(
-                max_text_bytes,
-                |bytes| req.body().reserve(bytes),
-            )?),
+            (Some(name), false) if native::supports(name) => {
+                Some(native::make_with(name, max_text_bytes, |bytes| {
+                    req.body().reserve(bytes)
+                })?)
+            }
             (Some(name), _) if LACKING.contains(&name) => {
                 return Err(not_supported(&format!("the [{name}] analyzer")));
             }
@@ -330,7 +348,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             // An index's own pin is not found by name until its shard is
             // open and holds the module.
             (Some(name), true) => {
-                match self.open_shard(index.as_deref().unwrap_or_default(), 0, false) {
+                match held.take().map_or_else(
+                    || self.open_shard(index.as_deref().unwrap_or_default(), 0, false),
+                    Ok,
+                ) {
                     Ok(h) if pins(&h, name) => {
                         held = Some(h);
                         None
@@ -346,12 +367,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         custom = true;
                         None
                     }
-                    Ok(h) if name == "english" => {
+                    Ok(h) if native::supports(name) => {
                         held = Some(h);
-                        Some(crate::search_modules::native_english::make_with(
-                            max_text_bytes,
-                            |bytes| req.body().reserve(bytes),
-                        )?)
+                        Some(native::make_with(name, max_text_bytes, |bytes| {
+                            req.body().reserve(bytes)
+                        })?)
                     }
                     Ok(_) => {
                         return Err(RestError::illegal_argument(format!(

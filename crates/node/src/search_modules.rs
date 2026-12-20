@@ -1,7 +1,7 @@
 //! The analyzer modules a reader node loads for an index that pins them
 //! ([ADR 0053](../../../docs/adr/0053-the-analyzer-extension-point.md)).
 
-/// Native English analyzer construction and admission.
+/// Native analyzer construction and admission for the analyze route.
 pub mod native_english;
 
 use std::sync::Arc;

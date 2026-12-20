@@ -21,7 +21,7 @@ pub(super) struct Ext {
 }
 
 impl Ext {
-    fn wants(&self, key: &str) -> bool {
+    pub(super) fn wants(&self, key: &str) -> bool {
         self.attributes.is_empty() || self.attributes.iter().any(|a| a.eq_ignore_ascii_case(key))
     }
 
