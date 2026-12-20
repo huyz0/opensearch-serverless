@@ -89,6 +89,9 @@ pub(super) struct Timing {
     // Where every replica of the cluster writes its snapshots (none: each
     // driver writes its own, holding its applies).
     pub(super) snapshots: Option<Arc<SnapshotPool>>,
+    // Writers of a pool of each member's own, as on a cluster where each
+    // voter is a node of its own (0: `snapshots`, shared by every member).
+    pub(super) own_pool: usize,
 }
 
 impl Timing {
@@ -100,6 +103,16 @@ impl Timing {
             snapshots: self.snapshots.clone(),
             ..ServiceSettings::default()
         }
+    }
+
+    // The service settings of member replicas started together: with
+    // `own_pool`, a pool of their own.
+    pub(super) fn member_service(&self) -> ServiceSettings {
+        let mut service = self.service();
+        if self.own_pool > 0 {
+            service.snapshots = Some(SnapshotPool::start(self.own_pool).expect("own writers"));
+        }
+        service
     }
 }
 
@@ -116,6 +129,7 @@ impl Default for Timing {
             replica_queue: 64,
             stall: Duration::from_secs(3),
             snapshots: Some(SnapshotPool::start(2).expect("snapshot writers")),
+            own_pool: 0,
         }
     }
 }

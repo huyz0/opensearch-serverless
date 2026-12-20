@@ -8,9 +8,15 @@ use super::*;
 #[test]
 #[ignore = "measurement, run by hand"]
 fn swap_latency_through_snapshots_of_large_registers() {
-    for writers in [0, 1, 2] {
-        let pool = (writers > 0).then(|| SnapshotPool::start(writers).expect("writers"));
-        let cluster = group_on(&format!("costs-stall-{writers}"), Settings::default(), pool);
+    // Shared: one pool for all three voters, as on a node holding many
+    // groups' replicas; own: a pool each, as with each voter its own node.
+    for (writers, own) in [(0, false), (1, true), (2, true), (1, false), (2, false)] {
+        let pool = (writers > 0 && !own).then(|| SnapshotPool::start(writers).expect("writers"));
+        let cluster = group_own(
+            &format!("costs-stall-{writers}-{own}"),
+            Settings::default(),
+            (pool, if own { writers } else { 0 }),
+        );
         let store = cluster.client();
         // ALLOC: one value of a test size.
         let value = vec![7_u8; MANIFEST];
@@ -62,7 +68,7 @@ fn swap_latency_through_snapshots_of_large_registers() {
         let after = cluster.status(0).expect("voter 0").snapshot;
         let at = |q: usize| sorted[(sorted.len() - 1) * q / 100];
         println!(
-            "snapshot writers {writers}: 80 MiB of registers, {} swaps ({} failed), voter 0 snapshot {before} -> {after}; p50 {:?} p99 {:?} max {:?}",
+            "snapshot writers {writers} (own pools {own}): 80 MiB of registers, {} swaps ({} failed), voter 0 snapshot {before} -> {after}; p50 {:?} p99 {:?} max {:?}",
             sorted.len(),
             failed.load(Ordering::Relaxed),
             at(50),

@@ -155,11 +155,22 @@ fn group_with(tag: &str, settings: Settings) -> Cluster {
 /// [`group_with`], its snapshots written by `snapshots` (none: by each
 /// replica's driver).
 fn group_on(tag: &str, settings: Settings, snapshots: Option<Arc<SnapshotPool>>) -> Cluster {
+    group_own(tag, settings, (snapshots, 0))
+}
+
+/// [`group_on`], each voter with a pool of `own` writers of its own when
+/// `own` is above 0.
+fn group_own(
+    tag: &str,
+    settings: Settings,
+    (snapshots, own_pool): (Option<Arc<SnapshotPool>>, usize),
+) -> Cluster {
     let timing = Timing {
         tick: Duration::from_millis(100),
         election: 10,
         heartbeat: 2,
         snapshots,
+        own_pool,
         ..Timing::default()
     };
     let cluster = Cluster::build(tag, settings, 0, 1 << 30, timing);

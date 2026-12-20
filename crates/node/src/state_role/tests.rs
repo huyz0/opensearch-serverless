@@ -272,12 +272,13 @@ impl Cluster {
             self.members[i].slot.learned(),
         )
         .expect("outbound");
+        let settings = self.timing.member_service();
         let service = Service::start(
             host,
             Arc::clone(&outbound) as Arc<dyn Outbound>,
             ServiceSettings {
                 disk_clock: Some(clock),
-                ..self.timing.service()
+                ..settings.clone()
             },
         )
         .expect("service");
@@ -296,7 +297,7 @@ impl Cluster {
                     ..Config::default()
                 },
                 host: self.settings.clone(),
-                service: self.timing.service(),
+                service: settings,
                 wire_timeout: Duration::from_secs(10),
                 lane_cap: 256,
                 max_groups: self.timing.max_groups,
