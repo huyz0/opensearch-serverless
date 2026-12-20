@@ -303,6 +303,31 @@ pub fn request_with(
     auth: Option<&str>,
     headers: &[(&str, &str)],
 ) -> Reply {
+    let raw = exchange(addr, method, target, body, auth, headers);
+    parse(&raw, method == "HEAD")
+}
+
+/// [`request`], or none when no reply head arrives before the connection
+/// closes or the read times out: a node that may not answer at all.
+pub fn try_request(
+    addr: SocketAddr,
+    method: &str,
+    target: &str,
+    body: Option<&[u8]>,
+) -> Option<Reply> {
+    let raw = exchange(addr, method, target, body, None, &[]);
+    try_parse(&raw, method == "HEAD")
+}
+
+/// Sends one request and reads what comes back until the connection closes.
+fn exchange(
+    addr: SocketAddr,
+    method: &str,
+    target: &str,
+    body: Option<&[u8]>,
+    auth: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Vec<u8> {
     let mut s = TcpStream::connect(addr).expect("connects");
     // A measurement over a large corpus can answer a refresh slowly.
     let wait = std::env::var("TEST_READ_TIMEOUT_SECS")
@@ -345,14 +370,17 @@ pub fn request_with(
             Ok(n) => raw.extend_from_slice(&buf[..n]),
         }
     }
-    parse(&raw, method == "HEAD")
+    raw
 }
 
 fn parse(raw: &[u8], head_only: bool) -> Reply {
-    let end = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .expect("a head");
+    try_parse(raw, head_only).expect("a head")
+}
+
+/// The reply in `raw`, or none when no head arrived (the connection closed
+/// or the read timed out first).
+fn try_parse(raw: &[u8], head_only: bool) -> Option<Reply> {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     let head = std::str::from_utf8(&raw[..end]).expect("utf-8 head");
     let mut lines = head.split("\r\n");
     let status: u16 = lines
@@ -374,11 +402,11 @@ fn parse(raw: &[u8], head_only: bool) -> Reply {
     } else {
         rest.to_vec()
     };
-    Reply {
+    Some(Reply {
         status,
         headers,
         body,
-    }
+    })
 }
 
 fn dechunk(mut rest: &[u8]) -> Vec<u8> {

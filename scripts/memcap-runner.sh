@@ -28,7 +28,7 @@
 set -eu
 cap=3145728
 case "$(basename "${1:-}")" in
-    commit_cost-* | ebs_zone_loss_boot-* | ebs_zone_verdict_boot-* | ebs_store_outage_boot-*) cap=6291456 ;;
+    commit_cost-* | ebs_zone_loss_boot-* | ebs_zone_loss_on_group_boot-* | ebs_zone_verdict_boot-* | ebs_store_outage_boot-*) cap=6291456 ;;
 esac
 ulimit -d "${MEMCAP_KIB:-$cap}"
 exec "$@"

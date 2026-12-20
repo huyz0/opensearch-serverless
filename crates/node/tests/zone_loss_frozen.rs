@@ -177,7 +177,13 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
             );
             let id = format!("d{sent}");
             sent = sent.saturating_add(1);
-            if created(&cluster.call(s0, "POST", "/_bulk", Some(&doc(&id)))) {
+            // A write forwarded to the stopped owner may get no answer
+            // before the read times out: that is a refusal too.
+            let body = doc(&id);
+            let to = cluster.node(s0).addr();
+            let reply =
+                suite_rig::support::try_request(to, "POST", "/_bulk", Some(body.as_bytes()));
+            if reply.as_ref().is_some_and(created) {
                 resumed = Some(now_millis().saturating_sub(stopped));
                 acked.insert(id);
             } else {

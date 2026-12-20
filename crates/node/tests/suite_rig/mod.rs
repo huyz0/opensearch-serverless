@@ -8,7 +8,7 @@
 #[path = "emulated.rs"]
 mod emulated;
 #[path = "../support/mod.rs"]
-mod support;
+pub mod support;
 
 #[path = "freeze.rs"]
 mod freeze;

@@ -62,7 +62,7 @@ threads-required = 'num-test-threads'
 max-threads = 2
 
 [[profile.default.overrides]]
-filter = 'package(oss-node) and (binary(ebs_zone_loss_boot) or binary(ebs_zone_verdict_boot) or binary(ebs_store_outage_boot))'
+filter = 'package(oss-node) and (binary(ebs_zone_loss_boot) or binary(ebs_zone_loss_on_group_boot) or binary(ebs_zone_verdict_boot) or binary(ebs_store_outage_boot))'
 test-group = 'fleet'
 
 [profile.ci]
