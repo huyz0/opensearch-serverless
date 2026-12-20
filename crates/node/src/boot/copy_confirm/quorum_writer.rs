@@ -21,7 +21,7 @@ use oss_writer::takeover::Predecessors;
 use crate::boot::BootError;
 use crate::boot::config::NodeConfig;
 use crate::quorum_peer::{
-    LeaseClock as PeerClock, LeasePeers, QuorumReaders, SealTimeoutNow, TransportLogPeer,
+    Fresh, LeaseClock as PeerClock, LeasePeers, QuorumReaders, SealTimeoutNow, TransportLogPeer,
 };
 use crate::quorum_replica::ReplicaSlot;
 use crate::writer::{HeadAdmission, ShardNames};
@@ -100,16 +100,36 @@ pub(super) fn install(
         Arc::new(move || clock.now_millis())
     };
     let leases: Arc<dyn crate::push_link::Leases> = Arc::clone(membership) as _;
-    let link: Arc<dyn LogPeer> = Arc::new(TransportLogPeer::new(
-        Arc::clone(client),
-        Arc::clone(auth),
-        LeasePeers::process_of_asking(Arc::clone(&leases), Arc::clone(&millis), {
+    let fresh = Arc::new(Fresh::default());
+    let lease_of = LeasePeers::process_of_fresh(
+        Arc::clone(&leases),
+        Arc::clone(&millis),
+        {
             let membership = Arc::clone(membership);
             Box::new(move || membership.request_refresh())
-        }),
-        PEER_CALL_TIMEOUT,
-        budget.clone(),
-    ));
+        },
+        Arc::clone(&fresh),
+    );
+    // A call refused by a restarted peer's new process reads that node's
+    // lease once, so the next call names the new process.
+    let stale: Box<crate::quorum_peer::StaleView> = {
+        let membership = Arc::clone(membership);
+        Box::new(move |node: &str| {
+            if let Ok(Some(lease)) = membership.read(node) {
+                fresh.put(lease);
+            }
+        })
+    };
+    let link: Arc<dyn LogPeer> = Arc::new(
+        TransportLogPeer::new(
+            Arc::clone(client),
+            Arc::clone(auth),
+            lease_of,
+            PEER_CALL_TIMEOUT,
+            budget.clone(),
+        )
+        .on_stale_view(stale),
+    );
     let state = Arc::clone(state);
     let log = QuorumLog::new(
         &config.node_id,

@@ -110,6 +110,7 @@ frag <epoch> <first> <node>=<incarnation hex> <node>=<incarnation hex> <node>=<i
    - A refusing peer is passed over for `peer_refused_for` (5 s): a peer still starting answers seconds later.
    - When the nodes advertising an open replica span fewer than two other zones, live nodes of the zones missing are asked too, after them: a peer that just started has its replica open before other nodes' lease views say so (a full restart waited a lease view refresh, up to a minute). A node with no replica answers `Off` and is passed over.
    - An open refused for too few zones backs off at most `peer_refused_for`: it writes nothing (one register read, at most 8 asks).
+   - A call that finds another process at the address a peer's lease names (the peer restarted; the lease digest keeps naming its old process until that lease runs out, up to a lease lifetime) reads that node's lease once, directly (`Membership::read`, one register read a refused call), and the next call names the live copy with the latest expiry, from the view or that read (`quorum_peer::Fresh`, at most 64 leases). A full restart's first write: 44 s in about 1 run in 12 under load (12 copies of `ebs_shards_on_group_boot` at once), none slow in 96 after.
    - A change of the `quorum` flag asks for the node's lease renewal at its next tick, a renewal it makes anyway, earlier.
 5. CAS `open` with fragment `(first 0, [writer, p1, p2])`, with incarnations. Admission then runs as today.
 

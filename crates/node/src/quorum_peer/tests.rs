@@ -360,3 +360,60 @@ fn zones_with_no_advertised_replica_offer_their_live_nodes_after_the_flagged() {
         "own zone's unflagged node is not offered"
     );
 }
+
+// docs/specs/ebs-quorum-writer W5
+#[test]
+fn a_restarted_peer_is_its_newest_process_while_the_old_lease_still_runs() {
+    let old = replica("c1", Some("c"), true, 80);
+    let mut new = NodeLease::new("c1", "c1-new", "127.0.0.1:9300", 100);
+    new.set_zone(Some("c".to_owned()));
+    new.quorum = true;
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![old, new])));
+    let process_of = LeasePeers::process_of(leases, Arc::new(|| 50));
+    assert_eq!(
+        process_of("c1").map(|p| p.ephemeral_id),
+        Some("c1-new".into()),
+        "the old process's lease, listed first, has not run out yet"
+    );
+}
+
+// docs/specs/ebs-quorum-writer W5
+#[test]
+fn a_lease_read_past_the_view_names_the_restarted_process() {
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![replica(
+        "c1",
+        Some("c"),
+        true,
+        80,
+    )])));
+    let fresh = Arc::new(Fresh::default());
+    let process_of =
+        LeasePeers::process_of_fresh(leases, Arc::new(|| 50), Box::new(|| {}), Arc::clone(&fresh));
+    assert_eq!(
+        process_of("c1").map(|p| p.ephemeral_id),
+        Some("c1-e".into())
+    );
+    let mut new = NodeLease::new("c1", "c1-new", "127.0.0.1:9300", 100);
+    new.set_zone(Some("c".to_owned()));
+    fresh.put(new);
+    assert_eq!(
+        process_of("c1").map(|p| p.ephemeral_id),
+        Some("c1-new".into()),
+        "the lease read past the view expires later"
+    );
+    fresh.put(NodeLease::new("c1", "c1-gone", "127.0.0.1:9300", 10));
+    assert_eq!(
+        process_of("c1").map(|p| p.ephemeral_id),
+        Some("c1-e".into()),
+        "a read lease that ran out names nothing"
+    );
+}
+
+// docs/specs/ebs-quorum-writer W5
+#[test]
+fn another_process_at_a_peers_address_says_the_lease_view_is_stale() {
+    assert!(view_is_stale(&CallError::WrongPeer(
+        "another process answers at the lease's address"
+    )));
+    assert!(!view_is_stale(&CallError::TooLarge));
+}

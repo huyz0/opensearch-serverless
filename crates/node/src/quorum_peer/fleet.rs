@@ -2,7 +2,7 @@
 //! (docs/specs/ebs-quorum-writer W5, W7): live nodes advertising an open
 //! replica, with their zones. Read from memory, never a request.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_cluster::zones;
 use oss_format::NodeLease;
@@ -10,6 +10,35 @@ use oss_writer::log::quorum::{Candidate, Peers};
 
 use super::{LeaseOf, PeerProcess};
 use crate::push_link::Leases;
+
+/// The most leases [`Fresh`] keeps; past it, it starts again empty.
+const MAX_FRESH: usize = 64;
+
+/// Leases read one by one, past the view: a peer that restarted answers
+/// with a new process while the view, read from a digest, still names the
+/// old one until that lease runs out (docs/specs/ebs-quorum-writer W5).
+#[derive(Default)]
+pub struct Fresh(Mutex<Vec<NodeLease>>);
+
+impl Fresh {
+    /// Keeps `lease` in place of any kept lease of its node.
+    pub fn put(&self, lease: NodeLease) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|l| l.node_id != lease.node_id);
+        if kept.len() >= MAX_FRESH {
+            kept.clear();
+        }
+        // ALLOC: one lease, at most MAX_FRESH kept.
+        kept.push(lease);
+    }
+
+    /// The kept lease of `node`, if any.
+    fn of(&self, node: &str) -> Option<NodeLease> {
+        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // ALLOC: one lease a lookup that finds one.
+        kept.iter().find(|l| l.node_id == node).cloned()
+    }
+}
 
 /// Milliseconds as leases count them.
 pub type LeaseClock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -51,13 +80,30 @@ impl LeasePeers {
         clock: LeaseClock,
         ask: Box<dyn Fn() + Send + Sync>,
     ) -> Box<LeaseOf> {
+        Self::process_of_fresh(leases, clock, ask, Arc::new(Fresh::default()))
+    }
+
+    /// As [`Self::process_of_asking`], `fresh`'s lease of a node counted
+    /// with the view's copies. Of the live copies, the latest expiry names
+    /// the process: a restarted node is listed twice until its old
+    /// process's lease runs out.
+    #[must_use]
+    pub fn process_of_fresh(
+        leases: Arc<dyn Leases>,
+        clock: LeaseClock,
+        ask: Box<dyn Fn() + Send + Sync>,
+        fresh: Arc<Fresh>,
+    ) -> Box<LeaseOf> {
         Box::new(move |node: &str| {
             let now = clock();
             let view = leases.current();
             let mut copies = view.iter().filter(|l| l.node_id == node);
+            let read = fresh.of(node);
             let found = copies
                 .clone()
-                .find(|l| !l.is_expired_at(now))
+                .chain(read.as_ref())
+                .filter(|l| !l.is_expired_at(now))
+                .max_by_key(|l| l.expires_at_millis)
                 .and_then(PeerProcess::of);
             if found.is_none() && copies.next().is_some() {
                 ask();

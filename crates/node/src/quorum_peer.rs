@@ -23,7 +23,7 @@ mod readers;
 mod sealing;
 mod stats;
 
-pub use fleet::{LeaseClock, LeasePeers};
+pub use fleet::{Fresh, LeaseClock, LeasePeers};
 pub use readers::{QuorumReaders, SealTimeoutNow};
 pub use stats::{AfterRoll, Unpublished, section};
 
@@ -74,7 +74,12 @@ pub struct TransportLogPeer {
     lease_of: Box<LeaseOf>,
     timeout: Duration,
     budget: MemoryBudget,
+    stale: Option<Box<StaleView>>,
 }
+
+/// Told the node a call found another process at the address its lease
+/// names.
+pub type StaleView = dyn Fn(&str) + Send + Sync;
 
 impl TransportLogPeer {
     /// Calls through `client`, signed with `auth`, to the process
@@ -95,7 +100,18 @@ impl TransportLogPeer {
             lease_of,
             timeout: timeout.min(MAX_TIMEOUT),
             budget,
+            stale: None,
         }
+    }
+
+    /// Calls `stale` with the node each time a call finds another process
+    /// at the address the node's lease names: the view still lists a
+    /// restarted peer's old process, until that lease runs out
+    /// (docs/specs/ebs-quorum-writer W5).
+    #[must_use]
+    pub fn on_stale_view(mut self, stale: Box<StaleView>) -> Self {
+        self.stale = Some(stale);
+        self
     }
 
     /// One signed call, its answer decoded in place by `read`.
@@ -136,10 +152,21 @@ impl TransportLogPeer {
             // A node without the action (an older or Java node) runs no
             // replica.
             Err(CallError::Remote(e)) if e.is_action_not_found() => Err(PeerError::Off),
-            // ALLOC: error path; one message.
-            Err(e) => Err(PeerError::Failed(format!("{e:?}"))),
+            Err(e) => {
+                if let Some(stale) = self.stale.as_ref().filter(|_| view_is_stale(&e)) {
+                    stale(node);
+                }
+                // ALLOC: error path; one message.
+                Err(PeerError::Failed(format!("{e:?}")))
+            }
         }
     }
+}
+
+/// Whether `e` says the lease view names a process that no longer answers
+/// at its address.
+fn view_is_stale(e: &CallError) -> bool {
+    matches!(e, CallError::WrongPeer(_))
 }
 
 impl LogPeer for TransportLogPeer {
