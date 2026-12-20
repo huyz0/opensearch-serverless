@@ -81,7 +81,14 @@ fn a_held_watch_is_answered_by_a_write_under_its_prefix_and_by_no_other() {
     assert_eq!(keys, ["w/1"]);
     assert!(token >= from);
     assert!(events[0].generation.is_some());
-    assert_eq!(held(&cluster), 0);
+    // The count is published once a turn of the group's loop, which may
+    // come just after the answer reached the client: it falls within a
+    // turn, well before the 15 s hold would let a leaked watch go.
+    let until = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+    while held(&cluster) != 0 {
+        assert!(Instant::now() < until, "a watch is still held");
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
