@@ -1,6 +1,6 @@
 //! Snapshots written on the node's pool: an export and a stop wait for the
 //! write in flight, and how long a write waits while its group snapshots
-//! large registers, the driver writing the file against the pool (a
+//! large registers, the driver writing the file against a pool of one or two writers (a
 //! measurement, run by hand; provisional).
 
 use super::*;
@@ -8,13 +8,9 @@ use super::*;
 #[test]
 #[ignore = "measurement, run by hand"]
 fn swap_latency_through_snapshots_of_large_registers() {
-    for elsewhere in [false, true] {
-        let pool = elsewhere.then(|| SnapshotPool::start(2).expect("writers"));
-        let cluster = group_on(
-            &format!("costs-stall-{elsewhere}"),
-            Settings::default(),
-            pool,
-        );
+    for writers in [0, 1, 2] {
+        let pool = (writers > 0).then(|| SnapshotPool::start(writers).expect("writers"));
+        let cluster = group_on(&format!("costs-stall-{writers}"), Settings::default(), pool);
         let store = cluster.client();
         // ALLOC: one value of a test size.
         let value = vec![7_u8; MANIFEST];
@@ -66,7 +62,7 @@ fn swap_latency_through_snapshots_of_large_registers() {
         let after = cluster.status(0).expect("voter 0").snapshot;
         let at = |q: usize| sorted[(sorted.len() - 1) * q / 100];
         println!(
-            "snapshots elsewhere {elsewhere}: 80 MiB of registers, {} swaps ({} failed), voter 0 snapshot {before} -> {after}; p50 {:?} p99 {:?} max {:?}",
+            "snapshot writers {writers}: 80 MiB of registers, {} swaps ({} failed), voter 0 snapshot {before} -> {after}; p50 {:?} p99 {:?} max {:?}",
             sorted.len(),
             failed.load(Ordering::Relaxed),
             at(50),
@@ -76,13 +72,14 @@ fn swap_latency_through_snapshots_of_large_registers() {
     }
 }
 
-// A group whose snapshots fall due every few entries, written by a pool
-// of one writer that the returned sender holds busy.
+// A group whose snapshots fall due every few entries, every one handed to
+// a pool of one writer that the returned sender holds busy.
 fn held_pool(tag: &str) -> (Cluster, std::sync::mpsc::SyncSender<()>) {
     let pool = SnapshotPool::start(1).expect("writer");
     let held = pool.hold();
     let settings = Settings {
         snapshot_every: 8,
+        inline_below: 0,
         ..Settings::default()
     };
     let cluster = group_on(tag, settings, Some(pool));

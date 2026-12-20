@@ -73,9 +73,12 @@ pub struct OrphanTimer {
 }
 
 impl OrphanTimer {
-    /// Starts the thread, or nothing for a slice budget of 0.
+    /// Starts the thread, or nothing when no walk has a budget: the
+    /// register walk's counts only with the shards' registers on the state
+    /// group, so a bucket cluster with the container sweep off starts none.
     pub fn spawn(parts: OrphanParts, live: Arc<LiveLeases>) -> Option<Self> {
-        if parts.slice == 0 && parts.register_slice == 0 {
+        let registers = parts.registers.shards_elsewhere().is_some() && parts.register_slice > 0;
+        if parts.slice == 0 && !registers {
             return None;
         }
         let stop = Arc::new((Mutex::new(false), Condvar::new()));

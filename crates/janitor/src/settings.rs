@@ -48,11 +48,13 @@ pub const ORPHAN_SLICE_BUDGET: LongSetting = LongSetting::new(
 /// judges; 0 turns it off.
 pub const ORPHAN_REGISTER_SLICE_BUDGET: LongSetting = LongSetting::new(
     "serverless.janitor.orphan_register_slice_budget",
-    0,
+    200,
     0,
     1_000,
     Scope::Node,
-    "Registers one slice of the orphan walk over the state group judges; 0 turns it off.",
+    "Registers one slice of the orphan walk over the state group judges, on a cluster whose shard \
+     registers are on the group (`serverless.state.shards.backend: group`); no effect otherwise. \
+     0 turns it off, and orphan registers then stay on the group for good.",
 )
 .dynamic();
 

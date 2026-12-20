@@ -168,6 +168,7 @@ fn a_replica_behind_the_log_is_sent_a_snapshot_over_a_real_directory() {
         snapshot_log_bytes: 0,
         snapshot_chunk: 200,
         segment_bytes: 600,
+        inline_below: 0,
     };
     let mut g = Group::new(disks, settings);
     g.rounds(60);

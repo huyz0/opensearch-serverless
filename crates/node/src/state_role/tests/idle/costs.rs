@@ -432,3 +432,9 @@ fn writes_at_once_share_calls_and_every_message_of_a_call_is_taken() {
 
 #[path = "snapshot_stall.rs"]
 mod snapshot_stall;
+
+#[path = "orphan_cost.rs"]
+mod orphan_cost;
+
+#[path = "split_gain.rs"]
+mod split_gain;

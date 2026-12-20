@@ -1393,6 +1393,8 @@ src/state_role/backup/wire.rs	new		no Java counterpart (the Java shell keeps reg
 src/state_role/tests/idle.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/idle/costs.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/idle/snapshot_stall.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/tests/idle/orphan_cost.rs	new		no Java counterpart: what one slice of the orphan walk over registers on a state group costs
+src/state_role/tests/idle/split_gain.rs	new		no Java counterpart: swaps a second before and after a state range split by write rate
 src/state_role/service/settings.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/service/snapshots.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/backup_placed.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
@@ -1447,3 +1449,6 @@ src/state_role/split_rate.rs	new		no Java counterpart (the Java shell keeps regi
 src/state_role/tests/split_hot.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/tests/split_load.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/settings/split.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
+src/state_role/settings/snapshots.rs	new		no Java counterpart (the Java shell keeps registers in the object store): when a state replica snapshots and who writes the file
+src/state_role/settings/profile.rs	new		no Java counterpart: the ebs profile that defaults every register backend to the state group
+src/boot/config/local_copy/state_role/tests.rs	new		tests of the state role node configuration, its backends and the ebs profile

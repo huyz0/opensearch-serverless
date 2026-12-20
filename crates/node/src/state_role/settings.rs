@@ -15,10 +15,17 @@ pub use split::{
     SPLIT_CHECK_MILLIS, SPLIT_COOLDOWN_MILLIS, SPLIT_ENABLED, SPLIT_PERCENT, SPLIT_WRITE_RATE,
 };
 mod platform_source;
+mod profile;
 mod quiesce;
+mod snapshots;
 mod split;
 mod voters;
+pub use profile::{PROFILE, backend_default};
 pub use quiesce::{QUIESCE_TICKS, REPLACE_AFTER_MILLIS, REPLACE_MAX_ABSENT, Replace, STALL_MILLIS};
+pub use snapshots::{
+    SNAPSHOT_CHUNK_BYTES, SNAPSHOT_EVERY, SNAPSHOT_INLINE_BYTES, SNAPSHOT_LOG_BYTES,
+    SNAPSHOT_WRITERS,
+};
 pub use voters::{parse_addresses, parse_seeds, parse_voters};
 
 /// `serverless.state.enabled`: run the state role on this node.
@@ -55,42 +62,6 @@ pub const HEARTBEAT_TICKS: LongSetting = LongSetting::new(
     100,
     Scope::Node,
     "Ticks between a state leader's heartbeats; at most half the election ticks.",
-);
-/// `serverless.state.snapshot_every`: applied entries between snapshots.
-pub const SNAPSHOT_EVERY: LongSetting = LongSetting::new(
-    "serverless.state.snapshot_every",
-    100_000,
-    0,
-    1_000_000_000,
-    Scope::Node,
-    "Entries applied between snapshots of a state replica; 0 never snapshots.",
-);
-/// `serverless.state.snapshot_log_bytes`: log bytes between snapshots.
-pub const SNAPSHOT_LOG_BYTES: LongSetting = LongSetting::new(
-    "serverless.state.snapshot_log_bytes",
-    16 << 20,
-    0,
-    1 << 40,
-    Scope::Node,
-    "Bytes of applied entries, or the registers' size if larger, between snapshots of a state replica; 0 snapshots by entry count only.",
-);
-/// `serverless.state.snapshot_writers`: threads writing a node's snapshots.
-pub const SNAPSHOT_WRITERS: LongSetting = LongSetting::new(
-    "serverless.state.snapshot_writers",
-    2,
-    0,
-    64,
-    Scope::Node,
-    "Threads, shared by every state group on the node, that write the groups' snapshots while the groups go on applying; 0 has each group's driver write its own, holding its applies.",
-);
-/// `serverless.state.snapshot_chunk_bytes`: bytes of a snapshot per message.
-pub const SNAPSHOT_CHUNK_BYTES: LongSetting = LongSetting::new(
-    "serverless.state.snapshot_chunk_bytes",
-    1 << 20,
-    4_096,
-    8 << 20,
-    Scope::Node,
-    "Bytes of a snapshot a state leader sends in one message.",
 );
 /// `serverless.state.peer_queue`: peer messages waiting for the driver.
 pub const PEER_QUEUE: LongSetting = LongSetting::new(
@@ -303,6 +274,7 @@ pub static SETTINGS: &[&Setting] = &[
     PLATFORM_FIRST_ID.setting(),
     PLATFORM_VOTERS.setting(),
     PLATFORM_STABLE_MILLIS.setting(),
+    PROFILE.setting(),
     BACKEND.setting(),
     METADATA_BACKEND.setting(),
     MEMBERSHIP_BACKEND.setting(),
@@ -318,6 +290,7 @@ pub static SETTINGS: &[&Setting] = &[
     SNAPSHOT_EVERY.setting(),
     SNAPSHOT_LOG_BYTES.setting(),
     SNAPSHOT_WRITERS.setting(),
+    SNAPSHOT_INLINE_BYTES.setting(),
     SNAPSHOT_CHUNK_BYTES.setting(),
     PEER_QUEUE.setting(),
     CLIENT_QUEUE.setting(),
@@ -395,6 +368,7 @@ pub fn read(source: &dyn Source) -> Result<Resolved, SettingError> {
             snapshot_every: u64::try_from(SNAPSHOT_EVERY.get(source)?).unwrap_or(0),
             snapshot_log_bytes: u64::try_from(SNAPSHOT_LOG_BYTES.get(source)?).unwrap_or(0),
             snapshot_chunk: count(SNAPSHOT_CHUNK_BYTES.get(source)?),
+            inline_below: u64::try_from(SNAPSHOT_INLINE_BYTES.get(source)?).unwrap_or(0),
             ..HostSettings::default()
         },
         service: ServiceSettings {
@@ -472,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshots_are_written_by_two_shared_threads_unless_set_to_zero() {
+    fn large_snapshots_are_written_by_two_shared_threads_unless_set_to_zero() {
         let on = read(&Empty).unwrap().service;
         assert_eq!(on.snapshot_writers, 2);
         assert!(on.with_snapshot_writers().unwrap().snapshots.is_some());
@@ -480,5 +454,8 @@ mod tests {
         let off = read(&s).unwrap().service;
         assert!(off.with_snapshot_writers().unwrap().snapshots.is_none());
         assert_eq!(read(&Empty).unwrap().host.snapshot_log_bytes, 16 << 20);
+        assert_eq!(read(&Empty).unwrap().host.inline_below, 8 << 20);
+        let s: &[(&str, &str)] = &[("serverless.state.snapshot_inline_bytes", "0")];
+        assert_eq!(read(&s).unwrap().host.inline_below, 0);
     }
 }

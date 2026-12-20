@@ -51,6 +51,9 @@ impl std::fmt::Debug for SnapshotJob {
 /// The default `snapshot_log_bytes`.
 pub const SNAPSHOT_LOG_BYTES: u64 = 16 << 20;
 
+/// The default `inline_below`.
+pub const INLINE_BELOW: u64 = 8 << 20;
+
 /// How a host treats its disk.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -66,6 +69,11 @@ pub struct Settings {
     pub snapshot_chunk: usize,
     /// Bytes a log segment grows to.
     pub segment_bytes: u64,
+    /// A host that writes snapshots elsewhere still writes one itself
+    /// while its registers hold fewer bytes than this: a small file costs
+    /// the driver less than the hand-off costs the node (0 hands every
+    /// snapshot off).
+    pub inline_below: u64,
 }
 
 impl Default for Settings {
@@ -75,6 +83,7 @@ impl Default for Settings {
             snapshot_log_bytes: SNAPSHOT_LOG_BYTES,
             snapshot_chunk: 1 << 20,
             segment_bytes: crate::wal::SEGMENT_BYTES,
+            inline_below: INLINE_BELOW,
         }
     }
 }
@@ -98,7 +107,7 @@ impl Host {
             digest,
             members,
         };
-        if self.elsewhere {
+        if self.elsewhere && !self.small(self.settings.inline_below) {
             self.job = Some(SnapshotJob {
                 disk: Arc::clone(&self.disk),
                 meta,
@@ -181,6 +190,11 @@ impl Host {
             self.failed = true;
         }
         done
+    }
+
+    // Whether the registers hold fewer than `below` bytes.
+    fn small(&self, below: u64) -> bool {
+        u64::try_from(self.raft.kv().bytes()).is_ok_and(|bytes| bytes < below)
     }
 
     // Due by entry count, or by the bytes the log holds against the

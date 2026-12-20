@@ -15,7 +15,7 @@ mod restore;
 use std::io;
 use std::sync::Arc;
 
-pub use compact::{SNAPSHOT_LOG_BYTES, Settings, SnapshotJob};
+pub use compact::{INLINE_BELOW, SNAPSHOT_LOG_BYTES, Settings, SnapshotJob};
 pub use export::Export;
 pub use restore::{RestoreError, Start, restore};
 

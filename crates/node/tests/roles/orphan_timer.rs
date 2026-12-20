@@ -131,7 +131,12 @@ fn a_budget_of_zero_starts_nothing() {
     let before = rig.requests();
     let live = Arc::new(LiveLeases::default());
     live.set(members(&["n1"]));
-    assert!(OrphanTimer::spawn(rig.parts("n1", 0, false, 64 << 20), live).is_none());
+    assert!(OrphanTimer::spawn(rig.parts("n1", 0, false, 64 << 20), live.clone()).is_none());
+    // The register walk's budget is on by default, and counts for nothing
+    // while the shards' registers are in the bucket.
+    let mut parts = rig.parts("n1", 0, false, 64 << 20);
+    parts.register_slice = 200;
+    assert!(OrphanTimer::spawn(parts, live).is_none());
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(rig.requests(), before);
     assert!(rig.exists(&format!("gone#{U2}#0")));

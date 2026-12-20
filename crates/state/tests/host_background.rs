@@ -1,6 +1,7 @@
 //! A host that hands its snapshots off to be written elsewhere goes on
 //! applying while the file is written, and cuts its log only once the file
-//! is reported written (docs/specs/metadata-on-state AC-49).
+//! is reported written (docs/specs/metadata-on-state AC-49), unless its
+//! registers are small enough to write on its own thread (AC-52).
 // ARITH: test indices and counts are small and bounded.
 #![allow(clippy::arithmetic_side_effects)]
 
@@ -24,11 +25,17 @@ struct Group {
     jobs: Vec<Option<SnapshotJob>>,
     // Hosts whose snapshots are written as soon as they are handed off.
     at_once: Vec<bool>,
+    // Registers' bytes below which a host writes its own snapshot.
+    inline_below: u64,
     bug: Bug,
 }
 
 impl Group {
     fn new(bug: Bug) -> Self {
+        Self::inline_below(bug, 0)
+    }
+
+    fn inline_below(bug: Bug, inline_below: u64) -> Self {
         let mut g = Self {
             hosts: Vec::new(),
             disks: (0..3).map(SimDisk::new).collect(),
@@ -37,6 +44,7 @@ impl Group {
             replies: Vec::new(),
             jobs: vec![None, None, None],
             at_once: vec![true; 3],
+            inline_below,
             bug,
         };
         for i in 0..3 {
@@ -59,6 +67,7 @@ impl Group {
             snapshot_log_bytes: 4 << 10,
             snapshot_chunk: 256,
             segment_bytes: 4_096,
+            inline_below: self.inline_below,
         };
         let disk = Arc::clone(&self.disks[i]) as Arc<dyn Disk>;
         self.jobs[i] = None;
@@ -294,4 +303,27 @@ fn an_export_waits_for_the_snapshot_being_written() {
     let h = g.hosts[l].as_mut().unwrap();
     let export = h.export().expect("exports once written");
     assert_eq!(export.meta.index, h.raft().applied_index());
+}
+
+#[test]
+fn a_host_writes_a_snapshot_of_small_registers_itself_and_hands_off_a_large_one() {
+    let mut g = Group::inline_below(Bug::None, 3 * VALUE as u64);
+    let l = g.leader().unwrap();
+    g.at_once[l] = false;
+    // Two registers (2 KiB) are under the bound: the leader snapshots and
+    // cuts its log with nothing handed off.
+    let mut next = 1;
+    while g.host(l).raft().snapshot_index() == 0 {
+        assert!(next < 200, "never snapshotted");
+        g.put(next, &format!("key-{:04}", next.min(2)));
+        next += 1;
+    }
+    assert!(g.jobs[l].is_none(), "a small snapshot was handed off");
+    assert!(has(&g.disks[l], g.host(l).raft().snapshot_index()));
+    // Three more registers put them over it: the next is handed off.
+    for n in 0..3 {
+        g.put(next + n, &format!("big-{n}"));
+    }
+    let _ = g.until_handed_off(l, next + 3);
+    assert!(g.host(l).raft().kv().bytes() >= 3 * VALUE);
 }

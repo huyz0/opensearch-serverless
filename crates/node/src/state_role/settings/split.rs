@@ -52,7 +52,9 @@ pub const SPLIT_WRITE_RATE: LongSetting = LongSetting::new(
     Scope::Node,
     "Entries a second a state range must be written at, on three checks in a row, for its \
      leader to split it at its median written key whatever its size (needs \
-     `serverless.state.split.enabled`); 0 turns it off.",
+     `serverless.state.split.enabled`); 0 turns it off. A split holds the range's writes back \
+     for a few seconds, so set it to about half of what one group takes on the cluster's own \
+     hosts, measured, not below.",
 );
 /// The split settings `source` holds.
 ///

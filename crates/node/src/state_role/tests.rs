@@ -381,6 +381,8 @@ fn settings() -> Settings {
         snapshot_log_bytes: oss_state::host::SNAPSHOT_LOG_BYTES,
         snapshot_chunk: 300,
         segment_bytes: 4_096,
+        // Every snapshot goes to the pool, so the suite runs the hand-off.
+        inline_below: 0,
     }
 }
 

@@ -93,7 +93,7 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 - AC-30: `crates/state/tests/ranges.rs`, `crates/state/src/ranges.rs`.
 - AC-31: `crates/state/tests/host_split.rs`, `crates/state/src/host/mod.rs`.
 - AC-32: `crates/node/src/state_role/tests/split.rs`, `groups.rs`, `children.rs`, `node_groups.rs`, `handlers.rs`.
-- AC-33: `crates/node/src/state_role/tests/plugins.rs`, `backend.rs`, `crates/node/src/boot/config/local_copy/state_role.rs`, `crates/node/src/cost_stats.rs`.
+- AC-33: `crates/node/src/state_role/tests/plugins.rs`, `backend.rs`, `crates/node/src/boot/config/local_copy/state_role/tests.rs`, `crates/node/src/cost_stats.rs`.
 - AC-34: `crates/state/src/raft/figure8_tests.rs`, `crates/node/src/cost_stats_tests.rs`.
 - AC-35: `crates/node/src/state_role/tests/breaker.rs`, `client.rs`.
 - AC-36: `crates/state/tests/split_point.rs`, `crates/node/src/state_role/splitter.rs`, `settings.rs`, `tests/split.rs`.
