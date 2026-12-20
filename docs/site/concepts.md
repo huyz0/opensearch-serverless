@@ -30,6 +30,17 @@ Indexing an existing id replaces the document. Updates and deletes by id follow 
 
 A node holds caches, never durable state. The first search of a shard that no reader has open reads its register and commit, then the ranges the query needs, as one batch. That is slower than a warm search and is the price of an idle index costing nothing. [The read path](design/read-path.md) lists the round trips.
 
+## Indices on node disks
+
+An index created with `index.serverless.storage.mode: ebs` keeps the same contract with different numbers:
+
+- **Durable when acknowledged**, on the writer's node disk and one of two peers in two other zones, after their fsync: milliseconds instead of a write window. It survives the loss of any one zone.
+- **Searchable** as above, from the pushed tail.
+- **Published** once the commit's files are on at least two nodes in two zones (`index.serverless.copies.min`), never in the bucket.
+- **A cold search** reads ranges from the nodes that hold the files, same zone first. If none answers in 5 s the shard fails with a retryable 503.
+
+See [EBS mode at a glance](ebs/index.md) for when to choose it.
+
 ## What to expect from a failure
 
 - **A node dies:** its leases lapse or are revoked by a peer, and its shards are taken over from the object store. Acknowledged writes are replayed from the log.

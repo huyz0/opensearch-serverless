@@ -59,4 +59,5 @@ curl -s localhost:9200/books/_search -H 'content-type: application/json' -d '{
 - What an operation costs in object-store requests: [Request budgets](../request-budgets.md).
 - What differs from stock OpenSearch, and what is refused: [OpenSearch compatibility](../compatibility.md), [Plugin status](site:generated/plugins.md).
 - Knobs: [Settings reference](site:generated/settings.md). Operational settings are persisted cluster or index settings, set through the settings API.
+- Millisecond acknowledgements, with data on node disks across zones: [EBS mode at a glance](ebs/index.md).
 - Common questions: [FAQ](faq.md).

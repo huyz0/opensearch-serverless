@@ -2,6 +2,8 @@
 
 A stateless search service on object storage. Nodes hold caches, never durable state: the object store (S3, RustFS in tests, or a directory for a single-host node) is the only durable tier, for data and metadata. The blob formats are shared with the Java serverless shell so both can run against the same bucket during the migration.
 
+The exception is opt-in: an index created with `index.serverless.storage.mode: ebs` keeps its acknowledged writes in a per-node quorum write log across three zones and its segments on node disks in at least two zones, and a cluster can move its registers (names, descriptors, leases, shard heads, commits) from the bucket to the built-in state role, a Raft group of registers. The default `hybrid` mode is unchanged. See [EBS mode design](site/ebs/design.md).
+
 An opt-in [live branch deployment](how-to/live-branches.md) uses a dedicated
 object prefix and a different physical layout for published state. Nodes
 share the publication index in object storage. A child reads a fixed
@@ -127,6 +129,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 | `oss-format` | the Java shell's blob formats (segment blobs, node packs, commit descriptors) | [crates/format](../crates/format/README.md) |
 | `oss-rest` | HTTP server, streaming bodies, routing | [crates/rest](../crates/rest/README.md) |
 | `oss-meta` | names, index descriptors and tombstones on registers | [crates/meta](../crates/meta/README.md) |
+| `oss-state` | the state role's replicated register store: Raft groups over ordered key ranges, sans-IO, with its simulation and linearizability checker | [crates/state](../crates/state/README.md) |
 | `oss-quorum-log` | the replica of a node's quorum write log (EBS indices): segmented journal, seal floors, incarnation id | [crates/quorum-log](../crates/quorum-log/README.md) |
 | `oss-transport` | OpenSearch's native transport wire, spoken with Java nodes | [crates/transport](../crates/transport/README.md) |
 | `oss-cluster` | fleet membership by node leases, placement computed from them, and document routing | [crates/cluster](../crates/cluster/README.md) |
@@ -177,3 +180,10 @@ scripts/                  gate.sh, bootstrap.sh, check-*.py
 4. The coordinator reduces shard results into the response, reporting the requests the search cost.
 
 These flows are the contract the Java shell already implements; the Rust roles are built against it in the order in [roadmap.md](roadmap.md).
+
+## EBS-mode flow (`ebs` indices)
+
+1. The writer appends to its node's quorum write log and acknowledges once its own replica and one of two peers in two other zones have fsynced the records.
+2. At publish it keeps its own copy of the new files, holders in other zones pull and confirm theirs, and only then is the commit register swapped; no segment object goes to the bucket.
+3. A reader reads ranges from its local copies, then from holders, same zone first; it never falls back to the bucket.
+4. A lost holder's shards are copied again from survivors; a node leaving drains first.

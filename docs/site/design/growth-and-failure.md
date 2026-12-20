@@ -88,3 +88,4 @@ The bill is requests, and one tenant's work can cost the store more than its nei
 | Buckets | Fewer registers for small indices | A whole-manifest rewrite on each member checkpoint |
 | Memory pools | Overload becomes 429s, not crashes | Up-front work: budgets and streaming parsers instead of whole-body parsing |
 | Observe-first tenant levels | No surprise throttling | Nothing is enforced until it is switched on |
+| Opt-in `ebs` indices | Millisecond acknowledgements and sub-second takeover | Their nodes own data: a node drains before it leaves and a lost zone is copied again ([Failures and limits](../ebs/failures.md)) |
