@@ -39,6 +39,9 @@ impl Proc {
 
 impl Drop for Proc {
     fn drop(&mut self) {
+        if let Ok(Some(_)) = self.child.try_wait() {
+            return;
+        }
         let _ = Command::new("kill")
             .arg("-CONT")
             .arg(self.child.id().to_string())
@@ -48,13 +51,9 @@ impl Drop for Proc {
     }
 }
 
-/// A port free now.
+/// A free port outside the ephemeral range for a child to bind later.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+    suite_rig::support::ports::spare_port()
 }
 
 /// Starts node `id` in `zone` over `cluster`'s store; waits until it answers.
@@ -96,14 +95,18 @@ pub fn spawn_in(cluster: &Cluster, id: &str, zone: &str, procs: Option<&std::pat
         .stderr(Stdio::null())
         .spawn()
         .expect("the node binary starts");
-    let proc = Proc {
+    let mut proc = Proc {
         child,
         http,
         transport,
     };
     wait_for("the process answers", 30, || {
+        if let Some(status) = proc.child.try_wait().expect("check node status") {
+            panic!("{id} exited at start ({status}), HTTP {http}, transport {transport}");
+        }
         std::net::TcpStream::connect(http).is_ok()
-            && proc.call("GET", "/_cluster/health", None).status == 200
+            && suite_rig::support::try_request(http, "GET", "/_cluster/health", None)
+                .is_some_and(|r| r.status == 200)
     });
     proc
 }
