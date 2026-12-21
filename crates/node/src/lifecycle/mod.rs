@@ -6,6 +6,7 @@
 //! their `ingest` role; only the `search` role leaves the lease, so no
 //! coordinator ranks either as a reader until warming ends.
 
+pub mod disk_mark;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -13,7 +14,7 @@ mod stop;
 
 use std::sync::Arc as Shared;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use oss_cluster::placement::ROLE_SEARCH;
@@ -64,7 +65,18 @@ pub struct Readiness {
     stamps_ramp: bool,
     /// What a drain evacuates first, when the node holds copies.
     evacuation: OnceLock<Shared<dyn Evacuate>>,
+    /// The node's claim on its local-copy disk, when it keeps one.
+    disk: OnceLock<disk_mark::DiskMark>,
+    /// Whether the last probe of the disk mark found it lost; read by the
+    /// lease, which never touches the disk itself.
+    disk_lost: AtomicBool,
+    /// Failed reads of the mark in a row.
+    disk_errors: AtomicU32,
 }
+
+/// Failed reads of the disk mark in a row before the disk counts as lost:
+/// a missing or other mark counts at once, an error that may pass does not.
+const DISK_ERRORS_LOST: u32 = 3;
 
 impl std::fmt::Debug for Readiness {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -85,6 +97,9 @@ impl Default for Readiness {
             ramp: AtomicI32::new(-1),
             stamps_ramp: false,
             evacuation: OnceLock::new(),
+            disk: OnceLock::new(),
+            disk_lost: AtomicBool::new(false),
+            disk_errors: AtomicU32::new(0),
         }
     }
 }
@@ -111,17 +126,58 @@ impl Readiness {
         !self.draining.load(Ordering::Acquire) && !self.warming.load(Ordering::Acquire)
     }
 
-    /// What the node is doing: `draining`, `warming` or `ready`. A drain
-    /// wins over warming.
+    /// What the node is doing: `draining`, `disk_lost`, `warming` or
+    /// `ready`, the first that holds.
     #[must_use]
     pub fn state(&self) -> &'static str {
         if self.draining.load(Ordering::Acquire) {
             "draining"
+        } else if self.disk_lost() {
+            "disk_lost"
         } else if self.warming.load(Ordering::Acquire) {
             "warming"
         } else {
             "ready"
         }
+    }
+
+    /// Watches the node's local-copy disk through `mark`; whether this call
+    /// set it (false when a mark was already set).
+    pub fn set_disk_mark(&self, mark: disk_mark::DiskMark) -> bool {
+        self.disk.set(mark).is_ok()
+    }
+
+    /// Reads the disk mark and records whether the disk is lost: at once
+    /// when the mark is gone or another, after three failed
+    /// reads in a row otherwise. False with no mark set. The ready probe
+    /// calls it; it reads a small file.
+    pub fn probe_disk(&self) -> bool {
+        let Some(mark) = self.disk.get() else {
+            return false;
+        };
+        let lost = match mark.check() {
+            disk_mark::Check::Present => {
+                self.disk_errors.store(0, Ordering::Release);
+                false
+            }
+            disk_mark::Check::Gone => true,
+            disk_mark::Check::Unreadable => {
+                let errors = self
+                    .disk_errors
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                errors >= DISK_ERRORS_LOST || self.disk_lost.load(Ordering::Acquire)
+            }
+        };
+        self.disk_lost.store(lost, Ordering::Release);
+        lost
+    }
+
+    /// Whether the last [`Readiness::probe_disk`] found the disk lost; no
+    /// read of its own.
+    #[must_use]
+    pub fn disk_lost(&self) -> bool {
+        self.disk_lost.load(Ordering::Acquire)
     }
 
     /// Ends warming; the node is ready unless it drains.
@@ -181,7 +237,8 @@ impl Readiness {
         self.ramp.store(permille.clamp(0, 1000), Ordering::Release);
     }
 
-    /// Takes the `search` role out of `lease` once the node drains, says
+    /// Takes the `search` role out of `lease` once the node drains or its
+    /// disk is lost (docs/specs/ebs-disk-mark), says
     /// how far its evacuation is, and says since when a node that keeps
     /// the role has held it, and its ramp.
     pub fn stamp(&self, lease: &mut NodeLease) {
@@ -191,7 +248,8 @@ impl Readiness {
         } else {
             None
         };
-        if self.stamps_ramp && self.ready() && lease.roles().iter().any(|r| r == ROLE_SEARCH) {
+        let serving = self.ready() && !self.disk_lost();
+        if self.stamps_ramp && serving && lease.roles().iter().any(|r| r == ROLE_SEARCH) {
             let _ = self.search_since.compare_exchange(
                 0,
                 oss_cluster::placement::now_millis().max(1),
@@ -202,7 +260,7 @@ impl Readiness {
             let ramp = self.ramp.load(Ordering::Acquire);
             lease.set_ramp_permille((ramp >= 0).then_some(ramp));
         }
-        if self.ready() || !lease.roles().iter().any(|r| r == ROLE_SEARCH) {
+        if serving || !lease.roles().iter().any(|r| r == ROLE_SEARCH) {
             return;
         }
         let kept: Vec<String> = lease

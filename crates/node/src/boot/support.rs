@@ -437,7 +437,20 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
     } else {
         crate::lifecycle::Readiness::new()
     };
-    readiness.stamping_ramp(config.reader_ramp.max > 0)
+    let readiness = readiness.stamping_ramp(config.reader_ramp.max > 0);
+    if let Some(copies) = &config.local_copy {
+        match crate::lifecycle::disk_mark::DiskMark::claim(&copies.dir) {
+            Ok(mark) => {
+                oss_obs::info!("local-copy disk marked", id = mark.id());
+                let _ = readiness.set_disk_mark(mark);
+            }
+            Err(e) => oss_obs::warn!(
+                "local-copy disk: no mark, so a lost disk is not seen by readiness",
+                why = &e.to_string()
+            ),
+        }
+    }
+    readiness
 }
 
 pub(super) use super::limits::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};
