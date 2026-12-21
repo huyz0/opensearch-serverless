@@ -194,6 +194,7 @@ fn each_side_is_filtered_to_its_relation_and_joined_by_the_parent_id() {
         .expect("built"),
     );
     assert_eq!(q.join_field, "j#question");
+    assert_eq!(q.scope_prefix, None);
     assert_eq!((q.score_mode, q.min, q.max), (JoinMode::Max, 2, i32::MAX));
     let Clause::Boolean(from) = *q.from_query else {
         panic!("a boolean")
@@ -208,6 +209,7 @@ fn each_side_is_filtered_to_its_relation_and_joined_by_the_parent_id() {
         )
         .expect("built"),
     );
+    assert_eq!(q.scope_prefix, None);
     assert_eq!(
         (q.join_field.as_str(), q.score_mode, q.min),
         ("j#question", JoinMode::None, 1)
