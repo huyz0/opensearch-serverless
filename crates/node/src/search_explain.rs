@@ -28,6 +28,7 @@ use super::{Answer, SearchService, read_source, send, uri_query};
 
 /// The URL parameters `_explain` takes.
 const EXPLAIN_PARAMS: &[&str] = &[
+    "_source",
     "q",
     "df",
     "default_operator",
@@ -97,6 +98,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     fn explain_answer(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), Answer> {
+        if req.param("_source").is_some_and(|value| value != "false") {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "fetching _source with _explain is not supported by this node yet",
+            )));
+        }
         let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
         if !matches!(targets, Targets::One) {
             return Err(Answer::Rest(RestError::illegal_argument(

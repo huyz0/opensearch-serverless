@@ -28,9 +28,6 @@ const MAX_TOKENS: usize = 10_000;
 /// The position gap of an analyzer an index holds: the mapping default.
 const INDEX_POSITION_GAP: i32 = 100;
 
-/// Built-in analyzers of OpenSearch this node does not have.
-const LACKING: &[&str] = &["pattern", "fingerprint"];
-
 /// The routes of `_analyze`, with and without an index, by GET and POST.
 pub(super) fn routes<S: BlobStore + 'static>(
     router: Router,
@@ -272,7 +269,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             };
         let normalizer = asked.normalizer.or(field_normalizer.as_deref());
         let named = asked.analyzer.or(field_analyzer.as_deref());
-        if asked.explain && normalizer == Some("lowercase") {
+        if asked.explain && index.is_none() && normalizer == Some("lowercase") {
             return Err(not_supported(
                 "explain of the built-in [lowercase] normalizer",
             ));
@@ -337,9 +334,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     req.body().reserve(bytes)
                 })?)
             }
-            (Some(name), _) if LACKING.contains(&name) => {
-                return Err(not_supported(&format!("the [{name}] analyzer")));
-            }
             (Some(name), false) => {
                 return Err(RestError::illegal_argument(format!(
                     "failed to find global analyzer [{name}]"
@@ -390,7 +384,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 Err(Answer::Search(e)) => return resp.send(e.status, JSON, &e.to_body()),
             }
         }
-        let gap = if index.is_some() {
+        let gap = if index.is_some() && normalizer != Some("lowercase") {
             INDEX_POSITION_GAP
         } else {
             0
@@ -425,7 +419,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         let body = req.body();
-        let label = named.unwrap_or("standard");
+        let label = match (index.is_some(), normalizer.or(named)) {
+            (false, Some("fingerprint")) => "org.opensearch.analysis.common.FingerprintAnalyzer",
+            (_, name) => name.unwrap_or("standard"),
+        };
         // ALLOC: the response, each token's bytes reserved as it is added.
         let mut out = Emitter {
             out: if asked.explain {

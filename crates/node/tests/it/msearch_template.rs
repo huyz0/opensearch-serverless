@@ -146,3 +146,49 @@ fn a_warm_index_adds_no_store_request() {
     assert_eq!(post(&node, "/_msearch/template", &body).0, 200);
     assert_eq!(counts(&node.store), warm);
 }
+
+#[test]
+fn core_options_msearch_hints() {
+    let node = start();
+    let before = counts(&node.store);
+    for key in [
+        "max_concurrent_searches",
+        "max_concurrent_shard_requests",
+        "pre_filter_shard_size",
+    ] {
+        for value in ["bad", "0", "-1", "2147483648"] {
+            let (status, body) = post(
+                &node,
+                &format!("/compat-term/_msearch?{key}={value}"),
+                "{}\n{}\n",
+            );
+            assert_eq!(status, 400, "{key} {value} {body}");
+            assert!(body.contains("illegal_argument_exception"), "{body}");
+        }
+        let value = if key == "max_concurrent_searches" {
+            0
+        } else {
+            1
+        };
+        assert_eq!(
+            post(
+                &node,
+                &format!("/compat-term/_msearch/template?{key}={value}"),
+                &format!("{{}}\n{ALL}\n")
+            )
+            .0,
+            400
+        );
+    }
+    assert_eq!(counts(&node.store), before);
+    assert_eq!(post(&node,"/compat-term/_msearch?max_concurrent_searches=1&max_concurrent_shard_requests=1&pre_filter_shard_size=1","{}\n{}\n").0,200);
+    assert_eq!(
+        post(
+            &node,
+            "/compat-term/_msearch/template?max_concurrent_searches=1",
+            &format!("{{}}\n{ALL}\n")
+        )
+        .0,
+        200
+    );
+}

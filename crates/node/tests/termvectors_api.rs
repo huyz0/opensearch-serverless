@@ -5,6 +5,8 @@
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 
+#[path = "termvectors/filter.rs"]
+mod filter;
 mod suite_rig;
 
 use oss_blob::S3Op;
@@ -308,6 +310,15 @@ fn a_call_on_an_open_shard_makes_no_store_request() {
         assert_eq!(r.status, 200, "{}", r.text());
     }
     let before = S3Op::ALL.map(|op| cluster.sent(op));
+    for _ in 0..30 {
+        let reply = cluster.call(
+            0,
+            "POST",
+            "/docs/_termvectors/a?fields=t&term_statistics=true",
+            Some(r#"{"filter":{"max_num_terms":1}}"#),
+        );
+        assert_eq!(reply.status, 200, "{}", reply.text());
+    }
     let calls = 60;
     for n in 0..calls {
         let id = ["a", "b", "c"][n % 3];

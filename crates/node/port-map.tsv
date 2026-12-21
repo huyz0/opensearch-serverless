@@ -157,6 +157,7 @@ src/search_index_options.rs	port	server/src/main/java/org/opensearch/action/supp
 src/writer/dead_log_pass.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/BackgroundReconciler.java	which dead nodes a node reaps, the collection pass over them and the wait that backs off
 src/writer/dead_log_pass/own.rs	new		the own node's quorum log coverage: looked at only while a closed epoch below the highest stays, takes heads earlier processes hold, forgets once all is published (docs/specs/ebs-quorum-upkeep U3)
 src/search_msearch.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestMultiSearchAction.java	_msearch and _msearch/template: header and body lines streamed, each search run as its line ends, items written as they finish
+src/search_msearch_options.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestMultiSearchAction.java@3.10.0	Validate URL concurrency and prefilter hints before dispatch
 src/search_msearch_header.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestMultiSearchAction.java	parseMultiLineRequest: the header line of an item, its index, routing, preference, ignore_unavailable and search_type keys
 src/search_analyze.rs	port	server/src/main/java/org/opensearch/action/admin/indices/analyze/TransportAnalyzeAction.java	_analyze: built-in and indexed analyzers, positions and offsets across texts
 src/search_modules/native_english.rs	new		native analyzer setup and input reservations with exact boundary tests
@@ -815,6 +816,7 @@ src/job_loop/placement_tests.rs	new		the shard placement and its spread at 16, 6
 src/jobs_setting.rs	new		serverless.jobs.placement and serverless.jobs.claimers (job framework, slice 7)
 src/by_query/tasks_wait.rs	new		GET /_tasks/{id}?wait_for_completion: polled wait with a 64-waiter bound
 src/by_query/tasks_wait_tests.rs	new		the wait's tests
+src/search_term_filter.rs	port	server/src/main/java/org/opensearch/action/termvectors/TermVectorsFilter.java@3.10.0	Rank stored terms using explicitly requested statistics
 src/search_termvectors.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestTermVectorsAction.java@3.10.0	_termvectors of one stored or artificial document on its routed shard, its parameters, body and TermVectorsResponse#toXContent answer
 src/security_authz_doc_reads.rs	new		the routes that read one document on its shard (_explain, _termvectors) and the transport actions stock's security plugin names for them; split from security_authz.rs to keep it small
 src/search_route.rs	port	server/src/main/java/org/opensearch/cluster/routing/OperationRouting.java@3.10.0	preferenceActiveShardIterator's _shards: preference parsed, and a search's routed shards narrowed to it

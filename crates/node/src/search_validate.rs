@@ -18,8 +18,11 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use super::{Answer, SearchService, read_source, send, uri_query};
 
-/// The URL parameters `_validate/query` takes: the `q` family.
+/// The URL parameters `_validate/query` takes: the `q` family and single-shard response flags.
 const VALIDATE_PARAMS: &[&str] = &[
+    "explain",
+    "rewrite",
+    "all_shards",
     "q",
     "df",
     "default_operator",
@@ -76,6 +79,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
+        for key in ["explain", "rewrite", "all_shards"] {
+            if super::multi::parse_flag(req.param(key).as_deref())? {
+                // ALLOC: one fixed option name on the error path.
+                return Err(RestError::illegal_argument(format!(
+                    "[{key}] {NOT_SUPPORTED}"
+                )));
+            }
+        }
         let parsed = match read_source(req, None, self.lookup_docs()) {
             Ok(mut source) => match uri_query::apply(req, &mut source, true) {
                 Ok(()) => Some(source),
