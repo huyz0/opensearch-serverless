@@ -214,6 +214,36 @@ impl IndexService {
                 }
             }
         }
+        // Core metadata mappers emit an empty mapping unless configured.
+        for name in [
+            "_id",
+            "_index",
+            "_version",
+            "_seq_no",
+            "_routing",
+            "_ignored",
+            "_field_names",
+            "_doc_count",
+            "_source",
+            "_nested_path",
+            "_data_stream_timestamp",
+        ] {
+            if found.contains_key(name)
+                || !fields.split(',').any(|pattern| simple_match(pattern, name))
+            {
+                continue;
+            }
+            req.body().reserve(2048)?;
+            // ALLOC: fixed metadata entries reserved above, configuration charged with the descriptor.
+            let mut one = Map::new();
+            if let Some(config) = mapping.get(name).filter(|v| v.is_object()) {
+                one.insert(name.into(), config.clone());
+            }
+            let mut entry = Map::new();
+            entry.insert("full_name".into(), name.into());
+            entry.insert("mapping".into(), Value::Object(one));
+            found.insert(name.into(), Value::Object(entry));
+        }
         let mut inner = Map::new();
         inner.insert("mappings".into(), Value::Object(found));
         let mut outer = Map::new();

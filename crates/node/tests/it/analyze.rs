@@ -121,10 +121,8 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
         answer.contains("failed to find analyzer [nope]"),
         "{answer}"
     );
-    for body in [
-        r#"{"analyzer":"fingerprint","text":"a"}"#,
-        r#"{"explain":true,"normalizer":"lowercase","text":"a"}"#,
-    ] {
+    {
+        let body = r#"{"explain":true,"normalizer":"lowercase","text":"a"}"#;
         let (status, answer) = analyze(&node, "/_analyze", body);
         assert_eq!(status, 400, "{body}: {answer}");
         assert!(
@@ -327,5 +325,77 @@ fn get_and_post_answer_alike_and_a_warm_call_makes_no_request() {
     assert_eq!(counts(&node.store), warm);
     let before = counts(&node.store);
     assert_eq!(analyze(&node, "/_analyze", body).0, 200);
+    assert_eq!(counts(&node.store), before);
+}
+
+#[test]
+fn core_options_normalizer_detail() {
+    let node = start();
+    let body = r#"{"explain":true,"normalizer":"lowercase","text":["Å😀","B"]}"#;
+    let actual = analyze(&node, "/compat-term/_analyze", body);
+    assert_eq!(actual,(200,r#"{"detail":{"custom_analyzer":false,"analyzer":{"name":"lowercase","tokens":[{"token":"å😀","start_offset":0,"end_offset":3,"type":"word","position":0,"bytes":"[c3 a5 f0 9f 98 80]","positionLength":1,"termFrequency":1},{"token":"b","start_offset":4,"end_offset":5,"type":"word","position":1,"bytes":"[62]","positionLength":1,"termFrequency":1}]}}}"#.to_owned()));
+    let warm = counts(&node.store);
+    assert_eq!(analyze(&node, "/compat-term/_analyze", body), actual);
+    assert_eq!(counts(&node.store), warm);
+}
+
+#[test]
+fn core_options_pattern_fingerprint() {
+    let node = start();
+    assert_eq!(
+        analyze(&node, "/compat-term/_analyze", r#"{"text":"warm"}"#).0,
+        200
+    );
+    let before = counts(&node.store);
+    for (path, gap) in [("/_analyze", 0), ("/compat-term/_analyze", 100)] {
+        for (name, expected) in [
+            (
+                "pattern",
+                vec![
+                    tok("t", 1, 2, "word", 0),
+                    tok("z_1", 4, 7, "word", 1),
+                    tok("a", 8, 9, "word", 2),
+                    tok("a", 10, 11, "word", 3),
+                    tok("c", 12, 13, "word", 4 + gap),
+                ],
+            ),
+            (
+                "fingerprint",
+                vec![
+                    tok("a ete z_1", 0, 11, "fingerprint", 0),
+                    tok("c", 12, 13, "fingerprint", 2 + gap),
+                ],
+            ),
+        ] {
+            let body = format!(r#"{{"analyzer":"{name}","text":["Été Z_1 A a","C"]}}"#);
+            assert_eq!(
+                analyze(&node, path, &body),
+                (200, tokens(&expected)),
+                "{name} {path}"
+            );
+            let detail = format!(r#"{{"analyzer":"{name}","text":"A","explain":true}}"#);
+            let answer = analyze(&node, path, &detail);
+            let expected = if gap == 0 && name == "fingerprint" {
+                "org.opensearch.analysis.common.FingerprintAnalyzer"
+            } else {
+                name
+            };
+            assert!(
+                answer.1.contains(&format!(r#""name":"{expected}""#)),
+                "{}",
+                answer.1
+            );
+        }
+    }
+    for n in [255, 256] {
+        let text = format!("a {}", "b".repeat(n - 2));
+        let body = format!(r#"{{"analyzer":"fingerprint","text":"{text}"}}"#);
+        let expected = if n == 255 {
+            tokens(&[tok(&text, 0, 255, "fingerprint", 0)])
+        } else {
+            tokens(&[])
+        };
+        assert_eq!(analyze(&node, "/_analyze", &body), (200, expected));
+    }
     assert_eq!(counts(&node.store), before);
 }

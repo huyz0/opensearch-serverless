@@ -197,10 +197,11 @@ fn analyze_reads_a_field_and_a_normalizer_of_the_index() {
         e.contains(r#""charfilters":[{"name":"amp","filtered_text":["Cafe and Bar"]}]"#),
         "{e}"
     );
-    // The built-in lowercase normalizer has no stages to show.
-    assert_eq!(
-        analyze(r#"{"normalizer":"lowercase","explain":true,"text":"A"}"#).status,
-        400
+    // The built-in normalizer is reported as a single named analyzer.
+    let detail = tokens(r#"{"normalizer":"lowercase","explain":true,"text":"A"}"#);
+    assert!(
+        detail.starts_with(r#"{"detail":{"custom_analyzer":false,"analyzer":{"name":"lowercase","tokens":[{"token":"a""#),
+        "{detail}"
     );
     // A field the mapping does not hold reads as the standard analyzer.
     let u = tokens(r#"{"field":"nope","text":"Cafe Bar"}"#);

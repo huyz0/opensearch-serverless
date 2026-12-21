@@ -35,23 +35,9 @@ use header::{Header, check_search_type, header_index};
 /// The most bytes a header line may record.
 const MAX_HEADER_BYTES: usize = 64 << 10;
 
-/// The URL parameters `_msearch` takes; all but `rest_total_hits_as_int` and
-/// `typed_keys` are accepted without effect: a node runs the items one at a
-/// time on one serving path, has no throttled index, and refuses an item's
-/// pattern, so `ignore_throttled`, `allow_no_indices` and `expand_wildcards`
-/// change nothing.
-const MSEARCH_PARAMS: &[&str] = &[
-    "rest_total_hits_as_int",
-    "typed_keys",
-    "search_type",
-    "max_concurrent_searches",
-    "max_concurrent_shard_requests",
-    "pre_filter_shard_size",
-    "ccs_minimize_roundtrips",
-    "ignore_throttled",
-    "allow_no_indices",
-    "expand_wildcards",
-];
+#[path = "search_msearch_options.rs"]
+mod options;
+use options::{MSEARCH_PARAMS, check_hints};
 
 /// The routes of `_msearch` and `_msearch/template`, with and without an
 /// index, by GET and POST.
@@ -415,6 +401,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
         template: bool,
     ) -> Result<(), RestError> {
+        check_hints(req, template)?;
         let started = Instant::now();
         // The whole request is one task: cancelling it fails the items that
         // have not run.

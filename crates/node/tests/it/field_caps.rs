@@ -9,10 +9,11 @@ fn caps(node: &Node, path: &str) -> (u16, String) {
     (r.status, r.text())
 }
 
-const TITLE: &str = r#""title":{"text":{"type":"text","metadata_field":false,"searchable":true,"aggregatable":false}}"#;
-const TAG: &str = r#""tag":{"keyword":{"type":"keyword","metadata_field":false,"searchable":true,"aggregatable":true}}"#;
-const YEAR: &str = r#""year":{"integer":{"type":"integer","metadata_field":false,"searchable":true,"aggregatable":true}}"#;
-const PUBLISHED: &str = r#""published":{"date":{"type":"date","metadata_field":false,"searchable":true,"aggregatable":true}}"#;
+const TITLE: &str = r#""title":{"text":{"type":"text","searchable":true,"aggregatable":false}}"#;
+const TAG: &str = r#""tag":{"keyword":{"type":"keyword","searchable":true,"aggregatable":true}}"#;
+const YEAR: &str = r#""year":{"integer":{"type":"integer","searchable":true,"aggregatable":true}}"#;
+const PUBLISHED: &str =
+    r#""published":{"date":{"type":"date","searchable":true,"aggregatable":true}}"#;
 
 fn variant(node: &Node, name: &str, from: &str, to: &str) {
     crate::support::put_variant(&node.store, "compat-term", name, |j| j.replace(from, to));
@@ -103,15 +104,22 @@ fn several_indices_merge_by_type_and_name_the_indices_that_differ() {
         "{body}"
     );
     assert!(
-        body.contains(r#""integer":{"type":"integer","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["compat-term"]}"#),
+        body.contains(r#""integer":{"type":"integer","searchable":true,"aggregatable":true,"indices":["compat-term"]}"#),
         "{body}"
     );
     assert!(
-        body.contains(r#""long":{"type":"long","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["other"]}"#),
+        body.contains(
+            r#""long":{"type":"long","searchable":true,"aggregatable":true,"indices":["other"]}"#
+        ),
         "{body}"
     );
     assert!(body.contains(TITLE), "{body}");
-    assert!(body.contains(r#""extra":{"keyword":{"type":"keyword","metadata_field":false,"searchable":true,"aggregatable":true}}"#), "{body}");
+    assert!(
+        body.contains(
+            r#""extra":{"keyword":{"type":"keyword","searchable":true,"aggregatable":true}}"#
+        ),
+        "{body}"
+    );
     let (_, body) = caps(&node, "/compat-term,dark/_field_caps?fields=tag");
     assert!(
         body.contains(
@@ -222,6 +230,20 @@ fn field_caps_constant_filters_preserve_index_errors_and_warm_cost() {
     assert_eq!(filtered.status, 200, "{}", filtered.text());
     assert_eq!(counts(&cold.store), warm);
     for method in ["POST", "GET"] {
+        for clause in ["must", "should", "filter", "must_not"] {
+            for query in ["match_all", "match_none"] {
+                let body = serde_json::json!({"index_filter":{"bool":{(clause):{(query):{}}}}})
+                    .to_string();
+                let r = request(node.addr(), method, path, Some(body.as_bytes()));
+                let expected = if clause == "must_not" || query == "match_all" {
+                    plain.1.as_str()
+                } else {
+                    r#"{"indices":[],"fields":{}}"#
+                };
+                assert_eq!(r.text(), expected, "{body}");
+                assert_eq!(counts(&node.store), warm);
+            }
+        }
         for (query, expected) in [
             ("{}", plain.1.as_str()),
             (r#"{"index_filter":{"match_all":{}}}"#, plain.1.as_str()),
@@ -251,6 +273,9 @@ fn field_caps_refuses_unsupported_filters_before_storage() {
         r#"{"index_filter":{"term":{"x":1}}}"#,
         r#"{"index_filter":{"match_all":{"unexpected":true}}}"#,
         r#"{"index_filter":{"match_none":{},"match_all":{}}}"#,
+        r#"{"index_filter":{"bool":{"must":{"match_all":{}},"filter":{"match_none":{}}}}}"#,
+        r#"{"index_filter":{"bool":{"must":{"match_all":{}}},"match_none":{}}}"#,
+        r#"{"index_filter":{"bool":{"must":{"match_all":{}}}},"ignored":true}"#,
         r#"{"index_filter":null}"#,
         r#"{"index_filter":{}}"#,
         r#"{"index_filter":{"match_none":{}},"ignored":true}"#,
@@ -352,9 +377,9 @@ fn include_unmapped_names_the_indices_lacking_a_field() {
         body,
         concat!(
             r#"{"indices":["compat-term","other"],"fields":{"extra":{"#,
-            r#""keyword":{"type":"keyword","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["other"]},"#,
-            r#""unmapped":{"type":"unmapped","metadata_field":false,"searchable":false,"aggregatable":false,"indices":["compat-term"]}},"#,
-            r#""year":{"integer":{"type":"integer","metadata_field":false,"searchable":true,"aggregatable":true}}}}"#,
+            r#""keyword":{"type":"keyword","searchable":true,"aggregatable":true,"indices":["other"]},"#,
+            r#""unmapped":{"type":"unmapped","searchable":false,"aggregatable":false,"indices":["compat-term"]}},"#,
+            r#""year":{"integer":{"type":"integer","searchable":true,"aggregatable":true}}}}"#,
         )
     );
     // An empty value is true; `false` is the answer without it.

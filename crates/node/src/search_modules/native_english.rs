@@ -13,7 +13,7 @@ pub const CLASSIC_SETUP_BYTES: usize = 512 << 10;
 pub(crate) fn supports(name: &str) -> bool {
     matches!(
         name,
-        "english" | "simple" | "whitespace" | "stop" | "classic"
+        "english" | "simple" | "whitespace" | "stop" | "classic" | "pattern" | "fingerprint"
     )
 }
 
@@ -24,6 +24,35 @@ pub(crate) fn make_with(
 ) -> Result<Analyzer, RestError> {
     // StrReader owns UTF-8 input. Cover the old buffer and its doubled
     // replacement during reuse, separately from fixed analyzer scratch.
+    if matches!(name, "pattern" | "fingerprint") {
+        use lucene_analysis::factory::CustomAnalyzer;
+        // Pattern owns input, UTF-16 offset tables and term copies. Its fixed
+        // ASCII delimiter has no nested repetition or user-supplied regex.
+        // Fingerprint stops collecting after 255 UTF-16 units plus one
+        // standard token. Cover the set and folded terms in fixed setup.
+        let factor = if name == "pattern" { 32 } else { 3 };
+        reserve(
+            max_text_bytes
+                .saturating_mul(factor)
+                .saturating_add(CLASSIC_SETUP_BYTES),
+        )?;
+        // ALLOC: component factories, streams and scratch charged above.
+        let chain = if name == "pattern" {
+            CustomAnalyzer::builder()
+                .with_tokenizer("pattern", &["pattern", r"\W+"])
+                .and_then(|b| b.add_token_filter("lowercase", &[]))
+        } else {
+            CustomAnalyzer::builder()
+                .with_tokenizer("standard", &[])
+                .and_then(|b| b.add_token_filter("lowercase", &[]))
+                .and_then(|b| b.add_token_filter("asciiFolding", &[]))
+                .and_then(|b| b.add_token_filter("fingerprint", &["maxOutputTokenSize", "255"]))
+        };
+        return chain
+            .and_then(|b| b.build())
+            .map(CustomAnalyzer::into_analyzer)
+            .map_err(|e| RestError::illegal_argument(e.to_string()));
+    }
     if name == "classic" {
         // JFlex doubles a UTF-16 buffer even for tokens that exceed the
         // length limit. Allow 6 bytes per input byte for both buffers.
@@ -52,6 +81,8 @@ mod tests {
     #[test]
     fn setup_refuses_one_byte_below_and_runs_at_its_reservation_limit() {
         for (name, fixed, factor, expected) in [
+            ("pattern", CLASSIC_SETUP_BYTES, 32, "running"),
+            ("fingerprint", CLASSIC_SETUP_BYTES, 3, "running"),
             ("classic", CLASSIC_SETUP_BYTES, 9, "running"),
             ("simple", SETUP_BYTES, 3, "running"),
             ("stop", SETUP_BYTES, 3, "running"),

@@ -200,3 +200,28 @@ fn the_q_parameters_are_validated_as_a_query_string() {
         assert!(body.contains("illegal_argument_exception"), "{bad}: {body}");
     }
 }
+
+#[test]
+fn core_options_validate_modes() {
+    let node = start();
+    let before = counts(&node.store);
+    for key in ["explain", "rewrite", "all_shards"] {
+        for value in ["true", "bogus", ""] {
+            let r = request(
+                node.addr(),
+                "GET",
+                &format!("/compat-term/_validate/query?q=fox&{key}={value}"),
+                None,
+            );
+            assert_eq!(r.status, 400, "{key} {value} {}", r.text());
+        }
+    }
+    assert_eq!(counts(&node.store), before);
+    let r = request(
+        node.addr(),
+        "GET",
+        "/compat-term/_validate/query?q=fox&rewrite=false&explain=false&all_shards=false",
+        None,
+    );
+    assert_eq!(r.text(), VALID);
+}

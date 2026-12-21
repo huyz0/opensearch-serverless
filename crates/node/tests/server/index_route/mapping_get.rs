@@ -228,7 +228,7 @@ fn metadata_selectors_match_leaf_paths_once_for_one_get() {
     let body = parsed(&all.text());
     assert_eq!(
         body["logs"]["mappings"].as_object().expect("fields").len(),
-        4
+        4 + 11
     );
     assert_eq!(
         body["logs"]["mappings"]["obj.count"]["mapping"]["count"]["type"],
@@ -369,4 +369,28 @@ fn the_parameters_the_java_consumes_are_accepted() {
     let query = "local=true&include_defaults=true&ignore_unavailable=true&allow_no_indices=true&expand_wildcards=open&master_timeout=1s&cluster_manager_timeout=1s&timeout=1s&wait_for_active_shards=1&include_type_name=false&flat_settings=true";
     let reply = call(&r, "GET", &format!("/logs/_mapping?{query}"), None);
     assert_eq!(reply.status, 200, "{}", reply.text());
+}
+
+#[test]
+fn core_options_metadata_fields() {
+    let r = rig();
+    create(
+        &r,
+        "logs",
+        Some(r#"{"mappings":{"_routing":{"required":true}}}"#),
+    );
+    let before = ops(&r);
+    let reply = call(
+        &r,
+        "GET",
+        "/logs/_mapping/field/_id,_rout*,_index,_source?include_defaults=true",
+        None,
+    );
+    let body = parsed(&reply.text());
+    let fields = &body["logs"]["mappings"];
+    assert_eq!(fields["_source"]["mapping"], parsed("{}"));
+    assert_eq!(fields["_id"]["mapping"], parsed("{}"));
+    assert_eq!(fields["_index"]["full_name"], "_index");
+    assert_eq!(fields["_routing"]["mapping"]["_routing"]["required"], true);
+    assert_one_get(&r, &before);
 }

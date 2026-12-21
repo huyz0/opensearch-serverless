@@ -23,17 +23,13 @@ candidates. The number is not an endpoint failure count.
 
 ## Delivery boundary
 
-First update the pinned Lucene revision to `e67f220b2` and preserve the
-existing unprefixed parent IDs. Keep that dependency change separate from
-the REST fixes. Coordinate any future engine work with the lucene-rust
-thread and wait for a published revision before updating serverless.
+[The dependency update](https://github.com/huyz0/opensearch-serverless/pull/2116)
+pinned Lucene at e67f220b2. [Named field capability requests](https://github.com/huyz0/opensearch-serverless/pull/2117)
+covered items 1–4. The [bounded REST options](specs/core-rest-options/SPEC.md)
+cover the portions of 5–12 below that reuse existing reads. The original
+inventory counts remain a baseline. No new URL shapes were added.
 
-This delivery covers items 1–4 in one [field capabilities PR](specs/field-caps-requests/SPEC.md).
-Stop after its review, regression tests, cost checks, full gate and merge.
-The remaining rows are proposed subsequent batches, ordered by expected
-client benefit and how locally the work can be done.
-
-## Current batch — named field capabilities
+## Named field capabilities
 
 Evidence comes from [RestFieldCapabilitiesAction](https://github.com/opensearch-project/OpenSearch/blob/8f41a7a09efd4fc25dfb52f8fa392a1bb930c260/server/src/main/java/org/opensearch/rest/action/RestFieldCapabilitiesAction.java),
 [FieldCapabilitiesRequest](https://github.com/opensearch-project/OpenSearch/blob/8f41a7a09efd4fc25dfb52f8fa392a1bb930c260/server/src/main/java/org/opensearch/action/fieldcaps/FieldCapabilitiesRequest.java),
@@ -48,22 +44,18 @@ Use the [reader handler](../crates/node/src/search_field_caps.rs) and
 | 3. Constant filters | The handler does not interpret the request body. | Empty object and empty match_all preserve the result. Empty match_none yields empty indices and fields after normal target checks. Missing named indices still fail. No document search. |
 | 4. Unsupported bodies | Ignoring a predicate could broaden the answer. | Reject unknown keys, malformed input, additional queries and nonconstant filters before lookup. Use the bounded recorder. Check all seven storage counters on warm calls. |
 
-## Next batches on existing paths
+## Existing paths after the second sweep
 
-Each row begins with a stock comparison. Keep a refusal if a correct
-answer would require unbounded work. Run positive, negative, permission
-and request-budget tests before promoting any candidate to supported.
-
-| Priority | Candidate and evidence | Delivery test and stop condition |
+| Item | Delivered | Remaining limit |
 | --- | --- | --- |
-| 5 | [Field capability output](../crates/node/src/search_field_caps.rs) emits metadata_field false on ordinary leaves. The 3.9 sample omitted it. | Compare 3.10 field metadata, aliases and mixed types. Check Dashboards fixtures before changing response keys. Use only opened mappings. |
-| 6 | [Validate query](../crates/node/src/search_validate.rs) accepts only the q family and returns one validity bit. | Start with explicit false explain, rewrite and all_shards flags plus invalid values. Preserve the one-shard bound. Defer true modes until explanations and shard counts are accurate. |
-| 7 | [Explain](../crates/node/src/search_explain.rs) lacks stored_fields and source selectors from the stock spec. | First test explicit source suppression and empty projections. For returned fields require field-level filtering, existing document access and a response breaker. Preserve the document-security refusal. |
-| 8 | [Analyze](../crates/node/src/search_analyze.rs) refuses built-in lowercase normalizer explanations, pattern and fingerprint. | Capture stage names, Unicode offsets and token attributes. Start with lowercase on a named index. Require bounded regex work and unique-term memory before the other two. Zero global and warm storage calls. |
-| 9 | [Term vectors](../crates/node/src/search_termvectors.rs) refuses filter and per_field_analyzer. | Compare min/max frequency and top-term tie ordering first. Limit candidates to existing vectors, keep per-item errors and avoid fetching source or a dictionary per term. |
-| 10 | [Multi-search](../crates/node/src/search_msearch.rs) registers concurrency and prefilter hints. | Check malformed and zero values, template parity and item versus envelope errors. Never raise worker concurrency from an untrusted hint. |
-| 11 | [Field mapping](../crates/node/src/index_route/mapping_field.rs) excludes synthetic metadata and vector defaults. | Compare configured metadata fields and engine-specific defaults with fixtures. Emit only values justified by the descriptor and feature switches. Keep one GET. |
-| 12 | Broader index_filter queries on field capabilities | Only add cases that can prove a shard cannot match from already-held metadata. Check mixed aliases and stale summaries. Stop if it needs a document search or more shard opens. |
+| 5 | [Field caps](../crates/node/src/search_field_caps.rs) omit metadata_field on ordinary, mixed and unmapped leaves, following the 3.10 serializer. | No new synthetic capabilities or per-shard reads. |
+| 6 | [Validate query](../crates/node/src/search_validate.rs) accepts false explain, rewrite and all_shards and rejects invalid flags before resolution. | True modes need real rewrite output or shard-wide validation. |
+| 7 | [Explain](../crates/node/src/search_explain.rs) accepts _source=false and retains the document security refusal. | Even an empty stored_fields selection returns a get block with sequence metadata on stock. Returning projections needs a bounded, field-authorized fetch. |
+| 8 | [Analyze](../crates/node/src/search_analyze.rs) explains lowercase on named indices, splits pattern with a fixed delimiter, and folds and sorts fingerprint terms with a 255 UTF-16 unit limit. | Only preview changes. Keep index-defined analyzers and pins ahead of built-ins. |
+| 9 | [Term vectors](../crates/node/src/search_term_filter.rs) rank up to 25 terms per field with min/max term and document frequency on stored documents with fields and both statistics. | Keep artificial docs, analyzer overrides, larger queues and implicit dictionary lookups refused. |
+| 10 | [Multi-search](../crates/node/src/search_msearch_options.rs) checks positive 32-bit URL hints before dispatch. Templates only take max_concurrent_searches of the three. | Headers keep existing client extensions and item-level handling. Stock rejects shard tuning in headers at envelope level. Prevalidating every header would require replaying the request. |
+| 11 | [Field mapping](../crates/node/src/index_route/mapping_field.rs) includes eleven core metadata entries and stored routing configuration with one GET. | Plugin metadata and vector defaults require the corresponding engine and feature settings. |
+| 12 | [Field caps filters](../crates/node/src/search_field_caps.rs) support one bool must, filter, should or must_not around an empty match_all or match_none. Pure negatives keep the index under stock rewrite. | Stock term on _index can match aliases even when the target is concrete. Name comparison alone can drop valid results. Avoid alias scans and shard searches. |
 
 ## All 51 unmatched shapes by prerequisite
 
@@ -87,6 +79,17 @@ index to close these gaps.
 | Hold | Cluster allocation explain, reroute, awareness weights, decommission and voting exclusions | 8 | Require an actual placement or voting control plane with matching semantics. |
 | Hold | Node and cluster hot-thread aliases, usage and secure-settings reload | 14 | Require genuine process diagnostics and secure administration. No synthetic node reports or background sampling. |
 | Hold | Remote-store stats and restore, dangling index, workload stats and upgrade | 7 | Require matching storage, recovery and workload lifecycles. Avoid fabricated success. |
+
+### Why items 13–21 remain gated
+
+- 13. [Index reads](../crates/node/src/index_route/get.rs) resolve descriptors by name. A root projection would multiply GETs until an authorized shared projection exists.
+- 14. [Snapshot reads](../crates/node/src/snapshot_route.rs) reject selectors and read individual snapshots. Repository registration alone cannot supply a complete CAT table.
+- 15. [Data stream rendering](../crates/node/src/data_stream_route/render.rs) knows the timestamp field and backing names, without current byte totals or maximum timestamps.
+- 16. [By-query requests](../crates/node/src/by_query/params.rs) only allow unrestricted execution. Updating a task response would leave the worker rate unchanged.
+- 17 and 19. [Index routes](../crates/node/src/index_route.rs) cannot acknowledge a block or closed state safely from settings alone. Active owners must stop writes, and new owners must honor the fence.
+- 18. [Data stream operations](../crates/node/src/data_stream_route/mod.rs) change one record at a time. Moving a backing index across streams needs atomic membership and rollback.
+- 20. Index creation cannot transfer a consistent segment generation and ownership to a resized target. Materializing copies by reindexing scales with total documents.
+- 21. [Snapshot creation](../crates/node/src/snapshot_take_route.rs) captures live indices. Copying a manifest alone cannot protect data when the source snapshot is removed.
 
 ## Reproduce the inventory
 

@@ -49,6 +49,15 @@ fn explain_answers_a_documents_explanation_on_its_shard() {
     });
     let call =
         |method: &str, target: &str, body: Option<&str>| cluster.call(0, method, target, body);
+    let suppressed = call("POST", "/docs/_explain/a?_source=false", Some(query));
+    assert_eq!(suppressed.status, 200, "{}", suppressed.text());
+    assert!(json(&suppressed.text()).get("get").is_none());
+    for opt in ["_source=true", "_source=t", "stored_fields="] {
+        assert_eq!(
+            call("POST", &format!("/docs/_explain/a?{opt}"), Some(query)).status,
+            400
+        );
+    }
     // A matching document: the explanation a search with explain gives it.
     let explained = call("POST", "/docs/_explain/c", Some(query));
     assert_eq!(explained.status, 200, "{}", explained.text());

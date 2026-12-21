@@ -1,8 +1,10 @@
 # OpenSearch compatibility
 
+[Core REST options](specs/core-rest-options/SPEC.md) include positive 32-bit multi-search concurrency and prefilter URL limits. Templates accept only max_concurrent_searches of those limits. The worker budget stays fixed.
+
 On a concrete index, `GET /logs/_mapping/field/event.*,*raw` selects
 stored leaf mappings by full path, including multi-fields. Object containers
-are omitted. Synthetic metadata fields are outside this projection.
+are omitted. Core metadata fields include stored routing configuration.
 [`include_defaults`](specs/field-mapping-defaults/SPEC.md) expands core
 mapper parameters and multi-fields. Unknown types and `knn_vector` still
 refuse default expansion. The response can only preserve options retained
@@ -107,9 +109,9 @@ The lease lifetime is the cluster setting `serverless.lease.ttl_millis` (the she
 
 `GET|POST /{index}/_count` with a body of `query` alone, or none, answers `count` (the total of that query's search) and the search's `_shards`, over one shard or several ([count-api](specs/count-api/SPEC.md)). A positive URL `terminate_after` applies per shard and adds `terminated_early` to the response. Zero and an omitted cutoff count all matches ([Count cutoff](specs/count-terminate-after/SPEC.md)). The URL parameter `min_score` counts only matches scoring at least it (`-1` is none), and `q` with `df`, `default_operator`, `analyzer`, `analyze_wildcard` and `lenient` counts a Lucene query string when the request has no body ([count request query source](specs/count-uri-query-source/SPEC.md)). The wildcard options `allow_no_indices`, `ignore_throttled` and `expand_wildcards=open` are accepted and change nothing, here and on `_search` ([count-pit-url-params](specs/count-pit-url-params/SPEC.md)). **Refused:** `/_count` without an index, every URL parameter but `min_score`, `terminate_after`, the `q` family, `routing`, `preference`, `ignore_unavailable` and those wildcard options, and any body key other than `query`. The latter returns a 400 `parsing_exception` at the field name.
 
-`GET|POST /{index}/_explain/{id}` with a body of `query` alone, or `q`, answers `_index`, `_id`, `matched` and the `explanation` a search with `explain` gives the document, a document that does not match explained too, on the shard its id or `routing` routes to ([explain-api](specs/explain-api/SPEC.md)). A missing document is 404 with `matched: false`. **Refused:** an explanation under document-level security is 403 because scoring explanations use unfiltered corpus statistics. **Differs:** a query a search does not explain as stock does is refused as there, and a knn query too; `stored_fields` and `_source` are refused. Missing required routing returns 400 `routing_missing_exception` ([document reads](specs/core-document-reads/SPEC.md)).
+`GET|POST /{index}/_explain/{id}` with a body of `query` alone, or `q`, answers `_index`, `_id`, `matched` and the `explanation` a search with `explain` gives the document, a document that does not match explained too, on the shard its id or `routing` routes to ([explain-api](specs/explain-api/SPEC.md)). A missing document is 404 with `matched: false`. **Refused:** an explanation under document-level security is 403 because scoring explanations use unfiltered corpus statistics. **Differs:** a query a search does not explain as stock does is refused as there, and a knn query too; only `_source=false` is supported for projections. Missing required routing returns 400 `routing_missing_exception` ([document reads](specs/core-document-reads/SPEC.md)).
 
-`GET|POST /{index}/_termvectors[/{id}]` answers a stored document's `_version`, terms, `term_freq`, `tokens` with positions and offsets, `field_statistics` and, when asked, `term_statistics`, of each `text` and `keyword` field, computed from its `_source` on the shard its id or `routing` routes to, as stock computes them for a field that stores no term vectors; a `doc` body analyses an artificial document ([termvectors](specs/termvectors/SPEC.md)). A missing document is 200 `found: false`. It costs no request once the shard is open. **Refused:** `filter`, `per_field_analyzer`, a field whose analyzer is pinned (an analyzer or normalizer the index defines in `index.analysis` is used, [custom-analyzers](specs/custom-analyzers/SPEC.md) AC-19), a field past 10,000 tokens or an answer past 50,000, and field-level security that hides or masks a field (403). Under document-level security, only stored documents with both `field_statistics=false` and `term_statistics=false` are served; default/explicit statistics and artificial documents are 403 because the shard statistics are not filtered. **Differs:** no field stores term vectors, so a document is always analysed under the current mapping and every string field is answered by default (stock answers only the fields that store vectors); `payloads` has no effect. `GET|POST /_mtermvectors` and `/{index}/_mtermvectors` answer each item of `docs` or `ids` as `_termvectors` answers one document, with a failed item answering its own `error` entry; **Differs:** at most 100 items; a missing path index fails the whole request; `_index` and `_id` in `parameters` are refused; under security the path names the index and every item names that index ([mtermvectors](specs/mtermvectors/SPEC.md)).
+`GET|POST /{index}/_termvectors[/{id}]` answers a stored document's `_version`, terms, `term_freq`, `tokens` with positions and offsets, `field_statistics` and, when asked, `term_statistics`, of each `text` and `keyword` field, computed from its `_source` on the shard its id or `routing` routes to, as stock computes them for a field that stores no term vectors; a `doc` body analyses an artificial document ([termvectors](specs/termvectors/SPEC.md)). A missing document is 200 `found: false`. It costs no request once the shard is open. Stored documents with explicit fields and both statistics accept [frequency filters](specs/core-rest-options/SPEC.md) with up to 25 ranked terms per field. **Refused:** `per_field_analyzer`, a field whose analyzer is pinned (an analyzer or normalizer the index defines in `index.analysis` is used, [custom-analyzers](specs/custom-analyzers/SPEC.md) AC-19), a field past 10,000 tokens or an answer past 50,000, and field-level security that hides or masks a field (403). Under document-level security, only stored documents with both `field_statistics=false` and `term_statistics=false` are served; default/explicit statistics and artificial documents are 403 because the shard statistics are not filtered. **Differs:** no field stores term vectors, so a document is always analysed under the current mapping and every string field is answered by default (stock answers only the fields that store vectors); `payloads` has no effect. `GET|POST /_mtermvectors` and `/{index}/_mtermvectors` answer each item of `docs` or `ids` as `_termvectors` answers one document, with a failed item answering its own `error` entry; **Differs:** at most 100 items; a missing path index fails the whole request; `_index` and `_id` in `parameters` are refused; under security the path names the index and every item names that index ([mtermvectors](specs/mtermvectors/SPEC.md)).
 
 Both term vector APIs accept `fieldStatistics` and `termStatistics` as URL aliases. The snake_case spellings win. Invalid boolean parameters return 400. A missing required routing value fails the single request or the individual multi item ([contract](specs/core-document-reads/SPEC.md)).
 
@@ -133,7 +135,7 @@ The coordinator also serves `GET|POST /_count` and `GET /_cat/count` across visi
 
 ## `_validate/query` on a reader node
 
-`GET|POST /{index}/_validate/query` with a body of `query` alone, or none, answers `valid` and `_shards` of `total` 1 (stock validates on one shard of each index) ([validate-query-api](specs/validate-query-api/SPEC.md)). A body that does not parse and a query that fails to build answer 200 `valid: false`, as OpenSearch does. **Refused:** `/_validate/query` without an index, the URL parameters `explain`, `rewrite`, `all_shards` and the indices options, and a query this node does not support yet (400, never `valid: false`). **Serves:** `q`, `df`, `default_operator`, `analyzer` and `lenient` with no body, as the `query_string` query a search builds from them (a body's query wins; `analyze_wildcard` is refused as in a search). **Differs:** a body key that parses as a search default (`{"size":10}`) is valid here and invalid in OpenSearch; the index must be one concrete name.
+`GET|POST /{index}/_validate/query` with a body of `query` alone, or none, answers `valid` and `_shards` of `total` 1 (stock validates on one shard of each index) ([validate-query-api](specs/validate-query-api/SPEC.md)). A body that does not parse and a query that fails to build answer 200 `valid: false`, as OpenSearch does. **Refused:** `/_validate/query` without an index, true values for `explain`, `rewrite` or `all_shards` (explicit false is accepted), the indices options, and a query this node does not support yet (400, never `valid: false`). **Serves:** `q`, `df`, `default_operator`, `analyzer` and `lenient` with no body, as the `query_string` query a search builds from them (a body's query wins; `analyze_wildcard` is refused as in a search). **Differs:** a body key that parses as a search default (`{"size":10}`) is valid here and invalid in OpenSearch; the index must be one concrete name.
 
 ## `_field_caps` on a reader node
 
@@ -149,10 +151,10 @@ field selection and checks wildcard modes even on concrete names.
 `allow_no_indices=false` returns 404 if `ignore_unavailable` leaves no
 indices. An empty object or `{"index_filter":{"match_all":{}}}` selects
 all resolved names. `{"index_filter":{"match_none":{}}}` returns empty
-indices and fields after validating targets. Other filters and body keys
+indices and fields after validating targets. A single bool must, should, filter or must_not can wrap either constant. A pure negative keeps the target as in the stock shard rewrite. Other filters and body keys
 are refused. Global and wildcard index selection, `filters` and `types`
 are unsupported. Synthetic metadata fields are omitted. Ordinary fields
-include `metadata_field: false`.
+omit `metadata_field`.
 
 ## `_msearch` on a reader node
 
@@ -180,9 +182,9 @@ HTTP 500. A mapped `field` selects its analyzer or keyword normalizer
 the extra token attributes. Full attribute parity remains unverified.
 
 Unsupported options include `field` without an index, `attributes` without
-`explain`, explaining the built-in lowercase normalizer, unknown body keys
+`explain`, explaining the built-in lowercase normalizer without an index, unknown body keys
 and analyzer-specific query parameters. Built-in `pattern` and `fingerprint`
-remain unsupported.
+are available for preview. Fingerprint emits no token beyond 255 UTF-16 units.
 
 ## `_search` on a reader node
 

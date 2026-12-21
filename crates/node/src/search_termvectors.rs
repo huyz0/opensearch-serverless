@@ -29,6 +29,9 @@ use crate::search::{Answer, SearchService, send};
 #[path = "search_mtermvectors.rs"]
 mod multi;
 
+#[path = "search_term_filter.rs"]
+mod filter;
+
 /// The URL parameters the routes take.
 const PARAMS: &[&str] = &[
     "fields",
@@ -50,6 +53,7 @@ const MAX_BODY: usize = 1 << 20;
 /// What the request asks for.
 #[derive(Clone)]
 struct Ask {
+    filter: Option<filter::Filter>,
     fields: Option<Vec<String>>,
     want: Want,
     positions: bool,
@@ -140,6 +144,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 ),
             )));
         }
+        if ask.filter.is_some()
+            && (ask.doc.is_some()
+                || !ask.want.term_statistics
+                || !ask.want.field_statistics
+                || ask.fields.is_none())
+        {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "[filter] requires a stored document, fields, term_statistics and field_statistics",
+            )));
+        }
         let doc = match (id, &ask.doc) {
             (_, Some(doc)) => Doc::Given(doc),
             (Some(id), None) => Doc::Id(id),
@@ -209,6 +223,7 @@ fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
 
 fn defaults() -> Ask {
     Ask {
+        filter: None,
         fields: None,
         want: Want {
             field_statistics: true,
@@ -297,7 +312,8 @@ fn apply_keys(ask: &mut Ask, keys: serde_json::Map<String, Value>) -> Result<(),
                         .to_owned(),
                 );
             }
-            "filter" | "per_field_analyzer" => {
+            "filter" => ask.filter = Some(filter::Filter::parse(&value)?),
+            "per_field_analyzer" => {
                 return Err(RestError::illegal_argument(format!(
                     "[{key}] is not supported by this node yet"
                 )));
@@ -355,10 +371,21 @@ fn write_field(out: &mut dyn Write, field: &FieldAnswer, ask: &Ask) -> std::io::
         )?;
     }
     out.write_all(b"\"terms\":{")?;
+    let selected = ask.filter.as_ref().map(|filter| filter.select(field));
+    let mut first_term = true;
     for (i, term) in field.vector.terms.iter().enumerate() {
-        if i > 0 {
+        let score = if let Some(terms) = &selected {
+            let Some(score) = terms.score(i) else {
+                continue;
+            };
+            Some(score)
+        } else {
+            None
+        };
+        if !first_term {
             out.write_all(b",")?;
         }
+        first_term = false;
         write_json_str(&mut *out, &String::from_utf8_lossy(&term.term))?;
         out.write_all(b":{")?;
         if let Some(Some(stats)) = field.terms.get(i) {
@@ -393,6 +420,9 @@ fn write_field(out: &mut dyn Write, field: &FieldAnswer, ask: &Ask) -> std::io::
                 out.write_all(b"}")?;
             }
             out.write_all(b"]")?;
+        }
+        if let Some(score) = score {
+            write!(out, ",\"score\":{score:?}")?;
         }
         out.write_all(b"}")?;
     }

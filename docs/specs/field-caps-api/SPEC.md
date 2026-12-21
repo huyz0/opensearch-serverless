@@ -6,7 +6,7 @@ Parity plan R10: the stock search-adjacent REST APIs. `GET|POST /{index}/_field_
 
 ## Change
 
-`oss-node` (feature `reader`) gains `search_field_caps`: the two routes of `/{index}/_field_caps`, registered by one line in `search::routes`, and `SearchService::handle_field_caps`. Each named index is opened as the search opens it (shard 0; every shard of an index has the one mapping) and its mapping's leaf fields, multi-fields included, are read from the open shard. The answer is `{"indices":[...],"fields":{name:{type:{type,metadata_field,searchable,aggregatable[,indices][,non_searchable_indices][,non_aggregatable_indices]}}}}`, fields and types sorted by name.
+`oss-node` (feature `reader`) gains `search_field_caps`: the two routes of `/{index}/_field_caps`, registered by one line in `search::routes`, and `SearchService::handle_field_caps`. Each named index is opened as the search opens it (shard 0; every shard of an index has the one mapping) and its mapping's leaf fields, multi-fields included, are read from the open shard. The answer is `{"indices":[...],"fields":{name:{type:{type,searchable,aggregatable[,indices][,non_searchable_indices][,non_aggregatable_indices]}}}}`, fields and types sorted by name.
 
 Capabilities by type, from the Java mappers: `searchable` is the field's `index` parameter; `aggregatable` is its `doc_values` parameter, and for `text` its `fielddata` parameter (false by default).
 
@@ -16,7 +16,7 @@ Global and pattern-based index selection, the `fields` body key, `filters`, `typ
 
 ## Acceptance criteria
 
-- AC-1: `fields=*` over one index lists every mapped field, multi-fields included, with `type`, `metadata_field: false`, `searchable` and `aggregatable` by type, and `indices` naming the index.
+- AC-1: `fields=*` over one index lists every mapped field, multi-fields included, with `type`, `searchable` and `aggregatable` by type, and `indices` naming the index.
 - AC-2: `fields` takes a comma-separated list of names and `*` patterns; a name that matches nothing is left out and no match at all answers `"fields":{}`.
 - AC-3: `index: false` makes a field not searchable, `doc_values: false` not aggregatable, and `fielddata: true` makes a text field aggregatable.
 - AC-4: over several indices, a field of one type in all of them lists no `indices`, a field of different types lists each type with its `indices`, and a field not searchable in one of them lists `non_searchable_indices`.

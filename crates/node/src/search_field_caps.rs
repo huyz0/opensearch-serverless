@@ -173,7 +173,7 @@ fn render(indices: &[String], per_index: &[BTreeMap<String, Cap>], unmapped: boo
             let aggregatable = entries.iter().all(|(_, c)| c.aggregatable);
             let _ = write!(
                 out,
-                "\"{ty}\":{{\"type\":\"{ty}\",\"metadata_field\":false,\"searchable\":{searchable},\"aggregatable\":{aggregatable}"
+                "\"{ty}\":{{\"type\":\"{ty}\",\"searchable\":{searchable},\"aggregatable\":{aggregatable}"
             );
             if several {
                 let _ = write!(
@@ -252,6 +252,24 @@ fn matches_index(rec: &oss_reader::dsl::Recorder) -> Result<bool, RestError> {
     if p.next_token() != Some(StartObject) || p.next_token() != Some(FieldName) {
         return Err(invalid());
     }
+    // One bool clause only. No recursion, arrays or implicit ignored siblings.
+    let wrapped = p.text() == "bool";
+    let prohibited = if wrapped {
+        if p.next_token() != Some(StartObject) || p.next_token() != Some(FieldName) {
+            return Err(invalid());
+        }
+        let prohibited = match p.text() {
+            "must_not" => true,
+            "filter" | "must" | "should" => false,
+            _ => return Err(invalid()),
+        };
+        if p.next_token() != Some(StartObject) || p.next_token() != Some(FieldName) {
+            return Err(invalid());
+        }
+        prohibited
+    } else {
+        false
+    };
     let matches = match p.text() {
         "match_all" => true,
         "match_none" => false,
@@ -262,7 +280,11 @@ fn matches_index(rec: &oss_reader::dsl::Recorder) -> Result<bool, RestError> {
             return Err(invalid());
         }
     }
-    Ok(matches)
+    if wrapped && (p.next_token() != Some(EndObject) || p.next_token() != Some(EndObject)) {
+        return Err(invalid());
+    }
+    // Stock can_match retains a purely negative bool even for match_all.
+    Ok(prohibited || matches)
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -381,8 +403,8 @@ mod tests {
             out,
             concat!(
                 r#"{"indices":["a","b"],"fields":{"year":{"#,
-                r#""integer":{"type":"integer","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["a"]},"#,
-                r#""long":{"type":"long","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["b"]}}}}"#,
+                r#""integer":{"type":"integer","searchable":true,"aggregatable":true,"indices":["a"]},"#,
+                r#""long":{"type":"long","searchable":true,"aggregatable":true,"indices":["b"]}}}}"#,
             )
         );
     }
@@ -394,7 +416,7 @@ mod tests {
             out,
             concat!(
                 r#"{"indices":["a"],"fields":{"year":{"#,
-                r#""long":{"type":"long","metadata_field":false,"searchable":true,"aggregatable":true}}}}"#,
+                r#""long":{"type":"long","searchable":true,"aggregatable":true}}}}"#,
             )
         );
     }
@@ -407,8 +429,8 @@ mod tests {
             render(&indices, &per_index, true),
             concat!(
                 r#"{"indices":["a","b","c"],"fields":{"year":{"#,
-                r#""long":{"type":"long","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["a","c"]},"#,
-                r#""unmapped":{"type":"unmapped","metadata_field":false,"searchable":false,"aggregatable":false,"indices":["b"]}}}}"#,
+                r#""long":{"type":"long","searchable":true,"aggregatable":true,"indices":["a","c"]},"#,
+                r#""unmapped":{"type":"unmapped","searchable":false,"aggregatable":false,"indices":["b"]}}}}"#,
             )
         );
         // Without it, or with every index mapping the field, no `unmapped`.
