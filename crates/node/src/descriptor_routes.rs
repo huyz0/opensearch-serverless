@@ -196,12 +196,7 @@ pub(crate) fn index_min_copies(record: &IndexRecord<'_>) -> Option<usize> {
 
 /// Whether the boolean setting `key` is `true`, as a bool or as text, flat or nested.
 fn is_on(settings: &[(String, Json)], key: &str) -> bool {
-    let value = settings
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v)
-        .or_else(|| nested(settings, key));
-    match value {
+    match value_of(settings, key) {
         Some(Json::Bool(on)) => *on,
         Some(Json::Str(text)) => text.trim() == "true",
         _ => false,
@@ -210,7 +205,10 @@ fn is_on(settings: &[(String, Json)], key: &str) -> bool {
 
 /// The write block the index's settings name.
 fn write_block(settings: &[(String, Json)]) -> WriteBlock {
-    if is_on(settings, "index.blocks.write") || is_on(settings, "index.blocks.read_only") {
+    if is_on(settings, oss_format::CLOSED_KEY)
+        || is_on(settings, "index.blocks.write")
+        || is_on(settings, "index.blocks.read_only")
+    {
         WriteBlock::Full
     } else if is_on(settings, "index.blocks.read_only_allow_delete") {
         WriteBlock::AllowDelete
@@ -397,7 +395,8 @@ fn descriptor_info(
         routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
         routing_required,
         write_block: write_block(&settings),
-        read_block: is_on(&settings, "index.blocks.read"),
+        read_block: is_on(&settings, "index.blocks.read")
+            || is_on(&settings, oss_format::CLOSED_KEY),
         split_max_bytes: split_max_bytes(&settings),
         min_copies: min_copies(&settings, oss_format::on_node_disks(record)),
         spare: count(&settings, &crate::copies_setting::INDEX_SPARE),

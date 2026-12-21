@@ -117,6 +117,15 @@ pub(crate) fn shape(
         .map_err(RestError::illegal_argument)
 }
 
+/// Check both flat and nested representations of the marker.
+pub(crate) fn is_closed(record: &IndexRecord<'_>) -> bool {
+    std::str::from_utf8(record.settings)
+        .is_ok_and(|s| s.contains("closed") || s.contains('\\'))
+        && oss_format::ClusterSettings::parse(record.settings).is_ok_and(|settings| {
+            matches!(settings.get(oss_format::CLOSED_KEY), Some(oss_format::Setting::Value(v)) if v.trim()=="true")
+        })
+}
+
 fn row(table: &mut Table<13>, sized: &mut Vec<Sized>, record: &IndexRecord<'_>) {
     let version = u64::try_from(record.mapping_version).unwrap_or(0);
     // ALLOC: one entry a row, bounded by the rows the table holds.
@@ -129,12 +138,14 @@ fn row(table: &mut Table<13>, sized: &mut Vec<Sized>, record: &IndexRecord<'_>) 
             (record.unit_layout.is_none() || !live.is_empty()).then_some(live)
         },
     });
-    indices::row(
+    let closed = is_closed(record);
+    indices::row_with_state(
         table,
         &record.name,
         &record.uuid,
         record.number_of_shards,
         version,
+        closed,
     );
 }
 

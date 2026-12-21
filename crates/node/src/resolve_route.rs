@@ -42,6 +42,7 @@ const PARAMS: &[&str] = &["expand_wildcards"];
 /// One index of the answer: its aliases and the data stream it backs.
 #[derive(Default)]
 struct Entry {
+    closed: bool,
     aliases: Vec<String>,
     data_stream: Option<String>,
 }
@@ -77,17 +78,17 @@ fn too_many(prefix: &str) -> RestError {
     })
 }
 
-/// Whether wildcards reach open indices under `expand_wildcards`: there is
-/// no closed index here, so `closed` and `hidden` alone match nothing.
-fn expands(value: Option<&str>) -> Result<bool, RestError> {
-    let Some(value) = value else {
-        return Ok(true);
-    };
+/// Whether wildcard matching includes open and closed indices respectively.
+fn expands(value: Option<&str>) -> Result<(bool, bool), RestError> {
     let mut open = false;
+    let mut closed = false;
+    let value = value.unwrap_or("open");
     for part in value.split(',').map(str::trim) {
         match part {
-            "open" | "all" => open = true,
-            "closed" | "hidden" | "none" => {}
+            "open" => open = true,
+            "closed" => closed = true,
+            "all" => (open, closed) = (true, true),
+            "hidden" | "none" => {}
             other => {
                 return Err(RestError::illegal_argument(format!(
                     "No enum constant org.opensearch.action.support.IndicesOptions.WildcardStates.{}",
@@ -96,7 +97,7 @@ fn expands(value: Option<&str>) -> Result<bool, RestError> {
             }
         }
     }
-    Ok(open)
+    Ok((open, closed))
 }
 
 /// The names `expression` stands for, in order, and whether each came from a
@@ -223,7 +224,7 @@ impl ResolveService {
 
     fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let expression = req.path_param("index").unwrap_or_default();
-        let wildcards = expands(req.param("expand_wildcards").as_deref())?;
+        let (open, closed) = expands(req.param("expand_wildcards").as_deref())?;
         let asked = names(&expression)?;
         req.body().reserve(DESCRIPTOR_BUFFER.saturating_mul(2))?;
         // ALLOC: two buffers a request, DESCRIPTOR_BUFFER each, reserved
@@ -232,12 +233,14 @@ impl ResolveService {
         let mut alias_buf = vec![0u8; DESCRIPTOR_BUFFER];
         // ALLOC: one entry a name or match, bounded by NAMES_CAP plus PATTERN_CAP a request.
         let mut order: Vec<String> = Vec::new();
+        // ALLOC: one entry per explicitly named target, at most NAMES_CAP.
+        let mut explicit = HashSet::new();
         let mut listed: HashSet<String> = HashSet::new();
         let mut matches = 0usize;
         for (name, prefix) in asked {
             match prefix {
                 Some(prefix) => {
-                    if !wildcards {
+                    if !open && !closed {
                         continue;
                     }
                     // One cap for the request, however many patterns share it.
@@ -260,6 +263,7 @@ impl ResolveService {
                     }
                 }
                 None => {
+                    explicit.insert(name.clone());
                     if listed.insert(name.clone()) {
                         order.push(name);
                     }
@@ -277,7 +281,12 @@ impl ResolveService {
                 Some(n @ (Named::Alias(..) | Named::Stream(..))) => n.clone(),
                 _ => match read(&self.descriptors, &name, &mut buf)? {
                     Some(Target::Index(record)) => {
-                        let entry = self.entry(&record, &mut alias_buf, &mut seen)?;
+                        let is_closed = crate::cat_route::is_closed(&record);
+                        if !explicit.contains(&name) && !(if is_closed { closed } else { open }) {
+                            continue;
+                        }
+                        let mut entry = self.entry(&record, &mut alias_buf, &mut seen)?;
+                        entry.closed = is_closed;
                         indices.insert(record.name.to_string(), entry);
                         continue;
                     }
@@ -291,6 +300,9 @@ impl ResolveService {
                     Some(Target::Absent) | None => continue,
                 },
             };
+            if !open && !explicit.contains(&name) {
+                continue;
+            }
             let alias = name;
             match known {
                 Named::Alias(mut members) => {
@@ -305,7 +317,8 @@ impl ResolveService {
         }
         let body = json!({
             "indices": indices.into_iter().map(|(name, e)| {
-                let mut v = json!({"name": name, "attributes": ["open"]});
+                let state = if e.closed { "closed" } else { "open" };
+                let mut v = json!({"name": name, "attributes": [state]});
                 if !e.aliases.is_empty() {
                     v["aliases"] = json!(e.aliases);
                 }

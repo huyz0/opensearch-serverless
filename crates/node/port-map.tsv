@@ -578,6 +578,7 @@ src/ml_route/local.rs	new		what a node holds for local models: the runtime path,
 src/knn_trainer.rs	new		k-means and product-quantizer training of a k-NN model from a vector sample: Faiss Clustering as lucene-faiss ports it, PQ on residuals
 src/knn_trainer_tests.rs	new		tests of the trainer; compiled only under cfg(test)
 src/ism_run/node_backend.rs	new		the runner backend over the settings service
+src/settings_route/access.rs	new		one descriptor swap for named blocks and independent close and open with eventual visibility
 src/settings_route/block.rs	new		the write block as the runner sets it, through the route's own merge and swap
 src/ad_route/results_route.rs	new		POST|GET /detectors/results/_search[/{result_index}]: a search of the result index through the node search; no stock recording exists (AC-15 gap)
 src/sql_route/lister.rs	new		the descriptor store as the SQL endpoint name listing, the one capped LIST

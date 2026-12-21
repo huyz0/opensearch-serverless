@@ -69,9 +69,9 @@ count. Charge discovery only to explicit page requests. Cap raw work even when f
 | 14 | CAT snapshots with and without repository | 2 | Delivered through published marker pages with page-local sorting. |
 | 15 | Data stream stats, single and global | 2 | Reuse byte and max-timestamp rollups. Test rollover and deletion. No backing-shard fan-out. |
 | 16 | Reindex, update-by-query and delete-by-query rethrottle | 3 | Deliver rate changes to the task owner. Verify effective rate, cancellation and unknown tasks. No polling. |
-| 17 | Index block | 1 | Fence writers and drain in-flight writes before acknowledgment. Test owner replacement and retries. |
+| 17 | Index block | 1 | Named changes delivered. Stronger acknowledgment requires owner drain. |
 | 18 | Data stream modify | 1 | Atomic backing-index membership changes, write-index protection and rollback on conflict. |
-| 19 | Index open and close | 2 | Persist a fenced lifecycle state respected by all roles across restarts. No idle index workers. |
+| 19 | Index open and close | 2 | Named access state delivered with eventual visibility and no idle worker. |
 | 20 | Index clone, split and shrink | 3 | Prove consistent target creation, shared storage accounting, routing correctness and failure cleanup. Automatic scaling alone does not implement these APIs. |
 | 21 | Snapshot clone | 1 | Require repository-level reference safety, atomic publication and bounded copy costs. |
 | Hold | CAT allocation and segment replication | 4 | Require meaningful physical placement and replication data. |
@@ -112,6 +112,9 @@ A missing failure reason stays null. No timeline or global sort is inferred
 from marker order. The status decoder accepts up to 1,024 indices in a
 snapshot record. A larger record fails the page even at `size=1`.
 
+See the [implementation and consistency plan for 15–21](core-access-plan.md)
+for the current access contract, validation, failure modes and sequencing.
+
 **15 · Data stream stats.** [Stream metadata](../crates/node/src/data_stream_route/render.rs)
 supplies membership and the timestamp field through `GET /_data_stream/{name}`.
 It lacks live bytes and the largest timestamp. First derive per-generation
@@ -128,11 +131,8 @@ expiry, duplicate updates and measured throughput for all three jobs.
 Sleeping in a progress callback would occupy a worker with resources held.
 Stop until the scheduler can resume without polling or holding batch memory.
 
-**17 · Index block.** Use `PUT /{index}/_settings` with
-`{"index.blocks.write":true}` for a settings change. The [block settings](../crates/node/src/settings_route/block.rs)
-do not drain admitted writes. Fence the owner epoch, reject new writes and
-acknowledge only after older admissions finish. Verify retries and replacement
-owners before exposing the stronger block acknowledgment.
+**17 · Index block.** Delivered `PUT /{index}/_block/{block}` for one concrete
+name with descriptor acknowledgment and no shard drain. Use settings to lift blocks.
 
 **18 · Data stream modify.** [Stream changes](../crates/node/src/data_stream_route/mod.rs)
 conditionally replace one stream record. Validate the entire action list,
@@ -141,11 +141,8 @@ Test competing transfers, rollover and failure during publication. Stop at
 single-record operations until a failed transfer leaves both streams intact.
 Paging mutations would expose intermediate ownership.
 
-**19 · Open and close.** Read and write blocks approximate access restrictions.
-Persist a distinct closed state, fence owners and enforce it on readers after
-restart without idle polling. Reopen must preserve independently set blocks.
-Verify cached readers and concurrent manual block changes before using these
-verbs. Clearing both settings could silently undo an administrator's policy.
+**19 · Open and close.** Delivered named POST routes with an independent
+closed marker. Reopening respects manual blocks. Cached operations may lag.
 
 **20 · Clone, split and shrink.** Use explicit `/_reindex` for a document copy
 when its cost is acceptable. For resize, pin one consistent source generation,

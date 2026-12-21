@@ -244,3 +244,46 @@ fn an_answer_past_its_byte_bound_is_refused_rather_than_cut_short() {
     assert_eq!(get(&r, "/_cluster/state/metadata/small").status, 200);
     assert_eq!(get(&r, "/_cluster/state/nodes/big").status, 200);
 }
+
+#[test]
+fn access_state_reports_closed_metadata_and_cat() {
+    let r = rig();
+    let mut record = IndexRecord::new("logs-c", "logs-c-uuid", 1);
+    record.settings = br#"{"index":{"serverless":{"closed":"true"}}}"#;
+    r.descriptors.create(&record, 1, &mut vec![0; BUF]).unwrap();
+    let state = body(&r, "/_cluster/state/metadata,blocks/logs-c");
+    assert_eq!(state["metadata"]["indices"]["logs-c"]["state"], "close");
+    assert_eq!(
+        state["blocks"]["indices"]["logs-c"]["4"]["levels"],
+        json!(["read", "write"])
+    );
+    let cat = body(&r, "/_cat/indices/logs-c?format=json&h=index,status");
+    assert_eq!(cat, json!([{"index":"logs-c","status":"close"}]));
+}
+
+#[test]
+fn access_state_resolve_filters_patterns_but_honors_explicit_names() {
+    let r = rig();
+    let mut record = IndexRecord::new("logs-c", "logs-c-uuid", 1);
+    record.settings = br#"{"index":{"serverless":{"closed":"true"}}}"#;
+    r.descriptors.create(&record, 1, &mut vec![0; BUF]).unwrap();
+    let mut other = IndexRecord::new("logs-o", "logs-o-uuid", 1);
+    other.settings = br#"{"index.serverless.closed":"false"}"#;
+    r.descriptors.create(&other, 1, &mut vec![0; BUF]).unwrap();
+    let open = body(&r, "/_resolve/index/logs*");
+    assert_eq!(
+        open["indices"],
+        json!([{"name":"logs-o","attributes":["open"]}])
+    );
+    let closed = body(&r, "/_resolve/index/logs*?expand_wildcards=closed");
+    assert_eq!(
+        closed["indices"],
+        json!([{"name":"logs-c","attributes":["closed"]}])
+    );
+    for path in [
+        "/_resolve/index/logs*,logs-c",
+        "/_resolve/index/logs*?expand_wildcards=all",
+    ] {
+        assert_eq!(body(&r, path)["indices"].as_array().unwrap().len(), 2);
+    }
+}

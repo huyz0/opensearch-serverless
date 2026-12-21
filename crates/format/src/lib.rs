@@ -286,3 +286,7 @@ pub use unit_layout::{MAX_UNIT_LAYOUT_BYTES, ShardMode, UnitLayoutRecord, UnitRe
 pub use wal_record::{
     EncodedWalRecord, MATCH_ANY, UNASSIGNED_PRIMARY_TERM, UNASSIGNED_SEQ_NO, WalRecord,
 };
+
+/// Independent access restriction stored in the index settings by REST close.
+/// Opening removes this key without lifting any manually configured blocks.
+pub const CLOSED_KEY: &str = "index.serverless.closed";
