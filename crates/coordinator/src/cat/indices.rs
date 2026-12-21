@@ -203,15 +203,25 @@ pub fn size_cell(bytes: u64, unit: Option<u64>) -> String {
     }
 }
 
-/// Adds an index's row: always `green` and `open` with no replicas, as there
-/// is no closed state, no replica to report and nothing unassigned.
-/// The size cells are `null` until filled.
+/// Adds an open index with size cells left null until filled.
 pub fn row(table: &mut Table<13>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
+    row_with_state(table, name, uuid, shards, mapping_version, false);
+}
+
+/// Adds an index with the access state from its descriptor.
+pub fn row_with_state(
+    table: &mut Table<13>,
+    name: &str,
+    uuid: &str,
+    shards: u32,
+    mapping_version: u64,
+    closed: bool,
+) {
     // ALLOC: the thirteen cells of one row, bounded by the name and uuid.
     table.row([
         // ALLOC: constant cells.
         "green".to_owned(),
-        "open".to_owned(),
+        if closed { "close" } else { "open" }.to_owned(),
         // ALLOC: the name and uuid cells.
         name.to_owned(),
         uuid.to_owned(),

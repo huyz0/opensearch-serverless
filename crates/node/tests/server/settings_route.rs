@@ -2,6 +2,7 @@
 
 use crate::support;
 
+mod access;
 mod ebs_copies;
 mod runner;
 

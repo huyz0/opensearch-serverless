@@ -24,10 +24,15 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
         Some(bytes) => oss_format::ClusterSettings::parse(bytes)?,
         None => oss_format::ClusterSettings::default(),
     };
-    if matches!(
-        settings.get("index.blocks.read"),
-        Some(oss_format::Setting::Value(on)) if on.trim() == "true"
-    ) {
+    if ["index.blocks.read", oss_format::CLOSED_KEY]
+        .iter()
+        .any(|key| {
+            matches!(
+                settings.get(key),
+                Some(oss_format::Setting::Value(on)) if on.trim() == "true"
+            )
+        })
+    {
         // ALLOC: error path; one index name.
         return Err(ReaderError::ReadBlocked(descriptor.name.to_string()));
     }

@@ -85,7 +85,13 @@ impl SettingsService {
         if !matches!(held.target, Target::Index(_)) {
             return Err(format!("no such index [{index}]"));
         }
-        self.update_one(index, &requested, false, &mut read, &mut write)
-            .map_err(|_| format!("the settings of [{index}] could not be written"))
+        self.update_one(
+            index,
+            &requested,
+            super::access::Update::Settings(false),
+            &mut read,
+            &mut write,
+        )
+        .map_err(|_| format!("the settings of [{index}] could not be written"))
     }
 }

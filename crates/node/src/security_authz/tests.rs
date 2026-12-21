@@ -372,3 +372,14 @@ fn catalog_pages_require_all_access() {
         );
     }
 }
+
+#[test]
+fn access_state_requires_all_access() {
+    for (method, path) in [
+        (Method::Put, "/{index}/_block/{block}"),
+        (Method::Post, "/{index}/_open"),
+        (Method::Post, "/{index}/_close"),
+    ] {
+        assert_eq!(rule(Some(method), path), Some(Rule::AllAccess));
+    }
+}

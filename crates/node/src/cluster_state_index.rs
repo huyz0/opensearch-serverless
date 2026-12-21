@@ -21,7 +21,14 @@ const MAX_SHARDS: usize = oss_coordinator::cat::indices::MAX_SIZE;
 /// The blocks an index's settings set, as stock's `IndexMetadata` names
 /// them: the setting, the block id, its description, whether it is
 /// retryable, and its levels.
-const INDEX_BLOCKS: [(&str, u8, &str, bool, &str); 5] = [
+const INDEX_BLOCKS: [(&str, u8, &str, bool, &str); 6] = [
+    (
+        oss_format::CLOSED_KEY,
+        4,
+        "index closed",
+        false,
+        r#"["read","write"]"#,
+    ),
     (
         "index.blocks.read_only",
         5,
@@ -111,8 +118,17 @@ impl Sections {
             write_str(meta, &record.name);
             let _ = write!(
                 meta,
-                ":{{\"mapping_version\":{},\"settings_version\":{},\"state\":\"open\",\"settings\":",
-                record.mapping_version, record.settings_version
+                ":{{\"mapping_version\":{},\"settings_version\":{},\"state\":\"{}\",\"settings\":",
+                record.mapping_version,
+                record.settings_version,
+                if settings
+                    .get(oss_format::CLOSED_KEY)
+                    .is_some_and(|v| v.trim() == "true")
+                {
+                    "close"
+                } else {
+                    "open"
+                }
             );
             // ALLOC: one pair a setting, bounded by the descriptor.
             let pairs: Vec<(&str, &str)> = settings

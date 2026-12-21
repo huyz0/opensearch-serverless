@@ -15,6 +15,7 @@ use oss_doc::mapping::json::{Json, parse as parse_json};
 use oss_meta::{DescriptorStore, MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
+mod access;
 mod block;
 
 use crate::metadata_block;
@@ -306,7 +307,13 @@ impl SettingsService {
             }
         }
         for index in &targets {
-            self.update_one(index, &requested, preserve, &mut read, &mut write)?;
+            self.update_one(
+                index,
+                &requested,
+                access::Update::Settings(preserve),
+                &mut read,
+                &mut write,
+            )?;
         }
         resp.send(200, JSON, ACKNOWLEDGED.as_bytes())
     }
@@ -386,11 +393,11 @@ impl SettingsService {
         &self,
         index: &str,
         requested: &[Setting],
-        preserve: bool,
+        mode: access::Update,
         read: &mut [u8],
         write: &mut [u8],
     ) -> Result<(), RestError> {
-        for _ in 0..ATTEMPTS {
+        for _ in 0..mode.attempts() {
             let held = self
                 .descriptors
                 .resolve(index, read)
@@ -398,6 +405,7 @@ impl SettingsService {
             let Target::Index(record) = held.target else {
                 return Err(crate::get_route::index_not_found(index));
             };
+            let preserve = mode.check(index, record.settings, requested)?;
             let Some(text) = apply(record.settings, requested, preserve).map_err(|e| failed(&e))?
             else {
                 return Ok(());
@@ -437,6 +445,7 @@ fn failed(reason: &str) -> RestError {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<SettingsService>) -> Result<Router, RouteError> {
+    let router = access::routes(router, service)?;
     let all = Arc::clone(service);
     let service = Arc::clone(service);
     router

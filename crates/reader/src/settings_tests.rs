@@ -53,3 +53,13 @@ fn an_index_with_a_read_block_does_not_open() {
     // Only the read block stops reads: a write block leaves them be.
     assert!(open(r#"{"index.blocks.write":"true","index.blocks.read_only":"true"}"#).is_ok());
 }
+
+#[test]
+fn access_state_closed_rejects_fresh_reader_opens() {
+    let open = |settings: &str| meta_of(&descriptor(settings.as_bytes()));
+    assert!(matches!(
+        open(r#"{"index.blocks.read":"false","index.serverless.closed":"true"}"#),
+        Err(ReaderError::ReadBlocked(_))
+    ));
+    assert!(open(r#"{"index.serverless.closed":"false"}"#).is_ok());
+}
