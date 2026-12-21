@@ -291,15 +291,18 @@ pub(in crate::boot) fn release_deleted(
 }
 
 /// Builds the evacuation over `copies`, the holder's `activity` and the
-/// reconciled `holdings`, installs it in `drain` and returns it.
+/// reconciled `holdings`, with the shards the node `writes` and the other
+/// writers' `quorum` log epochs it keeps, installs it in `drain` and
+/// returns it.
 pub(in crate::boot) fn install(
     drain: &NodeDrain,
     parts: Parts,
-    copies: Arc<LocalCopies>,
-    activity: Arc<Activity>,
-    holdings: Arc<Holdings>,
+    (copies, activity, holdings): (Arc<LocalCopies>, Arc<Activity>, Arc<Holdings>),
     live: Arc<oss_types::settings::Live>,
-    writes: crate::ebs_drain::Writes,
+    (writes, quorum): (
+        crate::ebs_drain::Writes,
+        Option<Arc<dyn crate::ebs_drain::QuorumHeld>>,
+    ),
 ) -> Arc<Evacuation> {
     // ALLOC: once a node.
     let commits = Arc::new(parts.commits);
@@ -328,6 +331,9 @@ pub(in crate::boot) fn install(
         },
     );
     evacuation.set_writes(writes);
+    if let Some(quorum) = quorum {
+        evacuation.set_quorum(quorum);
+    }
     // `node_concurrent_outgoing_recoveries`, as the node follows the
     // register, read at each walk.
     // The copy settings too, enforced whatever the publish gate's mode.

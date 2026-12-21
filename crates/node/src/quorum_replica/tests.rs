@@ -385,3 +385,40 @@ fn the_opener_retries_a_held_journal_and_turns_off_an_unprovable_one() {
     drop(slot);
     assert!(wait_for(|| opener.is_finished()));
 }
+
+// docs/specs/ebs-drain-quorum AC-2
+#[test]
+fn a_leaving_replica_answers_off_to_incarnation_and_still_serves_open_epochs() {
+    let dir = TempDir::new("quorum-leaving");
+    let slot = ReplicaSlot::with(State::Open(Arc::new(open_in(&dir, "served"))));
+    let h = ReplicaHandler::new(Arc::clone(&slot), budget(256 << 20));
+    let incarnation = || {
+        let reply = call(&h, INCARNATION_ACTION, |o| {
+            IncarnationRequest::default().write(o)
+        })
+        .unwrap();
+        IncarnationResponse::read(&mut Input::new(&reply))
+            .unwrap()
+            .0
+    };
+    let id = incarnation().unwrap();
+    let first = append(&h, APPEND_ACTION, &run_request(1, 0, id, vec![b"zero"]));
+    assert_eq!(first.through, Some(0));
+    assert!(!slot.leaving());
+    assert!(slot.advertises());
+    slot.leave();
+    assert!(slot.leaving());
+    assert!(!slot.advertises(), "the lease drops its quorum flag");
+    assert_eq!(incarnation(), Err(LogFailure::Off), "no new epoch picks it");
+    // An epoch it does not hold yet is refused, whatever the writer's view.
+    let fresh = append(&h, APPEND_ACTION, &run_request(2, 0, id, vec![b"zero"]));
+    assert_eq!(
+        (fresh.through, fresh.failure),
+        (None, Some(LogFailure::Off))
+    );
+    // An epoch it already holds goes on with three copies until rolled.
+    let next = append(&h, APPEND_ACTION, &run_request(1, 1, id, vec![b"one"]));
+    assert_eq!((next.through, next.failure), (Some(1), None));
+    let SealResponse(sealed) = seal(&h, 1);
+    assert_eq!(sealed.unwrap().last, Some(1));
+}

@@ -7,7 +7,7 @@
 //! while its journal replays they answer `Starting`, which callers treat
 //! as busy; once open the replica answers them.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_quorum_log::QuorumReplica;
@@ -61,6 +61,9 @@ const OUTCOMES: [&str; 15] = [
 /// the answers counted.
 pub struct ReplicaSlot {
     state: Mutex<State>,
+    /// The node drains (docs/specs/ebs-drain-quorum): no new epoch picks
+    /// it, the epochs it holds go on until their writers roll off it.
+    leaving: AtomicBool,
     counts: [[AtomicU64; OUTCOMES.len()]; ACTIONS.len()],
 }
 
@@ -77,9 +80,16 @@ impl ReplicaSlot {
         Self::with(State::Starting)
     }
 
+    /// A slot answering from `replica`, for the drain's tests.
+    #[cfg(all(test, feature = "writer"))]
+    pub(crate) fn serving(replica: Arc<QuorumReplica>) -> Arc<Self> {
+        Self::with(State::Open(replica))
+    }
+
     fn with(state: State) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(state),
+            leaving: AtomicBool::new(false),
             counts: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
         })
     }
@@ -109,6 +119,21 @@ impl ReplicaSlot {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = State::Off;
     }
 
+    /// Marks the node as leaving (docs/specs/ebs-drain-quorum): from now
+    /// on its incarnation call answers `Off`, so no writer opens or rolls
+    /// an epoch onto it; appends, seals, recoveries and reads of the
+    /// epochs it holds are served as before. Never undone: a drain ends
+    /// with the process.
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::Release);
+    }
+
+    /// Whether [`Self::leave`] was called.
+    #[must_use]
+    pub fn leaving(&self) -> bool {
+        self.leaving.load(Ordering::Acquire)
+    }
+
     /// Whether this node runs a replica (opening, open or unprovable), so
     /// its slot has something to close.
     #[must_use]
@@ -116,7 +141,16 @@ impl ReplicaSlot {
         !matches!(self.state(), State::Off)
     }
 
-    fn starting(&self) -> bool {
+    /// Whether the node's lease advertises the replica to writers picking
+    /// peers: open, its journal not broken by a failed write, and the node
+    /// not leaving.
+    #[must_use]
+    pub fn advertises(&self) -> bool {
+        !self.leaving() && self.replica().is_some_and(|r| !r.stats().broken)
+    }
+
+    /// Whether the journal is still replaying.
+    pub(crate) fn starting(&self) -> bool {
         matches!(self.state(), State::Starting)
     }
 

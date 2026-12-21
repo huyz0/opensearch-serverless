@@ -263,12 +263,13 @@ pub(super) fn wire(
         )?),
         _ => None,
     };
+    let quorum = quorum_log::quorum_held(&slots.quorum, &state, (config, assembled));
     holder(
         slot,
         assembled,
         (config, ephemeral, store),
         (membership, readiness, clock, (client, auth, live)),
-        (&gc, &shed),
+        (&gc, &shed, quorum),
     )?;
     guards.extend(repairing);
     guards.push(collecting);
@@ -289,7 +290,11 @@ fn holder(
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock, (client, auth, live)): At<'_>,
-    (gc, shed): (&GcSlot, &ShedSlot),
+    (gc, shed, quorum): (
+        &GcSlot,
+        &ShedSlot,
+        Option<Arc<dyn crate::ebs_drain::QuorumHeld>>,
+    ),
 ) -> Result<(), BootError> {
     let Some(copies) = assembled.search.local_copies() else {
         // The holder switch is the cluster's: a node that keeps no copies
@@ -422,7 +427,13 @@ fn holder(
             let drawn = Arc::clone(&watch);
             stats.set(Box::new(move || drawn.stats().json())).ok();
             gc.set(watch).ok();
-            let built = ebs_drain::install(&drain, parts, copies, activity, holdings, live, writes);
+            let built = ebs_drain::install(
+                &drain,
+                parts,
+                (copies, activity, holdings),
+                live,
+                (writes, quorum),
+            );
             shed.set(built).ok();
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;

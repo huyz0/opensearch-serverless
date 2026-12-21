@@ -80,6 +80,10 @@ pub enum Waiting {
     /// This node still writes the shard of an index on node disks: its own
     /// sets stay until the shard is handed to another writer.
     Writer,
+    /// Nothing held, but another writer's quorum log epoch this node keeps
+    /// a replica of is still open (docs/specs/ebs-drain-quorum): counted
+    /// by epoch, not by shard.
+    Quorum,
 }
 
 impl Waiting {
@@ -96,6 +100,7 @@ impl Waiting {
             Self::Stale => "stale",
             Self::Confirming => "confirming",
             Self::Writer => "writer",
+            Self::Quorum => "quorum",
         }
     }
 }
@@ -136,6 +141,17 @@ pub trait Record: Send + Sync {
     /// Removes `released` (every shard this drain let go) from the record
     /// once nothing is held; false when it should be tried again.
     fn reconcile(&self, released: &[String]) -> bool;
+}
+
+/// The quorum log epochs this node keeps for other writers
+/// (docs/specs/ebs-drain-quorum).
+pub trait QuorumHeld: Send + Sync {
+    /// From now on, no writer opens or rolls an epoch onto this node.
+    fn leave(&self);
+    /// How many epochs of other writers held here their registers still
+    /// list open with this node among the replicas; a register that
+    /// cannot be read counts every epoch held of its writer.
+    fn open_foreign(&self) -> usize;
 }
 
 /// Where a drain stands.

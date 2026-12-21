@@ -417,3 +417,64 @@ fn another_process_at_a_peers_address_says_the_lease_view_is_stale() {
     )));
     assert!(!view_is_stale(&CallError::TooLarge));
 }
+
+// docs/specs/ebs-drain-quorum AC-2
+#[test]
+fn a_draining_node_is_no_candidate_flagged_or_not() {
+    let draining = |mut lease: NodeLease| {
+        lease.drain = Some(oss_format::DrainPhase::Evacuating);
+        lease
+    };
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![
+        replica("w", Some("a"), true, 100),
+        draining(replica("b1", Some("b"), true, 100)),
+        replica("b2", Some("b"), true, 100),
+        replica("c1", Some("c"), true, 100),
+        // Alone in its zone and unflagged: the fallback must not offer it.
+        draining(replica("d1", Some("d"), false, 100)),
+    ])));
+    let peers = LeasePeers::new("w", leases.clone(), Arc::new(|| 50));
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(ids, ["b2", "c1"]);
+    leases.0.lock().unwrap()[3].quorum = false;
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(ids, ["b2", "c1"], "c1 from the fallback, d1 never");
+    leases.0.lock().unwrap()[1].drain = Some(oss_format::DrainPhase::Drained);
+    leases.0.lock().unwrap()[2].drain = Some(oss_format::DrainPhase::Drained);
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(ids, ["c1"], "a drained node neither");
+}
+
+// docs/specs/ebs-drain-quorum AC-2 (review: a draining remaining peer)
+#[test]
+fn listed_answers_as_candidates_and_a_draining_node_keeps_its_zone() {
+    let leases = Arc::new(Fixed(std::sync::Mutex::new(vec![
+        replica("w", Some("a"), true, 100),
+        {
+            let mut d = replica("b1", Some("b"), true, 100);
+            d.drain = Some(oss_format::DrainPhase::Evacuating);
+            d
+        },
+        replica("b2", Some("b"), true, 100),
+        replica("c1", Some("c"), false, 100),
+        replica("c2", Some("c"), true, 10),
+    ])));
+    let peers = LeasePeers::new("w", leases.clone(), Arc::new(|| 50));
+    let ids: Vec<String> = peers.candidates().into_iter().map(|c| c.node_id).collect();
+    assert_eq!(ids, ["b2", "c1"]);
+    for (pair, want) in [
+        (["b1", "b2"], [false, true]),
+        (["c1", "c2"], [true, false]),
+        (["w", "zz"], [false, false]),
+    ] {
+        assert_eq!(peers.listed(pair), want, "{pair:?}");
+    }
+    assert_eq!(peers.zone_of("b1").as_deref(), Some("b"), "draining, live");
+    assert_eq!(peers.zone_of("c2"), None, "expired");
+    leases.0.lock().unwrap()[4].expires_at_millis = 100;
+    assert_eq!(
+        peers.listed(["c1", "c2"]),
+        [false, true],
+        "c flagged: no fallback"
+    );
+}

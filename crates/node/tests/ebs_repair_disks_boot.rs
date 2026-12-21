@@ -383,7 +383,7 @@ fn a_damaged_copy_of_an_ebs_shard_is_scrubbed_good_again_from_its_holders() {
 #[test]
 fn a_draining_writer_hands_its_ebs_shard_on_then_drains() {
     let Fleet {
-        dir: _dir,
+        dir,
         root,
         nodes,
         uuid,
@@ -404,6 +404,15 @@ fn a_draining_writer_hands_its_ebs_shard_on_then_drains() {
     assert!(
         !recorded(&root, &name).iter().any(|l| l.starts_with(&uuid)),
         "the drained writer holds nothing of the shard"
+    );
+    // A drained node takes no new quorum log epochs (ebs-drain-quorum):
+    // with one node a zone, writes resume once a node replaces it.
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&root).unwrap());
+    let _replacement = zoned(
+        &store,
+        dir.path(),
+        &format!("n{}", nodes.len() + 1),
+        &format!("az{}", writer % 3 + 1),
     );
     // Another node writes and serves the shard, its segment blobs still
     // gone from the object store: kept from holders, never the bucket.

@@ -104,7 +104,7 @@ serverless.state.enabled: true                # only on the voters
 
 ## Day two
 
-- **Remove a node:** `POST /_serverless/drain`, then poll `GET /_serverless/drain` until `drained` is true, then stop it. A holder that stops without draining is repaired from the survivors after its lease lapses and the grace passes.
+- **Remove a node:** `POST /_serverless/drain`, then poll `GET /_serverless/drain` until `drained` is true, then stop it. A draining node also leaves other writers' write logs: they stop picking it and roll their open epochs off it within about `roll_after_seconds` (30 s). While any of those epochs is still open, the status shows `"waiting": {"quorum": n}`. If it stays there, a writer has no replacement in a third zone: add a node to the draining node's zone first. A holder that stops without draining is repaired from the survivors after its lease lapses and the grace passes.
 - **Replace a lost disk:** start the node with an empty directory; it copies from peers as it is asked to hold shards. The lost node's shards are repaired meanwhile.
 - **Narrow the repair window:** `index.serverless.copies.min: 3`, or `index.serverless.copies.spare: 1` for a best-effort warm spare.
 - **Catch silent corruption:** set `serverless.copies.scrub.bytes_per_second` to re-read pinned files and repair a bad one from a peer.
