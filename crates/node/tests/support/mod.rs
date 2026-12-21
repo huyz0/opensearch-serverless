@@ -127,8 +127,13 @@ pub fn start() -> Node {
 }
 
 pub fn budget_config() -> BudgetConfig {
+    budget_config_with_bodies(16 << 20)
+}
+
+/// As [`budget_config`], with a request-body pool of `bytes`.
+pub fn budget_config_with_bodies(bytes: usize) -> BudgetConfig {
     BudgetConfig::new(64 << 20)
-        .with_pool(Pool::RequestBodies, 16 << 20)
+        .with_pool(Pool::RequestBodies, bytes)
         .and_then(|c| c.with_pool(Pool::OpenIndexes, 16 << 20))
         .expect("fits")
 }

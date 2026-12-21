@@ -112,6 +112,7 @@ tests/server/security_ldap_authz.rs	new		tests of directory roles for token user
 tests/server/security_anonymous.rs	new		anonymous login and the authinfo client address through a running server
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
+src/index_delete/sizing.rs	new		a delete's buffers start at 64 KiB and grow from the request-body pool
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval
 src/descriptor_routes.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/ServerlessIndexResolver.java	the routing partition size, routing shards and _routing.required a write reads from an index descriptor; every shard is local until the cluster half lands
 src/tail_node.rs	new		the assembly of the tail overlay: the shell wires TailPush, TailOverlays and the lease view in its node bootstrap

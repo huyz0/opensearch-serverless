@@ -52,6 +52,7 @@ enum Fault {
     RaceAlwaysAmbiguous,
     SwapFromAbsentConstant,
     DeleteAbsentGenerationIsTrue,
+    ShortReadUnnamed,
 }
 
 struct Toy {
@@ -151,7 +152,10 @@ impl StateStore for Toy {
             _ => &v[..],
         };
         let Some(front) = buf.get_mut(..v.len()) else {
-            return Err(BlobError::InvalidArgument("does not fit"));
+            return Err(BlobError::InvalidArgument(match self.fault {
+                Fault::ShortReadUnnamed => "does not fit",
+                _ => oss_blob::register::SHORT_BUFFER,
+            }));
         };
         front.copy_from_slice(v);
         Ok(Some(RegisterRead {
@@ -400,6 +404,7 @@ fn each_planted_fault_is_caught_by_its_check() {
             Fault::DeleteAbsentGenerationIsTrue,
             "delete_absent_is_false",
         ),
+        (Fault::ShortReadUnnamed, "short_read_refused_as_short"),
     ];
     for (fault, want) in cases {
         assert_eq!(violation(fault).check, want, "{fault:?}");

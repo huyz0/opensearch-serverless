@@ -8,24 +8,27 @@
 mod heads;
 mod params;
 mod pins;
+mod sizing;
 mod timer;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use oss_blob::BlobStore;
+use oss_blob::{BlobError, BlobStore};
 use oss_coordinator::indices::admin::{
     BACKING_INDEX_PREFIX, DELETE_ACK, check_name, delete_failed, no_such_index, write_index_refusal,
 };
 use oss_coordinator::route::resolve::Refusal;
+use oss_mem::{Pool, Reservation};
 use oss_meta::{
-    AliasClock, AliasMutations, DescriptorStore, IndexLifecycle, MetaError, PitClock, ReclaimQueue,
-    Target,
+    AliasClock, AliasMutations, DescriptorStore, GrowBuf, IndexLifecycle, MetaError, PitClock,
+    ReclaimQueue, Target,
 };
 use oss_rest::{Exception, JSON, Meta, Method, Request, Response, RestError, RouteError, Router};
 
 pub use heads::NodeHeads;
 pub use pins::{NoSnapshots, NodePins, SnapshotPins, StoreSnapshotPins};
+use sizing::{BREAKER_LABEL, FIRST_BUFFER_BYTES, Sizing, failed};
 pub use timer::DrainTimer;
 
 /// The lifetime of an alias reservation a delete's detach takes.
@@ -71,8 +74,9 @@ fn single_name(index: &str) -> Result<&str, RestError> {
 }
 
 impl DeleteService {
-    /// A service over `store` under `base`. Each request holds
-    /// six buffers of `buffer_bytes`, charged to the request-body pool.
+    /// A service over `store` under `base`. Each request holds six buffers,
+    /// charged to the request-body pool: of 64 KiB first, growing toward
+    /// `buffer_bytes`, the largest register, only when a record does not fit.
     ///
     /// # Errors
     ///
@@ -139,28 +143,41 @@ impl DeleteService {
 
     fn lifecycle<'a>(
         &'a self,
-        now: &'a dyn Fn() -> i64,
-        pause: &'a dyn Fn(Duration),
+        (now, pause): (&'a dyn Fn() -> i64, &'a dyn Fn(Duration)),
+        pins: &'a dyn oss_meta::ShardPins,
+        sizing: Option<(&Sizing<'a>, GrowBuf<'a>)>,
     ) -> IndexLifecycle<'a> {
-        let aliases = AliasMutations::new(
+        let fixed = if sizing.is_some() {
+            0
+        } else {
+            self.buffer_bytes
+        };
+        let mut aliases = AliasMutations::new(
             &self.descriptors,
             AliasClock {
                 now_millis: now,
                 pause,
             },
             ALIAS_TTL_MILLIS,
-            self.buffer_bytes,
+            fixed,
         );
-        IndexLifecycle::new(
+        if let Some((sizing, _)) = &sizing {
+            aliases = aliases.with_buffers(|| sizing.buffer());
+        }
+        let mut lifecycle = IndexLifecycle::new(
             &self.descriptors,
             aliases,
             &self.queue,
             &self.heads,
-            &self.pins,
-            self.buffer_bytes,
-        )
-        .with_inline_purge_limit(self.inline_purge_max_shards)
-        .with_repurge_pinned(true)
+            pins,
+            fixed,
+        );
+        if let Some((_, buf)) = sizing {
+            lifecycle = lifecycle.with_buffer(buf);
+        }
+        lifecycle
+            .with_inline_purge_limit(self.inline_purge_max_shards)
+            .with_repurge_pinned(true)
     }
 
     fn delete_root(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -195,9 +212,36 @@ impl DeleteService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let single = single_name(index)?;
-        req.body()
-            .reserve(self.buffer_bytes.saturating_mul(BUFFERS))?;
-        match self.delete_named(single, req.principal().unwrap_or_default()) {
+        req.body().reserve(
+            FIRST_BUFFER_BYTES
+                .min(self.buffer_bytes)
+                .saturating_mul(BUFFERS),
+        )?;
+        // A growth is reserved from the same pool and held to the request's end.
+        let budget = req.body().budget();
+        let grown: Mutex<Option<Reservation>> = Mutex::new(None);
+        let refused = Mutex::new(None);
+        let grow = |bytes: usize| {
+            let mut grown = grown.lock().unwrap_or_else(PoisonError::into_inner);
+            let reserved = match grown.as_mut() {
+                Some(held) => held.try_grow(bytes),
+                None => budget
+                    .try_reserve(Pool::RequestBodies, bytes)
+                    .map(|held| *grown = Some(held)),
+            };
+            reserved.map_err(|e| {
+                *refused.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(RestError::circuit_breaking(&e, BREAKER_LABEL));
+                MetaError::Blob(BlobError::Busy)
+            })
+        };
+        let sizing = Sizing {
+            max: self.buffer_bytes,
+            grow: &grow,
+            refused: &refused,
+        };
+        let deleted = self.delete_named(single, req.principal().unwrap_or_default(), &sizing);
+        match deleted {
             Ok(()) => {}
             Err(e) if e.status() == 404 => match missing {
                 params::MissingIndex::Ignored => {}
@@ -233,29 +277,52 @@ impl DeleteService {
                 .map_or_else(|| "the delete failed".to_owned(), |x| x.reason().to_owned())
         };
         let name = single_name(index).map_err(reason)?;
-        self.delete_named(name, "").map_err(reason)
+        let unreserved = |_: usize| Ok(());
+        let refused = Mutex::new(None);
+        let sizing = Sizing {
+            max: self.buffer_bytes,
+            grow: &unreserved,
+            refused: &refused,
+        };
+        self.delete_named(name, "", &sizing).map_err(reason)
     }
 
-    /// The delete of one checked name, for `principal`.
-    fn delete_named(&self, index: &str, principal: &str) -> Result<(), RestError> {
-        {
-            // ALLOC: one register buffer, held for the one descriptor read.
-            let mut buf = vec![0u8; self.buffer_bytes];
-            crate::metadata_block::check(&self.descriptors, index, &mut buf)?;
+    /// The delete of one checked name, for `principal`, through buffers
+    /// that start at 64 KiB and grow as `sizing` says.
+    fn delete_named(
+        &self,
+        index: &str,
+        principal: &str,
+        sizing: &Sizing<'_>,
+    ) -> Result<(), RestError> {
+        // One buffer for every descriptor read, so one grown for a long
+        // descriptor is not grown again.
+        let mut buf = sizing.buffer();
+        let read = buf
+            .run(|buf| {
+                Ok(self
+                    .descriptors
+                    .get(index, buf)?
+                    .map(|record| crate::metadata_block::check_settings(index, record.settings)))
+            })
+            .map_err(failed("metadata_block_failure", sizing.refused))?;
+        if let Some(blocked) = read {
+            blocked?;
         }
         if index.starts_with(BACKING_INDEX_PREFIX)
-            && let Some(stream) = self.stream_writing_to(index)?
+            && let Some(stream) = self.stream_writing_to(index, sizing, &mut buf)?
         {
             return Err(refusal(write_index_refusal(index, &stream)));
         }
         let now = || self.now();
         let pause = |d: Duration| std::thread::sleep(d);
+        let pins = self.pins.through(sizing.buffer());
         let deleted = self
-            .lifecycle(&now, &pause)
+            .lifecycle((&now, &pause), &pins, Some((sizing, buf)))
             .delete_index_with(index, None, self.now(), |uuid, shards| {
                 self.deleted(index, uuid, shards)
             })
-            .map_err(|e| refuse(500, "index_delete_failure", e.to_string()))?;
+            .map_err(failed("index_delete_failure", sizing.refused))?;
         match deleted {
             Some(done) => {
                 self.leave_bucket(&done);
@@ -270,7 +337,7 @@ impl DeleteService {
                 Ok(())
             }
             // The pass found no index, or a change to it won the race.
-            None => Err(refusal(if self.exists(index) {
+            None => Err(refusal(if self.exists(index, sizing) {
                 delete_failed(index, true)
             } else {
                 no_such_index(index)
@@ -280,24 +347,33 @@ impl DeleteService {
 
     /// The data stream whose write index `index` is, found through the
     /// aliases its descriptor hints: one read, and one more for each hint.
-    fn stream_writing_to(&self, index: &str) -> Result<Option<String>, RestError> {
-        // ALLOC: one buffer, only for a name that begins with the backing prefix.
-        let mut buf = vec![0u8; self.buffer_bytes];
-        let failed = |e: MetaError| refuse(500, "index_delete_failure", e.to_string());
-        let hints: Vec<String> = match self.descriptors.get(index, &mut buf).map_err(failed)? {
-            // ALLOC: one name a hint, bounded by the descriptor.
-            Some(record) => record.aliased_by.iter().map(|n| n.to_string()).collect(),
-            None => return Ok(None),
-        };
-        for name in hints {
-            if let Target::Alias(alias) = self
-                .descriptors
-                .resolve(&name, &mut buf)
-                .map_err(failed)?
-                .target
-                && alias.data_stream
-                && alias.write_index() == Some(index)
-            {
+    fn stream_writing_to(
+        &self,
+        index: &str,
+        sizing: &Sizing<'_>,
+        buf: &mut GrowBuf<'_>,
+    ) -> Result<Option<String>, RestError> {
+        let failed = failed("index_delete_failure", sizing.refused);
+        let hints: Option<Vec<String>> = buf
+            .run(|buf| {
+                Ok(self.descriptors.get(index, buf)?.map(|record| {
+                    // ALLOC: one name a hint, bounded by the descriptor.
+                    record.aliased_by.iter().map(|n| n.to_string()).collect()
+                }))
+            })
+            .map_err(failed)?;
+        for name in hints.unwrap_or_default() {
+            let writes = buf
+                .run(|buf| {
+                    Ok(match self.descriptors.resolve(&name, buf)?.target {
+                        Target::Alias(alias) => {
+                            alias.data_stream && alias.write_index() == Some(index)
+                        }
+                        _ => false,
+                    })
+                })
+                .map_err(failed)?;
+            if writes {
                 return Ok(Some(name));
             }
         }
@@ -322,12 +398,11 @@ impl DeleteService {
     pub fn remove(&self, index: &str, uuid: &str) -> Result<bool, MetaError> {
         let now = || self.now();
         let pause = |d: Duration| std::thread::sleep(d);
-        let deleted = self.lifecycle(&now, &pause).delete_index_with(
-            index,
-            Some(uuid),
-            self.now(),
-            |id, shards| self.deleted(index, id, shards),
-        )?;
+        let deleted = self
+            .lifecycle((&now, &pause), &self.pins, None)
+            .delete_index_with(index, Some(uuid), self.now(), |id, shards| {
+                self.deleted(index, id, shards)
+            })?;
         if let Some(done) = &deleted {
             self.leave_bucket(done);
         }
@@ -340,12 +415,13 @@ impl DeleteService {
         }
     }
 
-    fn exists(&self, index: &str) -> bool {
-        // ALLOC: one buffer, only on a delete that found nothing to delete.
-        let mut buf = vec![0u8; self.buffer_bytes];
-        self.descriptors
-            .get(index, &mut buf)
-            .is_ok_and(|r| r.is_some())
+    /// Whether `index` has a descriptor.
+    fn exists(&self, index: &str, sizing: &Sizing<'_>) -> bool {
+        // Only on a delete that found nothing to delete.
+        sizing
+            .buffer()
+            .run(|buf| Ok(self.descriptors.get(index, buf)?.is_some()))
+            .unwrap_or(false)
     }
 
     /// Takes the reclaim intents that are due and finishes their deletes,
@@ -357,7 +433,7 @@ impl DeleteService {
     pub fn drain(&self) -> Result<usize, MetaError> {
         let now = || self.now();
         let pause = |d: Duration| std::thread::sleep(d);
-        let mut lifecycle = self.lifecycle(&now, &pause);
+        let mut lifecycle = self.lifecycle((&now, &pause), &self.pins, None);
         let at = self.now();
         self.queue.drain(at, &|_| true, &mut |intent| {
             lifecycle.reclaim_at(intent, at)

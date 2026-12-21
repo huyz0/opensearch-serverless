@@ -32,6 +32,9 @@ use oss_format::AliasRecord;
 
 use crate::descriptors::{DescriptorStore, Target};
 use crate::error::MetaError;
+use crate::grow_buf::GrowBuf;
+
+mod detach;
 
 /// Attempts at each step that races other writers, as the Java's.
 const ATTEMPTS: usize = 4;
@@ -74,9 +77,9 @@ pub struct AliasMutations<'a> {
     descriptors: &'a DescriptorStore,
     clock: AliasClock<'a>,
     lease_ttl_millis: i64,
-    index_buf: Vec<u8>,
-    alias_buf: Vec<u8>,
-    write_buf: Vec<u8>,
+    index_buf: GrowBuf<'a>,
+    alias_buf: GrowBuf<'a>,
+    write_buf: GrowBuf<'a>,
 }
 
 impl<'a> AliasMutations<'a> {
@@ -95,10 +98,29 @@ impl<'a> AliasMutations<'a> {
             clock,
             lease_ttl_millis,
             // ALLOC: three register buffers a writer, once, `register_bytes` each.
-            index_buf: vec![0; register_bytes],
-            alias_buf: vec![0; register_bytes],
-            write_buf: vec![0; register_bytes],
+            index_buf: GrowBuf::fixed(register_bytes),
+            alias_buf: GrowBuf::fixed(register_bytes),
+            write_buf: GrowBuf::fixed(register_bytes),
         }
+    }
+
+    /// Reads and writes registers through three buffers `buffer` makes
+    /// instead, such as ones that start small and grow only for a record
+    /// that does not fit. Only [`Self::detach_from_aliases`] grows them.
+    #[must_use]
+    pub fn with_buffers(mut self, buffer: impl Fn() -> GrowBuf<'a>) -> Self {
+        self.index_buf = buffer();
+        self.alias_buf = buffer();
+        self.write_buf = buffer();
+        self
+    }
+
+    /// Grows every buffer after `e`, when `e` says a record did not fit:
+    /// whether any grew, so the step that failed may run again.
+    fn grow_after(&mut self, e: &MetaError) -> Result<bool, MetaError> {
+        let index = self.index_buf.grow_after(e)?;
+        let alias = self.alias_buf.grow_after(e)?;
+        Ok(self.write_buf.grow_after(e)? || index || alias)
     }
 
     fn now(&self) -> i64 {
@@ -112,7 +134,7 @@ impl<'a> AliasMutations<'a> {
 
     /// `name`'s register, the alias it holds copied out.
     fn read(&mut self, name: &str) -> Result<Read, MetaError> {
-        let resolved = self.descriptors.resolve_raw(name, &mut self.alias_buf)?;
+        let resolved = self.descriptors.resolve_raw(name, self.alias_buf.bytes())?;
         Ok(Read {
             generation: resolved.generation,
             alias: match resolved.target {
@@ -140,9 +162,9 @@ impl<'a> AliasMutations<'a> {
             .ok_or(MetaError::InvalidArgument(
                 "an alias to create must have no mutation pending",
             ))?;
-        let reserved = self
-            .descriptors
-            .create_alias(&pending, self.now(), &mut self.write_buf)?;
+        let reserved =
+            self.descriptors
+                .create_alias(&pending, self.now(), self.write_buf.bytes())?;
         self.publish(&pending, &alias, reserved)?
             .ok_or(MetaError::Superseded)
     }
@@ -191,7 +213,7 @@ impl<'a> AliasMutations<'a> {
             ))?;
         let Some(reserved) =
             self.descriptors
-                .update_alias(&pending, expected, &mut self.write_buf)?
+                .update_alias(&pending, expected, self.write_buf.bytes())?
         else {
             return Ok(None);
         };
@@ -225,65 +247,6 @@ impl<'a> AliasMutations<'a> {
         Ok(deleted)
     }
 
-    /// Drops the deleted index `name`, whose descriptor listed `aliased_by`,
-    /// from every alias that names it, each by its own swap. An alias left
-    /// with no other index keeps naming it, so a search through it says the
-    /// index is gone. The count of aliases that may still name it because
-    /// they kept changing.
-    ///
-    /// # Errors
-    ///
-    /// [`MetaError::Blob`] when the store fails.
-    pub fn detach_from_aliases(
-        &mut self,
-        name: &str,
-        aliased_by: &[Cow<'_, str>],
-    ) -> Result<usize, MetaError> {
-        let mut left = 0usize;
-        for alias in aliased_by {
-            let mut done = false;
-            for _ in 0..ATTEMPTS {
-                let read = self.read(alias)?;
-                let Some(record) = read.alias else {
-                    done = true;
-                    break;
-                };
-                if record.mutation_pending() && record.protects_hint(name) {
-                    self.abort(&record, read.generation)?;
-                    continue;
-                }
-                if !record.indices.iter().any(|i| i == name) {
-                    done = true;
-                    break;
-                }
-                let now: Vec<_> = record
-                    .indices
-                    .iter()
-                    .filter(|i| *i != name)
-                    .cloned()
-                    // ALLOC: the members but one, bounded by the record.
-                    .collect();
-                if now.is_empty() {
-                    // The last index: the alias keeps naming it.
-                    done = true;
-                    break;
-                }
-                let next = record.published().with_members(now);
-                done = self
-                    .descriptors
-                    .update_alias(&next, read.generation, &mut self.write_buf)?
-                    .is_some();
-                if done {
-                    break;
-                }
-            }
-            if !done {
-                left = left.saturating_add(1);
-            }
-        }
-        Ok(left)
-    }
-
     /// The aliases among `aliased_by`, an index's hint, that name `index`:
     /// one read each, bounded by the hint, never by how many aliases exist.
     ///
@@ -298,7 +261,7 @@ impl<'a> AliasMutations<'a> {
         // ALLOC: one entry a hinted name, bounded by the hint.
         let mut confirmed = Vec::new();
         for name in aliased_by {
-            let resolved = self.descriptors.resolve(name, &mut self.alias_buf)?;
+            let resolved = self.descriptors.resolve(name, self.alias_buf.bytes())?;
             if let Target::Alias(alias) = resolved.target
                 && alias.indices.iter().any(|i| i == index)
             {
@@ -395,7 +358,7 @@ impl<'a> AliasMutations<'a> {
             self.prepare_hint(index, pending, reserved)?;
         }
         self.descriptors
-            .update_alias(&target.published(), reserved, &mut self.write_buf)
+            .update_alias(&target.published(), reserved, self.write_buf.bytes())
     }
 
     /// Undoes a reservation: restores the published record, or deletes a
@@ -405,8 +368,11 @@ impl<'a> AliasMutations<'a> {
             self.descriptors
                 .delete_if_unchanged(&pending.name, reserved, self.now())?;
         } else {
-            self.descriptors
-                .update_alias(&pending.published(), reserved, &mut self.write_buf)?;
+            self.descriptors.update_alias(
+                &pending.published(),
+                reserved,
+                self.write_buf.bytes(),
+            )?;
         }
         for index in pending.pending_additions() {
             self.remove_hint(index, &pending.name, true)?;
@@ -425,7 +391,9 @@ impl<'a> AliasMutations<'a> {
         reserved: u64,
     ) -> Result<(), MetaError> {
         for _ in 0..ATTEMPTS {
-            let current = self.descriptors.resolve_raw(index, &mut self.index_buf)?;
+            let current = self
+                .descriptors
+                .resolve_raw(index, self.index_buf.bytes())?;
             let Target::Index(mut record) = current.target else {
                 // ALLOC: the missing member's name, once, for the error.
                 return Err(MetaError::MissingMember(index.to_owned()));
@@ -435,7 +403,7 @@ impl<'a> AliasMutations<'a> {
             }
             let owner = self
                 .descriptors
-                .resolve_raw(&pending.name, &mut self.alias_buf)?;
+                .resolve_raw(&pending.name, self.alias_buf.bytes())?;
             let holds = matches!(&owner.target, Target::Alias(a) if a.mutation_pending());
             if owner.generation != reserved || !holds {
                 return Err(MetaError::Superseded);
@@ -447,7 +415,7 @@ impl<'a> AliasMutations<'a> {
             }
             if self
                 .descriptors
-                .update(&record, current.generation, &mut self.write_buf)?
+                .update(&record, current.generation, self.write_buf.bytes())?
                 .is_some()
             {
                 return Ok(());
@@ -463,11 +431,15 @@ impl<'a> AliasMutations<'a> {
     /// [`AliasMutations::aliases_of`] confirms each.
     fn remove_hint(&mut self, index: &str, alias: &str, fence: bool) -> Result<(), MetaError> {
         for _ in 0..ATTEMPTS {
-            let current = self.descriptors.resolve_raw(index, &mut self.index_buf)?;
+            let current = self
+                .descriptors
+                .resolve_raw(index, self.index_buf.bytes())?;
             let Target::Index(mut record) = current.target else {
                 return Ok(());
             };
-            let truth = self.descriptors.resolve_raw(alias, &mut self.alias_buf)?;
+            let truth = self
+                .descriptors
+                .resolve_raw(alias, self.alias_buf.bytes())?;
             if matches!(&truth.target, Target::Alias(a) if a.protects_hint(index)) {
                 return Ok(());
             }
@@ -478,7 +450,7 @@ impl<'a> AliasMutations<'a> {
             }
             if self
                 .descriptors
-                .update(&record, current.generation, &mut self.write_buf)?
+                .update(&record, current.generation, self.write_buf.bytes())?
                 .is_some()
             {
                 return Ok(());

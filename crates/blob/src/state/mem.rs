@@ -117,9 +117,7 @@ impl StateStore for MemState {
             return Ok(None);
         };
         let Some(front) = buf.get_mut(..value.len()) else {
-            return Err(BlobError::InvalidArgument(
-                "register does not fit the buffer",
-            ));
+            return Err(BlobError::InvalidArgument(crate::register::SHORT_BUFFER));
         };
         front.copy_from_slice(value);
         Ok(Some(RegisterRead {

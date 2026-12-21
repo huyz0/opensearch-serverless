@@ -24,6 +24,7 @@ pub use shards::{HeadAt, Purged, ShardHeads, ShardPins};
 use crate::alias_mutations::AliasMutations;
 use crate::descriptors::{DeleteMode, DescriptorStore, Target};
 use crate::error::MetaError;
+use crate::grow_buf::GrowBuf;
 use crate::names::validate_index_or_alias;
 
 /// What a delete did once the descriptor was gone.
@@ -48,7 +49,7 @@ pub struct IndexLifecycle<'a> {
     queue: &'a ReclaimQueue,
     heads: &'a dyn ShardHeads,
     pins: &'a dyn ShardPins,
-    buf: Vec<u8>,
+    buf: GrowBuf<'a>,
     inline_purge_max_shards: u32,
     repurge_pinned: bool,
 }
@@ -81,11 +82,18 @@ impl<'a> IndexLifecycle<'a> {
             queue,
             heads,
             pins,
-            // ALLOC: one register buffer a lifecycle, once.
-            buf: vec![0; register_bytes],
+            buf: GrowBuf::fixed(register_bytes),
             inline_purge_max_shards: u32::MAX,
             repurge_pinned: false,
         }
+    }
+
+    /// Reads descriptors through `buf` instead, such as one that starts
+    /// small and grows only for a record that does not fit.
+    #[must_use]
+    pub fn with_buffer(mut self, buf: GrowBuf<'a>) -> Self {
+        self.buf = buf;
+        self
     }
 
     /// Purges inside a delete only an index of at most `shards` shards: a
@@ -135,9 +143,12 @@ impl<'a> IndexLifecycle<'a> {
         }
         .manifest_key(&self.descriptors.base)?;
         self.descriptors.store.validate_key(&longest)?;
-        match self.descriptors.create(record, now_millis, &mut self.buf) {
+        match self
+            .descriptors
+            .create(record, now_millis, self.buf.bytes())
+        {
             Err(MetaError::AlreadyExists) => {
-                let held = self.descriptors.resolve(&record.name, &mut self.buf)?;
+                let held = self.descriptors.resolve(&record.name, self.buf.bytes())?;
                 match held.target {
                     Target::Index(index) if index.uuid == record.uuid => Ok(held.generation),
                     _ => Err(MetaError::AlreadyExists),
@@ -313,22 +324,25 @@ impl<'a> IndexLifecycle<'a> {
 
     /// The index `name` names, copied out, or `None` for no index.
     fn read(&mut self, name: &str) -> Result<Option<Read>, MetaError> {
-        let resolved = self.descriptors.resolve(name, &mut self.buf)?;
-        let Target::Index(index) = resolved.target else {
-            return Ok(None);
-        };
-        Ok(Some(Read {
-            generation: resolved.generation,
-            uuid: index.uuid.into_owned(),
-            shards: index.number_of_shards,
-            bucket: index.bucket.as_deref().map(str::to_owned),
-            aliased_by: index
-                .aliased_by
-                .into_iter()
-                .map(|alias| Cow::Owned(alias.into_owned()))
-                // ALLOC: the index's alias hint, bounded by its record.
-                .collect(),
-        }))
+        let descriptors = self.descriptors;
+        self.buf.run(|buf| {
+            let resolved = descriptors.resolve(name, buf)?;
+            let Target::Index(index) = resolved.target else {
+                return Ok(None);
+            };
+            Ok(Some(Read {
+                generation: resolved.generation,
+                uuid: index.uuid.into_owned(),
+                shards: index.number_of_shards,
+                bucket: index.bucket.as_deref().map(str::to_owned),
+                aliased_by: index
+                    .aliased_by
+                    .into_iter()
+                    .map(|alias| Cow::Owned(alias.into_owned()))
+                    // ALLOC: the index's alias hint, bounded by its record.
+                    .collect(),
+            }))
+        })
     }
 
     fn purge(&self, name: &str, uuid: &str, shards: u32) -> Result<Purged, MetaError> {

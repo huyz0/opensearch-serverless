@@ -106,9 +106,7 @@ impl StateStore for SimStore {
             Reply::Value(None) => Ok(None),
             Reply::Value(Some((generation, value))) => {
                 let Some(front) = buf.get_mut(..value.len()) else {
-                    return Err(BlobError::InvalidArgument(
-                        "register does not fit the buffer",
-                    ));
+                    return Err(BlobError::InvalidArgument(oss_blob::register::SHORT_BUFFER));
                 };
                 front.copy_from_slice(&value);
                 Ok(Some(RegisterRead {

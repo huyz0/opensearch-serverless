@@ -23,7 +23,8 @@ use super::{FsStore, create_dirs, discard, is_missing, lock, sync_dir};
 use crate::error::{BlobError, BlobResult};
 use crate::op::S3Op;
 use crate::register::{
-    ABSENT_GENERATION, GENERATION_BYTES, RegisterRead, SwapOutcome, check_value, next_generation,
+    ABSENT_GENERATION, GENERATION_BYTES, RegisterRead, SHORT_BUFFER, SwapOutcome, check_value,
+    next_generation,
 };
 
 impl FsStore {
@@ -42,9 +43,9 @@ impl FsStore {
             let Some(value_len) = value_len(len)? else {
                 return Ok(None);
             };
-            let out = buf.get_mut(..value_len).ok_or(BlobError::InvalidArgument(
-                "register larger than the buffer",
-            ))?;
+            let out = buf
+                .get_mut(..value_len)
+                .ok_or(BlobError::InvalidArgument(SHORT_BUFFER))?;
             let generation = read_generation(&mut file)?;
             file.read_exact(out).map_err(|e| io_error(&e))?;
             self.meter.add_bytes_read(len);

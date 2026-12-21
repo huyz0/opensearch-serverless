@@ -142,6 +142,20 @@ impl From<SettingsRefused> for MetaError {
     }
 }
 
+impl MetaError {
+    /// Whether the call failed only because a buffer it was given is too
+    /// short for a record, read or written: the same call through larger
+    /// buffers may succeed.
+    #[must_use]
+    pub fn is_short_buffer(&self) -> bool {
+        match self {
+            Self::Blob(e) => e.is_short_buffer(),
+            Self::Format(e) => matches!(e, FormatError::TooLarge { .. }),
+            _ => false,
+        }
+    }
+}
+
 impl From<BlobError> for MetaError {
     fn from(e: BlobError) -> Self {
         Self::Blob(e)
@@ -154,6 +168,20 @@ mod tests {
 
     use super::*;
     use crate::names::validate_index_or_alias;
+
+    #[test]
+    fn only_a_buffer_too_short_for_a_record_is_short() {
+        let short = MetaError::Blob(BlobError::InvalidArgument(oss_blob::register::SHORT_BUFFER));
+        assert!(short.is_short_buffer());
+        let long = MetaError::Format(FormatError::TooLarge {
+            what: "record",
+            limit: 1,
+            actual: 2,
+        });
+        assert!(long.is_short_buffer());
+        assert!(!MetaError::Blob(BlobError::Unavailable).is_short_buffer());
+        assert!(!MetaError::Contended.is_short_buffer());
+    }
 
     #[test]
     fn every_kind_names_its_cause() {

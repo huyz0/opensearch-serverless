@@ -59,6 +59,16 @@ pub enum BlobError {
 /// only an error's message (an engine error) recognises it by this.
 pub const NO_HOLDER: &str = "no holder of a shard on node disks answered";
 
+impl BlobError {
+    /// Whether a register read failed only because the caller's buffer is
+    /// shorter than the value: the same read through a larger buffer may
+    /// succeed.
+    #[must_use]
+    pub fn is_short_buffer(&self) -> bool {
+        matches!(self, Self::InvalidArgument(reason) if *reason == crate::register::SHORT_BUFFER)
+    }
+}
+
 impl fmt::Display for BlobError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -147,6 +147,11 @@ impl ChunkSource for RegisterSource<'_> {
     }
 }
 
+/// The reason a register read refuses a buffer shorter than the value: the
+/// caller may read again through a larger one
+/// ([`crate::BlobError::is_short_buffer`]).
+pub const SHORT_BUFFER: &str = "register larger than the buffer";
+
 /// Refuses a value longer than [`MAX_REGISTER_VALUE`].
 pub(crate) fn check_value(value: &[u8]) -> BlobResult<()> {
     if value.len() > MAX_REGISTER_VALUE {
@@ -195,9 +200,7 @@ impl<'a> Decoder<'a> {
         let dst = self
             .out
             .get_mut(self.len..end)
-            .ok_or(BlobError::InvalidArgument(
-                "register larger than the buffer",
-            ))?;
+            .ok_or(BlobError::InvalidArgument(SHORT_BUFFER))?;
         dst.copy_from_slice(chunk);
         self.len = end;
         Ok(())

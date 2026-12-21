@@ -5,6 +5,7 @@ use oss_format::{POINTS_IN_TIME_PREFIX, PointInTime, RELEASED, looks_like_an_id}
 
 use super::{ATTEMPTS, Expiry, PointInTimeStore, State};
 use crate::error::MetaError;
+use crate::grow_buf::GrowBuf;
 
 impl PointInTimeStore {
     /// Expires `id` if its deadline has passed. The claim is the swap to the
@@ -113,16 +114,40 @@ impl PointInTimeStore {
                     live: Some(pit), ..
                 }) => live.push(pit),
                 Ok(_) => {}
-                Err(_) => live.push(PointInTime {
-                    // ALLOC: the id of a view that could not be read.
-                    id: id.to_owned(),
-                    index: String::new(),
-                    index_uuid: None,
-                    expires_at_millis: i64::MAX.unsigned_abs(),
-                    capturing: false,
-                    // ALLOC: none, an empty vector holds no memory.
-                    shards: Vec::new(),
-                }),
+                Err(_) => live.push(placeholder(id)),
+            }
+            Ok(())
+        })?;
+        Ok(live)
+    }
+
+    /// As [`Self::live`], through `buf`, grown and the view read again when
+    /// one does not fit, so only a view unreadable at `buf`'s ceiling stands
+    /// in as a placeholder.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Blob`] when the listing fails. A view whose growth the
+    /// grow callback refused stands in as a placeholder.
+    pub fn live_growing(&self, buf: &mut GrowBuf<'_>) -> Result<Vec<PointInTime>, MetaError> {
+        let now = (self.clock)();
+        // ALLOC: as `live`.
+        let mut live = Vec::new();
+        self.for_each_id(|id| {
+            let read = loop {
+                match self.expire(id, now, buf.bytes()) {
+                    // A growth refused leaves the view a placeholder, which
+                    // pins every shard: the purge is deferred, not failed.
+                    Err(e) if buf.grow_after(&e).unwrap_or(false) => {}
+                    read => break read,
+                }
+            };
+            match read {
+                Ok(Expiry {
+                    live: Some(pit), ..
+                }) => live.push(pit),
+                Ok(_) => {}
+                Err(_) => live.push(placeholder(id)),
             }
             Ok(())
         })?;
@@ -145,5 +170,20 @@ impl PointInTimeStore {
             Ok(())
         })?;
         Ok(removed)
+    }
+}
+
+/// A view that could not be read: naming no index and expiring never, so a
+/// collector deletes nothing it might hold.
+fn placeholder(id: &str) -> PointInTime {
+    PointInTime {
+        // ALLOC: the id of a view that could not be read.
+        id: id.to_owned(),
+        index: String::new(),
+        index_uuid: None,
+        expires_at_millis: i64::MAX.unsigned_abs(),
+        capturing: false,
+        // ALLOC: none, an empty vector holds no memory.
+        shards: Vec::new(),
     }
 }
