@@ -12,6 +12,7 @@
 - When the node has retired (its server stopped, its writer gave its shards back, its lease released), the process saves the tier, outside the retire's deadline; a retire that overruns saves nothing: slabs synced, index written atomically. Only pages whose key names the blob they were read from (`is_versioned_key`) are saved, never the inline files of an empty commit. A crash or kill saves nothing, so the next start is empty.
 - Each loaded page is checked against its CRC-32 on its first read; a mismatch is a miss (`page_cache.disk_rejected_pages` in node stats), never other bytes. Keys hold the blob key, which holds the index UUID and the term, and blobs are written once, so a page under a key cannot legitimately change.
 - The tier's directory is locked while the node runs.
+- The tier holds only pages read from the store. A commit the node itself staged and searched before publishing it (`serverless.wal.node_log.commits.checkpoint_millis`) was never read from the store, so it is not kept, and the node fetches it after a restart.
 
 The node id that places shards on the node is not part of this: a node that keeps its id (the operator names a slot's Pod after the slot) gets the same shards back, and its pages are the ones it reads; a node with a new id reads few of them.
 

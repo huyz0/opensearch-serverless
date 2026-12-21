@@ -64,14 +64,6 @@ struct Fleet {
     transport: [u16; 3],
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 impl Fleet {
     fn new(tag: &str) -> Self {
         let dir = TempDir::new(tag);
@@ -79,7 +71,7 @@ impl Fleet {
         Self {
             _dir: dir,
             root,
-            transport: [free_port(), free_port(), free_port()],
+            transport: [(); 3].map(|()| support::ports::spare_port()),
         }
     }
 
@@ -96,7 +88,9 @@ impl Fleet {
             .enumerate()
             .map(|(k, p)| format!("{}=n{}@127.0.0.1:{p}", k + 1, k + 1))
             .collect();
-        let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
+        let http: SocketAddr = format!("127.0.0.1:{}", support::ports::spare_port())
+            .parse()
+            .unwrap();
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -126,10 +120,17 @@ impl Fleet {
             .stderr(log)
             .spawn()
             .expect("the node binary starts");
-        let voter = Voter { child, http };
+        let mut voter = Voter { child, http };
         wait_for(&format!("{id} answers"), 90, || {
+            if let Ok(Some(status)) = voter.child.try_wait() {
+                panic!(
+                    "{id} exited at start ({status}):\n{}",
+                    self.log_tail(&id, 20)
+                );
+            }
             std::net::TcpStream::connect(http).is_ok()
-                && voter.call("GET", "/_cluster/health", None).status == 200
+                && support::try_request(http, "GET", "/_cluster/health", None)
+                    .is_some_and(|r| r.status == 200)
         });
         voter
     }
@@ -140,6 +141,21 @@ impl Fleet {
             let started: Vec<_> = (0..3).map(|i| s.spawn(move || self.start(i))).collect();
             started.into_iter().map(|t| t.join().unwrap()).collect()
         })
+    }
+
+    /// The last `lines` lines voter `id` logged.
+    fn log_tail(&self, id: &str, lines: usize) -> String {
+        let Ok(file) = std::fs::File::open(self.root.join(format!("{id}.log"))) else {
+            return String::new();
+        };
+        let mut kept = std::collections::VecDeque::with_capacity(lines);
+        for line in std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok) {
+            if kept.len() == lines {
+                kept.pop_front();
+            }
+            kept.push_back(line);
+        }
+        Vec::from(kept).join("\n")
     }
 
     /// The voters that logged a fence: their lease found revoked, or
@@ -176,6 +192,16 @@ impl Fleet {
         found.sort_unstable();
         found
     }
+}
+
+/// The epochs in `found` that the node's running process began: not those
+/// left by an earlier process of the same node (`inherited`). A restarted
+/// node that takes a shard over writes under the epoch after its last one.
+fn own(found: Vec<u64>, inherited: &[u64]) -> Vec<u64> {
+    found
+        .into_iter()
+        .filter(|e| !inherited.contains(e))
+        .collect()
 }
 
 /// Whether each node kept the epoch it wrote under: one that wrote before
@@ -285,6 +311,10 @@ fn voters_killed_in_turn_leave_the_others_writing_and_lose_no_acknowledged_write
             .unwrap();
     }
     let mut written = Vec::new();
+    // Per voter, the epochs its earlier processes left: none for the first.
+    let mut inherited: Vec<Vec<u64>> = vec![Vec::new(); 3];
+    let epochs_of =
+        |i: usize, inherited: &[Vec<u64>]| own(fleet.epochs(&format!("n{}", i + 1)), &inherited[i]);
     // Kill each voter in turn mid-run (whichever leads the group is killed
     // in one of the rounds), write through the two left, then start it
     // again as a new process.
@@ -292,7 +322,7 @@ fn voters_killed_in_turn_leave_the_others_writing_and_lose_no_acknowledged_write
         let survivors: Vec<usize> = (0..3).filter(|i| *i != round).collect();
         let epochs: Vec<Vec<u64>> = survivors
             .iter()
-            .map(|i| fleet.epochs(&format!("n{}", i + 1)))
+            .map(|i| epochs_of(*i, &inherited))
             .collect();
         voters[round].as_ref().unwrap().signal("KILL");
         voters[round] = None;
@@ -308,7 +338,7 @@ fn voters_killed_in_turn_leave_the_others_writing_and_lose_no_acknowledged_write
         );
         let now: Vec<Vec<u64>> = survivors
             .iter()
-            .map(|i| fleet.epochs(&format!("n{}", i + 1)))
+            .map(|i| epochs_of(*i, &inherited))
             .collect();
         assert!(
             kept_epochs(&epochs, &now),
@@ -319,6 +349,7 @@ fn voters_killed_in_turn_leave_the_others_writing_and_lose_no_acknowledged_write
             Vec::<String>::new(),
             "round {round}: a fence"
         );
+        inherited[round] = fleet.epochs(&format!("n{}", round + 1));
         voters[round] = Some(fleet.start(round));
         write(
             voters[round].as_ref().unwrap(),
