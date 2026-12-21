@@ -65,14 +65,6 @@ impl Drop for Voter {
     }
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// Three voters' fixed ports, their shared store and their own disks.
 struct Fleet {
     _dir: TempDir,
@@ -124,7 +116,7 @@ impl Fleet {
         Self {
             _dir: dir,
             root,
-            transport: [free_port(), free_port(), free_port()],
+            transport: [(); 3].map(|()| support::ports::spare_port()),
         }
     }
 
@@ -138,7 +130,9 @@ impl Fleet {
             .enumerate()
             .map(|(k, p)| format!("{}=n{}@127.0.0.1:{p}", k + 1, k + 1))
             .collect();
-        let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
+        let http: SocketAddr = format!("127.0.0.1:{}", support::ports::spare_port())
+            .parse()
+            .unwrap();
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -173,11 +167,21 @@ impl Fleet {
             .stderr(log)
             .spawn()
             .expect("the node binary starts");
-        let voter = Voter { child, http };
+        let mut voter = Voter { child, http };
         assert!(
-            until(90, || std::net::TcpStream::connect(http).is_ok()
-                && voter.call("GET", "/_cluster/health", None).status == 200),
-            "{id} never answered"
+            until(90, || {
+                if let Ok(Some(status)) = voter.child.try_wait() {
+                    panic!(
+                        "{id} exited at start ({status}):\n{}",
+                        self.log_tail(&id, 20)
+                    );
+                }
+                std::net::TcpStream::connect(http).is_ok()
+                    && support::try_request(http, "GET", "/_cluster/health", None)
+                        .is_some_and(|r| r.status == 200)
+            }),
+            "{id} never answered:\n{}",
+            self.log_tail(&id, 20)
         );
         voter
     }

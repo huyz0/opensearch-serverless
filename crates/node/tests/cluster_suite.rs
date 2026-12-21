@@ -195,12 +195,13 @@ fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
     let root = std::env::temp_dir().join(format!("oss-kept-tier-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut cluster = Cluster::new(TTL_MS, 4, false).expect("emulated");
-    cluster.set("OSS_PAGE_CACHE_DIR", &root.display().to_string());
-    cluster.set("OSS_PAGE_CACHE_BYTES", "268435456");
-    cluster.set("OSS_PAGE_CACHE_KEEP", "true");
-    let slot = cluster.add("k1");
+    // The documents are written by a node of their own, which publishes
+    // them all as it retires: a bulk the writer splits into two commits
+    // leaves the second staged, searched from the node that wrote it and
+    // never read from the store, so the kept tier would not hold it.
+    let writer = cluster.add("w1");
     let body = r#"{"settings":{"index":{"number_of_shards":1}}}"#;
-    assert_eq!(cluster.call(slot, "PUT", "/kept", Some(body)).status, 200);
+    assert_eq!(cluster.call(writer, "PUT", "/kept", Some(body)).status, 200);
     let mut docs = String::new();
     for i in 0..3000 {
         docs.push_str(&format!(
@@ -208,8 +209,13 @@ fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
             i % 50
         ));
     }
-    let r = cluster.call(slot, "POST", "/kept/_bulk?refresh=true", Some(&docs));
+    let r = cluster.call(writer, "POST", "/kept/_bulk?refresh=true", Some(&docs));
     assert_eq!(r.status, 200, "{}", r.text());
+    cluster.retire(writer);
+    cluster.set("OSS_PAGE_CACHE_DIR", &root.display().to_string());
+    cluster.set("OSS_PAGE_CACHE_BYTES", "268435456");
+    cluster.set("OSS_PAGE_CACHE_KEEP", "true");
+    let slot = cluster.add("k1");
     let search = |cluster: &Cluster, slot: usize| {
         let q = r#"{"query":{"match":{"msg":"word7"}},"size":5,"sort":[{"n":"asc"}]}"#;
         let r = cluster.call(slot, "POST", "/kept/_search", Some(q));
