@@ -19,6 +19,11 @@ use super::StateStore;
 use crate::error::BlobError;
 use crate::register::{ABSENT_GENERATION, SwapOutcome};
 
+mod bounds;
+
+pub use bounds::check_size_bound;
+use bounds::short_read;
+
 /// Threads that race one swap in [`check`].
 pub const RACERS: usize = 8;
 
@@ -131,49 +136,11 @@ pub fn check(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
     let g4 = swap_creates(store, &key(prefix, "fresh"))?;
     race(store, &key(prefix, "race/"))?;
     let listed = listing(store, &key(prefix, "list/"))?;
+    short_read(store, &key(prefix, "short"))?;
     let _ = store.delete(&reg, g3);
     let _ = store.delete(&key(prefix, "fresh"), g4);
     for (k, g) in listed {
         let _ = store.delete(&k, g);
-    }
-    Ok(())
-}
-
-/// Checks that a value of exactly `store.max_value()` bytes is stored and
-/// one byte more is refused without changing the register.
-///
-/// # Errors
-///
-/// The first [`Violation`] found.
-pub fn check_size_bound(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
-    let k = key(prefix, "big");
-    let over = key(prefix, "big-over");
-    let max = store.max_value();
-    // ALLOC: max_value() bytes, plus one more and a read buffer of the same
-    // size; test support only.
-    let mut value = vec![b'v'; max];
-    let mut buf = vec![0u8; max.saturating_add(1)];
-    let g = applied("max_value_accepted", store.create(&k, &value))?;
-    match store.read(&k, &mut buf) {
-        Ok(Some(r)) if r.generation == g && buf.get(..r.len) == Some(&value[..]) => {}
-        other => return fail("max_value_reads_back", other.map(|r| r.map(|r| r.len))),
-    }
-    value.push(b'v');
-    if let Ok(SwapOutcome::Applied(g2)) = store.swap(&k, g, &value) {
-        let _ = store.delete(&k, g2);
-        return fail("over_max_value_refused", max);
-    }
-    if let Ok(SwapOutcome::Applied(g2)) = store.create(&over, &value) {
-        let _ = store.delete(&over, g2);
-        return fail("over_max_value_create_refused", max);
-    }
-    let held = match store.read(&k, &mut buf) {
-        Ok(Some(r)) => Some((r.generation, r.len)),
-        Ok(None) => None,
-        Err(e) => return fail("over_max_value_refused", e),
-    };
-    if held != Some((g, max)) || !ok("over_max_value_refused", store.delete(&k, g))? {
-        return fail("over_max_value_refused", (held, g));
     }
     Ok(())
 }

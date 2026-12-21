@@ -178,3 +178,19 @@ fn what_does_not_fit_is_refused_never_truncated() {
         );
     }
 }
+
+#[test]
+fn a_buffer_shorter_than_the_value_is_reported_as_short_on_every_backend() {
+    for b in all() {
+        let s = &*b.store;
+        let kind = b.kind;
+        s.create_register("r/long", &[7u8; 4096]).unwrap();
+        let err = s
+            .read_register("r/long", &mut [0u8; 1024])
+            .expect_err("a short buffer");
+        assert!(err.is_short_buffer(), "{kind:?}: {err:?}");
+        let mut buf = [0u8; 4096];
+        assert!(s.read_register("r/long", &mut buf).is_ok(), "{kind:?}");
+    }
+    assert!(!BlobError::InvalidArgument("an empty buffer").is_short_buffer());
+}

@@ -16,17 +16,17 @@ use oss_node::meta_registers::MetaRegisters;
 use oss_rest::{Router, Server};
 use oss_testkit::budget;
 
-const BUF: usize = 1 << 16;
-const NOW: u64 = 1_000_000;
+pub(crate) const BUF: usize = 1 << 16;
+pub(crate) const NOW: u64 = 1_000_000;
 
-struct Rig {
+pub(crate) struct Rig {
     server: Server,
-    store: Arc<Emulator>,
-    service: Arc<DeleteService>,
+    pub(crate) store: Arc<Emulator>,
+    pub(crate) service: Arc<DeleteService>,
     clock: Arc<AtomicU64>,
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     rig_with(|_| Arc::new(NoSnapshots))
 }
 
@@ -43,6 +43,16 @@ fn rig_leaving(
     pins: impl FnOnce(&Arc<dyn BlobStore>) -> Arc<dyn SnapshotPins>,
     leave: Option<oss_node::index_route::BucketLeave>,
 ) -> Rig {
+    rig_pooled(pins, leave, (BUF, 16 << 20))
+}
+
+/// A rig whose request bodies, and the buffers a delete reserves, share a
+/// pool of `pool_bytes`.
+pub(crate) fn rig_pooled(
+    pins: impl FnOnce(&Arc<dyn BlobStore>) -> Arc<dyn SnapshotPins>,
+    leave: Option<oss_node::index_route::BucketLeave>,
+    (buffer_bytes, pool_bytes): (usize, usize),
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let clock = Arc::new(AtomicU64::new(NOW));
     let tick = Arc::clone(&clock);
@@ -54,7 +64,7 @@ fn rig_leaving(
         DeleteMode::Conditional,
         pit_clock,
         pins(&dynstore),
-        BUF,
+        buffer_bytes,
         2,
     )
     .expect("service");
@@ -64,7 +74,7 @@ fn rig_leaving(
     });
     let router = routes(Router::new(), Arc::clone(&service)).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let budget = MemoryBudget::new(&support::budget_config());
+    let budget = MemoryBudget::new(&support::budget_config_with_bodies(pool_bytes));
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
     Rig {
@@ -75,16 +85,16 @@ fn rig_leaving(
     }
 }
 
-fn delete(r: &Rig, target: &str) -> support::Reply {
+pub(crate) fn delete(r: &Rig, target: &str) -> support::Reply {
     support::request(r.server.local_addr(), "DELETE", target, None)
 }
 
-fn descriptors(r: &Rig) -> DescriptorStore {
+pub(crate) fn descriptors(r: &Rig) -> DescriptorStore {
     let store = r.store.clone() as Arc<dyn BlobStore>;
     DescriptorStore::new(store, "", DeleteMode::Conditional).expect("store")
 }
 
-fn create(r: &Rig, name: &str, uuid: &str, shards: u32) {
+pub(crate) fn create(r: &Rig, name: &str, uuid: &str, shards: u32) {
     let d = descriptors(r);
     d.create(
         &IndexRecord::new(name, uuid, shards),
@@ -94,7 +104,7 @@ fn create(r: &Rig, name: &str, uuid: &str, shards: u32) {
     .expect("created");
 }
 
-fn blob(r: &Rig, name: &str, uuid: &str, shard: u32) -> String {
+pub(crate) fn blob(r: &Rig, name: &str, uuid: &str, shard: u32) -> String {
     let key = format!("segments/{name}#{uuid}#{shard}/seg");
     r.store
         .put(&key, &mut SliceSource::new(b"bytes"), &mut [0u8; 16])
@@ -102,7 +112,7 @@ fn blob(r: &Rig, name: &str, uuid: &str, shard: u32) -> String {
     key
 }
 
-fn present(r: &Rig, key: &str) -> bool {
+pub(crate) fn present(r: &Rig, key: &str) -> bool {
     r.store.head(key).expect("head").is_some()
 }
 
@@ -124,7 +134,7 @@ fn head(r: &Rig, name: &str, uuid: &str, shard: u32, owner: Option<&str>) -> Str
     key
 }
 
-fn descriptor_gone(r: &Rig, name: &str) -> bool {
+pub(crate) fn descriptor_gone(r: &Rig, name: &str) -> bool {
     let d = descriptors(r);
     d.get(name, &mut vec![0u8; BUF]).expect("get").is_none()
 }
@@ -376,7 +386,7 @@ fn a_released_snapshot_names_nothing_and_a_retried_drain_frees_the_bytes() {
     assert!(!present(&r, &b0), "released: purged");
 }
 
-fn requests(r: &Rig) -> u64 {
+pub(crate) fn requests(r: &Rig) -> u64 {
     S3Op::ALL.iter().map(|op| r.store.meter().count(*op)).sum()
 }
 
@@ -399,29 +409,15 @@ fn a_store_that_fails_while_reading_the_snapshots_refuses_the_purge_as_a_store_e
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let pins = StoreSnapshotPins::new(store.clone() as Arc<dyn BlobStore>, "", 100, BUF);
     store.fail_next(S3Op::List, 1);
-    let err = pins.pinned("logs", "u1", 1).expect_err("the read failed");
+    let err = pins
+        .pinned("logs", "u1", 1, BUF)
+        .expect_err("the read failed");
     assert!(matches!(err, oss_meta::MetaError::Blob(_)), "{err:?}");
     // Healed, nothing names the index.
     assert_eq!(
-        pins.pinned("logs", "u1", 1).expect("read"),
+        pins.pinned("logs", "u1", 1, BUF).expect("read"),
         Vec::<u32>::new()
     );
-}
-
-#[test]
-fn a_removal_reserves_what_it_holds() {
-    let r = rig();
-    assert_eq!(r.service.remove_bytes(), 6 * BUF);
-}
-
-#[test]
-fn a_removal_deletes_only_the_incarnation_it_names() {
-    let r = rig();
-    create(&r, "logs", "u1", 1);
-    assert!(!r.service.remove("logs", "other").expect("removed"));
-    assert!(!descriptor_gone(&r, "logs"), "another incarnation stays");
-    assert!(r.service.remove("logs", "u1").expect("removed"));
-    assert!(descriptor_gone(&r, "logs"));
 }
 
 #[test]
