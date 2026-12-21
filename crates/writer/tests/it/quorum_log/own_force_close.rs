@@ -393,7 +393,11 @@ fn an_upkeep_close_waits_for_a_live_peer_and_backs_off() {
     assert_eq!(state_of(&r, epoch), Some(EnsembleState::Open));
     let reads = r.counts.total();
     assert!(!again.close_previous(), "backing off");
-    assert_eq!(r.counts.total(), reads, "no register request while backing off");
+    assert_eq!(
+        r.counts.total(),
+        reads,
+        "no register request while backing off"
+    );
     assert_eq!(again.stats().closed_own_forced, 0);
     // Nothing open: done at once, and for good.
     let fresh = rig(config());
