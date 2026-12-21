@@ -66,6 +66,7 @@ fn run(window_us: u64, writers: u32, record_bytes: usize, think: u64) {
         .map(|(name, replica, counts)| {
             let zone = NODES.iter().find(|(n, _)| *n == name).unwrap().1;
             let fleet = Fleet {
+                leaving: Vec::new(),
                 zone: Some(zone.to_owned()),
                 candidates: NODES
                     .iter()

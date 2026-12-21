@@ -971,6 +971,9 @@ src/node_gc/stats.rs	new		the per-node GC's counters and their JSON, split from 
 src/node_gc_tests.rs	new		tests of the per-node GC over fakes
 src/ebs_accept.rs	new		whether a create may make an ebs index: the cluster switch and every live lease serving ebs
 src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
+src/ebs_drain/quorum.rs	new		a draining node's other-writer quorum log epochs: leaving their candidates, waiting until their registers close them
+src/ebs_drain/quorum/tests.rs	new		tests of the epochs a draining node keeps, over a real replica and scripted registers
+src/ebs_drain/tests/quorum.rs	new		the drain's tests of leaving and waiting on other writers' quorum log epochs
 src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and status
 src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
 src/ebs_drain/wiring.rs	new		the drain's real seams: confirm activity, holdings record, index looks over the store

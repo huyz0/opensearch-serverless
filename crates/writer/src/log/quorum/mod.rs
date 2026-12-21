@@ -191,6 +191,23 @@ pub trait Peers: Send + Sync {
     fn own_zone(&self) -> Option<String>;
     /// Live nodes advertising an open replica, with their zones.
     fn candidates(&self) -> Vec<Candidate>;
+    /// For each of `nodes`, whether [`Self::candidates`] lists it, asked
+    /// on every landed append: an implementation answers without
+    /// building the list where it can.
+    fn listed(&self, nodes: [&str; 2]) -> [bool; 2] {
+        let candidates = self.candidates();
+        nodes.map(|node| candidates.iter().any(|c| c.node_id == node))
+    }
+    /// The zone of `node` while its lease is live, whether or not it is a
+    /// candidate: a draining node is no candidate, yet still answers the
+    /// epochs it holds, so it may stay the remaining peer of a roll.
+    fn zone_of(&self, node: &str) -> Option<String> {
+        // ALLOC: the live candidates, a roll check at most once a roll_after.
+        self.candidates()
+            .into_iter()
+            .find(|c| c.node_id == node)
+            .map(|c| c.zone)
+    }
 }
 
 /// The node's own replica, once it opened.

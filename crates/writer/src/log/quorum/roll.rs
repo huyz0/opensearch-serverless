@@ -4,7 +4,7 @@
 //! go back to three copies. The next open closes the rolled epoch and
 //! opens one on the prepared set.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::open::MAX_ASKS;
 use super::stats::bump;
@@ -14,6 +14,9 @@ use super::{Epoch, Live, QuorumConfig, QuorumLog, pick};
 /// Register epochs at or past which a writer no longer rolls: the warning
 /// count, short of the register's bound (a full register ends the log).
 pub(super) const ROLL_BOUND: u64 = 48;
+/// An epoch's replicas with their incarnations, the own copy first.
+pub(super) type Set = [(String, [u8; 16]); SLOTS];
+
 /// A rolled-away node is passed over for this many times `roll_after`.
 const COOLDOWN_TIMES: u32 = 10;
 
@@ -24,12 +27,8 @@ const COOLDOWN_TIMES: u32 = 10;
 /// append) and the watch restarts from here. A peer that never reaches
 /// its mark keeps the time the watch began. A slot whose thread still
 /// holds a call of an earlier epoch (busy, nothing sent in this one) is
-/// not watched: its peer has not been asked yet. Clears the idle
-/// upkeep's missing times, so a peer gone before a busy spell is not
-/// judged by that old time.
+/// not watched: its peer has not been asked yet.
 pub(super) fn note_behind(epoch: &mut Epoch, slots: &[Slot; SLOTS], ordinal: u64, now: Instant) {
-    // An append saw every peer: the idle upkeep's missing times start over.
-    epoch.missing = [None; SLOTS];
     for (i, slot) in slots.iter().enumerate().skip(1) {
         let Some(behind) = epoch.behind.get_mut(i) else {
             continue;
@@ -47,9 +46,70 @@ pub(super) fn note_behind(epoch: &mut Epoch, slots: &[Slot; SLOTS], ordinal: u64
     }
 }
 
+/// Notes, from whether each peer is `listed` among the live candidates,
+/// since when each peer's node has been missing from them: a listed
+/// peer's time clears, an unlisted one keeps the time it was first seen
+/// missing (docs/specs/ebs-drain-quorum: a draining node leaves the
+/// candidates while it still answers).
+pub(super) fn note_gone(epoch: &mut Epoch, listed: [bool; 2], now: Instant) {
+    for (i, listed) in (1..SLOTS).zip(listed) {
+        if let Some(missing) = epoch.missing.get_mut(i) {
+            if listed {
+                *missing = None;
+            } else {
+                missing.get_or_insert(now);
+            }
+        }
+    }
+}
+
+/// The two peers' node ids of `epoch`, for [`super::Peers::listed`].
+pub(super) fn peer_ids(epoch: &Epoch) -> [&str; 2] {
+    let id = |i: usize| epoch.replicas.get(i).map_or("", |(node, _)| node.as_str());
+    [id(1), id(2)]
+}
+
+/// The peer slot to roll past, from which peers are `gone` (missing from
+/// the candidates for `roll_after`) and which are `short` (failing their
+/// watch for `roll_after`): a gone peer first, since the replacement needs
+/// the other peer live, unless the other peer is short itself, when the
+/// short one goes and the gone one, still answering as a draining node
+/// does, stays as the remaining peer. Second, the other peer when it is
+/// failing too: tried when no set answers past the first (two peers
+/// draining at once, one of them alone in its zone).
+pub(super) fn pick_failing(gone: [bool; SLOTS], short: [bool; SLOTS]) -> [Option<usize>; 2] {
+    let other = |i: usize| if i == 1 { 2 } else { 1 };
+    let fails =
+        |i: usize| gone.get(i).copied().unwrap_or(false) || short.get(i).copied().unwrap_or(false);
+    let first = match (1..SLOTS).find(|i| gone.get(*i).copied().unwrap_or(false)) {
+        Some(g) if short.get(other(g)).copied().unwrap_or(false) => Some(other(g)),
+        Some(g) => Some(g),
+        None => (1..SLOTS).find(|i| short.get(*i).copied().unwrap_or(false)),
+    };
+    [first, first.map(other).filter(|i| fails(*i))]
+}
+
+/// [`pick_failing`] at `now` from the epoch's missing and behind times.
+fn failing_slot(epoch: &Epoch, roll_after: Duration, now: Instant) -> [Option<usize>; 2] {
+    let due = |at: Instant| now.saturating_duration_since(at) >= roll_after;
+    let gone =
+        std::array::from_fn(|i| i > 0 && epoch.missing.get(i).copied().flatten().is_some_and(due));
+    let short = std::array::from_fn(|i| {
+        i > 0
+            && epoch
+                .behind
+                .get(i)
+                .copied()
+                .flatten()
+                .is_some_and(|(at, _)| due(at))
+    });
+    pick_failing(gone, short)
+}
+
 impl QuorumLog {
-    /// After a landed append: rolls the epoch when a peer has been behind
-    /// for `roll_after` and a new full set answers. Whether it rolled (the
+    /// After a landed append: rolls the epoch when a peer has been missing
+    /// from the live candidates or behind for `roll_after` and a new full
+    /// set answers. Whether it rolled (the
     /// epoch is then ended and the next open uses the prepared set).
     pub(super) fn maybe_roll(&self, live: &mut Live, config: &QuorumConfig, now: Instant) -> bool {
         if self.roll_held(live) {
@@ -59,19 +119,15 @@ impl QuorumLog {
         if roll_after.is_zero() || live.terminal.is_some() {
             return false;
         }
-        let Some(epoch) = live.epoch.as_ref() else {
+        let Some(epoch) = live.epoch.as_mut() else {
             return false;
         };
-        let Some(failing) = (1..SLOTS).find(|i| {
-            epoch
-                .behind
-                .get(*i)
-                .copied()
-                .flatten()
-                .is_some_and(|(at, _)| now.saturating_duration_since(at) >= roll_after)
-        }) else {
+        let listed = self.peers.listed(peer_ids(epoch));
+        note_gone(epoch, listed, now);
+        let order = failing_slot(epoch, roll_after, now);
+        if order[0].is_none() {
             return false;
-        };
+        }
         // No unknown-streak check is needed: an append landed, so every
         // entry below it is on the own copy and the peer that acked it.
         // At most one roll a roll_after after an open.
@@ -99,7 +155,7 @@ impl QuorumLog {
             bump(&self.counters.roll_skipped_bound);
             return false;
         }
-        let Some(set) = self.prepare(live, failing, config, now) else {
+        let Some((failing, set)) = self.prepare_first(live, order, config, now) else {
             bump(&self.counters.roll_skipped_no_set);
             return false;
         };
@@ -168,22 +224,37 @@ impl QuorumLog {
     }
 
     /// The set a roll prepared, while it is younger than `roll_after` and
-    /// each of its peers is still a live candidate; a stale one is dropped
-    /// and the open chooses again.
+    /// each of its peers is still live: a candidate, or a draining node
+    /// kept as the remaining peer (it still answers, and is rolled off in
+    /// turn); a stale one is dropped and the open chooses again.
     pub(super) fn prepared(&self, live: &mut Live) -> Option<[(String, [u8; 16]); SLOTS]> {
         let (at, set) = live.prepared.as_ref()?;
         let fresh = at.elapsed() < self.config().roll_after;
-        let candidates = self.peers.candidates();
         let live_peers = set
             .iter()
             .skip(1)
-            .all(|(node, _)| candidates.iter().any(|c| c.node_id == *node));
+            .all(|(node, _)| self.peers.zone_of(node).is_some());
         if fresh && live_peers {
             // ALLOC: three node ids, an open after a roll.
             return Some(set.clone());
         }
         live.prepared = None;
         None
+    }
+
+    /// [`Self::prepare`] past the first slot of `order`, else past the
+    /// second when given: the slot replaced and the set.
+    pub(super) fn prepare_first(
+        &self,
+        live: &mut Live,
+        order: [Option<usize>; 2],
+        config: &QuorumConfig,
+        now: Instant,
+    ) -> Option<(usize, Set)> {
+        order
+            .into_iter()
+            .flatten()
+            .find_map(|i| self.prepare(live, i, config, now).map(|set| (i, set)))
     }
 
     /// A new set for the epoch's replicas: the own copy and the remaining
@@ -217,14 +288,12 @@ impl QuorumLog {
         let remaining_node = &replicas.get(remaining)?.0;
         // ALLOC: one zone name, a roll check at most once a roll_after.
         let own_zone = self.peers.own_zone()?;
+        // The remaining peer must still be live, and its zone known; it may
+        // be draining.
+        let remaining_zone = self.peers.zone_of(remaining_node)?;
+        let remaining_zone = remaining_zone.as_str();
         // ALLOC: the live candidates, a roll check at most once a roll_after.
         let candidates = self.peers.candidates();
-        // The remaining peer must still be live, and its zone known.
-        let remaining_zone = candidates
-            .iter()
-            .find(|c| c.node_id == *remaining_node)?
-            .zone
-            .as_str();
         let ranked = pick::rank(&self.node, &own_zone, &candidates);
         let mut asks = 0usize;
         // The first pass asks the others, the second the nodes rolled away
@@ -272,5 +341,27 @@ impl QuorumLog {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_failing;
+
+    // docs/specs/ebs-drain-quorum AC-1 (review: the gone peer that still
+    // answers stays when the other peer is short)
+    #[test]
+    fn a_gone_peer_goes_first_unless_the_other_is_short() {
+        let n = false;
+        let y = true;
+        assert_eq!(pick_failing([n, n, n], [n, n, n]), [None, None]);
+        assert_eq!(pick_failing([n, y, n], [n, n, n]), [Some(1), None]);
+        assert_eq!(pick_failing([n, n, y], [n, n, n]), [Some(2), None]);
+        assert_eq!(pick_failing([n, n, n], [n, n, y]), [Some(2), None]);
+        assert_eq!(pick_failing([n, y, n], [n, y, n]), [Some(1), None]);
+        assert_eq!(pick_failing([n, y, n], [n, n, y]), [Some(2), Some(1)]);
+        assert_eq!(pick_failing([n, n, y], [n, y, n]), [Some(1), Some(2)]);
+        assert_eq!(pick_failing([n, y, y], [n, n, n]), [Some(1), Some(2)]);
+        assert_eq!(pick_failing([n, n, n], [n, y, y]), [Some(1), Some(2)]);
     }
 }

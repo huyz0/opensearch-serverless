@@ -150,6 +150,33 @@ pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> Ser
     transport
 }
 
+/// What a drain reads of other writers' quorum logs on a node that runs a
+/// replica: it leaves them and waits for their epochs here to close
+/// (docs/specs/ebs-drain-quorum). A node that keeps no local copies builds
+/// no drain, so nothing leaves or waits: said once at start.
+pub(super) fn quorum_held(
+    slot: &Arc<ReplicaSlot>,
+    state: &Arc<dyn oss_blob::StateStore>,
+    (config, assembled): (&NodeConfig, &crate::assemble::Assembled),
+) -> Option<Arc<dyn crate::ebs_drain::QuorumHeld>> {
+    if !slot.runs() {
+        return None;
+    }
+    if assembled.search.local_copies().is_none() {
+        oss_obs::warn!(
+            "ebs drain: this node runs a quorum log replica but keeps no local copies; a drain does not wait for other writers' epochs here"
+        );
+        return None;
+    }
+    // ALLOC: once a node.
+    Some(Arc::new(crate::ebs_drain::ReplicaEpochs::over_store(
+        Arc::clone(slot),
+        Arc::clone(state),
+        &config.base,
+        &config.node_id,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

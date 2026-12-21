@@ -119,8 +119,8 @@ impl Peers for LeasePeers {
         zones::zone_of(&self.leases.current(), &self.node_id).map(str::to_owned)
     }
 
-    /// Live zoned nodes other than this one that advertise an open
-    /// replica; and when those span fewer than the two other zones an
+    /// Live zoned nodes other than this one, not draining, that advertise
+    /// an open replica; and when those span fewer than the two other zones an
     /// epoch needs, live nodes of the zones missing that advertise none
     /// yet, after them: a peer that just started has its replica open
     /// seconds before other nodes' lease views say so, and the incarnation
@@ -130,8 +130,6 @@ impl Peers for LeasePeers {
         let now = (self.clock)();
         let view = self.leases.current();
         let own = zones::zone_of(&view, &self.node_id);
-        let live =
-            |l: &&NodeLease| l.node_id != self.node_id && !l.revoked && !l.is_expired_at(now);
         let candidate = |l: &NodeLease| {
             // ALLOC: one zone and one id a live replica, bounded by the fleet.
             l.zone().map(|zone| Candidate {
@@ -139,31 +137,106 @@ impl Peers for LeasePeers {
                 zone: zone.to_owned(),
             })
         };
+        let pick = Pick::of(&view, &self.node_id, own, now);
         // ALLOC: one candidate a live replica, bounded by the fleet.
         let mut found: Vec<Candidate> = view
             .iter()
-            .filter(live)
-            .filter(|l| l.quorum)
+            .filter(|l| pick.flagged(l))
             .filter_map(candidate)
             .collect();
-        let flagged = |zone: &str| found.iter().any(|c| c.zone == zone);
-        let mut zones_flagged: Vec<&str> = Vec::new();
-        for c in &found {
-            if Some(c.zone.as_str()) != own && !zones_flagged.contains(&c.zone.as_str()) {
-                zones_flagged.push(&c.zone);
-            }
+        if pick.fallback {
+            // ALLOC: the unflagged live nodes of zones with no flagged one, bounded by the fleet.
+            let more: Vec<Candidate> = view
+                .iter()
+                .filter(|l| pick.unflagged(&view, l))
+                .filter_map(candidate)
+                .collect();
+            found.extend(more);
         }
-        if zones_flagged.len() >= 2 {
-            return found;
-        }
-        // ALLOC: the unflagged live nodes of zones with no flagged one, bounded by the fleet.
-        let more: Vec<Candidate> = view
-            .iter()
-            .filter(live)
-            .filter(|l| !l.quorum && l.zone().is_some_and(|z| Some(z) != own && !flagged(z)))
-            .filter_map(candidate)
-            .collect();
-        found.extend(more);
         found
+    }
+
+    /// As [`Self::candidates`] lists them, with no list built: two passes
+    /// over the lease view.
+    fn listed(&self, nodes: [&str; 2]) -> [bool; 2] {
+        let now = (self.clock)();
+        let view = self.leases.current();
+        let own = zones::zone_of(&view, &self.node_id);
+        let pick = Pick::of(&view, &self.node_id, own, now);
+        nodes.map(|node| {
+            view.iter().filter(|l| l.node_id == node).any(|l| {
+                l.zone().is_some()
+                    && (pick.flagged(l) || (pick.fallback && pick.unflagged(&view, l)))
+            })
+        })
+    }
+
+    /// The zone of `node` while it has a live lease, draining or not.
+    fn zone_of(&self, node: &str) -> Option<String> {
+        let now = (self.clock)();
+        self.leases
+            .current()
+            .iter()
+            .filter(|l| l.node_id == node && !l.revoked && !l.is_expired_at(now))
+            // ALLOC: one zone name, a roll check at most once a roll_after.
+            .find_map(|l| l.zone().map(str::to_owned))
+    }
+}
+
+/// Which leases [`LeasePeers`] offers: live zoned nodes other than this
+/// one, not draining (docs/specs/ebs-drain-quorum), that advertise an open
+/// replica; and when those span fewer than two zones other than this
+/// node's, the live unflagged nodes of the zones with none flagged.
+struct Pick<'v> {
+    node: &'v str,
+    own: Option<&'v str>,
+    now: i64,
+    /// Fewer than two other zones have a flagged node.
+    fallback: bool,
+}
+
+impl<'v> Pick<'v> {
+    fn of(view: &'v [NodeLease], node: &'v str, own: Option<&'v str>, now: i64) -> Self {
+        let mut pick = Self {
+            node,
+            own,
+            now,
+            fallback: true,
+        };
+        let mut first: Option<&str> = None;
+        for zone in view
+            .iter()
+            .filter(|l| pick.flagged(l))
+            .filter_map(NodeLease::zone)
+        {
+            if Some(zone) == own || first == Some(zone) {
+                continue;
+            }
+            if first.is_some() {
+                pick.fallback = false;
+                break;
+            }
+            first = Some(zone);
+        }
+        pick
+    }
+
+    /// Live, not this node, not revoked, not draining.
+    fn live(&self, l: &NodeLease) -> bool {
+        l.node_id != self.node && !l.revoked && !l.is_expired_at(self.now) && l.drain.is_none()
+    }
+
+    fn flagged(&self, l: &NodeLease) -> bool {
+        self.live(l) && l.quorum
+    }
+
+    /// A live unflagged node of a zone, not this node's, with no flagged
+    /// node.
+    fn unflagged(&self, view: &[NodeLease], l: &NodeLease) -> bool {
+        self.live(l)
+            && !l.quorum
+            && l.zone().is_some_and(|z| {
+                Some(z) != self.own && !view.iter().any(|o| self.flagged(o) && o.zone() == Some(z))
+            })
     }
 }

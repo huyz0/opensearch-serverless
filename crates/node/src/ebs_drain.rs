@@ -22,6 +22,7 @@ use oss_transport::actions::copy_confirm::CopyFile;
 
 use crate::copy_gate::CopyGates;
 
+mod quorum;
 mod seams;
 mod shed;
 mod step;
@@ -30,7 +31,8 @@ pub(crate) mod tests;
 mod wiring;
 mod writes;
 
-pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
+pub use quorum::{ReadEnsemble, ReplicaEpochs};
+pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, QuorumHeld, Record, Waiting};
 pub use shed::{BACKOFF_MOST, MAX_COPY_FIRST, ShedBackoff, ShedHeld, ShedPass};
 pub use step::{Kept, Shard, Step, ToKeep, keep_up};
 pub use wiring::{DrainCommits, HoldingsRecord, Looks};
@@ -98,6 +100,8 @@ pub struct Evacuation {
     shards_from: std::sync::OnceLock<Box<dyn Fn() -> usize + Send + Sync>>,
     /// Which shards this node still writes.
     writer: writes::WriterCheck,
+    /// The other writers' quorum log epochs this node keeps, when set.
+    quorum: std::sync::OnceLock<Arc<dyn QuorumHeld>>,
     /// Every shard let go, for the record at the end.
     released: Mutex<Vec<String>>,
     /// Woken by [`Self::stop`] when the drain sleeps on the thread.
@@ -166,6 +170,7 @@ impl Evacuation {
             started: AtomicBool::new(false),
             shards_from: std::sync::OnceLock::new(),
             writer: writes::WriterCheck::default(),
+            quorum: std::sync::OnceLock::new(),
             released: Mutex::default(),
             woken: Condvar::new(),
             sleep,
@@ -267,6 +272,7 @@ impl Evacuation {
             state.phase = Phase::Barrier;
             state.started_at = (self.clock)();
         }
+        self.leave_quorum();
         if !self.barrier() {
             return;
         }
@@ -276,7 +282,9 @@ impl Evacuation {
                 return;
             }
             let held = self.held.held_shards();
-            let released = if held.is_empty() {
+            let released = if held.is_empty() && self.quorum_open() {
+                0
+            } else if held.is_empty() {
                 {
                     let mut state = self.state();
                     state.phase = Phase::Reconciling;

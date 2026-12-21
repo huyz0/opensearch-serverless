@@ -299,3 +299,124 @@ fn a_peer_gone_again_after_a_busy_spell_is_timed_afresh() {
     assert_eq!(state_of(&c.rig, 1), EnsembleState::Open, "timed afresh");
     assert_eq!(c.committer.quorum_stats().unwrap().rolled, 0);
 }
+
+/// `node` out of the candidates, its lease live and still answering: a
+/// draining node.
+fn leave(c: &CRig, node: &str) {
+    let mut fleet = c.rig.fleet.lock().unwrap();
+    if let Some(at) = fleet.candidates.iter().position(|x| x.node_id == node) {
+        let left = fleet.candidates.remove(at);
+        fleet.leaving.push(left);
+    }
+}
+
+// docs/specs/ebs-drain-quorum AC-1
+#[test]
+fn a_busy_epoch_rolls_off_a_peer_gone_from_the_candidates_that_still_answers() {
+    let c = crig(rolling(), window(0));
+    let mut acked = commit(&c, 0, 1);
+    let leaving = peer_in(&c, 'b');
+    leave(&c, &leaving);
+    let started = std::time::Instant::now();
+    let until = started.checked_add(Duration::from_secs(3)).unwrap();
+    let mut n = 1usize;
+    // Busy: an append lands between every upkeep, as on a loaded writer.
+    while c.committer.quorum_stats().unwrap().rolled == 0 {
+        assert!(std::time::Instant::now() < until, "never rolled off it");
+        acked.extend(commit(&c, n, 1));
+        n = n.saturating_add(1);
+        c.committer.quorum_upkeep();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(started.elapsed() >= ROLL_AFTER, "not before roll_after");
+    c.settle();
+    // The leaving node kept answering, so it holds every entry of epoch 1
+    // the other peer holds: three copies until the roll.
+    let other = peers_of(&c.rig, 1)
+        .into_iter()
+        .find(|p| *p != leaving)
+        .unwrap();
+    let kept = held(&c.rig, &leaving, 1, u64::MAX);
+    assert!(!kept.is_empty());
+    assert_eq!(kept, held(&c.rig, &other, 1, u64::MAX));
+    acked.extend(commit(&c, n, 2));
+    let peers = peers_of(&c.rig, 2);
+    assert!(!peers.contains(&leaving), "{peers:?}");
+    // The writer's zone is lost and the left node gone: every acked
+    // record is read from the remaining peers.
+    c.rig.link.set(&leaving, Mode::Down);
+    c.rig.link.set("w", Mode::Down);
+    assert_eq!(replayed(&c), acked);
+}
+
+// docs/specs/ebs-drain-quorum AC-1
+#[test]
+fn a_busy_epoch_keeps_a_peer_missing_from_the_candidates_for_less_than_roll_after() {
+    let roll_after = ROLL_AFTER.saturating_mul(3);
+    let c = crig(
+        QuorumConfig {
+            roll_after,
+            ..config()
+        },
+        window(0),
+    );
+    commit(&c, 0, 1);
+    let peer = peer_in(&c, 'b');
+    let listed = c
+        .rig
+        .fleet
+        .lock()
+        .unwrap()
+        .candidates
+        .iter()
+        .find(|x| x.node_id == peer)
+        .cloned()
+        .unwrap();
+    let mut n = 1usize;
+    for round in 0..2 {
+        leave(&c, &peer);
+        let gone = std::time::Instant::now();
+        while gone.elapsed() < roll_after.mul_f32(0.6) {
+            commit(&c, n, 1);
+            n = n.saturating_add(1);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Seen back by an append, not an upkeep: the wait starts over.
+        c.rig.fleet.lock().unwrap().candidates.push(listed.clone());
+        commit(&c, n, 1);
+        n = n.saturating_add(1);
+        assert_eq!(c.committer.quorum_stats().unwrap().rolled, 0, "{round}");
+    }
+    assert_eq!(state_of(&c.rig, 1), EnsembleState::Open);
+}
+
+// docs/specs/ebs-drain-quorum AC-1 (review: two nodes drained at once)
+#[test]
+fn a_busy_epoch_whose_two_peers_both_leave_rolls_one_and_keeps_writing() {
+    let c = crig(rolling(), window(0));
+    let mut acked = commit(&c, 0, 1);
+    let b = peer_in(&c, 'b');
+    let c1 = peer_in(&c, 'c');
+    leave(&c, &b);
+    leave(&c, &c1);
+    let until = std::time::Instant::now()
+        .checked_add(Duration::from_secs(3))
+        .unwrap();
+    let mut n = 1usize;
+    while c.committer.quorum_stats().unwrap().rolled == 0 {
+        assert!(std::time::Instant::now() < until, "never rolled off them");
+        acked.extend(commit(&c, n, 1));
+        n = n.saturating_add(1);
+        c.committer.quorum_upkeep();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    acked.extend(commit(&c, n, 2));
+    // The b peer replaced in zone b; c1, the only node of zone c, stays as
+    // the remaining peer while it answers: writes go on.
+    let peers = peers_of(&c.rig, 2);
+    assert!(!peers.contains(&b), "{peers:?}");
+    assert!(peers.contains(&c1), "{peers:?}");
+    c.rig.link.set(&b, Mode::Down);
+    c.rig.link.set("w", Mode::Down);
+    assert_eq!(replayed(&c), acked);
+}

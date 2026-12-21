@@ -109,7 +109,12 @@ impl Handler for ReplicaHandler {
         let failed = match request.action {
             wire::INCARNATION_ACTION => {
                 IncarnationRequest::read(&mut input).map_err(bad)?;
-                let answer = IncarnationResponse(replica.map(|r| r.incarnation()));
+                // A leaving node takes no new epoch (docs/specs/ebs-drain-quorum).
+                let answer = IncarnationResponse(if self.slot.leaving() {
+                    Err(LogFailure::Off)
+                } else {
+                    replica.map(|r| r.incarnation())
+                });
                 answer.write(out).map_err(unwritable)?;
                 answer.0.err()
             }
@@ -117,6 +122,12 @@ impl Handler for ReplicaHandler {
                 let ask = RunRequest::read(&mut input).map_err(bad)?;
                 let recover = request.action == wire::RECOVER_ACTION;
                 let answer = match replica {
+                    // A leaving node takes no epoch it does not hold yet,
+                    // whatever a writer's lease view says.
+                    Ok(r) if !recover && self.slot.leaving() && !holds(&r, &ask) => RunResponse {
+                        through: None,
+                        failure: Some(LogFailure::Off),
+                    },
                     Ok(r) => run(&r, &ask, recover),
                     Err(f) => RunResponse {
                         through: None,
@@ -158,6 +169,14 @@ impl Handler for ReplicaHandler {
         self.slot.count(action, outcome(failed.as_ref()));
         Ok(())
     }
+}
+
+/// Whether `r` holds an entry of the asked writer's epoch: a list of the
+/// writers held, read only while the node leaves.
+fn holds(r: &QuorumReplica, ask: &RunRequest<'_>) -> bool {
+    r.held_epochs()
+        .iter()
+        .any(|h| *h.writer == *ask.writer && h.epochs.contains(&ask.epoch))
 }
 
 fn run(r: &QuorumReplica, ask: &RunRequest<'_>, recover: bool) -> RunResponse {

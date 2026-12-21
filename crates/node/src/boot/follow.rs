@@ -133,14 +133,8 @@ pub(super) fn start(
             if read.is_ok() {
                 applying.apply(&*now);
             }
-            // Peers pick this node only while its replica answers: open, and
-            // its journal not broken by a failed write.
-            load.set_quorum(
-                quorum
-                    .get()
-                    .and_then(|s| s.replica())
-                    .is_some_and(|r| !r.stats().broken),
-            );
+            // Peers pick this node only while its replica advertises.
+            load.set_quorum(quorum.get().is_some_and(|s| s.advertises()));
             // Every read: a register never written leaves the first read
             // not newer, and the hold would stay off (0) instead of taking
             // its default window.
