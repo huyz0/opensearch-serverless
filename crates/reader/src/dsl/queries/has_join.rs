@@ -209,6 +209,8 @@ pub fn build_join(cx: &QueryContext<'_>, q: &HasJoin) -> Result<Clause, Failure>
         ScoreMode::Min => JoinMode::Min,
     };
     let late = LateJoinQuery {
+        // The parent ID field holds ordinary IDs without a shared key prefix.
+        scope_prefix: None,
         // ALLOC: one field name and two boxes a join query.
         join_field: join.parent_id_field(parent),
         // ALLOC: as `join_field`.
