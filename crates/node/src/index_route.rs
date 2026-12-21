@@ -21,6 +21,7 @@ mod analysis;
 mod auto;
 mod backing;
 mod caller;
+mod catalog;
 mod created;
 mod ebs_only;
 mod ensure;
@@ -468,6 +469,7 @@ pub fn routes(router: Router, service: Arc<IndexService>) -> Result<Router, Rout
         )
         .and_then(|router| mapping::routes(router, &service))
         .and_then(|router| get::routes(router, &service))
+        .and_then(|router| catalog::routes(router, &service))
 }
 
 /// Whether `key` sets an extension analyzer pin; other analysis settings

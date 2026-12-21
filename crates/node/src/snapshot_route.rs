@@ -5,6 +5,7 @@
 //! The decisions and the renderings are `oss_coordinator::snapshot_admin`'s,
 //! the reads `oss_meta::SnapshotReader`'s; a write route answers 501.
 
+mod catalog;
 mod cleanup;
 mod status;
 
@@ -273,6 +274,7 @@ pub fn routes(
     take: Option<&Arc<SnapshotTakeService>>,
 ) -> Result<Router, RouteError> {
     let router = status::routes(router, service)?;
+    let router = catalog::routes(router, service)?;
     let mut router = cleanup::route(router, service)?;
     for path in [
         "/_snapshot",

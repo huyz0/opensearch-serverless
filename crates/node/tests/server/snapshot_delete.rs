@@ -157,3 +157,181 @@ fn a_delete_costs_what_the_spec_budgets() {
         "a delete of one shallow snapshot",
     );
 }
+
+#[test]
+fn catalog_pages_walk_published_snapshots() {
+    let r = taken();
+    assert_eq!(
+        send(&r, "PUT", "/_snapshot/backups/weekly", Some(TAKE)).status,
+        200
+    );
+    for path in ["/_cat/snapshots", "/_cat/snapshots/backups"] {
+        let mut uri = format!("{path}?format=json&size=1");
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            let before = requests(&r);
+            let reply = send(&r, "GET", &uri, None);
+            assert_eq!(reply.status, 200, "{uri}: {}", reply.text());
+            assert!(requests(&r) - before <= 5);
+            let value: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+            for row in value["snapshots"].as_array().unwrap() {
+                assert_eq!(row["repository"], "backups");
+                assert_eq!(row["status"], "SUCCESS");
+                assert_eq!(row["total_shards"], "1");
+                seen.push(row["id"].as_str().unwrap().to_string());
+            }
+            let Some(next) = value["next_token"].as_str() else {
+                break;
+            };
+            uri = format!("{path}?format=json&size=1&next_token={next}");
+        }
+        seen.sort();
+        assert_eq!(seen, ["daily", "weekly"]);
+    }
+    let selected = send(
+        &r,
+        "GET",
+        "/_cat/snapshots?repository=backups&size=1&format=json",
+        None,
+    );
+    let page: serde_json::Value = serde_json::from_str(&selected.text()).unwrap();
+    let next = page["next_token"].as_str().unwrap();
+    let before = requests(&r);
+    for selector in ["", "repository=other&"] {
+        let bad = send(
+            &r,
+            "GET",
+            &format!("/_cat/snapshots?{selector}next_token={next}"),
+            None,
+        );
+        assert_eq!(bad.status, 400, "{}", bad.text());
+    }
+    for query in ["size=0", "size=17", "next_token=bad"] {
+        assert_eq!(
+            send(&r, "GET", &format!("/_cat/snapshots?{query}"), None).status,
+            400
+        );
+    }
+    assert_eq!(before, requests(&r));
+}
+
+#[test]
+fn catalog_pages_advance_across_empty_and_legacy_markers() {
+    use oss_blob::{S3Op, SliceSource};
+    let r = taken();
+    let mut scratch = [0; 4096];
+    let old = include_bytes!("../../../../fixtures/snapshots/snapshot-in-progress.json");
+    for (key, bytes) in [
+        ("snapshots/backups#", b"{}".as_slice()),
+        ("snapshots/backups#daily-2", old.as_slice()),
+    ] {
+        r.store
+            .put(key, &mut SliceSource::new(bytes), &mut scratch)
+            .unwrap();
+    }
+    let path = "/_cat/snapshots/backups?format=json&size=1";
+    let mut uri = path.to_owned();
+    for expected in [None, Some("IN_PROGRESS"), Some("SUCCESS")] {
+        let response = send(&r, "GET", &uri, None);
+        assert_eq!(response.status, 200, "{uri} {}", response.text());
+        let v: serde_json::Value = serde_json::from_str(&response.text()).unwrap();
+        assert_eq!(v["snapshots"][0]["status"].as_str(), expected, "{v}");
+        if expected == Some("IN_PROGRESS") {
+            let row = &v["snapshots"][0];
+            assert_eq!(row["start_epoch"], "1700000003");
+            assert_eq!(row["start_time"], "22:13:23");
+            assert_eq!(row["end_time"], "00:00:00");
+            assert_eq!(row["indices"], "2");
+            assert_eq!(row["successful_shards"], "1");
+            assert_eq!(row["failed_shards"], "0");
+            assert_eq!(row["total_shards"], "4");
+        }
+        if expected == Some("SUCCESS") {
+            assert!(v["next_token"].is_null());
+        } else {
+            let next = v["next_token"].as_str().unwrap();
+            uri = format!("{path}&next_token={next}");
+        }
+    }
+    let key = oss_format::snapshot_state_key("", "backups", "daily-2").unwrap();
+    r.store
+        .create_register(&key, br#"{"_released":true}"#)
+        .unwrap();
+    let gets = r.store.meter().count(S3Op::Get);
+    let lists = r.store.meter().count(S3Op::List);
+    let response = send(
+        &r,
+        "GET",
+        "/_cat/snapshots/backups?format=json&size=16&h=id,status",
+        None,
+    );
+    let v: serde_json::Value = serde_json::from_str(&response.text()).unwrap();
+    assert_eq!(
+        v["snapshots"],
+        serde_json::json!([{"id":"daily","status":"SUCCESS"}])
+    );
+    assert_eq!(r.store.meter().count(S3Op::Get) - gets, 3);
+    assert_eq!(r.store.meter().count(S3Op::List) - lists, 2);
+}
+
+#[test]
+fn catalog_pages_bound_cat_selectors_before_repository_reads() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let r = taken();
+    let path = "/_cat/snapshots/backups";
+    let scope = oss_format::sha256_hex(&format!("{path}\0"));
+    let token = URL_SAFE_NO_PAD.encode(format!("{scope}2:bad"));
+    let before = requests(&r);
+    for query in [
+        format!("next_token={token}"),
+        "repository=backups".to_owned(),
+        format!("h={}id", "id,".repeat(16)),
+        format!("s={}id", "id,".repeat(16)),
+    ] {
+        let reply = send(&r, "GET", &format!("{path}?{query}"), None);
+        assert_eq!(reply.status, 400, "{query}: {}", reply.text());
+    }
+    assert_eq!(requests(&r), before);
+    for field in ["h", "s"] {
+        let uri = format!("{path}?{field}={}id", "id,".repeat(15));
+        let reply = send(&r, "GET", &uri, None);
+        assert_eq!(reply.status, 200, "{}", reply.text());
+    }
+}
+
+#[test]
+fn catalog_pages_accept_limits_and_reject_invalid_legacy_names() {
+    use oss_blob::SliceSource;
+    let old = include_str!("../../../../fixtures/snapshots/snapshot-finished.json");
+    for (repo, name, valid) in [
+        ("a".repeat(255), "b".repeat(255), true),
+        ("_invalidrepo".to_owned(), "good".to_owned(), false),
+        ("good".to_owned(), "_invalidname".to_owned(), false),
+    ] {
+        let r = taken();
+        let record = old.replace("backups", &repo).replace("daily-1", &name);
+        let key = format!("snapshots/{repo}#{name}");
+        r.store
+            .put(
+                &key,
+                &mut SliceSource::new(record.as_bytes()),
+                &mut [0; 4096],
+            )
+            .unwrap();
+        let response = send(&r, "GET", "/_cat/snapshots?format=json", None);
+        if valid {
+            assert_eq!(response.status, 200, "{}", response.text());
+            let value: serde_json::Value = serde_json::from_str(&response.text()).unwrap();
+            let row = value["snapshots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == name)
+                .unwrap();
+            assert_eq!(row["end_epoch"], "1700000002");
+            assert_eq!(row["duration"], "1000ms");
+        } else {
+            assert_eq!(response.status, 500, "{}", response.text());
+        }
+    }
+}

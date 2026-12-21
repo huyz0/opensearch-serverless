@@ -167,7 +167,26 @@ impl IndexService {
         let oss_meta::Target::Index(record) = target else {
             return Err(not_found(&index));
         };
-        let stored = record.mapping.as_deref().unwrap_or("{}");
+        let inner = Self::field_entry(
+            req,
+            record.mapping.as_deref().unwrap_or("{}"),
+            &fields,
+            defaults,
+        )?;
+        let mut outer = Map::new();
+        outer.insert(record.name.to_string(), inner);
+        // ALLOC: the answer, bounded by the stored mapping.
+        let body = serde_json::to_vec(&Value::Object(outer))
+            .map_err(|e| refuse(500, "mapping_failure", e.to_string()))?;
+        resp.send(200, JSON, &body)
+    }
+
+    pub(super) fn field_entry(
+        req: &mut Request<'_>,
+        stored: &str,
+        fields: &str,
+        defaults: bool,
+    ) -> Result<Value, RestError> {
         // ALLOC: JSON decoding, path scratch and copies of leaf definitions.
         req.body().reserve(stored.len().saturating_mul(64))?;
         let mapping: Value = serde_json::from_str(stored)
@@ -246,12 +265,7 @@ impl IndexService {
         }
         let mut inner = Map::new();
         inner.insert("mappings".into(), Value::Object(found));
-        let mut outer = Map::new();
-        outer.insert(record.name.to_string(), Value::Object(inner));
-        // ALLOC: the answer, bounded by the stored mapping.
-        let body = serde_json::to_vec(&Value::Object(outer))
-            .map_err(|e| refuse(500, "mapping_failure", e.to_string()))?;
-        resp.send(200, JSON, &body)
+        Ok(Value::Object(inner))
     }
 }
 

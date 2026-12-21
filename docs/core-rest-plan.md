@@ -27,7 +27,7 @@ candidates. The number is not an endpoint failure count.
 pinned Lucene at e67f220b2. [Named field capability requests](https://github.com/huyz0/opensearch-serverless/pull/2117)
 covered items 1–4. The [bounded REST options](specs/core-rest-options/SPEC.md)
 cover the portions of 5–12 below that reuse existing reads. The original
-inventory counts remain a baseline. No new URL shapes were added.
+inventory counts remain a baseline. Items 13 and 14 add explicit catalog pages for five of those shapes and related aliases.
 
 ## Named field capabilities
 
@@ -61,13 +61,12 @@ Use the [reader handler](../crates/node/src/search_field_caps.rs) and
 
 Counts below group path templates, including alternative spellings. A
 catalog scan bounded only by the number of indices still scales with index
-count. Do not add periodic activity, implicit LISTs or one GET per discovered
-index to close these gaps.
+count. Charge discovery only to explicit page requests. Cap raw work even when filters suppress every row. Leave named reads and idle costs unchanged.
 
-| Priority | Family | Shapes | Required evidence before implementation |
+| Priority | Family | Shapes | Delivery or prerequisite |
 | --- | --- | ---: | --- |
-| 13 | Root mapping, mapping/field and settings/name | 3 | Authorized, bounded metadata projection with shared reads. Test tenant isolation, overflow and constant request counts as the catalog grows. |
-| 14 | CAT snapshots with and without repository | 2 | Read a bounded repository manifest. Prove sorting, timing, status and authorization without listing objects or getting each snapshot. |
+| 13 | Root mapping, mapping/field and settings/name | 3 | Delivered through authorized descriptor pages. |
+| 14 | CAT snapshots with and without repository | 2 | Delivered through published marker pages with page-local sorting. |
 | 15 | Data stream stats, single and global | 2 | Reuse byte and max-timestamp rollups. Test rollover and deletion. No backing-shard fan-out. |
 | 16 | Reindex, update-by-query and delete-by-query rethrottle | 3 | Deliver rate changes to the task owner. Verify effective rate, cancellation and unknown tasks. No polling. |
 | 17 | Index block | 1 | Fence writers and drain in-flight writes before acknowledgment. Test owner replacement and retries. |
@@ -80,16 +79,87 @@ index to close these gaps.
 | Hold | Node and cluster hot-thread aliases, usage and secure-settings reload | 14 | Require genuine process diagnostics and secure administration. No synthetic node reports or background sampling. |
 | Hold | Remote-store stats and restore, dangling index, workload stats and upgrade | 7 | Require matching storage, recovery and workload lifecycles. Avoid fabricated success. |
 
-### Why items 13–21 remain gated
+### Delivery decisions for items 13–21
 
-- 13. [Index reads](../crates/node/src/index_route/get.rs) resolve descriptors by name. A root projection would multiply GETs until an authorized shared projection exists.
-- 14. [Snapshot reads](../crates/node/src/snapshot_route.rs) reject selectors and read individual snapshots. Repository registration alone cannot supply a complete CAT table.
-- 15. [Data stream rendering](../crates/node/src/data_stream_route/render.rs) knows the timestamp field and backing names, without current byte totals or maximum timestamps.
-- 16. [By-query requests](../crates/node/src/by_query/params.rs) only allow unrestricted execution. Updating a task response would leave the worker rate unchanged.
-- 17 and 19. [Index routes](../crates/node/src/index_route.rs) cannot acknowledge a block or closed state safely from settings alone. Active owners must stop writes, and new owners must honor the fence.
-- 18. [Data stream operations](../crates/node/src/data_stream_route/mod.rs) change one record at a time. Moving a backing index across streams needs atomic membership and rollback.
-- 20. Index creation cannot transfer a consistent segment generation and ownership to a resized target. Materializing copies by reindexing scales with total documents.
-- 21. [Snapshot creation](../crates/node/src/snapshot_take_route.rs) captures live indices. Copying a manifest alone cannot protect data when the source snapshot is removed.
+The [catalog contract](specs/catalog-pages/SPEC.md) and [metered tests](specs/catalog-pages/VERIFIED.md)
+cover the two complete walks. Use an unscoped administrator with `all_access`
+when security is enabled. Every page checks access again.
+
+1. Start with `GET /_mapping?size=8` or `GET /_cat/snapshots/backups?format=json&size=8`.
+2. Consume the `indices` object or `snapshots` array. Repeat the same request
+   with `&next_token=<returned token>` until `next_token` is null. Text CAT
+   appends a continuation line. Keep the path and repository selector fixed.
+3. Count raw keys, including stale or filtered entries. The default is 8 and
+   the allowed range is 1–16. An empty page can still carry a token. Reduce
+   size under memory pressure. No cursor state is stored. Concurrent edits
+   can change the walk, so use a stable catalog for a repeatable export.
+
+**13 · Root metadata.** [Index pages](../crates/node/src/index_route/catalog.rs)
+serve GET on `/_mapping`, `/_mapping/field/{fields}`, their plural aliases,
+`/_settings` and `/_settings/{name}`. Use the named read options for the same
+projection. One LIST and at most size descriptor GETs per page in storage
+order. Skip aliases and tombstones without expanding them. A complete export
+still costs work proportional to catalog size.
+
+**14 · CAT snapshots.** [Snapshot pages](../crates/node/src/snapshot_route/catalog.rs)
+walk all repositories or one selected by path or query. Read one global LIST
+or up to two scoped LISTs across legacy and current prefixes, one repository
+lookup when scoped and at most two GETs per candidate. Check publication and
+generation before emitting a row. No shard reads. Use `h` for columns and
+`s` for page-local sorting. For global top N, retain the best N across all
+pages using repository and ID to break ties. Duration is in milliseconds.
+A missing failure reason stays null. No timeline or global sort is inferred
+from marker order. The status decoder accepts up to 1,024 indices in a
+snapshot record. A larger record fails the page even at `size=1`.
+
+**15 · Data stream stats.** [Stream metadata](../crates/node/src/data_stream_route/render.rs)
+supplies membership and the timestamp field through `GET /_data_stream/{name}`.
+It lacks live bytes and the largest timestamp. First derive per-generation
+summaries during existing commits, then sum bytes and reduce timestamps by
+maximum over paged backing summaries. Require tests for rollover, failover
+and deletion of the maximum. Stop until those summaries can stay exact
+without shard scans or extra writes on the ingestion path.
+
+**16 · Rethrottle.** [By-query execution](../crates/node/src/by_query/params.rs)
+supports unlimited execution. Task cancellation remains available. Deliver
+rate updates to the current owner, share one allowance across slices and
+yield before admitting each batch. Test cancellation while waiting, owner
+expiry, duplicate updates and measured throughput for all three jobs.
+Sleeping in a progress callback would occupy a worker with resources held.
+Stop until the scheduler can resume without polling or holding batch memory.
+
+**17 · Index block.** Use `PUT /{index}/_settings` with
+`{"index.blocks.write":true}` for a settings change. The [block settings](../crates/node/src/settings_route/block.rs)
+do not drain admitted writes. Fence the owner epoch, reject new writes and
+acknowledge only after older admissions finish. Verify retries and replacement
+owners before exposing the stronger block acknowledgment.
+
+**18 · Data stream modify.** [Stream changes](../crates/node/src/data_stream_route/mod.rs)
+conditionally replace one stream record. Validate the entire action list,
+protect write indices and publish membership and ownership together.
+Test competing transfers, rollover and failure during publication. Stop at
+single-record operations until a failed transfer leaves both streams intact.
+Paging mutations would expose intermediate ownership.
+
+**19 · Open and close.** Read and write blocks approximate access restrictions.
+Persist a distinct closed state, fence owners and enforce it on readers after
+restart without idle polling. Reopen must preserve independently set blocks.
+Verify cached readers and concurrent manual block changes before using these
+verbs. Clearing both settings could silently undo an administrator's policy.
+
+**20 · Clone, split and shrink.** Use explicit `/_reindex` for a document copy
+when its cost is acceptable. For resize, pin one consistent source generation,
+validate target routing, share immutable segments, then publish the target.
+Test source deletion, interrupted creation and routing in both directions.
+Stop until accounting and cleanup protect shared files without copying the
+entire index. Internal shard scaling provides no target publication guarantee.
+
+**21 · Snapshot clone.** A fresh capture observes live data. A historical clone
+must pin the selected source generation before [removal](../crates/meta/src/snapshot_remove.rs)
+can release it. Publish target references atomically, release staging pins on
+failure and verify restoration after concurrent source deletion and garbage
+collection. Stop until those lifetimes can be guaranteed without copying data
+or retaining abandoned pins.
 
 ## Reproduce the inventory
 
