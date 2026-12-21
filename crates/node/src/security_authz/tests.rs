@@ -383,3 +383,38 @@ fn access_state_requires_all_access() {
         assert_eq!(rule(Some(method), path), Some(Rule::AllAccess));
     }
 }
+
+#[test]
+fn stream_ops_require_admin() {
+    for (method, path) in [
+        (Method::Post, "/_data_stream/_modify"),
+        (Method::Get, "/_data_stream/_stats"),
+        (Method::Get, "/_data_stream/{name}/_stats"),
+    ] {
+        assert_eq!(rule(Some(method), path), Some(Rule::AllAccess));
+    }
+}
+
+#[test]
+fn bounded_clone_and_rethrottle_require_admin() {
+    for method in [Method::Put, Method::Post] {
+        assert_eq!(
+            rule(Some(method), "/{index}/_clone/{target}"),
+            Some(Rule::AllAccess)
+        );
+    }
+    assert_eq!(
+        rule(
+            Some(Method::Put),
+            "/_snapshot/{repo}/{name}/_clone/{target}"
+        ),
+        Some(Rule::AllAccess)
+    );
+    for path in [
+        "/_reindex/{task_id}/_rethrottle",
+        "/_delete_by_query/{task_id}/_rethrottle",
+        "/_update_by_query/{task_id}/_rethrottle",
+    ] {
+        assert_eq!(rule(Some(Method::Post), path), Some(Rule::AllAccess));
+    }
+}

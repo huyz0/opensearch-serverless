@@ -124,3 +124,40 @@ fn a_conflict_in_one_slice_aborts_the_reindex() {
     assert_eq!(reply.status, 409, "{}", reply.text());
     assert!(reply.text().contains("d5"), "{}", reply.text());
 }
+
+#[test]
+fn rethrottle_wakes_a_paced_walk_before_its_next_page() {
+    use super::tasks_route::task_id;
+    let r = sliced_rig(40, 4);
+    let id = task_id(&call(
+        &r,
+        "POST",
+        "/_reindex?wait_for_completion=false&requests_per_second=1&slices=2",
+        Some(&reindex_body("")),
+    ));
+    let start = std::time::Instant::now();
+    loop {
+        let reply = call(&r, "GET", &format!("/_tasks/{id}"), None);
+        let v: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+        if v["task"]["status"]["throttled_until_millis"]
+            .as_u64()
+            .unwrap_or_default()
+            > 0
+        {
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{v}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let uri = format!("/_reindex/{id}/_rethrottle?requests_per_second=-1");
+    assert_eq!(call(&r, "POST", &uri, None).status, 200);
+    let reply = call(
+        &r,
+        "GET",
+        &format!("/_tasks/{id}?wait_for_completion=true&timeout=5s"),
+        None,
+    );
+    let v: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+    assert_eq!(v["response"]["created"], 40, "{v}");
+    assert_eq!(v["response"]["requests_per_second"], -1.0);
+}

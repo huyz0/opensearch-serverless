@@ -133,6 +133,8 @@ src/bulk_handler.rs	new		the owner side of a forwarded bulk over WriterRole::app
 src/boot/transport.rs	new		the transport server's late-bound handler and the node's discovery description; the Java builds them in the transport module
 src/boot/kept_cache.rs	new		loads the page cache disk tier a clean stop saved and saves it at the next; the Java empties its file cache at every start
 src/read_forward.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/forwarding/ForwardedGetRequest.java@429b4cbc	the owner-side handler and the sender of a forwarded get
+src/by_query/pace.rs	new		shared document allowance across background slices with interruptible page waits
+src/by_query/tasks/rethrottle.rs	new		owner-local by-query rate updates under the running task lock
 src/by_query/mod.rs	new		delete-by-query over a writer role, the search behind a trait; the Java shell runs it in its ops package
 src/by_query/change.rs	new		the conditional delete a by-query walk makes, through the bulk machinery
 src/by_query/params.rs	new		the request body and parameters of a delete by query
@@ -203,6 +205,8 @@ src/pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverl
 src/usage_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/UsageHandler.java@feature/serverlessshell	GET /_serverless/usage: node id, clock, and each index's cost units, requests and bytes
 src/route_util/catalog_page.rs	new		Stateless catalog pagination scoped to the REST path and repository
 src/index_route/catalog.rs	new		Root mapping and settings projections over bounded descriptor pages
+src/snapshot_route/clone.rs	new		verify a protected shallow copy against live commits before publishing it
+src/snapshot_restore_route/clone.rs	new		independent single shard copy with explicit byte and file ceilings
 src/snapshot_route/catalog.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestSnapshotAction.java@3.10.0	Bounded CAT snapshot pages over published markers
 src/snapshot_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SnapshotHandler.java	the read-only _snapshot routes over the snapshot reader
 src/snapshot_route/status.rs	new		the stock RestSnapshotsStatusAction paths and parameters over native capture records
@@ -278,6 +282,8 @@ tests/server/alias_route/write_identifiers.rs	new		stock alias identifier socket
 tests/server/security_authz/write_identifiers.rs	new		stock alias identifier socket assertions
 src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
+src/data_stream_route/stats.rs	new		paged stream aggregates from live commits without per-shard background updates
+src/data_stream_route/modify.rs	new		one native backing namespace per stream membership change
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper
 src/data_stream_route/read.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetDataStreamAction.java@3.10.0	bounded data stream inventory reads with backing and template names
 src/data_stream_route/selection.rs	new		stock data stream index selector and validation behavior

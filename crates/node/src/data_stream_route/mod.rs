@@ -21,9 +21,11 @@ use crate::index_delete::DeleteService;
 use crate::index_route::IndexService;
 use crate::route_util::refuse;
 
+mod modify;
 mod read;
 mod render;
 mod selection;
+mod stats;
 
 /// Query parameters a request accepts and has nothing to do for.
 const PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"];
@@ -289,6 +291,28 @@ fn read_failed(e: MetaError) -> RestError {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: Arc<DataStreamService>) -> Result<Router, RouteError> {
+    let modify = Arc::clone(&service);
+    let mut router = router.route(
+        Method::Post,
+        "/_data_stream/_modify",
+        PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| modify.modify(req, resp),
+    )?;
+    for path in ["/_data_stream/_stats", "/_data_stream/{name}/_stats"] {
+        let stats = Arc::clone(&service);
+        router = router.route(
+            Method::Get,
+            path,
+            &[
+                "size",
+                "next_token",
+                "human",
+                "cluster_manager_timeout",
+                "master_timeout",
+            ],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| stats.stats(req, resp),
+        )?;
+    }
     let (put, get, del) = (
         Arc::clone(&service),
         Arc::clone(&service),

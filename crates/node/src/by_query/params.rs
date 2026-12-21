@@ -39,6 +39,7 @@ pub(super) struct Params {
     pub reindex: Option<ReindexTarget>,
     /// `wait_for_completion=false`: run as a task.
     pub background: bool,
+    pub rate: u32,
     /// `routing` of a delete or update by query: the shards its search visits.
     pub routing: Option<String>,
     /// A reindex's `slices`: how many walks run at once; 0 is `auto`.
@@ -124,7 +125,8 @@ impl Params {
                 }
             },
         };
-        if req.param("requests_per_second").is_some_and(|v| v != "-1") {
+        let rate = super::pace::rate(req.param("requests_per_second").as_deref().unwrap_or("-1"))?;
+        if !background && rate != 0 {
             return Err(unsupported("throttling"));
         }
         let in_body = match (mode, value.get("max_docs")) {
@@ -169,6 +171,7 @@ impl Params {
                 scripts,
             )?;
             params.slices = slices;
+            params.rate = rate;
             return Ok(params);
         }
         let query = match value.get("query") {
@@ -190,6 +193,7 @@ impl Params {
             script,
             reindex: None,
             background,
+            rate,
             routing: req.param("routing").map(std::borrow::Cow::into_owned), // ALLOC: one small string.
             slices: 1,
         })
@@ -259,6 +263,7 @@ impl Params {
                 create,
             }),
             background,
+            rate: 0,
             routing: None,
             slices: 1,
         })

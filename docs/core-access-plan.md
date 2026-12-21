@@ -1,5 +1,7 @@
 # Core REST prerequisites for items 15–21
 
+[Delivered operations and remaining limits for 15, 16, 18, 20 and 21](bounded-admin.md). The earlier assessment below records the original gaps and longer-term prerequisites. The linked API guide supersedes those delivery decisions.
+
 The [original inventory](core-rest-plan.md) counts path shapes. This plan
 separates observable lag from loss of data or ownership. Numbers in the
 future designs below are proposed ceilings, not measurements.

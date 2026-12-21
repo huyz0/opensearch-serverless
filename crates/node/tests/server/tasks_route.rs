@@ -4,6 +4,8 @@
 // ARITH: offsets into a reply are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
 
+mod rethrottle;
+
 use std::time::{Duration, Instant};
 
 use super::by_query_rig::{QUERY, Rig, call, call_as, put, requests, rig, source_of};
