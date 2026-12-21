@@ -28,6 +28,7 @@ pub(super) struct Plan {
     action: &'static str,
     description: String,
     background: bool,
+    rate: u32,
     job: Job,
 }
 
@@ -55,6 +56,7 @@ impl ByQueryService {
             action: DELETE_ACTION,
             description: format!("delete-by-query [{index}]"), // ALLOC: one description.
             background: params.background,
+            rate: params.rate,
             job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
                 let shards: Vec<u32> = super::uri_query::shards(&info, params.routing.as_deref());
@@ -63,6 +65,7 @@ impl ByQueryService {
                     budget: &me.budget,
                     index: &index,
                     query: &params.query,
+                    pace: &progress.pace,
                     cancel,
                 };
                 let mut ids = IdGenerator::new(0, me.address);
@@ -76,7 +79,7 @@ impl ByQueryService {
                 )?;
                 Ok(response::mark_cancelled(
                     cancel,
-                    response::render(&outcome, &index, took(started)),
+                    response::render(&outcome, &index, took(started), &progress.pace),
                 ))
             }),
         })
@@ -100,6 +103,7 @@ impl ByQueryService {
             action: UPDATE_ACTION,
             description: format!("update-by-query [{index}]"), // ALLOC: one description.
             background: params.background,
+            rate: params.rate,
             job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
                 let Some(script) = params.script.as_ref() else {
@@ -111,6 +115,7 @@ impl ByQueryService {
                     budget: &me.budget,
                     index: &index,
                     query: &params.query,
+                    pace: &progress.pace,
                     cancel,
                 };
                 let mut ids = IdGenerator::new(0, me.address);
@@ -125,7 +130,13 @@ impl ByQueryService {
                 let counts = (change.updated, change.deleted);
                 Ok(response::mark_cancelled(
                     cancel,
-                    response::render_update(&outcome, &index, took(started), counts),
+                    response::render_update(
+                        &outcome,
+                        &index,
+                        took(started),
+                        counts,
+                        &progress.pace,
+                    ),
                 ))
             }),
         })
@@ -169,6 +180,7 @@ impl ByQueryService {
             action: REINDEX_ACTION,
             description,
             background: params.background,
+            rate: params.rate,
             job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
                 let Some(target) = params.reindex.as_ref() else {
@@ -180,6 +192,7 @@ impl ByQueryService {
                     budget: &me.budget,
                     index: &target.source,
                     query: &params.query,
+                    pace: &progress.pace,
                     cancel,
                 };
                 let settings = (me.reindex_settings)();
@@ -206,7 +219,6 @@ impl ByQueryService {
                         script: params.script.as_ref(),
                         settings,
                         address: me.address,
-                        cancel,
                         progress,
                     };
                     let done = run.run(workers)?;
@@ -242,6 +254,7 @@ impl ByQueryService {
                         &target.dest,
                         took(started),
                         (counts, retries),
+                        &progress.pace,
                     ),
                 ))
             }),
@@ -266,6 +279,7 @@ impl ByQueryService {
         let slot = Slot::new(Arc::clone(&self.tasks), id, now_millis);
         let job = plan.job;
         let progress = self.tasks.progress_of(id).unwrap_or_default();
+        progress.pace.set(plan.rate, true);
         std::thread::Builder::new()
             .name(String::from("oss-task")) // ALLOC: one name a task.
             .spawn(move || {

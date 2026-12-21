@@ -12,6 +12,7 @@ use oss_coordinator::docs::by_query::Walk;
 /// may mix two documents' counts; a finished task's are consistent.
 #[derive(Debug, Default)]
 pub(in crate::by_query) struct Progress {
+    pub(in crate::by_query) pace: crate::by_query::pace::Pace,
     visited: AtomicU64,
     updated: AtomicU64,
     created: AtomicU64,
@@ -52,7 +53,7 @@ impl Progress {
         let mut out = String::new();
         let _ = write!(
             out,
-            r#"{{"total":{},"updated":{updated},"created":{created},"deleted":{deleted},"batches":{},"version_conflicts":{},"noops":{},"retries":{{"bulk":0,"search":0}},"throttled_millis":0,"requests_per_second":-1.0,"#,
+            r#"{{"total":{},"updated":{updated},"created":{created},"deleted":{deleted},"batches":{},"version_conflicts":{},"noops":{},"retries":{{"bulk":0,"search":0}},"#,
             self.visited.load(Ordering::Relaxed),
             self.batches.load(Ordering::Relaxed),
             self.conflicts.load(Ordering::Relaxed),
@@ -61,7 +62,8 @@ impl Progress {
         if cancelled {
             out.push_str(r#""canceled":"by user request","#);
         }
-        out.push_str(r#""throttled_until_millis":0}"#);
+        out.push_str(&self.pace.fields());
+        out.push('}');
         out
     }
 }

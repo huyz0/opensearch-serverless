@@ -2,6 +2,8 @@
 
 use crate::support;
 
+mod operations;
+
 use std::net::TcpListener;
 use std::sync::Arc;
 

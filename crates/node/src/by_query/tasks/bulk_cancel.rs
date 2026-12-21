@@ -157,6 +157,9 @@ impl Tasks {
             for entry in state.running.iter_mut().filter(|entry| selected(entry)) {
                 entry.cancelled_at.get_or_insert(now);
                 entry.cancel.store(true, Ordering::Relaxed);
+                if let Some(p) = &entry.progress {
+                    p.pace.cancel();
+                }
             }
             let numbers: Vec<u64> = searches.iter().map(|t| t.number).collect(); // ALLOC: one number a search cancelled.
             self.search_cancel(&numbers, viewer, now);

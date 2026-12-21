@@ -7,6 +7,7 @@
 
 mod catalog;
 mod cleanup;
+mod clone;
 mod status;
 
 use std::sync::Arc;
@@ -276,6 +277,15 @@ pub fn routes(
     let router = status::routes(router, service)?;
     let router = catalog::routes(router, service)?;
     let mut router = cleanup::route(router, service)?;
+    if let Some(service) = take {
+        let service = Arc::clone(service);
+        router = router.route(
+            Method::Put,
+            "/_snapshot/{repo}/{name}/_clone/{target}",
+            &["master_timeout", "cluster_manager_timeout"],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.clone_snapshot(req, resp),
+        )?;
+    }
     for path in [
         "/_snapshot",
         "/_snapshot/{repo}",

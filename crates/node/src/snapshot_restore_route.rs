@@ -7,6 +7,7 @@
 //! the steps against the store `oss_meta::SnapshotRestorer`'s; this is the
 //! order they run in, and the cleanup when one fails.
 
+mod clone;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
@@ -420,6 +421,7 @@ pub fn refused_routes(router: Router) -> Result<Router, RouteError> {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: Arc<SnapshotRestoreService>) -> Result<Router, RouteError> {
+    let router = clone::routes(router, &service)?;
     router.route(
         Method::Post,
         "/_snapshot/{repo}/{name}/_restore",

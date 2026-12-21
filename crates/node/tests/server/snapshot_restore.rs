@@ -5,6 +5,7 @@
 // The fixtures the Java reads are a few hundred bytes.
 #![allow(clippy::disallowed_methods)]
 
+mod clones;
 use crate::support;
 
 use std::net::TcpListener;

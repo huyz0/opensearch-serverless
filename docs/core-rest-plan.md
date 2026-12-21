@@ -1,5 +1,7 @@
 # Core OpenSearch REST compatibility delivery plan
 
+[Delivered operations and remaining limits for 15, 16, 18, 20 and 21](bounded-admin.md). The earlier assessment below records the original gaps and longer-term prerequisites. The linked API guide supersedes those delivery decisions.
+
 ## Scope and evidence
 
 The baseline is serverless `f2015f197` and [OpenSearch 3.10 at 8f41a7a](https://github.com/opensearch-project/OpenSearch/tree/8f41a7a09efd4fc25dfb52f8fa392a1bb930c260/rest-api-spec/src/main/resources/rest-api-spec/api).

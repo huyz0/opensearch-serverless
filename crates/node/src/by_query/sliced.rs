@@ -3,7 +3,6 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
 
 use oss_coordinator::docs::by_query::{Source, Walk, walk_observed};
 use oss_rest::RestError;
@@ -16,9 +15,6 @@ use super::tasks::Progress;
 use crate::update_body::ScriptDef;
 use crate::writer::WriterRole;
 use oss_writer::bulk::IndexInfo;
-
-/// How often the run looks at the task's cancel flag.
-const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 /// What a reindex needs besides its source, which every worker shares.
 pub(super) struct Run<'a, S: Source<Error = RestError> + Sync> {
@@ -35,8 +31,6 @@ pub(super) struct Run<'a, S: Source<Error = RestError> + Sync> {
     pub settings: ReindexSettings,
     /// The node address its ids carry.
     pub address: [u8; 6],
-    /// The task's own cancel flag.
-    pub cancel: &'a AtomicBool,
     pub progress: &'a Progress,
 }
 
@@ -74,7 +68,7 @@ impl<S: Source<Error = RestError> + Sync> Run<'_, S> {
     pub(super) fn run(&self, workers: usize) -> Result<Done, RestError> {
         // The workers' own stop flag: set by a cancel or by a failing
         // worker, so a failure is not reported as a user's cancel.
-        let stop = AtomicBool::new(false);
+        let stop = &self.progress.pace.stopped;
         let next = AtomicUsize::new(0);
         // ALLOC: one slot a worker, at most `max_slices`.
         let seen = Mutex::new(vec![(Walk::empty(), (0, 0, 0)); workers]);
@@ -82,16 +76,10 @@ impl<S: Source<Error = RestError> + Sync> Run<'_, S> {
             // ALLOC: one handle a worker.
             let handles: Vec<_> = (0..workers)
                 .map(|i| {
-                    let (stop, next, seen) = (&stop, &next, &seen);
+                    let (stop, next, seen) = (stop, &next, &seen);
                     scope.spawn(move || self.worker(i, stop, next, seen))
                 })
                 .collect();
-            while handles.iter().any(|h| !h.is_finished()) {
-                if self.cancel.load(Ordering::Relaxed) {
-                    stop.store(true, Ordering::Relaxed);
-                }
-                std::thread::sleep(CANCEL_POLL);
-            }
             handles
                 .into_iter()
                 .map(|h| {
@@ -128,6 +116,7 @@ impl<S: Source<Error = RestError> + Sync> Run<'_, S> {
         next: &AtomicUsize,
         seen: &Mutex<Vec<Seen>>,
     ) -> Part {
+        let _guard = super::pace::StopOnPanic(&self.progress.pace);
         let seed = u32::try_from(index).unwrap_or(0);
         let mut ids = IdGenerator::new(seed, self.address);
         let mut change = ReindexChange::new(
@@ -181,13 +170,13 @@ impl<S: Source<Error = RestError> + Sync> Run<'_, S> {
                     let aborted = walk.aborted_on.is_some();
                     part.walk.absorb(&walk);
                     if aborted {
-                        stop.store(true, Ordering::Relaxed);
+                        self.progress.pace.cancel();
                         break;
                     }
                 }
                 Err(e) => {
                     part.error = Some(e);
-                    stop.store(true, Ordering::Relaxed);
+                    self.progress.pace.cancel();
                     break;
                 }
             }

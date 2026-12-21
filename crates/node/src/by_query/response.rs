@@ -1,5 +1,6 @@
 //! The answer to a delete-by-query, as OpenSearch writes it.
 
+use super::pace::Pace;
 use std::fmt::Write as _;
 
 use oss_coordinator::docs::by_query::Walk;
@@ -7,8 +8,8 @@ use oss_doc::mapping::json::write_str;
 
 /// The status and body for a finished walk: 200, or 409 when it aborted on
 /// a conflict.
-pub(super) fn render(walk: &Walk, index: &str, took_millis: u64) -> (u16, String) {
-    render_counts(walk, index, took_millis, None)
+pub(super) fn render(walk: &Walk, index: &str, took_millis: u64, pace: &Pace) -> (u16, String) {
+    render_counts(walk, index, took_millis, None, pace)
 }
 
 /// [`render`] for an update by query, which counts `updated` and `deleted`
@@ -18,8 +19,9 @@ pub(super) fn render_update(
     index: &str,
     took_millis: u64,
     counts: (u64, u64),
+    pace: &Pace,
 ) -> (u16, String) {
-    render_counts(walk, index, took_millis, Some(counts))
+    render_counts(walk, index, took_millis, Some(counts), pace)
 }
 
 /// [`render`] for a reindex: `counts` is `(created, updated, deleted)`.
@@ -28,6 +30,7 @@ pub(super) fn render_reindex(
     index: &str,
     took_millis: u64,
     (counts, retries): ((u64, u64, u64), u64),
+    pace: &Pace,
 ) -> (u16, String) {
     let (created, updated, deleted) = counts;
     render_with(
@@ -36,6 +39,7 @@ pub(super) fn render_reindex(
         took_millis,
         format!(r#""updated":{updated},"created":{created},"deleted":{deleted}"#),
         retries,
+        pace,
     )
 }
 
@@ -44,12 +48,13 @@ fn render_counts(
     index: &str,
     took_millis: u64,
     update: Option<(u64, u64)>,
+    pace: &Pace,
 ) -> (u16, String) {
     let counts = match update {
         Some((updated, deleted)) => format!(r#""updated":{updated},"deleted":{deleted}"#),
         None => format!(r#""deleted":{}"#, walk.changed),
     };
-    render_with(walk, index, took_millis, counts, 0)
+    render_with(walk, index, took_millis, counts, 0, pace)
 }
 
 fn render_with(
@@ -58,13 +63,18 @@ fn render_with(
     took_millis: u64,
     counts: String,
     bulk_retries: u64,
+    pace: &Pace,
 ) -> (u16, String) {
     // ALLOC: one small body a request, bounded by the id and message.
     let mut out = String::new();
     let _ = write!(
         out,
-        r#"{{"took":{took_millis},"timed_out":false,"total":{},{counts},"batches":{},"version_conflicts":{},"noops":{},"retries":{{"bulk":{bulk_retries},"search":0}},"throttled_millis":0,"requests_per_second":-1.0,"throttled_until_millis":0,"failures":["#,
-        walk.visited, walk.batches, walk.conflicts, walk.noops,
+        r#"{{"took":{took_millis},"timed_out":false,"total":{},{counts},"batches":{},"version_conflicts":{},"noops":{},"retries":{{"bulk":{bulk_retries},"search":0}},{},"failures":["#,
+        walk.visited,
+        walk.batches,
+        walk.conflicts,
+        walk.noops,
+        pace.fields(),
     );
     let mut status = 200;
     if let (Some(id), Some(message)) = (&walk.aborted_on, &walk.conflict) {

@@ -10,17 +10,22 @@ pub(crate) struct Cursor {
     scope: String,
 }
 
+pub(crate) fn unscoped(req: &Request<'_>) -> Result<(), RestError> {
+    if req.index_map().is_some() || !matches!(req.tenant(), oss_rest::RequestedTenant::Absent) {
+        return Err(RestError::exception(
+            403,
+            Exception::new(
+                "security_exception",
+                "catalog walks require an unscoped administrator",
+            ),
+        ));
+    }
+    Ok(())
+}
+
 impl Cursor {
     pub(crate) fn read(req: &mut Request<'_>) -> Result<Self, RestError> {
-        if req.index_map().is_some() || !matches!(req.tenant(), oss_rest::RequestedTenant::Absent) {
-            return Err(RestError::exception(
-                403,
-                Exception::new(
-                    "security_exception",
-                    "catalog walks require an unscoped administrator",
-                ),
-            ));
-        }
+        unscoped(req)?;
         // ALLOC: token, decoded selectors and at most MAX raw keys.
         let bytes = req
             .raw_path()

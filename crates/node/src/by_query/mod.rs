@@ -8,6 +8,7 @@
 
 mod change;
 mod node_selectors;
+mod pace;
 mod params;
 mod plan;
 mod reindex;
@@ -52,6 +53,7 @@ struct QuerySource<'a> {
     query: &'a str,
     /// Set by a cancel: the walk then finds nothing more and ends.
     cancel: &'a AtomicBool,
+    pace: &'a pace::Pace,
 }
 
 impl Source for QuerySource<'_> {
@@ -62,7 +64,7 @@ impl Source for QuerySource<'_> {
         Self: 'a;
 
     fn newest(&self, shard: u32) -> Result<Option<i64>, RestError> {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.cancel.load(Ordering::Relaxed) || self.pace.stopped.load(Ordering::Relaxed) {
             return Ok(None);
         }
         self.matches.newest(self.index, shard, self.query)
@@ -75,11 +77,18 @@ impl Source for QuerySource<'_> {
         after: Option<i64>,
         size: usize,
     ) -> Result<Vec<Hit>, RestError> {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.cancel.load(Ordering::Relaxed) || self.pace.stopped.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
-        self.matches
-            .page(self.index, shard, self.query, up_to, after, size)
+        self.pace.wait(self.cancel);
+        if self.cancel.load(Ordering::Relaxed) || self.pace.stopped.load(Ordering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        let hits = self
+            .matches
+            .page(self.index, shard, self.query, up_to, after, size)?;
+        self.pace.charge(hits.len());
+        Ok(hits)
     }
 
     fn admit(&self, bytes: u64) -> Result<Grant, RestError> {
@@ -167,6 +176,7 @@ fn missing(index: &str) -> RestError {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, RouteError> {
+    let router = tasks::rethrottle::routes(router, &service)?;
     let updates = Arc::clone(&service);
     let reindexes = Arc::clone(&service);
     let router = router

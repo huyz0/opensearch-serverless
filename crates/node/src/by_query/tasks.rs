@@ -445,6 +445,9 @@ impl Tasks {
         };
         entry.cancelled_at.get_or_insert(now);
         entry.cancel.store(true, Ordering::Relaxed);
+        if let Some(p) = &entry.progress {
+            p.pace.cancel();
+        }
         let mut out = String::from(r#"{"nodes":{"#);
         write_str(&mut out, &self.node);
         out.push_str(":{");
@@ -482,6 +485,7 @@ mod answer;
 pub(super) mod bulk_cancel;
 mod limit;
 mod progress;
+pub(super) mod rethrottle;
 mod searches;
 mod slot;
 mod text;
