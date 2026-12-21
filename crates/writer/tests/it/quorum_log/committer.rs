@@ -17,7 +17,7 @@ use crate::common::emulated;
 pub(super) struct CRig {
     pub(super) rig: Rig,
     pub(super) store: Arc<oss_blob::Emulator>,
-    pub(super) committer: NodeLogCommitter,
+    pub(super) committer: Arc<NodeLogCommitter>,
 }
 
 /// A quorum committer over the quorum rig; `rig.log` is a second log on
@@ -34,8 +34,12 @@ pub(super) fn crig(q: oss_writer::log::quorum::QuorumConfig, c: CommitterConfig)
         log,
     } = rig(q);
     let (store, node_log) = emulated();
-    let committer =
-        NodeLogCommitter::quorum(node_log, log, Box::new(Arc::new(Admission::default())), c);
+    let committer = Arc::new(NodeLogCommitter::quorum(
+        node_log,
+        log,
+        Box::new(Arc::new(Admission::default())),
+        c,
+    ));
     let reader = oss_writer::log::quorum::QuorumLog::new(
         "reader",
         "t/",

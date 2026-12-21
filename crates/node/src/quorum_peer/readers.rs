@@ -68,7 +68,9 @@ impl QuorumReaders {
         let source = if writer == self.me {
             let own = Arc::clone(&self.own);
             // ALLOC: one closure, the reader of this node's own log.
-            source.with_own(Box::new(move |nonce| own.quorum_wrote(nonce)))
+            source
+                .with_own(Box::new(move |nonce| own.quorum_wrote(nonce)))
+                .with_own_copy(self.own.quorum_own_copy(forced_warning(&self.me)))
         } else {
             source
         };
@@ -82,4 +84,20 @@ impl QuorumReaders {
         // ALLOC: one factory, once a node.
         Box::new(move |writer| Ok(Some(self.of(writer))))
     }
+}
+
+/// Warns of each of node `me`'s epochs its take closed on the own copy's
+/// proof alone (docs/specs/ebs-own-force-close).
+fn forced_warning(me: &str) -> Box<dyn Fn(u64, Option<u64>) + Send + Sync> {
+    // ALLOC: one node id, the reader of this node's own log.
+    let me = me.to_owned();
+    // ALLOC: one closure, the reader of this node's own log.
+    Box::new(move |epoch, last| {
+        oss_obs::warn!(
+            "quorum log epoch closed on the own copy alone",
+            writer = me.as_str(),
+            epoch = epoch,
+            last = last.map_or(-1, |l| i64::try_from(l).unwrap_or(i64::MAX)),
+        );
+    })
 }

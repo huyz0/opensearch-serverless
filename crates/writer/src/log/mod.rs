@@ -34,7 +34,7 @@ pub use hedge::{HedgeOutcome, Spawn, ThreadPerPut};
 pub use keeper::{LeaseKeeper, LeaseWrite, RenewError};
 pub use store::{HEADER_PROBE_BYTES, MAX_READ_BYTES, NodeLogStore};
 pub use takeover::{
-    BodyCache, Forgot, LeaseReader, MAX_REFENCES, NodeLogTakeover, OwnEpochs, QuorumReads,
+    BodyCache, Forgot, LeaseReader, MAX_REFENCES, NodeLogTakeover, OwnCopy, OwnEpochs, QuorumReads,
     QuorumSource, SealTimeout, TakeoverError,
 };
 

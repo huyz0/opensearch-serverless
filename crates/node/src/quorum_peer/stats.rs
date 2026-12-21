@@ -49,7 +49,7 @@ pub fn section(
     let mut out = String::with_capacity(512);
     let _ = write!(
         out,
-        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"rolled_held\":{},\"rolled_idle\":{},\"rolled_reopen\":{},\"degraded\":{{\"opens\":{},\"rolls\":{},\"returns\":{},\"last_open\":{}}},\"unpublished\":{{\"held_bytes\":{},\"refused_shard\":{},\"refused_node\":{},\"after_roll\":{{\"forced\":{},\"published\":{},\"failed\":{},\"waiting\":{}}}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
+        "\"writer\":{{\"epochs_opened\":{},\"refused\":{{\"not_ready\":{},\"previous\":{},\"zones\":{},\"register\":{},\"terminal\":{}}},\"landed\":{},\"unknown\":{},\"ended\":{},\"closed\":{},\"epochs_held\":{},\"forgotten\":{},\"rolled\":{},\"roll_skipped\":{{\"no_set\":{},\"bound\":{}}},\"rolled_held\":{},\"rolled_idle\":{},\"rolled_reopen\":{},\"closed_own_forced\":{},\"degraded\":{{\"opens\":{},\"rolls\":{},\"returns\":{},\"last_open\":{}}},\"unpublished\":{{\"held_bytes\":{},\"refused_shard\":{},\"refused_node\":{},\"after_roll\":{{\"forced\":{},\"published\":{},\"failed\":{},\"waiting\":{}}}}},\"resent\":{},\"peers_lost\":{},\"peers_skipped\":{},\"acks\":{{\"one\":{},\"two\":{}}},\"terminal\":{}}}",
         w.epochs_opened,
         w.refused_not_ready,
         w.refused_previous,
@@ -68,6 +68,7 @@ pub fn section(
         w.rolled_held,
         w.rolled_idle,
         w.rolled_reopen,
+        w.closed_own_forced,
         w.degraded_opens,
         w.degraded_rolls,
         w.degraded_returns,

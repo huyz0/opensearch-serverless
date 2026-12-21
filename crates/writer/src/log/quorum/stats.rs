@@ -58,6 +58,10 @@ pub struct QuorumStats {
     /// Epochs rolled so a shard of this process could reopen from its own
     /// log (counted in `rolled` too).
     pub rolled_reopen: u64,
+    /// Earlier epochs of a previous process closed on the own copy's proof
+    /// alone, no seal quorum answering (docs/specs/ebs-own-force-close;
+    /// counted in `closed` too).
+    pub closed_own_forced: u64,
     /// Epochs opened with both peers in one zone, fewer than two other
     /// zones answering (docs/specs/ebs-zone-loss-writes).
     pub degraded_opens: u64,
@@ -95,6 +99,7 @@ pub(super) struct Counters {
     pub(super) rolled_held: AtomicU64,
     pub(super) rolled_idle: AtomicU64,
     pub(super) rolled_reopen: AtomicU64,
+    pub(super) closed_own_forced: AtomicU64,
     pub(super) degraded_opens: AtomicU64,
     pub(super) degraded_rolls: AtomicU64,
     pub(super) degraded_returns: AtomicU64,
@@ -138,6 +143,7 @@ impl Counters {
             rolled_held: g(&self.rolled_held),
             rolled_idle: g(&self.rolled_idle),
             rolled_reopen: g(&self.rolled_reopen),
+            closed_own_forced: g(&self.closed_own_forced),
             degraded_opens: g(&self.degraded_opens),
             degraded_rolls: g(&self.degraded_rolls),
             degraded_returns: g(&self.degraded_returns),

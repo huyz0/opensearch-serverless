@@ -47,13 +47,15 @@ use oss_quorum_log::{MAX_READ_BYTES, ReadRange, Refusal};
 
 mod choice;
 mod forget;
+mod own_copy;
+pub use own_copy::OwnCopy;
 mod scan;
 pub use forget::Forgot;
 pub(in crate::log) use forget::Judged;
 
 use super::{Fenced, TakeoverError};
 use crate::log::LogError;
-use crate::log::quorum::{CloseConfig, LogPeer, close_epoch};
+use crate::log::quorum::{CloseConfig, LogPeer};
 
 /// The most bytes of whole entries kept at once.
 const MAX_KEPT: usize = 64 << 20;
@@ -120,6 +122,9 @@ pub struct QuorumSource {
     /// For this node's own log: the epochs this process opened, never
     /// closed (D4); open ones are left unread.
     own: Option<OwnEpochs>,
+    /// For this node's own log: its own replica's incarnation, whose proof
+    /// alone closes a previous process's epoch no seal quorum answers.
+    own_copy: Option<OwnCopy>,
     /// The register as the epochs were found in it: its generation tells
     /// whether it moved, and a forget swaps on it.
     seen: Mutex<Option<EnsembleRead>>,
@@ -164,6 +169,7 @@ impl QuorumSource {
             close,
             timeout: None,
             own: None,
+            own_copy: None,
             seen: Mutex::new(None),
             // ALLOC: one entry a closed epoch with entries, at most 64.
             epochs: Mutex::new(BTreeMap::new()),
@@ -360,14 +366,7 @@ impl QuorumSource {
                 highest_seen = Some(top);
             }
             for epoch in open {
-                close_epoch(
-                    &register,
-                    &self.link,
-                    &self.node,
-                    epoch,
-                    self.close_config(),
-                )
-                .map_err(quorum)?;
+                self.close_one(&register, epoch).map_err(quorum)?;
                 self.closed.fetch_add(1, Ordering::Relaxed);
             }
         }
