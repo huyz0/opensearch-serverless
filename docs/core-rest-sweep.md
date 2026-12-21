@@ -12,6 +12,7 @@ authorization, parameter or response parity.
 
 | API | Change | Cost boundary |
 | --- | --- | --- |
+| [Analyze](specs/analyze-builtins/SPEC.md) | Preview simple, whitespace, stop and classic with Lucene token streams. | Global and warm requests add no storage operations. Reuse the open shard for field lookup and charge analyzer scratch to the request. |
 | [Named index metadata](specs/index-metadata-selectors/SPEC.md) | Match star patterns across mapped leaf paths and setting names. Validate boolean flags before lookup. | One descriptor GET for one concrete index. Charge expanded field paths to the request breaker. |
 | [Grok discovery](specs/grok-discovery/SPEC.md) | Serve built-in patterns, optionally sorted, under the stock cluster permission. | Fixed local bank. No storage operations. |
 | [Explain and term vectors](specs/core-document-reads/SPEC.md) | Enforce required routing, including per-item errors. Resolve single-index path aliases for term vectors. Validate URL booleans and support both statistics spellings. | Reuse descriptor parsing, alias resolution and the mapping on the opened shard. No extra lookup per document. |

@@ -31,6 +31,42 @@ fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support:
     support::request(node.addr(), method, target, body.map(str::as_bytes))
 }
 
+#[test]
+fn preview_builtins_keep_index_analyzer_precedence() {
+    let dir = TempDir::new("preview-override");
+    let node = boot(dir.path());
+    let settings = r#"{"settings":{"analysis":{"analyzer":{"classic":{"type":"custom","tokenizer":"keyword"}}}}}"#;
+    let made = call(&node, "PUT", "/a", Some(settings));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let query = r#"{"analyzer":"classic","text":"The Fox"}"#;
+    let reply = call(&node, "POST", "/a/_analyze", Some(query));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(
+        reply.text().contains(r#""token":"The Fox""#),
+        "{}",
+        reply.text()
+    );
+}
+
+#[test]
+fn preview_builtins_resolve_mapped_fields() {
+    let dir = TempDir::new("preview-fields");
+    let node = boot(dir.path());
+    let mapping = r#"{"mappings":{"properties":{"w":{"type":"text","analyzer":"whitespace"},"s":{"type":"text","analyzer":"simple"},"t":{"type":"text","analyzer":"stop"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/a", Some(mapping)).status, 200);
+    for (field, name) in [("w", "whitespace"), ("s", "simple"), ("t", "stop")] {
+        let text = "The Foo-42";
+        let by_field = format!(r#"{{"field":"{field}","text":"{text}"}}"#);
+        let by_name = format!(r#"{{"analyzer":"{name}","text":"{text}"}}"#);
+        let reply = call(&node, "POST", "/a/_analyze", Some(&by_field));
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(
+            reply.text(),
+            call(&node, "GET", "/_analyze", Some(&by_name)).text()
+        );
+    }
+}
+
 // AC-1, AC-2, AC-3, AC-4
 #[test]
 fn builtin_analyzers_index_and_match_with_the_same_terms() {

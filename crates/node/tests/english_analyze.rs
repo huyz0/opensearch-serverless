@@ -35,6 +35,21 @@ fn terms(reply: &support::Reply) -> Vec<String> {
         .collect()
 }
 
+// docs/specs/analyze-builtins AC-3
+#[test]
+fn preview_builtins_charge_explained_bytes_before_expanding() {
+    let rig = rig::rig(None, 512 << 10);
+    let mut query = serde_json::json!({
+        "analyzer":"whitespace","text":vec!["A".repeat(255);160],"explain":true
+    });
+    assert_eq!(call(&rig, "POST", "/_analyze", &query).status, 429);
+    query["attributes"] = serde_json::json!(["positionLength"]);
+    assert_eq!(call(&rig, "POST", "/_analyze", &query).status, 200);
+    query["text"] = serde_json::json!(vec!["\u{1}".repeat(255); 160]);
+    assert_eq!(call(&rig, "POST", "/_analyze", &query).status, 429);
+    assert_eq!(counts(&rig), [0; 7]);
+}
+
 // docs/specs/native-english-analyze AC-1 and AC-4
 #[test]
 fn native_english_keeps_offsets_stop_gaps_and_stemming_through_get_and_post() {

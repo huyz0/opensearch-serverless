@@ -142,7 +142,27 @@ The coordinator also serves `GET|POST /_count` and `GET /_cat/count` across visi
 
 ## `_analyze` on a reader node
 
-`GET|POST /_analyze` and `/{index}/_analyze` with `text` (a string or an array) and `analyzer` of `standard` (the default), `keyword` or `english` answer `tokens` with `token`, `start_offset`, `end_offset`, `type`, `position` and `positionLength` where above 1, carrying positions and offsets across an array as the Java does (position gap 100 with an index, 0 without; offset gap 1) ([analyze-api](specs/analyze-api/SPEC.md)). An index in the path must exist. `field` (over an index) analyses with the field's analyzer, a keyword field's normalizer or the keyword analyzer, and `normalizer` runs one the index defines ([custom-analyzers](specs/custom-analyzers/SPEC.md) AC-13). `explain` answers `detail` stage by stage for a custom analyzer and as one `analyzer` for the others, with `attributes` narrowing each token's extra attributes (AC-21; **Differs:** the attribute set is written from the Java's source, not compared with its output). **Refused** (400 `illegal_argument_exception`): `field` without an index, `explain` with a `field` or a `normalizer`, `attributes` without `explain`, other keys, analyzers other than `standard`, `keyword`, `english` and a declared index pin (the built-ins this node lacks as "not supported"; others as `failed to find [global ]analyzer`), and every URL parameter. **Differs:** the token limit is `index.analyze.max_token_count`'s default of 10,000, not settable, and answers the Java's `IllegalStateException` as a 500 read from `ExceptionsHelper.status`; mapped English indexing and lexical queries already use the shared built-in analyzer factory; the endpoint adds no default or highlight/ranking behavior. Valid `ext_` analyzer pins keep their existing dispatch and unavailable refusals; native `english` never substitutes for `ext_english` ([native-english-analyze](specs/native-english-analyze/SPEC.md)).
+`GET|POST /_analyze` and `/{index}/_analyze` accept a string or array in
+`text`. Built-in analyzers include `standard` (the default), `keyword`,
+`english`, `simple`, `whitespace`, `stop` and `classic`. The last four
+are covered by [built-in previews](specs/analyze-builtins/SPEC.md).
+Classic is available for explicit analysis only. Mapping support is unchanged.
+An index in the path must exist. An index-defined analyzer named `classic`
+takes precedence. Valid `ext_` pins keep their existing dispatch and failures.
+
+The [token response](specs/analyze-api/SPEC.md) includes text, UTF-16
+offsets, type, position and `positionLength` when greater than one.
+Arrays use an offset gap of 1 and a position gap of 100 with an index or
+0 globally. The token limit is fixed at 10,000 and exceeding it returns
+HTTP 500. A mapped `field` selects its analyzer or keyword normalizer
+([custom analyzers](specs/custom-analyzers/SPEC.md)). With `explain`,
+`detail` shows custom stages or a single analyzer. `attributes` filters
+the extra token attributes. Full attribute parity remains unverified.
+
+Unsupported options include `field` without an index, `attributes` without
+`explain`, explaining the built-in lowercase normalizer, unknown body keys
+and analyzer-specific query parameters. Built-in `pattern` and `fingerprint`
+remain unsupported.
 
 ## `_search` on a reader node
 

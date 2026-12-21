@@ -70,7 +70,11 @@ With `reader` and `writer`, `resolve_route` serves `GET /_resolve/index/{index}`
 
 `SearchService::open(index, shard)` opens any shard of an index, one open shard each in the `open_indexes` pool; the HTTP search still serves indexes of one shard ([docs/specs/node-multi-shard-open/SPEC.md](../../docs/specs/node-multi-shard-open/SPEC.md)).
 
-`GET|POST /_analyze` and `/{index}/_analyze` serve the native `english` analyzer, opt-in by name. Valid `ext_` pins keep their existing dispatch and unavailable refusals; native `english` never substitutes for `ext_english`. Native setup is reserved before construction; output retains its per-token charge. Mapped English indexing and lexical queries already use the shared built-in analyzer factory; this endpoint adds no default or highlight/ranking behavior. See [native English analysis](../../docs/specs/native-english-analyze/SPEC.md).
+`GET|POST /_analyze` and `/{index}/_analyze` support
+[simple, whitespace, stop and classic](../../docs/specs/analyze-builtins/SPEC.md)
+alongside standard, keyword and [English](../../docs/specs/native-english-analyze/SPEC.md).
+The reader reserves native analyzer scratch before construction. Index-defined
+analyzers and extension pins keep their existing dispatch.
 
 With `reader` and `writer`, `Assembled::wire_tail` turns the tail overlay on under `serverless.search.tail_overlay.enabled` (on by default): `tail_node::wire` builds the keep, serve, push and flush timer, installs the overlay builder, sets the writer role's `TailSink` and returns the `handlers::Registry` holding the tail fetch and push actions. `tail_node::LeaseWriters` is the `LiveWriters` over the node's leases. Contract: [docs/specs/node-tail-wiring/SPEC.md](../../docs/specs/node-tail-wiring/SPEC.md).
 

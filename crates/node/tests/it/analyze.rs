@@ -122,7 +122,7 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
         "{answer}"
     );
     for body in [
-        r#"{"analyzer":"whitespace","text":"a"}"#,
+        r#"{"analyzer":"fingerprint","text":"a"}"#,
         r#"{"explain":true,"normalizer":"lowercase","text":"a"}"#,
     ] {
         let (status, answer) = analyze(&node, "/_analyze", body);
@@ -136,6 +136,102 @@ fn unknown_analyzers_and_unsupported_keys_are_refused() {
             "{body}: {answer}"
         );
     }
+}
+
+// Stock Lucene analysis-common 10.5.1, using the factories in PreBuiltAnalyzers.
+#[test]
+fn preview_builtins_match_stock_tokens_and_storage_counts() {
+    let node = start();
+    assert_eq!(
+        analyze(&node, "/compat-term/_analyze", r#"{"text":"warm"}"#).0,
+        200
+    );
+    let before = counts(&node.store);
+    for (name, expected) in [
+        (
+            "simple",
+            vec![
+                tok("the", 0, 3, "word", 0),
+                tok("foo", 7, 10, "word", 1),
+                tok("and", 14, 17, "word", 2),
+                tok("u", 18, 19, "word", 3),
+                tok("s", 20, 21, "word", 4),
+                tok("a", 22, 23, "word", 5),
+            ],
+        ),
+        (
+            "whitespace",
+            vec![
+                tok("The", 0, 3, "word", 0),
+                tok("😀", 4, 6, "word", 1),
+                tok("Foo-42", 7, 13, "word", 2),
+                tok("and", 14, 17, "word", 3),
+                tok("U.S.A.", 18, 24, "word", 4),
+            ],
+        ),
+        (
+            "stop",
+            vec![
+                tok("foo", 7, 10, "word", 1),
+                tok("u", 18, 19, "word", 3),
+                tok("s", 20, 21, "word", 4),
+            ],
+        ),
+        (
+            "classic",
+            vec![
+                tok("foo-42", 7, 13, "<NUM>", 1),
+                tok("usa", 18, 24, "<ACRONYM>", 3),
+            ],
+        ),
+    ] {
+        let query = format!(r#"{{"analyzer":"{name}","text":"The 😀 Foo-42 and U.S.A."}}"#);
+        for (method, path) in [
+            ("GET", "/_analyze"),
+            ("POST", "/_analyze"),
+            ("POST", "/compat-term/_analyze"),
+        ] {
+            let reply = request(node.addr(), method, path, Some(query.as_bytes()));
+            assert_eq!(reply.status, 200, "{name}: {}", reply.text());
+            assert_eq!(reply.text(), tokens(&expected), "{name}");
+        }
+        let detail = format!(
+            r#"{{"analyzer":"{name}","text":"Foo","explain":true,"attributes":["bytes"]}}"#
+        );
+        let (status, text) = analyze(&node, "/_analyze", &detail);
+        assert_eq!(status, 200, "{text}");
+        let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["detail"]["custom_analyzer"], false);
+        let shown = &result["detail"]["analyzer"];
+        assert_eq!(shown["name"], name);
+        assert_eq!(
+            shown["tokens"][0]["bytes"],
+            if name == "whitespace" {
+                "[46 6f 6f]"
+            } else {
+                "[66 6f 6f]"
+            }
+        );
+    }
+    assert_eq!(counts(&node.store), before);
+}
+
+#[test]
+fn preview_builtins_keep_stop_gaps_and_limits() {
+    let node = start();
+    let query = r#"{"analyzer":"stop","text":["Fox and","the Cat"]}"#;
+    for (path, pos) in [("/_analyze", 3), ("/compat-term/_analyze", 103)] {
+        assert_eq!(
+            analyze(&node, path, query).1,
+            tokens(&[tok("fox", 0, 3, "word", 0), tok("cat", 12, 15, "word", pos)])
+        );
+    }
+    assert_eq!(analyze(&node, "/absent/_analyze", query).0, 404);
+    let over = format!(
+        r#"{{"analyzer":"whitespace","text":"{}"}}"#,
+        "a ".repeat(10_001)
+    );
+    assert_eq!(analyze(&node, "/_analyze", &over).0, 500);
 }
 
 // AC-21

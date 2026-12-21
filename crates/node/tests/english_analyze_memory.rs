@@ -6,7 +6,7 @@ mod rig;
 mod support;
 
 use oss_blob::BlobStore;
-use oss_node::search_modules::native_english::SETUP_BYTES;
+use oss_node::search_modules::native_english::{CLASSIC_SETUP_BYTES, SETUP_BYTES};
 use oss_testkit::{CountingAllocator, PeakWindow, counting_allocator};
 
 #[global_allocator]
@@ -49,6 +49,35 @@ fn cold_and_warm_english_http_setup_fit_the_fixed_reservation() {
         "actual setup needs {peak} but reserved {SETUP_BYTES}"
     );
     drop(padding);
+    // Use the same process-wide allocator serially. Include classic's
+    // lazy table load and a skipped token beyond the initial scanner size.
+    for (name, text, limit) in [
+        ("simple", "Fox-42".to_owned(), SETUP_BYTES),
+        ("whitespace", "Fox-42".to_owned(), SETUP_BYTES),
+        ("stop", "The Fox".to_owned(), SETUP_BYTES),
+        ("classic", "U.S.A.".to_owned(), CLASSIC_SETUP_BYTES),
+        (
+            "classic",
+            "X".repeat(131_073),
+            CLASSIC_SETUP_BYTES + 9 * 131_073,
+        ),
+    ] {
+        let input = serde_json::json!({"analyzer": name,"text":text}).to_string();
+        let gap = ALLOC.max_allocated().saturating_sub(ALLOC.allocated());
+        let padding = vec![0_u8; gap.saturating_add(4096)];
+        let window = PeakWindow::start(&ALLOC);
+        let reply = support::request(
+            rig.server.local_addr(),
+            "POST",
+            "/_analyze",
+            Some(input.as_bytes()),
+        );
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let peak = window.peak_bytes();
+        eprintln!("{name} peak {peak}, bound {limit}");
+        assert!(peak <= limit, "{name}: {peak} exceeds {limit}");
+        drop(padding);
+    }
     large_input_growth_stays_within_actual_request_reservations(&rig);
 }
 
