@@ -1020,6 +1020,7 @@ src/disk_class_tests.rs	new		tests of the disk class: watermark parsing, orderin
 src/disk_shed.rs	new		a holder past the high disk mark sheds idle held shards each settings poll, stopping on the raw class (docs/specs/ebs-disk-shed)
 src/disk_shed_tests.rs	new		tests of the shed tick and its settings
 src/copy_gate/holder.rs	new		asking one holder for one commit, whole or increment
+src/copy_gate/infeasible.rs	new		a warning, at most once a minute a node, that a commit found too few holders, with the count of full disks; no Java counterpart
 src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment or nothing
 src/copy_gate/release.rs	new		after a published commit, one release to each remembered holder the gate did not ask
 src/copy_gate/slots.rs	new		the bound on confirm calls in flight across the node

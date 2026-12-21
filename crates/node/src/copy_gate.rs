@@ -22,6 +22,7 @@ mod config;
 mod cooling;
 mod found_none;
 mod holder;
+mod infeasible;
 mod keep;
 mod link;
 mod older;
@@ -410,6 +411,12 @@ impl CopyGate for ShardGate {
         let feasible = enough_with(rule, writer, &would, &leases, at);
         if !feasible {
             g.stats.infeasible.fetch_add(1, Ordering::Relaxed);
+            infeasible::warn(
+                &g.stats.infeasible_warned_at,
+                at,
+                &leases,
+                (ranked.len(), ask.len()),
+            );
             self.note_unready();
         }
         feasible
