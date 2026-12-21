@@ -309,7 +309,7 @@ pub fn request_with(
     auth: Option<&str>,
     headers: &[(&str, &str)],
 ) -> Reply {
-    let raw = exchange(addr, method, target, body, auth, headers);
+    let raw = exchange(addr, method, target, body, auth, headers).expect("send request");
     parse(&raw, method == "HEAD")
 }
 
@@ -321,8 +321,16 @@ pub fn try_request(
     target: &str,
     body: Option<&[u8]>,
 ) -> Option<Reply> {
-    let raw = exchange(addr, method, target, body, None, &[]);
+    let raw = exchange(addr, method, target, body, None, &[]).expect("send request");
     try_parse(&raw, method == "HEAD")
+}
+
+/// A starting node may refuse the connection or close it before replying.
+pub fn health_ready(addr: SocketAddr) -> bool {
+    exchange(addr, "GET", "/_cluster/health", None, None, &[])
+        .ok()
+        .and_then(|raw| try_parse(&raw, false))
+        .is_some_and(|reply| reply.status == 200)
 }
 
 /// Sends one request and reads what comes back until the connection closes.
@@ -333,8 +341,8 @@ fn exchange(
     body: Option<&[u8]>,
     auth: Option<&str>,
     headers: &[(&str, &str)],
-) -> Vec<u8> {
-    let mut s = TcpStream::connect(addr).expect("connects");
+) -> std::io::Result<Vec<u8>> {
+    let mut s = TcpStream::connect(addr)?;
     // A measurement over a large corpus can answer a refresh slowly.
     let wait = std::env::var("TEST_READ_TIMEOUT_SECS")
         .ok()
@@ -362,7 +370,7 @@ fn exchange(
         ));
     }
     head.push_str("\r\n");
-    s.write_all(head.as_bytes()).expect("sends head");
+    s.write_all(head.as_bytes())?;
     if let Some(b) = body {
         // A server that answers before the body ends closes its side; the
         // reply is still there to read.
@@ -376,7 +384,7 @@ fn exchange(
             Ok(n) => raw.extend_from_slice(&buf[..n]),
         }
     }
-    raw
+    Ok(raw)
 }
 
 fn parse(raw: &[u8], head_only: bool) -> Reply {

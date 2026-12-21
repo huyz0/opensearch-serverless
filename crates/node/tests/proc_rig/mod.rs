@@ -104,9 +104,7 @@ pub fn spawn_in(cluster: &Cluster, id: &str, zone: &str, procs: Option<&std::pat
         if let Some(status) = proc.child.try_wait().expect("check node status") {
             panic!("{id} exited at start ({status}), HTTP {http}, transport {transport}");
         }
-        std::net::TcpStream::connect(http).is_ok()
-            && suite_rig::support::try_request(http, "GET", "/_cluster/health", None)
-                .is_some_and(|r| r.status == 200)
+        suite_rig::support::health_ready(http)
     });
     proc
 }
