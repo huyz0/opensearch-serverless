@@ -90,7 +90,12 @@ fn a_field_mapping_read_names_the_fields_and_refuses_what_it_cannot_serve() {
         "/places/_mapping/field/title?include_defaults=true",
         None,
     );
-    assert_eq!(r.status, 400, "{}", r.text());
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(
+        r.text().contains(r#""ignore_above":2147483647"#),
+        "{}",
+        r.text()
+    );
     let r = cluster.call(0, "GET", "/places/_mapping/field/l*?include_defaults", None);
     assert_eq!(r.status, 200, "{}", r.text());
     assert!(r.text().contains(r#""doc_values":true"#), "{}", r.text());

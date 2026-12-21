@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use oss_coordinator::indices::admin::check_name;
+use oss_doc::mapping::{FieldType, Leaf, Value as Param};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Map, Value};
 
@@ -23,29 +24,72 @@ const GET_PARAMS: &[&str] = &[
     "include_type_name",
 ];
 
-/// The parameters of a `geo_point` the Java prints with `include_defaults`,
-/// and what each is when the mapping leaves it out (keys come out sorted).
-fn geo_point_defaults(stored: &Map<String, Value>) -> Map<String, Value> {
-    // ALLOC: one field's rendering.
-    let mut out = Map::new();
-    out.insert("type".into(), "geo_point".into());
-    for (key, default) in [
-        ("boost", Value::from(1.0)),
-        ("index", Value::Bool(true)),
-        ("doc_values", Value::Bool(true)),
-        ("store", Value::Bool(false)),
-        ("meta", Value::Object(Map::new())),
-        ("ignore_malformed", Value::Bool(false)),
-        ("ignore_z_value", Value::Bool(true)),
-    ] {
-        out.insert(key.into(), stored.get(key).cloned().unwrap_or(default));
+/// Room per rendered definition for the mapper table, JSON map nodes,
+/// parameter names and serialized defaults. Stored values are charged
+/// against the descriptor separately.
+const DEFAULT_BYTES: usize = 8192;
+
+/// Project the mapper's parameter table onto a response copy. Parameters
+/// that inherit values follow table order, just as in TextParams.Analyzers.
+fn fill_defaults(
+    out: &mut Map<String, Value>,
+    reserve: &mut impl FnMut(usize) -> Result<(), RestError>,
+) -> Result<(), RestError> {
+    let name = out.get("type").and_then(Value::as_str).unwrap_or_default();
+    let ty = match name {
+        "constant_keyword" => return Ok(()),
+        "match_only_text" => FieldType::Text,
+        _ => FieldType::from_name(name)
+            .filter(|ty| *ty != FieldType::Knn)
+            .ok_or_else(|| {
+                RestError::illegal_argument(format!(
+                    "include_defaults is not supported for field type [{name}]"
+                ))
+            })?,
+    };
+    reserve(DEFAULT_BYTES)?;
+    // ALLOC: one fixed mapper table, reserved above.
+    let leaf = Leaf::new(ty);
+    for def in ty.defs() {
+        let key = def.name;
+        // The keyword mapper omits AUTO even with include_defaults.
+        if out.contains_key(key) || key == "multi_value" {
+            continue;
+        }
+        let value = match key {
+            "search_analyzer" => out.get("analyzer").cloned().unwrap_or_default(),
+            "search_quote_analyzer" => out.get("search_analyzer").cloned().unwrap_or_default(),
+            "fielddata_frequency_filter" => serde_json::json!({
+                "min":0.0, "max":2147483647.0, "min_segment_size":0
+            }),
+            "orientation" => "RIGHT".into(),
+            _ => match leaf.get(key) {
+                Some(Param::Bool(v) | Param::Explicit(v, _)) => (*v).into(),
+                Some(Param::Int(v)) => (*v).into(),
+                Some(Param::Float(v)) => (*v).into(),
+                Some(Param::Str(v)) => v.clone().into(),
+                Some(Param::Meta(_) | Param::Relations(_)) => Value::Object(Map::new()),
+                Some(Param::Null) => Value::Null,
+                _ => {
+                    return Err(refuse(
+                        500,
+                        "mapping_failure",
+                        format!("unknown default for [{key}]"),
+                    ));
+                }
+            },
+        };
+        out.insert(key.into(), value);
     }
-    for (key, value) in stored {
-        if !out.contains_key(key) {
-            out.insert(key.clone(), value.clone());
+    if matches!(ty, FieldType::GeoPoint | FieldType::GeoShape) {
+        out.entry("boost").or_insert(Value::from(1.0));
+    }
+    if let Some(fields) = out.get_mut("fields").and_then(Value::as_object_mut) {
+        for child in fields.values_mut().filter_map(Value::as_object_mut) {
+            fill_defaults(child, reserve)?;
         }
     }
-    out
+    Ok(())
 }
 
 /// The definition of the field `name` in `mapping`, through `properties`
@@ -131,26 +175,16 @@ impl IndexService {
         // ALLOC: one entry per matching leaf. A long shared object prefix can
         // appear many times in the reply, so charge each expanded path.
         let mut found = Map::new();
-        let mut add = |name: &str, def: &Map<String, Value>| {
+        let mut add = |name: &str, def: &Map<String, Value>| -> Result<(), RestError> {
             if found.contains_key(name) {
                 return Ok(());
             }
             req.body()
                 .reserve(2048usize.saturating_add(name.len().saturating_mul(40)))?;
-            let rendered = if defaults {
-                match def.get("type").and_then(Value::as_str) {
-                    Some("geo_point") => geo_point_defaults(def),
-                    _ => {
-                        return Err(refuse(
-                            400,
-                            "illegal_argument_exception",
-                            "include_defaults is served for geo_point fields only by this node yet",
-                        ));
-                    }
-                }
-            } else {
-                def.clone()
-            };
+            let mut rendered = def.clone();
+            if defaults {
+                fill_defaults(&mut rendered, &mut |bytes| req.body().reserve(bytes))?;
+            }
             let leaf = name.rsplit('.').next().unwrap_or(name);
             let mut one = Map::new();
             one.insert(leaf.into(), Value::Object(rendered));
@@ -233,12 +267,44 @@ mod tests {
     }
 
     #[test]
+    fn field_defaults_handle_specialized_types() {
+        for (ty, key, expected) in [
+            ("geo_shape", "orientation", Value::from("RIGHT")),
+            ("geo_point", "null_value", Value::Null),
+            ("rank_feature", "positive_score_impact", true.into()),
+            ("match_only_text", "analyzer", "default".into()),
+            ("wildcard", "ignore_above", i32::MAX.into()),
+            ("join", "eager_global_ordinals", true.into()),
+            ("percolator", "meta", Value::Object(Map::new())),
+        ] {
+            let mut def = Map::from_iter([("type".into(), ty.into())]);
+            fill_defaults(&mut def, &mut |_| Ok(())).expect("supported type");
+            assert_eq!(def.get(key), Some(&expected), "{ty}");
+            assert_eq!(def["type"], ty);
+        }
+        for stored in [
+            r#"{"type":"constant_keyword","value":"foo"}"#,
+            r#"{"type":"alias","path":"foo"}"#,
+        ] {
+            let mut def: Map<String, Value> = serde_json::from_str(stored).unwrap();
+            let before = def.clone();
+            fill_defaults(&mut def, &mut |_| Ok(())).unwrap();
+            assert_eq!(def, before);
+        }
+        for ty in ["knn_vector", "unknown"] {
+            let mut def = Map::from_iter([("type".into(), ty.into())]);
+            assert!(fill_defaults(&mut def, &mut |_| Ok(())).is_err());
+        }
+    }
+
+    #[test]
     fn the_defaults_fill_what_the_mapping_leaves_out() {
         let stored: Map<String, Value> = serde_json::from_str(
             r#"{"type":"geo_point","ignore_malformed":true,"null_value":{"lat":1,"lon":2}}"#,
         )
         .expect("json");
-        let out = geo_point_defaults(&stored);
+        let mut out = stored;
+        fill_defaults(&mut out, &mut |_| Ok(())).expect("geo defaults");
         let mut keys: Vec<&str> = out.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(

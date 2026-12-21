@@ -622,7 +622,7 @@ src/security_setting/dn.rs	new		certificate DNs listed in settings: split and ch
 src/security_setting/dn_tests.rs	new		tests of the listed-DN check against recorded Java output
 tests/server/security_cert_dn.rs	new		tests of whole-DN certificate identities and proxies listed by DN
 src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
-src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and comma-listed names, include_defaults for geo_point only; a wildcard name is refused
+src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and wildcard selectors over stored leaves with mapper defaults and multi-fields
 tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
 src/ml_route/local_predict.rs	new		_predict on a loaded local model: embedding, sparse encoding and cross-encoder answers in stock's shape
 src/knn_model_resident.rs	new		a trained k-NN model blob as the engine's shared model (ADR 0087)
