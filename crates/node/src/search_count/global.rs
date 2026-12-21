@@ -7,6 +7,7 @@ use oss_reader::dsl::SearchSource;
 use oss_rest::{Exception, Meta, Request, RestError};
 
 use super::super::alias::GLOBAL_COUNT_CANDIDATES;
+use super::super::index_options::{expansion, flag};
 use super::{Answer, NO_COUNT, NO_COUNT_WITH_CUTOFF, SearchService};
 
 pub(super) struct GlobalOptions {
@@ -19,9 +20,9 @@ impl GlobalOptions {
     pub(super) fn of(req: &Request<'_>) -> Result<Self, Answer> {
         let (open, hidden) =
             expansion(req.param("expand_wildcards").as_deref()).map_err(Answer::Rest)?;
-        count_flag(req, "ignore_unavailable", false)?;
-        let allow_none = count_flag(req, "allow_no_indices", true)?;
-        count_flag(req, "ignore_throttled", false)?;
+        flag(req, "ignore_unavailable", false).map_err(Answer::Rest)?;
+        let allow_none = flag(req, "allow_no_indices", true).map_err(Answer::Rest)?;
+        flag(req, "ignore_throttled", false).map_err(Answer::Rest)?;
         let _route = super::uri_query::route::Asked::of(req).map_err(Answer::Rest)?;
         Ok(Self {
             open,
@@ -29,38 +30,6 @@ impl GlobalOptions {
             allow_none,
         })
     }
-}
-
-/// Global Count decodes these options from its REST parameter map.
-fn count_flag(req: &Request<'_>, name: &'static str, default: bool) -> Result<bool, Answer> {
-    match req.param(name).as_deref() {
-        None => Ok(default),
-        Some("true") => Ok(true),
-        Some("false") => Ok(false),
-        Some(value) if value.chars().all(java_whitespace) => Ok(default),
-        Some(value) => {
-            const KIND: &str = "illegal_argument_exception";
-            // ALLOC: two bounded messages and the cause box on a validation failure.
-            let cause = Exception::new(
-                KIND,
-                format!("Failed to parse value [{value}] as only [true] or [false] are allowed."),
-            );
-            let error = Exception::new(KIND, format!("Could not convert [{name}] to boolean"))
-                .with_own_root()
-                .caused_by(cause);
-            Err(Answer::Rest(RestError::exception(400, error)))
-        }
-    }
-}
-
-/// Blank values in stock index options use Java's whitespace rules.
-fn java_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t'..='\r' | '\u{1c}'..='\u{1f}' | ' ' | '\u{1680}'
-            | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200a}'
-            | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}'
-    )
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -91,30 +60,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         self.count_many(req, &indexes, source, started)
     }
-}
-
-fn expansion(value: Option<&str>) -> Result<(bool, bool), RestError> {
-    let mut open = false;
-    let mut hidden = false;
-    let options = value.unwrap_or("open").trim_end_matches(',');
-    if options.is_empty() {
-        return Ok((false, false));
-    }
-    for item in options.split(',') {
-        match item {
-            "all" => (open, hidden) = (true, true),
-            "none" => (open, hidden) = (false, false),
-            "open" => open = true,
-            "hidden" => hidden = true,
-            "closed" => {}
-            text => {
-                return Err(RestError::illegal_argument(format!(
-                    "No valid expand wildcard value [{text}]"
-                )));
-            }
-        }
-    }
-    Ok((open, hidden))
 }
 
 fn empty(allowed: bool, has_cutoff: bool) -> Result<Vec<u8>, Answer> {

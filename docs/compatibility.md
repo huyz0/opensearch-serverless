@@ -137,7 +137,22 @@ The coordinator also serves `GET|POST /_count` and `GET /_cat/count` across visi
 
 ## `_field_caps` on a reader node
 
-`GET|POST /{index}/_field_caps?fields=` over comma-separated concrete index names answers each mapped field (multi-fields included) by type with `searchable`, `aggregatable`, and `indices` or `non_*_indices` where the indices differ ([field-caps-api](specs/field-caps-api/SPEC.md)). `allow_no_indices=false`, which Dashboards' index pattern sends, answers 404 once `ignore_unavailable` leaves no index, and `expand_wildcards` is taken without effect ([dashboards-request-params](specs/dashboards-request-params/SPEC.md)). `include_unmapped=true` lists the indices lacking a field under the type `unmapped`, and the indices are listed by name, as OpenSearch sorts them. **Refused:** `/_field_caps` without an index, a wildcard or `_all` as the index, and the parameters `filters`, `types`, `index_filter` and the `fields` body key. **Differs:** the metadata fields (`_id`, `_index`, `_source` and the rest) are not listed, so `fields=*` answers fewer entries than OpenSearch. An alias of one index is read as that index and the answer names the index ([search-on-alias](specs/search-on-alias/SPEC.md)).
+`GET|POST /{index}/_field_caps?fields=...` reports the type, searchability
+and aggregatability of each matched leaf or multi-field. Differences
+across indices appear in `indices` and `non_*_indices`. The sorted response
+names concrete indices, including those resolved through aliases.
+`include_unmapped=true` lists missing indices under the `unmapped` type.
+See [field capabilities](specs/field-caps-api/SPEC.md).
+
+[Request validation](specs/field-caps-requests/SPEC.md) requires a nonempty
+field selection and checks wildcard modes even on concrete names.
+`allow_no_indices=false` returns 404 if `ignore_unavailable` leaves no
+indices. An empty object or `{"index_filter":{"match_all":{}}}` selects
+all resolved names. `{"index_filter":{"match_none":{}}}` returns empty
+indices and fields after validating targets. Other filters and body keys
+are refused. Global and wildcard index selection, `filters` and `types`
+are unsupported. Synthetic metadata fields are omitted. Ordinary fields
+include `metadata_field: false`.
 
 ## `_msearch` on a reader node
 

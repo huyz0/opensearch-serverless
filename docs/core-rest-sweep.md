@@ -1,5 +1,9 @@
 # Core REST sweep against OpenSearch 3.10
 
+The [delivery plan](core-rest-plan.md) refreshes the inventory at
+`f2015f197`, covers gaps inside existing routes and lists the prerequisites
+for each deferred family. The original baseline follows.
+
 The [stock API directory](https://github.com/opensearch-project/OpenSearch/tree/3.10/rest-api-spec/src/main/resources/rest-api-spec/api)
 contained 168 endpoint specs and one shared parameter file. At `671ce328c`,
 52 of 218 distinct stock path strings had no corresponding quoted literal
