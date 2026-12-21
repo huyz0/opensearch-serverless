@@ -198,7 +198,13 @@ fn handle(slot: &ForceSlot, req: &Request<'_>, resp: &mut Response<'_>) -> Resul
     let node = req
         .path_param("node")
         .ok_or_else(|| refuse(400, "illegal_argument_exception", "no node named"))?;
-    let (body, all) = force.close_open(&node, &Force { lost: lost(req)? })?;
+    let (body, all) = force.close_open(
+        &node,
+        &Force {
+            lost: lost(req)?,
+            own: None,
+        },
+    )?;
     // 409 while an epoch stays open: the body says which and why.
     resp.send(if all { 200 } else { 409 }, JSON, body.as_bytes())
 }

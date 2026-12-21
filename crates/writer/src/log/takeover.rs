@@ -28,7 +28,7 @@ mod entries;
 mod quorum;
 mod read;
 
-pub use quorum::{Forgot, OwnEpochs, QuorumReads, QuorumSource, SealTimeout};
+pub use quorum::{Forgot, OwnCopy, OwnEpochs, QuorumReads, QuorumSource, SealTimeout};
 pub use read::BodyCache;
 
 use entries::Entries;

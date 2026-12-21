@@ -145,7 +145,7 @@ pub fn close_epoch(
     epoch: u64,
     config: CloseConfig,
 ) -> Result<Closed, CloseError> {
-    close_with(ensembles, link, (writer, epoch), config, None)
+    close_with(ensembles, link, (writer, epoch), config, How::Quorum)
 }
 
 /// Closes `epoch` of `writer`'s log as [`close_epoch`] does, or, when no
@@ -163,7 +163,64 @@ pub fn force_close_epoch(
     config: CloseConfig,
     force: &Force,
 ) -> Result<Closed, CloseError> {
-    close_with(ensembles, link, (writer, epoch), config, Some(force))
+    close_with(
+        ensembles,
+        link,
+        (writer, epoch),
+        config,
+        How::Operator(force),
+    )
+}
+
+/// Closes `epoch` of the writer's own log as [`close_epoch`] does, or,
+/// when no seal quorum answers, on the proof of its own copy: the replica
+/// of `writer` answered the seal with `own`, the incarnation of the journal
+/// this process holds, and every other replica that did not answer is
+/// either rebuilt (another incarnation) or `lapsed`, its node holding no
+/// live lease (docs/specs/ebs-own-force-close). Every ack needed the own
+/// copy, so closing at its last entry loses none, and once it is sealed no
+/// write quorum of the epoch forms again. A silent peer whose lease is live
+/// is only away, as in a rolling restart: the close waits for it. An own
+/// copy holding nothing closes the epoch empty: nothing in it was acked.
+///
+/// # Errors
+///
+/// See [`CloseError`]; [`CloseError::Refused`] when the own copy did not
+/// answer with `own`, or a silent peer's lease is live.
+pub fn close_own_epoch(
+    ensembles: &Ensembles<'_>,
+    link: &Arc<dyn LogPeer>,
+    (writer, epoch): (&str, u64),
+    config: CloseConfig,
+    (own, lapsed): (Incarnation, &Lapsed<'_>),
+) -> Result<Closed, CloseError> {
+    close_with(
+        ensembles,
+        link,
+        (writer, epoch),
+        config,
+        How::Own { own, lapsed },
+    )
+}
+
+/// A replica's incarnation, the journal it holds.
+type Incarnation = [u8; 16];
+
+/// Whether a node holds no live lease.
+pub type Lapsed<'a> = dyn Fn(&str) -> bool + 'a;
+
+/// What a close may do when no seal quorum answers.
+#[derive(Clone, Copy)]
+enum How<'a> {
+    /// Nothing: it fails.
+    Quorum,
+    /// Close on an operator's word and the answers.
+    Operator(&'a Force),
+    /// Close on the writer's own copy, while every silent peer is lapsed.
+    Own {
+        own: [u8; 16],
+        lapsed: &'a dyn Fn(&str) -> bool,
+    },
 }
 
 fn close_with(
@@ -171,7 +228,7 @@ fn close_with(
     link: &Arc<dyn LogPeer>,
     (writer, epoch): (&str, u64),
     config: CloseConfig,
-    force: Option<&Force>,
+    how: How<'_>,
 ) -> Result<Closed, CloseError> {
     let mut from = ensembles.read().map_err(CloseError::Register)?;
     let mut attempts = 0u32;
@@ -192,15 +249,33 @@ fn close_with(
             seal_all(link, &fragment, writer, epoch, config.seal_timeout, quorum);
         let forced = answers.len() < quorum;
         if forced {
-            let Some(force) = force else {
-                return Err(CloseError::NoSealQuorum {
-                    answered: answers.len(),
-                });
-            };
-            force::allowed(&fragment, writer, &answers, &wrong, force)?;
+            match how {
+                How::Quorum => {
+                    return Err(CloseError::NoSealQuorum {
+                        answered: answers.len(),
+                    });
+                }
+                How::Operator(force) => {
+                    force::allowed(&fragment, writer, &answers, &wrong, force)?;
+                }
+                How::Own { own, lapsed } => {
+                    let lapsed = |r: &&oss_format::EnsembleReplica| {
+                        r.node_id != writer && lapsed(&r.node_id)
+                    };
+                    let names = fragment.replicas.iter().filter(lapsed);
+                    // ALLOC: the lapsed replicas of one fragment, at most three, once a forced close.
+                    let lost = names.map(|r| r.node_id.clone()).collect();
+                    let force = Force {
+                        lost,
+                        own: Some(own),
+                    };
+                    force::allowed(&fragment, writer, &answers, &wrong, &force)?;
+                }
+            }
         }
         let mut closed = recover::recover(link.as_ref(), writer, epoch, &answers)?;
-        if forced && closed.last.is_none() {
+        // The own copy's proof covers an empty close: no entry was acked.
+        if forced && closed.last.is_none() && !matches!(how, How::Own { .. }) {
             // A forced close at no entry would drop the whole epoch on the
             // word of replicas that hold none of it (docs/specs/
             // ebs-quorum-force-close option D, left out).

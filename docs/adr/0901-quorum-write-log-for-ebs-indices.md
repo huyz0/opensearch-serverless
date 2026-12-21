@@ -103,6 +103,8 @@ Timeouts (membership, ack, seal) affect liveness only; no clock decides safety.
 
 *Amended by [ebs-quorum-force-close](../specs/ebs-quorum-force-close/SPEC.md) (two reviews agreed):* a crash followed by the loss of two of an epoch's three replicas is beyond Q2's one failure, and it left the epoch unclosable for good. An operator may now close such an epoch without a seal quorum through `POST /_serverless/quorum_log/{node}/_close_open_epochs?accept_data_loss=true`. This is allowed only with proof that no write quorum can form again: the writer's own copy sealed, or every missing replica answering with another incarnation or named lost by the operator. Never on silence, and never by a takeover.
 
+*Amended by [ebs-own-force-close](../specs/ebs-own-force-close/SPEC.md) (two reviews agreed, a third decided the write hold):* a writer restarted on its own disk closes a previous process's open epoch on its own copy's proof alone, when no seal quorum answers: its own replica answered the seal with the incarnation of the journal it holds, and every peer that did not answer is rebuilt or has no live lease (liveness only: a peer that is only away is waited for). Never on a peer's word, never for an epoch the process ended, and its shards publish the replayed tail before serving a write.
+
 ### Q7. A replica that fails
 
 - A replica is failed when it misses the ack timeout a bounded number of times, falls past the lag bound, or its lease ends.

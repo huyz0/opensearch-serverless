@@ -28,7 +28,9 @@ mod send;
 mod stats;
 mod workers;
 
-pub use close::{CloseConfig, CloseError, Closed, Force, close_epoch, force_close_epoch};
+pub use close::{
+    CloseConfig, CloseError, Closed, Force, close_epoch, close_own_epoch, force_close_epoch,
+};
 pub use forget::FORGET_IDLE;
 pub use pick::{Candidate, rank};
 pub use stats::QuorumStats;
@@ -341,6 +343,8 @@ struct Live {
     terminal: Option<String>,
     /// The node is leaving: no epoch opens again (docs/specs/ebs-quorum-retire).
     retiring: bool,
+    /// The epochs a previous process left open are closed, or an open ran.
+    previous_closed: bool,
     next_open: Option<Instant>,
     backoff: Duration,
     /// Peers that refused an incarnation call, and when.

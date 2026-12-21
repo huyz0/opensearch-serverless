@@ -32,7 +32,13 @@ fn link(r: &Rig) -> Arc<dyn LogPeer> {
 
 fn force(r: &Rig, epoch: u64, lost: &[&str]) -> Result<Closed, CloseError> {
     let lost = lost.iter().map(|n| (*n).to_owned()).collect();
-    force_close_epoch(&register(r), &link(r), ("w", epoch), QUICK, &Force { lost })
+    force_close_epoch(
+        &register(r),
+        &link(r),
+        ("w", epoch),
+        QUICK,
+        &Force { lost, own: None },
+    )
 }
 
 fn state_of(r: &Rig, epoch: u64) -> Option<EnsembleState> {

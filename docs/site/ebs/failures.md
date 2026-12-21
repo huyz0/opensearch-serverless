@@ -36,6 +36,8 @@ Silence alone never counts, because a partition looks the same as a lost disk. B
 
 The answer lists, per epoch, `last`, `forced`, `answered`, `own_copy`, `wrong_incarnation` and `possibly_lossy`. `possibly_lossy` is true when the survivor is a peer: acknowledged entries that only the other peer held, above `last` and not yet published, are lost. Until replay publishes, the closed epoch has one copy. With no replica answering, or none holding an entry of the epoch, nothing closes. The call answers 409 while an epoch stays open.
 
+A node restarted on its own disk needs no call: when its epoch's peers are gone (rebuilt, or silent with their leases lapsed), it closes that epoch itself on its own copy, which holds every acknowledged entry, and its shards publish what they replay before taking writes. A silent peer whose lease is still live is only away, as in a rolling restart, and the node waits for it. `closed_own_forced` in the writer's quorum log stats counts these closes, and each is logged as a warning. A node restarted on a new disk cannot: stop it, then make the call.
+
 ## Exposure that remains
 
 - **The repair window.** With 2 copies in 2 zones, losing both holders' zones inside the repair window loses committed data, the same exposure as stock OpenSearch with one replica. The window is lease expiry plus the grace `cluster.routing.allocation.unassigned.node_left.delayed_timeout` (1m) plus copy time. Set `index.serverless.copies.min: 3` or `index.serverless.copies.spare: 1` to narrow it.

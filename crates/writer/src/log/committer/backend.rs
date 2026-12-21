@@ -6,8 +6,8 @@ use std::sync::Arc;
 use oss_format::NodeLogEpoch;
 
 use super::{CommitterConfig, EpochLease, Inner, NodeLogCommitter, Refusal, ShardAdmission};
-use crate::log::NodeLogStore;
 use crate::log::quorum::{QuorumLog, QuorumStats};
+use crate::log::{NodeLogStore, OwnCopy};
 
 /// The log a committer appends to.
 pub(crate) enum Backend {
@@ -95,6 +95,37 @@ impl NodeLogCommitter {
         }
     }
 
+    /// What the reader of this node's own log asks of this committer to
+    /// close a previous process's epoch on the own copy's proof
+    /// (docs/specs/ebs-own-force-close): its own replica's incarnation, its
+    /// peers' leases, and each such close counted, then told to `forced`.
+    #[must_use]
+    pub fn quorum_own_copy(
+        self: &Arc<Self>,
+        forced: Box<dyn Fn(u64, Option<u64>) + Send + Sync>,
+    ) -> OwnCopy {
+        let (incarnation, lapsed, counted) = (Arc::clone(self), Arc::clone(self), Arc::clone(self));
+        OwnCopy {
+            // ALLOC: one closure, the reader of this node's own log.
+            incarnation: Box::new(move || match &incarnation.backend {
+                Backend::Quorum(log) => log.own_incarnation(),
+                Backend::S3 => None,
+            }),
+            // ALLOC: one closure, the reader of this node's own log.
+            lapsed: Box::new(move |node| match &lapsed.backend {
+                Backend::Quorum(log) => log.peer_lapsed(node),
+                Backend::S3 => true,
+            }),
+            // ALLOC: one closure, the reader of this node's own log.
+            forced: Box::new(move |epoch, last| {
+                if let Backend::Quorum(log) = &counted.backend {
+                    log.note_own_forced();
+                }
+                forced(epoch, last);
+            }),
+        }
+    }
+
     /// Changes how the quorum log waits, on a quorum committer; the next
     /// append reads it.
     pub fn set_quorum_config(&self, config: crate::log::quorum::QuorumConfig) {
@@ -149,7 +180,8 @@ impl NodeLogCommitter {
     }
 
     /// The quorum log's upkeep, on a quorum committer: complete epochs
-    /// handed to the log, and dropped from the register with a write of
+    /// handed to the log, a previous process's open epochs closed
+    /// ([`QuorumLog::close_previous`]), and dropped from the register with a write of
     /// their own when no open wrote it for the log's `forget_idle`.
     /// Called by the node's upkeep thread, never under the committer's
     /// lock. The number of epochs dropped.
@@ -158,6 +190,7 @@ impl NodeLogCommitter {
             return 0;
         };
         log.note_complete(&self.take_complete_quorum());
+        log.close_previous();
         self.span_upkeep();
         if !self.degraded_upkeep(log) {
             self.idle_roll_upkeep(log);

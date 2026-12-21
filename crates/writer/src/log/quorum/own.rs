@@ -10,11 +10,12 @@
 //! id opened is deposed: its log ends and it seals nothing.
 
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use oss_cluster::log_ensemble::{EnsembleRead, Ensembles};
 use oss_format::{EnsembleState, MAX_ENSEMBLE_EPOCHS};
 
-use super::close::{CloseConfig, close_epoch};
+use super::close::{CloseConfig, close_epoch, close_own_epoch};
 use super::stats::bump;
 use super::{Live, OpenRefusal, QuorumLog};
 
@@ -62,7 +63,31 @@ impl QuorumLog {
             let config = CloseConfig {
                 seal_timeout: self.config().seal_timeout,
             };
-            if let Err(e) = close_epoch(ensembles, &self.link, &self.node, epoch, config) {
+            // A previous process's epoch may close on the own copy's proof
+            // (docs/specs/ebs-own-force-close): its shards publish what it
+            // held at their takeover, before they serve a write. Never one
+            // this process ended: its shards are open, the tail would sit
+            // on one copy under new writes.
+            let own = self
+                .own_incarnation()
+                .filter(|_| !live.mine.contains(&opener));
+            let closed = match own {
+                Some(own) => {
+                    let lapsed = |node: &str| self.peer_lapsed(node);
+                    close_own_epoch(
+                        ensembles,
+                        &self.link,
+                        (&self.node, epoch),
+                        config,
+                        (own, &lapsed),
+                    )
+                }
+                None => close_epoch(ensembles, &self.link, &self.node, epoch, config),
+            };
+            if closed.as_ref().is_ok_and(|c| c.forced) {
+                bump(&self.counters.closed_own_forced);
+            }
+            if let Err(e) = closed {
                 live.register = None;
                 return Err(OpenRefusal::NotClosed {
                     epoch,
@@ -78,6 +103,64 @@ impl QuorumLog {
         }
         live.register = None;
         Err(OpenRefusal::Register("epochs kept opening".into()))
+    }
+
+    /// Closes the epochs a previous process of this node left open before
+    /// any open asks (docs/specs/ebs-own-force-close): a node restarted on
+    /// its own disk that takes no write would leave them open, and another
+    /// node taking over its former shards seals them only with a quorum.
+    /// Whether that is done: the register as read keeps none open, an
+    /// open already ran, or the log ended. Retried after the open backoff
+    /// while a close fails; one register read a try, none once done.
+    pub fn close_previous(&self) -> bool {
+        let mut live = self.live();
+        if live.previous_closed || live.first_opened.is_some() || live.epoch.is_some() {
+            live.previous_closed = true;
+            return true;
+        }
+        if live.terminal.is_some() || live.retiring {
+            return true;
+        }
+        if live.next_open.is_some_and(|at| Instant::now() < at) || self.own.replica().is_none() {
+            return false;
+        }
+        let Ok(ensembles) = Ensembles::new(self.state.as_ref(), &self.base, &self.node) else {
+            return false;
+        };
+        let closed = match live.register.take() {
+            Some(read) => Ok(read),
+            None => ensembles.read().map_err(drop),
+        }
+        .and_then(|read| {
+            self.close_earlier(&mut live, &ensembles, read)
+                .map_err(drop)
+        });
+        if closed.is_ok() {
+            // The next open reads the register afresh.
+            live.previous_closed = true;
+            return true;
+        }
+        self.back_off(&mut live, false);
+        false
+    }
+
+    /// The incarnation of the own replica, once open.
+    #[must_use]
+    pub fn own_incarnation(&self) -> Option<[u8; 16]> {
+        self.own.replica().map(|r| r.incarnation())
+    }
+
+    /// Whether `node` holds no live lease: a replica of it that stays
+    /// silent is gone, not away (docs/specs/ebs-own-force-close).
+    #[must_use]
+    pub fn peer_lapsed(&self, node: &str) -> bool {
+        self.peers.zone_of(node).is_none()
+    }
+
+    /// Notes a close of a previous process's epoch on the own copy's proof
+    /// made outside the log, by the reader of its takeover.
+    pub fn note_own_forced(&self) {
+        bump(&self.counters.closed_own_forced);
     }
 
     /// Ends the log when `read` shows this process deposed: whether it is.
