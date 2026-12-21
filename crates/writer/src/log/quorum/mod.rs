@@ -28,7 +28,7 @@ mod send;
 mod stats;
 mod workers;
 
-pub use close::{CloseConfig, CloseError, Closed, close_epoch};
+pub use close::{CloseConfig, CloseError, Closed, Force, close_epoch, force_close_epoch};
 pub use forget::FORGET_IDLE;
 pub use pick::{Candidate, rank};
 pub use stats::QuorumStats;

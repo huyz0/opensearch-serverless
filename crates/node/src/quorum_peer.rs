@@ -19,6 +19,8 @@ use oss_transport::stream::{Input, Output, TaskId};
 use oss_writer::log::quorum::{LogPeer, PeerError};
 
 mod fleet;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod force;
 mod readers;
 mod sealing;
 mod stats;

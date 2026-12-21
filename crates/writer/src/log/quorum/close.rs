@@ -12,7 +12,10 @@
 //! close, which writes nothing to the register and is tried again from a
 //! fresh seal.
 
+mod force;
 mod recover;
+
+pub use force::Force;
 
 use std::fmt;
 use std::sync::Arc;
@@ -59,6 +62,14 @@ pub struct Closed {
     pub jumped: u32,
     /// Seal answers not counted: another incarnation than the fragment's.
     pub wrong_incarnation: u32,
+    /// Closed without a seal quorum, on request
+    /// (docs/specs/ebs-quorum-force-close).
+    pub forced: bool,
+    /// Replicas that answered the seal with the fragment's incarnation.
+    pub answered: u32,
+    /// Whether the writer's own replica was among them: every acked entry
+    /// is on it, so a forced close then loses none.
+    pub own_copy: bool,
 }
 
 /// Why an epoch was not closed. Nothing was written to the register,
@@ -78,6 +89,9 @@ pub enum CloseError {
     },
     /// An entry up to `L` could not be read or recovered, with why.
     Recovery(String),
+    /// A forced close found no proof that the replicas missing from the
+    /// seal are gone, with why.
+    Refused(String),
     /// The register failed or kept moving.
     Register(EnsembleError),
 }
@@ -91,6 +105,7 @@ impl fmt::Display for CloseError {
                 write!(f, "{answered} replicas answered the seal, 2 needed")
             }
             Self::Recovery(why) => write!(f, "recovering the epoch failed: {why}"),
+            Self::Refused(why) => write!(f, "not closed without a seal quorum: {why}"),
             Self::Register(e) => write!(f, "closing the epoch: {e}"),
         }
     }
@@ -130,6 +145,34 @@ pub fn close_epoch(
     epoch: u64,
     config: CloseConfig,
 ) -> Result<Closed, CloseError> {
+    close_with(ensembles, link, (writer, epoch), config, None)
+}
+
+/// Closes `epoch` of `writer`'s log as [`close_epoch`] does, or, when no
+/// seal quorum answers, without one where `force` and the answers prove
+/// no write quorum of the epoch can form again
+/// (docs/specs/ebs-quorum-force-close).
+///
+/// # Errors
+///
+/// See [`CloseError`]; [`CloseError::Refused`] when that proof is missing.
+pub fn force_close_epoch(
+    ensembles: &Ensembles<'_>,
+    link: &Arc<dyn LogPeer>,
+    (writer, epoch): (&str, u64),
+    config: CloseConfig,
+    force: &Force,
+) -> Result<Closed, CloseError> {
+    close_with(ensembles, link, (writer, epoch), config, Some(force))
+}
+
+fn close_with(
+    ensembles: &Ensembles<'_>,
+    link: &Arc<dyn LogPeer>,
+    (writer, epoch): (&str, u64),
+    config: CloseConfig,
+    force: Option<&Force>,
+) -> Result<Closed, CloseError> {
     let mut from = ensembles.read().map_err(CloseError::Register)?;
     let mut attempts = 0u32;
     loop {
@@ -145,15 +188,29 @@ pub fn close_epoch(
         };
         let (opener, fragment) = (e.opener, fragment.clone());
         let quorum = (fragment.replicas.len() / 2).saturating_add(1);
-        let (answers, wrong_incarnation) =
+        let (answers, wrong) =
             seal_all(link, &fragment, writer, epoch, config.seal_timeout, quorum);
-        if answers.len() < quorum {
-            return Err(CloseError::NoSealQuorum {
-                answered: answers.len(),
-            });
+        let forced = answers.len() < quorum;
+        if forced {
+            let Some(force) = force else {
+                return Err(CloseError::NoSealQuorum {
+                    answered: answers.len(),
+                });
+            };
+            force::allowed(&fragment, writer, &answers, &wrong, force)?;
         }
         let mut closed = recover::recover(link.as_ref(), writer, epoch, &answers)?;
-        closed.wrong_incarnation = wrong_incarnation;
+        if forced && closed.last.is_none() {
+            // A forced close at no entry would drop the whole epoch on the
+            // word of replicas that hold none of it (docs/specs/
+            // ebs-quorum-force-close option D, left out).
+            // ALLOC: one refusal's reason, once a refused close.
+            return Err(CloseError::Refused(force::HOLDS_NOTHING.to_owned()));
+        }
+        closed.wrong_incarnation = u32::try_from(wrong.len()).unwrap_or(u32::MAX);
+        closed.forced = forced;
+        closed.answered = u32::try_from(answers.len()).unwrap_or(u32::MAX);
+        closed.own_copy = answers.iter().any(|a| a.node == writer);
         // The close swaps on the register as read before the seal; a
         // conflict is decided afresh, never written over.
         loop {
@@ -212,7 +269,7 @@ fn seal_all(
     epoch: u64,
     timeout: Duration,
     quorum: usize,
-) -> (Vec<Answer>, u32) {
+) -> (Vec<Answer>, Vec<String>) {
     let (tx, rx) = mpsc::sync_channel(fragment.replicas.len());
     for replica in &fragment.replicas {
         let (tx, link) = (tx.clone(), Arc::clone(link));
@@ -233,7 +290,8 @@ fn seal_all(
     let deadline = Instant::now().checked_add(timeout);
     // ALLOC: one answer a replica, at most a fragment's three.
     let mut answers = Vec::with_capacity(fragment.replicas.len());
-    let mut wrong = 0u32;
+    // ALLOC: one name a replica, at most a fragment's three.
+    let mut wrong = Vec::new();
     loop {
         let wait = if answers.len() >= quorum {
             // A quorum in hand: the answers already here count too.
@@ -255,7 +313,7 @@ fn seal_all(
                 incarnation,
                 sealed,
             }),
-            Ok(Ok(_)) => wrong = wrong.saturating_add(1),
+            Ok(Ok(_)) => wrong.push(node),
             Ok(Err(_)) | Err(_) => {}
         }
     }

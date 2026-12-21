@@ -11,6 +11,7 @@ mod close_jump;
 mod committer;
 mod degraded;
 mod faults;
+mod force_close;
 mod forget;
 mod held;
 mod idle_roll;

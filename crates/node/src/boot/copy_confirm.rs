@@ -181,7 +181,13 @@ pub(super) fn wire(
             config,
             (membership, clock),
             (client, auth, &live),
-            &state,
+            (
+                &state,
+                #[cfg(all(feature = "reader", feature = "writer"))]
+                Some(&assembled.quorum_force),
+                #[cfg(not(all(feature = "reader", feature = "writer")))]
+                None,
+            ),
         )?),
         None => None,
     };
