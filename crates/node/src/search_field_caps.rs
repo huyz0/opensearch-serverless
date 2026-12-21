@@ -238,7 +238,8 @@ fn matches_index(rec: &oss_reader::dsl::Recorder) -> Result<bool, RestError> {
         return Err(invalid());
     }
     match p.next_token() {
-        Some(EndObject) if p.next_token().is_none() => return Ok(true),
+        // The REST tokenizer already rejects data after the root value.
+        Some(EndObject) => return Ok(true),
         Some(FieldName) if p.text() == "index_filter" => {}
         Some(FieldName) => {
             return Err(RestError::illegal_argument(format!(
@@ -260,9 +261,6 @@ fn matches_index(rec: &oss_reader::dsl::Recorder) -> Result<bool, RestError> {
         if p.next_token() != Some(kind) {
             return Err(invalid());
         }
-    }
-    if p.next_token().is_some() {
-        return Err(invalid());
     }
     Ok(matches)
 }

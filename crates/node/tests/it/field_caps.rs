@@ -266,6 +266,13 @@ fn field_caps_refuses_unsupported_filters_before_storage() {
             Some(body.as_bytes()),
         );
         assert_eq!(r.status, 400, "{body}: {}", r.text());
+        if body.starts_with(r#"{"query":"#) {
+            assert!(
+                r.text().contains("request does not support [query]"),
+                "{}",
+                r.text()
+            );
+        }
         assert_eq!(counts(&node.store), before);
     }
 }
