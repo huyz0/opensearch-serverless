@@ -1,6 +1,6 @@
 //! A writer's gate settings and what its gates did.
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicI64, AtomicU64};
 use std::time::Duration;
 
 use oss_cluster::copies::CopyRule;
@@ -56,6 +56,9 @@ pub struct GateStats {
     pub substitutes: AtomicU64,
     /// Readiness checks the fleet could not meet.
     pub infeasible: AtomicU64,
+    /// When a commit last warned that it found too few holders, in
+    /// milliseconds; 0 never.
+    pub infeasible_warned_at: AtomicI64,
     /// Commits short or stale in observe mode, swapped anyway.
     pub observed_short: AtomicU64,
     /// Releases sent to holders a published commit did not ask
