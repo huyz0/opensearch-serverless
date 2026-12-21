@@ -113,7 +113,7 @@ impl SnapshotReader {
             }
         }
         for marker in keys {
-            let Some(found) = self.active_marker(&marker, buf)? else {
+            let Some(found) = self.published_marker(&marker, buf, true)? else {
                 continue;
             };
             if repo.is_none_or(|expected| expected == found.summary.repo) && !visit(found) {
@@ -123,12 +123,93 @@ impl SnapshotReader {
         Ok(())
     }
 
+    /// Visit a page of published snapshot records, including finished captures.
+    /// The cursor is the prefix number and exclusive suffix. Each inspected
+    /// marker consumes a slot even if it was released or replaced.
+    ///
+    /// # Errors
+    ///
+    /// Invalid cursor or size, unreadable inventory, or corrupt live record.
+    pub fn snapshot_page(
+        &self,
+        repo: Option<&str>,
+        after: Option<&str>,
+        size: usize,
+        buf: &mut [u8],
+        mut visit: impl FnMut(SnapshotStatusRecord<'_>),
+    ) -> Result<Option<String>, SnapshotReadError> {
+        let bad = || SnapshotReadError::Blob(BlobError::InvalidArgument("invalid snapshot page"));
+        if !(1..=MAX_SNAPSHOT_STATUS_CANDIDATES).contains(&size) {
+            return Err(bad());
+        }
+        let (phase, position) = match after {
+            None => (0, None),
+            Some("1") if repo.is_some() => (1, None),
+            Some(cursor) if cursor.starts_with("0:") => (0, cursor.get(2..)),
+            Some(cursor) if cursor.starts_with("1:") && repo.is_some() => (1, cursor.get(2..)),
+            _ => return Err(bad()),
+        };
+        // ALLOC: at most two scoped prefixes, and one page of bounded keys.
+        let container = [self.base.as_str(), "snapshots/"].concat();
+        let scoped = repo
+            .map(|name| snapshot_marker_prefixes(&self.base, name))
+            .transpose()?;
+        let global = [container.clone()];
+        let prefixes = scoped.as_ref().map_or(global.as_slice(), |p| p.as_slice());
+        let mut left = size;
+        for (part, prefix) in prefixes.iter().enumerate().skip(phase) {
+            if left == 0 {
+                // ALLOC: one digit identifying the next prefix.
+                return Ok(Some(part.to_string()));
+            }
+            let start = position
+                .filter(|_| part == phase)
+                .map(|pos| [prefix.as_str(), pos].concat());
+            if start.as_ref().is_some_and(|s| s.len() > MAX_KEY_BYTES) {
+                return Err(bad());
+            }
+            // ALLOC: at most size slots across the two prefixes.
+            let mut keys = Vec::with_capacity(left);
+            // LIST: one bounded inventory page per prefix, never a scan to fill missing rows.
+            let page = self
+                .store
+                .list_prefix(prefix, start.as_deref(), left, &mut |key, _| {
+                    // ALLOC: at most left keys of at most MAX_KEY_BYTES each.
+                    keys.push(key.to_owned());
+                })?;
+            left = left.saturating_sub(keys.len());
+            for key in &keys {
+                let Some(marker) = key.strip_prefix(&container) else {
+                    return Err(SnapshotReadError::KeyMismatch);
+                };
+                if marker.contains('/') {
+                    continue;
+                }
+                if let Some(found) = self.published_marker(marker, buf, false)?
+                    && repo.is_none_or(|name| name == found.summary.repo)
+                {
+                    visit(found);
+                }
+            }
+            if page.truncated {
+                let suffix = keys
+                    .last()
+                    .and_then(|key| key.strip_prefix(prefix))
+                    .ok_or_else(bad)?;
+                // ALLOC: a phase tag and one bounded key suffix.
+                return Ok(Some(format!("{part}:{suffix}")));
+            }
+        }
+        Ok(None)
+    }
+
     /// The compatible-name register must still hold this marker. A legacy
     /// marker has its own record only if the register has never existed.
-    fn active_marker<'a>(
+    fn published_marker<'a>(
         &self,
         marker: &str,
         buf: &'a mut [u8],
+        running_only: bool,
     ) -> Result<Option<SnapshotStatusRecord<'a>>, SnapshotReadError> {
         let Some((head, tail)) = marker.split_once('#') else {
             return Ok(None);
@@ -154,7 +235,7 @@ impl SnapshotReader {
             return self.status_register(
                 &key,
                 data.get(..read.len).unwrap_or_default(),
-                Some(marker),
+                Some((marker, running_only)),
             );
         }
         let Some((repo, name)) = legacy else {
@@ -169,18 +250,21 @@ impl SnapshotReader {
         if summary.repo != repo || summary.name != name {
             return Err(SnapshotReadError::KeyMismatch);
         }
-        Ok(summary.in_progress().then_some(SnapshotStatusRecord {
-            record,
-            summary,
-            finished: false,
-        }))
+        let finished = !summary.in_progress();
+        Ok(
+            (!running_only || !finished).then_some(SnapshotStatusRecord {
+                record,
+                summary,
+                finished,
+            }),
+        )
     }
 
     fn status_register<'a>(
         &self,
         key: &str,
         data: &'a [u8],
-        active_marker: Option<&str>,
+        active_marker: Option<(&str, bool)>,
     ) -> Result<Option<SnapshotStatusRecord<'a>>, SnapshotReadError> {
         let SnapshotState::Held {
             marker,
@@ -190,7 +274,9 @@ impl SnapshotReader {
         else {
             return Ok(None);
         };
-        if active_marker.is_some_and(|listed| finished || listed != marker) {
+        if active_marker
+            .is_some_and(|(listed, running_only)| (running_only && finished) || listed != marker)
+        {
             return Ok(None);
         }
         let summary = SnapshotSummary::parse_with_index_limit(record, MAX_STATUS_RECORD_INDICES)?;

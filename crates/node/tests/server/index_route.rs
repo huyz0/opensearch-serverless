@@ -13,6 +13,7 @@ use oss_node::index_route::{IndexService, routes};
 use oss_node::index_templates::TemplateSets;
 use oss_rest::{Router, Server};
 
+mod catalog_pages;
 mod create_settings;
 mod ebs_create;
 mod get_index;

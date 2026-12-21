@@ -1,6 +1,7 @@
 //! `GET /_snapshot/.../_status`, backed by the serverless capture records.
 
 mod render;
+pub(super) use render::state;
 
 use std::sync::Arc;
 

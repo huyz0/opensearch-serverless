@@ -352,3 +352,23 @@ fn index_segments_is_its_index_monitor_action() {
         Rule::AllAccess
     );
 }
+
+#[test]
+fn catalog_pages_require_all_access() {
+    for path in [
+        "/_mapping",
+        "/_mappings",
+        "/_mapping/field/{fields}",
+        "/_mappings/field/{fields}",
+        "/_settings",
+        "/_settings/{name}",
+        "/_cat/snapshots",
+        "/_cat/snapshots/{repo}",
+    ] {
+        assert_eq!(
+            rule(Some(Method::Get), path),
+            Some(Rule::AllAccess),
+            "{path}"
+        );
+    }
+}

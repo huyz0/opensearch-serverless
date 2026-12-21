@@ -1,5 +1,7 @@
 # OpenSearch compatibility
 
+[Root metadata and CAT snapshot pages](core-rest-plan.md#delivery-decisions-for-items-1321) use `size=1` through `16` and `next_token`. Follow tokens through empty pages until null. JSON wraps rows under `indices` or `snapshots`. CAT sorting applies within each page.
+
 [Core REST options](specs/core-rest-options/SPEC.md) include positive 32-bit multi-search concurrency and prefilter URL limits. Templates accept only max_concurrent_searches of those limits. The worker budget stays fixed.
 
 On a concrete index, `GET /logs/_mapping/field/event.*,*raw` selects

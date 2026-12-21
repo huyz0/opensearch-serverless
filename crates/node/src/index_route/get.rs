@@ -54,7 +54,7 @@ enum View {
 /// The defaults of the index-scoped settings this node defines, for
 /// `include_defaults`; empty when the registry is malformed, which the node
 /// refuses to assemble with anyway.
-fn defaults() -> &'static [(String, String)] {
+pub(super) fn defaults() -> &'static [(String, String)] {
     static DEFAULTS: OnceLock<Vec<(String, String)>> = OnceLock::new();
     DEFAULTS.get_or_init(|| {
         crate::settings::registry()
@@ -84,7 +84,7 @@ pub(crate) fn default_text(kind: Kind) -> String {
 
 /// Whether the dotted `key` (with its `index.` prefix) is one `wanted` asks
 /// for. Match the full key and keep the shorthand without `index.`.
-fn wanted_key(key: &str, wanted: &str) -> bool {
+pub(super) fn wanted_key(key: &str, wanted: &str) -> bool {
     let bare = key.strip_prefix("index.").unwrap_or(key);
     wanted
         .split(',')

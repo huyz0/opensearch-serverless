@@ -201,6 +201,9 @@ src/template_route/simulation.rs	port	server/src/main/java/org/opensearch/rest/a
 tests/server/security_authz/template_preview.rs	new		authorization socket assertions for the endpoint
 src/pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PipelineHandler.java	the _ingest/pipeline put, get and delete routes over the document set; simulate is not here
 src/usage_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/UsageHandler.java@feature/serverlessshell	GET /_serverless/usage: node id, clock, and each index's cost units, requests and bytes
+src/route_util/catalog_page.rs	new		Stateless catalog pagination scoped to the REST path and repository
+src/index_route/catalog.rs	new		Root mapping and settings projections over bounded descriptor pages
+src/snapshot_route/catalog.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestSnapshotAction.java@3.10.0	Bounded CAT snapshot pages over published markers
 src/snapshot_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SnapshotHandler.java	the read-only _snapshot routes over the snapshot reader
 src/snapshot_route/status.rs	new		the stock RestSnapshotsStatusAction paths and parameters over native capture records
 src/snapshot_route/status/render.rs	new		the stock snapshot status projection from native index and shard records

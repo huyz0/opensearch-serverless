@@ -307,7 +307,7 @@ impl Answer {
     }
 }
 
-fn state(record: &SnapshotStatusRecord<'_>) -> &'static str {
+pub(in crate::snapshot_route) fn state(record: &SnapshotStatusRecord<'_>) -> &'static str {
     if !record.finished {
         "STARTED"
     } else if record
