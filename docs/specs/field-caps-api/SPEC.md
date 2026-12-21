@@ -12,7 +12,7 @@ Capabilities by type, from the Java mappers: `searchable` is the field's `index`
 
 A field of the same type in some of the indices lists no `indices`; a field of several types lists, under each type, the indices that have it. A field of one type searchable (or aggregatable) in some of the indices and not in others is `false` and lists the others as `non_searchable_indices` (`non_aggregatable_indices`).
 
-Not here: `/_field_caps` and a pattern or `_all` as the index (they need the index list; an alias of one index is served by [search-on-alias](../search-on-alias/SPEC.md)), the `fields` body key, `filters`, `types` and `index_filter`, and the metadata fields (`_id`, `_index`, `_source` and the rest), which this answer does not list.
+Global and pattern-based index selection, the `fields` body key, `filters`, `types` and synthetic metadata fields are outside scope. See [field capability requests](../field-caps-requests/SPEC.md) for constant index filters and [search on aliases](../search-on-alias/SPEC.md) for alias support.
 
 ## Acceptance criteria
 
@@ -20,7 +20,7 @@ Not here: `/_field_caps` and a pattern or `_all` as the index (they need the ind
 - AC-2: `fields` takes a comma-separated list of names and `*` patterns; a name that matches nothing is left out and no match at all answers `"fields":{}`.
 - AC-3: `index: false` makes a field not searchable, `doc_values: false` not aggregatable, and `fielddata: true` makes a text field aggregatable.
 - AC-4: over several indices, a field of one type in all of them lists no `indices`, a field of different types lists each type with its `indices`, and a field not searchable in one of them lists `non_searchable_indices`.
-- AC-5: no `fields` parameter answers 400 `action_request_validation_exception` ("no fields specified"); an unknown URL parameter answers the router's 400.
+- AC-5: missing `fields` returns 400 `illegal_argument_exception` ("specified fields can't be null or empty"). Unknown URL parameters return 400.
 - AC-6: an unknown index answers the 404 `index_not_found_exception` a search does; `_field_caps` without an index, a wildcard or `_all` answers 400 `illegal_argument_exception` "not supported by this node yet".
 - AC-7: over an index of two shards the answer is the one-shard answer.
 - AC-8: `GET` and `POST` answer alike, and a call over a warm open index makes no object-store request.

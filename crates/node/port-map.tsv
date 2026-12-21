@@ -152,7 +152,8 @@ tests/nodes_routes/response_format.rs	new		cluster health and CAT response forma
 src/search_uri_query.rs	port	server/src/main/java/org/opensearch/rest/action/RestActions.java	urlParamsToQueryBuilder: the q URL parameter and its companions as one query_string query
 src/search_validate.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestValidateQueryAction.java	_validate/query as whether the query builds over the mapping, with no explanation
 src/writer/dead_logs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/shard/ShardSettlement.java	collectNodeLog reads: the fenced epochs, the shard names in the headers, the commit checkpoint
-src/search_field_caps.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFieldCapabilitiesAction.java	_field_caps over named indices: type, searchable and aggregatable per field, merged by type
+src/search_field_caps.rs	port	server/src/main/java/org/opensearch/rest/action/RestFieldCapabilitiesAction.java@3.10.0	_field_caps over named indices, validated selectors and constant index filters
+src/search_index_options.rs	port	server/src/main/java/org/opensearch/action/support/IndicesOptions.java@3.10.0	index booleans and wildcard modes shared by Count and field capabilities
 src/writer/dead_log_pass.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/BackgroundReconciler.java	which dead nodes a node reaps, the collection pass over them and the wait that backs off
 src/writer/dead_log_pass/own.rs	new		the own node's quorum log coverage: looked at only while a closed epoch below the highest stays, takes heads earlier processes hold, forgets once all is published (docs/specs/ebs-quorum-upkeep U3)
 src/search_msearch.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestMultiSearchAction.java	_msearch and _msearch/template: header and body lines streamed, each search run as its line ends, items written as they finish

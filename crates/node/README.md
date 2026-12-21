@@ -1,5 +1,10 @@
 # oss-node
 
+The [core REST delivery plan](../../docs/core-rest-plan.md) tracks remaining
+compatibility gaps. Named field capability requests support
+[constant index filters](../../docs/specs/field-caps-requests/SPEC.md)
+without document searches.
+
 The [core REST sweep](../../docs/core-rest-sweep.md) covers Grok discovery,
 field and setting selectors on named indices, and routing checks for
 document explanations and term vectors. Field mapping reads can also

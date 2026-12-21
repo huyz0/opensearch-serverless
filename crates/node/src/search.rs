@@ -336,6 +336,8 @@ mod explain;
 mod field_caps;
 #[path = "search_frozen.rs"]
 mod frozen;
+#[path = "search_index_options.rs"]
+mod index_options;
 #[path = "search_knn.rs"]
 pub mod knn_api;
 #[path = "search_local_copy.rs"]

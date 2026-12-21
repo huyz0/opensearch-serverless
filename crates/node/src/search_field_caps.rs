@@ -15,11 +15,10 @@ use oss_doc::mapping::json::write_str;
 use oss_doc::mapping::{FieldType, Mapping, Value};
 use oss_rest::{Exception, JSON, Meta, Method, Request, Response, RestError, RouteError, Router};
 
-use super::{Answer, SearchService, send};
+use super::{Answer, SearchService, index_options, record_body, send};
 use crate::route_util::simple_match;
 
-/// The URL parameters `_field_caps` takes. `expand_wildcards` changes
-/// nothing, since a pattern is refused.
+/// Validate wildcard modes even though this route requires named indices.
 const FIELD_CAPS_PARAMS: &[&str] = &[
     "fields",
     "ignore_unavailable",
@@ -229,6 +228,45 @@ fn no_indices(asked: &str) -> RestError {
     )
 }
 
+/// Only constant filters can be decided without visiting additional shards.
+/// Consume the entire object so an unsupported clause cannot broaden a result.
+fn matches_index(rec: &oss_reader::dsl::Recorder) -> Result<bool, RestError> {
+    use oss_reader::dsl::tokens::Kind::{EndObject, FieldName, StartObject};
+    let invalid = || RestError::illegal_argument("expected a single [index_filter] query object");
+    let mut p = rec.parser();
+    if p.next_token() != Some(StartObject) {
+        return Err(invalid());
+    }
+    match p.next_token() {
+        Some(EndObject) if p.next_token().is_none() => return Ok(true),
+        Some(FieldName) if p.text() == "index_filter" => {}
+        Some(FieldName) => {
+            return Err(RestError::illegal_argument(format!(
+                "request does not support [{}]",
+                p.text()
+            )));
+        }
+        _ => return Err(invalid()),
+    }
+    if p.next_token() != Some(StartObject) || p.next_token() != Some(FieldName) {
+        return Err(invalid());
+    }
+    let matches = match p.text() {
+        "match_all" => true,
+        "match_none" => false,
+        _ => return Err(refusal("a nonconstant _field_caps index_filter")),
+    };
+    for kind in [StartObject, EndObject, EndObject, EndObject] {
+        if p.next_token() != Some(kind) {
+            return Err(invalid());
+        }
+    }
+    if p.next_token().is_some() {
+        return Err(invalid());
+    }
+    Ok(matches)
+}
+
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Handles one `_field_caps`.
     pub fn handle_field_caps(
@@ -239,20 +277,34 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let Some(asked) = req.path_param("index") else {
             return Err(refusal("_field_caps without an index"));
         };
-        let Some(fields) = req.param("fields") else {
-            return Err(RestError::exception(
-                400,
-                Exception::new(
-                    "action_request_validation_exception",
-                    "Validation Failed: 1: no fields specified;",
-                ),
+        let fields = req.param("fields").unwrap_or_default();
+        // ALLOC: one borrowed slice per nonempty selector in the bounded URL.
+        let mut patterns: Vec<_> = fields.split(',').filter(|p| !p.is_empty()).collect();
+        if patterns.is_empty() {
+            return Err(RestError::illegal_argument(
+                "specified fields can't be null or empty",
             ));
+        }
+        patterns.sort_unstable();
+        patterns.dedup();
+        index_options::expansion(req.param("expand_wildcards").as_deref())?;
+        let ignore_missing = index_options::flag(req, "ignore_unavailable", false)?;
+        let allow_none = index_options::flag(req, "allow_no_indices", true)?;
+        let unmapped = match req.param("include_unmapped").as_deref() {
+            Some(s) if !s.is_empty() && s.chars().all(index_options::java_whitespace) => false,
+            raw => super::multi::parse_flag(raw)?,
         };
-        let allow_none = match req.param("allow_no_indices") {
-            None => true,
-            Some(text) => super::multi::parse_flag(Some(&text))?,
+        let matches = if req.body().is_done() {
+            true
+        } else {
+            match record_body(req) {
+                // Chunked or compressed framing can carry zero decoded bytes.
+                Ok(_) if !req.body().has_read_content() => true,
+                Ok(rec) => matches_index(&rec)?,
+                Err(Answer::Rest(e)) => return Err(e),
+                Err(Answer::Search(e)) => return send(resp, &e),
+            }
         };
-        let unmapped = super::multi::parse_flag(req.param("include_unmapped").as_deref())?;
         let indices: Vec<String> = asked.split(',').map(str::to_owned).collect();
         if indices
             .iter()
@@ -264,7 +316,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         // An alias is its indexes; the answer names them.
         let mut indices = self.expand_names(indices.iter().map(String::as_str))?;
-        if super::multi::ignore_unavailable(req)? {
+        if ignore_missing {
             indices = self.skip_unavailable(indices)?;
         }
         // The answer lists the indices by name, as `TransportFieldCapabilitiesAction.merge` sorts them.
@@ -273,7 +325,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if indices.is_empty() && !allow_none {
             return Err(no_indices(&asked));
         }
-        let patterns: Vec<&str> = fields.split(',').filter(|p| !p.is_empty()).collect();
         let mut per_index = Vec::new();
         for index in &indices {
             let held = match self.open_shard(index, 0, false) {
@@ -281,6 +332,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 Err(Answer::Rest(e)) => return Err(e),
                 Err(Answer::Search(e)) => return send(resp, &e),
             };
+            // Preserve the ordinary missing-index error even for match_none.
+            if !matches {
+                continue;
+            }
             let json = held.shard.meta.mapping.json();
             let mapping = if json.is_empty() {
                 Mapping::default()
@@ -295,7 +350,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             };
             per_index.push(caps_of(&mapping, &patterns));
         }
-        let body = render(&indices, &per_index, unmapped);
+        let body = render(if matches { &indices } else { &[] }, &per_index, unmapped);
         resp.send(200, JSON, body.as_bytes())
     }
 }
