@@ -2,6 +2,152 @@
 
 use super::*;
 
+#[test]
+fn field_defaults_refuse_mixed_vectors_without_a_partial_answer() {
+    let r = rig_knn(&MemoryBudget::new(&support::budget_config()), BUF, true);
+    create(
+        &r,
+        "vec",
+        Some(
+            r#"{"mappings":{"properties":{"a":{"type":"keyword"},"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene","space_type":"l2"}}}}}"#,
+        ),
+    );
+    let before = ops(&r);
+    let reply = call(&r, "GET", "/vec/_mapping/field/*?include_defaults", None);
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(reply.text().contains("knn_vector"));
+    assert!(!reply.text().contains("ignore_above"));
+    assert_one_get(&r, &before);
+    assert_eq!(call(&r, "GET", "/vec/_mapping/field/*", None).status, 200);
+}
+
+#[test]
+fn field_defaults_charge_each_multi_field_before_rendering() {
+    use oss_mem::Pool;
+    let budget = MemoryBudget::new(&support::budget_config());
+    let r = rig_with(&budget, BUF);
+    create(
+        &r,
+        "logs",
+        Some(
+            r#"{"mappings":{"properties":{"t":{"type":"text","fields":{"raw":{"type":"keyword"}}}}}}"#,
+        ),
+    );
+    let len = record(&r, "logs").unwrap().2.unwrap().len();
+    let pool = Pool::RequestBodies;
+    let exact = BUF + len * 64 + 2048 + 40 + 2 * 8192;
+    let path = "/logs/_mappings/field/t?include_defaults";
+    for (available, status) in [(exact - 1, 429), (exact, 200)] {
+        let _held = budget
+            .try_reserve(pool, budget.available(pool) - available)
+            .unwrap();
+        let reply = call(&r, "GET", path, None);
+        assert_eq!(reply.status, status, "{}", reply.text());
+        assert_eq!(reply.text().contains("ignore_above"), status == 200);
+    }
+}
+
+#[test]
+fn field_defaults_expand_core_types_for_one_get() {
+    let r = rig();
+    create(
+        &r,
+        "logs",
+        Some(
+            r#"{"mappings":{"properties":{
+        "title":{"type":"text","analyzer":"simple","search_analyzer":"keyword","fields":{"raw":{"type":"keyword","ignore_above":128}}},
+        "summary":{"type":"text","analyzer":"whitespace"},
+        "plain":{"type":"text"},
+        "scaled":{"type":"scaled_float","scaling_factor":100},
+        "n":{"type":"integer","coerce":false,"null_value":4},
+        "flag":{"type":"boolean","null_value":false},
+        "time":{"type":"date","format":"epoch_millis"},
+        "addr":{"type":"ip"},"data":{"type":"binary"}
+    }}}"#,
+        ),
+    );
+    let plain = call(&r, "GET", "/logs/_mapping/field/title", None).text();
+    assert!(!plain.contains("doc_values"), "{plain}");
+    let before = ops(&r);
+    let reply = call(
+        &r,
+        "GET",
+        "/logs/_mapping/field/*?include_defaults=true",
+        None,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_one_get(&r, &before);
+    let body = parsed(&reply.text());
+    let all = &body["logs"]["mappings"];
+    let field = |name: &str| &all[name]["mapping"][name];
+    let title = field("title");
+    assert_eq!(
+        *field("scaled"),
+        parsed(
+            r#"{"type":"scaled_float","index":true,"doc_values":true,"store":false,"ignore_malformed":false,"meta":{},"scaling_factor":100.0,"coerce":true,"null_value":null,"skip_list":false}"#
+        )
+    );
+    assert_eq!(
+        *field("plain"),
+        parsed(
+            r#"{"type":"text","boost":1.0,"index":true,"store":false,"meta":{},"index_options":"positions","term_vector":"no","norms":true,"analyzer":"default","search_analyzer":"default","search_quote_analyzer":"default","similarity":null,"eager_global_ordinals":false,"position_increment_gap":-1,"fielddata":false,"fielddata_frequency_filter":{"min":0.0,"max":2147483647.0,"min_segment_size":0},"index_prefixes":null,"index_phrases":false}"#
+        )
+    );
+    assert_eq!(title["search_quote_analyzer"], "keyword");
+    assert_eq!(field("summary")["search_analyzer"], "whitespace");
+    assert_eq!(field("summary")["search_quote_analyzer"], "whitespace");
+    assert_eq!(
+        title["fielddata_frequency_filter"],
+        parsed(r#"{"min":0.0,"max":2147483647.0,"min_segment_size":0}"#)
+    );
+    let raw = &title["fields"]["raw"];
+    assert_eq!(raw, &all["title.raw"]["mapping"]["raw"]);
+    assert_eq!(
+        *raw,
+        parsed(
+            r#"{"type":"keyword","index":true,"doc_values":true,"store":false,"null_value":null,"eager_global_ordinals":false,"ignore_above":128,"index_options":"docs","norms":false,"similarity":null,"use_similarity":false,"normalizer":"default","split_queries_on_whitespace":false,"boost":1.0,"meta":{}}"#
+        )
+    );
+    assert_eq!(
+        *field("n"),
+        parsed(
+            r#"{"type":"integer","index":true,"doc_values":true,"store":false,"skip_list":false,"ignore_malformed":false,"coerce":false,"null_value":4,"meta":{}}"#
+        )
+    );
+    assert_eq!(
+        *field("flag"),
+        parsed(
+            r#"{"type":"boolean","meta":{},"boost":1.0,"doc_values":true,"index":true,"null_value":false,"store":false}"#
+        )
+    );
+    assert_eq!(
+        *field("time"),
+        parsed(
+            r#"{"type":"date","index":true,"doc_values":true,"store":false,"skip_list":false,"format":"epoch_millis","print_format":"strict_date_optional_time","locale":"","null_value":null,"ignore_malformed":false,"boost":1.0,"meta":{}}"#
+        )
+    );
+    assert_eq!(
+        *field("addr"),
+        parsed(
+            r#"{"type":"ip","index":true,"doc_values":true,"store":false,"ignore_malformed":false,"null_value":null,"meta":{}}"#
+        )
+    );
+    assert_eq!(
+        *field("data"),
+        parsed(r#"{"type":"binary","meta":{},"store":false,"doc_values":false}"#)
+    );
+    assert_eq!(
+        plain,
+        call(
+            &r,
+            "GET",
+            "/logs/_mapping/field/title?include_defaults=false",
+            None
+        )
+        .text()
+    );
+}
+
 pub(super) fn assert_one_get(r: &Rig, before: &[(S3Op, u64)]) {
     for &op in &S3Op::ALL {
         let previous = before

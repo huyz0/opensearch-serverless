@@ -2,7 +2,9 @@
 
 The [core REST sweep](../../docs/core-rest-sweep.md) covers Grok discovery,
 field and setting selectors on named indices, and routing checks for
-document explanations and term vectors.
+document explanations and term vectors. Field mapping reads can also
+[expand mapper defaults](../../docs/specs/field-mapping-defaults/SPEC.md)
+from the same descriptor.
 
 Use [live branches](../../docs/how-to/live-branches.md) to fork a catalog-backed
 deployment or one index while writers run. New live sources place journal

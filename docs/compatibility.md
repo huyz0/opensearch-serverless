@@ -2,8 +2,13 @@
 
 On a concrete index, `GET /logs/_mapping/field/event.*,*raw` selects
 stored leaf mappings by full path, including multi-fields. Object containers
-are omitted. Synthetic metadata fields are outside this projection and
-`include_defaults` is supported only for `geo_point`. Setting selectors
+are omitted. Synthetic metadata fields are outside this projection.
+[`include_defaults`](specs/field-mapping-defaults/SPEC.md) expands core
+mapper parameters and multi-fields. Unknown types and `knn_vector` still
+refuse default expansion. The response can only preserve options retained
+in the stored mapping. For example, geometry mapping updates can omit
+an explicit `index: false`, so a later read shows the default.
+Setting selectors
 such as `GET /logs/_settings/index.*shards` also accept stars anywhere,
 including when filtering registered defaults. Bare keys remain accepted.
 Global metadata discovery remains outside these named reads.

@@ -12,6 +12,7 @@ authorization, parameter or response parity.
 
 | API | Change | Cost boundary |
 | --- | --- | --- |
+| [Field mapping defaults](specs/field-mapping-defaults/SPEC.md) | Expand stored core field definitions, including multi-fields and inherited analyzers. | Same descriptor GET. Reserve expansion for each emitted definition. |
 | [Analyze](specs/analyze-builtins/SPEC.md) | Preview simple, whitespace, stop and classic with Lucene token streams. | Global and warm requests add no storage operations. Reuse the open shard for field lookup and charge analyzer scratch to the request. |
 | [Named index metadata](specs/index-metadata-selectors/SPEC.md) | Match star patterns across mapped leaf paths and setting names. Validate boolean flags before lookup. | One descriptor GET for one concrete index. Charge expanded field paths to the request breaker. |
 | [Grok discovery](specs/grok-discovery/SPEC.md) | Serve built-in patterns, optionally sorted, under the stock cluster permission. | Fixed local bank. No storage operations. |
