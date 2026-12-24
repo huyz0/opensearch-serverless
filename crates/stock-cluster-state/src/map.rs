@@ -124,10 +124,20 @@ impl<K: Hash + Eq + Clone, V: PartialEq> PartialEq for Map<K, V> {
 }
 
 /// Items in wire order; equality ignores order and repeats.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Set<T> {
     items: Vec<T>,
 }
+
+impl<T> Default for Set<T> {
+    fn default() -> Self {
+        Self { items: Vec::new() }
+    }
+}
+
+impl<T: Hash + Eq> Eq for Set<T> {}
+
+impl<K: Hash + Eq + Clone, V: Eq> Eq for Map<K, V> {}
 
 impl<T: Hash + Eq + Clone> Set<T> {
     /// Items as given; a repeat is dropped, as a Java set drops it.
@@ -207,6 +217,7 @@ mod tests {
         assert_eq!(a, Set::from_vec(vec!["b", "a"]));
         assert_ne!(a, Set::from_vec(vec!["b"]));
         assert!(a.contains(&"a"));
+        assert!(!a.contains(&"c"));
         assert!(!a.is_empty());
         assert!(Set::<u8>::default().is_empty());
     }

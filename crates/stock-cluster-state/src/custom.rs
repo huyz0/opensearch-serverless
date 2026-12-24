@@ -17,7 +17,9 @@ use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
 use crate::ctx::WireCtx;
+use crate::diff::{MapDiffCodec, read_string_key, write_string_key};
 use crate::error::StateError;
+use crate::map::Map;
 
 /// Which of the two custom namespaces a custom belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -129,7 +131,7 @@ pub trait CustomCodec: Send + Sync {
 }
 
 /// The codecs a node decodes customs with, by scope and name.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct CustomRegistry {
     codecs: BTreeMap<(CustomScope, &'static str), Arc<dyn CustomCodec>>,
 }
@@ -143,7 +145,9 @@ impl fmt::Debug for CustomRegistry {
 impl CustomRegistry {
     /// A registry that decodes no custom: every one is refused by name.
     pub fn empty() -> Self {
-        Self::default()
+        Self {
+            codecs: BTreeMap::new(),
+        }
     }
 
     /// Adds a codec.
@@ -301,6 +305,100 @@ impl CustomDiff for CompleteCustomDiff {
     fn clone_diff(&self) -> Box<dyn CustomDiff> {
         Box::new(self.clone())
     }
+}
+
+/// The map diff codec of a customs map (`CUSTOM_VALUE_SERIALIZER` in
+/// `Metadata` and `ClusterState`): values and diffs read by their key.
+pub struct CustomsCodec<'c> {
+    /// Which customs.
+    pub scope: CustomScope,
+    /// The version and registry.
+    pub ctx: &'c WireCtx<'c>,
+}
+
+impl MapDiffCodec<String, Box<dyn Custom>, Box<dyn CustomDiff>> for CustomsCodec<'_> {
+    fn read_key(&self, input: &mut Input<'_>) -> Result<String, StateError> {
+        read_string_key(input)
+    }
+    fn write_key(&self, out: &mut Output<'_>, key: &String) -> Result<(), StateError> {
+        write_string_key(out, key)
+    }
+    fn read_value(
+        &self,
+        input: &mut Input<'_>,
+        key: &String,
+    ) -> Result<Box<dyn Custom>, StateError> {
+        read_keyed(input, self.scope, key, self.ctx)
+    }
+    fn write_value(&self, out: &mut Output<'_>, value: &Box<dyn Custom>) -> Result<(), StateError> {
+        value.write(out, self.ctx)
+    }
+    fn read_diff(
+        &self,
+        input: &mut Input<'_>,
+        key: &String,
+    ) -> Result<Box<dyn CustomDiff>, StateError> {
+        self.ctx
+            .customs()
+            .codec(self.scope, key)?
+            .read_diff(input, self.ctx)
+    }
+    fn write_diff(
+        &self,
+        out: &mut Output<'_>,
+        diff: &Box<dyn CustomDiff>,
+    ) -> Result<(), StateError> {
+        diff.write(out, self.ctx)
+    }
+    fn apply(
+        &self,
+        diff: &Box<dyn CustomDiff>,
+        before: Option<&Box<dyn Custom>>,
+    ) -> Result<Box<dyn Custom>, StateError> {
+        let before = before
+            .ok_or_else(|| StateError::mismatch("a customs map", "a diff for a missing custom"))?;
+        diff.apply(before.as_ref())
+    }
+}
+
+/// Reads a customs map in full form: a count, then each named custom.
+///
+/// # Errors
+///
+/// As [`read_named`].
+pub fn read_customs(
+    input: &mut Input<'_>,
+    scope: CustomScope,
+    ctx: &WireCtx<'_>,
+) -> Result<Map<String, Box<dyn Custom>>, StateError> {
+    let count = input.count(2, "customs")?;
+    let mut customs = Map::new();
+    for _ in 0..count {
+        let custom = read_named(input, scope, ctx)?;
+        customs.insert(custom.name().to_owned(), custom);
+    }
+    Ok(customs)
+}
+
+/// Writes a customs map in full form, leaving out those an older version
+/// would not know (`FeatureAware.shouldSerialize`).
+///
+/// # Errors
+///
+/// As [`write_named`].
+pub fn write_customs(
+    out: &mut Output<'_>,
+    customs: &Map<String, Box<dyn Custom>>,
+    ctx: &WireCtx<'_>,
+) -> Result<(), StateError> {
+    let fits = |c: &dyn Custom| c.minimal_supported_version() <= ctx.version();
+    out.count(customs.iter().filter(|(_, c)| fits(c.as_ref())).count())?;
+    for (_, custom) in customs.iter() {
+        if fits(custom.as_ref()) {
+            write_named(custom.as_ref(), out, ctx)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

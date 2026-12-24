@@ -8,12 +8,17 @@
 //! [`customs::registry`] fills; one no codec decodes refuses the state by
 //! its name.
 
+pub mod blocks;
 pub mod ctx;
 pub mod custom;
 pub mod customs;
 pub mod diff;
 pub mod error;
 pub mod map;
+pub mod metadata;
+pub mod nodes;
+pub mod routing;
+pub mod state;
 pub mod wire;
 
 pub use ctx::WireCtx;
@@ -23,5 +28,9 @@ pub use custom::{
 pub use diff::{CompleteDiff, MapDiff, MapDiffCodec};
 pub use error::StateError;
 pub use map::{Map, Set};
+pub use metadata::{Metadata, MetadataDiff};
+pub use nodes::DiscoveryNodes;
+pub use routing::{RoutingTable, RoutingTableDiff};
+pub use state::{ClusterState, ClusterStateDiff};
 pub use wire::generic::GenericValue;
 pub use wire::settings::{SettingValue, Settings};

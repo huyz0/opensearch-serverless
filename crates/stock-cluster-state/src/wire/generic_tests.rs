@@ -228,3 +228,36 @@ fn nesting_at_the_limit_is_read_and_a_huge_count_reserves_little() {
     huge.extend([0xffu8; 16]);
     assert!(GenericValue::read(&mut Input::new(&huge)).is_err());
 }
+
+#[test]
+fn values_differing_in_one_part_are_unequal() {
+    let s = |v: &str| GenericValue::String(v.to_owned());
+    let hash = |entries: Vec<(&str, GenericValue)>| GenericValue::Map {
+        tag: 10,
+        entries: entries
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    };
+    assert_ne!(hash(vec![("a", s("1"))]), hash(vec![("a", s("2"))]));
+    assert_ne!(hash(vec![("a", s("1"))]), hash(vec![("b", s("1"))]));
+    assert_ne!(
+        hash(vec![("a", s("1"))]),
+        hash(vec![("a", s("1")), ("b", s("2"))])
+    );
+    let set = |items: Vec<GenericValue>| GenericValue::Seq { tag: 25, items };
+    assert_ne!(set(vec![s("a")]), set(vec![s("b")]));
+    assert_ne!(set(vec![s("a"), s("a")]), set(vec![s("a"), s("b")]));
+    let bytes = |tag, bytes: Vec<u8>| GenericValue::Bytes { tag, bytes };
+    assert_ne!(bytes(6, vec![1]), bytes(6, vec![2]));
+    assert_ne!(bytes(6, vec![1]), bytes(14, vec![1]));
+    let zoned = |tag, zone: &str, millis| GenericValue::ZonedDateTime {
+        tag,
+        zone: zone.to_owned(),
+        millis,
+    };
+    assert_eq!(zoned(13, "UTC", 1), zoned(13, "UTC", 1));
+    assert_ne!(zoned(13, "UTC", 1), zoned(23, "UTC", 1));
+    assert_ne!(zoned(13, "UTC", 1), zoned(13, "Z", 1));
+    assert_ne!(zoned(13, "UTC", 1), zoned(13, "UTC", 2));
+}
