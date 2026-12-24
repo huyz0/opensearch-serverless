@@ -132,8 +132,10 @@ impl SnapshotTaker {
                 if oss_format::is_restoring(record.settings) {
                     return Err(CaptureError::Restoring);
                 }
-                let ebs = oss_format::on_node_disks(&record);
-                if ebs && !on_disks {
+                // A take reads the bucket, or the holders when the caller
+                // can; an index with neither is refused.
+                let caps = oss_format::EngineCaps::of(&record);
+                if !caps.segments_in_bucket && !(on_disks && caps.local_copies) {
                     return Err(CaptureError::OnNodeDisks);
                 }
                 let units = if record.bucket.is_some() {
@@ -170,7 +172,7 @@ impl SnapshotTaker {
                     aliases: Vec::new(),
                     bucket: record.bucket.map(std::borrow::Cow::into_owned),
                     units,
-                    on_disks: ebs,
+                    on_disks: caps.local_copies,
                 })
             }
             Target::Alias(_) => Err(CaptureError::IsAlias),

@@ -74,7 +74,7 @@ impl SnapshotRestoreService {
         if record.number_of_shards != 1
             || record.unit_layout.is_some()
             || record.bucket.is_some()
-            || oss_format::on_node_disks(&record)
+            || !oss_format::EngineCaps::of(&record).segments_in_bucket
         {
             return Err(RestError::illegal_argument(
                 "clone requires one unbucketed object-store shard without unit routing",

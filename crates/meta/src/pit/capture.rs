@@ -186,7 +186,7 @@ impl PointInTimeStore {
                 }
                 // Holders keep only the newest commits of a shard on node
                 // disks, so a view could not be read once they let go.
-                if oss_format::on_node_disks(&record) {
+                if !oss_format::EngineCaps::of(&record).segments_in_bucket {
                     return Err(CaptureError::OnNodeDisks);
                 }
                 // A bucketed index is one shard, whose commit is in its bucket.

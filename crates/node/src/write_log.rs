@@ -18,10 +18,10 @@ pub(crate) fn quorum_logged(settings: &[(String, Json)]) -> bool {
 }
 
 /// [`quorum_logged`] of a descriptor's settings JSON, the mode judged as
-/// every reader judges it (`oss_format::off_hybrid`); any unparseable
+/// every reader judges it (`oss_format::EngineCaps`); any unparseable
 /// settings count as quorum-logged, so the opener fails closed.
 pub(crate) fn storage_quorum_logged(settings: &[u8]) -> bool {
-    oss_format::off_hybrid(settings)
+    oss_format::EngineCaps::of_settings(settings).quorum_log
         || match parse(settings) {
             Ok(Json::Obj(members)) => quorum_logged(&members),
             _ => !settings.is_empty(),

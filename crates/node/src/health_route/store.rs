@@ -99,7 +99,7 @@ impl HealthSource for StoreHealth {
                 ),
                 // ALLOC: the index's uuid, once an index asked about.
                 record.uuid.to_string(),
-                oss_format::on_node_disks(&record),
+                oss_format::EngineCaps::of(&record).local_copies,
             ),
             Ok(None) => return (IndexInput::Missing, 0, IndexEbs::default()),
             Err(_) => return (IndexInput::Unreadable, 0, IndexEbs::default()),

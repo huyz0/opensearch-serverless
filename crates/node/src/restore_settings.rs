@@ -31,7 +31,7 @@ pub(crate) fn apply(
     };
     if restored
         .as_deref()
-        .is_some_and(crate::descriptor_routes::storage_off_hybrid)
+        .is_some_and(|settings| !oss_format::EngineCaps::of_settings(settings).segments_in_bucket)
     {
         return Err(RestError::exception(
             501,

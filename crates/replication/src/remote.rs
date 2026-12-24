@@ -139,7 +139,9 @@ impl RemoteStore {
         let key = descriptor_key(&self.base, index).map_err(|e| format_error(&e))?;
         let (_, value) = self.read(&key, DESCRIPTOR_READ_BYTES)?;
         match NameRecord::parse(&value).map_err(|e| format_error(&e))? {
-            NameRecord::Index(record) if oss_format::on_node_disks(&record) => {
+            NameRecord::Index(record)
+                if !oss_format::EngineCaps::of(&record).segments_in_bucket =>
+            {
                 Err(RemoteError::OnNodeDisks)
             }
             NameRecord::Index(record) => Ok(LeaderIndex {

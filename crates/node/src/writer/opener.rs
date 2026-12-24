@@ -258,14 +258,14 @@ impl HeadOpener {
         let index = decided.as_ref().unwrap_or(index);
         let ebs = index.ebs;
         // Its gates keep the writer's own copy, whatever the cache says.
-        let on_disks = oss_format::on_node_disks(&record);
+        let caps = oss_format::EngineCaps::of(&record);
+        let on_disks = caps.local_copies;
         if on_disks {
             role.note_on_disks(&index.uuid);
         }
-        // An index on node disks never joins a bucket (docs/specs/ebs-accept):
-        // a record saying both is refused, never read from the object store,
-        // before this node takes a head.
-        if on_disks && record.bucket.is_some() {
+        // An engine that joins no bucket naming one is refused before this
+        // node takes a head, never read from the object store (ebs-accept).
+        if !caps.joins_buckets && record.bucket.is_some() {
             return Err(format!(
                 "[{}][{shard}] is kept on node disks and names a shared bucket",
                 index.name

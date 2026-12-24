@@ -105,7 +105,7 @@ impl Desc {
             restoring: is_restoring(record.settings),
             copies: crate::descriptor_routes::index_min_copies(record),
             node_left: crate::descriptor_routes::index_node_left_delayed_millis(record.settings),
-            on_disks: oss_format::on_node_disks(record),
+            on_disks: oss_format::EngineCaps::of(record).local_copies,
         }
     }
 }

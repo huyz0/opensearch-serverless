@@ -70,7 +70,9 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
         crate::shared_mapping::pinned_of(descriptor.mapping_escaped, &pins, exact_knn)?
     };
     Ok(IndexMeta {
-        on_disks: descriptor.settings.is_some_and(oss_format::off_hybrid),
+        on_disks: descriptor
+            .settings
+            .is_some_and(|s| !oss_format::EngineCaps::of_settings(s).segments_in_bucket),
         // ALLOC: one uuid an open index.
         uuid: descriptor.uuid.to_string(),
         number_of_shards: descriptor.number_of_shards,
