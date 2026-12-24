@@ -12,13 +12,15 @@ these are refused in shipping code: the identifiers `STORAGE_MODE_KEY` and
 calls of `on_node_disks(` or `off_hybrid(`, the named engines
 `EngineCaps::HYBRID` and `EngineCaps::EBS`, the whole literal
 `"serverless.node.coordination"`, and `feature = "stock"` in any form
-(`cfg`, `cfg(not(...))`, `cfg(all(...))`, `cfg_attr`). The last two are
-refused everywhere until the node profile that reads them exists.
+(`cfg`, `cfg(not(...))`, `cfg(all(...))`, `cfg_attr`).
 
-The files allowed are the definition, the setting's create-time
-validation, and the descriptor decoding and write-log choice that still
-read the parsed settings; each that exists must still hold a match, or the check asks
-for its entry to be removed, so the list only shrinks.
+Each pattern has its own allowed files. The storage mode: the definition,
+the setting's create-time validation, and the descriptor decoding and
+write-log choice that still read the parsed settings. The coordination
+mode and the stock feature: the node profile (`crates/node/src/profile/`),
+the one place that chooses the coordination. Each allowed file that exists
+must still hold a match of a pattern it is allowed, or the check asks for
+its entry to be removed, so the lists only shrink.
 
 Test files and `#[cfg(test)]` items are not scanned, and a line is cut at
 its first `//`. Cannot catch: a branch on a capability that stands in for
@@ -32,21 +34,11 @@ import sys
 
 from checklib import is_test_file, read, report, shipping, tracked
 
-# (pattern, why, whether the files in ALLOWED may match it)
-PATTERNS = [
-    (re.compile(r"\bSTORAGE_MODE(?:_KEY)?\b"), "names the storage mode setting", True),
-    (re.compile(r'"index\.serverless\.storage\.mode"'), "names the storage mode key", True),
-    (re.compile(r"\b(?:on_node_disks|off_hybrid)\s*\("), "branches on the storage mode", True),
-    (re.compile(r"\bEngineCaps::(?:HYBRID|EBS)\b"), "compares with a named engine", True),
-    # No file may read these yet: the node profile that will is not built.
-    (re.compile(r'"serverless\.node\.coordination"'), "reads the coordination mode", False),
-    (re.compile(r'\bfeature\s*=\s*"stock"'), "builds code for or without stock mode", False),
-]
 # Where a mode may be read: the engine resolution, its re-export, the
 # setting's definition and create-time validation (the create route and
 # its ebs-only form), and the descriptor
 # decoding and write-log choice over parsed settings.
-ALLOWED = {
+STORAGE_ALLOWED = frozenset({
     "crates/format/src/lib.rs",
     "crates/format/src/storage_mode.rs",
     "crates/node/src/copies_setting.rs",
@@ -55,7 +47,25 @@ ALLOWED = {
     "crates/node/src/index_route.rs",
     "crates/node/src/index_route/ebs_only.rs",
     "crates/node/src/write_log.rs",
-}
+})
+# Where the node's coordination is chosen.
+PROFILE_ALLOWED = frozenset({
+    "crates/node/src/profile/mod.rs",
+})
+STORAGE_FIX = "ask oss_format::EngineCaps for the capability instead (ADR 0218)"
+PROFILE_FIX = "only the node profile in crates/node/src/profile/ chooses the coordination (ADR 0218)"
+# (pattern, why, the files allowed to match it, what to do instead)
+PATTERNS = [
+    (re.compile(r"\bSTORAGE_MODE(?:_KEY)?\b"), "names the storage mode setting", STORAGE_ALLOWED, STORAGE_FIX),
+    (re.compile(r'"index\.serverless\.storage\.mode"'), "names the storage mode key", STORAGE_ALLOWED, STORAGE_FIX),
+    (re.compile(r"\b(?:on_node_disks|off_hybrid)\s*\("), "branches on the storage mode", STORAGE_ALLOWED, STORAGE_FIX),
+    (re.compile(r"\bEngineCaps::(?:HYBRID|EBS)\b"), "compares with a named engine", STORAGE_ALLOWED, STORAGE_FIX),
+    (re.compile(r'"serverless\.node\.coordination"'), "reads the coordination mode", PROFILE_ALLOWED, PROFILE_FIX),
+    (re.compile(r'\bfeature\s*=\s*"stock"'), "builds code for or without stock mode", PROFILE_ALLOWED, PROFILE_FIX),
+]
+ALLOWED = STORAGE_ALLOWED | PROFILE_ALLOWED
+
+
 def main():
     hits = []
     seen = set()
@@ -65,16 +75,15 @@ def main():
             continue
         for n, line in shipping(read(rel).splitlines()):
             code = line.split("//", 1)[0]
-            for pattern, why, may in PATTERNS:
+            for pattern, why, allowed, fix in PATTERNS:
                 if pattern.search(code):
-                    if may and rel in ALLOWED:
+                    if rel in allowed:
                         seen.add(rel)
                     else:
-                        hits.append(f"{rel}:{n}: {why}; ask oss_format::EngineCaps for the "
-                                    "capability instead (ADR 0218)")
+                        hits.append(f"{rel}:{n}: {why}; {fix}")
     for rel in sorted((ALLOWED & files) - seen):
-        hits.append(f"{rel}: allowed to read the storage mode but no longer does; "
-                    "remove it from ALLOWED in scripts/check-mode-branches.py")
+        hits.append(f"{rel}: allowed to read a mode but no longer does; "
+                    "remove it from STORAGE_ALLOWED or PROFILE_ALLOWED in scripts/check-mode-branches.py")
     return report("check-mode-branches", hits)
 
 

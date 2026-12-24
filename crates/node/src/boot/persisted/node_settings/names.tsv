@@ -42,6 +42,7 @@ OSS_ML_PRIVATE_ENDPOINTS	serverless.node.ml_private_endpoints
 OSS_ML_TORCH_WORKER	serverless.node.ml_torch_worker
 OSS_ML_TRUSTED_ENDPOINTS	serverless.node.ml_trusted_endpoints
 OSS_ML_TRUSTED_URL_REGEX	serverless.node.ml_trusted_url_regex
+OSS_NODE_COORDINATION	serverless.node.coordination
 OSS_NODE_ID	node.name
 OSS_NOTIFICATIONS_ACCOUNTS	serverless.node.notifications_accounts
 OSS_NOTIFICATIONS_ALLOW_PRIVATE	serverless.node.notifications_allow_private

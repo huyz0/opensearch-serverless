@@ -1474,3 +1474,5 @@ src/state_role/settings/snapshots.rs	new		no Java counterpart (the Java shell ke
 src/state_role/settings/profile.rs	new		no Java counterpart: the ebs profile that defaults every register backend to the state group
 src/boot/config/local_copy/state_role/tests.rs	new		tests of the state role node configuration, its backends and the ebs profile
 src/cluster_owner/send.rs	new		the call a forward makes to a shard owner and the transport's, split from cluster_owner.rs
+src/profile/mod.rs	new		the coordination seam: which coordination a node runs, chosen once at start (ADR 0218)
+src/profile/tests.rs	new		tests of the coordination seam
