@@ -67,18 +67,37 @@ impl WireException {
     }
 }
 
-/// The deepest exception in the chain whose own fields stopped the read,
-/// named by its registry id.
+/// The deepest exception in the cause chain, named by its registry id; when
+/// that one is fully readable, a suppressed exception it carries stopped
+/// the read, so the name says so.
 fn first_unread(exception: &RemoteException) -> String {
     let mut at = exception;
     while let Some(cause) = at.cause.as_deref() {
         at = cause;
     }
     match at.kind {
+        Some(ExceptionKind::OpenSearch(id)) if readable(id) => {
+            format!("a suppressed exception of OpenSearch exception id {id}")
+        }
         Some(ExceptionKind::OpenSearch(id)) => format!("OpenSearch exception id {id}"),
-        Some(ExceptionKind::Jdk(key)) => format!("exception key {key}"),
+        Some(ExceptionKind::Jdk(key)) => format!("a suppressed exception of exception key {key}"),
         None => "unknown".to_owned(),
     }
+}
+
+/// Whether the transport reads this registry id's own fields.
+fn readable(id: i32) -> bool {
+    use oss_transport::exception::ids;
+    ids::NO_OWN_FIELDS.contains(&id)
+        || [
+            ids::SECURITY,
+            ids::TRANSPORT,
+            ids::NOT_SERIALIZABLE,
+            ids::ACTION_NOT_FOUND,
+            ids::REMOTE_TRANSPORT,
+            ids::STATUS,
+        ]
+        .contains(&id)
 }
 
 #[cfg(test)]
@@ -119,6 +138,15 @@ mod tests {
         assert_eq!(
             WireException::read(&mut Input::new(&buf)).unwrap_err(),
             Error::unsupported("an exception", "OpenSearch exception id 12")
+        );
+        // A version conflict whose suppressed exception is id 12.
+        let suppressed = [1, 0, 52, 0, 0, 0, 1, 1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            WireException::read(&mut Input::new(&suppressed)).unwrap_err(),
+            Error::unsupported(
+                "an exception",
+                "a suppressed exception of OpenSearch exception id 52"
+            )
         );
         assert_eq!(
             WireException::read(&mut Input::new(&[0])).unwrap_err(),
