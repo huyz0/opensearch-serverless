@@ -7,6 +7,7 @@
 //! one no codec decodes refuses the whole state by its name.
 
 pub mod common;
+pub mod data_streams;
 pub mod deployments;
 pub mod graveyard;
 pub mod in_progress;
@@ -16,6 +17,7 @@ pub mod repositories;
 pub mod routing;
 pub mod snapshots;
 pub mod tasks;
+pub mod templates;
 pub mod value;
 pub mod views;
 pub mod workload;
@@ -56,6 +58,18 @@ fn codecs() -> Vec<(CustomScope, Arc<dyn CustomCodec>)> {
             Arc::new(CompleteCodec::<routing::Decommission>::new()),
         ),
         (Metadata, Arc::new(MapCodec::<views::Views>::new())),
+        (
+            Metadata,
+            Arc::new(MapCodec::<templates::ComponentTemplates>::new()),
+        ),
+        (
+            Metadata,
+            Arc::new(MapCodec::<templates::ComposableTemplates>::new()),
+        ),
+        (
+            Metadata,
+            Arc::new(MapCodec::<data_streams::DataStreams>::new()),
+        ),
         (
             Metadata,
             Arc::new(CompleteCodec::<deployments::Deployments>::new()),
@@ -103,21 +117,6 @@ pub fn registry() -> CustomRegistry {
 /// refused at join with the custom's name.
 pub const REFUSED: &[(CustomScope, &str, &str)] = &[
     (
-        CustomScope::Metadata,
-        "component_template",
-        "component templates: not ported yet",
-    ),
-    (
-        CustomScope::Metadata,
-        "index_template",
-        "composable index templates: not ported yet",
-    ),
-    (
-        CustomScope::Metadata,
-        "data_stream",
-        "data streams: not ported yet",
-    ),
-    (
         CustomScope::ClusterState,
         "security",
         "security plugin state: not ported yet",
@@ -151,6 +150,10 @@ pub fn refusal_reason(scope: CustomScope, name: &str) -> Option<&'static str> {
 #[cfg(test)]
 #[path = "fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(test)]
+#[path = "value_tests.rs"]
+mod value_tests;
 
 #[cfg(test)]
 mod tests {
