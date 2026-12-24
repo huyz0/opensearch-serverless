@@ -84,7 +84,10 @@ impl DocValueFormat {
                 pattern: input.string(what)?,
                 print_pattern: input.optional_string(what)?,
                 zone: input.string(what)?,
-                resolution: input.vint(what)?,
+                resolution: match input.vint(what)? {
+                    r @ (0 | 1) => r,
+                    _ => return Err(Error::malformed(what, "an unknown date resolution")),
+                },
             },
             "decimal" => Self::Decimal(input.string(what)?),
             _ => return Err(Error::unsupported(what, name)),
@@ -159,6 +162,15 @@ mod tests {
         assert_eq!(
             round_trip(&DocValueFormat::Decimal("0".to_owned())),
             b"\x07decimal\x010"
+        );
+    }
+
+    #[test]
+    fn an_unknown_resolution_is_malformed() {
+        let bytes = b"\x09date_time\x01x\x00\x03UTC\x02";
+        assert_eq!(
+            DocValueFormat::read(&mut Input::new(bytes)).unwrap_err(),
+            Error::malformed("a doc value format", "an unknown date resolution")
         );
     }
 

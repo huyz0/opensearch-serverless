@@ -11,7 +11,7 @@ A new crate, `oss-stock-wire` (layer 2, sans-IO, depends only on `oss-transport`
 - `indices:data/write/bulk[s]`, `[s][p]` and `[s][r]`: `BulkShardRequest` with its `ReplicatedWriteRequest` and `ReplicationRequest` fields, the `ConcreteShardRequest` (target allocation id, primary term) and `ConcreteReplicaRequest` (global checkpoint, max seq no of updates or deletes) wrappers, `BulkItemRequest` with `IndexRequest`, `DeleteRequest` and `UpdateRequest` items, `BulkShardResponse` with `BulkItemResponse` (index, delete and update results, failures) and `ReplicationResponse.ShardInfo`.
 - `indices:data/read/get[s]`: `GetRequest` and `GetResponse` (`GetResult`, `DocumentField`).
 - `indices:data/read/mget[shard][s]`: `MultiGetShardRequest` and `MultiGetShardResponse`.
-- Shared by every family: `ShardId`, `TimeValue`, `DocValueFormat`, `DocumentField`, and the generic values (`StreamInput.readGenericValue`) carried in fields, script params, sort values and aggregation metadata, for the core type ids; any other type id is refused by its number.
+- Shared by every family: `ShardId`, `TimeValue`, `DocValueFormat`, `DocumentField`, and the generic values (`StreamInput.readGenericValue`) carried in fields, script params, sort values and aggregation metadata, for every type id stock 3.10.0 reads, the geo point and scripted average it registers included; any other id is refused by its number.
 
 Not changed: no wiring into `oss-node` (the stock-mode thread does that under the `stock` feature), no handler, no new action registered on any node. A serverless `oss-node` build (no `stock` feature) does not compile this crate, and no request count changes; a workspace build and its tests do.
 
@@ -22,7 +22,7 @@ Not changed: no wiring into `oss-node` (the stock-mode thread does that under th
 - AC-3: an unsupported variant is refused with `Error::Unsupported` naming it, never mis-decoded: an unknown `DocWriteRequest` type byte, an unknown generic value type id, an unknown `VersionType`, `OpType` or `RefreshPolicy` ordinal, and a stored script (a `Script` of type `stored`) in an update item.
 - AC-4: every proper prefix of every recording, and every single-byte change of the first 64 bytes of each, decodes to a value or an error, never a panic; a count larger than the bytes left is refused before anything is allocated for it.
 - AC-5: `scripts/check-port-map.py`, `scripts/check-layering.py`, `scripts/check-crate-layout.py` and `scripts/check-module-size.py` pass with the crate in the tree, every source file under 500 lines.
-- AC-6: generic values of every core type id, and every core `DocValueFormat`, recorded from Java's `writeGenericValue` and `writeNamedWriteable`, decode and re-encode to the same bytes; a registry type id (such as a geo point) and a plugin's format name are refused by id or name.
+- AC-6: generic values of every core type id, and every core `DocValueFormat`, recorded from Java's `writeGenericValue` and `writeNamedWriteable`, decode and re-encode to the same bytes; a type id stock 3.10.0 does not read (29 and above, or below -1) and a plugin's format name are refused by id or name.
 
 ## Test plan
 
@@ -47,5 +47,5 @@ None for this slice: nothing calls the codecs yet. `oss-node` will depend on the
 ## Risks
 
 - **A version gate read wrong.** The recordings come from the 3.10.0 jars at 3.10.0's version, so a gate that differs fails AC-1. Other versions are out of scope: the transport accepts only `WireVersion::SHELL`.
-- **Generic values.** Java's `readGenericValue` has 30 type ids, some of them classes the Rust side has no meaning for (geo points, joda dates, `BytesRef`). Those are refused by id, so a document with such a field fails the get rather than answering a wrong value.
+- **Generic values.** Every id stock reads is ported, but a plugin could register another id in `WriteableRegistry`; such a value is refused by id, so the message fails rather than answering a wrong value. Values nested deeper than 64 are refused, where stock allows 1,000.
 - **Recording drift.** The fixtures are recorded from Java classes, not captured off a live node. Slice G's rig will replay them against a live 3.10.0 node; until then the jars stand in for the node.
