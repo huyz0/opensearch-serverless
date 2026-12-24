@@ -7,7 +7,7 @@ truncates and corrupts them.
 
 ## Files
 
-`3.10.0/single-node/state-<v>.bin` is `ClusterState.writeTo` of state version
+`3.10.0/<set>/state-<v>.bin` is `ClusterState.writeTo` of state version
 `v`. `diff-<a>-<b>.bin` is `stateB.diff(stateA).writeTo`, the bytes a cluster
 manager publishes. `diff-0-1` is made from the node's initial empty state,
 which is not recorded, so it is checked for a byte-for-byte write only.
@@ -39,6 +39,32 @@ which is not recorded, so it is checked for a byte-for-byte write only.
    these steps: the empty cluster, indices with unassigned replicas, a
    mapping update, aliases, templates, a closed index, index blocks and an
    index graveyard entry.
+
+## Three nodes
+
+`3.10.0/three-nodes/` was recorded the same way from three nodes of the same
+bundle (`n1` to `n3`, HTTP 9251 to 9253, transport 9351 to 9353,
+`cluster.initial_cluster_manager_nodes: [n1, n2, n3]`, 512 MiB heap each,
+`-Dfixture.dir=/tmp/state-fixtures/n<i>`), keeping `n1`'s files. Steps:
+
+1. Create `logs` (2 shards, 1 replica) and wait for green: started replicas.
+2. Set `cluster.routing.allocation.exclude._name: n3`, wait for no
+   relocating shards, then clear it: shards relocate off `n3` and back.
+3. Create `ro-000001` with write alias `ro`, index two documents, and roll
+   over with `max_docs: 1`, `max_age: 1ms` and `max_size: 1b`: a rollover
+   info holding all three conditions.
+4. Create `broken` (1 shard, no replica, required on `n2`), index a
+   document, close it, delete its translog files on disk, and open it: the
+   shard fails recovery five times and stays `ALLOCATION_FAILED` with a
+   `RecoveryFailedException` chain.
+5. Stop `n3`, the elected cluster manager: replicas unassigned `NODE_LEFT`,
+   and a new cluster manager elected.
+
+`n1` joined at version 2, so `diff-0-2` is written back only. When the
+cluster manager left, `n1` applied a local state with no cluster manager
+under the same version and uuid as the last published one, and the recorder
+wrote it over `state-50.bin`; `diff-49-50` made the published state, not that
+one, so it is left out.
 
 A new OpenSearch version is a new directory recorded the same way, not an edit
 of these files.
