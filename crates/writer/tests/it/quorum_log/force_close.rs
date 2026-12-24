@@ -51,6 +51,10 @@ fn written(r: &Rig) -> (u64, Vec<String>) {
     let epoch = r.log.open_epoch().unwrap();
     for n in 0..3 {
         assert_eq!(r.log.append(epoch, n, 0, &frame(n)), Appended::Landed);
+        // An append returns at its quorum, and a replica still busy with
+        // one run is skipped by the next append: wait for every run, so all
+        // three replicas hold every entry before a test cuts one.
+        settle(|| r.log.stats());
     }
     let mut peers = peers_of(r, epoch);
     peers.retain(|p| p != "w");

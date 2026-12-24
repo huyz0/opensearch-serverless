@@ -261,25 +261,37 @@ fn with_no_sink_a_waiting_visibility_publishes() {
 
 #[test]
 fn a_refresh_does_not_wait_for_the_upload_of_a_publish_in_progress() {
-    use oss_blob::emulator::faults::Latency;
+    use oss_blob::emulator::hold::Release;
     let sink = Sink::new(true);
     let r = rig(RefreshVisibility::Serving, Some(Arc::clone(&sink)));
     write(&r.role);
-    r.store
-        .set_latency(S3Op::Put, Latency::fixed(Duration::from_millis(600)));
+    // The publish's first upload is held at the store until released, so
+    // the publish cannot finish while the refresh runs. Nothing else in this
+    // rig writes between here and the publish (no timer runs), so the held
+    // PUT is the publish's.
+    let upload = r.store.hold_next(S3Op::Put, 1).remove(0);
     std::thread::scope(|scope| {
         let publishing = scope.spawn(|| r.role.publish_due().published);
-        // The pass has the commit and is in its first upload.
-        std::thread::sleep(Duration::from_millis(200));
-        write(&r.role);
-        let start = std::time::Instant::now();
-        r.role.refresh(&info(), 0).expect("refreshes");
         assert!(
-            start.elapsed() < Duration::from_millis(300),
-            "{:?}",
-            start.elapsed()
+            upload.wait_arrived(Duration::from_secs(30)),
+            "the pass has the commit and is in its first upload"
         );
+        write(&r.role);
+        let (done, refreshed) = std::sync::mpsc::sync_channel(1);
+        let role = &r.role;
+        scope.spawn(move || {
+            role.refresh(&info(), 0).expect("refreshes");
+            done.send(()).expect("sends");
+        });
+        // A refresh that waited for the upload would still be waiting. The
+        // wait is under the emulator's 60 s hold limit; on a timeout the
+        // upload is let go first, so the publish thread ends at once.
+        if refreshed.recv_timeout(Duration::from_secs(30)).is_err() {
+            upload.release(Release::Fail);
+            panic!("the refresh did not return while the upload was held");
+        }
         assert!(!publishing.is_finished(), "still uploading");
+        upload.release(Release::Land);
         assert_eq!(publishing.join().expect("joins"), 1);
     });
     assert!(r.role.newest_commit("logs-uuid", 0).is_some());
