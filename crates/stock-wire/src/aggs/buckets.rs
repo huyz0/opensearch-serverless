@@ -7,7 +7,7 @@
 use oss_transport::stream::{Input, Output};
 
 use super::wire::read_count;
-use super::{InternalAggregations, read_at};
+use super::{InternalAggregations, read_at, write_at};
 use crate::Error;
 
 /// One bucket: its doc count and its sub-aggregations.
@@ -27,9 +27,9 @@ impl SingleBucket {
         })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         out.vlong(self.doc_count)?;
-        self.aggregations.write(out)
+        write_at(&self.aggregations, out, depth.saturating_add(1))
     }
 }
 
@@ -70,13 +70,13 @@ impl Filters {
         Ok(Self { keyed, buckets })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         out.bool(self.keyed)?;
         out.count(self.buckets.len())?;
         for b in &self.buckets {
             out.optional_string(b.key.as_deref())?;
             out.vlong(b.doc_count)?;
-            b.aggregations.write(out)?;
+            write_at(&b.aggregations, out, depth.saturating_add(1))?;
         }
         Ok(())
     }

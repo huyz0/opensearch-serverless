@@ -7,7 +7,7 @@
 
 use oss_transport::stream::{Input, Output};
 
-use super::wire::{read_double, write_double};
+use super::wire::{read_count, read_double, write_double};
 use crate::{DocValueFormat, Error};
 
 /// `min`, `max` or `sum`: a format and one double.
@@ -50,7 +50,7 @@ impl Avg {
         Ok(Self {
             format: DocValueFormat::read(input)?,
             sum: read_double(input, what)?,
-            count: input.vlong(what)?,
+            count: read_count(input, what)?,
         })
     }
 
@@ -82,7 +82,7 @@ impl Stats {
         let what = "a stats result";
         Ok(Self {
             format: DocValueFormat::read(input)?,
-            count: input.vlong(what)?,
+            count: read_count(input, what)?,
             min: read_double(input, what)?,
             max: read_double(input, what)?,
             sum: read_double(input, what)?,
@@ -167,7 +167,7 @@ pub struct GeoCentroid {
 impl GeoCentroid {
     pub(super) fn read(input: &mut Input<'_>) -> Result<Self, Error> {
         let what = "a geo centroid result";
-        let count = input.vlong(what)?;
+        let count = read_count(input, what)?;
         let centroid = if input.bool(what)? {
             Some((read_double(input, what)?, read_double(input, what)?))
         } else {

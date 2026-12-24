@@ -7,7 +7,7 @@
 use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_count, read_ints, write_ints};
-use super::{InternalAggregations, read_at};
+use super::{InternalAggregations, read_at, write_at};
 use crate::{DocValueFormat, Error, GenericValue};
 
 /// A `composite` result.
@@ -136,7 +136,7 @@ impl Composite {
         })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         if self.formats.len() != self.source_names.len() {
             return Err(Error::malformed(
                 "a composite result",
@@ -160,7 +160,7 @@ impl Composite {
         for b in &self.buckets {
             write_key(out, &b.key)?;
             out.vlong(b.doc_count)?;
-            b.aggregations.write(out)?;
+            write_at(&b.aggregations, out, depth.saturating_add(1))?;
         }
         out.bool(self.after_key.is_some())?;
         if let Some(key) = &self.after_key {

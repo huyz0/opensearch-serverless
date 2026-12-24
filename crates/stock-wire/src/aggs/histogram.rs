@@ -9,7 +9,7 @@ use oss_transport::stream::{Input, Output};
 
 use super::order::BucketOrder;
 use super::wire::{read_count, read_double, read_optional_long, write_double, write_optional_long};
-use super::{InternalAggregations, read_at};
+use super::{InternalAggregations, read_at, write_at};
 use crate::{DocValueFormat, Error};
 
 /// A `histogram` result.
@@ -157,11 +157,17 @@ impl Rounding {
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
         match self {
             Self::TimeUnit { unit, zone } => {
+                if !(1..=8).contains(unit) {
+                    return Err(Error::malformed("a rounding", "an unknown date time unit"));
+                }
                 out.byte(1)?;
                 out.byte(*unit)?;
                 out.string(zone)?;
             }
             Self::TimeInterval { interval, zone } => {
+                if *interval <= 0 {
+                    return Err(Error::malformed("a rounding", "an interval is positive"));
+                }
                 out.byte(2)?;
                 out.vlong(*interval)?;
                 out.string(zone)?;
@@ -192,10 +198,16 @@ fn read_rounding(input: &mut Input<'_>, offset_allowed: bool) -> Result<Rounding
                 zone: input.string(what)?,
             }
         }
-        2 => Rounding::TimeInterval {
-            interval: input.vlong(what)?,
-            zone: input.string(what)?,
-        },
+        2 => {
+            let interval = input.vlong(what)?;
+            if interval <= 0 {
+                return Err(Error::malformed(what, "an interval is positive"));
+            }
+            Rounding::TimeInterval {
+                interval,
+                zone: input.string(what)?,
+            }
+        }
         3 if offset_allowed => Rounding::Offset {
             delegate: Box::new(read_rounding(input, false)?),
             offset: input.zlong(what)?,
@@ -231,7 +243,7 @@ impl Histogram {
     pub(super) fn read(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
         let what = "a histogram result";
         let order = BucketOrder::read(input)?;
-        let min_doc_count = input.vlong(what)?;
+        let min_doc_count = read_count(input, what)?;
         let empty_buckets = if min_doc_count == 0 {
             Some(HistogramEmptyBuckets {
                 interval: read_double(input, what)?,
@@ -265,7 +277,7 @@ impl Histogram {
         })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         self.order.write(out)?;
         out.vlong(self.min_doc_count)?;
         match (&self.empty_buckets, self.min_doc_count == 0) {
@@ -273,7 +285,7 @@ impl Histogram {
                 for v in [e.interval, e.offset, e.min_bound, e.max_bound] {
                     write_double(out, v)?;
                 }
-                e.aggregations.write(out)?;
+                write_at(&e.aggregations, out, depth.saturating_add(1))?;
             }
             (None, false) => {}
             _ => return Err(Error::malformed("a histogram result", EMPTY_MISMATCH)),
@@ -284,7 +296,7 @@ impl Histogram {
         for b in &self.buckets {
             write_double(out, b.key)?;
             out.vlong(b.doc_count)?;
-            b.aggregations.write(out)?;
+            write_at(&b.aggregations, out, depth.saturating_add(1))?;
         }
         Ok(())
     }
@@ -294,7 +306,7 @@ impl DateHistogram {
     pub(super) fn read(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
         let what = "a date histogram result";
         let order = BucketOrder::read(input)?;
-        let min_doc_count = input.vlong(what)?;
+        let min_doc_count = read_count(input, what)?;
         let empty_buckets = if min_doc_count == 0 {
             let rounding = Rounding::read(input)?;
             let aggregations = read_at(input, depth.saturating_add(1))?;
@@ -335,13 +347,13 @@ impl DateHistogram {
         })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         self.order.write(out)?;
         out.vlong(self.min_doc_count)?;
         match (&self.empty_buckets, self.min_doc_count == 0) {
             (Some(e), true) => {
                 e.rounding.write(out)?;
-                e.aggregations.write(out)?;
+                write_at(&e.aggregations, out, depth.saturating_add(1))?;
                 out.bool(e.bounds.is_some())?;
                 if let Some(bounds) = &e.bounds {
                     bounds.write(out)?;
@@ -357,7 +369,7 @@ impl DateHistogram {
         for b in &self.buckets {
             out.long(b.key)?;
             out.vlong(b.doc_count)?;
-            b.aggregations.write(out)?;
+            write_at(&b.aggregations, out, depth.saturating_add(1))?;
         }
         Ok(())
     }

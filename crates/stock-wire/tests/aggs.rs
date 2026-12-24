@@ -5,9 +5,9 @@
 
 use oss_stock_wire::aggs::{
     AggResult, BucketOrder, Composite, CompositeBucket, DateEmptyBuckets, DateHistogram,
-    DateHistogramBucket, Filters, FiltersBucket, InternalAggregation, InternalAggregations,
-    LongBounds, MappedTerms, MissingOrder, Range, RangeBucket, Rounding, SingleValue, Terms,
-    TermsBucket, TermsHeader,
+    DateHistogramBucket, Filters, FiltersBucket, GeoBounds, GeoCentroid, InternalAggregation,
+    InternalAggregations, LongBounds, MappedTerms, MissingOrder, Range, RangeBucket, Rounding,
+    SingleValue, Terms, TermsBucket, TermsHeader,
 };
 use oss_stock_wire::{DocValueFormat, GenericValue};
 use oss_transport::stream::{Input, Output};
@@ -329,6 +329,73 @@ fn decoded_fields_are_the_recorded_ones() {
             offset: 3_600_000,
         }
     );
+}
+
+fn first(name: &str) -> AggResult {
+    decode(&recording(name)).aggregations.remove(0).result
+}
+
+/// Fields of one type side by side, which a swap in both the reader and
+/// the writer would leave round-tripping: pinned to the values the
+/// recorder passed.
+#[test]
+fn fields_of_one_type_are_in_java_order() {
+    let AggResult::Stats(stats) = first("stats") else {
+        panic!("stats");
+    };
+    // `new InternalStats(name, count 3, sum 1.0, min 5.0, max 9.0, ...)`.
+    assert_eq!(
+        (stats.count, stats.sum, stats.min, stats.max),
+        (3, 1.0, 5.0, 9.0)
+    );
+    let AggResult::ExtendedStats(es) = first("extended_stats") else {
+        panic!("extended_stats");
+    };
+    assert_eq!(
+        (
+            es.stats.sum,
+            es.stats.min,
+            es.stats.max,
+            es.sum_of_sqrs,
+            es.sigma
+        ),
+        (9.0, 1.0, 5.0, 35.0, 2.0)
+    );
+    let AggResult::WeightedAvg(wa) = first("weighted_avg") else {
+        panic!("weighted_avg");
+    };
+    assert_eq!((wa.sum, wa.weight), (10.0, 4.0));
+    assert_eq!(
+        first("geo_centroid"),
+        AggResult::GeoCentroid(GeoCentroid {
+            count: 2,
+            centroid: Some((48.85, 2.35)),
+        })
+    );
+    assert_eq!(
+        first("geo_bounds"),
+        AggResult::GeoBounds(GeoBounds {
+            top: 49.0,
+            bottom: 48.0,
+            pos_left: 2.0,
+            pos_right: 3.0,
+            neg_left: f64::INFINITY,
+            neg_right: f64::NEG_INFINITY,
+            wrap_longitude: true,
+        })
+    );
+    let AggResult::Histogram(h) = first("histogram.empty_buckets") else {
+        panic!("histogram");
+    };
+    let e = h.empty_buckets.unwrap();
+    assert_eq!(
+        (e.interval, e.offset, e.min_bound, e.max_bound),
+        (10.0, 0.5, 0.0, 100.0)
+    );
+    let AggResult::Avg(avg) = first("avg.date") else {
+        panic!("avg");
+    };
+    assert_eq!((avg.sum, avg.count), (3.0e12, 2));
 }
 
 #[test]

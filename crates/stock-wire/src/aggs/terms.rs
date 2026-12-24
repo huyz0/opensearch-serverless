@@ -10,7 +10,7 @@ use oss_transport::stream::{Input, Output};
 
 use super::order::BucketOrder;
 use super::wire::{read_count, read_double, write_double};
-use super::{InternalAggregations, read_at};
+use super::{InternalAggregations, read_at, write_at};
 use crate::{DocValueFormat, Error};
 
 /// A `terms` result, one variant a writeable.
@@ -106,12 +106,12 @@ impl Terms {
         })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         match self {
-            Self::String(t) => t.write(out, |o, k| Ok(o.bytes_reference(k)?)),
-            Self::Long(t) => t.write(out, |o, k| Ok(o.long(*k)?)),
-            Self::Double(t) => t.write(out, |o, k| write_double(o, *k)),
-            Self::UnsignedLong(t) => t.write(out, |o, k| Ok(o.string(k)?)),
+            Self::String(t) => t.write(out, depth, |o, k| Ok(o.bytes_reference(k)?)),
+            Self::Long(t) => t.write(out, depth, |o, k| Ok(o.long(*k)?)),
+            Self::Double(t) => t.write(out, depth, |o, k| write_double(o, *k)),
+            Self::UnsignedLong(t) => t.write(out, depth, |o, k| Ok(o.string(k)?)),
             Self::Unmapped(h) => h.write(out),
         }
     }
@@ -123,7 +123,7 @@ impl TermsHeader {
             reduce_order: BucketOrder::read(input)?,
             order: BucketOrder::read(input)?,
             required_size: input.vint("a terms size")?,
-            min_doc_count: input.vlong("a terms min doc count")?,
+            min_doc_count: read_count(input, "a terms min doc count")?,
         })
     }
 
@@ -148,8 +148,8 @@ impl<K> MappedTerms<K> {
         let format = DocValueFormat::read(input)?;
         let shard_size = input.vint(what)?;
         let show = input.bool(what)?;
-        let other_doc_count = input.vlong(what)?;
-        // ALLOC: each bucket takes at least 3 bytes (count, sub-aggregation count, term); the count is checked against the bytes left.
+        let other_doc_count = read_count(input, what)?;
+        // ALLOC: each bucket takes at least 3 bytes; a string term's bytes are bounded by the bytes left (`bytes_reference`). (count, sub-aggregation count, term); the count is checked against the bytes left.
         let count = input.count(3, what)?;
         let mut buckets = Vec::with_capacity(count);
         for _ in 0..count {
@@ -177,6 +177,7 @@ impl<K> MappedTerms<K> {
     fn write(
         &self,
         out: &mut Output<'_>,
+        depth: usize,
         key: impl Fn(&mut Output<'_>, &K) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.header.write(out)?;
@@ -191,7 +192,7 @@ impl<K> MappedTerms<K> {
             if self.show_term_doc_count_error {
                 out.long(b.doc_count_error)?;
             }
-            b.aggregations.write(out)?;
+            write_at(&b.aggregations, out, depth.saturating_add(1))?;
             key(out, &b.key)?;
         }
         Ok(())

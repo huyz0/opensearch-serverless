@@ -7,7 +7,7 @@
 use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_count, read_double, write_double};
-use super::{InternalAggregations, read_at};
+use super::{InternalAggregations, read_at, write_at};
 use crate::{DocValueFormat, Error};
 
 /// A range result.
@@ -60,7 +60,7 @@ impl Range {
         })
     }
 
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         self.format.write(out)?;
         out.bool(self.keyed)?;
         out.count(self.buckets.len())?;
@@ -69,7 +69,7 @@ impl Range {
             write_double(out, b.from)?;
             write_double(out, b.to)?;
             out.vlong(b.doc_count)?;
-            b.aggregations.write(out)?;
+            write_at(&b.aggregations, out, depth.saturating_add(1))?;
         }
         Ok(())
     }

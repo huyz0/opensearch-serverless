@@ -39,7 +39,8 @@ pub use result::{AggResult, PORTED};
 pub use sketch::{Cardinality, HyperLogLog, MedianAbsoluteDeviation, Percentiles};
 pub use terms::{MappedTerms, Terms, TermsBucket, TermsHeader};
 
-/// How deep results may nest, each level a bucket's sub-aggregations.
+/// How many levels of results may nest: the top-level list and up to 31
+/// levels of buckets' sub-aggregations under it, on read and on write.
 /// Stock sets no limit on the wire; a request that deep is far past what
 /// any dashboard builds, and a recursive reader much deeper risks a worker
 /// thread's stack.
@@ -90,8 +91,7 @@ impl InternalAggregations {
     /// (metadata that is not a map, a histogram whose empty-bucket info
     /// does not match its `min_doc_count`).
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
-        out.count(self.aggregations.len())?;
-        self.aggregations.iter().try_for_each(|agg| agg.write(out))
+        write_at(self, out, 0)
     }
 }
 
@@ -125,7 +125,7 @@ impl InternalAggregation {
         })
     }
 
-    fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         out.string(self.result.writeable_name())?;
         out.string(&self.name)?;
         match &self.metadata {
@@ -138,14 +138,14 @@ impl InternalAggregation {
                 ));
             }
         }
-        self.result.write(out)
+        self.result.write(out, depth)
     }
 }
 
 /// Reads sub-aggregations one level below `depth`.
 pub(super) fn read_at(input: &mut Input<'_>, depth: usize) -> Result<InternalAggregations, Error> {
     let what = "aggregation results";
-    if depth > MAX_DEPTH {
+    if depth >= MAX_DEPTH {
         return Err(Error::malformed(what, "results nest too deep"));
     }
     // ALLOC: each result takes at least 3 bytes (two strings and a metadata byte); the count is checked against the bytes left.
@@ -155,4 +155,22 @@ pub(super) fn read_at(input: &mut Input<'_>, depth: usize) -> Result<InternalAgg
         aggregations.push(InternalAggregation::read_at(input, depth)?);
     }
     Ok(InternalAggregations { aggregations })
+}
+
+/// Writes sub-aggregations at `depth`, refusing what [`read_at`] would.
+pub(super) fn write_at(
+    aggs: &InternalAggregations,
+    out: &mut Output<'_>,
+    depth: usize,
+) -> Result<(), Error> {
+    if depth >= MAX_DEPTH {
+        return Err(Error::malformed(
+            "aggregation results",
+            "results nest too deep",
+        ));
+    }
+    out.count(aggs.aggregations.len())?;
+    aggs.aggregations
+        .iter()
+        .try_for_each(|agg| agg.write(out, depth))
 }

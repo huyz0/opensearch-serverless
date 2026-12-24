@@ -80,13 +80,18 @@ fn filter_chain(levels: usize) -> InternalAggregations {
 
 #[test]
 fn results_nest_to_the_bound_and_no_deeper() {
-    let ok = filter_chain(MAX_DEPTH);
+    // A chain of n filters is n + 1 lists of results.
+    let ok = filter_chain(MAX_DEPTH - 1);
     let bytes = encode(&ok).unwrap();
     assert_eq!(
         InternalAggregations::read(&mut Input::new(&bytes)).unwrap(),
         ok
     );
-    let deep = encode(&filter_chain(MAX_DEPTH + 1)).unwrap();
+    assert!(encode(&filter_chain(MAX_DEPTH)).is_err());
+    // One filter around those bytes is a level deeper than Rust writes.
+    let mut deep = header("filter");
+    deep.push(1);
+    deep.extend_from_slice(&bytes);
     assert!(matches!(
         InternalAggregations::read(&mut Input::new(&deep)).unwrap_err(),
         Error::Wire(_)
@@ -123,6 +128,14 @@ fn a_cardinality_sketch_is_bounded_by_its_precision() {
         }),
     }));
     assert!(encode(&wrong).is_err());
+    let linear = one(AggResult::Cardinality(Cardinality {
+        format: DocValueFormat::Raw,
+        counts: Some(HyperLogLog::Linear {
+            precision: 19,
+            hashes: vec![1],
+        }),
+    }));
+    assert!(encode(&linear).is_err());
 }
 
 fn histogram(min_doc_count: i64, empty: bool) -> AggResult {
@@ -207,6 +220,22 @@ fn roundings_refuse_what_java_never_writes() {
         offset: 1,
     };
     assert!(nested.write(&mut Output::new(&mut Vec::new(), 64)).is_err());
+    assert!(matches!(
+        read(&[2, 0, 1, b'Z']).unwrap_err(),
+        Error::Wire(_)
+    ));
+    for wrong in [
+        Rounding::TimeUnit {
+            unit: 9,
+            zone: "Z".into(),
+        },
+        Rounding::TimeInterval {
+            interval: 0,
+            zone: "Z".into(),
+        },
+    ] {
+        assert!(wrong.write(&mut Output::new(&mut Vec::new(), 64)).is_err());
+    }
     let ok = Rounding::Offset {
         delegate: Box::new(Rounding::TimeUnit {
             unit: 4,

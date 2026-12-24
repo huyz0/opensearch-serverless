@@ -13,6 +13,7 @@ use super::metrics::{Avg, ExtendedStats, GeoBounds, GeoCentroid, SingleValue, St
 use super::range::Range;
 use super::sketch::{Cardinality, MedianAbsoluteDeviation, Percentiles};
 use super::terms::Terms;
+use super::wire::read_count;
 use crate::Error;
 
 /// Every writeable name this module reads and writes. Any other name,
@@ -161,7 +162,7 @@ impl AggResult {
             "max" => Self::Max(SingleValue::read(input)?),
             "sum" => Self::Sum(SingleValue::read(input)?),
             "avg" => Self::Avg(Avg::read(input)?),
-            "value_count" => Self::ValueCount(input.vlong("a value count result")?),
+            "value_count" => Self::ValueCount(read_count(input, "a value count result")?),
             "stats" => Self::Stats(Stats::read(input)?),
             "extended_stats" => Self::ExtendedStats(ExtendedStats::read(input)?),
             "weighted_avg" => Self::WeightedAvg(WeightedAvg::read(input)?),
@@ -195,7 +196,7 @@ impl AggResult {
     }
 
     /// Writes the result's own fields (`doWriteTo`).
-    pub(super) fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+    pub(super) fn write(&self, out: &mut Output<'_>, depth: usize) -> Result<(), Error> {
         match self {
             Self::Min(v) | Self::Max(v) | Self::Sum(v) => v.write(out),
             Self::Avg(v) => v.write(out),
@@ -214,13 +215,13 @@ impl AggResult {
             | Self::Nested(b)
             | Self::ReverseNested(b)
             | Self::Sampler(b)
-            | Self::UnmappedSampler(b) => b.write(out),
-            Self::Filters(v) => v.write(out),
-            Self::Terms(v) => v.write(out),
-            Self::Histogram(v) => v.write(out),
-            Self::DateHistogram(v) => v.write(out),
-            Self::Range(v) | Self::DateRange(v) | Self::GeoDistance(v) => v.write(out),
-            Self::Composite(v) => v.write(out),
+            | Self::UnmappedSampler(b) => b.write(out, depth),
+            Self::Filters(v) => v.write(out, depth),
+            Self::Terms(v) => v.write(out, depth),
+            Self::Histogram(v) => v.write(out, depth),
+            Self::DateHistogram(v) => v.write(out, depth),
+            Self::Range(v) | Self::DateRange(v) | Self::GeoDistance(v) => v.write(out, depth),
+            Self::Composite(v) => v.write(out, depth),
         }
     }
 }

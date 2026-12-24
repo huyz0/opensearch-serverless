@@ -7,6 +7,8 @@
 //! and `write`, and `InternalMedianAbsoluteDeviation` at 3.10.0. Since
 //! 3.4.0 a t-digest travels as its library's own bytes behind a length;
 //! they are kept as bytes here, and the reader that merges them parses them.
+//! The older centroid form, written to a peer before 3.4.0, is out of
+//! scope: the transport speaks 3.10.0 only.
 
 use oss_transport::stream::{Input, Output};
 
@@ -77,7 +79,7 @@ impl HyperLogLog {
         }
         // `LINEAR_COUNTING` is false, `HYPERLOGLOG` true.
         if input.bool(what)? {
-            // The precision is at most 18, so at most 256 KiB of registers.
+            // ALLOC: the precision is at most 18, so at most 256 KiB of registers, and `take` checks them against the bytes left.
             let run_lens = input.take(1 << precision, what)?.to_vec();
             Ok(Self::Registers {
                 precision,
@@ -103,9 +105,14 @@ impl HyperLogLog {
         let what = "a cardinality sketch";
         match self {
             Self::Linear { precision, hashes } => {
+                if !PRECISIONS.contains(precision) {
+                    return Err(Error::malformed(what, "a precision outside 4 to 18"));
+                }
+                let size = i64::try_from(hashes.len())
+                    .map_err(|_| Error::malformed(what, "too many hashes"))?;
                 out.vint(*precision)?;
                 out.bool(false)?;
-                out.vlong(i64::try_from(hashes.len()).unwrap_or(i64::MAX))?;
+                out.vlong(size)?;
                 for h in hashes {
                     out.int(*h)?;
                 }
@@ -132,6 +139,7 @@ impl HyperLogLog {
 /// Reads `TDigestState.read` at 3.10.0: a length, then the digest's bytes.
 fn read_digest(input: &mut Input<'_>, what: &'static str) -> Result<Vec<u8>, Error> {
     let len = input.count(1, what)?;
+    // ALLOC: the digest's length is checked against the bytes left.
     Ok(input.take(len, what)?.to_vec())
 }
 
