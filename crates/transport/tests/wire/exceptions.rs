@@ -254,3 +254,21 @@ fn what_cannot_be_written_or_read_is_refused() {
         Err(WireError::Malformed { .. })
     ));
 }
+
+#[test]
+fn a_suppressed_exception_with_fields_of_its_own_stops_the_read() {
+    // A version conflict (52, no fields of its own) whose one suppressed
+    // exception is id 12, which has fields of its own after the common ones.
+    let suppressed = [1, 0, 12, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb];
+    let mut bytes = vec![1, 0, 52, 0, 0, 0, 1];
+    bytes.extend(suppressed);
+    bytes.extend([0, 0]);
+    let read = RemoteException::read(&mut Input::new(&bytes)).unwrap().unwrap();
+    assert_eq!(read.kind, Some(ExceptionKind::OpenSearch(52)));
+    assert!(!read.complete);
+    // With no suppressed exception the same version conflict is read in full.
+    let plain = [1, 0, 52, 0, 0, 0, 0, 0, 0];
+    let mut input = Input::new(&plain);
+    assert!(RemoteException::read(&mut input).unwrap().unwrap().complete);
+    assert_eq!(input.remaining(), 0);
+}

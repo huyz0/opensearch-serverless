@@ -7,12 +7,14 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use oss_stock_wire::bulk::{
-    BulkShardRequest, BulkShardResponse, DocWriteRequest, RefreshPolicy, ResponseKind, Target,
+    BulkItemRequest, BulkShardRequest, BulkShardResponse, Concrete, DeleteRequest, DocWriteRequest,
+    RefreshPolicy, ReplicationHeader, ResponseKind, Target,
 };
 use oss_stock_wire::common::TimeValue;
 use oss_stock_wire::get::{
     GetRequest, GetResult, MultiGetShardRequest, MultiGetShardResponse, SingleShardHeader,
 };
+use oss_stock_wire::shard::{Index, ShardId};
 use oss_stock_wire::{DocValueFormat, Error, GenericValue};
 use oss_transport::exception::ExceptionKind;
 use oss_transport::stream::{Input, Output, TaskId};
@@ -390,4 +392,90 @@ fn no_prefix_or_byte_change_of_a_recording_panics() {
             }
         }
     }
+}
+
+fn default_header(target: Target) -> ReplicationHeader {
+    ReplicationHeader {
+        parent: TaskId::EMPTY,
+        target,
+        wait_for_active_shards: -2,
+        // TimeValue.timeValueMinutes(1).
+        timeout: TimeValue {
+            duration: 1,
+            unit: 4,
+        },
+        routed_version: 0,
+    }
+}
+
+fn shard() -> ShardId {
+    ShardId {
+        index: Index {
+            name: "logs".to_owned(),
+            uuid: "uuid-logs".to_owned(),
+        },
+        id: 2,
+    }
+}
+
+#[test]
+fn a_bulk_and_its_primary_phase_built_in_rust_write_what_java_wrote() {
+    let bulk = BulkShardRequest {
+        header: default_header(Target::Full {
+            shard: Some(shard()),
+            index: "logs".to_owned(),
+        }),
+        refresh: RefreshPolicy::None,
+        items: vec![
+            None,
+            Some(BulkItemRequest {
+                id: 1,
+                request: DocWriteRequest::Delete(DeleteRequest {
+                    header: default_header(Target::Thin {
+                        index: Some("other".to_owned()),
+                    }),
+                    refresh: RefreshPolicy::None,
+                    id: "x".to_owned(),
+                    routing: None,
+                    version: -3,
+                    version_type: 0,
+                    if_seq_no: -2,
+                    if_primary_term: 0,
+                }),
+                primary_response: None,
+            }),
+        ],
+    };
+    let mut buf = Vec::new();
+    bulk.write(&mut Output::new(&mut buf, 1 << 10)).unwrap();
+    assert_eq!(buf, row("bulk_shard", "items=2;null_item;other_index"));
+    // The primary phase wraps a request; its own fields are built here.
+    let recorded = row("bulk_shard_primary", "alloc=alloc-1;term=3");
+    let inner = BulkShardRequest::read_primary(&mut Input::new(&recorded))
+        .unwrap()
+        .request;
+    let primary = Concrete {
+        target_allocation_id: "alloc-1".to_owned(),
+        primary_term: 3,
+        replica: None,
+        request: inner,
+    };
+    let mut buf = Vec::new();
+    BulkShardRequest::write_concrete(&primary, &mut Output::new(&mut buf, 1 << 12)).unwrap();
+    assert_eq!(buf, recorded);
+}
+
+#[test]
+fn a_missing_document_built_in_rust_writes_what_java_wrote() {
+    let missing = GetResult {
+        index: "logs".to_owned(),
+        id: "9".to_owned(),
+        seq_no: -2,
+        primary_term: 0,
+        version: -1,
+        found: None,
+    };
+    let mut buf = Vec::new();
+    missing.write(&mut Output::new(&mut buf, 1 << 10)).unwrap();
+    assert_eq!(buf, row("get_response", "not_found"));
 }

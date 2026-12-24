@@ -309,6 +309,12 @@ fn read_at(
             return Ok(Some(out));
         }
         skip_traces(input, depth, stopped)?;
+        if *stopped {
+            // A suppressed exception's own fields stopped the read: the
+            // maps below cannot be found.
+            out.complete = false;
+            return Ok(Some(out));
+        }
         skip_map_of_lists(input)?;
         skip_map_of_lists(input)?;
         match id {
