@@ -18,4 +18,15 @@ src/get/mod.rs	new		module root for the get and multi-get family, its re-exports
 src/get/request.rs	port	server/src/main/java/org/opensearch/action/get/GetRequest.java@3.10.0	with SingleShardRequest, MultiGetShardRequest, MultiGetRequest.Item, MultiGetShardResponse and MultiGetResponse.Failure
 src/get/result.rs	port	server/src/main/java/org/opensearch/index/get/GetResult.java@3.10.0	GetResult, which GetResponse writes alone
 src/search/mod.rs	new		module root for the search shard phases; codecs follow in their own files
-src/aggs/mod.rs	new		module root for aggregation results, with the InternalAggregations entry point search results call, refusing until ported
+src/aggs/mod.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@3.10.0	readFrom and writeTo, with InternalAggregation's name and metadata; nesting bounded at 32
+src/aggs/result.rs	port	server/src/main/java/org/opensearch/search/SearchModule.java@3.10.0	registerAggregations' result names: the ported results, one variant a writeable name
+src/aggs/wire.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readDouble, readDoubleArray, readIntArray, readOptionalLong and their writers
+src/aggs/order.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalOrder.java@3.10.0	Streams.readOrder and writeOrder
+src/aggs/metrics.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalStats.java@3.10.0	with InternalMin, InternalMax, InternalSum, InternalAvg, InternalExtendedStats, InternalWeightedAvg, InternalGeoCentroid and modules/geo InternalGeoBounds
+src/aggs/sketch.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalCardinality.java@3.10.0	with AbstractHyperLogLogPlusPlus, AbstractInternalTDigestPercentiles, TDigestState and InternalMedianAbsoluteDeviation; digests kept as bytes
+src/aggs/buckets.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/InternalSingleBucketAggregation.java@3.10.0	with filter/InternalFilters
+src/aggs/terms.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/InternalMappedTerms.java@3.10.0	with InternalTerms, StringTerms, LongTerms, DoubleTerms, UnsignedLongTerms and UnmappedTerms
+src/aggs/histogram.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/histogram/InternalDateHistogram.java@3.10.0	with InternalHistogram, LongBounds and common/Rounding read and writeTo
+src/aggs/range.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/InternalRange.java@3.10.0	also read as InternalDateRange and InternalGeoDistance
+src/aggs/composite.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/composite/InternalComposite.java@3.10.0	with CompositeKey and bucket/missing/MissingOrder
+src/aggs/tests.rs	new		unit tests of the aggregation refusals and bounds

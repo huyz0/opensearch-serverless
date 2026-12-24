@@ -10,3 +10,4 @@ The request and response bodies of the stock shard actions: `indices:data/write/
 
 ## Entry points
 `src/lib.rs`: `shard::{Index, ShardId}`, `common::TimeValue`, `GenericValue`, `DocValueFormat`, `actions` (shared suffixes), `error::Error`, and the modules `bulk`, `get`, `search`, `aggs`. Spec: [docs/specs/stock-shard-wire](../../docs/specs/stock-shard-wire/SPEC.md).
+Aggregation results: `aggs::InternalAggregations::{read, write}` and the results under it; spec [docs/specs/stock-shard-wire-aggs](../../docs/specs/stock-shard-wire-aggs/SPEC.md).
