@@ -78,15 +78,16 @@ impl FixtureSet {
             .filter(move |e| e.kind == kind && e.action == action)
     }
 
-    /// The response (or error) answering `request`: the same connection and
-    /// request id, sent the other way.
+    /// The response (or error) answering `request`: the first one after it
+    /// on the same connection, with the same request id, sent the other way.
+    /// None when `request` is not one of this recording's entries.
     pub fn response_to(&self, request: &Entry) -> Option<&Entry> {
-        self.entries.iter().find(|e| {
+        let at = self.entries.iter().position(|e| e == request)?;
+        self.entries.iter().skip(at).find(|e| {
             e.kind != Kind::Request
                 && e.conn == request.conn
                 && e.request_id == request.request_id
                 && e.direction != request.direction
-                && e.seq > request.seq
         })
     }
 

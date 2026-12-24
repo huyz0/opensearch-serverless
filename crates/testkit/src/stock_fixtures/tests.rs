@@ -30,6 +30,10 @@ fn reads_rows_and_pairs_a_response_with_its_request() {
     // Not row 1 (before the request), 3 (another connection), 4 (a request),
     // 5 (another id) or 6 (the request's own direction): row 7 answers it.
     assert_eq!(set.response_to(request).map(|e| e.seq), Some(7));
+    // An entry from another recording answers nothing here.
+    let mut stranger = request.clone();
+    stranger.seq = 99;
+    assert_eq!(set.response_to(&stranger), None);
     assert_eq!(set.bytes(request).unwrap(), b"ES\0\0");
 }
 
