@@ -6,6 +6,11 @@
 //! published. Java writes no length around a field of the source or a query,
 //! so the request is read in field order and refused at the first item this
 //! node cannot run; nothing after it is read.
+//!
+//! The source and query readers serve two wires: the shell's
+//! `ForwardedSearchRequest` and stock 3.10.0's search shard phases
+//! (`oss-stock-wire`, through [`Source::read`] and [`read_query`]), whose
+//! recorded fixtures they must keep reading.
 
 pub mod aggs;
 mod aggs_answer;
@@ -344,6 +349,41 @@ mod tests {
         assert!(matches!(
             millis(i64::MAX / 2, 6),
             Err(Refusal::TooLarge("timeout"))
+        ));
+    }
+
+    #[test]
+    fn the_source_and_a_query_read_on_their_own() {
+        let source = Source {
+            query: None,
+            from: -1,
+            size: 3,
+            min_score: None,
+            terminate_after: 0,
+            timeout_millis: None,
+            track_total_hits_up_to: None,
+            fetch_source: None,
+            aggregations: Vec::new(),
+            pipelines: Vec::new(),
+        };
+        let mut bytes = Vec::new();
+        source
+            .write(&mut crate::stream::Output::new(&mut bytes, 1 << 10))
+            .unwrap();
+        let mut input = Input::new(&bytes);
+        assert_eq!(Source::read(&mut input, &Bounds::DEFAULT).unwrap(), source);
+        input.finish("a source").unwrap();
+
+        // `exists` on field "f", boost 1.0, no name.
+        let mut query = vec![6];
+        query.extend_from_slice(b"exists");
+        query.extend_from_slice(&[0x3f, 0x80, 0, 0, 0, 1, b'f']);
+        let node = read_query(&mut Input::new(&query), Bounds::DEFAULT.query).unwrap();
+        assert_eq!(node.query, Query::Exists("f".into()));
+        query[1] = b'x';
+        assert!(matches!(
+            read_query(&mut Input::new(&query), Bounds::DEFAULT.query),
+            Err(Refusal::UnsupportedQuery(name)) if name == "xxists"
         ));
     }
 

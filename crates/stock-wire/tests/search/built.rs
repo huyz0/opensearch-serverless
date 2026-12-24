@@ -26,7 +26,7 @@ fn a_can_match_request_built_here_is_the_recorded_bytes() {
         search_type: SearchType::QueryThenFetch,
         number_of_shards: 3,
         scroll: None,
-        source: Some(SearchSource::new(source).unwrap()),
+        source: Some(SearchSource::new(&source).unwrap()),
         alias_filter: Default::default(),
         index_boost: 1.0,
         now_millis: 1_735_000_000_000,
@@ -187,4 +187,43 @@ fn a_sorted_query_result_built_here_is_the_recorded_bytes() {
         rescore_doc_ids: RescoreDocIds(vec![(1, vec![3])]),
     }));
     assert_eq!(encode(|o| result.write(o)), row("query_result_sorted"));
+}
+
+#[test]
+fn fetch_results_built_here_are_the_recorded_bytes() {
+    let empty = FetchSearchResult {
+        context: context(12),
+        hits: SearchHits {
+            total: None,
+            max_score: f32::NAN,
+            hits: Vec::new(),
+            sort_fields: None,
+            collapse_field: None,
+            collapse_values: None,
+        },
+    };
+    assert_eq!(encode(|o| empty.write(o)), row("fetch_result_empty"));
+
+    let mut hit = SearchHit::new(Some("doc-3".into()));
+    hit.score = 2.5;
+    hit.source = b"{}".to_vec();
+    let fetch = FetchSearchResult {
+        context: context(11),
+        hits: SearchHits {
+            total: Some(TotalHits {
+                value: 1,
+                lower_bound: false,
+            }),
+            max_score: 2.5,
+            hits: vec![hit],
+            sort_fields: None,
+            collapse_field: None,
+            collapse_values: None,
+        },
+    };
+    let recorded = row("query_fetch_result");
+    let both = QueryFetchSearchResult::read(&mut Input::new(&recorded)).unwrap();
+    let mut query = encode(|o| both.query.write(o));
+    query.extend(encode(|o| fetch.write(o)));
+    assert_eq!(query, recorded);
 }

@@ -11,7 +11,7 @@
 use oss_transport::stream::{Input, Output};
 
 use super::sort::{SortValue, read_sort_values, write_sort_values};
-use super::wire::{read_enum_set, write_enum_set};
+use super::wire::{preallocated, read_enum_set, write_enum_set};
 use crate::{DocValueFormat, Error};
 
 /// The id of a shard's reader context: what the fetch and free-context
@@ -147,13 +147,13 @@ impl RescoreDocIds {
     /// A wire error for a count past the bytes left.
     pub fn read(input: &mut Input<'_>) -> Result<Self, Error> {
         let count = input.count(2, "rescore doc ids")?;
-        // ALLOC: `count` entries, each at least two bytes of the input.
-        let mut entries = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut entries = preallocated(count);
         for _ in 0..count {
             let key = input.vint("a rescorer index")?;
             let docs = input.count(1, "rescored doc ids")?;
-            // ALLOC: `docs` ids, each at least a byte of the input.
-            let mut ids = Vec::with_capacity(docs);
+            // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+            let mut ids = preallocated(docs);
             for _ in 0..docs {
                 ids.push(input.vint("a rescored doc id")?);
             }
@@ -201,8 +201,8 @@ impl SortValuesAndFormats {
     pub fn read(input: &mut Input<'_>) -> Result<Self, Error> {
         let raw = read_sort_values(input)?;
         let formatted = read_sort_values(input)?;
-        // ALLOC: one format a formatted value, already bounded by the input.
-        let mut formats = Vec::with_capacity(formatted.len());
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut formats = preallocated(formatted.len());
         for _ in 0..formatted.len() {
             formats.push(DocValueFormat::read(input)?);
         }

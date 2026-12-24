@@ -15,6 +15,7 @@ use super::context::{ContextId, OriginalIndices, RescoreDocIds};
 use super::request::ShardSearchRequest;
 use super::sort::SortValue;
 use super::top_docs::{FieldDoc, ScoreDoc};
+use super::wire::preallocated;
 use crate::Error;
 
 /// The last hit a scroll emitted, which a fetch continues after.
@@ -50,8 +51,8 @@ impl ShardFetchRequest {
         let parent = TaskId::read(input)?;
         let context = ContextId::read(input)?;
         let count = input.count(1, "doc ids")?;
-        // ALLOC: `count` ids, each at least a byte of the input.
-        let mut doc_ids = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut doc_ids = preallocated(count);
         for _ in 0..count {
             doc_ids.push(input.vint("a doc id")?);
         }

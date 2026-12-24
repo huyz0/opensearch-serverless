@@ -5,9 +5,9 @@
 use oss_stock_wire::search::{
     CanMatchResponse, ContextId, FetchSearchResult, FieldDoc, FreeContextRequest,
     FreeContextResponse, IndicesOptions, LastEmittedDoc, MissingValue, OriginalIndices,
-    QueryFetchSearchResult, QueryResult, QuerySearchResult, RescoreDocIds, ScoreDoc, SearchHits,
-    SearchSource, SearchType, ShardFetchRequest, ShardFetchSearchRequest, ShardSearchRequest,
-    ShardTarget, SortField, SortValue, TopDocs, TopHits, TotalHits,
+    QueryFetchSearchResult, QueryResult, QuerySearchResult, RescoreDocIds, ScoreDoc, SearchHit,
+    SearchHits, SearchSource, SearchType, ShardFetchRequest, ShardFetchSearchRequest,
+    ShardSearchRequest, ShardTarget, SortField, SortValue, TopDocs, TopHits, TotalHits,
 };
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_stock_wire::{DocValueFormat, Error, GenericValue};
@@ -83,7 +83,7 @@ fn round_trip(name: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
 /// The rows a Rust node refuses, each with what it names.
 fn refusal(name: &str) -> Option<Error> {
     match name {
-        "query_request_sort" => Some(Error::unsupported("a search source field", "sort")),
+        "query_request_sort" => Some(Error::unsupported("a search source part", "sort")),
         "query_request_match" => Some(Error::unsupported("a query", "match")),
         _ => None,
     }

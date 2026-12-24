@@ -10,15 +10,17 @@ use oss_transport::WireError;
 use oss_transport::stream::{Input, Output};
 
 use super::wire::{
-    read_double, read_float, read_optional_text, read_text, write_double, write_float,
-    write_optional_text, write_text,
+    preallocated, read_double, read_float, read_optional_text, read_text, write_double,
+    write_float, write_optional_text, write_text,
 };
 use crate::Error;
 use crate::shard::ShardId;
 
-/// How deep hits, nested identities and explanations may nest. Stock sets
-/// no bound; a hit nests a few levels in practice, and a deeper one would
-/// overflow a reader thread's stack.
+/// How deep inner hits, nested identities and explanations may each nest:
+/// a hit's inner hits count one level a hit, and a hit's explanation and
+/// nested identity count from zero on their own. Stock sets no bound; each
+/// nests a few levels in practice, and a deeper one would overflow a reader
+/// thread's stack.
 pub const MAX_DEPTH: usize = 32;
 
 /// One level deeper, or an error past [`MAX_DEPTH`].
@@ -106,8 +108,8 @@ impl HighlightField {
         let name = input.string("a highlight field")?;
         let fragments = if input.bool("highlight fragments")? {
             let count = input.count(4, "highlight fragments")?;
-            // ALLOC: `count` fragments, each at least four bytes of the input.
-            let mut fragments = Vec::with_capacity(count);
+            // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+            let mut fragments = preallocated(count);
             for _ in 0..count {
                 fragments.push(read_text(input, "a highlight fragment")?);
             }
@@ -174,8 +176,8 @@ impl Explanation {
         let matched = input.bool("an explanation match")?;
         let description = input.string("an explanation")?;
         let count = input.count(3, "explanation details")?;
-        // ALLOC: `count` details, each at least three bytes of the input.
-        let mut details = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut details = preallocated(count);
         for _ in 0..count {
             details.push(Self::read(input, depth)?);
         }
@@ -294,6 +296,49 @@ mod tests {
             Explanation::read(&mut Input::new(&[1, 0, 0, 3]), 0).unwrap_err(),
             Error::unsupported("an explanation value type", "3")
         );
+    }
+
+    #[test]
+    fn every_explanation_value_and_shard_target_round_trips() {
+        for value in [
+            Some(ExplanationValue::Float(1.5)),
+            Some(ExplanationValue::Double(-2.5)),
+            Some(ExplanationValue::Long(-7)),
+            None,
+        ] {
+            let explanation = Explanation {
+                value,
+                description: "d".into(),
+                details: Vec::new(),
+            };
+            let mut buf = Vec::new();
+            explanation.write(&mut Output::new(&mut buf, 64)).unwrap();
+            assert_eq!(
+                Explanation::read(&mut Input::new(&buf), 0).unwrap(),
+                explanation
+            );
+        }
+        let target = ShardTarget {
+            node_id: None,
+            shard: ShardId {
+                index: crate::shard::Index {
+                    name: "i".into(),
+                    uuid: "u".into(),
+                },
+                id: 0,
+            },
+            cluster_alias: Some("c".into()),
+        };
+        let mut buf = Vec::new();
+        target.write(&mut Output::new(&mut buf, 64)).unwrap();
+        assert_eq!(ShardTarget::read(&mut Input::new(&buf)).unwrap(), target);
+        let field = HighlightField {
+            name: "f".into(),
+            fragments: None,
+        };
+        let mut buf = Vec::new();
+        field.write(&mut Output::new(&mut buf, 64)).unwrap();
+        assert_eq!(HighlightField::read(&mut Input::new(&buf)).unwrap(), field);
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //!
 //! This module also owns what both search and aggregation results carry:
 //! `SearchHits`, `TopDocs` and sort values (`Lucene.readTopDocs`,
-//! `readSortValue`). The aggregation codecs import them from here.
+//! `readSortValue`). The aggregation codecs import them from here, and the
+//! stream primitives `oss_transport` lacks (floats, doubles, optional
+//! booleans, `Text`) from `wire`.
 
 pub mod context;
 pub mod hit;
@@ -14,13 +16,15 @@ pub mod result;
 pub mod sort;
 pub mod source;
 pub mod top_docs;
-mod wire;
+pub(crate) mod wire;
 
 pub use context::{
     ContextId, IndicesOptions, OriginalIndices, RescoreDocIds, SortValuesAndFormats,
 };
 pub use hit::{HitSortValues, SearchHit, SearchHits};
-pub use hit_parts::{Explanation, ExplanationValue, HighlightField, NestedIdentity, ShardTarget};
+pub use hit_parts::{
+    Explanation, ExplanationValue, HighlightField, MAX_DEPTH, NestedIdentity, ShardTarget,
+};
 pub use phase::{
     CanMatchResponse, FreeContextRequest, FreeContextResponse, LastEmittedDoc, ShardFetchRequest,
     ShardFetchSearchRequest,

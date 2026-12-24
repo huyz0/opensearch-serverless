@@ -2400,6 +2400,7 @@ dependencies = [
 name = "oss-stock-wire"
 version = "0.1.0"
 dependencies = [
+ "oss-testkit",
  "oss-transport",
 ]
 

@@ -234,6 +234,23 @@ impl ShardSearchRequest {
         self.original_indices.write(out)
     }
 
+    /// The first part of the request whose follow-up phase is not ported,
+    /// by name: a scroll (`[phase/query/scroll]`), a point in time
+    /// (`[create_context]`, `[free_context/pit]`) or a DFS search
+    /// (`[phase/dfs]`, `[phase/query/id]`). A handler refuses a request that
+    /// names one rather than open a context nothing can continue.
+    pub const fn unported_phase(&self) -> Option<&'static str> {
+        if self.scroll.is_some() {
+            Some("scroll")
+        } else if self.reader_id.is_some() {
+            Some("point in time")
+        } else if matches!(self.search_type, SearchType::DfsQueryThenFetch) {
+            Some("dfs_query_then_fetch")
+        } else {
+            None
+        }
+    }
+
     /// `readOptionalWriteable(ShardSearchRequest::new)`.
     pub(crate) fn read_optional(input: &mut Input<'_>) -> Result<Option<Self>, Error> {
         if input.bool("a shard search request")? {
@@ -261,6 +278,58 @@ impl ShardSearchRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scroll_a_point_in_time_or_dfs_is_named_as_unported() {
+        let mut request = ShardSearchRequest {
+            parent: TaskId::EMPTY,
+            shard: ShardId {
+                index: crate::shard::Index {
+                    name: "i".into(),
+                    uuid: "u".into(),
+                },
+                id: 0,
+            },
+            search_type: SearchType::QueryThenFetch,
+            number_of_shards: 1,
+            scroll: None,
+            source: None,
+            alias_filter: AliasFilter::default(),
+            index_boost: 1.0,
+            now_millis: 0,
+            request_cache: None,
+            inbound_network_time: 0,
+            outbound_network_time: 0,
+            cluster_alias: None,
+            allow_partial_search_results: true,
+            index_routings: Vec::new(),
+            preference: None,
+            can_return_null_response_if_match_no_docs: false,
+            bottom_sort_values: None,
+            reader_id: None,
+            keep_alive: None,
+            original_indices: OriginalIndices {
+                indices: Vec::new(),
+                options: crate::search::IndicesOptions::LENIENT_EXPAND_OPEN,
+            },
+        };
+        assert_eq!(request.unported_phase(), None);
+        request.search_type = SearchType::DfsQueryThenFetch;
+        assert_eq!(request.unported_phase(), Some("dfs_query_then_fetch"));
+        request.reader_id = Some(ContextId {
+            session: "s".into(),
+            id: 1,
+        });
+        assert_eq!(request.unported_phase(), Some("point in time"));
+        request.scroll = Some(TimeValue::millis(5));
+        assert_eq!(request.unported_phase(), Some("scroll"));
+        let mut buf = Vec::new();
+        request.write(&mut Output::new(&mut buf, 1 << 10)).unwrap();
+        assert_eq!(
+            ShardSearchRequest::read(&mut Input::new(&buf)).unwrap(),
+            request
+        );
+    }
 
     #[test]
     fn search_types_follow_stock_ids() {

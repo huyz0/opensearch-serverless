@@ -209,3 +209,49 @@ fn a_suggest_a_profile_or_dfs_statistics_are_refused_by_name() {
         Error::unsupported("a fetch request part", "aggregated_dfs")
     );
 }
+
+#[test]
+fn nesting_and_counts_past_the_bytes_are_refused() {
+    use oss_stock_wire::search::{Explanation, MAX_DEPTH};
+    use oss_transport::WireError;
+
+    // Explanations: each level a match, an empty description and one
+    // detail; the innermost has no details and a float value. Values
+    // follow the details, so they are appended after the nesting.
+    let mut bytes = Vec::new();
+    for _ in 0..=MAX_DEPTH {
+        bytes.extend_from_slice(&[1, 0, 1]);
+    }
+    assert!(matches!(
+        Explanation::read(&mut Input::new(&bytes), 0),
+        Err(Error::Wire(WireError::TooLarge { .. }))
+    ));
+
+    // Hits holding one inner hit each, past the bound: a hit is written by
+    // hand up to its inner hits, which hold the next level.
+    let mut hit_head = Vec::new();
+    hit_head.extend_from_slice(&[0x7f, 0xc0, 0, 0]); // score NaN
+    hit_head.extend_from_slice(&[0xff; 4]); // no id
+    hit_head.push(0); // no nested identity
+    hit_head.extend_from_slice(&[0xff; 8]); // version -1
+    hit_head.extend_from_slice(&[3, 0, 0]); // seq no -2, term 0, no source
+    hit_head.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]); // explanation, maps, sorts, matched, shard
+    let hits_head = [0_u8, 0x7f, 0xc0, 0, 0, 1]; // no total, NaN, one hit
+    let mut nested = Vec::new();
+    for _ in 0..=MAX_DEPTH {
+        nested.extend_from_slice(&hits_head);
+        nested.extend_from_slice(&hit_head);
+        nested.extend_from_slice(&[1, 1, b'i']); // one inner hits entry named "i"
+    }
+    assert!(matches!(
+        SearchHits::read(&mut Input::new(&nested)),
+        Err(Error::Wire(WireError::TooLarge { .. }))
+    ));
+
+    // A count of 0x7fffffff hits with a few bytes behind it.
+    let huge = [0_u8, 0x7f, 0xc0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0x07];
+    assert!(matches!(
+        SearchHits::read(&mut Input::new(&huge)),
+        Err(Error::Wire(WireError::Truncated { .. }))
+    ));
+}

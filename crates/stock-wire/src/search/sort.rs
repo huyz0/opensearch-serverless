@@ -8,8 +8,8 @@
 use oss_transport::stream::{Input, Output};
 
 use super::wire::{
-    read_bytes_ref, read_double, read_enum, read_float, read_short, write_bytes_ref, write_double,
-    write_float, write_short,
+    preallocated, read_bytes_ref, read_double, read_enum, read_float, read_short, write_bytes_ref,
+    write_double, write_float, write_short,
 };
 use crate::{Error, GenericValue};
 
@@ -120,8 +120,8 @@ impl SortValue {
 /// `readArray(Lucene::readSortValue)`: a count, then each value.
 pub(crate) fn read_sort_values(input: &mut Input<'_>) -> Result<Vec<SortValue>, Error> {
     let count = input.count(1, "sort values")?;
-    // ALLOC: `count` values, each at least one byte of the input.
-    let mut values = Vec::with_capacity(count);
+    // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+    let mut values = preallocated(count);
     for _ in 0..count {
         values.push(SortValue::read(input)?);
     }
@@ -227,8 +227,8 @@ impl SortField {
 pub(crate) fn read_sort_fields(input: &mut Input<'_>) -> Result<Vec<SortField>, Error> {
     // A field is at least its flag, type, missing id, a value and its order.
     let count = input.count(4, "sort fields")?;
-    // ALLOC: `count` fields, each at least four bytes of the input.
-    let mut fields = Vec::with_capacity(count);
+    // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+    let mut fields = preallocated(count);
     for _ in 0..count {
         fields.push(SortField::read(input)?);
     }

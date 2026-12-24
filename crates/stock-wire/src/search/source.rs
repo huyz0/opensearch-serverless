@@ -21,9 +21,11 @@ use crate::Error;
 fn refused(refusal: Refusal) -> Error {
     match refusal {
         Refusal::Wire(error) => Error::Wire(error),
-        Refusal::Unsupported(field) => Error::unsupported("a search source field", field),
+        Refusal::Unsupported(part) => Error::unsupported("a search source part", part),
         Refusal::UnsupportedQuery(name) => Error::unsupported("a query", name),
-        Refusal::TooLarge(what) => Error::unsupported("a search past its bound", what),
+        // This node's bounds (a window of 10,000, nesting 16, 1,024
+        // queries), not stock's: a request stock would serve can pass them.
+        Refusal::TooLarge(what) => Error::unsupported("a search past this node's bound", what),
     }
 }
 
@@ -43,18 +45,24 @@ pub struct SearchSource {
 
 impl SearchSource {
     /// A source built here, encoded as `SearchSourceBuilder.writeTo` writes
-    /// it with every field a Rust node does not run at its default.
+    /// it with every field a Rust node does not run at its default, then
+    /// read back, so the view is what the bytes say and what a reader of
+    /// them accepts.
     ///
     /// # Errors
     ///
     /// [`Error::Unsupported`] for a query `oss_transport`'s writer does not
-    /// encode (anything but match-all).
-    pub fn new(source: Source) -> Result<Self, Error> {
+    /// encode (anything but match-all), or a source its reader refuses (a
+    /// window past this node's bound).
+    pub fn new(source: &Source) -> Result<Self, Error> {
         let mut bytes = Vec::new();
         source
             .write(&mut Output::new(&mut bytes, Bounds::DEFAULT.bytes))
             .map_err(refused)?;
-        Ok(Self { source, bytes })
+        let mut input = Input::new(&bytes);
+        let read = Self::read(&mut input)?;
+        input.finish("a search source")?;
+        Ok(read)
     }
 
     /// `SearchSourceBuilder(StreamInput)`.
@@ -129,6 +137,11 @@ impl FilterQuery {
     pub const fn query(&self) -> &Node {
         &self.query
     }
+
+    /// The wire bytes.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 /// `AliasFilter`: the aliases a search reached the index through, and the
@@ -186,7 +199,7 @@ mod tests {
     fn each_refusal_keeps_its_name() {
         assert_eq!(
             refused(Refusal::Unsupported("sort")),
-            Error::unsupported("a search source field", "sort")
+            Error::unsupported("a search source part", "sort")
         );
         assert_eq!(
             refused(Refusal::UnsupportedQuery("match".into())),
@@ -194,7 +207,7 @@ mod tests {
         );
         assert_eq!(
             refused(Refusal::TooLarge("from plus size")),
-            Error::unsupported("a search past its bound", "from plus size")
+            Error::unsupported("a search past this node's bound", "from plus size")
         );
         let wire = WireError::Truncated { what: "x" };
         assert_eq!(refused(Refusal::Wire(wire.clone())), Error::Wire(wire));

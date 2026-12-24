@@ -13,7 +13,7 @@ use super::hit_parts::{Explanation, HighlightField, NestedIdentity, ShardTarget,
 use super::sort::{SortField, SortValue};
 use super::sort::{read_sort_fields, read_sort_values, write_sort_fields, write_sort_values};
 use super::top_docs::TotalHits;
-use super::wire::{read_float, read_optional_text, write_float, write_optional_text};
+use super::wire::{preallocated, read_float, read_optional_text, write_float, write_optional_text};
 use crate::{DocumentField, Error};
 
 /// A hit's sort values (`SearchSortValues`).
@@ -31,8 +31,8 @@ fn read_fields(
 ) -> Result<Vec<(String, DocumentField)>, Error> {
     // An entry is at least its key and the field's name and value count.
     let count = input.count(3, what)?;
-    // ALLOC: `count` entries, each at least three bytes of the input.
-    let mut fields = Vec::with_capacity(count);
+    // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+    let mut fields = preallocated(count);
     for _ in 0..count {
         let key = input.string(what)?;
         fields.push((key, DocumentField::read(input)?));
@@ -85,6 +85,29 @@ pub struct SearchHit {
 }
 
 impl SearchHit {
+    /// A hit with stock's defaults (`new SearchHit(docId, id, ...)`): no
+    /// score (`NaN`), version -1, sequence number -2 and primary term 0
+    /// (not asked for), and nothing else.
+    pub fn new(id: Option<String>) -> Self {
+        Self {
+            score: f32::NAN,
+            id,
+            nested: None,
+            version: -1,
+            seq_no: -2,
+            primary_term: 0,
+            source: Vec::new(),
+            explanation: None,
+            document_fields: Vec::new(),
+            meta_fields: Vec::new(),
+            highlight_fields: Vec::new(),
+            sort_values: HitSortValues::default(),
+            matched_queries: Vec::new(),
+            shard: None,
+            inner_hits: Vec::new(),
+        }
+    }
+
     /// `SearchHit(StreamInput)`.
     ///
     /// # Errors
@@ -96,7 +119,7 @@ impl SearchHit {
         let score = read_float(input, "a hit score")?;
         let id = read_optional_text(input, "a hit id")?;
         let nested = if input.bool("a nested identity")? {
-            Some(NestedIdentity::read(input, depth)?)
+            Some(NestedIdentity::read(input, 0)?)
         } else {
             None
         };
@@ -106,24 +129,31 @@ impl SearchHit {
         // ALLOC: the source's bytes, already present in the input.
         let source = input.bytes_reference("a hit source")?.to_vec();
         let explanation = if input.bool("an explanation")? {
-            Some(Explanation::read(input, depth)?)
+            Some(Explanation::read(input, 0)?)
         } else {
             None
         };
         let document_fields = read_fields(input, "document fields")?;
         let meta_fields = read_fields(input, "meta fields")?;
         let count = input.count(2, "highlight fields")?;
-        // ALLOC: `count` fields, each at least two bytes of the input.
-        let mut highlight_fields = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut highlight_fields = preallocated(count);
         for _ in 0..count {
             highlight_fields.push(HighlightField::read(input)?);
         }
         let formatted = read_sort_values(input)?;
         let raw = read_sort_values(input)?;
-        let matched_queries = if input.count(0, "matched queries")? > 0 {
+        let declared = input.count(0, "matched queries")?;
+        let matched_queries = if declared > 0 {
             let count = input.count(5, "matched queries")?;
-            // ALLOC: `count` entries, each at least five bytes of the input.
-            let mut matched = Vec::with_capacity(count);
+            if count != declared {
+                return Err(Error::malformed(
+                    "matched queries",
+                    "the map's size differs from the count before it",
+                ));
+            }
+            // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+            let mut matched = preallocated(count);
             for _ in 0..count {
                 let name = input.string("a matched query")?;
                 matched.push((name, read_float(input, "a matched query score")?));
@@ -138,8 +168,8 @@ impl SearchHit {
             None
         };
         let count = input.count(2, "inner hits")?;
-        // ALLOC: `count` entries, each at least two bytes of the input.
-        let mut inner_hits = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut inner_hits = preallocated(count);
         for _ in 0..count {
             let name = input.string("an inner hits name")?;
             inner_hits.push((name, SearchHits::read_at(input, depth)?));
@@ -250,7 +280,6 @@ impl SearchHits {
     }
 
     fn read_at(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
-        let depth = deeper(depth, "search hits")?;
         let total = if input.bool("total hits")? {
             Some(TotalHits::read(input)?)
         } else {
@@ -259,8 +288,8 @@ impl SearchHits {
         let max_score = read_float(input, "a max score")?;
         // A hit is at least 29 bytes: score, id, flags, version and counts.
         let count = input.count(29, "hits")?;
-        // ALLOC: `count` hits, each at least 29 bytes of the input.
-        let mut hits = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+        let mut hits = preallocated(count);
         for _ in 0..count {
             hits.push(SearchHit::read(input, depth)?);
         }

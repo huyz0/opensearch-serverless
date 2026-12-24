@@ -10,7 +10,7 @@ use oss_transport::stream::{Input, Output};
 use super::sort::{
     SortField, SortValue, read_sort_fields, read_sort_values, write_sort_fields, write_sort_values,
 };
-use super::wire::{read_enum, read_float, write_float};
+use super::wire::{preallocated, read_enum, read_float, write_float};
 use crate::Error;
 
 /// Lucene's `TotalHits`.
@@ -161,8 +161,8 @@ impl TopDocs {
         let hits = match kind {
             0 => {
                 let count = input.count(5, "score docs")?;
-                // ALLOC: `count` docs, each at least five bytes of the input.
-                let mut docs = Vec::with_capacity(count);
+                // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+                let mut docs = preallocated(count);
                 for _ in 0..count {
                     docs.push(ScoreDoc::read(input)?);
                 }
@@ -171,8 +171,8 @@ impl TopDocs {
             1 => {
                 let fields = read_sort_fields(input)?;
                 let count = input.count(6, "field docs")?;
-                // ALLOC: `count` docs, each at least six bytes of the input.
-                let mut docs = Vec::with_capacity(count);
+                // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+                let mut docs = preallocated(count);
                 for _ in 0..count {
                     docs.push(FieldDoc::read(input)?);
                 }
@@ -182,8 +182,8 @@ impl TopDocs {
                 let field = input.string("a collapse field")?;
                 let fields = read_sort_fields(input)?;
                 let count = input.count(7, "collapsed docs")?;
-                // ALLOC: `count` docs, each at least seven bytes of the input.
-                let mut docs = Vec::with_capacity(count);
+                // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+                let mut docs = preallocated(count);
                 for _ in 0..count {
                     let doc = FieldDoc::read(input)?;
                     docs.push((doc, SortValue::read(input)?));

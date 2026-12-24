@@ -13,7 +13,7 @@ use super::context::{ContextId, RescoreDocIds};
 use super::hit::SearchHits;
 use super::request::ShardSearchRequest;
 use super::top_docs::TopDocs;
-use super::wire::{read_optional_bool, write_optional_bool};
+use super::wire::{preallocated, read_optional_bool, write_optional_bool};
 use crate::{DocValueFormat, Error};
 
 /// A query phase result that is not null.
@@ -48,6 +48,27 @@ pub struct QueryResult {
 }
 
 impl QueryResult {
+    /// A result with stock's defaults: `from` and `size` 0, no sort
+    /// formats, aggregations or rescore, not timed out, early termination
+    /// not tracked, and the node's service time and queue size unknown
+    /// (-1).
+    pub fn new(context: ContextId, top_docs: TopDocs) -> Self {
+        Self {
+            context,
+            from: 0,
+            size: 0,
+            sort_value_formats: None,
+            top_docs,
+            aggregations: None,
+            timed_out: false,
+            terminated_early: None,
+            service_time_ewma: -1,
+            node_queue_size: -1,
+            request: None,
+            rescore_doc_ids: RescoreDocIds::default(),
+        }
+    }
+
     fn read(input: &mut Input<'_>) -> Result<Self, Error> {
         let context = ContextId::read(input)?;
         let from = input.vint("from")?;
@@ -63,8 +84,8 @@ impl QueryResult {
                     "more than the bytes left",
                 ));
             }
-            // ALLOC: `count` formats, each at least a byte of the input.
-            let mut formats = Vec::with_capacity(count);
+            // ALLOC: up to `PREALLOC` items up front, then only as items decode.
+            let mut formats = preallocated(count);
             for _ in 0..count {
                 formats.push(DocValueFormat::read(input)?);
             }
@@ -248,5 +269,41 @@ impl QueryFetchSearchResult {
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
         self.query.write(out)?;
         self.fetch.write(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::top_docs::{TopHits, TotalHits};
+
+    #[test]
+    fn a_new_result_has_stock_defaults_and_round_trips() {
+        let top_docs = TopDocs {
+            total: TotalHits {
+                value: 0,
+                lower_bound: false,
+            },
+            max_score: f32::NAN,
+            hits: TopHits::Scores(Vec::new()),
+        };
+        let context = ContextId {
+            session: "s".into(),
+            id: 1,
+        };
+        let result = QueryResult::new(context, top_docs);
+        assert_eq!((result.service_time_ewma, result.node_queue_size), (-1, -1));
+        let mut buf = Vec::new();
+        QuerySearchResult::Result(Box::new(result.clone()))
+            .write(&mut Output::new(&mut buf, 1 << 10))
+            .unwrap();
+        let QuerySearchResult::Result(read) =
+            QuerySearchResult::read(&mut Input::new(&buf)).unwrap()
+        else {
+            panic!("null");
+        };
+        assert_eq!(read.context, result.context);
+        assert_eq!(read.request, None);
+        assert_eq!(read.sort_value_formats, None);
     }
 }

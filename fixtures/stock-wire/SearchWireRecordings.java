@@ -1,6 +1,6 @@
 /*
  * Records what stock OpenSearch 3.10.0's own classes put on the wire for the
- * search shard phases, for crates/stock-wire/tests/search.rs.
+ * search shard phases, for crates/stock-wire/tests/search/.
  *
  * Each row is `name<TAB>hex`: the body of a transport message after the
  * frame's variable header, as the class's writeTo writes it at 3.10.0. Every
