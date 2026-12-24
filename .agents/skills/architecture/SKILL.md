@@ -9,6 +9,7 @@ The layers and the crate graph: [docs/architecture.md](../../../docs/architectur
 
 ## Procedure
 
+- **Placing code by mode:** a crate is `core`, `serverless`, `stock` or `root` ([principles, Code shape](../../../docs/principles.md#code-shape)). Stock-only code goes in a `crates/stock-*` crate or `crates/node/src/stock/`; code serverless and stock both need goes into a `core` crate.
 - **Placing code:** pick the lowest crate that owns the concern. Code both reader and writer need moves down into `oss-blob`, `oss-types` or a new lower crate, never sideways.
 - **`lib.rs`** holds the crate doc, the module list and re-exports, not logic. **`main.rs`** is wiring only; logic lives in the library, where tests reach it.
 - **New crate:** follow [docs/how-to/add-a-crate.md](../../../docs/how-to/add-a-crate.md), including its `LAYERS` entry.
@@ -17,6 +18,6 @@ The layers and the crate graph: [docs/architecture.md](../../../docs/architectur
 
 ## Enforced by
 
-- `scripts/check-layering.py` (layers, siblings, unplaced crates); `scripts/check-crate-layout.py` (README sections, `AGENTS.md` and its `CLAUDE.md` adapter, `src/lib.rs`, workspace lints).
+- `scripts/check-layering.py` (layers, siblings, unplaced crates, mode families); `scripts/check-crate-layout.py` (README sections, `AGENTS.md` and its `CLAUDE.md` adapter, `src/lib.rs`, workspace lints).
 - `scripts/check-module-size.py`; `scripts/check-s3-access.py`; `missing_docs = "deny"` and `unsafe_code = "deny"` (local allows per [unsafe.md](../../../docs/unsafe.md)) in the workspace lints.
 - Not mechanical: one concern per module, no dumping-ground modules, and the dependency review. Review.
