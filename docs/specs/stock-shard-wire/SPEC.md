@@ -11,7 +11,7 @@ A new crate, `oss-stock-wire` (layer 2, sans-IO, depends only on `oss-transport`
 - `indices:data/write/bulk[s]`, `[s][p]` and `[s][r]`: `BulkShardRequest` with its `ReplicatedWriteRequest` and `ReplicationRequest` fields, the `ConcreteShardRequest` (target allocation id, primary term) and `ConcreteReplicaRequest` (global checkpoint, max seq no of updates or deletes) wrappers, `BulkItemRequest` with `IndexRequest`, `DeleteRequest` and `UpdateRequest` items, `BulkShardResponse` with `BulkItemResponse` (index, delete and update results, failures) and `ReplicationResponse.ShardInfo`.
 - `indices:data/read/get[s]`: `GetRequest` and `GetResponse` (`GetResult`, `DocumentField`).
 - `indices:data/read/mget[shard][s]`: `MultiGetShardRequest` and `MultiGetShardResponse`.
-- Shared by every family: `ShardId`, `TimeValue`, `DocValueFormat`, and the generic values (`StreamInput.readGenericValue`) carried in fields, script params, sort values and aggregation metadata, for the core type ids; any other type id is refused by its number.
+- Shared by every family: `ShardId`, `TimeValue`, `DocValueFormat`, `DocumentField`, and the generic values (`StreamInput.readGenericValue`) carried in fields, script params, sort values and aggregation metadata, for the core type ids; any other type id is refused by its number.
 
 Not changed: no wiring into `oss-node` (the stock-mode thread does that under the `stock` feature), no handler, no new action registered on any node. A serverless `oss-node` build (no `stock` feature) does not compile this crate, and no request count changes; a workspace build and its tests do.
 
@@ -31,6 +31,10 @@ Not changed: no wiring into `oss-node` (the stock-mode thread does that under th
 - AC-4: a loop over prefixes and flips of every fixture.
 - AC-5: the tree checks.
 - AC-6: `crates/stock-wire/tests/` replays the generic value and format recordings; unit tests cover each refusal.
+
+## Exceptions inside messages
+
+Bulk and multi-get item failures carry a Java exception. `oss_transport::exception::RemoteException::read` stops at an exception type it does not know (a version conflict, a document missing), so the bytes after it cannot be found. This change extends that reader in `oss-transport` to every type `OpenSearchException`'s registry writes for these failures, a small hunk in a core crate.
 
 ## S3 request budget
 

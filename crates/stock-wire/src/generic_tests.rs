@@ -77,6 +77,15 @@ fn every_type() -> GenericValue {
                 },
             ),
             ("big".into(), G::BigInteger("18446744073709551616".into())),
+            ("semver".into(), G::SemverRange("~3.10.0".into())),
+            (
+                "geo".into(),
+                G::GeoPoint {
+                    lat: 1.5,
+                    lon: -2.0,
+                },
+            ),
+            ("avg".into(), G::ScriptedAvg { sum: 3.0, count: 2 }),
         ],
     }
 }
@@ -130,7 +139,7 @@ fn every_type_round_trips_with_its_type_byte() {
 
 #[test]
 fn a_type_id_not_ported_is_refused_by_number() {
-    for (tag, name) in [(22u8, "22"), (27, "27"), (0xfe, "-2"), (100, "100")] {
+    for (tag, name) in [(29u8, "29"), (0xfe, "-2"), (100, "100")] {
         assert_eq!(
             GenericValue::read(&mut Input::new(&[tag, 0, 0])).unwrap_err(),
             Error::unsupported("a generic value type", name)
@@ -171,4 +180,17 @@ fn a_count_past_the_bytes_left_is_refused_and_no_prefix_panics() {
             "{end}"
         );
     }
+}
+
+#[test]
+fn any_nan_is_written_as_the_canonical_nan() {
+    let odd = f32::from_bits(0x7fc0_0001);
+    assert_eq!(encode(&GenericValue::Float(odd)), [3, 0x7f, 0xc0, 0, 0]);
+    let odd = f64::from_bits(0x7ff8_0000_0000_0001);
+    assert_eq!(
+        encode(&GenericValue::Double(odd)),
+        [4, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(encode(&GenericValue::Double(1.0))[1], 0x3f);
+    assert_eq!(encode(&GenericValue::Float(-0.0)), [3, 0x80, 0, 0, 0]);
 }

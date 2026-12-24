@@ -5,9 +5,11 @@
 //! at 3.10.0. Document fields, script params, sort values and aggregation
 //! metadata travel this way. Each value keeps the type byte it was read
 //! with (an ordered or a hash map, a list or an array), so a decoded value
-//! re-encodes to the same bytes. Type ids a plugin registers
-//! (`WriteableRegistry`, such as a geo point) and the semver range are
-//! refused by number.
+//! re-encodes to the same bytes. Every id stock 3.10.0 reads is ported,
+//! including the two server registers in `WriteableRegistry` (22, a geo
+//! point, and 28, a scripted average); any other id is refused by number.
+//! As Java's `floatToIntBits` does, any NaN is written as the one canonical
+//! NaN.
 
 use oss_transport::stream::{Input, Output};
 
@@ -89,6 +91,22 @@ pub enum GenericValue {
     },
     /// Type 26: a `BigInteger` as its decimal string.
     BigInteger(String),
+    /// Type 27: a `SemverRange` as its string form.
+    SemverRange(String),
+    /// Type 22, registered by `Streamables`: a `GeoPoint`.
+    GeoPoint {
+        /// Latitude.
+        lat: f64,
+        /// Longitude.
+        lon: f64,
+    },
+    /// Type 28, registered by `Streamables`: a `ScriptedAvg`.
+    ScriptedAvg {
+        /// The sum.
+        sum: f64,
+        /// The count.
+        count: i64,
+    },
 }
 
 impl GenericValue {
@@ -198,6 +216,20 @@ impl GenericValue {
                 out.byte(26)?;
                 out.string(digits)?;
             }
+            Self::SemverRange(range) => {
+                out.byte(27)?;
+                out.string(range)?;
+            }
+            Self::GeoPoint { lat, lon } => {
+                out.byte(22)?;
+                write_double(out, *lat)?;
+                write_double(out, *lon)?;
+            }
+            Self::ScriptedAvg { sum, count } => {
+                out.byte(28)?;
+                write_double(out, *sum)?;
+                out.long(*count)?;
+            }
         }
         Ok(())
     }
@@ -259,7 +291,16 @@ fn read_at(input: &mut Input<'_>, depth: usize) -> Result<GenericValue, Error> {
             ordered: tag == 24,
             items: read_values(input, depth)?,
         },
+        22 => GenericValue::GeoPoint {
+            lat: read_double(input)?,
+            lon: read_double(input)?,
+        },
         26 => GenericValue::BigInteger(input.string(what)?),
+        27 => GenericValue::SemverRange(input.string(what)?),
+        28 => GenericValue::ScriptedAvg {
+            sum: read_double(input)?,
+            count: input.long(what)?,
+        },
         other => {
             return Err(Error::unsupported(
                 "a generic value type",
@@ -305,12 +346,17 @@ fn read_double(input: &mut Input<'_>) -> Result<f64, Error> {
     Ok(f64::from_bits(u64::from_be_bytes(bits.to_be_bytes())))
 }
 
+/// `writeFloat`: `floatToIntBits`, which writes every NaN as `0x7fc00000`.
 fn write_float(out: &mut Output<'_>, value: f32) -> Result<(), Error> {
+    let value = if value.is_nan() { f32::NAN } else { value };
     out.int(i32::from_be_bytes(value.to_bits().to_be_bytes()))?;
     Ok(())
 }
 
+/// `writeDouble`: `doubleToLongBits`, which writes every NaN as
+/// `0x7ff8000000000000`.
 fn write_double(out: &mut Output<'_>, value: f64) -> Result<(), Error> {
+    let value = if value.is_nan() { f64::NAN } else { value };
     out.long(i64::from_be_bytes(value.to_bits().to_be_bytes()))?;
     Ok(())
 }
