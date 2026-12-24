@@ -86,6 +86,14 @@ A Rust node joins an existing stock OpenSearch cluster with no change to the Jav
 5. Switching an index from stock to serverless, in place.
 6. A Rust cluster manager, then all-Rust stock clusters.
 
+They ship as milestones a user can try, serverless indices before the stock engine (ADR 0218, "Milestones, ordered for value"):
+
+- **M1. Join** (phase 1): a Rust node holding no data joins a running stock 3.10 cluster.
+- **M2. Serverless indices in a stock cluster** (phases 2 and 4): `hybrid` and `ebs` indices live on Rust nodes, stock indices on Java nodes, with a first performance comparison against a stock index.
+- **M3. Move an index to serverless**: reindex or restore a stock snapshot as `hybrid` or `ebs`, then flip the alias.
+- **M4. Rust data node for stock indices** (core search code moved out of `oss-reader`, then phase 3, then phase 5's in-place switch), accepted only when it matches or beats a Java data node on indexing throughput and search p99 on the same machine.
+- **M5. Rust cluster manager** (phase 6).
+
 ## Alongside
 
 - **Extensions:** C and WASM modules, with an ABI designed here and informed by hsearch's ABI v1, added when the reader needs its first one.
