@@ -325,3 +325,68 @@ fn replication_customs_decode_to_the_values_the_plugin_was_given() {
     let done: BulkReplication = model(CustomScope::Metadata, "full-3");
     assert!(done.task.is_none());
 }
+
+#[test]
+fn security_and_knn_customs_decode_to_the_values_the_plugins_were_given() {
+    use super::plugins::{BlockedModels, Instant, Security};
+
+    // `tools/fixture/SynthPlugins.java`.
+    let security: Security = model(CustomScope::ClusterState, "full-2");
+    assert_eq!(
+        security.created,
+        Instant {
+            seconds: 1_798_000_000,
+            nanos: 123_000_000
+        }
+    );
+    let config = security
+        .configuration
+        .iter()
+        .find(|c| c.config_type == 3)
+        .unwrap();
+    assert_eq!(config.hash, "hash-config-2");
+    assert_eq!(
+        config.last_modified,
+        Some(Instant {
+            seconds: 1_798_000_200,
+            nanos: 0
+        })
+    );
+    let roles = security
+        .configuration
+        .iter()
+        .find(|c| c.config_type == 6)
+        .unwrap();
+    assert_eq!(
+        (roles.hash.as_str(), roles.last_modified),
+        ("hash-roles-1", None)
+    );
+    let tenants = security
+        .configuration
+        .iter()
+        .find(|c| c.config_type == 8)
+        .unwrap();
+    assert_eq!(tenants.last_modified.unwrap().nanos, 7);
+
+    let first: Security = model(CustomScope::ClusterState, "full-1");
+    let config = first
+        .configuration
+        .iter()
+        .find(|c| c.config_type == 3)
+        .unwrap();
+    assert_eq!(config.hash, "hash-config-1");
+    assert_eq!(
+        config.last_modified,
+        Some(Instant {
+            seconds: 1_798_000_100,
+            nanos: 5
+        })
+    );
+
+    let blocked: BlockedModels = model(CustomScope::Metadata, "full-2");
+    let mut ids = blocked.model_ids.clone();
+    ids.sort();
+    assert_eq!(ids, ["model-2", "model-3", "model-4"]);
+    let none: BlockedModels = model(CustomScope::Metadata, "full-3");
+    assert!(none.model_ids.is_empty());
+}

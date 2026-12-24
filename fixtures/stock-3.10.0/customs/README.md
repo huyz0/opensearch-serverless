@@ -44,6 +44,10 @@ applies each diff to the custom before it.
    the bundle registers (cross-cluster replication's), since a one-node
    cluster has no leader to replicate from. `tools/fixture/SynthReplication.java`,
    on the same class path, writes the plugin's `replication_metadata` and
-   `bulk_replication_task` values for the same reason.
+   `bulk_replication_task` values for the same reason. `tools/fixture/SynthPlugins.java`,
+   with `plugins/opensearch-security/*` and `plugins/opensearch-knn/*` on the
+   class path, writes the `security` and `opensearch-knn-blocked-models`
+   values: the rig runs with security disabled, and k-NN blocks a model only
+   while deleting a trained one.
 
 A new OpenSearch version is a new directory recorded the same way.

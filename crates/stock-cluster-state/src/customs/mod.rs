@@ -12,6 +12,7 @@ pub mod deployments;
 pub mod graveyard;
 pub mod in_progress;
 pub mod pipelines;
+pub mod plugins;
 pub mod replication;
 pub mod replication_tasks;
 pub mod repositories;
@@ -79,6 +80,11 @@ fn codecs() -> Vec<(CustomScope, Arc<dyn CustomCodec>)> {
             Metadata,
             Arc::new(WholeCodec::<replication::BulkReplication>::new()),
         ),
+        (Metadata, Arc::new(plugins::BlockedModelsCodec)),
+        (
+            ClusterState,
+            Arc::new(CompleteCodec::<plugins::Security>::new()),
+        ),
         (
             Metadata,
             Arc::new(CompleteCodec::<deployments::Deployments>::new()),
@@ -124,23 +130,20 @@ pub fn registry() -> CustomRegistry {
 /// The customs a 3.10.0 distribution with its bundled plugins can write
 /// that [`registry`] does not decode, and why: a state carrying one is
 /// refused at join with the custom's name.
-pub const REFUSED: &[(CustomScope, &str, &str)] = &[
-    (
-        CustomScope::ClusterState,
-        "security",
-        "security plugin state: not ported yet",
-    ),
-    (
-        CustomScope::Metadata,
-        "opensearch-knn-blocked-models",
-        "k-NN blocked models: not ported yet",
-    ),
-];
+pub const REFUSED: &[(CustomScope, &str, &str)] = &[];
 
 /// Why a stock custom is refused at join, for the message a refused
 /// state is reported with; none for a name that is decoded or unknown.
 pub fn refusal_reason(scope: CustomScope, name: &str) -> Option<&'static str> {
-    REFUSED
+    reason_in(REFUSED, scope, name)
+}
+
+fn reason_in(
+    table: &[(CustomScope, &str, &'static str)],
+    scope: CustomScope,
+    name: &str,
+) -> Option<&'static str> {
+    table
         .iter()
         .find(|(s, n, _)| *s == scope && *n == name)
         .map(|(_, _, reason)| *reason)
@@ -186,11 +189,25 @@ mod tests {
 
     #[test]
     fn a_refused_custom_is_refused_by_name_and_never_decoded() {
+        // Every custom a 3.10.0 bundle writes is decoded today, so REFUSED
+        // is empty; the same checks run on a table holding a name the
+        // registry lacks, as a later version's custom would be.
+        assert!(REFUSED.is_empty());
+        assert_refused(REFUSED);
+        assert_refused(&[(CustomScope::ClusterState, "later", "not ported yet")]);
+        assert_eq!(
+            refusal_reason(CustomScope::Metadata, "index-graveyard"),
+            None
+        );
+    }
+
+    /// Each name of `table` has its reason and is refused by name.
+    fn assert_refused(table: &[(CustomScope, &str, &'static str)]) {
         let registry = registry();
-        for (scope, name, reason) in REFUSED {
+        for (scope, name, reason) in table {
             assert!(!reason.is_empty());
-            assert_eq!(refusal_reason(*scope, name), Some(*reason));
-            assert_eq!(refusal_reason(*scope, "index-graveyard"), None);
+            assert_eq!(reason_in(table, *scope, name), Some(*reason));
+            assert_eq!(reason_in(table, *scope, "index-graveyard"), None);
             assert_eq!(
                 registry.codec(*scope, name).err(),
                 Some(StateError::UnknownCustom {
