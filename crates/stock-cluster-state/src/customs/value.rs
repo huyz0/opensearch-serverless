@@ -127,11 +127,80 @@ impl<T: Value> CustomCodec for CompleteCodec<T> {
     }
 }
 
+/// The codec of a custom whose diff is the whole value after, with no flag
+/// before it (a `NamedDiff` that writes the value it was made from).
+pub struct WholeCodec<T>(PhantomData<fn() -> T>);
+
+impl<T> WholeCodec<T> {
+    /// The codec.
+    pub const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<T> Default for WholeCodec<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: Value> CustomCodec for WholeCodec<T> {
+    fn name(&self) -> &'static str {
+        T::NAME
+    }
+
+    fn read(
+        &self,
+        input: &mut Input<'_>,
+        ctx: &WireCtx<'_>,
+    ) -> Result<Box<dyn Custom>, StateError> {
+        Ok(Box::new(T::read(input, ctx)?))
+    }
+
+    fn read_diff(
+        &self,
+        input: &mut Input<'_>,
+        ctx: &WireCtx<'_>,
+    ) -> Result<Box<dyn CustomDiff>, StateError> {
+        Ok(Box::new(WholeDiff(T::read(input, ctx)?)))
+    }
+}
+
+/// A [`WholeCodec`] diff: the value after, whatever came before.
+#[derive(Debug, Clone)]
+pub struct WholeDiff<T>(pub T);
+
+impl<T: Value> CustomDiff for WholeDiff<T> {
+    fn minimal_supported_version(&self) -> WireVersion {
+        NAMED_DIFF_VERSION
+    }
+
+    fn write(&self, out: &mut Output<'_>, ctx: &WireCtx<'_>) -> Result<(), StateError> {
+        self.0.write(out, ctx)
+    }
+
+    fn apply(&self, before: &dyn Custom) -> Result<Box<dyn Custom>, StateError> {
+        // Java ignores what it applies to; the registry only ever pairs a
+        // diff with the custom of its name, so checking it costs nothing.
+        downcast::<T>(before)?;
+        Ok(Box::new(self.0.clone()))
+    }
+
+    fn clone_diff(&self) -> Box<dyn CustomDiff> {
+        Box::new(self.clone())
+    }
+}
+
 /// A custom that is one string-keyed map of `AbstractDiffable` entries,
 /// whose diff is that map's diff.
 pub trait MapValue: Value {
     /// One entry.
     type Entry: Clone + PartialEq + fmt::Debug + Send + Sync + 'static;
+
+    /// Whether an entry has a diff of its own. When it doesn't (a
+    /// `NonDiffableValueSerializer`), a changed entry is an upsert, and a
+    /// diff carrying an entry diff is refused, as Java's `readDiff` throws.
+    const DIFFABLE: bool = true;
 
     /// The entries.
     fn entries(&self) -> &Map<String, Self::Entry>;
@@ -200,6 +269,12 @@ impl<T: MapValue> MapDiffCodec<String, T::Entry, CompleteDiff<T::Entry>> for Ent
         input: &mut Input<'_>,
         _: &String,
     ) -> Result<CompleteDiff<T::Entry>, StateError> {
+        if !T::DIFFABLE {
+            return Err(StateError::malformed(
+                "a custom's entry diff",
+                "its entries are never diffed",
+            ));
+        }
         CompleteDiff::read(input, T::read_entry)
     }
 

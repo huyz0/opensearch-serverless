@@ -44,3 +44,4 @@ src/customs/replication_tasks.rs	port	cross-cluster-replication:src/main/kotlin/
 src/customs/templates.rs	port	server/src/main/java/org/opensearch/cluster/metadata/ComposableIndexTemplate.java	also ComponentTemplate.java, ComponentTemplateMetadata.java, ComposableIndexTemplateMetadata.java, Template.java
 src/customs/data_streams.rs	port	server/src/main/java/org/opensearch/cluster/metadata/DataStream.java	also DataStreamMetadata.java
 src/customs/value_tests.rs	new		tests: decoded custom values pinned to what the stock node was given
+src/customs/replication.rs	port	cross-cluster-replication:src/main/kotlin/org/opensearch/replication/metadata/state/ReplicationStateMetadata.kt	also metadata/state/BulkReplicationTaskMetadata.kt (huyz0/cross-cluster-replication at its 3.10.0 release)

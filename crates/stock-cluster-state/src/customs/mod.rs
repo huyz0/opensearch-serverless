@@ -12,6 +12,7 @@ pub mod deployments;
 pub mod graveyard;
 pub mod in_progress;
 pub mod pipelines;
+pub mod replication;
 pub mod replication_tasks;
 pub mod repositories;
 pub mod routing;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 
 use crate::custom::{CustomCodec, CustomRegistry, CustomScope};
 
-use self::value::{CompleteCodec, MapCodec};
+use self::value::{CompleteCodec, MapCodec, WholeCodec};
 
 /// The codecs, by scope.
 fn codecs() -> Vec<(CustomScope, Arc<dyn CustomCodec>)> {
@@ -69,6 +70,14 @@ fn codecs() -> Vec<(CustomScope, Arc<dyn CustomCodec>)> {
         (
             Metadata,
             Arc::new(MapCodec::<data_streams::DataStreams>::new()),
+        ),
+        (
+            Metadata,
+            Arc::new(MapCodec::<replication::ReplicationStates>::new()),
+        ),
+        (
+            Metadata,
+            Arc::new(WholeCodec::<replication::BulkReplication>::new()),
         ),
         (
             Metadata,
@@ -120,16 +129,6 @@ pub const REFUSED: &[(CustomScope, &str, &str)] = &[
         CustomScope::ClusterState,
         "security",
         "security plugin state: not ported yet",
-    ),
-    (
-        CustomScope::Metadata,
-        "replication_metadata",
-        "cross-cluster replication state: not ported yet",
-    ),
-    (
-        CustomScope::Metadata,
-        "bulk_replication_task",
-        "cross-cluster replication bulk tasks: not ported yet",
     ),
     (
         CustomScope::Metadata,

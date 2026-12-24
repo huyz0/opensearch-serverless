@@ -42,6 +42,8 @@ applies each diff to the custom before it.
    `lib/*` and `plugins/opensearch-cross-cluster-replication/*` on the class
    path, writes `persistent_tasks` values holding every task params and state
    the bundle registers (cross-cluster replication's), since a one-node
-   cluster has no leader to replicate from.
+   cluster has no leader to replicate from. `tools/fixture/SynthReplication.java`,
+   on the same class path, writes the plugin's `replication_metadata` and
+   `bulk_replication_task` values for the same reason.
 
 A new OpenSearch version is a new directory recorded the same way.

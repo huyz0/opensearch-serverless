@@ -277,3 +277,51 @@ fn templates_and_data_streams_decode_to_the_values_the_node_was_given() {
     assert_eq!(app.indices[1].uuid, "tpHORrRPSRij9Sv2IypTQg");
     assert!(streams.data_streams.get("logs-two").is_none());
 }
+
+#[test]
+fn replication_customs_decode_to_the_values_the_plugin_was_given() {
+    use super::replication::{BulkReplication, ReplicationStates};
+
+    // `tools/fixture/SynthReplication.java`.
+    let states: ReplicationStates = model(CustomScope::Metadata, "full-2");
+    let a = states.details.get("follower-a").unwrap();
+    assert_eq!(
+        a.get("REPLICATION_LAST_KNOWN_OVERALL_STATE")
+            .map(String::as_str),
+        Some("PAUSED")
+    );
+    assert_eq!(
+        a.get("leader_alias").map(String::as_str),
+        Some("leader-cluster")
+    );
+    assert_eq!(a.get("leader_index").map(String::as_str), Some("leader-a"));
+    let b = states.details.get("follower-b").unwrap();
+    assert_eq!(b.get("leader_index").map(String::as_str), Some("leader-b"));
+    let after: ReplicationStates = model(CustomScope::Metadata, "full-3");
+    assert!(after.details.get("follower-a").is_none());
+
+    let bulk: BulkReplication = model(CustomScope::Metadata, "full-2");
+    let task = bulk.task.unwrap();
+    assert_eq!(
+        (
+            task.task_id.as_str(),
+            task.operation_type.as_str(),
+            task.pattern.as_str()
+        ),
+        ("bulk-1", "START", "logs-*")
+    );
+    assert_eq!(task.start_time, 1_798_000_000_123);
+    assert_eq!(
+        (
+            task.num_success,
+            task.num_failed,
+            task.num_pending,
+            task.num_cancelled
+        ),
+        (4, 1, 2, 3)
+    );
+    assert_eq!(task.failed_indices[0].index, "logs-bad");
+    assert_eq!(task.failed_indices[0].reason, "leader index missing");
+    let done: BulkReplication = model(CustomScope::Metadata, "full-3");
+    assert!(done.task.is_none());
+}
