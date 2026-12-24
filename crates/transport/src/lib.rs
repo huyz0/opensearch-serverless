@@ -13,6 +13,7 @@ pub mod channel;
 pub mod client;
 pub mod error;
 pub mod exception;
+pub mod exception_fields;
 pub mod frame;
 pub mod handshake;
 pub mod node;

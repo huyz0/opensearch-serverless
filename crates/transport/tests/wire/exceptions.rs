@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use oss_transport::WireError;
 use oss_transport::exception::{ExceptionKind, MAX_DEPTH, RemoteException, ids};
+use oss_transport::exception_fields;
 use oss_transport::frame::{self, FrameMeta, Status, VariableHeader};
 use oss_transport::node::TransportAddress;
 use oss_transport::stream::{Input, Output};
@@ -110,9 +111,16 @@ fn every_recorded_chain_is_read() {
                 );
                 assert!(outer.complete);
             }
-            "unknown" => {
+            "connect" => {
+                // ConnectTransportException: no address, action or node.
                 assert_eq!(root.kind, Some(ExceptionKind::OpenSearch(12)));
-                assert!(!outer.complete && !root.complete);
+                assert_eq!(root.message.as_deref(), Some(" no route"));
+                assert!(outer.complete && root.complete);
+                assert_eq!(
+                    (root.address.as_deref(), root.action.as_deref()),
+                    (None, None)
+                );
+                assert_eq!(outer.action.as_deref(), Some(ACTION));
                 assert_eq!(outer.http_status(), 500);
             }
             "wrapped" => {
@@ -258,11 +266,12 @@ fn what_cannot_be_written_or_read_is_refused() {
 #[test]
 fn a_suppressed_exception_with_fields_of_its_own_stops_the_read() {
     // A version conflict (52, no fields of its own) whose one suppressed
-    // exception is id 12, which has fields of its own after the common ones.
+    // exception is id 36 (`SearchException`), whose own fields this reader
+    // does not know.
     // Its own fields here are two zero bytes, which a reader that went on
     // would take for the outer exception's two empty maps.
     let mut bytes = vec![1, 0, 52, 0, 0, 0, 1];
-    bytes.extend([1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend([1, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0]);
     let read = RemoteException::read(&mut Input::new(&bytes))
         .unwrap()
         .unwrap();
@@ -298,4 +307,76 @@ fn an_exception_with_no_fields_of_its_own_is_written_and_read_back() {
             .write(&mut Output::new(&mut Vec::new(), 1 << 10))
             .is_err()
     );
+}
+
+/// Exceptions with fields of their own, as 3.10.0 writes them with stack
+/// traces (`fixtures/transport/ExceptionFieldRecordings.java`): each is
+/// read whole, so the string written after it is found.
+#[test]
+fn exceptions_with_their_own_fields_are_read_to_their_end() {
+    let rows = rows("exception-fields.txt");
+    // One row for every id the field reader lists, and for each id added
+    // to the no-own-fields list with it, so an id in the wrong list fails.
+    let mut listed: Vec<i32> = [
+        &exception_fields::SHARD_STATE[..],
+        &exception_fields::ACTION_TRANSPORT,
+        &exception_fields::CONNECT_TRANSPORT,
+        &exception_fields::SNAPSHOT,
+        &exception_fields::ONE_OPTIONAL_STRING,
+        &[40, 42, 76, 133],
+        &[2, 94, 117, 123, 125, 136, 142],
+    ]
+    .concat();
+    listed.sort_unstable();
+    let mut recorded: Vec<i32> = rows.iter().map(|r| r[0].parse().unwrap()).collect();
+    recorded.sort_unstable();
+    assert_eq!(recorded, listed);
+    for row in &rows {
+        let id: i32 = row[0].parse().unwrap();
+        let encoded = bytes(&row[2]);
+        let mut input = Input::new(&encoded);
+        let read = RemoteException::read(&mut input).unwrap().unwrap();
+        assert_eq!(read.kind, Some(ExceptionKind::OpenSearch(id)), "{}", row[1]);
+        assert!(read.complete, "{}", row[1]);
+        assert_eq!(input.string("the end").unwrap(), "end", "{}", row[1]);
+        input.finish("a row").unwrap();
+        for cut in 0..encoded.len().saturating_sub(4) {
+            assert!(
+                RemoteException::read(&mut Input::new(&encoded[..cut])).is_err(),
+                "{} cut at {cut}",
+                row[1]
+            );
+        }
+    }
+    let field = |name: &str| rows.iter().find(|r| r[1] == name).unwrap();
+    let send = bytes(&field("SendRequestTransportException")[2]);
+    let send = RemoteException::read(&mut Input::new(&send))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        send.action.as_deref(),
+        Some("internal:index/shard/recovery/translog_ops")
+    );
+    assert_eq!(send.address.as_deref().map(|a| a.port), Some(9301));
+    let shard = bytes(&field("IllegalIndexShardStateException")[2]);
+    let shard = RemoteException::read(&mut Input::new(&shard))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        shard.cause.as_deref().unwrap().kind,
+        Some(ExceptionKind::Jdk(17))
+    );
+}
+
+#[test]
+fn an_exception_with_fields_this_reader_does_not_know_stops_the_read() {
+    // SearchException (36): present, OpenSearch key 0, its id, no message,
+    // no cause, no frames, suppressed, headers or metadata; its own fields
+    // follow.
+    let encoded = [1, 0, 36, 0, 0, 0, 0, 0, 0, 1, 2, 3];
+    let read = RemoteException::read(&mut Input::new(&encoded))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.kind, Some(ExceptionKind::OpenSearch(36)));
+    assert!(!read.complete);
 }
