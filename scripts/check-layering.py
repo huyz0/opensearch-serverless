@@ -37,6 +37,7 @@ LAYERS = {
     "oss-quorum-log": 2,
     "oss-state": 2,
     "oss-doc": 2,
+    "oss-stock-wire": 2,
     "oss-reader": 3,
     "oss-writer": 3,
     "oss-janitor": 3,
