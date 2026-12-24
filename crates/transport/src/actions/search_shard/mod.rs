@@ -250,6 +250,29 @@ fn time_value(input: &mut Input<'_>) -> Result<i64, Refusal> {
     i64::try_from(millis).map_err(|_| Refusal::TooLarge("timeout"))
 }
 
+impl Source {
+    /// Reads `SearchSourceBuilder(StreamInput)` for the part of the source a
+    /// Rust node runs, as [`Request::read`] does inside a request.
+    ///
+    /// # Errors
+    ///
+    /// As [`Request::read`].
+    pub fn read(input: &mut Input<'_>, bounds: &Bounds) -> Result<Self, Refusal> {
+        source(input, bounds)
+    }
+}
+
+/// Reads one query builder as `readNamedWriteable(QueryBuilder.class)` does,
+/// for the queries a Rust node runs.
+///
+/// # Errors
+///
+/// [`Refusal::UnsupportedQuery`] for a query this node does not run, by its
+/// name, and [`Refusal::TooLarge`] past `limits`.
+pub fn read_query(input: &mut Input<'_>, limits: Limits) -> Result<Node, Refusal> {
+    query::node(input, &mut query::Budget::new(limits))
+}
+
 impl Request {
     /// Reads a request.
     ///

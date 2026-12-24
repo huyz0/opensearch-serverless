@@ -17,7 +17,17 @@ src/bulk/response.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkSh
 src/get/mod.rs	new		module root for the get and multi-get family, its re-exports and its action names
 src/get/request.rs	port	server/src/main/java/org/opensearch/action/get/GetRequest.java@3.10.0	with SingleShardRequest, MultiGetShardRequest, MultiGetRequest.Item, MultiGetShardResponse and MultiGetResponse.Failure
 src/get/result.rs	port	server/src/main/java/org/opensearch/index/get/GetResult.java@3.10.0	GetResult, which GetResponse writes alone
-src/search/mod.rs	new		module root for the search shard phases; codecs follow in their own files
+src/search/mod.rs	new		module root for the search shard phases: the module list, re-exports and SearchTransportService's action names
+src/search/context.rs	port	server/src/main/java/org/opensearch/search/internal/ShardSearchContextId.java@3.10.0	with OriginalIndices, IndicesOptions (read/writeIndicesOptions), RescoreDocIds and SearchSortValuesAndFormats: the stream constructors and writeTo
+src/search/source.rs	port	server/src/main/java/org/opensearch/search/internal/AliasFilter.java@3.10.0	the alias filter's stream constructor and writeTo; SearchSourceBuilder and the filter query are read by oss_transport's search_shard reader and kept as the bytes read
+src/search/request.rs	port	server/src/main/java/org/opensearch/search/internal/ShardSearchRequest.java@3.10.0	the stream constructor and writeTo (innerWriteTo with asKey false), with TransportRequest's parent task, Scroll and SearchType ids
+src/search/phase.rs	port	server/src/main/java/org/opensearch/search/fetch/ShardFetchSearchRequest.java@3.10.0	with ShardFetchRequest, SearchService.CanMatchResponse, MinAndMax and SearchTransportService's free-context request and response classes
+src/search/result.rs	port	server/src/main/java/org/opensearch/search/query/QuerySearchResult.java@3.10.0	with FetchSearchResult and QueryFetchSearchResult; suggest and profile results refused by name
+src/search/hit.rs	port	server/src/main/java/org/opensearch/search/SearchHit.java@3.10.0	with SearchHits and SearchSortValues: the stream constructors and writeTo, maps kept in the order written
+src/search/hit_parts.rs	port	server/src/main/java/org/opensearch/search/SearchShardTarget.java@3.10.0	with SearchHit.NestedIdentity, HighlightField, and Lucene.readExplanation/writeExplanation
+src/search/sort.rs	port	server/src/main/java/org/opensearch/common/lucene/Lucene.java@3.10.0	readSortValue and readSortField, with their writers
+src/search/top_docs.rs	port	server/src/main/java/org/opensearch/common/lucene/Lucene.java@3.10.0	readTotalHits, readScoreDoc, readFieldDoc and readTopDocs, with their writers
+src/search/wire.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	floats, doubles, shorts, optional booleans, Text, BytesRef and enum sets, with StreamOutput's writers
 src/aggs/mod.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@3.10.0	readFrom and writeTo, with InternalAggregation's name and metadata; nesting bounded at 32
 src/aggs/result.rs	port	server/src/main/java/org/opensearch/search/SearchModule.java@3.10.0	registerAggregations' result names: the ported results, one variant a writeable name
 src/aggs/wire.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readDouble, readDoubleArray, readIntArray, readOptionalLong and their writers
