@@ -13,6 +13,14 @@ fn the_full_request_keeps_every_field() {
     assert_eq!((source.from, source.size), (-1, -1));
     assert_eq!(request.alias_filter.aliases, ["logs-alias"]);
     let filter = request.alias_filter.filter.as_ref().unwrap();
+    // The filter's bytes are the named writeable as recorded: its name first.
+    assert_eq!(&filter.bytes()[..5], b"\x04term");
+    let bytes = row("query_request_full");
+    assert!(
+        bytes
+            .windows(filter.bytes().len())
+            .any(|w| w == filter.bytes())
+    );
     assert!(matches!(&filter.query().query, Query::Term { field, .. } if field == "tenant"));
     assert_eq!(request.index_boost, 2.0);
     assert_eq!(request.request_cache, Some(true));
@@ -47,6 +55,19 @@ fn the_full_request_keeps_every_field() {
 fn the_basic_request_reads_its_source() {
     let request = ShardSearchRequest::read(&mut Input::new(&row("query_request_basic"))).unwrap();
     let source = request.source.unwrap();
+    // The bytes kept are the source as recorded: they sit inside the request
+    // and read back to the same view.
+    let bytes = row("query_request_basic");
+    assert!(source.bytes().len() > 20);
+    assert!(
+        bytes
+            .windows(source.bytes().len())
+            .any(|w| w == source.bytes())
+    );
+    assert_eq!(
+        SearchSource::read(&mut Input::new(source.bytes())).unwrap(),
+        source
+    );
     let source = source.source();
     assert_eq!((source.from, source.size), (0, 10));
     assert_eq!(source.track_total_hits_up_to, Some(10_000));

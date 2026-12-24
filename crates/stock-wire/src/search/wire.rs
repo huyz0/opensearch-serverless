@@ -202,6 +202,14 @@ mod tests {
     }
 
     #[test]
+    fn a_reservation_covers_a_small_count_and_stops_at_the_cap() {
+        assert!(preallocated::<u64>(3).capacity() >= 3);
+        assert!(preallocated::<u64>(PREALLOC).capacity() >= PREALLOC);
+        // The allocator may round up, but not to a declared count of a million.
+        assert!(preallocated::<u64>(1 << 20).capacity() < 1 << 10);
+    }
+
+    #[test]
     fn numbers_keep_their_bits() {
         let nan = f32::from_bits(0x7fc0_0001);
         let bytes = written(|o| write_float(o, nan));
