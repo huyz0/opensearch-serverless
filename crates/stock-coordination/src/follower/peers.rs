@@ -3,7 +3,7 @@
 //! peer whom it knows, and report a peer that says it is the active
 //! manager.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use oss_transport::node::{DiscoveryNode, TransportAddress};
@@ -80,9 +80,9 @@ impl PeerFinder {
     }
 
     /// `deactivate`: stop probing; answer peers requests with `leader`.
-    pub(crate) fn deactivate(&mut self, leader: DiscoveryNode) {
+    pub(crate) fn deactivate(&mut self, leader: DiscoveryNode, out: &mut Outbox) {
         self.active = false;
-        self.peers.clear();
+        self.release_all(out);
         self.next_wake = None;
         self.leader = Some(leader);
     }
@@ -91,11 +91,19 @@ impl PeerFinder {
     /// again, probe the managers and seeds, and schedule the next round.
     pub(crate) fn wake_up(&mut self, ctx: &mut Ctx<'_>) {
         if !self.active {
-            self.peers.clear();
+            self.release_all(ctx.out);
             self.next_wake = None;
             return;
         }
-        self.peers.retain(|_, peer| !peer.disconnected);
+        let dropped: Vec<Key> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.disconnected)
+            .map(|(key, _)| *key)
+            .collect();
+        for k in dropped {
+            self.release(k, ctx.out);
+        }
         let ask: Vec<Key> = self
             .peers
             .iter()
@@ -114,6 +122,23 @@ impl PeerFinder {
             self.start_probe(address, ctx.out);
         }
         self.next_wake = Some(ctx.now.saturating_add(ctx.settings.find_peers_interval));
+    }
+
+    /// Forgets a peer and tells the host discovery no longer needs its
+    /// connection (`Peer.closeConnection`).
+    fn release(&mut self, k: Key, out: &mut Outbox) {
+        if let Some(peer) = self.peers.remove(&k) {
+            out.push(Effect::Release {
+                address: peer.address,
+            });
+        }
+    }
+
+    fn release_all(&mut self, out: &mut Outbox) {
+        let keys: Vec<Key> = self.peers.keys().copied().collect();
+        for k in keys {
+            self.release(k, out);
+        }
     }
 
     /// `startProbe`: connect to an address not yet known.
@@ -157,7 +182,7 @@ impl PeerFinder {
         }
         // The Java's connector refuses a node that cannot be elected.
         if !is_cluster_manager_eligible(&node) {
-            self.peers.remove(&k);
+            self.release(k, ctx.out);
             return;
         }
         peer.node = Some(node);
@@ -264,10 +289,11 @@ impl PeerFinder {
 
     /// `getFoundPeers`: the eligible nodes connected, once each.
     pub(crate) fn found(&self) -> Vec<DiscoveryNode> {
-        // ALLOC: at most MAX_PEERS nodes.
+        // ALLOC: at most MAX_PEERS ids and nodes.
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut found: Vec<DiscoveryNode> = Vec::new();
         for node in self.peers.values().filter_map(|peer| peer.node.as_ref()) {
-            if !found.iter().any(|seen| same_node(seen, node)) {
+            if seen.insert(node.ephemeral_id.as_str()) {
                 found.push(node.clone());
             }
         }

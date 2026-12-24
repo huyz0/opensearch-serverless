@@ -19,7 +19,7 @@ use oss_stock_coordination::{CallFailure, CheckSettings, Millis};
 use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::TaskId;
 
-use crate::toy::ToyState;
+use super::toy::ToyState;
 
 /// What the manager sends.
 #[derive(Debug)]
@@ -69,8 +69,9 @@ pub struct Manager {
     tracks: BTreeMap<String, Track>,
     calls: BTreeMap<u64, (Purpose, Option<Millis>)>,
     next_call: u64,
-    /// The uuid of the last state each node committed.
-    acked: BTreeMap<String, String>,
+    /// The state published before the current one: a node it named gets
+    /// a diff from it (`PublicationTransportHandler`'s `previousState`).
+    previous: Option<ToyState>,
     /// Joins waiting for the joiner to commit a state naming it:
     /// (joiner's ephemeral id, the follower's request id).
     waiting_joins: Vec<(String, u64)>,
@@ -94,7 +95,7 @@ impl Manager {
             tracks: BTreeMap::new(),
             calls: BTreeMap::new(),
             next_call: 1,
-            acked: BTreeMap::new(),
+            previous: None,
             waiting_joins: Vec::new(),
             replies: Vec::new(),
             outgoing: Vec::new(),
@@ -198,10 +199,10 @@ impl Manager {
             self.replies.push((request, Ok(Vec::new())));
             return;
         }
-        let mut with_joiner = self.state.clone();
-        with_joiner.nodes.push(join.source.clone());
+        // The manager's state as it is, without the joiner
+        // (`JoinHelper.sendValidateJoinRequest`).
         let body = encode(1 << 20, |out| {
-            write_state_payload(out, &TaskId::EMPTY, &with_joiner.bytes())
+            write_state_payload(out, &TaskId::EMPTY, &self.state.bytes())
         })
         .unwrap();
         self.send(
@@ -244,9 +245,15 @@ impl Manager {
                     },
                 );
             }
-            let full = !self.acked.contains_key(&node.ephemeral_id);
+            let full = !self.previous.as_ref().is_some_and(|previous| {
+                previous
+                    .nodes
+                    .iter()
+                    .any(|known| known.ephemeral_id == node.ephemeral_id)
+            });
             self.publish_to(&node.ephemeral_id, full, now);
         }
+        self.previous = Some(self.state.clone());
         self.tracks.retain(|eph, _| {
             self.state
                 .nodes
@@ -256,8 +263,8 @@ impl Manager {
     }
 
     fn publish_to(&mut self, ephemeral: &str, full: bool, now: Millis) {
-        let publication = match (full, self.acked.get(ephemeral)) {
-            (false, Some(base)) => Publication::diff(&self.state.diff_bytes(base)),
+        let publication = match (full, &self.previous) {
+            (false, Some(base)) => Publication::diff(&self.state.diff_bytes(&base.uuid)),
             _ => Publication::full(&self.state.bytes()),
         };
         let body = encode(1 << 22, |out| {
@@ -283,8 +290,8 @@ impl Manager {
         state.manager = Some(self.node.id.clone());
         state.version += 1;
         state.uuid = format!("{}-{}-{}", self.node.name, term, state.version);
-        self.state = state;
-        self.acked.clear();
+        // Diffs go from the state this manager held before.
+        self.previous = Some(std::mem::replace(&mut self.state, state));
         self.publish(now);
     }
 
@@ -347,7 +354,6 @@ impl Manager {
             },
             Purpose::Commit { node, version } => {
                 if result.is_ok() && version == self.state.version {
-                    self.acked.insert(node.clone(), self.state.uuid.clone());
                     let (done, waiting): (Vec<_>, Vec<_>) = self
                         .waiting_joins
                         .drain(..)
@@ -391,7 +397,6 @@ impl Manager {
 
     fn remove(&mut self, ephemeral: &str, now: Millis, why: &'static str) {
         self.tracks.remove(ephemeral);
-        self.acked.remove(ephemeral);
         self.state
             .nodes
             .retain(|node| node.ephemeral_id != ephemeral);

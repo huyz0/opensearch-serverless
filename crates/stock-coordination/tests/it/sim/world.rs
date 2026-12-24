@@ -11,9 +11,9 @@ use oss_stock_coordination::{
 };
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 
-use crate::manager::Manager;
-use crate::nodes::{R1, Rng, node};
-use crate::toy::{ToyApplier, ToyState};
+use super::manager::{Manager, Outgoing};
+use super::nodes::{R1, Rng, node};
+use super::toy::{ToyApplier, ToyState};
 
 /// How a cut between two nodes looks to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,7 +290,7 @@ impl World {
         }
     }
 
-    fn manager_send(&mut self, from: usize, out: crate::manager::Outgoing) {
+    fn manager_send(&mut self, from: usize, out: Outgoing) {
         if out.to == R1 {
             match self.reachable(from) {
                 None => {
@@ -359,6 +359,12 @@ impl World {
                     });
                 let delay = self.delay();
                 self.at(delay, Event::Connected { address, node });
+            }
+            // Connections are not modelled beyond a connect; a release is
+            // only traced.
+            Effect::Release { address } => {
+                self.log
+                    .push(format!("{} release {}", self.now, address.host));
             }
             Effect::Send {
                 call,

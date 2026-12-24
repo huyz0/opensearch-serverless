@@ -10,4 +10,4 @@ javac -proc:none -nowarn -cp "$CP" -d out crates/stock-coordination/tests/fixtur
 java -cp "$CP:out" org.opensearch.cluster.coordination.CoordinationRecordings crates/stock-coordination/tests/fixtures
 ```
 
-`crates/stock-coordination/tests/wire.rs` checks every row.
+`crates/stock-coordination/tests/it/wire.rs` checks every row.

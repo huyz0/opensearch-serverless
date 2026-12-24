@@ -67,7 +67,17 @@ pub enum Effect {
         /// Where.
         address: TransportAddress,
     },
-    /// Send a request; report its answer to [`Follower::answered`].
+    /// Release the connection to the address: discovery no longer needs
+    /// it. The host closes it unless something else uses it (the
+    /// connection to the manager followed, which the leader check uses).
+    Release {
+        /// Where.
+        address: TransportAddress,
+    },
+    /// Send a request; report its answer to [`Follower::answered`]. The
+    /// host answers every call: a join has no deadline of its own, so a
+    /// call left unanswered holds its join until its connection drops and
+    /// [`Follower::disconnected`] fails it.
     Send {
         /// The call.
         call: CallId,
@@ -79,15 +89,20 @@ pub enum Effect {
         body: Vec<u8>,
     },
     /// Answer a request: the response's bytes (empty for
-    /// `TransportResponse.Empty`) or the failure.
+    /// `TransportResponse.Empty`) or the failure. The host sends a
+    /// failure as the Java's `OutboundHandler.sendErrorResponse` does:
+    /// the [`Rejection`]'s bytes wrapped in a `RemoteTransportException`
+    /// naming this node and the action.
     Reply {
         /// The request answered.
         request: RequestId,
         /// The answer.
         result: Result<Vec<u8>, Rejection>,
     },
-    /// Apply the applier's last accepted state, now committed; report
-    /// [`Follower::applied`] when done, and the commit is answered then.
+    /// Apply the state committed at `term` and `version`, which
+    /// [`Applier::commit`] was told to keep; report [`Follower::applied`]
+    /// when done, and the commit is answered then. A publication accepted
+    /// meanwhile does not replace it.
     Apply {
         /// The commit request.
         request: RequestId,
@@ -99,7 +114,9 @@ pub enum Effect {
         /// applied with the no-cluster-manager block.
         manager_known: bool,
     },
-    /// The mode or the manager followed changed.
+    /// The mode or the manager followed changed. On becoming a candidate
+    /// the host applies its applied state again with the
+    /// no-cluster-manager block (`Coordinator.becomeCandidate`).
     Mode {
         /// The new mode.
         mode: Mode,
@@ -128,6 +145,7 @@ pub struct Follower<A: Applier> {
     pending_joins: BTreeMap<u64, (String, JoinRequest)>,
     next_join: u64,
     now: Millis,
+    max_state_bytes: usize,
 }
 
 impl<A: Applier> Follower<A> {
@@ -155,7 +173,15 @@ impl<A: Applier> Follower<A> {
             pending_joins: BTreeMap::new(),
             next_join: 0,
             now: 0,
+            max_state_bytes: inbound::MAX_STATE_BYTES,
         }
+    }
+
+    /// Sets the largest cluster state accepted, once inflated: the host
+    /// passes what its memory budget holds for one state (a publication or
+    /// a join validation inflates one at a time).
+    pub fn set_state_limit(&mut self, bytes: usize) {
+        self.max_state_bytes = bytes;
     }
 
     /// `startInitialJoin`: become a candidate and look for the manager.
@@ -232,9 +258,14 @@ impl<A: Applier> Follower<A> {
         self.peers.connect_failed(address);
     }
 
-    /// The connection to `node` dropped (`onNodeDisconnected`).
+    /// The connection to `node` dropped (`onNodeDisconnected`). Every call
+    /// in flight to it fails as [`CallFailure::Disconnected`], as the
+    /// Java's `TransportService` fails their handlers.
     pub fn disconnected(&mut self, now: Millis, node: &DiscoveryNode) {
         self.now = self.now.max(now);
+        for call in self.out.calls_to(&node.ephemeral_id) {
+            self.answered(now, call, Err(CallFailure::Disconnected));
+        }
         self.peers.disconnected(node);
         let verdict = self.checker.disconnected(node);
         self.on_verdict(verdict);
@@ -318,7 +349,7 @@ impl<A: Applier> Follower<A> {
                 .is_some_and(|known| same_node(known, leader));
         self.mode = Some(Mode::Follower);
         self.last_known_leader = Some(leader.clone());
-        self.peers.deactivate(leader.clone());
+        self.peers.deactivate(leader.clone(), &mut self.out);
         if !same {
             self.out.push(Effect::Mode {
                 mode: Mode::Follower,

@@ -13,7 +13,11 @@ A sans-IO port of 3.10.0's `org.opensearch.cluster.coordination` and `org.opense
 - The stock settings it reads: `discovery.find_peers_interval`, `discovery.request_peers_timeout`, `cluster.fault_detection.{leader,follower}_check.{interval,timeout,retry_count}`, with the Java's defaults and bounds.
 - A cluster state is opaque bytes; the `Applier` trait reads it (slice A's model implements it in the node).
 
-Not changed: anything outside the new crate. Not built: the manager's side (elections, pre-votes, quorums, sending follower checks, the lag detector), remote publication (`publish_remote_state`), a persisted term across restarts, and wiring into `oss-node` (the stock-mode thread's phase-1 work).
+Not changed: anything outside the new crate. Not built: the manager's side (elections, pre-votes, quorums, sending follower checks, the lag detector), remote publication (`publish_remote_state`), a persisted term across restarts, and wiring into `oss-node` (the stock-mode work's phase 1).
+
+The host contract, documented on `Effect` and `Applier`: the host answers every call it was asked to send (a join has no deadline; a dropped connection fails the calls to that node), closes a connection discovery releases unless it still uses it, wraps a refusal in a `RemoteTransportException` as `OutboundHandler.sendErrorResponse` does, applies the state committed at the term and version named (the applier keeps it, whatever is accepted after), runs the join validators (`JoinTaskExecutor`'s node and index version checks) in the applier, and sets the largest state from its memory budget.
+
+Precondition on the cluster: remote cluster-state publication is off. A manager that publishes remote state to every node once all support it would fail every publication to this node, which then gets removed as lagging.
 
 ## Acceptance criteria
 
@@ -27,12 +31,14 @@ Not changed: anything outside the new crate. Not built: the manager's side (elec
 - AC-8: a state the follower cannot read refuses the join with the unreadable part named, and the follower stays a candidate; a diff without its base is refused as an incompatible version and the full state follows.
 - AC-9: the simulation is deterministic: a seed replays the same trace.
 - AC-10: the stock settings parse with the Java's defaults, units and bounds, and refuse what the Java refuses.
+- AC-11: the host contract holds: a committed state is applied as committed though a later publication was accepted first; a dropped connection fails the calls to that node, a pending join included; following a manager releases the connections discovery opened; the first publication of a higher term runs the join validators before the term moves; a state past the host's limit is refused.
 
 ## Test plan
 
-- AC-1, AC-2: `tests/wire.rs`. A field out of order, a node written with or without its attributes in the wrong place, or a wrong flag fails byte equality.
-- AC-3 to AC-9: `tests/sim/main.rs`, each scenario over 24 seeds; `tests/follower.rs` for the handlers the scenarios do not reach. Planted bugs seen red before review: accepting a publication of another term, failing the leader one check late, never reporting the active manager, refusing follower checks while a join is in flight, ignoring a disconnect answer to a leader check.
+- AC-1, AC-2: `tests/it/wire.rs`. A field out of order, a node written with or without its attributes in the wrong place, or a wrong flag fails byte equality.
+- AC-3 to AC-9: `tests/it/sim/`, each scenario over 24 seeds; `tests/it/follower.rs` for the handlers the scenarios do not reach. The scripted manager validates a join with its state before the joiner is added, and diffs from the state it published before, as the Java does; it does not run the lag detector or track the highest term a join names.
 - AC-10: the unit tests in `src/settings.rs`.
+- AC-11: `tests/it/contract.rs`, each test seen red with its rule removed. Planted bugs seen red before review: accepting a publication of another term, failing the leader one check late, never reporting the active manager, refusing follower checks while a join is in flight, ignoring a disconnect answer to a leader check.
 
 ## S3 request budget
 

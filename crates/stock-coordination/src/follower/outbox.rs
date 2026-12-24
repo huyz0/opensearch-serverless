@@ -26,6 +26,9 @@ pub(crate) enum Purpose {
 struct Pending {
     purpose: Purpose,
     deadline: Option<Millis>,
+    /// The ephemeral id of the node called, to fail its calls when its
+    /// connection drops.
+    to: String,
 }
 
 /// The most calls in flight: a peers request per probed peer, one leader
@@ -69,7 +72,15 @@ impl Outbox {
         let body = encode(MAX_MESSAGE_BYTES, write).ok()?;
         let call = CallId(self.next_call);
         self.next_call = self.next_call.wrapping_add(1);
-        self.calls.insert(call, Pending { purpose, deadline });
+        self.calls.insert(
+            call,
+            Pending {
+                purpose,
+                deadline,
+                // ALLOC: one id per call, at most MAX_CALLS.
+                to: to.ephemeral_id.clone(),
+            },
+        );
         self.push(Effect::Send {
             call,
             // ALLOC: one node per call.
@@ -96,6 +107,16 @@ impl Outbox {
             .collect();
         due.into_iter()
             .filter_map(|call| self.answered(call))
+            .collect()
+    }
+
+    /// The calls in flight to the node with this ephemeral id.
+    pub(crate) fn calls_to(&self, ephemeral_id: &str) -> Vec<CallId> {
+        // ALLOC: at most MAX_CALLS ids.
+        self.calls
+            .iter()
+            .filter(|(_, pending)| pending.to == ephemeral_id)
+            .map(|(call, _)| *call)
             .collect()
     }
 

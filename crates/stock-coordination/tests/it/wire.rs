@@ -18,7 +18,7 @@ use oss_transport::stream::{Input, Output, TaskId};
 use oss_transport::version::WireVersion;
 
 fn fixtures() -> Vec<(String, Vec<u8>)> {
-    let text = include_str!("fixtures/messages.txt");
+    let text = include_str!("../fixtures/messages.txt");
     text.lines()
         .map(|line| {
             let (name, hex) = line.split_once(' ').expect("a row is a name and hex");

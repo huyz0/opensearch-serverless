@@ -178,7 +178,7 @@ fn time(key: &TimeKey, value: &str) -> Result<Millis, SettingError> {
 
 /// `Setting.intSetting(key, 3, 1)`.
 fn count(key: &'static str, value: &str) -> Result<u32, SettingError> {
-    let parsed: i64 = value.trim().parse().map_err(|_| SettingError {
+    let parsed: i64 = value.parse().map_err(|_| SettingError {
         key,
         reason: "not a whole number",
     })?;
@@ -327,6 +327,11 @@ mod tests {
         assert_eq!(
             refused("cluster.fault_detection.leader_check.retry_count", "0").reason,
             "below the setting's minimum of 1"
+        );
+        // `Integer.parseInt` does not trim.
+        assert_eq!(
+            refused("cluster.fault_detection.follower_check.retry_count", " 3").reason,
+            "not a whole number"
         );
         assert_eq!(
             refused("cluster.fault_detection.follower_check.retry_count", "x").reason,

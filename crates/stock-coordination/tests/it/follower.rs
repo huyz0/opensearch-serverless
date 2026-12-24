@@ -4,11 +4,6 @@
 // ARITH: small test times and counters.
 #![allow(clippy::arithmetic_side_effects)]
 
-// The simulation's toy state; its diff and apply helpers are not used here.
-#[allow(dead_code)]
-#[path = "sim/toy.rs"]
-mod toy;
-
 use oss_stock_coordination::actions::{
     FOLLOWER_CHECK, JOIN, LEADER_CHECK, PUBLISH_STATE, REQUEST_PEERS, START_JOIN, VALIDATE_JOIN,
 };
@@ -24,9 +19,9 @@ use oss_transport::stream::TaskId;
 use oss_transport::version::WireVersion;
 use std::net::{IpAddr, Ipv4Addr};
 
-use toy::{ToyApplier, ToyState};
+use crate::sim::toy::{ToyApplier, ToyState};
 
-fn node(name: &str, last: u8, manager: bool) -> DiscoveryNode {
+pub(crate) fn node(name: &str, last: u8, manager: bool) -> DiscoveryNode {
     DiscoveryNode {
         name: name.into(),
         id: format!("{name}-id"),
@@ -49,7 +44,7 @@ fn node(name: &str, last: u8, manager: bool) -> DiscoveryNode {
     }
 }
 
-fn follower() -> Follower<ToyApplier> {
+pub(crate) fn follower() -> Follower<ToyApplier> {
     let mut follower = Follower::new(
         node("r1", 7, false),
         CoordinationSettings::default(),
@@ -60,12 +55,12 @@ fn follower() -> Follower<ToyApplier> {
     follower
 }
 
-fn effects(follower: &mut Follower<ToyApplier>) -> Vec<Effect> {
+pub(crate) fn effects(follower: &mut Follower<ToyApplier>) -> Vec<Effect> {
     std::iter::from_fn(|| follower.poll()).collect()
 }
 
 /// Sends a request and returns its reply, with the other effects.
-fn ask(
+pub(crate) fn ask(
     follower: &mut Follower<ToyApplier>,
     action: &str,
     body: &[u8],
@@ -85,7 +80,7 @@ fn ask(
     (reply.expect("a reply"), rest)
 }
 
-fn state(manager: Option<&str>, term: i64, version: i64, cluster: &str) -> ToyState {
+pub(crate) fn state(manager: Option<&str>, term: i64, version: i64, cluster: &str) -> ToyState {
     ToyState {
         term,
         version,
@@ -98,7 +93,7 @@ fn state(manager: Option<&str>, term: i64, version: i64, cluster: &str) -> ToySt
     }
 }
 
-fn publish_body(state: &ToyState) -> Vec<u8> {
+pub(crate) fn publish_body(state: &ToyState) -> Vec<u8> {
     let publication = Publication::full(&state.bytes());
     encode(1 << 20, |out| {
         write_state_payload(out, &TaskId::EMPTY, publication.payload())
@@ -106,7 +101,7 @@ fn publish_body(state: &ToyState) -> Vec<u8> {
     .unwrap()
 }
 
-fn sends(effects: &[Effect], action: &str) -> Vec<(CallId, Vec<u8>)> {
+pub(crate) fn sends(effects: &[Effect], action: &str) -> Vec<(CallId, Vec<u8>)> {
     effects
         .iter()
         .filter_map(|e| match e {
@@ -315,9 +310,15 @@ fn discovery_drops_ineligible_unreachable_and_disconnected_peers() {
     let mut f = follower();
     let m1 = node("m1", 1, true);
     effects(&mut f);
-    // A node that cannot be elected is not asked for peers.
+    // A node that cannot be elected is not asked for peers, and its
+    // connection is released.
     f.connected(1, &m1.address, node("d1", 1, false));
-    assert!(effects(&mut f).is_empty());
+    assert_eq!(
+        effects(&mut f),
+        vec![Effect::Release {
+            address: m1.address.clone()
+        }]
+    );
     // The next round probes again; a failed connection is dropped too.
     f.tick(1_000);
     assert!(effects(&mut f).contains(&Effect::Connect {
@@ -338,7 +339,11 @@ fn discovery_drops_ineligible_unreachable_and_disconnected_peers() {
     // probes the address afresh.
     f.disconnected(3_001, &m1);
     f.tick(4_000);
-    assert!(effects(&mut f).contains(&Effect::Connect {
+    let round = effects(&mut f);
+    assert!(round.contains(&Effect::Release {
+        address: m1.address.clone()
+    }));
+    assert!(round.contains(&Effect::Connect {
         address: m1.address.clone()
     }));
     // New seeds are probed from the next round.

@@ -15,7 +15,8 @@ use crate::wire::{
     read_state_payload,
 };
 
-/// The largest cluster state accepted, once inflated. A stock cluster of
+/// The largest cluster state accepted, once inflated, unless the host
+/// sets another with [`Follower::set_state_limit`]. A stock cluster of
 /// thousands of indices publishes tens of megabytes.
 pub const MAX_STATE_BYTES: usize = 512 * 1024 * 1024;
 
@@ -79,16 +80,27 @@ impl<A: Applier> Follower<A> {
         compressed: bool,
     ) -> Result<(), Rejection> {
         let state = if compressed {
-            read_state_payload(body, MAX_STATE_BYTES)
+            read_state_payload(body, self.max_state_bytes)
                 .map_err(unreadable)?
                 .1
         } else {
             let mut input = Input::new(body);
             TaskId::read(&mut input).map_err(unreadable)?;
-            // ALLOC: the plain state, bounded by the frame the host read.
-            input.rest().to_vec()
+            let state = input.rest();
+            if state.len() > self.max_state_bytes {
+                return Err(unreadable(oss_transport::WireError::TooLarge {
+                    what: "a cluster state",
+                    limit: u64::try_from(self.max_state_bytes).unwrap_or(u64::MAX),
+                    actual: u64::try_from(state.len()).unwrap_or(u64::MAX),
+                }));
+            }
+            return self.validated(request, state);
         };
-        let incoming = self.applier.validate(&state)?;
+        self.validated(request, &state)
+    }
+
+    fn validated(&mut self, request: RequestId, state: &[u8]) -> Result<(), Rejection> {
+        let incoming = self.applier.validate(state)?;
         let accepted = self.state.accepted();
         if accepted.cluster_uuid_committed && accepted.cluster_uuid != incoming.cluster_uuid {
             return Err(Rejection::coordination(format!(
@@ -102,7 +114,7 @@ impl<A: Applier> Follower<A> {
 
     /// `handleIncomingPublishRequest` then `handlePublishRequest`.
     fn on_publish(&mut self, request: RequestId, body: &[u8]) -> Result<(), Rejection> {
-        let (_, payload) = read_state_payload(body, MAX_STATE_BYTES).map_err(unreadable)?;
+        let (_, payload) = read_state_payload(body, self.max_state_bytes).map_err(unreadable)?;
         let publication = Publication::from_payload(payload).map_err(unreadable)?;
         let incoming = self.applier.read(&publication)?;
         match self.accept_publication(&incoming) {
@@ -134,6 +146,9 @@ impl<A: Applier> Follower<A> {
             ));
         }
         self.state.check_cluster(&source.name, incoming)?;
+        if incoming.term > self.state.accepted().term {
+            self.applier.validate_pending()?;
+        }
         self.ensure_term_at_least(&source, incoming.term);
         self.state.handle_publish(incoming)?;
         // ALLOC: the eligible nodes of the accepted state, the cluster's managers.
@@ -154,6 +169,7 @@ impl<A: Applier> Follower<A> {
         let commit =
             decode(body, "a commit request", ApplyCommitRequest::read).map_err(unreadable)?;
         self.state.handle_commit(commit.term, commit.version)?;
+        self.applier.commit(commit.term, commit.version);
         self.out.push(Effect::Apply {
             request,
             term: commit.term,

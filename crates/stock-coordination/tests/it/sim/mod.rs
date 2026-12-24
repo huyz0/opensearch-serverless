@@ -9,7 +9,7 @@
 
 mod manager;
 mod nodes;
-mod toy;
+pub(crate) mod toy;
 mod world;
 
 use oss_stock_coordination::wire::{Publication, RejectionKind, encode, write_state_payload};

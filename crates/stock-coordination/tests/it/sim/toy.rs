@@ -102,8 +102,14 @@ impl ToyState {
 pub struct ToyApplier {
     pub last_seen: Option<ToyState>,
     pending: Option<ToyState>,
+    /// The state committed and not yet applied.
+    committed: Option<ToyState>,
     /// Every committed state applied, in order.
     pub applied: Vec<ToyState>,
+    /// How often the join validators ran on a pending state.
+    pub pending_validations: u32,
+    /// When set, the join validators refuse with this message.
+    pub refuse_validation: Option<String>,
 }
 
 impl ToyApplier {
@@ -119,16 +125,13 @@ impl ToyApplier {
         Ok(state)
     }
 
-    /// Applies the last accepted state, as the host does on `Effect::Apply`.
+    /// Applies the committed state, as the host does on `Effect::Apply`.
     pub fn apply_committed(&mut self, term: i64, version: i64) {
-        let state = self
-            .last_seen
-            .clone()
-            .expect("a committed state was accepted");
+        let state = self.committed.take().expect("a state was committed");
         assert_eq!(
             (state.term, state.version),
             (term, version),
-            "the committed state is the last accepted"
+            "the state applied is the one committed"
         );
         self.applied.push(state);
     }
@@ -175,6 +178,23 @@ impl Applier for ToyApplier {
 
     fn discard(&mut self) {
         self.pending = None;
+    }
+
+    fn commit(&mut self, term: i64, version: i64) {
+        let state = self.last_seen.clone().expect("a state was accepted");
+        assert_eq!((state.term, state.version), (term, version));
+        self.committed = Some(state);
+    }
+
+    fn validate_pending(&mut self) -> Result<(), Rejection> {
+        self.pending_validations += 1;
+        match &self.refuse_validation {
+            Some(message) => Err(Rejection {
+                kind: RejectionKind::IllegalState,
+                message: message.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     fn validate(&mut self, state: &[u8]) -> Result<StateSummary, Rejection> {
