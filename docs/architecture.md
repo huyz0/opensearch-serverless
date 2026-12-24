@@ -98,6 +98,7 @@ graph TD
     oss-rest --> oss-obs
     oss-state --> oss-blob
     oss-stock-cluster-state --> oss-transport
+    oss-stock-coordination --> oss-transport
     oss-stock-engine --> oss-transport
     oss-stock-wire --> oss-transport
     oss-testkit
@@ -137,6 +138,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 | `oss-transport` | OpenSearch's native transport wire, spoken with Java nodes | [crates/transport](../crates/transport/README.md) |
 | `oss-stock-cluster-state` | stock OpenSearch's ClusterState and its 3.10.0 wire codec, full and diff, sans-IO, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-cluster-state](../crates/stock-cluster-state/README.md) |
 | `oss-stock-wire` | stock OpenSearch's shard-level transport messages (bulk, get, search, aggregations) at wire 3.10.0, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-wire](../crates/stock-wire/README.md) |
+| `oss-stock-coordination` | the Zen2 follower of a node that is never cluster-manager-eligible: discovery, join, two-phase publication, fault-detection checks, sans-IO with its simulation, at wire 3.10.0, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-coordination](../crates/stock-coordination/README.md) |
 | `oss-cluster` | fleet membership by node leases, placement computed from them, and document routing | [crates/cluster](../crates/cluster/README.md) |
 | `oss-reader` | published-commit reads, page cache, query phase | [crates/reader](../crates/reader/README.md) |
 | `oss-writer` | node write log, segment build and upload, publish, and merging a shard's small segments behind a setting ([ADR 0059](adr/0059-the-writer-merges-a-shards-small-segments.md)) | [crates/writer](../crates/writer/README.md) |

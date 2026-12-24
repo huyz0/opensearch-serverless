@@ -1,0 +1,18 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list and re-exports
+src/actions.rs	port	server/src/main/java/org/opensearch/cluster/coordination/JoinHelper.java@3.10.0	with the action-name constants of PublicationTransportHandler, FollowersChecker, LeaderChecker, PreVoteCollector and discovery/PeerFinder
+src/applier.rs	new		the follower's view of a cluster state: the fields Coordinator and CoordinationState read, behind a trait the state model implements
+src/settings.rs	port	server/src/main/java/org/opensearch/cluster/coordination/LeaderChecker.java@3.10.0	with FollowersChecker and discovery/PeerFinder settings: keys, defaults, bounds, and common/unit/TimeValue.parseTimeValue
+src/state.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationState.java@3.10.0	handleStartJoin, handlePublishRequest, handleCommit; no vote counting
+src/wire/mod.rs	new		encode and decode helpers, readList and writeList of nodes, readOptionalWriteable
+src/wire/join.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Join.java@3.10.0	with JoinRequest.java and StartJoinRequest.java
+src/wire/peers.rs	port	server/src/main/java/org/opensearch/discovery/PeersRequest.java@3.10.0	with cluster/coordination/PeersResponse.java
+src/wire/publish.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PublicationTransportHandler.java@3.10.0	with CompressedStreamUtils, transport/BytesTransportRequest, PublishResponse, PublishWithJoinResponse, ApplyCommitRequest and TermVersionRequest
+src/wire/checks.rs	port	server/src/main/java/org/opensearch/cluster/coordination/FollowersChecker.java@3.10.0	FollowerCheckRequest, and LeaderChecker.LeaderCheckRequest
+src/wire/rejection.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamOutput.java@3.10.0	writeException for CoordinationStateRejectedException (150), IncompatibleClusterStateVersionException (75), IllegalArgumentException and IllegalStateException
+src/follower/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	becomeCandidate, becomeFollower, ensureTermAtLeast, joinLeaderInTerm, joinWithDestination, for a node never elected
+src/follower/inbound.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	handlePublishRequest, handleApplyCommit, onFollowerCheckRequest; with JoinHelper's start-join and validate handlers and LeaderChecker.handleLeaderCheck
+src/follower/calls.rs	port	server/src/main/java/org/opensearch/cluster/coordination/JoinHelper.java@3.10.0	sendJoinRequest and its de-duplication; Coordinator's onActiveClusterManagerFound
+src/follower/peers.rs	port	server/src/main/java/org/opensearch/discovery/PeerFinder.java@3.10.0	activate, deactivate, handleWakeUp, startProbe, Peer.requestPeers, handlePeersRequest; the connector's eligibility refusal from HandshakingTransportAddressConnector
+src/follower/leader.rs	port	server/src/main/java/org/opensearch/cluster/coordination/LeaderChecker.java@3.10.0	CheckScheduler: interval, timeout, retry count, at-once failure on disconnect or health refusal
+src/follower/outbox.rs	new		the effects queue and the calls in flight with their deadlines (the Java's TransportService response handlers and timeouts)
