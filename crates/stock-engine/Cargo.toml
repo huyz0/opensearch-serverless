@@ -1,0 +1,20 @@
+[package]
+name = "oss-stock-engine"
+description = "opensearch-serverless: the stock index engine's pure parts (translog, sequence numbers), ported from OpenSearch 3.10.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-transport = { workspace = true }
+# Exact pin, as oss-blob's.
+crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+oss-testkit = { workspace = true }
+
+[lints]
+workspace = true

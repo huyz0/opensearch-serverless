@@ -2388,6 +2388,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-stock-engine"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "oss-testkit",
+ "oss-transport",
+]
+
+[[package]]
 name = "oss-stock-wire"
 version = "0.1.0"
 dependencies = [
