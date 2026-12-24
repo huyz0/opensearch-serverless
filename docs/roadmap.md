@@ -74,6 +74,18 @@ Counted by task from the plan "Rust serverless OpenSearch: plan to Java parity" 
 
 67 of 76 tasks are done (88.2%); 74 of 76 are done or built (97.4%). The 7 built tasks wait on soaks, live Java plugins, stock-OpenSearch comparisons, a 1,000-shard peer, and default flips, not on code.
 
+## Stock-cluster mode
+
+A Rust node joins an existing stock OpenSearch cluster with no change to the Java nodes, then hosts `hybrid` and `ebs` indices in it, and an index switches from stock to serverless without a client seeing it ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)). Serverless mode stays the default and unchanged. Phases, each with its checkable criterion in the ADR:
+
+0. Composition spine: `NodeProfile`, `IndexEngine`, EBS moved onto it, the `check-mode-branches` tree check; behaviour-neutral for serverless.
+1. Stock member: cluster state on the Java wire, Zen2 follower, coordinating-only node.
+2. Shard-level wire, both directions.
+3. Stock engine: local Lucene shards, translog, document replication, peer recovery with Java nodes.
+4. Serverless and EBS indices in a stock cluster.
+5. Switching an index from stock to serverless, in place.
+6. A Rust cluster manager, then all-Rust stock clusters.
+
 ## Alongside
 
 - **Extensions:** C and WASM modules, with an ABI designed here and informed by hsearch's ABI v1, added when the reader needs its first one.
