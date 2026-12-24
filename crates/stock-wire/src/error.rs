@@ -6,6 +6,7 @@ use oss_transport::WireError;
 
 /// A stock shard message failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// The bytes break the stream encoding, or end early.
     Wire(WireError),
@@ -50,7 +51,14 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Wire(error) => Some(error),
+            Self::Unsupported { .. } => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -65,6 +73,8 @@ mod tests {
         );
         let wire = Error::malformed("a shard id", "negative");
         assert_eq!(wire.to_string(), "a shard id is malformed: negative");
+        assert!(std::error::Error::source(&wire).is_some());
+        assert!(std::error::Error::source(&error).is_none());
         assert_eq!(
             Error::from(WireError::Truncated { what: "x" }).to_string(),
             "x is truncated"

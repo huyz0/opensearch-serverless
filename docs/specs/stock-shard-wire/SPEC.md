@@ -1,8 +1,8 @@
-# Stock shard wire: bulk and get (slice D1)
+# Stock shard wire: bulk and get
 
 ## Serves
 
-Phase 2 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md): a Rust node in a stock cluster reads and writes the shard-level write and get messages Java nodes send. This spec covers slice D1; the search phases (D2) and aggregation results (D3) have their own specs in `docs/specs/stock-shard-wire-search/` and `docs/specs/stock-shard-wire-aggs/`, and code in this crate's `search/` and `aggs/` modules.
+Phase 2 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md): a Rust node in a stock cluster reads and writes the shard-level write and get messages Java nodes send. This spec covers bulk and get, and the pieces every family shares; the search phases and the aggregation results have their own specs in `docs/specs/stock-shard-wire-search/` and `docs/specs/stock-shard-wire-aggs/`, and code in this crate's `search/` and `aggs/` modules.
 
 ## Change
 
@@ -11,9 +11,9 @@ A new crate, `oss-stock-wire` (layer 2, sans-IO, depends only on `oss-transport`
 - `indices:data/write/bulk[s]`, `[s][p]` and `[s][r]`: `BulkShardRequest` with its `ReplicatedWriteRequest` and `ReplicationRequest` fields, the `ConcreteShardRequest` (target allocation id, primary term) and `ConcreteReplicaRequest` (global checkpoint, max seq no of updates or deletes) wrappers, `BulkItemRequest` with `IndexRequest`, `DeleteRequest` and `UpdateRequest` items, `BulkShardResponse` with `BulkItemResponse` (index, delete and update results, failures) and `ReplicationResponse.ShardInfo`.
 - `indices:data/read/get[s]`: `GetRequest` and `GetResponse` (`GetResult`, `DocumentField`).
 - `indices:data/read/mget[shard][s]`: `MultiGetShardRequest` and `MultiGetShardResponse`.
-- The generic values (`StreamInput.readGenericValue`) those carry in fields, script params and source maps, for the common types; any other type id is refused by its number.
+- Shared by every family: `ShardId`, `TimeValue`, `DocValueFormat`, and the generic values (`StreamInput.readGenericValue`) carried in fields, script params, sort values and aggregation metadata, for the core type ids; any other type id is refused by its number.
 
-Not changed: no wiring into `oss-node` (the stock-mode thread does that under the `stock` feature), no handler, no new action registered on any node. A serverless build does not compile this crate, and no request count changes.
+Not changed: no wiring into `oss-node` (the stock-mode thread does that under the `stock` feature), no handler, no new action registered on any node. A serverless `oss-node` build (no `stock` feature) does not compile this crate, and no request count changes; a workspace build and its tests do.
 
 ## Acceptance criteria
 
@@ -22,6 +22,7 @@ Not changed: no wiring into `oss-node` (the stock-mode thread does that under th
 - AC-3: an unsupported variant is refused with `Error::Unsupported` naming it, never mis-decoded: an unknown `DocWriteRequest` type byte, an unknown generic value type id, an unknown `VersionType`, `OpType` or `RefreshPolicy` ordinal, and a stored script (a `Script` of type `stored`) in an update item.
 - AC-4: every proper prefix of every recording, and every single-byte change of the first 64 bytes of each, decodes to a value or an error, never a panic; a count larger than the bytes left is refused before anything is allocated for it.
 - AC-5: `scripts/check-port-map.py`, `scripts/check-layering.py`, `scripts/check-crate-layout.py` and `scripts/check-module-size.py` pass with the crate in the tree, every source file under 500 lines.
+- AC-6: generic values of every core type id, and every core `DocValueFormat`, recorded from Java's `writeGenericValue` and `writeNamedWriteable`, decode and re-encode to the same bytes; a registry type id (such as a geo point) and a plugin's format name are refused by id or name.
 
 ## Test plan
 
@@ -29,6 +30,7 @@ Not changed: no wiring into `oss-node` (the stock-mode thread does that under th
 - AC-3: unit tests per refusal; each would otherwise read the next field from the wrong offset.
 - AC-4: a loop over prefixes and flips of every fixture.
 - AC-5: the tree checks.
+- AC-6: `crates/stock-wire/tests/` replays the generic value and format recordings; unit tests cover each refusal.
 
 ## S3 request budget
 

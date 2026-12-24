@@ -1,10 +1,13 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root: module list and re-exports
 src/error.rs	new		one error for the crate: a wire failure, or a variant not ported named as stock names it
-src/actions.rs	port	server/src/main/java/org/opensearch/action/bulk/TransportShardBulkAction.java@3.10.0	the action names, with BulkAction, GetAction, TransportShardMultiGetAction and TransportReplicationAction's [s], [p] and [r] suffixes
+src/actions.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the [p] and [r] suffixes, and the [s] suffix of TransportSingleShardAction and TransportShardBulkAction
 src/shard.rs	port	libs/core/src/main/java/org/opensearch/core/index/shard/ShardId.java@3.10.0	with Index.java: the stream constructors, writeTo, and the optional form
 src/common.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readTimeValue and StreamOutput.writeTimeValue
-src/bulk/mod.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkShardRequest.java@3.10.0	module root for the shard bulk family
-src/get/mod.rs	port	server/src/main/java/org/opensearch/action/get/GetRequest.java@3.10.0	module root for the get family
-src/search/mod.rs	port	server/src/main/java/org/opensearch/search/internal/ShardSearchRequest.java@3.10.0	module root for the search shard phases
-src/aggs/mod.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@3.10.0	module root for aggregation results
+src/generic.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readGenericValue and StreamOutput.writeGenericValue for the core type ids; registry type ids and the semver range refused
+src/generic_tests.rs	new		unit tests of generic.rs, split for size
+src/format.rs	port	server/src/main/java/org/opensearch/search/DocValueFormat.java@3.10.0	the core formats as named writeables, with SearchModule.registerValueFormats' names
+src/bulk/mod.rs	new		module root for the shard bulk family and its action names; codecs follow in their own files
+src/get/mod.rs	new		module root for the get and multi-get family and its action names; codecs follow in their own files
+src/search/mod.rs	new		module root for the search shard phases; codecs follow in their own files
+src/aggs/mod.rs	new		module root for aggregation results; codecs follow in their own files

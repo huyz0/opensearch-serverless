@@ -11,8 +11,12 @@ pub mod aggs;
 pub mod bulk;
 pub mod common;
 pub mod error;
+pub mod format;
+pub mod generic;
 pub mod get;
 pub mod search;
 pub mod shard;
 
 pub use error::Error;
+pub use format::DocValueFormat;
+pub use generic::GenericValue;
