@@ -46,14 +46,14 @@ pub struct IndexInfo {
     /// copy gate treats its commits in place of the cluster's mode.
     pub copy_gate: Option<IndexGate>,
     /// Whether its writes go to the node's quorum write log, never to the S3
-    /// log: `index.serverless.storage.mode` names anything but `hybrid` (an
-    /// unreadable value counts; docs/specs/ebs-quorum-writer), or
-    /// `index.serverless.write_log` is `quorum` (docs/specs/hybrid-quorum-log).
-    pub ebs: bool,
-    /// Whether its segments are on node disks: the `ebs` storage mode (its
-    /// descriptor's format or `index.serverless.storage.mode` off `hybrid`),
-    /// whose writer keeps its own copy of each commit (docs/specs/ebs-accept).
-    pub on_disks: bool,
+    /// log: its engine always logs there (an unreadable storage mode counts;
+    /// docs/specs/ebs-quorum-writer), or `index.serverless.write_log` is
+    /// `quorum` (docs/specs/hybrid-quorum-log).
+    pub quorum_logged: bool,
+    /// What its storage engine can and must do, from its descriptor: with
+    /// local copies, its writer keeps its own copy of each commit
+    /// (docs/specs/ebs-accept).
+    pub caps: oss_format::EngineCaps,
     /// Its own merge policy (`index.merge.policy.*`), each value in place of
     /// the node's when set.
     pub merge: IndexMergePolicy,
@@ -146,8 +146,8 @@ mod routing_tests {
             min_copies: None,
             spare: None,
             copy_gate: None,
-            ebs: false,
-            on_disks: false,
+            quorum_logged: false,
+            caps: oss_format::EngineCaps::HYBRID,
             merge: IndexMergePolicy::default(),
         }
     }

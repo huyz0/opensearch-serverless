@@ -81,7 +81,7 @@ impl WriterRole {
         unit: u32,
         whole_halves: bool,
     ) -> Result<SplitDone, String> {
-        if index.ebs {
+        if index.quorum_logged {
             // ALLOC: error path; one message.
             return Err(format!(
                 "[{}][{unit}] {}",

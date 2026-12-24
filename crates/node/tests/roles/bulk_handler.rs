@@ -52,8 +52,8 @@ fn info() -> IndexInfo {
         min_copies: None,
         spare: None,
         copy_gate: None,
-        ebs: false,
-        on_disks: false,
+        quorum_logged: false,
+        caps: oss_format::EngineCaps::HYBRID,
         default_pipeline: None,
         final_pipeline: None,
         merge: Default::default(),
@@ -71,7 +71,7 @@ impl Routes for Indexes {
             min_copies: None,
             spare: None,
             copy_gate: None,
-            ebs: false,
+            quorum_logged: false,
             ..info()
         })
     }

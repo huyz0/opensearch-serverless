@@ -210,7 +210,7 @@ impl crate::writer::WriterRole {
         gates.set_index_on_disks(Box::new(move |name, uuid| {
             // ALLOC: one cached index entry cloned a read, as above.
             let index = routes.cached(name)?;
-            (index.uuid == uuid).then_some(index.on_disks)
+            (index.uuid == uuid).then_some(index.caps.local_copies)
         }));
         self.publishing
             .as_ref()

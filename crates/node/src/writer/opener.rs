@@ -256,7 +256,7 @@ impl HeadOpener {
         // Refused before any head is taken; opened as decided here.
         let decided = role.decide_ebs(index, shard, &record)?;
         let index = decided.as_ref().unwrap_or(index);
-        let ebs = index.ebs;
+        let ebs = index.quorum_logged;
         // Its gates keep the writer's own copy, whatever the cache says.
         let caps = oss_format::EngineCaps::of(&record);
         let on_disks = caps.local_copies;

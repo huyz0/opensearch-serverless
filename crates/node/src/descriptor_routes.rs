@@ -134,7 +134,9 @@ pub(crate) fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<
 
 /// Whether the settings name a storage mode other than `hybrid`: any value
 /// present that is not the text `hybrid` counts, so an unreadable mode
-/// never relaxes what the index needs (docs/specs/ebs-opt-in).
+/// never relaxes what the index needs (docs/specs/ebs-opt-in). Kept beside
+/// the engine's caps as a fail-closed guard for settings shapes the flat
+/// reading in `oss_format` does not see (an empty object, a repeated key).
 pub(crate) fn off_hybrid(settings: &[(String, Json)]) -> bool {
     value_of(settings, crate::copies_setting::STORAGE_MODE.key()).is_some_and(|v| match v {
         // A null names no mode, as `oss_format::EngineCaps::of_settings` resolves it.
@@ -144,9 +146,9 @@ pub(crate) fn off_hybrid(settings: &[(String, Json)]) -> bool {
     })
 }
 
-/// The index's own gate mode: always enforce for an index whose storage
-/// mode is not `hybrid` (its copies are its durability), else
-/// `index.serverless.copies.publish_gate` when set to a value it takes.
+/// The index's own gate mode: always enforce for an engine whose copies
+/// are its durability (or settings naming a mode other than `hybrid`),
+/// else `index.serverless.copies.publish_gate` when set to a value it takes.
 fn copy_gate(settings: &[(String, Json)], durable_copies: bool) -> Option<IndexGate> {
     use crate::copies_setting::INDEX_PUBLISH_GATE;
     if durable_copies || off_hybrid(settings) {
@@ -397,8 +399,8 @@ fn descriptor_info(
         copy_gate: copy_gate(&settings, caps.copies_are_durability),
         merge: crate::writer::merging::policy::policy(|key| scalar(&settings, key)),
         // Unparseable settings count as quorum-logged, as the opener reads them.
-        ebs: crate::write_log::storage_quorum_logged(record.settings),
-        on_disks: caps.local_copies,
+        quorum_logged: crate::write_log::storage_quorum_logged(record.settings),
+        caps,
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };

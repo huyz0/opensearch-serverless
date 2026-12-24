@@ -397,7 +397,7 @@ fn an_ebs_unit_does_not_split() {
     let pair: (_, Arc<dyn BlobStore>) = (&Default::default(), r.store.clone());
     let ctx = SplitContext::new(pair, "", DeleteMode::Tombstone, "node-1", 0).expect("context");
     let index = IndexInfo {
-        ebs: true,
+        quorum_logged: true,
         ..super::writer_role::info("durable", 1)
     };
     let refused = r
