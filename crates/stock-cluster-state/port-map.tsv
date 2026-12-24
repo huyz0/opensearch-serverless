@@ -38,3 +38,6 @@ src/customs/deployments.rs	port	server/src/main/java/org/opensearch/cluster/depl
 src/customs/workload.rs	port	server/src/main/java/org/opensearch/cluster/metadata/WorkloadGroupMetadata.java	also WorkloadGroup.java, wlm/MutableWorkloadGroupFragment.java
 src/customs/in_progress.rs	port	server/src/main/java/org/opensearch/cluster/RestoreInProgress.java	also RepositoryCleanupInProgress.java, SnapshotDeletionsInProgress.java
 src/customs/fixture_tests.rs	new		tests: the codecs against bytes a stock 3.10.0 node wrote
+src/customs/snapshots.rs	port	server/src/main/java/org/opensearch/cluster/SnapshotsInProgress.java	Entry, ShardSnapshotStatus; also repositories/IndexId.java, repositories/RepositoryShardId.java
+src/customs/tasks.rs	port	server/src/main/java/org/opensearch/persistent/PersistentTasksCustomMetadata.java	PersistentTask, Assignment
+src/customs/replication_tasks.rs	port	cross-cluster-replication:src/main/kotlin/org/opensearch/replication/task/index/IndexReplicationState.kt	also task/shard/ShardReplicationState.kt, the three *Params.kt, task/ReplicationState.kt (huyz0/cross-cluster-replication at its 3.10.0 release)

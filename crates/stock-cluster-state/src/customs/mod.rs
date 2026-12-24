@@ -11,8 +11,11 @@ pub mod deployments;
 pub mod graveyard;
 pub mod in_progress;
 pub mod pipelines;
+pub mod replication_tasks;
 pub mod repositories;
 pub mod routing;
+pub mod snapshots;
+pub mod tasks;
 pub mod value;
 pub mod views;
 pub mod workload;
@@ -73,6 +76,14 @@ fn codecs() -> Vec<(CustomScope, Arc<dyn CustomCodec>)> {
             ClusterState,
             Arc::new(CompleteCodec::<in_progress::Restores>::new()),
         ),
+        (
+            ClusterState,
+            Arc::new(CompleteCodec::<snapshots::Snapshots>::new()),
+        ),
+        (
+            Metadata,
+            Arc::new(CompleteCodec::<tasks::PersistentTasks>::new()),
+        ),
     ]
 }
 
@@ -91,16 +102,6 @@ pub fn registry() -> CustomRegistry {
 /// that [`registry`] does not decode, and why: a state carrying one is
 /// refused at join with the custom's name.
 pub const REFUSED: &[(CustomScope, &str, &str)] = &[
-    (
-        CustomScope::ClusterState,
-        "snapshots",
-        "snapshots in progress: not ported yet",
-    ),
-    (
-        CustomScope::Metadata,
-        "persistent_tasks",
-        "persistent tasks carry plugin task params: not ported yet",
-    ),
     (
         CustomScope::Metadata,
         "component_template",

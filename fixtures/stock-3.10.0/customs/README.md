@@ -38,6 +38,10 @@ applies each diff to the custom before it.
    `queryGroups` have no REST API in the bundle) are written by the 3.10.0
    classes themselves: `tools/fixture/Synth.java`, run with the bundle's
    `lib/*` on the class path, writes three values of each and the diffs
-   between them.
+   between them. `tools/fixture/SynthTasks.java`, run with the bundle's
+   `lib/*` and `plugins/opensearch-cross-cluster-replication/*` on the class
+   path, writes `persistent_tasks` values holding every task params and state
+   the bundle registers (cross-cluster replication's), since a one-node
+   cluster has no leader to replicate from.
 
 A new OpenSearch version is a new directory recorded the same way.
