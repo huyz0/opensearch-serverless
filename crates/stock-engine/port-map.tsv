@@ -17,3 +17,15 @@ src/translog/disk.rs	new		the directory seam (a file system and an in-memory dis
 src/translog/error.rs	new		one error enum for TranslogCorruptedException, TruncatedTranslogException, MissingHistoryOperationsException and IOException
 src/translog/recovery.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	recoverFromFiles, copyCheckpointTo, readCheckpoint, readGlobalCheckpoint, readMinTranslogGeneration
 src/translog/operation_tests.rs	new		operation.rs unit tests, split out for size
+src/seqno/counted_bit_set.rs	port	server/src/main/java/org/opensearch/index/seqno/CountedBitSet.java@b9f09249	get, set, release when full
+src/seqno/local_checkpoint.rs	port	server/src/main/java/org/opensearch/index/seqno/LocalCheckpointTracker.java@b9f09249	generate, mark processed/persisted, fast forward, hasProcessed; waiting left to the caller
+src/seqno/local_checkpoint_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/LocalCheckpointTrackerTests.java@b9f09249	concurrent tests as shuffled orders
+src/seqno/retention_lease.rs	port	server/src/main/java/org/opensearch/index/seqno/RetentionLeases.java@b9f09249	with RetentionLease.java: constructors, supersedes, transport encoding; no XContent state file
+src/seqno/retention_lease_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/RetentionLeasesTests.java@b9f09249	with RetentionLeaseTests and Java-written bytes
+src/seqno/routing.rs	port	server/src/main/java/org/opensearch/cluster/routing/IndexShardRoutingTable.java@b9f09249	primaryShard, getAllInitializingShards, allShardsStarted, getByAllocationId
+src/seqno/replication.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	checkpoints, cluster-manager updates, in-sync, handoff; no remote store or segment replication
+src/seqno/replication_leases.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	retention and peer-recovery leases
+src/seqno/replication_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/ReplicationTrackerTests.java@b9f09249	document-replication cases, invariant() after each step
+src/seqno/replication_leases_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/ReplicationTrackerRetentionLeaseTests.java@b9f09249	with PeerRecoveryRetentionLeaseExpiryTests
+src/seqno/replication_types.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	CheckpointState (2.5.0+ wire), PrimaryContext, with ReplicationGroup
+src/seqno/replication_handoff_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/ReplicationTrackerTests.java@b9f09249	testPrimaryContextHandoff and relocation cases
