@@ -150,7 +150,7 @@ impl WriterRole {
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
         settle: impl FnOnce(&mut ShardSlot) -> Result<Option<Published>, String>,
     ) -> Result<Option<Published>, String> {
-        if let Some(why) = self.refuse_open(index.ebs) {
+        if let Some(why) = self.refuse_open(index.quorum_logged) {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] {why}", index.name));
         }
@@ -178,11 +178,11 @@ impl WriterRole {
             self.merging_for_open(&index.name, &index.uuid),
             fill,
         )?;
-        if index.ebs {
+        if index.quorum_logged {
             self.note_ebs(&index.uuid);
             slot.set_ebs();
         }
-        if index.on_disks {
+        if index.caps.local_copies {
             self.note_on_disks(&index.uuid);
         }
         if let Some(gate) = &self.native_flush {
@@ -262,7 +262,7 @@ impl WriterRole {
         self.open_shard_from(index, shard, head.term, opening, fill, |slot| {
             // An adopted commit is published over the register as it was
             // read: a claim would move it on.
-            if index.ebs
+            if index.quorum_logged
                 && adopting.is_none()
                 && let Some(publishing) = &self.publishing
             {

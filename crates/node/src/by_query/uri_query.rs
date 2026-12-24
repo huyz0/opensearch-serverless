@@ -156,8 +156,8 @@ mod tests {
             min_copies: None,
             spare: None,
             copy_gate: None,
-            ebs: false,
-            on_disks: false,
+            quorum_logged: false,
+            caps: oss_format::EngineCaps::HYBRID,
             merge: Default::default(),
         }
     }

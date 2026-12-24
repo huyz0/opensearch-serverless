@@ -178,8 +178,8 @@ impl WriterRole {
                 ));
             }
         }
-        let ebs = cached.as_ref().is_some_and(|i| i.ebs);
-        let on_disks = cached.as_ref().is_some_and(|i| i.on_disks);
+        let ebs = cached.as_ref().is_some_and(|i| i.quorum_logged);
+        let on_disks = cached.as_ref().is_some_and(|i| i.caps.local_copies);
         if let Some(why) = self.refuse_open(ebs) {
             // ALLOC: error path; one message.
             return Err(format!("[{index_name}][{shard}] {why}"));

@@ -12,7 +12,7 @@ fn a_hybrid_index_with_the_quorum_write_log_is_quorum_logged_and_keeps_the_hybri
         let mut record = IndexRecord::new("i", "u1", 1);
         record.settings = settings;
         let (info, _) = info(&record).expect("routed");
-        (info.ebs, info.copy_gate)
+        (info.quorum_logged, info.copy_gate)
     };
     assert_eq!(routed(b"{}"), (false, None));
     assert_eq!(

@@ -305,14 +305,15 @@ impl WriterRole {
         shard: u32,
         record: &oss_format::IndexRecord<'_>,
     ) -> Result<Option<IndexInfo>, String> {
-        let ebs = index.ebs || crate::write_log::storage_quorum_logged(record.settings);
-        if let Some(why) = self.refuse_open(ebs) {
+        let quorum_logged =
+            index.quorum_logged || crate::write_log::storage_quorum_logged(record.settings);
+        if let Some(why) = self.refuse_open(quorum_logged) {
             // ALLOC: error path; one message.
             return Err(format!("[{}][{shard}] {why}", index.name));
         }
         // ALLOC: one index's info, only where the cache lagged the descriptor.
-        Ok((ebs && !index.ebs).then(|| IndexInfo {
-            ebs,
+        Ok((quorum_logged && !index.quorum_logged).then(|| IndexInfo {
+            quorum_logged,
             ..index.clone()
         }))
     }
