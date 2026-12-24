@@ -92,9 +92,16 @@ fn query_results_by_score_collapse_and_aggregations() {
     let aggs = read("query_result_aggs");
     let bytes = aggs.aggregations.as_deref().unwrap();
     assert!(!bytes.is_empty());
-    // The aggregation codecs read these bytes; until they port `max`, the
-    // result decodes and the aggregations are refused when read.
-    assert!(oss_stock_wire::aggs::InternalAggregations::read(&mut Input::new(bytes)).is_err());
+    // The aggregation codecs read these bytes: the recorded `max` named "m".
+    let mut input = Input::new(bytes);
+    let decoded = oss_stock_wire::aggs::InternalAggregations::read(&mut input).unwrap();
+    input.finish("aggregations").unwrap();
+    assert_eq!(decoded.aggregations.len(), 1);
+    assert_eq!(decoded.aggregations[0].name, "m");
+    assert!(matches!(
+        decoded.aggregations[0].result,
+        oss_stock_wire::aggs::AggResult::Max(ref max) if max.value == 5.0
+    ));
 }
 
 #[test]

@@ -77,13 +77,9 @@ impl QueryResult {
         let sort_value_formats = if formats_plus_one == 0 {
             None
         } else {
+            // A count past the bytes left fails at the first format that
+            // ends early; nothing is reserved past the cap before then.
             let count = formats_plus_one.saturating_sub(1);
-            if count > input.remaining() {
-                return Err(Error::malformed(
-                    "sort value formats",
-                    "more than the bytes left",
-                ));
-            }
             // ALLOC: up to `PREALLOC` items up front, then only as items decode.
             let mut formats = preallocated(count);
             for _ in 0..count {
