@@ -137,26 +137,19 @@ pub(crate) fn value_of<'a>(settings: &'a [(String, Json)], key: &str) -> Option<
 /// never relaxes what the index needs (docs/specs/ebs-opt-in).
 pub(crate) fn off_hybrid(settings: &[(String, Json)]) -> bool {
     value_of(settings, crate::copies_setting::STORAGE_MODE.key()).is_some_and(|v| match v {
-        // A null names no mode, as `oss_format::off_hybrid` reads it.
+        // A null names no mode, as `oss_format::EngineCaps::of_settings` resolves it.
         Json::Null => false,
         Json::Str(text) => text.trim() != "hybrid",
         _ => true,
     })
 }
 
-/// [`off_hybrid`] of a descriptor's settings JSON, as every reader of the
-/// stored mode judges it (`oss_format::off_hybrid`): unparseable settings
-/// that name the key count as off hybrid.
-pub(crate) fn storage_off_hybrid(settings: &[u8]) -> bool {
-    oss_format::off_hybrid(settings)
-}
-
 /// The index's own gate mode: always enforce for an index whose storage
 /// mode is not `hybrid` (its copies are its durability), else
 /// `index.serverless.copies.publish_gate` when set to a value it takes.
-fn copy_gate(settings: &[(String, Json)], on_disks: bool) -> Option<IndexGate> {
+fn copy_gate(settings: &[(String, Json)], durable_copies: bool) -> Option<IndexGate> {
     use crate::copies_setting::INDEX_PUBLISH_GATE;
-    if on_disks || off_hybrid(settings) {
+    if durable_copies || off_hybrid(settings) {
         return Some(IndexGate::Enforce);
     }
     let Json::Str(text) = value_of(settings, INDEX_PUBLISH_GATE.key())? else {
@@ -187,10 +180,10 @@ pub(crate) fn index_node_left_delayed_millis(settings: &[u8]) -> Option<u64> {
 /// `index.serverless.copies.min` in a descriptor's settings, when set and
 /// within bounds; on an `ebs` index, its own count floored at two.
 pub(crate) fn index_min_copies(record: &IndexRecord<'_>) -> Option<usize> {
-    let on_disks = oss_format::on_node_disks(record);
+    let durable_copies = oss_format::EngineCaps::of(record).copies_are_durability;
     match parse(record.settings) {
-        Ok(Json::Obj(members)) => min_copies(&members, on_disks),
-        _ => on_disks.then_some(crate::copies_setting::EBS_MIN_COPIES),
+        Ok(Json::Obj(members)) => min_copies(&members, durable_copies),
+        _ => durable_copies.then_some(crate::copies_setting::EBS_MIN_COPIES),
     }
 }
 
@@ -372,6 +365,7 @@ fn descriptor_info(
         _ => Vec::new(),
     };
     let shards = record.number_of_shards;
+    let caps = oss_format::EngineCaps::of(record);
     let routing_required = documents
         && record
             .mapping
@@ -398,13 +392,13 @@ fn descriptor_info(
         read_block: is_on(&settings, "index.blocks.read")
             || is_on(&settings, oss_format::CLOSED_KEY),
         split_max_bytes: split_max_bytes(&settings),
-        min_copies: min_copies(&settings, oss_format::on_node_disks(record)),
+        min_copies: min_copies(&settings, caps.copies_are_durability),
         spare: count(&settings, &crate::copies_setting::INDEX_SPARE),
-        copy_gate: copy_gate(&settings, oss_format::on_node_disks(record)),
+        copy_gate: copy_gate(&settings, caps.copies_are_durability),
         merge: crate::writer::merging::policy::policy(|key| scalar(&settings, key)),
         // Unparseable settings count as quorum-logged, as the opener reads them.
         ebs: crate::write_log::storage_quorum_logged(record.settings),
-        on_disks: oss_format::on_node_disks(record),
+        on_disks: caps.local_copies,
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
     };

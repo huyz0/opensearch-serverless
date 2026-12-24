@@ -300,7 +300,7 @@ impl SettingsService {
                 if let Target::Index(record) = held.target {
                     metadata_blocked(index, record.settings, &requested)?;
                     crate::ebs_accept::refuse_copies(
-                        oss_format::on_node_disks(&record),
+                        oss_format::EngineCaps::of(&record).copies_are_durability,
                         &requested,
                     )?;
                 }

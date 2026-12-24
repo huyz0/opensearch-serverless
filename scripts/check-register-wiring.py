@@ -22,7 +22,7 @@ a helper that hides the constructor.
 import re
 import sys
 
-from checklib import read, report, tracked
+from checklib import is_test_file, read, report, shipping, tracked
 
 CONSTRUCTOR = re.compile(
     r"\b(DescriptorStore|ChangeStripes|ClusterConfig|PointInTimeStore|SnapshotTaker"
@@ -52,46 +52,10 @@ ROOT = "crates/node/src/"
 HOME = "crates/node/src/meta_registers.rs"
 
 
-def is_test(rel):
-    return rel.endswith(("_tests.rs", "/tests.rs")) or "/tests/" in rel
-
-
-def shipping(lines):
-    """(line number, line) of each line outside `#[cfg(test)]` items: an
-    item ends where the braces it opened close, or at its `;`."""
-    pending = False
-    depth = 0
-    for n, line in enumerate(lines, 1):
-        stripped = line.strip()
-        if depth < 0:
-            # Waiting for the brace of an item whose head spans lines.
-            if "{" in line:
-                depth = line.count("{") - line.count("}")
-            elif stripped.endswith(";"):
-                depth = 0
-            continue
-        if depth:
-            depth += line.count("{") - line.count("}")
-            continue
-        if stripped == "#[cfg(test)]":
-            pending = True
-            continue
-        if pending:
-            if stripped.startswith("#["):
-                continue
-            pending = False
-            depth = max(line.count("{") - line.count("}"), 0)
-            if depth == 0 and not stripped.endswith(";") and "{" not in line:
-                # The item's brace opens on a later line.
-                depth = -1
-            continue
-        yield n, line
-
-
 def main():
     hits = []
     for rel in tracked({".rs"}):
-        if not rel.startswith(ROOT) or is_test(rel) or rel == HOME:
+        if not rel.startswith(ROOT) or is_test_file(rel) or rel == HOME:
             continue
         for n, line in shipping(read(rel).splitlines()):
             found = CONSTRUCTOR.search(line)

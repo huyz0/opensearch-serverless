@@ -28,6 +28,7 @@ check-providers.py
 check-node-settings.py
 check-analyzer-sites.py
 check-register-wiring.py
+check-mode-branches.py
 check-arith-allows.py
 check-test-binaries.py
 check-pack-references.py
