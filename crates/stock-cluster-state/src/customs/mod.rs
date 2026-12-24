@@ -80,11 +80,9 @@ fn codecs() -> Vec<(CustomScope, Arc<dyn CustomCodec>)> {
 pub fn registry() -> CustomRegistry {
     let mut registry = CustomRegistry::empty();
     for (scope, codec) in codecs() {
-        // Every name in `codecs` is distinct (a test holds it), so this
-        // never refuses.
-        if registry.register(scope, codec).is_err() {
-            debug_assert!(false, "a custom registered twice");
-        }
+        // Every name in `codecs` is distinct (`every_codec_registers_once`
+        // holds it), so this never refuses.
+        registry.register(scope, codec).ok();
     }
     registry
 }
@@ -140,6 +138,15 @@ pub const REFUSED: &[(CustomScope, &str, &str)] = &[
     ),
 ];
 
+/// Why a stock custom is refused at join, for the message a refused
+/// state is reported with; none for a name that is decoded or unknown.
+pub fn refusal_reason(scope: CustomScope, name: &str) -> Option<&'static str> {
+    REFUSED
+        .iter()
+        .find(|(s, n, _)| *s == scope && *n == name)
+        .map(|(_, _, reason)| *reason)
+}
+
 #[cfg(test)]
 #[path = "fixture_tests.rs"]
 mod fixture_tests;
@@ -159,8 +166,7 @@ mod tests {
         assert_eq!(total, codecs().len());
     }
 
-    /// The name the skeleton's stub test had: a name no codec decodes is
-    /// still refused by its scope and name.
+    /// A name no codec decodes is refused by its scope and name.
     #[test]
     fn the_stub_refuses_every_custom_by_name() {
         let registry = registry();
@@ -180,6 +186,8 @@ mod tests {
         let registry = registry();
         for (scope, name, reason) in REFUSED {
             assert!(!reason.is_empty());
+            assert_eq!(refusal_reason(*scope, name), Some(*reason));
+            assert_eq!(refusal_reason(*scope, "index-graveyard"), None);
             assert_eq!(
                 registry.codec(*scope, name).err(),
                 Some(StateError::UnknownCustom {

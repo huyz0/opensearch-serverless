@@ -253,3 +253,21 @@ pub fn read_state_byte(
     }
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_key_and_a_state_past_its_range_are_refused() {
+        let mut map = Map::new();
+        insert_unique(&mut map, "k".to_owned(), 1, "a map").unwrap();
+        assert!(insert_unique(&mut map, "k".to_owned(), 2, "a map").is_err());
+        assert_eq!(map.get("k"), Some(&1));
+        assert!(read_state_byte(&mut Input::new(&[4]), 3, "a state").is_err());
+        assert_eq!(
+            read_state_byte(&mut Input::new(&[3]), 3, "a state").unwrap(),
+            3
+        );
+    }
+}

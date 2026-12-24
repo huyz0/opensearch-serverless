@@ -9,3 +9,4 @@ First PR (core customs without nested named values), 2026-12-24.
 - AC-5: `every_truncation_of_a_recorded_custom_is_an_error`, `every_corruption_of_a_recorded_custom_is_an_error_or_another_value`.
 - AC-6: `a_diff_that_removes_more_than_there_are_is_refused`, `a_diff_drops_the_oldest_and_appends`.
 - AC-7: `scripts/check-port-map.py` prints `check-port-map: ok`.
+- AC-8: `decoded_fields_are_the_values_the_node_was_given`.

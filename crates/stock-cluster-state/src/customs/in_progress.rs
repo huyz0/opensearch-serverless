@@ -24,6 +24,9 @@ pub struct Cleanup {
     pub repository_state_id: i64,
 }
 
+/// A repository and a long.
+const CLEANUP_MIN: usize = 9;
+
 /// `RepositoryCleanupInProgress`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Cleanups {
@@ -36,7 +39,7 @@ impl Value for Cleanups {
 
     fn read(input: &mut Input<'_>, _: &WireCtx<'_>) -> Result<Self, StateError> {
         Ok(Self {
-            entries: read_list(input, 9, "repository cleanups", |i| {
+            entries: read_list(input, CLEANUP_MIN, "repository cleanups", |i| {
                 Ok(Cleanup {
                     repository: i.string("a cleanup's repository")?,
                     repository_state_id: i.long("a cleanup's state id")?,
@@ -69,6 +72,9 @@ pub struct Deletion {
     /// The deletion's uuid.
     pub uuid: String,
 }
+
+/// A repository, a snapshot count, a vlong, a long, a state and a uuid.
+const DELETION_MIN: usize = 13;
 
 /// `SnapshotDeletionsInProgress`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -104,7 +110,7 @@ impl Value for Deletions {
 
     fn read(input: &mut Input<'_>, _: &WireCtx<'_>) -> Result<Self, StateError> {
         Ok(Self {
-            entries: read_list(input, 14, "snapshot deletions", Deletion::read)?,
+            entries: read_list(input, DELETION_MIN, "snapshot deletions", Deletion::read)?,
         })
     }
 
@@ -146,8 +152,8 @@ pub struct Restores {
 
 /// A shard id (two strings, a vint) and a status (two absent strings, a byte).
 const SHARD_RESTORE_MIN: usize = 6;
-/// A uuid, a snapshot, a state and two counts.
-const RESTORE_MIN: usize = 8;
+/// A uuid, a snapshot (three strings), a state and two counts.
+const RESTORE_MIN: usize = 7;
 
 impl Restore {
     fn read(input: &mut Input<'_>) -> Result<Self, StateError> {

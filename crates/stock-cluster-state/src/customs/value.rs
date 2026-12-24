@@ -70,6 +70,10 @@ impl<T: Value> Custom for T {
     }
 }
 
+/// The version a `NamedDiff` that does not override it reports: 3.10.0's
+/// `minimumIndexCompatibilityVersion`, 2.0.0.
+pub const NAMED_DIFF_VERSION: WireVersion = WireVersion::from_id(2_000_099);
+
 /// The custom `before` as a `T`, or the mismatch a diff of `T` reports.
 ///
 /// # Errors
@@ -225,7 +229,7 @@ impl<T: MapValue> MapDiffCodec<String, T::Entry, CompleteDiff<T::Entry>> for Ent
 
 impl<T: MapValue> CustomDiff for MapCustomDiff<T> {
     fn minimal_supported_version(&self) -> WireVersion {
-        T::MIN_VERSION
+        NAMED_DIFF_VERSION
     }
 
     fn write(&self, out: &mut Output<'_>, _: &WireCtx<'_>) -> Result<(), StateError> {
@@ -279,5 +283,86 @@ impl<T: MapValue> CustomCodec for MapCodec<T> {
     ) -> Result<Box<dyn CustomDiff>, StateError> {
         let diff = MapDiff::read(input, &EntryCodec::<T>::new())?;
         Ok(Box::new(MapCustomDiff::<T>(diff)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::customs::pipelines::{Pipeline, StoredScripts};
+    use crate::customs::workload::{WorkloadGroup, WorkloadGroups};
+
+    fn pipeline(id: &str) -> Pipeline {
+        Pipeline {
+            id: id.to_owned(),
+            config: b"{}".to_vec(),
+            media_type: "application/json".to_owned(),
+        }
+    }
+
+    type IngestDiff = MapCustomDiff<crate::customs::pipelines::IngestPipelines>;
+
+    #[test]
+    fn an_entry_kept_unchanged_is_the_one_before_and_one_missing_is_refused() {
+        use crate::customs::pipelines::IngestPipelines;
+        let before = IngestPipelines {
+            pipelines: [("p".to_owned(), pipeline("p"))].into_iter().collect(),
+        };
+        let keep: IngestDiff = MapCustomDiff(MapDiff {
+            deletes: Vec::new(),
+            diffs: vec![("p".to_owned(), CompleteDiff(None))],
+            upserts: Vec::new(),
+        });
+        assert!(keep.apply(&before).unwrap().eq_custom(&before));
+        assert!(format!("{keep:?}").starts_with("ingest"));
+        assert_eq!(keep.minimal_supported_version(), NAMED_DIFF_VERSION);
+        let missing: IngestDiff = MapCustomDiff(MapDiff {
+            deletes: Vec::new(),
+            diffs: vec![("q".to_owned(), CompleteDiff(None))],
+            upserts: Vec::new(),
+        });
+        assert!(matches!(
+            missing.apply(&before),
+            Err(StateError::DiffMismatch { .. })
+        ));
+        assert!(matches!(
+            keep.apply(&StoredScripts::default()),
+            Err(StateError::DiffMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn codecs_default_to_new() {
+        assert_eq!(
+            CompleteCodec::<StoredScripts>::default().name(),
+            "stored_scripts"
+        );
+        assert_eq!(
+            MapCodec::<StoredScripts>::default().name(),
+            "stored_scripts"
+        );
+    }
+
+    #[test]
+    fn a_workload_group_without_limits_or_settings_round_trips() {
+        let group = WorkloadGroup {
+            name: "g".to_owned(),
+            id: "gid".to_owned(),
+            resource_limits: crate::map::Map::new(),
+            resiliency_mode: None,
+            settings: None,
+            throttling: None,
+            updated_at_millis: 1,
+        };
+        let groups = WorkloadGroups {
+            groups: [("gid".to_owned(), group)].into_iter().collect(),
+        };
+        let registry = crate::custom::CustomRegistry::empty();
+        let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+        let mut buf = Vec::new();
+        Value::write(&groups, &mut Output::new(&mut buf, 256), &ctx).unwrap();
+        let mut input = Input::new(&buf);
+        assert_eq!(WorkloadGroups::read(&mut input, &ctx).unwrap(), groups);
+        assert_eq!(input.remaining(), 0);
     }
 }

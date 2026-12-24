@@ -8,7 +8,7 @@ use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
 use super::common::{Index, read_list, write_list};
-use super::value::{Value, downcast};
+use super::value::{NAMED_DIFF_VERSION, Value, downcast};
 use crate::ctx::WireCtx;
 use crate::custom::{Custom, CustomCodec, CustomDiff};
 use crate::error::StateError;
@@ -76,7 +76,7 @@ pub struct GraveyardDiff {
 
 impl CustomDiff for GraveyardDiff {
     fn minimal_supported_version(&self) -> WireVersion {
-        Graveyard::MIN_VERSION
+        NAMED_DIFF_VERSION
     }
 
     fn write(&self, out: &mut Output<'_>, _: &WireCtx<'_>) -> Result<(), StateError> {
@@ -184,7 +184,7 @@ mod tests {
             removed: 0,
         };
         assert!(diff.apply(&other).is_err());
-        assert_eq!(diff.minimal_supported_version(), WireVersion::MIN_COMPAT);
+        assert_eq!(diff.minimal_supported_version(), NAMED_DIFF_VERSION);
         let mut buf = Vec::new();
         let mut out = Output::new(&mut buf, 64);
         diff.write(&mut out, &ctx).unwrap();

@@ -9,6 +9,15 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.opensearch.cluster.Diffable;
+import org.opensearch.cluster.RestoreInProgress;
+import org.opensearch.cluster.metadata.CryptoMetadata;
+import org.opensearch.cluster.metadata.RepositoriesMetadata;
+import org.opensearch.cluster.metadata.RepositoryMetadata;
+import org.opensearch.core.index.Index;
+import org.opensearch.core.index.shard.ShardId;
+import org.opensearch.snapshots.Snapshot;
+import org.opensearch.snapshots.SnapshotId;
+import java.util.List;
 import org.opensearch.cluster.decommission.DecommissionAttribute;
 import org.opensearch.cluster.decommission.DecommissionAttributeMetadata;
 import org.opensearch.cluster.decommission.DecommissionStatus;
@@ -62,15 +71,41 @@ public class Synth {
         Map<String, WorkloadGroup> w3 = new LinkedHashMap<>(w2);
         w3.put("g1id", new WorkloadGroup("analytics", "g1id", f3, 1700000002000L));
         emit("queryGroups", new WorkloadGroupMetadata(w1), new WorkloadGroupMetadata(w2), new WorkloadGroupMetadata(w3));
+
+        // Numbered from 1001: these directories also hold bytes a live node recorded.
+        var plain = new RepositoryMetadata("plain", "fs", Settings.builder().put("location", "/r").build(), 4L, 5L);
+        var enc = new RepositoryMetadata(
+            "enc", "s3", Settings.builder().put("bucket", "b").build(),
+            new CryptoMetadata("kp", "aws-kms", Settings.builder().put("key_arn", "arn:k").build()));
+        emitFrom(1001, "repositories", new RepositoriesMetadata(List.of(plain)), new RepositoriesMetadata(List.of(plain, enc)));
+
+        var snap = new Snapshot("repo1", new SnapshotId("s1", "s1-uuid"));
+        var shard0 = new ShardId(new Index("i", "i-uuid"), 0);
+        var shard1 = new ShardId(new Index("i", "i-uuid"), 1);
+        Map<ShardId, RestoreInProgress.ShardRestoreStatus> started = new LinkedHashMap<>();
+        started.put(shard0, new RestoreInProgress.ShardRestoreStatus("node-a", RestoreInProgress.State.STARTED));
+        started.put(shard1, new RestoreInProgress.ShardRestoreStatus(null, RestoreInProgress.State.INIT));
+        Map<ShardId, RestoreInProgress.ShardRestoreStatus> failed = new LinkedHashMap<>();
+        failed.put(shard0, new RestoreInProgress.ShardRestoreStatus("node-a", RestoreInProgress.State.SUCCESS));
+        failed.put(shard1, new RestoreInProgress.ShardRestoreStatus("node-b", RestoreInProgress.State.FAILURE, "disk full"));
+        var r1 = new RestoreInProgress.Builder().add(new RestoreInProgress.Entry("r-uuid", snap, RestoreInProgress.State.STARTED, List.of("i"), started)).build();
+        var r2 = new RestoreInProgress.Builder().add(new RestoreInProgress.Entry("r-uuid", snap, RestoreInProgress.State.FAILURE, List.of("i"), failed)).build();
+        emitFrom(1001, "restore", r1, r2);
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     static void emit(String name, Diffable... values) throws Exception {
+        emitFrom(1, name, values);
+    }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    static void emitFrom(int first, String name, Diffable... values) throws Exception {
         Path dir = root.resolve(name);
         Files.createDirectories(dir);
         for (int i = 0; i < values.length; i++) {
-            write(dir.resolve("full-" + (i + 1) + ".bin"), (Writeable) values[i]);
-            if (i > 0) write(dir.resolve("diff-" + i + "-" + (i + 1) + ".bin"), values[i].diff(values[i - 1]));
+            int v = first + i;
+            write(dir.resolve("full-" + v + ".bin"), (Writeable) values[i]);
+            if (i > 0) write(dir.resolve("diff-" + (v - 1) + "-" + v + ".bin"), values[i].diff(values[i - 1]));
         }
     }
 

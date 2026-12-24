@@ -243,16 +243,126 @@ fn every_corruption_of_a_recorded_custom_is_an_error_or_another_value() {
                 continue;
             };
             let rec = recorded(&root().join(scope_dir(scope)).join(&name));
-            for (_, bytes) in rec.full.iter().take(2) {
+            let fulls = rec.full.iter().take(2).map(|(_, b)| (b, true));
+            let diffs = rec.diffs.iter().take(2).map(|(_, _, b)| (b, false));
+            for (bytes, full) in fulls.chain(diffs) {
                 for at in 0..bytes.len() {
                     for flip in [0x01_u8, 0x80, 0xff] {
                         let mut bad = bytes.clone();
                         bad[at] ^= flip;
                         let mut input = Input::new(&bad);
-                        let _ = codec.read(&mut input, &ctx);
+                        if full {
+                            let _ = codec.read(&mut input, &ctx);
+                        } else {
+                            let _ = codec.read_diff(&mut input, &ctx);
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/// One recorded custom, decoded as its model.
+fn model<T: super::value::Value>(scope: CustomScope, file: &str) -> T {
+    let registry = registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let path = root()
+        .join(scope_dir(scope))
+        .join(T::NAME)
+        .join(format!("{file}.bin"));
+    let custom = decode(scope, T::NAME, &read(&path), &ctx);
+    custom.as_any().downcast_ref::<T>().unwrap().clone()
+}
+
+/// Fields read in the wrong order still write back the same bytes: these
+/// pin decoded values to what the node was given (`tools/scenario.sh`,
+/// `tools/fixture/Synth.java`).
+#[test]
+fn decoded_fields_are_the_values_the_node_was_given() {
+    use super::{graveyard, in_progress, pipelines, repositories, routing, views, workload};
+    use CustomScope::{ClusterState, Metadata};
+
+    let repos: repositories::Repositories = model(Metadata, "full-1002");
+    let plain = &repos.repositories[0];
+    assert_eq!((plain.name.as_str(), plain.kind.as_str()), ("plain", "fs"));
+    assert_eq!((plain.generation, plain.pending_generation), (4, 5));
+    assert_eq!(plain.settings.get("location"), Some("/r"));
+    let crypto = repos.repositories[1].crypto.as_ref().unwrap();
+    assert_eq!(crypto.key_provider_name, "kp");
+    assert_eq!(crypto.key_provider_type, "aws-kms");
+    assert_eq!(crypto.settings.get("key_arn"), Some("arn:k"));
+
+    let graveyard: graveyard::Graveyard = model(Metadata, "full-62");
+    let names: Vec<&str> = graveyard
+        .tombstones
+        .iter()
+        .map(|t| t.index.name.as_str())
+        .collect();
+    assert_eq!(names.last(), Some(&"r-idx"));
+    assert!(names.contains(&"idx"));
+    assert!(
+        graveyard
+            .tombstones
+            .iter()
+            .all(|t| t.delete_date_millis > 1_700_000_000_000)
+    );
+
+    let ingest: pipelines::IngestPipelines = model(Metadata, "full-14");
+    let p1 = ingest.pipelines.get("p1").unwrap();
+    assert_eq!(p1.media_type, "application/json; charset=UTF-8");
+    assert!(String::from_utf8_lossy(&p1.config).contains("one changed"));
+    assert!(ingest.pipelines.get("p2").is_none());
+
+    let scripts: pipelines::StoredScripts = model(Metadata, "full-20");
+    assert_eq!(scripts.scripts.get("t1").unwrap().lang, "mustache");
+    assert!(scripts.scripts.get("s1").is_none());
+
+    let decommission: routing::Decommission = model(Metadata, "full-2");
+    assert_eq!(
+        (decommission.attribute.as_str(), decommission.value.as_str()),
+        ("zone", "zone-c")
+    );
+    assert_eq!(
+        (
+            decommission.status.as_str(),
+            decommission.request_id.as_str()
+        ),
+        ("in_progress", "req-1")
+    );
+
+    let weights: routing::WeightedRouting = model(Metadata, "full-34");
+    assert_eq!((weights.attribute.as_str(), weights.version), ("zone", 1));
+
+    let views: views::Views = model(Metadata, "full-2");
+    let v2 = views.views.get("v2").unwrap();
+    assert_eq!((v2.created_at, v2.modified_at), (-5, 1_700_000_001_000));
+    assert_eq!(v2.description, None);
+    assert_eq!(views.views.get("v1").unwrap().targets, ["app-*", "logs-*"]);
+
+    let groups: workload::WorkloadGroups = model(Metadata, "full-1");
+    let g1 = groups.groups.get("g1id").unwrap();
+    assert_eq!((g1.name.as_str(), g1.id.as_str()), ("analytics", "g1id"));
+    assert_eq!(g1.resiliency_mode.as_deref(), Some("enforced"));
+    assert_eq!(g1.resource_limits.get("cpu"), Some(&0.4_f64.to_bits()));
+
+    let restores: in_progress::Restores = model(ClusterState, "full-1002");
+    let restore = restores.entries.get("r-uuid").unwrap();
+    assert_eq!(restore.snapshot.repository, "repo1");
+    assert_eq!(
+        (restore.snapshot.id.name.as_str(), restore.state),
+        ("s1", 3)
+    );
+    let failed = restore.shards.iter().find(|(s, _)| s.id == 1).unwrap();
+    assert_eq!(failed.0.index.name, "i");
+    assert_eq!(failed.1.node_id.as_deref(), Some("node-b"));
+    assert_eq!(failed.1.reason.as_deref(), Some("disk full"));
+
+    let deletions: in_progress::Deletions = model(ClusterState, "full-57");
+    let deletion = &deletions.entries[0];
+    assert_eq!(deletion.repository, "repo1");
+    assert_eq!(deletion.snapshots[0].name, "snap2");
+
+    let cleanups: in_progress::Cleanups = model(ClusterState, "full-59");
+    assert_eq!(cleanups.entries[0].repository, "repo1");
 }
