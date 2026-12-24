@@ -1,0 +1,1 @@
+sp2K{"response_processors":[{"rename_field":{"field":"a","target_field":"b"}}]}application/json; charset=UTF-8

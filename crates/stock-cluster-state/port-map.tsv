@@ -4,7 +4,7 @@ src/ctx.rs	new		the version and registry Java carries on the stream (StreamInput
 src/error.rs	new		Java throws IOException and IllegalArgumentException; Rust returns a typed error
 src/map.rs	new		Java HashMap and HashSet equality over an order-keeping vector, so values write back byte for byte
 src/custom.rs	port	server/src/main/java/org/opensearch/cluster/NamedDiffableValueSerializer.java	plus the NamedWriteableRegistry lookup for Metadata.Custom and ClusterState.Custom
-src/customs/mod.rs	port	server/src/main/java/org/opensearch/cluster/ClusterModule.java	getNamedWriteables: the customs registered; a stub until the customs slice
+src/customs/mod.rs	port	server/src/main/java/org/opensearch/cluster/ClusterModule.java	getNamedWriteables: the custom codecs a node registers, and those refused at join
 src/diff.rs	port	server/src/main/java/org/opensearch/cluster/DiffableUtils.java	MapDiff and JdkMapDiff; CompleteDiff from AbstractDiffable.java
 src/wire/mod.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java	fixed-width, optional and array reads; StreamOutput.java for the writes
 src/wire/generic.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java	readGenericValue; writeGenericValue in StreamOutput.java
@@ -27,3 +27,14 @@ src/routing/recovery.rs	port	server/src/main/java/org/opensearch/cluster/routing
 src/metadata/parts_tests.rs	new		tests of src/metadata/parts.rs
 src/metadata/index_diff_tests.rs	new		tests of src/metadata/index.rs and src/metadata/index_diff.rs
 src/routing/shard_tests.rs	new		tests of src/routing/shard.rs
+src/customs/value.rs	port	server/src/main/java/org/opensearch/cluster/AbstractNamedDiffable.java	CompleteNamedDiff, and the map diff the *MetadataDiff classes wrap (DiffableUtils.java)
+src/customs/common.rs	port	libs/core/src/main/java/org/opensearch/core/index/shard/ShardId.java	also core/index/Index.java, snapshots/SnapshotId.java, snapshots/Snapshot.java
+src/customs/graveyard.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexGraveyard.java	IndexGraveyard, Tombstone, IndexGraveyardDiff
+src/customs/repositories.rs	port	server/src/main/java/org/opensearch/cluster/metadata/RepositoriesMetadata.java	also RepositoryMetadata.java, CryptoMetadata.java
+src/customs/pipelines.rs	port	server/src/main/java/org/opensearch/ingest/IngestMetadata.java	also ingest/PipelineConfiguration.java, search/pipeline/SearchPipelineMetadata.java, script/ScriptMetadata.java, script/StoredScriptSource.java
+src/customs/routing.rs	port	server/src/main/java/org/opensearch/cluster/metadata/WeightedRoutingMetadata.java	also cluster/routing/WeightedRouting.java, cluster/decommission/DecommissionAttributeMetadata.java
+src/customs/views.rs	port	server/src/main/java/org/opensearch/cluster/metadata/ViewMetadata.java	also cluster/metadata/View.java
+src/customs/deployments.rs	port	server/src/main/java/org/opensearch/cluster/deployment/DeploymentMetadata.java	also Deployment.java, DeploymentState.java
+src/customs/workload.rs	port	server/src/main/java/org/opensearch/cluster/metadata/WorkloadGroupMetadata.java	also WorkloadGroup.java, wlm/MutableWorkloadGroupFragment.java
+src/customs/in_progress.rs	port	server/src/main/java/org/opensearch/cluster/RestoreInProgress.java	also RepositoryCleanupInProgress.java, SnapshotDeletionsInProgress.java
+src/customs/fixture_tests.rs	new		tests: the codecs against bytes a stock 3.10.0 node wrote
