@@ -1,0 +1,19 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root
+src/seqno/mod.rs	new		module list and re-exports
+src/seqno/numbers.rs	port	server/src/main/java/org/opensearch/index/seqno/SequenceNumbers.java@b9f09249	sentinels, min, max, loadSeqNoInfoFromLuceneCommit
+src/translog/mod.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	file names (getFilename, getCommitCheckpointFileName, CHECKPOINT_FILE_NAME) and Location
+src/translog/codec.rs	port	lucene/core/src/java/org/apache/lucene/codecs/CodecUtil.java@releases/lucene/10.6.0	writeHeader, checkHeader, writeFooter, checksumEntireFile; the subset Checkpoint and TranslogHeader use
+src/translog/checkpoint.rs	port	server/src/main/java/org/opensearch/index/translog/Checkpoint.java@b9f09249	versions 3 (big-endian) and 4 (little-endian); refuses a wrong length and broken invariants Java only asserts
+src/translog/header.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogHeader.java@b9f09249	versions 2 and 3, version 1 refused
+src/translog/operation.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	Operation, Index, Delete, NoOp read (formats from 6.0) and written (3.10.0's), readOperation and writeOperationNoSize framing
+src/translog/reader.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogReader.java@b9f09249	with BaseTranslogReader and TranslogSnapshot: reads up to the checkpoint's offset, skips trimmed operations
+src/translog/writer.rs	port	server/src/main/java/org/opensearch/index/translog/TranslogWriter.java@b9f09249	create, add, buffer write-out, sync (operations, fsync, then checkpoint); the remote-store footer is not written, as for a local translog
+src/translog/snapshot.rs	port	server/src/main/java/org/opensearch/index/translog/MultiSnapshot.java@b9f09249	with Translog.SeqNoFilterSnapshot: newest generation first, each seq# once, range filter, MissingHistoryOperationsException
+src/translog/deletion.rs	port	server/src/main/java/org/opensearch/index/translog/DefaultTranslogDeletionPolicy.java@b9f09249	with TranslogDeletionPolicy: size and file-count retention and the safe commit; age and retention locks not ported
+src/translog/translog.rs	port	server/src/main/java/org/opensearch/index/translog/LocalTranslog.java@b9f09249	with Translog: createEmptyTranslog, open, add, sync, rollGeneration, trimOperations, trimUnreferencedReaders
+src/translog/translog_read.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	newSnapshot, readOperation
+src/translog/disk.rs	new		the directory seam (a file system and an in-memory disk that can lose power); Java uses FileChannel directly
+src/translog/error.rs	new		one error enum for TranslogCorruptedException, TruncatedTranslogException, MissingHistoryOperationsException and IOException
+src/translog/recovery.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	recoverFromFiles, copyCheckpointTo, readCheckpoint, readGlobalCheckpoint, readMinTranslogGeneration
+src/translog/operation_tests.rs	new		operation.rs unit tests, split out for size

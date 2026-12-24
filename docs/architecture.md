@@ -98,6 +98,7 @@ graph TD
     oss-rest --> oss-obs
     oss-state --> oss-blob
     oss-stock-cluster-state --> oss-transport
+    oss-stock-engine --> oss-transport
     oss-stock-wire --> oss-transport
     oss-testkit
     oss-transport --> oss-mem
@@ -139,6 +140,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 | `oss-cluster` | fleet membership by node leases, placement computed from them, and document routing | [crates/cluster](../crates/cluster/README.md) |
 | `oss-reader` | published-commit reads, page cache, query phase | [crates/reader](../crates/reader/README.md) |
 | `oss-writer` | node write log, segment build and upload, publish, and merging a shard's small segments behind a setting ([ADR 0059](adr/0059-the-writer-merges-a-shards-small-segments.md)) | [crates/writer](../crates/writer/README.md) |
+| `oss-stock-engine` | the stock index engine's pure parts, ported from OpenSearch 3.10.0: the translog in Java's file format, sequence numbers (stock family, [ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-engine](../crates/stock-engine/README.md) |
 | `oss-janitor` | the cleanup role: reclaim segment blobs no commit names, behind a dry run | [crates/janitor](../crates/janitor/README.md) |
 | `oss-coordinator` | REST, routing, fan-out, reduce | [crates/coordinator](../crates/coordinator/README.md) |
 | `oss-node` | process wiring, role selection | [crates/node](../crates/node/README.md) |

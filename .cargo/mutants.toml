@@ -3,6 +3,18 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # The stock translog's file-system disk: the Windows loops are not built
+    # on Linux, and a missing fsync shows only after a power loss, which the
+    # MemDisk crash tests model instead. A MemFile grown to exactly its end
+    # already has that length.
+    "crates/stock-engine/src/translog/disk.rs:(129|133|150|154):.* in <impl TranslogFile for FsFile>::(read_at|write_at)",
+    "crates/stock-engine/src/translog/disk.rs:.*replace <impl TranslogFile for FsFile>::sync -> io::Result<\\(\\)> with Ok\\(\\(\\)\\)",
+    "crates/stock-engine/src/translog/disk.rs:.*replace <impl TranslogDisk for FsDisk>::sync_dir -> io::Result<\\(\\)> with Ok\\(\\(\\)\\)",
+    "crates/stock-engine/src/translog/disk.rs:.*replace < with <= in <impl TranslogFile for MemFile>::write_at",
+    # Trimming a generation again above the seq# it is already trimmed above
+    # rewrites its checkpoint with the same bytes. Pinned by line: the next
+    # comparison, against the max seq#, is not equivalent.
+    "crates/stock-engine/src/translog/translog.rs:345:38: replace < with <= in Translog::trim_operations",
     # `shutdown` takes the server by value, so a body of `()` still drops it
     # at the end of the call, and the drop stops the threads just the same.
     "crates/rest/src/server.rs:.*replace Server::shutdown with \\(\\)",

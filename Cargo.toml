@@ -20,6 +20,7 @@ members = [
     "crates/writer",
     "crates/quorum-log",
     "crates/state",
+    "crates/stock-engine",
     "crates/janitor",
     "crates/replication",
     "crates/meta",
@@ -63,6 +64,7 @@ onig = { version = "=6.5.3", default-features = false }
 h3o = { version = "=0.11.1", default-features = false }
 oss-types = { path = "crates/types" }
 oss-quorum-log = { path = "crates/quorum-log" }
+oss-stock-engine = { path = "crates/stock-engine" }
 oss-ext = { path = "crates/ext" }
 oss-ext-wasm = { path = "crates/ext-wasm" }
 oss-ext-grpc = { path = "crates/ext-grpc" }
