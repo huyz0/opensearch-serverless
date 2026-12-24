@@ -98,6 +98,8 @@ def header(frame):
     is not a ping. The action is read only from a request's variable header."""
     request_id, status, version, var_len = struct.unpack(">qBIi", frame[PREFIX:FIXED])
     version ^= VERSION_MASK
+    if var_len < 0 or FIXED + var_len > len(frame):
+        raise FrameError(f"variable header of {var_len} bytes in a frame of {len(frame)}")
     action = None
     if not status & STATUS_RESPONSE:
         r = Reader(frame[FIXED:FIXED + var_len])

@@ -134,7 +134,12 @@ fn row_entry(line: usize, row: &str) -> io::Result<Entry> {
         "1" => true,
         other => return Err(bad(line, format_args!("compressed {other:?}"))),
     };
-    if file.is_empty() || file.contains("..") || file.starts_with('/') {
+    let inside = !file.is_empty()
+        && !file.contains('\\')
+        && std::path::Path::new(file)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !inside {
         return Err(bad(
             line,
             format_args!("file {file:?} is not inside the recording"),

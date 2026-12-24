@@ -67,6 +67,8 @@ fn every_recorded_stock_frame_decodes_and_re_encodes() {
         "internal:coordination/fault_detection/follower_check",
         "indices:data/write/bulk[s][r]",
         "indices:data/read/search[phase/query]",
+        "indices:data/read/search[phase/fetch/id]",
+        "indices:data/read/get[s]",
         "indices:admin/create",
     ] {
         let request = set

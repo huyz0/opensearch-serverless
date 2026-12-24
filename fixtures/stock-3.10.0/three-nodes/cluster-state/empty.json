@@ -1,25 +1,25 @@
 {
  "blocks": {},
- "cluster_manager_node": "JjNLZy1pQFqw9nHpeFO5FQ",
+ "cluster_manager_node": "6bkUzCLtRAKIsZxi9aP5OA",
  "cluster_name": "oss-stock-rig",
- "cluster_uuid": "kT1-7dbhTvC6h1ePXm4itw",
- "master_node": "JjNLZy1pQFqw9nHpeFO5FQ",
+ "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
+ "master_node": "6bkUzCLtRAKIsZxi9aP5OA",
  "metadata": {
   "cluster_coordination": {
    "last_accepted_config": [
-    "JjNLZy1pQFqw9nHpeFO5FQ",
-    "{bootstrap-placeholder}-stock-2",
-    "exKEk5JGR6-lveul9DBB4Q"
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
    ],
    "last_committed_config": [
-    "JjNLZy1pQFqw9nHpeFO5FQ",
-    "{bootstrap-placeholder}-stock-2",
-    "exKEk5JGR6-lveul9DBB4Q"
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
    ],
    "term": 1,
    "voting_config_exclusions": []
   },
-  "cluster_uuid": "kT1-7dbhTvC6h1ePXm4itw",
+  "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
   "cluster_uuid_committed": true,
   "index-graveyard": {
    "tombstones": []
@@ -28,42 +28,42 @@
   "templates": {}
  },
  "nodes": {
-  "BAfz8kjtQ9yzbZAC_j3TaA": {
+  "6bkUzCLtRAKIsZxi9aP5OA": {
    "attributes": {
     "shard_indexing_pressure_enabled": "true"
    },
-   "ephemeral_id": "ZBd2d_1FR5CxgpJiqrCZTw",
+   "ephemeral_id": "vEzMrKxyS7Waw7tF-y9BMA",
    "name": "stock-2",
    "transport_address": "127.0.0.1:19402"
   },
-  "JjNLZy1pQFqw9nHpeFO5FQ": {
+  "D093u8bFSK6Q9eeZ0CqZ6g": {
    "attributes": {
     "shard_indexing_pressure_enabled": "true"
    },
-   "ephemeral_id": "0XKQvXn4ThicjIXOuAU6aQ",
+   "ephemeral_id": "RvRTiu6iRKGfqNPpbWyypQ",
    "name": "stock-1",
    "transport_address": "127.0.0.1:19401"
   },
-  "exKEk5JGR6-lveul9DBB4Q": {
+  "xOMoGqIASEe409sMast1MA": {
    "attributes": {
     "shard_indexing_pressure_enabled": "true"
    },
-   "ephemeral_id": "dERYD9WwQFON2CVIP_jRjg",
+   "ephemeral_id": "42Lh1rtiTI2MZoyKy-ml3Q",
    "name": "stock-0",
    "transport_address": "127.0.0.1:19400"
   }
  },
  "routing_nodes": {
   "nodes": {
-   "BAfz8kjtQ9yzbZAC_j3TaA": [],
-   "JjNLZy1pQFqw9nHpeFO5FQ": [],
-   "exKEk5JGR6-lveul9DBB4Q": []
+   "6bkUzCLtRAKIsZxi9aP5OA": [],
+   "D093u8bFSK6Q9eeZ0CqZ6g": [],
+   "xOMoGqIASEe409sMast1MA": []
   },
   "unassigned": []
  },
  "routing_table": {
   "indices": {}
  },
- "state_uuid": "SdsxzwRjRaKZ3-egXCr51g",
- "version": 3
+ "state_uuid": "XG70A6P7Qrya9QegW9x6wg",
+ "version": 4
 }

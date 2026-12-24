@@ -1,33 +1,33 @@
 {
  "blocks": {},
- "cluster_manager_node": "JjNLZy1pQFqw9nHpeFO5FQ",
+ "cluster_manager_node": "6bkUzCLtRAKIsZxi9aP5OA",
  "cluster_name": "oss-stock-rig",
- "cluster_uuid": "kT1-7dbhTvC6h1ePXm4itw",
- "master_node": "JjNLZy1pQFqw9nHpeFO5FQ",
+ "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
+ "master_node": "6bkUzCLtRAKIsZxi9aP5OA",
  "metadata": {
   "cluster_coordination": {
    "last_accepted_config": [
-    "JjNLZy1pQFqw9nHpeFO5FQ",
-    "BAfz8kjtQ9yzbZAC_j3TaA",
-    "exKEk5JGR6-lveul9DBB4Q"
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
    ],
    "last_committed_config": [
-    "JjNLZy1pQFqw9nHpeFO5FQ",
-    "BAfz8kjtQ9yzbZAC_j3TaA",
-    "exKEk5JGR6-lveul9DBB4Q"
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
    ],
    "term": 1,
    "voting_config_exclusions": []
   },
-  "cluster_uuid": "kT1-7dbhTvC6h1ePXm4itw",
+  "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
   "cluster_uuid_committed": true,
   "index-graveyard": {
    "tombstones": [
     {
-     "delete_date_in_millis": 1798147124390,
+     "delete_date_in_millis": 1798148125693,
      "index": {
       "index_name": "rig-b",
-      "index_uuid": "IYdKDG8aQO-FDBhaA136Cg"
+      "index_uuid": "0Rn27i0LSnK8qCHGguGlVA"
      }
     }
    ]
@@ -38,12 +38,12 @@
     "aliases_version": 1,
     "in_sync_allocations": {
      "0": [
-      "G2LPOqWpQa2MFxzwtCDZaQ",
-      "vyf8_QgDRiaFLkK9v17jIQ"
+      "ceVIpKOKSYuB2Dqsmus1-Q",
+      "kIjL3PjiRmOCucqKzeIlsg"
      ],
      "1": [
-      "PXoueKS3TZyuDZ6FhSpU6A",
-      "kRlKSOnjQWm-7IEl3QMq9Q"
+      "mZ2pf9gwTlmKIFnRGFdXHA",
+      "qf3RG7t5RzK2c_PODmpm5w"
      ]
     },
     "ingestion_status": {
@@ -86,14 +86,14 @@
     "routing_num_shards": 1024,
     "settings": {
      "index": {
-      "creation_date": "1798147120292",
+      "creation_date": "1798148121011",
       "number_of_replicas": "1",
       "number_of_shards": "2",
       "provided_name": "rig-a",
       "replication": {
        "type": "DOCUMENT"
       },
-      "uuid": "m6OcjEP5ROWBcUdQtM2gYg",
+      "uuid": "KwCW7bEWSQ62RoZM7Du4Yg",
       "version": {
        "created": "137317827"
       }
@@ -112,46 +112,46 @@
     },
     "state": "open",
     "system": false,
-    "version": 7
+    "version": 8
    }
   },
   "templates": {}
  },
  "nodes": {
-  "BAfz8kjtQ9yzbZAC_j3TaA": {
+  "6bkUzCLtRAKIsZxi9aP5OA": {
    "attributes": {
     "shard_indexing_pressure_enabled": "true"
    },
-   "ephemeral_id": "ZBd2d_1FR5CxgpJiqrCZTw",
+   "ephemeral_id": "vEzMrKxyS7Waw7tF-y9BMA",
    "name": "stock-2",
    "transport_address": "127.0.0.1:19402"
   },
-  "JjNLZy1pQFqw9nHpeFO5FQ": {
+  "D093u8bFSK6Q9eeZ0CqZ6g": {
    "attributes": {
     "shard_indexing_pressure_enabled": "true"
    },
-   "ephemeral_id": "0XKQvXn4ThicjIXOuAU6aQ",
+   "ephemeral_id": "RvRTiu6iRKGfqNPpbWyypQ",
    "name": "stock-1",
    "transport_address": "127.0.0.1:19401"
   },
-  "exKEk5JGR6-lveul9DBB4Q": {
+  "xOMoGqIASEe409sMast1MA": {
    "attributes": {
     "shard_indexing_pressure_enabled": "true"
    },
-   "ephemeral_id": "dERYD9WwQFON2CVIP_jRjg",
+   "ephemeral_id": "42Lh1rtiTI2MZoyKy-ml3Q",
    "name": "stock-0",
    "transport_address": "127.0.0.1:19400"
   }
  },
  "routing_nodes": {
   "nodes": {
-   "BAfz8kjtQ9yzbZAC_j3TaA": [
+   "6bkUzCLtRAKIsZxi9aP5OA": [
     {
      "allocation_id": {
-      "id": "G2LPOqWpQa2MFxzwtCDZaQ"
+      "id": "kIjL3PjiRmOCucqKzeIlsg"
      },
      "index": "rig-a",
-     "node": "BAfz8kjtQ9yzbZAC_j3TaA",
+     "node": "6bkUzCLtRAKIsZxi9aP5OA",
      "primary": true,
      "relocating_node": null,
      "searchOnly": false,
@@ -159,39 +159,39 @@
      "state": "STARTED"
     }
    ],
-   "JjNLZy1pQFqw9nHpeFO5FQ": [
+   "D093u8bFSK6Q9eeZ0CqZ6g": [
     {
      "allocation_id": {
-      "id": "PXoueKS3TZyuDZ6FhSpU6A"
+      "id": "qf3RG7t5RzK2c_PODmpm5w"
      },
      "index": "rig-a",
-     "node": "JjNLZy1pQFqw9nHpeFO5FQ",
+     "node": "D093u8bFSK6Q9eeZ0CqZ6g",
      "primary": true,
      "relocating_node": null,
      "searchOnly": false,
      "shard": 1,
      "state": "STARTED"
-    }
-   ],
-   "exKEk5JGR6-lveul9DBB4Q": [
+    },
     {
      "allocation_id": {
-      "id": "vyf8_QgDRiaFLkK9v17jIQ"
+      "id": "ceVIpKOKSYuB2Dqsmus1-Q"
      },
      "index": "rig-a",
-     "node": "exKEk5JGR6-lveul9DBB4Q",
+     "node": "D093u8bFSK6Q9eeZ0CqZ6g",
      "primary": false,
      "relocating_node": null,
      "searchOnly": false,
      "shard": 0,
      "state": "STARTED"
-    },
+    }
+   ],
+   "xOMoGqIASEe409sMast1MA": [
     {
      "allocation_id": {
-      "id": "kRlKSOnjQWm-7IEl3QMq9Q"
+      "id": "mZ2pf9gwTlmKIFnRGFdXHA"
      },
      "index": "rig-a",
-     "node": "exKEk5JGR6-lveul9DBB4Q",
+     "node": "xOMoGqIASEe409sMast1MA",
      "primary": false,
      "relocating_node": null,
      "searchOnly": false,
@@ -209,10 +209,10 @@
      "0": [
       {
        "allocation_id": {
-        "id": "G2LPOqWpQa2MFxzwtCDZaQ"
+        "id": "kIjL3PjiRmOCucqKzeIlsg"
        },
        "index": "rig-a",
-       "node": "BAfz8kjtQ9yzbZAC_j3TaA",
+       "node": "6bkUzCLtRAKIsZxi9aP5OA",
        "primary": true,
        "relocating_node": null,
        "searchOnly": false,
@@ -221,10 +221,10 @@
       },
       {
        "allocation_id": {
-        "id": "vyf8_QgDRiaFLkK9v17jIQ"
+        "id": "ceVIpKOKSYuB2Dqsmus1-Q"
        },
        "index": "rig-a",
-       "node": "exKEk5JGR6-lveul9DBB4Q",
+       "node": "D093u8bFSK6Q9eeZ0CqZ6g",
        "primary": false,
        "relocating_node": null,
        "searchOnly": false,
@@ -235,10 +235,10 @@
      "1": [
       {
        "allocation_id": {
-        "id": "PXoueKS3TZyuDZ6FhSpU6A"
+        "id": "qf3RG7t5RzK2c_PODmpm5w"
        },
        "index": "rig-a",
-       "node": "JjNLZy1pQFqw9nHpeFO5FQ",
+       "node": "D093u8bFSK6Q9eeZ0CqZ6g",
        "primary": true,
        "relocating_node": null,
        "searchOnly": false,
@@ -247,10 +247,10 @@
       },
       {
        "allocation_id": {
-        "id": "kRlKSOnjQWm-7IEl3QMq9Q"
+        "id": "mZ2pf9gwTlmKIFnRGFdXHA"
        },
        "index": "rig-a",
-       "node": "exKEk5JGR6-lveul9DBB4Q",
+       "node": "xOMoGqIASEe409sMast1MA",
        "primary": false,
        "relocating_node": null,
        "searchOnly": false,
@@ -262,6 +262,6 @@
    }
   }
  },
- "state_uuid": "iXbY1aOBSgam698CoKnF5g",
- "version": 17
+ "state_uuid": "12rRCVRRTzOUfgy4P796WA",
+ "version": 20
 }

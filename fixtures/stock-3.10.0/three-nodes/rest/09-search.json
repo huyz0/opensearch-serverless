@@ -1,7 +1,7 @@
 {
  "request": {
   "method": "POST",
-  "path": "/rig-a/_search",
+  "path": "/rig-a/_search?preference=_prefer_nodes:stock-1,stock-2",
   "node": 0,
   "body": {
    "size": 3,
@@ -66,7 +66,7 @@
  },
  "status": 200,
  "response": {
-  "took": 295,
+  "took": 390,
   "timed_out": false,
   "_shards": {
    "total": 2,

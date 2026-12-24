@@ -12,6 +12,10 @@ action and each response by the action of the request it answers, and writes:
 Pings are not saved. At most --per-action (100) requests of one action are saved, and
 a response only when its request was, so a long run stays small.
 
+A stream the recorder cannot split, or a frame it cannot write, never cuts the
+connection: the bytes keep flowing unsplit, and at shutdown the recorder writes
+OUT/FAILED with the reason and exits 1, so the recording is not kept.
+
   recorder.py --out DIR --route 19400:19300 --route 19401:19301 ...
 """
 import argparse
@@ -44,6 +48,7 @@ class Recorder:
         self.conns = 0
         self.kept = {}  # action -> requests saved
         self.pending = {}  # (conn, sender direction, request id) -> action, for saved requests
+        self.failures = []
         self.manifest = open(self.out / "manifest.tsv", "w", encoding="utf-8")
         self.manifest.write("\t".join(COLUMNS) + "\n")
         self.manifest.flush()
@@ -75,6 +80,18 @@ class Recorder:
         self.manifest.write("\t".join(str(v) for v in row) + "\n")
         self.manifest.flush()
 
+    def record(self, splitter, data, conn, to_node, direction):
+        """Splits and saves `data`; returns the splitter, or None once this
+        stream cannot be recorded any more."""
+        try:
+            for f in splitter.feed(data):
+                self.frame(conn, to_node, direction, f)
+            return splitter
+        except (frames.FrameError, OSError) as e:
+            self.failures.append(f"conn {conn} {direction}: {e}")
+            print(f"recorder: conn {conn} {direction}: {e}; forwarding unrecorded", file=sys.stderr, flush=True)
+            return None
+
     async def pump(self, reader, writer, conn, to_node, direction):
         splitter = frames.Splitter()
         try:
@@ -83,13 +100,22 @@ class Recorder:
                 if not data:
                     break
                 writer.write(data)
-                for f in splitter.feed(data):
-                    self.frame(conn, to_node, direction, f)
+                if splitter is not None:
+                    splitter = self.record(splitter, data, conn, to_node, direction)
                 await writer.drain()
-        except (ConnectionError, frames.FrameError) as e:
-            print(f"recorder: conn {conn} {direction}: {e}", file=sys.stderr)
+        except ConnectionError:
+            pass
         finally:
             writer.close()
+
+    def close(self):
+        """Closes the manifest; writes FAILED and returns 1 when anything went
+        unrecorded."""
+        self.manifest.close()
+        if self.failures:
+            (self.out / "FAILED").write_text("\n".join(self.failures) + "\n")
+            return 1
+        return 0
 
     def route(self, to_node, target_port):
         async def handle(client_r, client_w):
@@ -121,7 +147,7 @@ async def serve(args):
     await stop.wait()
     for s in servers:
         s.close()
-    rec.manifest.close()
+    return rec.close()
 
 
 def main():
@@ -129,8 +155,8 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--route", action="append", required=True, help="LISTEN:TARGET, one per node in node order")
     p.add_argument("--per-action", type=int, default=100)
-    asyncio.run(serve(p.parse_args()))
+    return asyncio.run(serve(p.parse_args()))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

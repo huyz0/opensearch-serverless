@@ -18,16 +18,17 @@ VERSION = "3.10.0"
 
 # name -> (url, sha256, bytes)
 DISTS = {
-    # The core distribution with its modules and no plugins: what slices A, C
-    # and D need, at a quarter of the download.
+    # The core distribution with its modules and no plugins: enough for the
+    # cluster-state codec, the Zen2 follower and the shard wire, at a quarter
+    # of the download.
     "min": (
         "https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/"
         "opensearch-min-3.10.0-linux-x64.tar.gz",
         "2740f9ac475ae3d663fa1100d908b739d467ef1ef7e7dcea59ccda4521b2c6b0",
         252_703_714,
     ),
-    # The bundle with every bundled plugin: what the customs slice needs to
-    # list every named writeable a default distribution can publish.
+    # The bundle with every bundled plugin: every cluster-state custom a
+    # default distribution can publish.
     "bundle": (
         "https://artifacts.opensearch.org/releases/bundle/opensearch/3.10.0/"
         "opensearch-3.10.0-linux-x64.tar.gz",
@@ -73,7 +74,7 @@ def fetch(name, cache_dir):
     if not path.exists():
         partial = path.with_suffix(path.suffix + ".part")
         print(f"stock-rig: downloading {url} ({size / 1e6:.0f} MB)", flush=True)
-        with urllib.request.urlopen(url) as resp, open(partial, "wb") as out:
+        with urllib.request.urlopen(url, timeout=60) as resp, open(partial, "wb") as out:
             shutil.copyfileobj(resp, out, CHUNK)
         os.replace(partial, path)
     verify(path, sha)

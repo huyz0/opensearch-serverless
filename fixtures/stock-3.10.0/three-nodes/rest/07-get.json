@@ -1,7 +1,7 @@
 {
  "request": {
   "method": "GET",
-  "path": "/rig-a/_doc/7",
+  "path": "/rig-a/_doc/7?preference=_prefer_nodes:stock-1,stock-2",
   "node": 0,
   "body": null
  },

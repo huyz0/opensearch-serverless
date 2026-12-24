@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import time
 import urllib.error
@@ -93,20 +94,40 @@ def chown_tree(path, uid, gid):
             os.chown(os.path.join(dirpath, f), uid, gid)
 
 
-def start(home, root, nodes, recording, bundle):
-    """Writes every node's directory and starts each node as a daemon."""
+def ports(nodes):
+    return [base + i for base in (HTTP_BASE, TRANSPORT_BASE, RECORD_BASE) for i in range(nodes)]
+
+
+def listening(port):
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def busy_ports(nodes):
+    """The rig's ports something already listens on: a leftover node or
+    recorder would otherwise answer for the new cluster."""
+    return [p for p in ports(nodes) if listening(p)]
+
+
+def start(home, root, nodes, recording, bundle, pids):
+    """Writes every node's directory and starts each node in a session of its
+    own, appending each pid to `pids` as soon as it runs: `bin/opensearch`
+    execs the JVM, so the pid is the node's, known before it writes a pid file."""
     as_root = os.geteuid() == 0
     for i in range(nodes):
         node_dir = write_node(home, root, i, nodes, recording, bundle)
         env = dict(os.environ)
         env["OPENSEARCH_PATH_CONF"] = str(node_dir / "config")
         env["OPENSEARCH_TMPDIR"] = str(node_dir / "tmp")
-        cmd = [str(home / "bin" / "opensearch"), "-d", "-p", str(node_dir / "pid")]
+        cmd = [str(home / "bin" / "opensearch")]
         if as_root:
             chown_tree(node_dir, 65534, 65534)
             cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", *cmd]
         with open(node_dir / "start.log", "wb") as log:
-            subprocess.run(cmd, cwd=node_dir, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+            proc = subprocess.Popen(cmd, cwd=node_dir, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        pids.append(proc.pid)
 
 
 def http(method, path, body=None, port=HTTP_BASE, timeout=30):
@@ -149,14 +170,14 @@ def wait_green(nodes, deadline_s=240):
     raise TimeoutError(f"cluster not green with {nodes} nodes in {deadline_s}s: {last}")
 
 
-def pid_of(path):
-    try:
-        return int(Path(path).read_text().strip())
-    except (OSError, ValueError):
-        return None
-
-
 def alive(pid):
+    """Whether `pid` runs; a child of this process that has exited is reaped,
+    so it does not linger as a zombie that still answers signal 0."""
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass
     try:
         os.kill(pid, 0)
         return True
@@ -164,17 +185,30 @@ def alive(pid):
         return False
 
 
-def stop_pid(pid, grace_s=30):
-    if pid is None or not alive(pid):
+def is_ours(pid, marker):
+    """Whether `pid`'s command line holds `marker` (the node's directory, or
+    the recorder's script), so a pid reused since the rig started is never
+    signalled."""
+    try:
+        return marker.encode() in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+
+
+def stop_pid(pid, marker, grace_s=30):
+    if pid is None or not alive(pid) or not is_ours(pid, marker):
         return
-    os.kill(pid, signal.SIGTERM)
-    end = time.monotonic() + grace_s
-    while time.monotonic() < end and alive(pid):
-        time.sleep(0.5)
-    if alive(pid):
-        os.kill(pid, signal.SIGKILL)
+    try:
+        os.kill(pid, signal.SIGTERM)
+        end = time.monotonic() + grace_s
+        while time.monotonic() < end and alive(pid):
+            time.sleep(0.5)
+        if alive(pid):
+            os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
-def stop(root, nodes):
-    for i in range(nodes):
-        stop_pid(pid_of(root / node_name(i) / "pid"))
+def stop(root, pids):
+    for i, pid in enumerate(pids):
+        stop_pid(pid, str(root / node_name(i)))

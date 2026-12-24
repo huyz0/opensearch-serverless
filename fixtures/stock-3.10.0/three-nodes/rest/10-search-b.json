@@ -14,7 +14,7 @@
  },
  "status": 200,
  "response": {
-  "took": 112,
+  "took": 100,
   "timed_out": false,
   "_shards": {
    "total": 1,

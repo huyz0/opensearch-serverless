@@ -14,8 +14,8 @@
   },
   "cluster_name": "oss-stock-rig",
   "nodes": {
-   "BAfz8kjtQ9yzbZAC_j3TaA": {
-    "timestamp": 1798147124164,
+   "6bkUzCLtRAKIsZxi9aP5OA": {
+    "timestamp": 1798148125544,
     "name": "stock-2",
     "transport_address": "127.0.0.1:19402",
     "host": "127.0.0.1",
@@ -35,12 +35,12 @@
       "deleted": 0
      },
      "store": {
-      "size_in_bytes": 19100,
+      "size_in_bytes": 13870,
       "reserved_in_bytes": 0
      },
      "indexing": {
       "index_total": 41,
-      "index_time_in_millis": 70,
+      "index_time_in_millis": 68,
       "index_current": 0,
       "index_failed": 0,
       "delete_total": 0,
@@ -49,22 +49,22 @@
       "noop_update_total": 0,
       "is_throttled": false,
       "throttle_time_in_millis": 0,
-      "max_last_index_request_timestamp": 1798147122709
+      "max_last_index_request_timestamp": 1798148124098
      },
      "get": {
-      "total": 3,
-      "getTime": "18ms",
-      "time_in_millis": 18,
-      "exists_total": 2,
-      "exists_time_in_millis": 18,
+      "total": 2,
+      "getTime": "9ms",
+      "time_in_millis": 9,
+      "exists_total": 1,
+      "exists_time_in_millis": 9,
       "missing_total": 1,
       "missing_time_in_millis": 0,
       "current": 0
      },
      "search": {
       "open_contexts": 0,
-      "query_total": 1,
-      "query_time_in_millis": 16,
+      "query_total": 2,
+      "query_time_in_millis": 34,
       "query_current": 0,
       "query_failed": 0,
       "concurrent_query_total": 0,
@@ -75,8 +75,8 @@
       "startree_query_time_in_millis": 0,
       "startree_query_current": 0,
       "startree_query_failed": 0,
-      "fetch_total": 0,
-      "fetch_time_in_millis": 0,
+      "fetch_total": 1,
+      "fetch_time_in_millis": 16,
       "fetch_current": 0,
       "scroll_total": 0,
       "scroll_time_in_millis": 0,
@@ -150,10 +150,10 @@
       }
      },
      "refresh": {
-      "total": 20,
-      "total_time_in_millis": 235,
-      "external_total": 9,
-      "external_total_time_in_millis": 242,
+      "total": 19,
+      "total_time_in_millis": 171,
+      "external_total": 8,
+      "external_total_time_in_millis": 174,
       "listeners": 0
      },
      "flush": {
@@ -163,7 +163,7 @@
      },
      "warmer": {
       "current": 0,
-      "total": 5,
+      "total": 4,
       "total_time_in_millis": 1
      },
      "query_cache": {
@@ -183,7 +183,7 @@
       "size_in_bytes": 0
      },
      "segments": {
-      "count": 3,
+      "count": 2,
       "memory_in_bytes": 0,
       "terms_memory_in_bytes": 0,
       "stored_fields_memory_in_bytes": 0,
@@ -233,7 +233,7 @@
       "size_in_bytes": 110,
       "uncommitted_operations": 0,
       "uncommitted_size_in_bytes": 110,
-      "earliest_last_modified_age": 91,
+      "earliest_last_modified_age": 134,
       "remote_store": {
        "upload": {
         "total_uploads": {
@@ -274,21 +274,21 @@
      }
     },
     "os": {
-     "timestamp": 1798147124184,
+     "timestamp": 1798148125569,
      "cpu": {
-      "percent": 79,
+      "percent": 63,
       "load_average": {
-       "1m": 5.02,
-       "5m": 2.05,
-       "15m": 0.8
+       "1m": 3.76,
+       "5m": 1.35,
+       "15m": 1.01
       }
      },
      "mem": {
       "total_in_bytes": 14338224128,
-      "free_in_bytes": 11422248960,
-      "used_in_bytes": 2915975168,
-      "free_percent": 80,
-      "used_percent": 20
+      "free_in_bytes": 11614416896,
+      "used_in_bytes": 2723807232,
+      "free_percent": 81,
+      "used_percent": 19
      },
      "swap": {
       "total_in_bytes": 0,
@@ -298,7 +298,7 @@
      "cgroup": {
       "cpuacct": {
        "control_group": "/",
-       "usage_nanos": 396045830102
+       "usage_nanos": 1185588355097
       },
       "cpu": {
        "control_group": "/",
@@ -313,35 +313,35 @@
       "memory": {
        "control_group": "/process_api/01a2a9e4-ed12-77a5-8c2d-e966a3e49fcc/claude-code-bash",
        "limit_in_bytes": "14338224128",
-       "usage_in_bytes": "2916237312"
+       "usage_in_bytes": "2724069376"
       }
      }
     },
     "process": {
-     "timestamp": 1798147124185,
+     "timestamp": 1798148125570,
      "open_file_descriptors": 257,
      "max_file_descriptors": 20000,
      "cpu": {
-      "percent": 14,
-      "total_in_millis": 34940
+      "percent": 7,
+      "total_in_millis": 37960
      },
      "mem": {
-      "total_virtual_in_bytes": 4374851584
+      "total_virtual_in_bytes": 4377600000
      }
     },
     "jvm": {
-     "timestamp": 1798147124186,
-     "uptime_in_millis": 22601,
+     "timestamp": 1798148125570,
+     "uptime_in_millis": 30639,
      "mem": {
-      "heap_used_in_bytes": 282017616,
-      "heap_used_percent": 52,
+      "heap_used_in_bytes": 319192832,
+      "heap_used_percent": 59,
       "heap_committed_in_bytes": 536870912,
       "heap_max_in_bytes": 536870912,
-      "non_heap_used_in_bytes": 130988928,
-      "non_heap_committed_in_bytes": 134545408,
+      "non_heap_used_in_bytes": 135022632,
+      "non_heap_committed_in_bytes": 138280960,
       "pools": {
        "young": {
-        "used_in_bytes": 227540992,
+        "used_in_bytes": 265289728,
         "max_in_bytes": 0,
         "peak_used_in_bytes": 306184192,
         "peak_max_in_bytes": 0,
@@ -352,20 +352,20 @@
         }
        },
        "old": {
-        "used_in_bytes": 24592208,
+        "used_in_bytes": 24018688,
         "max_in_bytes": 536870912,
-        "peak_used_in_bytes": 24592208,
+        "peak_used_in_bytes": 24018688,
         "peak_max_in_bytes": 536870912,
         "last_gc_stats": {
-         "used_in_bytes": 24592208,
+         "used_in_bytes": 20971520,
          "max_in_bytes": 536870912,
-         "usage_percent": 4
+         "usage_percent": 3
         }
        },
        "survivor": {
         "used_in_bytes": 29884416,
         "max_in_bytes": 0,
-        "peak_used_in_bytes": 33030144,
+        "peak_used_in_bytes": 34078720,
         "peak_max_in_bytes": 0,
         "last_gc_stats": {
          "used_in_bytes": 29884416,
@@ -376,18 +376,18 @@
       }
      },
      "threads": {
-      "count": 34,
-      "peak_count": 34
+      "count": 37,
+      "peak_count": 37
      },
      "gc": {
       "collectors": {
        "young": {
-        "collection_count": 12,
-        "collection_time_in_millis": 295
+        "collection_count": 11,
+        "collection_time_in_millis": 378
        },
        "G1 Concurrent GC": {
         "collection_count": 6,
-        "collection_time_in_millis": 43
+        "collection_time_in_millis": 57
        },
        "old": {
         "collection_count": 0,
@@ -397,14 +397,14 @@
      },
      "buffer_pools": {
       "mapped": {
-       "count": 3,
-       "used_in_bytes": 15616,
-       "total_capacity_in_bytes": 15616
+       "count": 2,
+       "used_in_bytes": 11392,
+       "total_capacity_in_bytes": 11392
       },
       "direct": {
-       "count": 21,
-       "used_in_bytes": 4522773,
-       "total_capacity_in_bytes": 4522772
+       "count": 24,
+       "used_in_bytes": 4543376,
+       "total_capacity_in_bytes": 4543375
       },
       "mapped - 'non-volatile memory'": {
        "count": 0,
@@ -413,8 +413,8 @@
       }
      },
      "classes": {
-      "current_loaded_count": 20215,
-      "total_loaded_count": 20216,
+      "current_loaded_count": 20640,
+      "total_loaded_count": 20641,
       "total_unloaded_count": 1
      }
     },
@@ -460,20 +460,20 @@
       "completed": 0
      },
      "generic": {
-      "threads": 4,
+      "threads": 6,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 4,
-      "completed": 150
+      "largest": 6,
+      "completed": 311
      },
      "get": {
-      "threads": 2,
+      "threads": 1,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 2,
-      "completed": 2
+      "largest": 1,
+      "completed": 1
      },
      "grpc": {
       "threads": 0,
@@ -501,12 +501,12 @@
       "completed": 0
      },
      "management": {
-      "threads": 1,
+      "threads": 2,
       "queue": 0,
       "active": 1,
       "rejected": 0,
-      "largest": 1,
-      "completed": 5
+      "largest": 2,
+      "completed": 6
      },
      "merge": {
       "threads": 0,
@@ -522,7 +522,7 @@
       "active": 0,
       "rejected": 0,
       "largest": 2,
-      "completed": 7
+      "completed": 8
      },
      "remote_download": {
       "threads": 0,
@@ -581,13 +581,13 @@
       "completed": 0
      },
      "search": {
-      "threads": 1,
+      "threads": 2,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 1,
-      "completed": 1,
-      "total_wait_time_in_nanos": 705288
+      "largest": 2,
+      "completed": 2,
+      "total_wait_time_in_nanos": 1076356
      },
      "search_throttled": {
       "threads": 0,
@@ -681,11 +681,11 @@
      }
     },
     "fs": {
-     "timestamp": 1798147124173,
+     "timestamp": 1798148125573,
      "total": {
       "total_in_bytes": 270553174016,
-      "free_in_bytes": 258159316992,
-      "available_in_bytes": 61567676416,
+      "free_in_bytes": 254276526080,
+      "available_in_bytes": 57684885504,
       "cache_reserved_in_bytes": 0
      },
      "data": [
@@ -694,8 +694,8 @@
        "mount": "/ (/dev/vda)",
        "type": "ext4",
        "total_in_bytes": 270553174016,
-       "free_in_bytes": 258159316992,
-       "available_in_bytes": 61567676416,
+       "free_in_bytes": 254276526080,
+       "available_in_bytes": 57684885504,
        "cache_reserved_in_bytes": 0
       }
      ],
@@ -703,37 +703,37 @@
       "devices": [
        {
         "device_name": "vda",
-        "operations": 1485,
-        "read_operations": 2,
-        "write_operations": 1483,
-        "read_kilobytes": 12,
-        "write_kilobytes": 7580,
-        "read_time": 1,
-        "write_time": 235,
-        "queue_size": 276,
-        "io_time_in_millis": 160
+        "operations": 2599,
+        "read_operations": 794,
+        "write_operations": 1805,
+        "read_kilobytes": 10612,
+        "write_kilobytes": 17812,
+        "read_time": 233,
+        "write_time": 398,
+        "queue_size": 683,
+        "io_time_in_millis": 440
        }
       ],
       "total": {
-       "operations": 1485,
-       "read_operations": 2,
-       "write_operations": 1483,
-       "read_kilobytes": 12,
-       "write_kilobytes": 7580,
-       "read_time": 1,
-       "write_time": 235,
-       "queue_size": 276,
-       "io_time_in_millis": 160
+       "operations": 2599,
+       "read_operations": 794,
+       "write_operations": 1805,
+       "read_kilobytes": 10612,
+       "write_kilobytes": 17812,
+       "read_time": 233,
+       "write_time": 398,
+       "queue_size": 683,
+       "io_time_in_millis": 440
       }
      }
     },
     "transport": {
      "server_open": 26,
      "total_outbound_connections": 4,
-     "rx_count": 101,
-     "rx_size_in_bytes": 28404,
-     "tx_count": 100,
-     "tx_size_in_bytes": 31085
+     "rx_count": 187,
+     "rx_size_in_bytes": 40841,
+     "tx_count": 187,
+     "tx_size_in_bytes": 59246
     },
     "http": {
      "current_open": 0,
@@ -767,8 +767,8 @@
      "parent": {
       "limit_size_in_bytes": 510027366,
       "limit_size": "486.3mb",
-      "estimated_size_in_bytes": 282017616,
-      "estimated_size": "268.9mb",
+      "estimated_size_in_bytes": 320241408,
+      "estimated_size": "305.4mb",
       "overhead": 1.0,
       "tripped": 0
      }
@@ -785,14 +785,14 @@
       "committed": 0
      },
      "published_cluster_states": {
-      "full_states": 1,
+      "full_states": 4,
       "incompatible_diffs": 0,
-      "compatible_diffs": 13
+      "compatible_diffs": 15
      },
      "cluster_state_stats": {
       "overall": {
-       "update_count": 0,
-       "total_time_in_millis": 0,
+       "update_count": 19,
+       "total_time_in_millis": 2260,
        "failed_count": 0
       }
      }
@@ -1054,10 +1054,10 @@
         "cancellation_count": 0,
         "current_max_bytes": 0,
         "current_avg_bytes": 0,
-        "rolling_avg_bytes": 4612296
+        "rolling_avg_bytes": 3810076
        }
       },
-      "completion_count": 1,
+      "completion_count": 2,
       "cancellation_stats": {
        "cancellation_count": 0,
        "cancellation_limit_reached_count": 0
@@ -1146,11 +1146,11 @@
     },
     "concurrency_limiters": {},
     "native_memory": {
-     "total_estimated_bytes": 125468672
+     "total_estimated_bytes": 139198464
     }
    },
-   "JjNLZy1pQFqw9nHpeFO5FQ": {
-    "timestamp": 1798147124164,
+   "D093u8bFSK6Q9eeZ0CqZ6g": {
+    "timestamp": 1798148125546,
     "name": "stock-1",
     "transport_address": "127.0.0.1:19401",
     "host": "127.0.0.1",
@@ -1166,16 +1166,16 @@
     },
     "indices": {
      "docs": {
-      "count": 40,
+      "count": 61,
       "deleted": 0
      },
      "store": {
-      "size_in_bytes": 18555,
+      "size_in_bytes": 14078,
       "reserved_in_bytes": 0
      },
      "indexing": {
-      "index_total": 40,
-      "index_time_in_millis": 118,
+      "index_total": 61,
+      "index_time_in_millis": 125,
       "index_current": 0,
       "index_failed": 0,
       "delete_total": 0,
@@ -1184,14 +1184,14 @@
       "noop_update_total": 0,
       "is_throttled": false,
       "throttle_time_in_millis": 0,
-      "max_last_index_request_timestamp": 1798147123693
+      "max_last_index_request_timestamp": 1798148125095
      },
      "get": {
-      "total": 0,
-      "getTime": "0s",
-      "time_in_millis": 0,
-      "exists_total": 0,
-      "exists_time_in_millis": 0,
+      "total": 1,
+      "getTime": "8ms",
+      "time_in_millis": 8,
+      "exists_total": 1,
+      "exists_time_in_millis": 8,
       "missing_total": 0,
       "missing_time_in_millis": 0,
       "current": 0
@@ -1199,19 +1199,19 @@
      "search": {
       "open_contexts": 0,
       "query_total": 2,
-      "query_time_in_millis": 35,
+      "query_time_in_millis": 261,
       "query_current": 0,
       "query_failed": 0,
-      "concurrent_query_total": 0,
-      "concurrent_query_time_in_millis": 0,
+      "concurrent_query_total": 2,
+      "concurrent_query_time_in_millis": 261,
       "concurrent_query_current": 0,
-      "concurrent_avg_slice_count": 0.0,
+      "concurrent_avg_slice_count": 1.0,
       "startree_query_total": 0,
       "startree_query_time_in_millis": 0,
       "startree_query_current": 0,
       "startree_query_failed": 0,
-      "fetch_total": 1,
-      "fetch_time_in_millis": 17,
+      "fetch_total": 2,
+      "fetch_time_in_millis": 33,
       "fetch_current": 0,
       "scroll_total": 0,
       "scroll_time_in_millis": 0,
@@ -1271,7 +1271,7 @@
       "total_size_in_bytes": 0,
       "total_stopped_time_in_millis": 0,
       "total_throttled_time_in_millis": 0,
-      "total_auto_throttle_in_bytes": 41943040,
+      "total_auto_throttle_in_bytes": 62914560,
       "unreferenced_file_cleanups_performed": 0,
       "warmer": {
        "total_invocations_count": 0,
@@ -1285,20 +1285,20 @@
       }
      },
      "refresh": {
-      "total": 15,
-      "total_time_in_millis": 211,
-      "external_total": 9,
-      "external_total_time_in_millis": 216,
+      "total": 23,
+      "total_time_in_millis": 186,
+      "external_total": 15,
+      "external_total_time_in_millis": 191,
       "listeners": 0
      },
      "flush": {
-      "total": 2,
+      "total": 3,
       "periodic": 0,
-      "total_time_in_millis": 49
+      "total_time_in_millis": 58
      },
      "warmer": {
       "current": 0,
-      "total": 5,
+      "total": 9,
       "total_time_in_millis": 1
      },
      "query_cache": {
@@ -1318,7 +1318,7 @@
       "size_in_bytes": 0
      },
      "segments": {
-      "count": 3,
+      "count": 4,
       "memory_in_bytes": 0,
       "terms_memory_in_bytes": 0,
       "stored_fields_memory_in_bytes": 0,
@@ -1365,10 +1365,10 @@
      },
      "translog": {
       "operations": 0,
-      "size_in_bytes": 110,
+      "size_in_bytes": 165,
       "uncommitted_operations": 0,
-      "uncommitted_size_in_bytes": 110,
-      "earliest_last_modified_age": 65,
+      "uncommitted_size_in_bytes": 165,
+      "earliest_last_modified_age": 111,
       "remote_store": {
        "upload": {
         "total_uploads": {
@@ -1385,10 +1385,10 @@
       }
      },
      "request_cache": {
-      "memory_size_in_bytes": 669,
+      "memory_size_in_bytes": 0,
       "evictions": 0,
       "hit_count": 0,
-      "miss_count": 1
+      "miss_count": 0
      },
      "recovery": {
       "current_as_source": 0,
@@ -1409,21 +1409,21 @@
      }
     },
     "os": {
-     "timestamp": 1798147124181,
+     "timestamp": 1798148125568,
      "cpu": {
-      "percent": 77,
+      "percent": 62,
       "load_average": {
-       "1m": 5.02,
-       "5m": 2.05,
-       "15m": 0.8
+       "1m": 3.76,
+       "5m": 1.35,
+       "15m": 1.01
       }
      },
      "mem": {
       "total_in_bytes": 14338224128,
-      "free_in_bytes": 11422248960,
-      "used_in_bytes": 2915975168,
-      "free_percent": 80,
-      "used_percent": 20
+      "free_in_bytes": 11614416896,
+      "used_in_bytes": 2723807232,
+      "free_percent": 81,
+      "used_percent": 19
      },
      "swap": {
       "total_in_bytes": 0,
@@ -1433,7 +1433,7 @@
      "cgroup": {
       "cpuacct": {
        "control_group": "/",
-       "usage_nanos": 396040980658
+       "usage_nanos": 1185588355097
       },
       "cpu": {
        "control_group": "/",
@@ -1448,37 +1448,37 @@
       "memory": {
        "control_group": "/process_api/01a2a9e4-ed12-77a5-8c2d-e966a3e49fcc/claude-code-bash",
        "limit_in_bytes": "14338224128",
-       "usage_in_bytes": "2915975168"
+       "usage_in_bytes": "2724069376"
       }
      }
     },
     "process": {
-     "timestamp": 1798147124182,
-     "open_file_descriptors": 257,
+     "timestamp": 1798148125569,
+     "open_file_descriptors": 260,
      "max_file_descriptors": 20000,
      "cpu": {
-      "percent": 23,
-      "total_in_millis": 35480
+      "percent": 14,
+      "total_in_millis": 35720
      },
      "mem": {
-      "total_virtual_in_bytes": 4374069248
+      "total_virtual_in_bytes": 4379181056
      }
     },
     "jvm": {
-     "timestamp": 1798147124182,
-     "uptime_in_millis": 27845,
+     "timestamp": 1798148125569,
+     "uptime_in_millis": 30572,
      "mem": {
-      "heap_used_in_bytes": 305459136,
-      "heap_used_percent": 56,
+      "heap_used_in_bytes": 325037168,
+      "heap_used_percent": 60,
       "heap_committed_in_bytes": 536870912,
       "heap_max_in_bytes": 536870912,
-      "non_heap_used_in_bytes": 134327872,
-      "non_heap_committed_in_bytes": 137560064,
+      "non_heap_used_in_bytes": 134868680,
+      "non_heap_committed_in_bytes": 138346496,
       "pools": {
        "young": {
-        "used_in_bytes": 250609664,
+        "used_in_bytes": 270532608,
         "max_in_bytes": 0,
-        "peak_used_in_bytes": 304087040,
+        "peak_used_in_bytes": 301989888,
         "peak_max_in_bytes": 0,
         "last_gc_stats": {
          "used_in_bytes": 0,
@@ -1487,12 +1487,12 @@
         }
        },
        "old": {
-        "used_in_bytes": 24965056,
+        "used_in_bytes": 24620144,
         "max_in_bytes": 536870912,
-        "peak_used_in_bytes": 24965056,
+        "peak_used_in_bytes": 24620144,
         "peak_max_in_bytes": 536870912,
         "last_gc_stats": {
-         "used_in_bytes": 24965056,
+         "used_in_bytes": 24620144,
          "max_in_bytes": 536870912,
          "usage_percent": 4
         }
@@ -1511,18 +1511,18 @@
       }
      },
      "threads": {
-      "count": 34,
-      "peak_count": 34
+      "count": 39,
+      "peak_count": 39
      },
      "gc": {
       "collectors": {
        "young": {
         "collection_count": 12,
-        "collection_time_in_millis": 384
+        "collection_time_in_millis": 515
        },
        "G1 Concurrent GC": {
         "collection_count": 6,
-        "collection_time_in_millis": 52
+        "collection_time_in_millis": 73
        },
        "old": {
         "collection_count": 0,
@@ -1532,14 +1532,14 @@
      },
      "buffer_pools": {
       "mapped": {
-       "count": 3,
-       "used_in_bytes": 15071,
-       "total_capacity_in_bytes": 15071
+       "count": 4,
+       "used_in_bytes": 20767,
+       "total_capacity_in_bytes": 20767
       },
       "direct": {
        "count": 23,
-       "used_in_bytes": 4595956,
-       "total_capacity_in_bytes": 4595955
+       "used_in_bytes": 4597781,
+       "total_capacity_in_bytes": 4597780
       },
       "mapped - 'non-volatile memory'": {
        "count": 0,
@@ -1548,8 +1548,8 @@
       }
      },
      "classes": {
-      "current_loaded_count": 20690,
-      "total_loaded_count": 20691,
+      "current_loaded_count": 20832,
+      "total_loaded_count": 20833,
       "total_unloaded_count": 1
      }
     },
@@ -1584,7 +1584,7 @@
       "active": 0,
       "rejected": 0,
       "largest": 2,
-      "completed": 2
+      "completed": 3
      },
      "force_merge": {
       "threads": 0,
@@ -1595,20 +1595,20 @@
       "completed": 0
      },
      "generic": {
-      "threads": 4,
+      "threads": 5,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 4,
-      "completed": 253
+      "largest": 5,
+      "completed": 170
      },
      "get": {
-      "threads": 0,
+      "threads": 1,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 0,
-      "completed": 0
+      "largest": 1,
+      "completed": 1
      },
      "grpc": {
       "threads": 0,
@@ -1652,12 +1652,12 @@
       "completed": 0
      },
      "refresh": {
-      "threads": 1,
+      "threads": 2,
       "queue": 0,
-      "active": 1,
+      "active": 0,
       "rejected": 0,
-      "largest": 1,
-      "completed": 6
+      "largest": 2,
+      "completed": 9
      },
      "remote_download": {
       "threads": 0,
@@ -1716,13 +1716,13 @@
       "completed": 0
      },
      "search": {
-      "threads": 2,
+      "threads": 4,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 2,
-      "completed": 2,
-      "total_wait_time_in_nanos": 1352153
+      "largest": 4,
+      "completed": 4,
+      "total_wait_time_in_nanos": 4380397
      },
      "search_throttled": {
       "threads": 0,
@@ -1812,15 +1812,15 @@
       "active": 0,
       "rejected": 0,
       "largest": 4,
-      "completed": 4
+      "completed": 5
      }
     },
     "fs": {
-     "timestamp": 1798147124185,
+     "timestamp": 1798148125572,
      "total": {
       "total_in_bytes": 270553174016,
-      "free_in_bytes": 258159316992,
-      "available_in_bytes": 61567676416,
+      "free_in_bytes": 254276526080,
+      "available_in_bytes": 57684885504,
       "cache_reserved_in_bytes": 0
      },
      "data": [
@@ -1829,8 +1829,8 @@
        "mount": "/ (/dev/vda)",
        "type": "ext4",
        "total_in_bytes": 270553174016,
-       "free_in_bytes": 258159316992,
-       "available_in_bytes": 61567676416,
+       "free_in_bytes": 254276526080,
+       "available_in_bytes": 57684885504,
        "cache_reserved_in_bytes": 0
       }
      ],
@@ -1838,37 +1838,37 @@
       "devices": [
        {
         "device_name": "vda",
-        "operations": 1637,
-        "read_operations": 2,
-        "write_operations": 1635,
-        "read_kilobytes": 12,
-        "write_kilobytes": 8276,
-        "read_time": 1,
-        "write_time": 266,
-        "queue_size": 311,
-        "io_time_in_millis": 180
+        "operations": 2599,
+        "read_operations": 794,
+        "write_operations": 1805,
+        "read_kilobytes": 10612,
+        "write_kilobytes": 17812,
+        "read_time": 233,
+        "write_time": 398,
+        "queue_size": 683,
+        "io_time_in_millis": 440
        }
       ],
       "total": {
-       "operations": 1637,
-       "read_operations": 2,
-       "write_operations": 1635,
-       "read_kilobytes": 12,
-       "write_kilobytes": 8276,
-       "read_time": 1,
-       "write_time": 266,
-       "queue_size": 311,
-       "io_time_in_millis": 180
+       "operations": 2599,
+       "read_operations": 794,
+       "write_operations": 1805,
+       "read_kilobytes": 10612,
+       "write_kilobytes": 17812,
+       "read_time": 233,
+       "write_time": 398,
+       "queue_size": 683,
+       "io_time_in_millis": 440
       }
      }
     },
     "transport": {
      "server_open": 26,
-     "total_outbound_connections": 3,
-     "rx_count": 157,
-     "rx_size_in_bytes": 36560,
-     "tx_count": 157,
-     "tx_size_in_bytes": 41279
+     "total_outbound_connections": 4,
+     "rx_count": 129,
+     "rx_size_in_bytes": 43236,
+     "tx_count": 128,
+     "tx_size_in_bytes": 28619
     },
     "http": {
      "current_open": 0,
@@ -1902,8 +1902,8 @@
      "parent": {
       "limit_size_in_bytes": 510027366,
       "limit_size": "486.3mb",
-      "estimated_size_in_bytes": 306507712,
-      "estimated_size": "292.3mb",
+      "estimated_size_in_bytes": 325037168,
+      "estimated_size": "309.9mb",
       "overhead": 1.0,
       "tripped": 0
      }
@@ -1920,14 +1920,14 @@
       "committed": 0
      },
      "published_cluster_states": {
-      "full_states": 2,
+      "full_states": 4,
       "incompatible_diffs": 0,
-      "compatible_diffs": 14
+      "compatible_diffs": 15
      },
      "cluster_state_stats": {
       "overall": {
-       "update_count": 16,
-       "total_time_in_millis": 2387,
+       "update_count": 0,
+       "total_time_in_millis": 0,
        "failed_count": 0
       }
      }
@@ -2126,8 +2126,8 @@
        "combined_coordinating_and_primary_in_bytes": 5406,
        "coordinating_in_bytes": 0,
        "primary_in_bytes": 5406,
-       "replica_in_bytes": 5349,
-       "all_in_bytes": 10755,
+       "replica_in_bytes": 10972,
+       "all_in_bytes": 16378,
        "coordinating_rejections": 0,
        "primary_rejections": 0,
        "replica_rejections": 0
@@ -2189,10 +2189,10 @@
         "cancellation_count": 0,
         "current_max_bytes": 0,
         "current_avg_bytes": 0,
-        "rolling_avg_bytes": 3990440
+        "rolling_avg_bytes": 4133650
        }
       },
-      "completion_count": 2,
+      "completion_count": 6,
       "cancellation_stats": {
        "cancellation_count": 0,
        "cancellation_limit_reached_count": 0
@@ -2268,11 +2268,11 @@
     },
     "caches": {
      "request_cache": {
-      "size_in_bytes": 669,
+      "size_in_bytes": 0,
       "evictions": 0,
       "hit_count": 0,
-      "miss_count": 1,
-      "item_count": 1,
+      "miss_count": 0,
+      "item_count": 0,
       "store_name": "opensearch_onheap"
      }
     },
@@ -2281,11 +2281,11 @@
     },
     "concurrency_limiters": {},
     "native_memory": {
-     "total_estimated_bytes": 143589376
+     "total_estimated_bytes": 130449408
     }
    },
-   "exKEk5JGR6-lveul9DBB4Q": {
-    "timestamp": 1798147124161,
+   "xOMoGqIASEe409sMast1MA": {
+    "timestamp": 1798148125544,
     "name": "stock-0",
     "transport_address": "127.0.0.1:19400",
     "host": "127.0.0.1",
@@ -2301,16 +2301,16 @@
     },
     "indices": {
      "docs": {
-      "count": 61,
+      "count": 40,
       "deleted": 0
      },
      "store": {
-      "size_in_bytes": 18555,
+      "size_in_bytes": 24041,
       "reserved_in_bytes": 0
      },
      "indexing": {
-      "index_total": 61,
-      "index_time_in_millis": 191,
+      "index_total": 40,
+      "index_time_in_millis": 86,
       "index_current": 0,
       "index_failed": 0,
       "delete_total": 0,
@@ -2319,34 +2319,34 @@
       "noop_update_total": 0,
       "is_throttled": false,
       "throttle_time_in_millis": 0,
-      "max_last_index_request_timestamp": 1798147123702
+      "max_last_index_request_timestamp": 1798148125001
      },
      "get": {
       "total": 1,
-      "getTime": "10ms",
-      "time_in_millis": 10,
+      "getTime": "8ms",
+      "time_in_millis": 8,
       "exists_total": 1,
-      "exists_time_in_millis": 10,
+      "exists_time_in_millis": 8,
       "missing_total": 0,
       "missing_time_in_millis": 0,
       "current": 0
      },
      "search": {
       "open_contexts": 0,
-      "query_total": 2,
-      "query_time_in_millis": 290,
+      "query_total": 1,
+      "query_time_in_millis": 17,
       "query_current": 0,
       "query_failed": 0,
-      "concurrent_query_total": 2,
-      "concurrent_query_time_in_millis": 290,
+      "concurrent_query_total": 0,
+      "concurrent_query_time_in_millis": 0,
       "concurrent_query_current": 0,
-      "concurrent_avg_slice_count": 1.0,
+      "concurrent_avg_slice_count": 0.0,
       "startree_query_total": 0,
       "startree_query_time_in_millis": 0,
       "startree_query_current": 0,
       "startree_query_failed": 0,
-      "fetch_total": 2,
-      "fetch_time_in_millis": 27,
+      "fetch_total": 0,
+      "fetch_time_in_millis": 0,
       "fetch_current": 0,
       "scroll_total": 0,
       "scroll_time_in_millis": 0,
@@ -2360,7 +2360,7 @@
       "search_idle_reactivate_count_total": 0,
       "request": {
        "took": {
-        "time_in_millis": 478,
+        "time_in_millis": 537,
         "current": 0,
         "total": 3
        },
@@ -2370,12 +2370,12 @@
         "total": 0
        },
        "query": {
-        "time_in_millis": 380,
+        "time_in_millis": 361,
         "current": 0,
         "total": 3
        },
        "fetch": {
-        "time_in_millis": 31,
+        "time_in_millis": 80,
         "current": 0,
         "total": 3
        },
@@ -2390,7 +2390,7 @@
         "total": 3
        },
        "can_match": {
-        "time_in_millis": 40,
+        "time_in_millis": 73,
         "current": 0,
         "total": 1
        }
@@ -2406,7 +2406,7 @@
       "total_size_in_bytes": 0,
       "total_stopped_time_in_millis": 0,
       "total_throttled_time_in_millis": 0,
-      "total_auto_throttle_in_bytes": 62914560,
+      "total_auto_throttle_in_bytes": 41943040,
       "unreferenced_file_cleanups_performed": 0,
       "warmer": {
        "total_invocations_count": 0,
@@ -2420,21 +2420,21 @@
       }
      },
      "refresh": {
-      "total": 20,
-      "total_time_in_millis": 278,
-      "external_total": 14,
-      "external_total_time_in_millis": 290,
+      "total": 14,
+      "total_time_in_millis": 188,
+      "external_total": 10,
+      "external_total_time_in_millis": 193,
       "listeners": 0
      },
      "flush": {
-      "total": 3,
+      "total": 2,
       "periodic": 0,
-      "total_time_in_millis": 53
+      "total_time_in_millis": 44
      },
      "warmer": {
       "current": 0,
-      "total": 8,
-      "total_time_in_millis": 3
+      "total": 6,
+      "total_time_in_millis": 1
      },
      "query_cache": {
       "memory_size_in_bytes": 0,
@@ -2500,10 +2500,10 @@
      },
      "translog": {
       "operations": 0,
-      "size_in_bytes": 165,
+      "size_in_bytes": 110,
       "uncommitted_operations": 0,
-      "uncommitted_size_in_bytes": 165,
-      "earliest_last_modified_age": 51,
+      "uncommitted_size_in_bytes": 110,
+      "earliest_last_modified_age": 107,
       "remote_store": {
        "upload": {
         "total_uploads": {
@@ -2520,10 +2520,10 @@
       }
      },
      "request_cache": {
-      "memory_size_in_bytes": 0,
+      "memory_size_in_bytes": 669,
       "evictions": 0,
       "hit_count": 0,
-      "miss_count": 0
+      "miss_count": 1
      },
      "recovery": {
       "current_as_source": 0,
@@ -2544,21 +2544,21 @@
      }
     },
     "os": {
-     "timestamp": 1798147124180,
+     "timestamp": 1798148125563,
      "cpu": {
-      "percent": 84,
+      "percent": 61,
       "load_average": {
-       "1m": 5.02,
-       "5m": 2.05,
-       "15m": 0.8
+       "1m": 3.76,
+       "5m": 1.35,
+       "15m": 1.01
       }
      },
      "mem": {
       "total_in_bytes": 14338224128,
-      "free_in_bytes": 11422248960,
-      "used_in_bytes": 2915975168,
-      "free_percent": 80,
-      "used_percent": 20
+      "free_in_bytes": 11614416896,
+      "used_in_bytes": 2723807232,
+      "free_percent": 81,
+      "used_percent": 19
      },
      "swap": {
       "total_in_bytes": 0,
@@ -2568,7 +2568,7 @@
      "cgroup": {
       "cpuacct": {
        "control_group": "/",
-       "usage_nanos": 396031265354
+       "usage_nanos": 1185570954613
       },
       "cpu": {
        "control_group": "/",
@@ -2583,37 +2583,37 @@
       "memory": {
        "control_group": "/process_api/01a2a9e4-ed12-77a5-8c2d-e966a3e49fcc/claude-code-bash",
        "limit_in_bytes": "14338224128",
-       "usage_in_bytes": "2915975168"
+       "usage_in_bytes": "2723807232"
       }
      }
     },
     "process": {
-     "timestamp": 1798147124180,
-     "open_file_descriptors": 261,
+     "timestamp": 1798148125564,
+     "open_file_descriptors": 258,
      "max_file_descriptors": 20000,
      "cpu": {
-      "percent": 24,
-      "total_in_millis": 35560
+      "percent": 22,
+      "total_in_millis": 35820
      },
      "mem": {
-      "total_virtual_in_bytes": 4386611200
+      "total_virtual_in_bytes": 4381220864
      }
     },
     "jvm": {
-     "timestamp": 1798147124181,
-     "uptime_in_millis": 31686,
+     "timestamp": 1798148125565,
+     "uptime_in_millis": 30435,
      "mem": {
-      "heap_used_in_bytes": 340233920,
-      "heap_used_percent": 63,
+      "heap_used_in_bytes": 318748472,
+      "heap_used_percent": 59,
       "heap_committed_in_bytes": 536870912,
       "heap_max_in_bytes": 536870912,
-      "non_heap_used_in_bytes": 137264080,
-      "non_heap_committed_in_bytes": 140574720,
+      "non_heap_used_in_bytes": 135140192,
+      "non_heap_committed_in_bytes": 138674176,
       "pools": {
        "young": {
-        "used_in_bytes": 285212672,
+        "used_in_bytes": 264241152,
         "max_in_bytes": 0,
-        "peak_used_in_bytes": 301989888,
+        "peak_used_in_bytes": 303038464,
         "peak_max_in_bytes": 0,
         "last_gc_stats": {
          "used_in_bytes": 0,
@@ -2622,23 +2622,23 @@
         }
        },
        "old": {
-        "used_in_bytes": 24612544,
+        "used_in_bytes": 25671480,
         "max_in_bytes": 536870912,
-        "peak_used_in_bytes": 24612544,
+        "peak_used_in_bytes": 25671480,
         "peak_max_in_bytes": 536870912,
         "last_gc_stats": {
-         "used_in_bytes": 24612544,
+         "used_in_bytes": 25671480,
          "max_in_bytes": 536870912,
          "usage_percent": 4
         }
        },
        "survivor": {
-        "used_in_bytes": 30408704,
+        "used_in_bytes": 28835840,
         "max_in_bytes": 0,
         "peak_used_in_bytes": 33554432,
         "peak_max_in_bytes": 0,
         "last_gc_stats": {
-         "used_in_bytes": 30408704,
+         "used_in_bytes": 28835840,
          "max_in_bytes": 0,
          "usage_percent": -1
         }
@@ -2646,18 +2646,18 @@
       }
      },
      "threads": {
-      "count": 43,
-      "peak_count": 43
+      "count": 37,
+      "peak_count": 37
      },
      "gc": {
       "collectors": {
        "young": {
-        "collection_count": 12,
-        "collection_time_in_millis": 409
+        "collection_count": 13,
+        "collection_time_in_millis": 582
        },
        "G1 Concurrent GC": {
         "collection_count": 6,
-        "collection_time_in_millis": 57
+        "collection_time_in_millis": 73
        },
        "old": {
         "collection_count": 0,
@@ -2668,13 +2668,13 @@
      "buffer_pools": {
       "mapped": {
        "count": 4,
-       "used_in_bytes": 20767,
-       "total_capacity_in_bytes": 20767
+       "used_in_bytes": 19551,
+       "total_capacity_in_bytes": 19551
       },
       "direct": {
-       "count": 29,
-       "used_in_bytes": 4667299,
-       "total_capacity_in_bytes": 4667298
+       "count": 27,
+       "used_in_bytes": 4600546,
+       "total_capacity_in_bytes": 4600545
       },
       "mapped - 'non-volatile memory'": {
        "count": 0,
@@ -2683,8 +2683,8 @@
       }
      },
      "classes": {
-      "current_loaded_count": 21048,
-      "total_loaded_count": 21049,
+      "current_loaded_count": 20717,
+      "total_loaded_count": 20718,
       "total_unloaded_count": 1
      }
     },
@@ -2719,7 +2719,7 @@
       "active": 0,
       "rejected": 0,
       "largest": 2,
-      "completed": 3
+      "completed": 2
      },
      "force_merge": {
       "threads": 0,
@@ -2735,7 +2735,7 @@
       "active": 0,
       "rejected": 0,
       "largest": 5,
-      "completed": 234
+      "completed": 138
      },
      "get": {
       "threads": 1,
@@ -2771,12 +2771,12 @@
       "completed": 0
      },
      "management": {
-      "threads": 2,
+      "threads": 1,
       "queue": 0,
       "active": 1,
       "rejected": 0,
-      "largest": 2,
-      "completed": 4
+      "largest": 1,
+      "completed": 3
      },
      "merge": {
       "threads": 0,
@@ -2787,11 +2787,11 @@
       "completed": 0
      },
      "refresh": {
-      "threads": 2,
+      "threads": 1,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 2,
+      "largest": 1,
       "completed": 7
      },
      "remote_download": {
@@ -2851,13 +2851,13 @@
       "completed": 0
      },
      "search": {
-      "threads": 7,
+      "threads": 4,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 7,
-      "completed": 7,
-      "total_wait_time_in_nanos": 3980052
+      "largest": 4,
+      "completed": 4,
+      "total_wait_time_in_nanos": 5104324
      },
      "search_throttled": {
       "threads": 0,
@@ -2942,20 +2942,20 @@
       "completed": 0
      },
      "write": {
-      "threads": 4,
+      "threads": 3,
       "queue": 0,
       "active": 0,
       "rejected": 0,
-      "largest": 4,
-      "completed": 4
+      "largest": 3,
+      "completed": 3
      }
     },
     "fs": {
-     "timestamp": 1798147124184,
+     "timestamp": 1798148125567,
      "total": {
       "total_in_bytes": 270553174016,
-      "free_in_bytes": 258159316992,
-      "available_in_bytes": 61567676416,
+      "free_in_bytes": 254276526080,
+      "available_in_bytes": 57684885504,
       "cache_reserved_in_bytes": 0
      },
      "data": [
@@ -2964,8 +2964,8 @@
        "mount": "/ (/dev/vda)",
        "type": "ext4",
        "total_in_bytes": 270553174016,
-       "free_in_bytes": 258159316992,
-       "available_in_bytes": 61567676416,
+       "free_in_bytes": 254276526080,
+       "available_in_bytes": 57684885504,
        "cache_reserved_in_bytes": 0
       }
      ],
@@ -2973,37 +2973,37 @@
       "devices": [
        {
         "device_name": "vda",
-        "operations": 1682,
-        "read_operations": 2,
-        "write_operations": 1680,
-        "read_kilobytes": 12,
-        "write_kilobytes": 8672,
-        "read_time": 1,
-        "write_time": 276,
-        "queue_size": 321,
-        "io_time_in_millis": 180
+        "operations": 2451,
+        "read_operations": 646,
+        "write_operations": 1805,
+        "read_kilobytes": 8532,
+        "write_kilobytes": 17812,
+        "read_time": 190,
+        "write_time": 398,
+        "queue_size": 641,
+        "io_time_in_millis": 412
        }
       ],
       "total": {
-       "operations": 1682,
-       "read_operations": 2,
-       "write_operations": 1680,
-       "read_kilobytes": 12,
-       "write_kilobytes": 8672,
-       "read_time": 1,
-       "write_time": 276,
-       "queue_size": 321,
-       "io_time_in_millis": 180
+       "operations": 2451,
+       "read_operations": 646,
+       "write_operations": 1805,
+       "read_kilobytes": 8532,
+       "write_kilobytes": 17812,
+       "read_time": 190,
+       "write_time": 398,
+       "queue_size": 641,
+       "io_time_in_millis": 412
       }
      }
     },
     "transport": {
      "server_open": 26,
-     "total_outbound_connections": 3,
-     "rx_count": 134,
-     "rx_size_in_bytes": 40575,
-     "tx_count": 147,
-     "tx_size_in_bytes": 33835
+     "total_outbound_connections": 4,
+     "rx_count": 131,
+     "rx_size_in_bytes": 40280,
+     "tx_count": 132,
+     "tx_size_in_bytes": 36492
     },
     "http": {
      "current_open": 1,
@@ -3037,8 +3037,8 @@
      "parent": {
       "limit_size_in_bytes": 510027366,
       "limit_size": "486.3mb",
-      "estimated_size_in_bytes": 341282496,
-      "estimated_size": "325.4mb",
+      "estimated_size_in_bytes": 319797048,
+      "estimated_size": "304.9mb",
       "overhead": 1.0,
       "tripped": 0
      }
@@ -3055,9 +3055,9 @@
       "committed": 0
      },
      "published_cluster_states": {
-      "full_states": 2,
+      "full_states": 3,
       "incompatible_diffs": 0,
-      "compatible_diffs": 14
+      "compatible_diffs": 15
      },
      "cluster_state_stats": {
       "overall": {
@@ -3077,12 +3077,19 @@
      "pipelines": {}
     },
     "adaptive_selection": {
-     "JjNLZy1pQFqw9nHpeFO5FQ": {
+     "6bkUzCLtRAKIsZxi9aP5OA": {
       "outgoing_searches": 0,
       "avg_queue_size": 0,
-      "avg_service_time_ns": 20387263,
-      "avg_response_time_ns": 15434895,
-      "rank": "15.4"
+      "avg_service_time_ns": 20531950,
+      "avg_response_time_ns": 17522458,
+      "rank": "17.5"
+     },
+     "xOMoGqIASEe409sMast1MA": {
+      "outgoing_searches": 0,
+      "avg_queue_size": 0,
+      "avg_service_time_ns": 6984129,
+      "avg_response_time_ns": 46796734,
+      "rank": "46.8"
      }
     },
     "script_cache": {
@@ -3269,8 +3276,8 @@
        "combined_coordinating_and_primary_in_bytes": 14882,
        "coordinating_in_bytes": 14882,
        "primary_in_bytes": 0,
-       "replica_in_bytes": 16378,
-       "all_in_bytes": 31260,
+       "replica_in_bytes": 10755,
+       "all_in_bytes": 25637,
        "coordinating_rejections": 0,
        "primary_rejections": 0,
        "replica_rejections": 0
@@ -3295,14 +3302,14 @@
         "cancellation_count": 0,
         "current_max_bytes": 0,
         "current_avg_bytes": 0,
-        "rolling_avg_bytes": 229528
+        "rolling_avg_bytes": 1067261
        },
-       "elapsed_time_tracker": {
+       "cpu_usage_tracker": {
         "cancellation_count": 0,
         "current_max_millis": 0,
         "current_avg_millis": 0
        },
-       "cpu_usage_tracker": {
+       "elapsed_time_tracker": {
         "cancellation_count": 0,
         "current_max_millis": 0,
         "current_avg_millis": 0
@@ -3320,20 +3327,20 @@
         "cancellation_count": 0,
         "current_max_bytes": 0,
         "current_avg_bytes": 0,
-        "rolling_avg_bytes": 4320357
-       },
-       "elapsed_time_tracker": {
-        "cancellation_count": 0,
-        "current_max_millis": 0,
-        "current_avg_millis": 0
+        "rolling_avg_bytes": 4064312
        },
        "cpu_usage_tracker": {
         "cancellation_count": 0,
         "current_max_millis": 0,
         "current_avg_millis": 0
+       },
+       "elapsed_time_tracker": {
+        "cancellation_count": 0,
+        "current_max_millis": 0,
+        "current_avg_millis": 0
        }
       },
-      "completion_count": 6,
+      "completion_count": 1,
       "cancellation_stats": {
        "cancellation_count": 0,
        "cancellation_limit_reached_count": 0
@@ -3409,11 +3416,11 @@
     },
     "caches": {
      "request_cache": {
-      "size_in_bytes": 0,
+      "size_in_bytes": 669,
       "evictions": 0,
       "hit_count": 0,
-      "miss_count": 0,
-      "item_count": 0,
+      "miss_count": 1,
+      "item_count": 1,
       "store_name": "opensearch_onheap"
      }
     },
@@ -3422,7 +3429,7 @@
     },
     "concurrency_limiters": {},
     "native_memory": {
-     "total_estimated_bytes": 152141824
+     "total_estimated_bytes": 149848064
     }
    }
   }
