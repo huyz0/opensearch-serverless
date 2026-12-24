@@ -1,0 +1,1 @@
+sp1F{"request_processors":[{"filter_query":{"query":{"term":{"v":"x"}}}}]}application/json; charset=UTF-8

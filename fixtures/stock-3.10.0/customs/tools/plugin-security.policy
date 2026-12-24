@@ -1,0 +1,5 @@
+grant {
+  permission java.io.FilePermission "/tmp/customs-fixtures", "read,write";
+  permission java.io.FilePermission "/tmp/customs-fixtures/-", "read,write";
+  permission java.lang.reflect.ReflectPermission "suppressAccessChecks";
+};
