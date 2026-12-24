@@ -29,7 +29,7 @@ fn header(writeable: &str) -> Vec<u8> {
 #[test]
 fn a_writeable_not_ported_is_refused_by_name() {
     for name in [
-        "top_hits",
+        "adjacency_matrix",
         "scripted_metric",
         "hdr_percentiles",
         "my_plugin_agg",

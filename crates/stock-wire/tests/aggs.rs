@@ -78,7 +78,7 @@ fn one(name: &str, result: AggResult) -> InternalAggregations {
 #[test]
 fn every_recording_decodes_and_re_encodes_to_the_same_bytes() {
     let all = recordings();
-    assert_eq!(all.len(), 37);
+    assert_eq!(all.len(), 39);
     for (name, bytes) in all {
         let aggs = decode(&bytes);
         assert_eq!(encode(&aggs), bytes, "{name}");
@@ -396,6 +396,32 @@ fn fields_of_one_type_are_in_java_order() {
         panic!("avg");
     };
     assert_eq!((avg.sum, avg.count), (3.0e12, 2));
+}
+
+#[test]
+fn top_hits_carry_the_recorded_docs_and_hits() {
+    let AggResult::TopHits(top) = first("top_hits.score") else {
+        panic!("top_hits");
+    };
+    assert_eq!((top.from, top.size), (0, 2));
+    assert_eq!(top.top_docs.total.value, 5);
+    assert_eq!(top.top_docs.max_score, 2.5);
+    assert_eq!(top.hits.hits.len(), 2);
+    assert_eq!(top.hits.hits[0].id.as_deref(), Some("doc-3"));
+    assert_eq!(top.hits.hits[1].score, 1.25);
+
+    let AggResult::Terms(Terms::String(terms)) = first("top_hits.sort") else {
+        panic!("sterms");
+    };
+    let AggResult::TopHits(top) = &terms.buckets[0].aggregations.aggregations[0].result else {
+        panic!("top_hits");
+    };
+    assert_eq!((top.from, top.size), (1, 1));
+    assert!(matches!(
+        top.top_docs.hits,
+        oss_stock_wire::search::TopHits::Fields { .. }
+    ));
+    assert!(top.hits.sort_fields.is_some());
 }
 
 #[test]

@@ -13,11 +13,12 @@ use super::metrics::{Avg, ExtendedStats, GeoBounds, GeoCentroid, SingleValue, St
 use super::range::Range;
 use super::sketch::{Cardinality, MedianAbsoluteDeviation, Percentiles};
 use super::terms::Terms;
+use super::top_hits::TopHits;
 use super::wire::read_count;
 use crate::Error;
 
-/// Every writeable name this module reads and writes. Any other name,
-/// `top_hits` included until hits are ported, is refused by name.
+/// Every writeable name this module reads and writes. Any other name is
+/// refused by name.
 pub const PORTED: &[&str] = &[
     "min",
     "max",
@@ -52,6 +53,7 @@ pub const PORTED: &[&str] = &[
     "date_range",
     "geo_distance",
     "composite",
+    "top_hits",
 ];
 
 /// One aggregation result; its variant names the writeable.
@@ -116,6 +118,8 @@ pub enum AggResult {
     GeoDistance(Range),
     /// `composite`.
     Composite(Composite),
+    /// `top_hits`.
+    TopHits(Box<TopHits>),
 }
 
 impl AggResult {
@@ -151,6 +155,7 @@ impl AggResult {
             Self::DateRange(_) => "date_range",
             Self::GeoDistance(_) => "geo_distance",
             Self::Composite(_) => "composite",
+            Self::TopHits(_) => "top_hits",
         }
     }
 
@@ -191,6 +196,7 @@ impl AggResult {
             "date_range" => Self::DateRange(Range::read(input, depth)?),
             "geo_distance" => Self::GeoDistance(Range::read(input, depth)?),
             "composite" => Self::Composite(Composite::read(input, depth)?),
+            "top_hits" => Self::TopHits(Box::new(TopHits::read(input)?)),
             other => return Err(Error::unsupported("an aggregation result", other)),
         })
     }
@@ -222,6 +228,7 @@ impl AggResult {
             Self::DateHistogram(v) => v.write(out, depth),
             Self::Range(v) | Self::DateRange(v) | Self::GeoDistance(v) => v.write(out, depth),
             Self::Composite(v) => v.write(out, depth),
+            Self::TopHits(v) => v.write(out),
         }
     }
 }

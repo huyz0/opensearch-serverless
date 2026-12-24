@@ -1,4 +1,16 @@
+import org.apache.lucene.search.FieldDoc;
+import org.apache.lucene.search.ScoreDoc;
+import org.apache.lucene.search.SortField;
+import org.apache.lucene.search.TopDocs;
+import org.apache.lucene.search.TopFieldDocs;
+import org.apache.lucene.search.TotalHits;
 import org.apache.lucene.util.BytesRef;
+import org.opensearch.common.lucene.search.TopDocsAndMaxScore;
+import org.opensearch.core.common.bytes.BytesArray;
+import org.opensearch.search.SearchHit;
+import org.opensearch.search.SearchHits;
+import org.opensearch.search.SearchSortValues;
+import org.opensearch.search.aggregations.metrics.InternalTopHits;
 import org.opensearch.common.Rounding;
 import org.opensearch.common.geo.GeoPoint;
 import org.opensearch.common.io.stream.BytesStreamOutput;
@@ -229,6 +241,29 @@ public final class AggsWireRecordings {
             k2, muls, missing, false, null)));
         line("composite.last_page", aggs(make("bucket.composite.InternalComposite", "comp", 10, List.of("n"), List.of(raw), List.of(),
             null, new int[] { 1 }, new MissingOrder[] { MissingOrder.FIRST }, true, null)));
+
+        // top_hits: by score with sources, and by a field sort with sort values.
+        SearchHit h1 = new SearchHit(3, "doc-3", null, null);
+        h1.score(2.5f);
+        h1.sourceRef(new BytesArray("{\"user\":\"kimchy\"}"));
+        SearchHit h2 = new SearchHit(7, "doc-7", null, null);
+        h2.score(1.25f);
+        InternalTopHits byScore = new InternalTopHits("top", 0, 2,
+            new TopDocsAndMaxScore(new TopDocs(new TotalHits(5, TotalHits.Relation.EQUAL_TO),
+                new ScoreDoc[] { new ScoreDoc(3, 2.5f), new ScoreDoc(7, 1.25f) }), 2.5f),
+            new SearchHits(new SearchHit[] { h1, h2 }, new TotalHits(5, TotalHits.Relation.EQUAL_TO), 2.5f), meta);
+        line("top_hits.score", aggs(byScore));
+        SortField[] sort = { new SortField("ts", SortField.Type.LONG, true) };
+        SearchHit s1 = new SearchHit(4, "doc-4", null, null);
+        s1.score(Float.NaN);
+        s1.sortValues(new SearchSortValues(new Object[] { 10L }, new DocValueFormat[] { raw }));
+        InternalTopHits bySort = new InternalTopHits("latest", 1, 1,
+            new TopDocsAndMaxScore(new TopFieldDocs(new TotalHits(9, TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO),
+                new FieldDoc[] { new FieldDoc(4, Float.NaN, new Object[] { 10L }) }, sort), Float.NaN),
+            new SearchHits(new SearchHit[] { s1 }, new TotalHits(9, TotalHits.Relation.GREATER_THAN_OR_EQUAL_TO), Float.NaN, sort, null, null),
+            null);
+        line("top_hits.sort", aggs(make("bucket.terms.StringTerms", "tags", BucketOrder.count(false), BucketOrder.count(false), null, raw, 25, false, 0L,
+            List.of(make("bucket.terms.StringTerms$Bucket", new BytesRef("red"), 1L, aggs(bySort), false, 0L, raw)), 0L, thresholds(1, 10))));
 
         // Nesting: terms > date_histogram > filter > avg.
         InternalAggregations leaf = aggs(make("bucket.filter.InternalFilter", "f", 2L,
