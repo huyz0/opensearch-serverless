@@ -1,0 +1,23 @@
+{
+ "request": {
+  "method": "GET",
+  "path": "/rig-a/_doc/7",
+  "node": 0,
+  "body": null
+ },
+ "status": 200,
+ "response": {
+  "_index": "rig-a",
+  "_id": "7",
+  "_version": 1,
+  "_seq_no": 5,
+  "_primary_term": 1,
+  "found": true,
+  "_source": {
+   "title": "stock rig doc 7",
+   "n": 7,
+   "tag": "t3",
+   "price": 10.5
+  }
+ }
+}

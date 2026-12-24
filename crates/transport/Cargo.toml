@@ -16,5 +16,8 @@ hmac = "=0.13.0"
 sha2 = "=0.11.1"
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 
+[dev-dependencies]
+oss-testkit = { workspace = true }
+
 [lints]
 workspace = true

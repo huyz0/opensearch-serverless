@@ -1,0 +1,18 @@
+{
+ "request": {
+  "method": "PUT",
+  "path": "/rig-a/_mapping",
+  "node": 0,
+  "body": {
+   "properties": {
+    "added": {
+     "type": "keyword"
+    }
+   }
+  }
+ },
+ "status": 200,
+ "response": {
+  "acknowledged": true
+ }
+}

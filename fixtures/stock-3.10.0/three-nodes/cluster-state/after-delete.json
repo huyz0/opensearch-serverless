@@ -1,0 +1,267 @@
+{
+ "blocks": {},
+ "cluster_manager_node": "JjNLZy1pQFqw9nHpeFO5FQ",
+ "cluster_name": "oss-stock-rig",
+ "cluster_uuid": "kT1-7dbhTvC6h1ePXm4itw",
+ "master_node": "JjNLZy1pQFqw9nHpeFO5FQ",
+ "metadata": {
+  "cluster_coordination": {
+   "last_accepted_config": [
+    "JjNLZy1pQFqw9nHpeFO5FQ",
+    "BAfz8kjtQ9yzbZAC_j3TaA",
+    "exKEk5JGR6-lveul9DBB4Q"
+   ],
+   "last_committed_config": [
+    "JjNLZy1pQFqw9nHpeFO5FQ",
+    "BAfz8kjtQ9yzbZAC_j3TaA",
+    "exKEk5JGR6-lveul9DBB4Q"
+   ],
+   "term": 1,
+   "voting_config_exclusions": []
+  },
+  "cluster_uuid": "kT1-7dbhTvC6h1ePXm4itw",
+  "cluster_uuid_committed": true,
+  "index-graveyard": {
+   "tombstones": [
+    {
+     "delete_date_in_millis": 1798147124390,
+     "index": {
+      "index_name": "rig-b",
+      "index_uuid": "IYdKDG8aQO-FDBhaA136Cg"
+     }
+    }
+   ]
+  },
+  "indices": {
+   "rig-a": {
+    "aliases": [],
+    "aliases_version": 1,
+    "in_sync_allocations": {
+     "0": [
+      "G2LPOqWpQa2MFxzwtCDZaQ",
+      "vyf8_QgDRiaFLkK9v17jIQ"
+     ],
+     "1": [
+      "PXoueKS3TZyuDZ6FhSpU6A",
+      "kRlKSOnjQWm-7IEl3QMq9Q"
+     ]
+    },
+    "ingestion_status": {
+     "is_paused": false
+    },
+    "mapping_version": 3,
+    "mappings": {
+     "_doc": {
+      "properties": {
+       "added": {
+        "type": "keyword"
+       },
+       "fresh_field": {
+        "type": "long"
+       },
+       "n": {
+        "type": "long"
+       },
+       "price": {
+        "type": "double"
+       },
+       "tag": {
+        "type": "keyword"
+       },
+       "title": {
+        "type": "text"
+       }
+      }
+     }
+    },
+    "primary_terms": {
+     "0": 1,
+     "1": 1
+    },
+    "primary_terms_map": {
+     "0": 1,
+     "1": 1
+    },
+    "rollover_info": {},
+    "routing_num_shards": 1024,
+    "settings": {
+     "index": {
+      "creation_date": "1798147120292",
+      "number_of_replicas": "1",
+      "number_of_shards": "2",
+      "provided_name": "rig-a",
+      "replication": {
+       "type": "DOCUMENT"
+      },
+      "uuid": "m6OcjEP5ROWBcUdQtM2gYg",
+      "version": {
+       "created": "137317827"
+      }
+     }
+    },
+    "settings_version": 1,
+    "split_shards_metadata": {
+     "active_shard_ids": [
+      0,
+      1
+     ],
+     "max_shard_id": 1,
+     "num_of_root_shards": 2,
+     "parent_to_child_shards": {},
+     "root_shards_to_all_children": {}
+    },
+    "state": "open",
+    "system": false,
+    "version": 7
+   }
+  },
+  "templates": {}
+ },
+ "nodes": {
+  "BAfz8kjtQ9yzbZAC_j3TaA": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "ZBd2d_1FR5CxgpJiqrCZTw",
+   "name": "stock-2",
+   "transport_address": "127.0.0.1:19402"
+  },
+  "JjNLZy1pQFqw9nHpeFO5FQ": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "0XKQvXn4ThicjIXOuAU6aQ",
+   "name": "stock-1",
+   "transport_address": "127.0.0.1:19401"
+  },
+  "exKEk5JGR6-lveul9DBB4Q": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "dERYD9WwQFON2CVIP_jRjg",
+   "name": "stock-0",
+   "transport_address": "127.0.0.1:19400"
+  }
+ },
+ "routing_nodes": {
+  "nodes": {
+   "BAfz8kjtQ9yzbZAC_j3TaA": [
+    {
+     "allocation_id": {
+      "id": "G2LPOqWpQa2MFxzwtCDZaQ"
+     },
+     "index": "rig-a",
+     "node": "BAfz8kjtQ9yzbZAC_j3TaA",
+     "primary": true,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 0,
+     "state": "STARTED"
+    }
+   ],
+   "JjNLZy1pQFqw9nHpeFO5FQ": [
+    {
+     "allocation_id": {
+      "id": "PXoueKS3TZyuDZ6FhSpU6A"
+     },
+     "index": "rig-a",
+     "node": "JjNLZy1pQFqw9nHpeFO5FQ",
+     "primary": true,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 1,
+     "state": "STARTED"
+    }
+   ],
+   "exKEk5JGR6-lveul9DBB4Q": [
+    {
+     "allocation_id": {
+      "id": "vyf8_QgDRiaFLkK9v17jIQ"
+     },
+     "index": "rig-a",
+     "node": "exKEk5JGR6-lveul9DBB4Q",
+     "primary": false,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 0,
+     "state": "STARTED"
+    },
+    {
+     "allocation_id": {
+      "id": "kRlKSOnjQWm-7IEl3QMq9Q"
+     },
+     "index": "rig-a",
+     "node": "exKEk5JGR6-lveul9DBB4Q",
+     "primary": false,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 1,
+     "state": "STARTED"
+    }
+   ]
+  },
+  "unassigned": []
+ },
+ "routing_table": {
+  "indices": {
+   "rig-a": {
+    "shards": {
+     "0": [
+      {
+       "allocation_id": {
+        "id": "G2LPOqWpQa2MFxzwtCDZaQ"
+       },
+       "index": "rig-a",
+       "node": "BAfz8kjtQ9yzbZAC_j3TaA",
+       "primary": true,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 0,
+       "state": "STARTED"
+      },
+      {
+       "allocation_id": {
+        "id": "vyf8_QgDRiaFLkK9v17jIQ"
+       },
+       "index": "rig-a",
+       "node": "exKEk5JGR6-lveul9DBB4Q",
+       "primary": false,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 0,
+       "state": "STARTED"
+      }
+     ],
+     "1": [
+      {
+       "allocation_id": {
+        "id": "PXoueKS3TZyuDZ6FhSpU6A"
+       },
+       "index": "rig-a",
+       "node": "JjNLZy1pQFqw9nHpeFO5FQ",
+       "primary": true,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 1,
+       "state": "STARTED"
+      },
+      {
+       "allocation_id": {
+        "id": "kRlKSOnjQWm-7IEl3QMq9Q"
+       },
+       "index": "rig-a",
+       "node": "exKEk5JGR6-lveul9DBB4Q",
+       "primary": false,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 1,
+       "state": "STARTED"
+      }
+     ]
+    }
+   }
+  }
+ },
+ "state_uuid": "iXbY1aOBSgam698CoKnF5g",
+ "version": 17
+}

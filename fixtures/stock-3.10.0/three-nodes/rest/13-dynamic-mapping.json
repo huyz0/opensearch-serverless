@@ -1,0 +1,27 @@
+{
+ "request": {
+  "method": "PUT",
+  "path": "/rig-a/_doc/dyn?refresh=true",
+  "node": 0,
+  "body": {
+   "title": "dynamic",
+   "n": 999,
+   "fresh_field": 3
+  }
+ },
+ "status": 201,
+ "response": {
+  "_index": "rig-a",
+  "_id": "dyn",
+  "_version": 1,
+  "result": "created",
+  "forced_refresh": true,
+  "_shards": {
+   "total": 2,
+   "successful": 2,
+   "failed": 0
+  },
+  "_seq_no": 19,
+  "_primary_term": 1
+ }
+}

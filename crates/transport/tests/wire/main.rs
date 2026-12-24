@@ -30,6 +30,7 @@ mod reader;
 mod redelivery;
 mod silent_peer;
 mod stale_socket;
+mod stock_recording;
 mod stream;
 mod support;
 mod tail;

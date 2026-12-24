@@ -1,0 +1,215 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/rig-a/_search",
+  "node": 0,
+  "body": {
+   "size": 3,
+   "query": {
+    "match": {
+     "title": "rig"
+    }
+   },
+   "sort": [
+    {
+     "n": "desc"
+    }
+   ],
+   "aggs": {
+    "tags": {
+     "terms": {
+      "field": "tag"
+     },
+     "aggs": {
+      "avg_price": {
+       "avg": {
+        "field": "price"
+       }
+      }
+     }
+    },
+    "hist": {
+     "histogram": {
+      "field": "n",
+      "interval": 10
+     }
+    },
+    "price_stats": {
+     "stats": {
+      "field": "price"
+     }
+    },
+    "ranges": {
+     "range": {
+      "field": "n",
+      "ranges": [
+       {
+        "to": 10
+       },
+       {
+        "from": 10,
+        "to": 30
+       },
+       {
+        "from": 30
+       }
+      ]
+     }
+    },
+    "uniq": {
+     "cardinality": {
+      "field": "tag"
+     }
+    }
+   }
+  }
+ },
+ "status": 200,
+ "response": {
+  "took": 295,
+  "timed_out": false,
+  "_shards": {
+   "total": 2,
+   "successful": 2,
+   "skipped": 0,
+   "failed": 0
+  },
+  "hits": {
+   "total": {
+    "value": 40,
+    "relation": "eq"
+   },
+   "max_score": null,
+   "hits": [
+    {
+     "_index": "rig-a",
+     "_id": "39",
+     "_score": null,
+     "_source": {
+      "title": "stock rig doc 39",
+      "n": 39,
+      "tag": "t3",
+      "price": 58.5
+     },
+     "sort": [
+      39
+     ]
+    },
+    {
+     "_index": "rig-a",
+     "_id": "38",
+     "_score": null,
+     "_source": {
+      "title": "stock rig doc 38",
+      "n": 38,
+      "tag": "t2",
+      "price": 57.0
+     },
+     "sort": [
+      38
+     ]
+    },
+    {
+     "_index": "rig-a",
+     "_id": "37",
+     "_score": null,
+     "_source": {
+      "title": "stock rig doc 37",
+      "n": 37,
+      "tag": "t1",
+      "price": 55.5
+     },
+     "sort": [
+      37
+     ]
+    }
+   ]
+  },
+  "aggregations": {
+   "hist": {
+    "buckets": [
+     {
+      "key": 0.0,
+      "doc_count": 10
+     },
+     {
+      "key": 10.0,
+      "doc_count": 10
+     },
+     {
+      "key": 20.0,
+      "doc_count": 10
+     },
+     {
+      "key": 30.0,
+      "doc_count": 10
+     }
+    ]
+   },
+   "ranges": {
+    "buckets": [
+     {
+      "key": "*-10.0",
+      "to": 10.0,
+      "doc_count": 10
+     },
+     {
+      "key": "10.0-30.0",
+      "from": 10.0,
+      "to": 30.0,
+      "doc_count": 20
+     },
+     {
+      "key": "30.0-*",
+      "from": 30.0,
+      "doc_count": 10
+     }
+    ]
+   },
+   "uniq": {
+    "value": 4
+   },
+   "price_stats": {
+    "count": 40,
+    "min": 0.0,
+    "max": 58.5,
+    "avg": 29.25,
+    "sum": 1170.0
+   },
+   "tags": {
+    "doc_count_error_upper_bound": 0,
+    "sum_other_doc_count": 0,
+    "buckets": [
+     {
+      "key": "t0",
+      "doc_count": 10,
+      "avg_price": {
+       "value": 27.0
+      }
+     },
+     {
+      "key": "t1",
+      "doc_count": 10,
+      "avg_price": {
+       "value": 28.5
+      }
+     },
+     {
+      "key": "t2",
+      "doc_count": 10,
+      "avg_price": {
+       "value": 30.0
+      }
+     },
+     {
+      "key": "t3",
+      "doc_count": 10,
+      "avg_price": {
+       "value": 31.5
+      }
+     }
+    ]
+   }
+  }
+ }
+}
