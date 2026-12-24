@@ -279,6 +279,21 @@ mod tests {
     }
 
     #[test]
+    fn values_at_the_java_bounds_are_accepted() {
+        let settings = CoordinationSettings::from_pairs([
+            ("cluster.fault_detection.leader_check.interval", "100ms"),
+            ("cluster.fault_detection.leader_check.timeout", "60s"),
+            ("cluster.fault_detection.follower_check.timeout", "1ms"),
+            ("cluster.fault_detection.follower_check.retry_count", "1"),
+        ])
+        .unwrap();
+        assert_eq!(settings.leader_check.interval, 100);
+        assert_eq!(settings.leader_check.timeout, 60_000);
+        assert_eq!(settings.follower_check.timeout, 1);
+        assert_eq!(settings.follower_check.retry_count, 1);
+    }
+
+    #[test]
     fn time_values_parse_as_the_java_does() {
         assert_eq!(parse_time("0"), Ok(0));
         assert_eq!(parse_time(" 3S "), Ok(3_000));

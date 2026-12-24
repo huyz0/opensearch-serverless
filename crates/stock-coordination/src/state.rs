@@ -205,6 +205,7 @@ mod tests {
             (3, 0, 0)
         );
         assert!(join.targets(&node("m1")));
+        assert!(!join.targets(&node("m2")));
         assert_eq!(state.current_term(), 3);
         let refused = state
             .handle_start_join(&node("r1"), &node("m2"), 3)

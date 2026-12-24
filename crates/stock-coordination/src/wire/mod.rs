@@ -26,7 +26,7 @@ use oss_transport::stream::{Input, Output};
 
 /// The largest coordination message other than a cluster state this crate
 /// writes: a peers list of a few thousand nodes fits.
-pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_MESSAGE_BYTES: usize = 4_194_304; // 4 MiB
 
 /// Writes one message with `write` into a new buffer of at most `limit`
 /// bytes.

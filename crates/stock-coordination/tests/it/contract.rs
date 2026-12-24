@@ -160,5 +160,8 @@ fn a_state_past_the_hosts_limit_is_refused() {
     .unwrap();
     let refused = ask(&mut f, VALIDATE_JOIN, &plain).0.unwrap_err();
     assert!(refused.message.starts_with("failed to read the request"));
+    // A state of exactly the limit is read.
+    f.set_state_limit(big.bytes().len());
+    ask(&mut f, VALIDATE_JOIN, &plain).0.unwrap();
     assert_eq!(f.accepted().version, 0);
 }

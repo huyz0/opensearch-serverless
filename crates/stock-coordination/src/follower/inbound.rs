@@ -18,7 +18,7 @@ use crate::wire::{
 /// The largest cluster state accepted, once inflated, unless the host
 /// sets another with [`Follower::set_state_limit`]. A stock cluster of
 /// thousands of indices publishes tens of megabytes.
-pub const MAX_STATE_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_STATE_BYTES: usize = 536_870_912; // 512 MiB
 
 impl<A: Applier> Follower<A> {
     /// A request for `action` arrived with `body`. Its answer comes back as

@@ -313,4 +313,7 @@ exclude_re = [
     # `emit` only writes the finished line to standard error, which a test
     # cannot read back; the line it writes is built by `build_line`, tested.
     "crates/obs/src/log.rs:.*replace emit with \\(\\)",
+    # At an equal term `handle_start_join` refuses and changes nothing, and
+    # the refusal is dropped, so the guard only saves building its message.
+    "crates/stock-coordination/src/follower/mod.rs:.*replace < with <= in Follower<A>::ensure_term_at_least",
 ]

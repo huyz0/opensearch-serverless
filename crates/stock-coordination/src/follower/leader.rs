@@ -66,7 +66,8 @@ impl LeaderChecker {
         self.wake(local, settings, now, out)
     }
 
-    /// Sends the check that is due.
+    /// Sends the check, if one is scheduled: the follower calls this only
+    /// once [`LeaderChecker::next_wake`] is due.
     pub(crate) fn wake(
         &mut self,
         local: &DiscoveryNode,
@@ -77,7 +78,7 @@ impl LeaderChecker {
         let Some(check) = self.current.as_mut() else {
             return Verdict::Fine;
         };
-        if check.next_at.is_none_or(|at| at > now) {
+        if check.next_at.is_none() {
             return Verdict::Fine;
         }
         check.next_at = None;
