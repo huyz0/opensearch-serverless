@@ -275,6 +275,8 @@ CASES = [
      {"crates/node/src/fresh.rs": "let m = lookup(\"serverless.node.coordination\");\n"}),
     (["check-mode-branches.py"], "stock-only code outside the profile",
      {"crates/node/src/fresh.rs": "#[cfg(feature = \"stock\")]\nfn join() {}\n"}),
+    (["check-mode-branches.py"], "serverless-only code that a stock build leaves out",
+     {"crates/node/src/fresh.rs": "#[cfg(not(feature = \"stock\"))]\nfn extra_get() {}\n"}),
     (["check-mode-branches.py"], "an allowed file that no longer reads the mode",
      {"crates/node/src/write_log.rs": "fn quorum() {}\n"}),
     (["check-harness.py"], "check script nothing runs", {"scripts/check-orphan.py": ""}),

@@ -201,6 +201,12 @@ jobs:
           # shellcheck disable=SC2086
           cargo test --locked --all-features --doc $sel
 
+      # Every other test run builds --all-features, so code behind
+      # cfg(not(feature = "stock")) is tested only here (docs/adr/0218).
+      - name: request-count, idle and depth tests without the stock feature
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && (steps.changes.outputs.full == 'true' || contains(steps.changes.outputs.packages, '-p oss-node'))
+        run: python3 scripts/no-stock-tests.py
+
       # tools/torch-worker is its own workspace (docs/adr/0096), so the steps above never
       # build it: it runs here when the worker, its shared frame file or its fixture changed.
       - name: torch worker (fmt, clippy, tests on libtorch)

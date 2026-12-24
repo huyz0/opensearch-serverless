@@ -11,8 +11,9 @@ these are refused in shipping code: the identifiers `STORAGE_MODE_KEY` and
 `STORAGE_MODE`, the whole string literal `"index.serverless.storage.mode"`,
 calls of `on_node_disks(` or `off_hybrid(`, the named engines
 `EngineCaps::HYBRID` and `EngineCaps::EBS`, the whole literal
-`"serverless.node.coordination"`, and `cfg(feature = "stock")`. The last
-two are refused everywhere until the node profile that reads them exists.
+`"serverless.node.coordination"`, and `feature = "stock"` in any form
+(`cfg`, `cfg(not(...))`, `cfg(all(...))`, `cfg_attr`). The last two are
+refused everywhere until the node profile that reads them exists.
 
 The files allowed are the definition, the setting's create-time
 validation, and the descriptor decoding and write-log choice that still
@@ -39,7 +40,7 @@ PATTERNS = [
     (re.compile(r"\bEngineCaps::(?:HYBRID|EBS)\b"), "compares with a named engine", True),
     # No file may read these yet: the node profile that will is not built.
     (re.compile(r'"serverless\.node\.coordination"'), "reads the coordination mode", False),
-    (re.compile(r'cfg\(\s*feature\s*=\s*"stock"\s*\)'), "builds code only for stock mode", False),
+    (re.compile(r'\bfeature\s*=\s*"stock"'), "builds code for or without stock mode", False),
 ]
 # Where a mode may be read: the engine resolution, its re-export, the
 # setting's definition and create-time validation (the create route and
