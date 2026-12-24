@@ -1,0 +1,18 @@
+//! Stock OpenSearch's shard-level transport messages at wire 3.10.0.
+//!
+//! A Rust node in a stock cluster takes and sends these to Java nodes (ADR
+//! 0218). Each module decodes and encodes one family's request and
+//! response bodies, the part after the transport frame's variable header,
+//! byte for byte as the Java's `StreamInput` constructors and `writeTo` do.
+//! What is not ported is refused by name ([`Error::Unsupported`]).
+
+pub mod actions;
+pub mod aggs;
+pub mod bulk;
+pub mod common;
+pub mod error;
+pub mod get;
+pub mod search;
+pub mod shard;
+
+pub use error::Error;

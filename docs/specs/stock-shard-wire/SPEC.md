@@ -1,0 +1,45 @@
+# Stock shard wire: bulk and get (slice D1)
+
+## Serves
+
+Phase 2 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md): a Rust node in a stock cluster reads and writes the shard-level write and get messages Java nodes send. This spec covers slice D1; the search phases (D2) and aggregation results (D3) have their own specs in `docs/specs/stock-shard-wire-search/` and `docs/specs/stock-shard-wire-aggs/`, and code in this crate's `search/` and `aggs/` modules.
+
+## Change
+
+A new crate, `oss-stock-wire` (layer 2, sans-IO, depends only on `oss-transport`), with codecs at wire 3.10.0 (`WireVersion::SHELL`) for:
+
+- `indices:data/write/bulk[s]`, `[s][p]` and `[s][r]`: `BulkShardRequest` with its `ReplicatedWriteRequest` and `ReplicationRequest` fields, the `ConcreteShardRequest` (target allocation id, primary term) and `ConcreteReplicaRequest` (global checkpoint, max seq no of updates or deletes) wrappers, `BulkItemRequest` with `IndexRequest`, `DeleteRequest` and `UpdateRequest` items, `BulkShardResponse` with `BulkItemResponse` (index, delete and update results, failures) and `ReplicationResponse.ShardInfo`.
+- `indices:data/read/get[s]`: `GetRequest` and `GetResponse` (`GetResult`, `DocumentField`).
+- `indices:data/read/mget[shard][s]`: `MultiGetShardRequest` and `MultiGetShardResponse`.
+- The generic values (`StreamInput.readGenericValue`) those carry in fields, script params and source maps, for the common types; any other type id is refused by its number.
+
+Not changed: no wiring into `oss-node` (the stock-mode thread does that under the `stock` feature), no handler, no new action registered on any node. A serverless build does not compile this crate, and no request count changes.
+
+## Acceptance criteria
+
+- AC-1: every request and response recorded from stock 3.10.0's own classes (`tests/fixtures/`, written by `fixtures/stock-wire/ShardWireRecordings.java` against the 3.10.0 jars) decodes, and re-encodes to the same bytes. The set holds at least: a shard bulk with index (with and without routing, pipeline, if_seq_no, op type create), delete and update (doc, upsert, inline script) items, at `[s]`, `[s][p]` and `[s][r]` with primary responses set; a shard response with success, failure, noop and update-with-get items; a get request with routing, preference, stored fields, version and source filtering; get responses found (source and fields) and not found; an mget shard request of 3 items and a response with an item failure.
+- AC-2: typed values built in Rust (not decoded) encode to the recorded bytes for one row of each message type, so Java's own constructor reads what Rust writes.
+- AC-3: an unsupported variant is refused with `Error::Unsupported` naming it, never mis-decoded: an unknown `DocWriteRequest` type byte, an unknown generic value type id, an unknown `VersionType`, `OpType` or `RefreshPolicy` ordinal, and a stored script (a `Script` of type `stored`) in an update item.
+- AC-4: every proper prefix of every recording, and every single-byte change of the first 64 bytes of each, decodes to a value or an error, never a panic; a count larger than the bytes left is refused before anything is allocated for it.
+- AC-5: `scripts/check-port-map.py`, `scripts/check-layering.py`, `scripts/check-crate-layout.py` and `scripts/check-module-size.py` pass with the crate in the tree, every source file under 500 lines.
+
+## Test plan
+
+- AC-1, AC-2: `crates/stock-wire/tests/` reads each fixture row, decodes it, compares to the expected fields the recorder printed beside the bytes, and re-encodes. A wrong field order or a missed version gate fails the byte comparison.
+- AC-3: unit tests per refusal; each would otherwise read the next field from the wrong offset.
+- AC-4: a loop over prefixes and flips of every fixture.
+- AC-5: the tree checks.
+
+## S3 request budget
+
+Unchanged. The crate makes no store request and is not compiled into a serverless node.
+
+## Switch
+
+None for this slice: nothing calls the codecs yet. `oss-node` will depend on the crate only under its `stock` feature, off by default (ADR 0218, section 6).
+
+## Risks
+
+- **A version gate read wrong.** The recordings come from the 3.10.0 jars at 3.10.0's version, so a gate that differs fails AC-1. Other versions are out of scope: the transport accepts only `WireVersion::SHELL`.
+- **Generic values.** Java's `readGenericValue` has 30 type ids, some of them classes the Rust side has no meaning for (geo points, joda dates, `BytesRef`). Those are refused by id, so a document with such a field fails the get rather than answering a wrong value.
+- **Recording drift.** The fixtures are recorded from Java classes, not captured off a live node. Slice G's rig will replay them against a live 3.10.0 node; until then the jars stand in for the node.
