@@ -247,6 +247,46 @@ pub fn write_int_key(out: &mut Output<'_>, key: i32) -> Result<(), StateError> {
     Ok(out.int(key)?)
 }
 
+/// A map diff codec for `String` keys whose values change by
+/// [`CompleteDiff`] (`DiffableValueReader` over an `AbstractDiffable`).
+pub struct CompleteMapCodec<T> {
+    /// Reads a value.
+    pub read: fn(&mut Input<'_>) -> Result<T, StateError>,
+    /// Writes a value.
+    pub write: fn(&T, &mut Output<'_>) -> Result<(), StateError>,
+}
+
+impl<T: Clone> MapDiffCodec<String, T, CompleteDiff<T>> for CompleteMapCodec<T> {
+    fn read_key(&self, input: &mut Input<'_>) -> Result<String, StateError> {
+        read_string_key(input)
+    }
+    fn write_key(&self, out: &mut Output<'_>, key: &String) -> Result<(), StateError> {
+        write_string_key(out, key)
+    }
+    fn read_value(&self, input: &mut Input<'_>, _: &String) -> Result<T, StateError> {
+        (self.read)(input)
+    }
+    fn write_value(&self, out: &mut Output<'_>, value: &T) -> Result<(), StateError> {
+        (self.write)(value, out)
+    }
+    fn read_diff(&self, input: &mut Input<'_>, _: &String) -> Result<CompleteDiff<T>, StateError> {
+        CompleteDiff::read(input, |i| (self.read)(i))
+    }
+    fn write_diff(&self, out: &mut Output<'_>, diff: &CompleteDiff<T>) -> Result<(), StateError> {
+        diff.write(out, |o, v| (self.write)(v, o))
+    }
+    fn apply(&self, diff: &CompleteDiff<T>, before: Option<&T>) -> Result<T, StateError> {
+        match (&diff.0, before) {
+            (Some(after), _) => Ok(after.clone()),
+            (None, Some(before)) => Ok(before.clone()),
+            (None, None) => Err(StateError::mismatch(
+                "a map",
+                "an unchanged diff for a missing key",
+            )),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

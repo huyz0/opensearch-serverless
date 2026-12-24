@@ -11,3 +11,19 @@ src/wire/generic.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/s
 src/wire/settings.rs	port	server/src/main/java/org/opensearch/common/settings/Settings.java	readSettingsFromStream and writeSettingsToStream
 src/wire/generic_tests.rs	new		tests of src/wire/generic.rs
 src/custom_tests.rs	new		tests of src/custom.rs
+src/blocks.rs	port	server/src/main/java/org/opensearch/cluster/block/ClusterBlocks.java	and ClusterBlock.java; ClusterBlocks changes by complete diff
+src/nodes.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java	the node itself is oss_transport::node::DiscoveryNode
+src/state.rs	port	server/src/main/java/org/opensearch/cluster/ClusterState.java	readFrom, writeTo and ClusterStateDiff
+src/metadata/mod.rs	port	server/src/main/java/org/opensearch/cluster/metadata/Metadata.java	readFrom, writeTo and MetadataDiff
+src/metadata/index.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java	readFrom and writeTo
+src/metadata/index_diff.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java	IndexMetadataDiff
+src/metadata/parts.rs	port	server/src/main/java/org/opensearch/cluster/metadata/MappingMetadata.java	plus RolloverInfo.java, admin/indices/rollover conditions, Context.java, SplitShardsMetadata.java
+src/metadata/alias.rs	port	server/src/main/java/org/opensearch/cluster/metadata/AliasMetadata.java	plus common/compress/CompressedXContent.java
+src/metadata/coordination.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationMetadata.java	with VotingConfiguration and VotingConfigExclusion
+src/metadata/template.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexTemplateMetadata.java	
+src/routing/mod.rs	port	server/src/main/java/org/opensearch/cluster/routing/RoutingTable.java	plus IndexRoutingTable.java and IndexShardRoutingTable.java
+src/routing/shard.rs	port	server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java	plus UnassignedInfo.java and AllocationId.java
+src/routing/recovery.rs	port	server/src/main/java/org/opensearch/cluster/routing/RecoverySource.java	
+src/metadata/parts_tests.rs	new		tests of src/metadata/parts.rs
+src/metadata/index_diff_tests.rs	new		tests of src/metadata/index.rs and src/metadata/index_diff.rs
+src/routing/shard_tests.rs	new		tests of src/routing/shard.rs

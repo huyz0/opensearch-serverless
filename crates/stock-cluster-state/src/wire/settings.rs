@@ -32,11 +32,6 @@ pub enum SettingValue {
 pub struct Settings(pub Map<String, SettingValue>);
 
 impl Settings {
-    /// No settings.
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
     /// The single value of `key`, when it has one.
     pub fn get(&self, key: &str) -> Option<&str> {
         // ALLOC: none; the comparison borrows.
@@ -136,7 +131,7 @@ mod tests {
         assert_eq!(input.remaining(), 0);
         assert_eq!(settings.get("a"), Some("1"));
         assert_eq!(settings.get("b"), None);
-        assert_eq!(Settings::empty().get("a"), None);
+        assert_eq!(Settings::default().get("a"), None);
     }
 
     #[test]

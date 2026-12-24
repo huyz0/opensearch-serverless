@@ -31,7 +31,7 @@ The first PR lands the crate skeleton (errors, wire context, stream helpers, gen
 ## Test plan
 
 - AC-1 to AC-3: unit tests in each module (`wire`, `diff`, `custom`, `customs`, `ctx`); each would fail on a tag written as another, a map diff applied out of Java's order, or a lookup that falls back silently.
-- AC-4, AC-5: `tests/fixtures.rs` over bytes recorded from a stock 3.10.0 node (cluster state responses for full states, Java `ClusterState.diff(...).writeTo` for diffs), stored under `tests/fixtures/` with the recorder script beside them until the stock rig's recorder lands. A field read in the wrong order or a tag lost fails the byte comparison. The test registry decodes the customs those states carry (an empty cluster already holds the index graveyard) with a test-only codec, until the customs slice lands.
+- AC-4, AC-5: `tests/fixtures.rs` over bytes recorded from a stock 3.10.0 node (Java `ClusterState.writeTo` for full states, `ClusterState.diff(...).writeTo` for diffs), stored under `tests/fixtures/` with the recorder plugin beside them. A field read in the wrong order or a tag lost fails the byte comparison. The test registry decodes the customs those states carry (an empty cluster already holds the index graveyard) with a test-only codec, until the customs slice lands.
 - AC-6: `tests/fuzz.rs`, every prefix and every single-byte flip of each fixture.
 - AC-7: `scripts/check-port-map.py`.
 
@@ -45,5 +45,5 @@ None needed: built only under the `stock` Cargo feature (off by default) once a 
 
 ## Risks
 
-- A field Java writes only in states this slice did not record (a snapshot recovery source, a failure in `UnassignedInfo`) could be read wrong; the byte round trip on more recorded states reveals it. An unassigned failure is kept as its raw bytes and written back as read.
+- A field Java writes only in states this slice did not record (a snapshot recovery source, a failure in `UnassignedInfo`) could be read wrong; the byte round trip on more recorded states reveals it. An unassigned failure is kept as its raw bytes and written back as read, but only when `oss-transport`'s exception reader can find where it ends. It reads the 3.10.0 exception types with no fields of their own, which covers the usual `ALLOCATION_FAILED` causes (shard lock, recovery, engine creation); a failure whose chain holds a type with its own fields it does not know (`IllegalIndexShardStateException`, for one) is refused with the whole state.
 - A later 3.x changes a field's encoding: the version check refuses it until its fixtures are recorded.

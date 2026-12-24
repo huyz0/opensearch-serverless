@@ -7,6 +7,7 @@ use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
 use super::*;
+use crate::diff::MapDiff;
 
 /// A custom holding one int, under any name.
 #[derive(Debug, Clone, PartialEq)]
@@ -188,4 +189,63 @@ fn a_complete_custom_diff_carries_the_value_or_keeps_the_old_one() {
             .unwrap();
         assert_eq!(buf, bytes);
     }
+}
+
+#[test]
+fn boxed_customs_compare_by_content_and_scopes_name_their_java_interface() {
+    let one: Box<dyn Custom> = Box::new(Counter {
+        name: "counter",
+        value: 1,
+    });
+    let two: Box<dyn Custom> = Box::new(Counter {
+        name: "counter",
+        value: 2,
+    });
+    assert!(one == one.clone());
+    assert!(one != two);
+    assert_eq!(CustomScope::Metadata.java_name(), "Metadata.Custom");
+    assert_eq!(CustomScope::ClusterState.java_name(), "ClusterState.Custom");
+}
+
+#[test]
+fn a_customs_map_diff_writes_its_values_and_diffs_by_key() {
+    let registry = registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let codec = CustomsCodec {
+        scope: CustomScope::Metadata,
+        ctx: &ctx,
+    };
+    let counter = |value| -> Box<dyn Custom> {
+        Box::new(Counter {
+            name: "counter",
+            value,
+        })
+    };
+    let diff: MapDiff<String, Box<dyn Custom>, Box<dyn CustomDiff>> = MapDiff {
+        deletes: vec![],
+        diffs: vec![(
+            "counter".into(),
+            Box::new(CompleteCustomDiff(Some(counter(7)))),
+        )],
+        upserts: vec![("counter".into(), counter(5))],
+    };
+    let mut buf = Vec::new();
+    diff.write(&mut Output::new(&mut buf, 256), &codec).unwrap();
+    // No deletes; one diff (key, present, int 7); one upsert (key, int 5):
+    // values carry no name.
+    let key = [7u8, b'c', b'o', b'u', b'n', b't', b'e', b'r'];
+    let mut want = vec![0u8, 1];
+    want.extend(key);
+    want.extend([1, 0, 0, 0, 7, 1]);
+    want.extend(key);
+    want.extend([0, 0, 0, 5]);
+    assert_eq!(buf, want);
+    let back = MapDiff::read(&mut Input::new(&buf), &codec).unwrap();
+    let mut before = Map::new();
+    before.insert("counter".to_owned(), counter(1));
+    let after = back.apply(&before, &codec).unwrap();
+    assert!(after.get("counter").unwrap().eq_custom(&Counter {
+        name: "counter",
+        value: 5
+    }));
 }
