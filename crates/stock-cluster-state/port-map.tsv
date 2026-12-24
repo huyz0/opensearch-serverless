@@ -1,0 +1,13 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root; re-exports
+src/ctx.rs	new		the version and registry Java carries on the stream (StreamInput.getVersion, NamedWriteableAwareStreamInput)
+src/error.rs	new		Java throws IOException and IllegalArgumentException; Rust returns a typed error
+src/map.rs	new		Java HashMap and HashSet equality over an order-keeping vector, so values write back byte for byte
+src/custom.rs	port	server/src/main/java/org/opensearch/cluster/NamedDiffableValueSerializer.java	plus the NamedWriteableRegistry lookup for Metadata.Custom and ClusterState.Custom
+src/customs/mod.rs	port	server/src/main/java/org/opensearch/cluster/ClusterModule.java	getNamedWriteables: the customs registered; a stub until the customs slice
+src/diff.rs	port	server/src/main/java/org/opensearch/cluster/DiffableUtils.java	MapDiff and JdkMapDiff; CompleteDiff from AbstractDiffable.java
+src/wire/mod.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java	fixed-width, optional and array reads; StreamOutput.java for the writes
+src/wire/generic.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java	readGenericValue; writeGenericValue in StreamOutput.java
+src/wire/settings.rs	port	server/src/main/java/org/opensearch/common/settings/Settings.java	readSettingsFromStream and writeSettingsToStream
+src/wire/generic_tests.rs	new		tests of src/wire/generic.rs
+src/custom_tests.rs	new		tests of src/custom.rs

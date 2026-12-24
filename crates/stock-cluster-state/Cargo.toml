@@ -1,0 +1,15 @@
+[package]
+name = "oss-stock-cluster-state"
+description = "opensearch-serverless: stock OpenSearch's ClusterState and its 3.10.0 wire codec, full and diff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-transport = { workspace = true }
+
+[lints]
+workspace = true
