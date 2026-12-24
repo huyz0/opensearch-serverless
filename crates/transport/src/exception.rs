@@ -29,6 +29,19 @@ pub mod ids {
     pub const REMOTE_TRANSPORT: i32 = 103;
     /// `OpenSearchStatusException`.
     pub const STATUS: i32 = 145;
+    /// Registry ids at 3.10.0 whose class reads and writes nothing beyond
+    /// `OpenSearchException`'s own fields (its `StreamInput` constructor,
+    /// and each superclass's up to `OpenSearchException`, is only
+    /// `super(in)`): a version conflict (52), a missing document (29), a
+    /// mapping parse failure (126), an index not found (16) and the like.
+    /// Read in full, and written with no fields of their own.
+    pub const NO_OWN_FIELDS: [i32; 90] = [
+        0, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 16, 18, 19, 21, 25, 29, 31, 32, 33, 34, 35, 37, 38,
+        43, 44, 48, 52, 53, 56, 63, 65, 67, 68, 70, 74, 75, 77, 81, 86, 90, 91, 92, 98, 102, 104,
+        105, 106, 109, 111, 112, 113, 115, 116, 118, 121, 126, 128, 130, 131, 132, 135, 137, 140,
+        141, 144, 146, 147, 150, 151, 152, 153, 154, 156, 157, 158, 159, 160, 161, 164, 165, 167,
+        168, 169, 170, 172, 173, 174, 176, 178,
+    ];
 }
 
 /// The stream's key for `OpenSearchRejectedExecutionException`.
@@ -230,6 +243,7 @@ impl RemoteException {
                 out.optional_string(self.action.as_deref())
             }
             Some(ExceptionKind::OpenSearch(ids::TRANSPORT)) => Ok(()),
+            Some(ExceptionKind::OpenSearch(id)) if ids::NO_OWN_FIELDS.contains(&id) => Ok(()),
             _ => Err(WireError::malformed(
                 WHAT,
                 "an OpenSearch exception this writer does not write",
@@ -312,6 +326,7 @@ fn read_at(
                 out.action = input.optional_string(WHAT)?;
             }
             ids::TRANSPORT => {}
+            id if ids::NO_OWN_FIELDS.contains(&id) => {}
             _ => {
                 // Its own fields follow, unknown here: nothing after them can be found.
                 *stopped = true;

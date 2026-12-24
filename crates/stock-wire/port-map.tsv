@@ -3,12 +3,19 @@ src/lib.rs	new		crate root: module list and re-exports
 src/error.rs	new		one error for the crate: a wire failure, or a variant not ported named as stock names it
 src/actions.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the [p] and [r] suffixes, and the [s] suffix of TransportSingleShardAction and TransportShardBulkAction
 src/shard.rs	port	libs/core/src/main/java/org/opensearch/core/index/shard/ShardId.java@3.10.0	with Index.java: the stream constructors, writeTo, and the optional form
-src/common.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readTimeValue and StreamOutput.writeTimeValue
+src/common.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readTimeValue, readOptionalStringArray and their writers, with FetchSourceContext and a guarded enum byte
 src/generic.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java@3.10.0	readGenericValue and StreamOutput.writeGenericValue for the core type ids; registry type ids and the semver range refused
 src/generic_tests.rs	new		unit tests of generic.rs, split for size
 src/document.rs	port	server/src/main/java/org/opensearch/common/document/DocumentField.java@3.10.0	the stream constructor and writeTo
+src/exception.rs	new		an exception inside a message read through oss_transport's readException port and kept as its bytes, so a message re-encodes as Java wrote it
 src/format.rs	port	server/src/main/java/org/opensearch/search/DocValueFormat.java@3.10.0	the core formats as named writeables, with SearchModule.registerValueFormats' names
-src/bulk/mod.rs	new		module root for the shard bulk family and its action names; codecs follow in their own files
-src/get/mod.rs	new		module root for the get and multi-get family and its action names; codecs follow in their own files
+src/bulk/mod.rs	new		module root for the shard bulk family, its re-exports and its action names
+src/bulk/replication.rs	port	server/src/main/java/org/opensearch/action/support/replication/ReplicationRequest.java@3.10.0	with ReplicatedWriteRequest (refresh policy), ReplicationResponse.ShardInfo and its Failure, and TransportReplicationAction's ConcreteShardRequest and ConcreteReplicaRequest
+src/bulk/item.rs	port	server/src/main/java/org/opensearch/action/DocWriteRequest.java@3.10.0	readDocumentRequest and writeDocumentRequestThin, with IndexRequest, DeleteRequest, UpdateRequest (InstanceShardOperationRequest's thin form) and Script; ExtraFieldValues refused
+src/bulk/request.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkShardRequest.java@3.10.0	with BulkItemRequest's thin form; a shard bulk with no shard id refused
+src/bulk/response.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkShardResponse.java@3.10.0	with BulkItemResponse's thin form and Failure, DocWriteResponse, IndexResponse, DeleteResponse and UpdateResponse
+src/get/mod.rs	new		module root for the get and multi-get family, its re-exports and its action names
+src/get/request.rs	port	server/src/main/java/org/opensearch/action/get/GetRequest.java@3.10.0	with SingleShardRequest, MultiGetShardRequest, MultiGetRequest.Item, MultiGetShardResponse and MultiGetResponse.Failure
+src/get/result.rs	port	server/src/main/java/org/opensearch/index/get/GetResult.java@3.10.0	GetResult, which GetResponse writes alone
 src/search/mod.rs	new		module root for the search shard phases; codecs follow in their own files
 src/aggs/mod.rs	new		module root for aggregation results, with the InternalAggregations entry point search results call, refusing until ported

@@ -1,7 +1,8 @@
 //! Small values every shard message carries.
 //!
 //! Ported from `libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java`
-//! and `StreamOutput.java` at 3.10.0: `readTimeValue` and `writeTimeValue`.
+//! and `StreamOutput.java` at 3.10.0 (`readTimeValue`, `readOptionalStringArray`
+//! and their writers), and `server/src/main/java/org/opensearch/search/fetch/subphase/FetchSourceContext.java`.
 
 use oss_transport::stream::{Input, Output};
 
@@ -54,6 +55,116 @@ impl TimeValue {
     }
 }
 
+/// `readOptionalStringArray`: a flag, then a string array.
+///
+/// # Errors
+///
+/// As [`Input::string_array`].
+pub fn read_optional_strings(
+    input: &mut Input<'_>,
+    what: &'static str,
+) -> Result<Option<Vec<String>>, Error> {
+    if input.bool(what)? {
+        Ok(Some(input.string_array(what)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// `writeOptionalStringArray`.
+///
+/// # Errors
+///
+/// Past the writer's limit.
+pub fn write_optional_strings(
+    out: &mut Output<'_>,
+    values: Option<&[String]>,
+) -> Result<(), Error> {
+    match values {
+        None => out.bool(false)?,
+        Some(values) => {
+            out.bool(true)?;
+            write_strings(out, values)?;
+        }
+    }
+    Ok(())
+}
+
+/// `writeStringArray` over owned strings.
+///
+/// # Errors
+///
+/// Past the writer's limit.
+pub fn write_strings(out: &mut Output<'_>, values: &[String]) -> Result<(), Error> {
+    out.count(values.len())?;
+    values.iter().try_for_each(|value| out.string(value))?;
+    Ok(())
+}
+
+/// A byte that names one of `count` enum constants (an ordinal or a wire
+/// id from 0), or a refusal naming `what` and the byte.
+///
+/// # Errors
+///
+/// [`Error::Unsupported`] for a byte at or past `count`.
+pub fn read_enum_byte(input: &mut Input<'_>, what: &'static str, count: u8) -> Result<u8, Error> {
+    let value = input.byte(what)?;
+    if value >= count {
+        return Err(Error::unsupported(
+            what,
+            i8::from_be_bytes([value]).to_string(),
+        ));
+    }
+    Ok(value)
+}
+
+/// What source a get or a search fetches (`FetchSourceContext`): whether
+/// to fetch it, and the include and exclude patterns.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FetchSource {
+    /// Whether the source is fetched at all.
+    pub fetch: bool,
+    /// Include patterns.
+    pub includes: Vec<String>,
+    /// Exclude patterns.
+    pub excludes: Vec<String>,
+}
+
+impl FetchSource {
+    /// `readOptionalWriteable(FetchSourceContext::new)`.
+    ///
+    /// # Errors
+    ///
+    /// As the stream reads.
+    pub fn read_optional(input: &mut Input<'_>) -> Result<Option<Self>, Error> {
+        let what = "a fetch source context";
+        if !input.bool(what)? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            fetch: input.bool(what)?,
+            includes: input.string_array(what)?,
+            excludes: input.string_array(what)?,
+        }))
+    }
+
+    /// `writeOptionalWriteable(fetchSourceContext)`.
+    ///
+    /// # Errors
+    ///
+    /// Past the writer's limit.
+    pub fn write_optional(value: Option<&Self>, out: &mut Output<'_>) -> Result<(), Error> {
+        let Some(value) = value else {
+            out.bool(false)?;
+            return Ok(());
+        };
+        out.bool(true)?;
+        out.bool(value.fetch)?;
+        write_strings(out, &value.includes)?;
+        write_strings(out, &value.excludes)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +186,41 @@ mod tests {
             Error::malformed("a time unit", "past the last unit")
         );
         assert_eq!(TimeValue::read(&mut Input::new(&[0, 6])).unwrap().unit, 6);
+    }
+
+    #[test]
+    fn small_values_round_trip_and_refuse_unknown_constants() {
+        let mut buf = Vec::new();
+        let mut out = Output::new(&mut buf, 1 << 10);
+        let fetch = FetchSource {
+            fetch: true,
+            includes: vec!["a*".to_owned()],
+            excludes: vec![],
+        };
+        FetchSource::write_optional(Some(&fetch), &mut out).unwrap();
+        FetchSource::write_optional(None, &mut out).unwrap();
+        write_optional_strings(&mut out, Some(&["x".to_owned()])).unwrap();
+        write_optional_strings(&mut out, None).unwrap();
+        let mut input = Input::new(&buf);
+        assert_eq!(FetchSource::read_optional(&mut input).unwrap(), Some(fetch));
+        assert_eq!(FetchSource::read_optional(&mut input).unwrap(), None);
+        assert_eq!(
+            read_optional_strings(&mut input, "x").unwrap(),
+            Some(vec!["x".to_owned()])
+        );
+        assert_eq!(read_optional_strings(&mut input, "x").unwrap(), None);
+        assert_eq!(input.remaining(), 0);
+        assert_eq!(
+            read_enum_byte(&mut Input::new(&[2]), "a version type", 3).unwrap(),
+            2
+        );
+        assert_eq!(
+            read_enum_byte(&mut Input::new(&[3]), "a version type", 3).unwrap_err(),
+            Error::unsupported("a version type", "3")
+        );
+        assert_eq!(
+            read_enum_byte(&mut Input::new(&[0xff]), "a version type", 3).unwrap_err(),
+            Error::unsupported("a version type", "-1")
+        );
     }
 }
