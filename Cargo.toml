@@ -26,6 +26,7 @@ members = [
     "crates/meta",
     "crates/cluster",
     "crates/stock-cluster-state",
+    "crates/stock-coordination",
     "crates/transport",
     "crates/stock-wire",
     "crates/coordinator",
@@ -85,6 +86,7 @@ oss-replication = { path = "crates/replication" }
 oss-stock-wire = { path = "crates/stock-wire" }
 oss-meta = { path = "crates/meta" }
 oss-cluster = { path = "crates/cluster" }
+oss-stock-coordination = { path = "crates/stock-coordination" }
 oss-transport = { path = "crates/transport" }
 oss-rest = { path = "crates/rest" }
 oss-doc = { path = "crates/doc" }

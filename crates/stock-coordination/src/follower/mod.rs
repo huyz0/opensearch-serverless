@@ -1,0 +1,385 @@
+//! The follower: `Coordinator` for a node that is never elected cluster
+//! manager, as a sans-IO state machine.
+//!
+//! The host feeds it what happens (a request, a call's answer, a
+//! connection made or lost, a committed state applied, the time) and
+//! drains the [`Effect`]s it asks for (connect, send, reply, apply). Time
+//! is milliseconds the host supplies; the follower never reads a clock, so
+//! a simulation replays exactly.
+
+mod calls;
+pub(crate) mod inbound;
+mod leader;
+mod outbox;
+mod peers;
+
+use std::collections::BTreeMap;
+
+use oss_transport::node::{DiscoveryNode, TransportAddress};
+
+use crate::applier::Applier;
+use crate::settings::{CoordinationSettings, Millis};
+use crate::state::{Accepted, CoordinationState};
+use crate::wire::{Join, JoinRequest, Rejection};
+use leader::LeaderChecker;
+use outbox::Outbox;
+use peers::{Ctx, PeerFinder};
+
+/// A request the host received, named so its reply can be matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestId(pub u64);
+
+/// A call the follower made, named so its answer can be matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CallId(pub u64);
+
+/// The follower's mode. It never leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Looking for a cluster manager.
+    Candidate,
+    /// Following one.
+    Follower,
+}
+
+/// Why a call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallFailure {
+    /// The connection to the node is gone, or could not be made
+    /// (`ConnectTransportException`, `NodeDisconnectedException`).
+    Disconnected,
+    /// No answer before the call's deadline. The follower raises this
+    /// itself from [`Follower::tick`].
+    TimedOut,
+    /// The node refused this one as unhealthy
+    /// (`NodeHealthCheckFailureException`).
+    Unhealthy,
+    /// Any other failure the node answered.
+    Remote(Rejection),
+}
+
+/// What the follower asks of its host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Connect to the address and handshake; report
+    /// [`Follower::connected`] or [`Follower::connect_failed`].
+    Connect {
+        /// Where.
+        address: TransportAddress,
+    },
+    /// Send a request; report its answer to [`Follower::answered`].
+    Send {
+        /// The call.
+        call: CallId,
+        /// To whom.
+        to: DiscoveryNode,
+        /// The action name.
+        action: &'static str,
+        /// The request's bytes.
+        body: Vec<u8>,
+    },
+    /// Answer a request: the response's bytes (empty for
+    /// `TransportResponse.Empty`) or the failure.
+    Reply {
+        /// The request answered.
+        request: RequestId,
+        /// The answer.
+        result: Result<Vec<u8>, Rejection>,
+    },
+    /// Apply the applier's last accepted state, now committed; report
+    /// [`Follower::applied`] when done, and the commit is answered then.
+    Apply {
+        /// The commit request.
+        request: RequestId,
+        /// The committed term.
+        term: i64,
+        /// The committed version.
+        version: i64,
+        /// Whether a manager is known: when not (a candidate), the state is
+        /// applied with the no-cluster-manager block.
+        manager_known: bool,
+    },
+    /// The mode or the manager followed changed.
+    Mode {
+        /// The new mode.
+        mode: Mode,
+        /// The manager followed.
+        leader: Option<DiscoveryNode>,
+    },
+}
+
+/// The most joins in flight at once (`pendingOutgoingJoins`).
+const MAX_PENDING_JOINS: usize = 64;
+
+/// The follower.
+#[derive(Debug)]
+pub struct Follower<A: Applier> {
+    local: DiscoveryNode,
+    settings: CoordinationSettings,
+    applier: A,
+    state: CoordinationState,
+    mode: Option<Mode>,
+    last_known_leader: Option<DiscoveryNode>,
+    last_join: Option<Join>,
+    accepted_managers: Vec<DiscoveryNode>,
+    peers: PeerFinder,
+    checker: LeaderChecker,
+    out: Outbox,
+    pending_joins: BTreeMap<u64, (String, JoinRequest)>,
+    next_join: u64,
+    now: Millis,
+}
+
+impl<A: Applier> Follower<A> {
+    /// A follower for `local`, probing `seeds` (`discovery.seed_hosts`,
+    /// resolved by the host). Call [`Follower::start`] to begin.
+    pub fn new(
+        local: DiscoveryNode,
+        settings: CoordinationSettings,
+        seeds: Vec<TransportAddress>,
+        applier: A,
+    ) -> Self {
+        let peers = PeerFinder::new(local.address.clone(), seeds);
+        Self {
+            local,
+            settings,
+            applier,
+            state: CoordinationState::default(),
+            mode: None,
+            last_known_leader: None,
+            last_join: None,
+            accepted_managers: Vec::new(),
+            peers,
+            checker: LeaderChecker::default(),
+            out: Outbox::default(),
+            pending_joins: BTreeMap::new(),
+            next_join: 0,
+            now: 0,
+        }
+    }
+
+    /// `startInitialJoin`: become a candidate and look for the manager.
+    pub fn start(&mut self, now: Millis) {
+        self.now = now;
+        self.become_candidate();
+    }
+
+    /// Replaces the seed addresses, as a re-resolved `discovery.seed_hosts`.
+    pub fn set_seeds(&mut self, seeds: Vec<TransportAddress>) {
+        self.peers.set_seeds(seeds);
+    }
+
+    /// The next effect to perform, oldest first.
+    pub fn poll(&mut self) -> Option<Effect> {
+        self.out.pop()
+    }
+
+    /// When [`Follower::tick`] next has work: a peer-finder round, a leader
+    /// check, or a call's deadline.
+    pub fn next_wake(&self) -> Option<Millis> {
+        [
+            self.peers.next_wake(),
+            self.checker.next_wake(),
+            self.out.next_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// The time moved to `now`: fail calls past their deadline, run what is
+    /// due.
+    pub fn tick(&mut self, now: Millis) {
+        self.now = self.now.max(now);
+        for purpose in self.out.expired(self.now) {
+            self.call_failed(purpose, CallFailure::TimedOut);
+        }
+        if self.peers.next_wake().is_some_and(|at| at <= self.now) {
+            let mut ctx = Ctx {
+                now: self.now,
+                local: &self.local,
+                settings: &self.settings,
+                out: &mut self.out,
+            };
+            self.peers.wake_up(&mut ctx);
+        }
+        if self.checker.next_wake().is_some_and(|at| at <= self.now) {
+            let verdict = self.checker.wake(
+                &self.local,
+                &self.settings.leader_check,
+                self.now,
+                &mut self.out,
+            );
+            self.on_verdict(verdict);
+        }
+    }
+
+    /// The host connected to `address` and the handshake named `node`.
+    pub fn connected(&mut self, now: Millis, address: &TransportAddress, node: DiscoveryNode) {
+        self.now = self.now.max(now);
+        let mut ctx = Ctx {
+            now: self.now,
+            local: &self.local,
+            settings: &self.settings,
+            out: &mut self.out,
+        };
+        self.peers.connected(address, node, &mut ctx);
+    }
+
+    /// The host could not connect to `address`.
+    pub fn connect_failed(&mut self, now: Millis, address: &TransportAddress) {
+        self.now = self.now.max(now);
+        self.peers.connect_failed(address);
+    }
+
+    /// The connection to `node` dropped (`onNodeDisconnected`).
+    pub fn disconnected(&mut self, now: Millis, node: &DiscoveryNode) {
+        self.now = self.now.max(now);
+        self.peers.disconnected(node);
+        let verdict = self.checker.disconnected(node);
+        self.on_verdict(verdict);
+    }
+
+    /// The mode, or `None` before [`Follower::start`].
+    pub fn mode(&self) -> Option<Mode> {
+        self.mode
+    }
+
+    /// The current term.
+    pub fn current_term(&self) -> i64 {
+        self.state.current_term()
+    }
+
+    /// The manager followed, while a follower.
+    pub fn leader(&self) -> Option<&DiscoveryNode> {
+        match self.mode {
+            Some(Mode::Follower) => self.last_known_leader.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The last accepted state's rule fields.
+    pub fn accepted(&self) -> &Accepted {
+        self.state.accepted()
+    }
+
+    /// Whether a join is in flight (`isJoinPending`).
+    pub fn join_pending(&self) -> bool {
+        !self.pending_joins.is_empty()
+    }
+
+    /// The applier.
+    pub fn applier(&self) -> &A {
+        &self.applier
+    }
+
+    /// The applier, to apply a committed state on [`Effect::Apply`].
+    pub fn applier_mut(&mut self) -> &mut A {
+        &mut self.applier
+    }
+
+    /// The local node.
+    pub fn local(&self) -> &DiscoveryNode {
+        &self.local
+    }
+
+    fn become_candidate(&mut self) {
+        if self.mode == Some(Mode::Candidate) {
+            return;
+        }
+        self.mode = Some(Mode::Candidate);
+        // No leader: nothing is checked, so nothing can fail.
+        let _ = self.checker.update(
+            None,
+            &self.local,
+            &self.settings.leader_check,
+            self.now,
+            &mut self.out,
+        );
+        let managers = self.accepted_managers.clone();
+        let mut ctx = Ctx {
+            now: self.now,
+            local: &self.local,
+            settings: &self.settings,
+            out: &mut self.out,
+        };
+        self.peers.activate(managers, &mut ctx);
+        self.out.push(Effect::Mode {
+            mode: Mode::Candidate,
+            leader: None,
+        });
+    }
+
+    fn become_follower(&mut self, leader: &DiscoveryNode) {
+        let same = self.mode == Some(Mode::Follower)
+            && self
+                .last_known_leader
+                .as_ref()
+                .is_some_and(|known| same_node(known, leader));
+        self.mode = Some(Mode::Follower);
+        self.last_known_leader = Some(leader.clone());
+        self.peers.deactivate(leader.clone());
+        if !same {
+            self.out.push(Effect::Mode {
+                mode: Mode::Follower,
+                leader: Some(leader.clone()),
+            });
+            let verdict = self.checker.update(
+                Some(leader.clone()),
+                &self.local,
+                &self.settings.leader_check,
+                self.now,
+                &mut self.out,
+            );
+            self.on_verdict(verdict);
+        }
+    }
+
+    fn on_verdict(&mut self, verdict: leader::Verdict) {
+        if let leader::Verdict::Failed(_) = verdict {
+            self.become_candidate();
+        }
+    }
+
+    /// `ensureTermAtLeast`: a higher term seen makes this node join it.
+    fn ensure_term_at_least(&mut self, source: &DiscoveryNode, term: i64) {
+        if self.state.current_term() < term {
+            // A term above the current one is always accepted.
+            let _ = self.join_leader_in_term(source, term);
+        }
+    }
+
+    /// `joinLeaderInTerm`.
+    fn join_leader_in_term(
+        &mut self,
+        source: &DiscoveryNode,
+        term: i64,
+    ) -> Result<Join, Rejection> {
+        let join = self.state.handle_start_join(&self.local, source, term)?;
+        self.last_join = Some(join.clone());
+        if self.mode != Some(Mode::Candidate) {
+            self.become_candidate();
+        }
+        Ok(join)
+    }
+
+    /// `joinWithDestination`.
+    fn join_for(&self, leader: &DiscoveryNode, term: i64) -> Option<Join> {
+        self.last_join
+            .as_ref()
+            .filter(|join| join.targets(leader) && join.term == term)
+            .cloned()
+    }
+}
+
+/// `DiscoveryNode.equals`: by ephemeral id.
+pub(crate) fn same_node(a: &DiscoveryNode, b: &DiscoveryNode) -> bool {
+    a.ephemeral_id == b.ephemeral_id
+}
+
+/// `isClusterManagerNode`: the `cluster_manager` role or its old name.
+pub fn is_cluster_manager_eligible(node: &DiscoveryNode) -> bool {
+    node.roles
+        .iter()
+        .any(|role| role.name == "cluster_manager" || role.name == "master")
+}

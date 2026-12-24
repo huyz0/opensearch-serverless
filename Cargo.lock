@@ -2388,6 +2388,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-stock-coordination"
+version = "0.1.0"
+dependencies = [
+ "oss-transport",
+]
+
+[[package]]
 name = "oss-stock-engine"
 version = "0.1.0"
 dependencies = [
