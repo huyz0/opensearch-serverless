@@ -13,20 +13,26 @@ use oss_stock_cluster_state::{
 use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
-/// The directory of the recorded 3.10.0 states and diffs.
-pub fn dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/3.10.0/single-node")
+/// The recorded sets: one node, and three nodes with started, relocating
+/// and failed shards and a rollover (`tests/fixtures/README.md`).
+pub const SETS: [&str; 2] = ["single-node", "three-nodes"];
+
+/// The directory of one recorded set of 3.10.0 states and diffs.
+pub fn dir(set: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/3.10.0")
+        .join(set)
 }
 
-/// One recorded file, by its stem (`state-3`, `diff-2-3`).
+/// One recorded file of `set`, by its stem (`state-3`, `diff-2-3`).
 #[allow(clippy::disallowed_methods, reason = "a test reads its fixture whole")]
-pub fn read(stem: &str) -> Vec<u8> {
-    fs::read(dir().join(format!("{stem}.bin"))).unwrap()
+pub fn read(set: &str, stem: &str) -> Vec<u8> {
+    fs::read(dir(set).join(format!("{stem}.bin"))).unwrap()
 }
 
-/// Every recorded file whose name starts with `prefix`, by stem, sorted.
-pub fn recorded(prefix: &str) -> Vec<(String, Vec<u8>)> {
-    let mut stems: Vec<String> = fs::read_dir(dir())
+/// Every file of `set` whose name starts with `prefix`, by stem, sorted.
+pub fn recorded(set: &str, prefix: &str) -> Vec<(String, Vec<u8>)> {
+    let mut stems: Vec<String> = fs::read_dir(dir(set))
         .unwrap()
         .map(|e| {
             e.unwrap()
@@ -43,8 +49,20 @@ pub fn recorded(prefix: &str) -> Vec<(String, Vec<u8>)> {
     stems
         .into_iter()
         .map(|stem| {
-            let bytes = read(&stem);
+            let bytes = read(set, &stem);
             (stem, bytes)
+        })
+        .collect()
+}
+
+/// Every file of every set whose name starts with `prefix`, named
+/// `<set>/<stem>`.
+pub fn recorded_all(prefix: &str) -> Vec<(String, Vec<u8>)> {
+    SETS.iter()
+        .flat_map(|set| {
+            recorded(set, prefix)
+                .into_iter()
+                .map(move |(stem, bytes)| (format!("{set}/{stem}"), bytes))
         })
         .collect()
 }
