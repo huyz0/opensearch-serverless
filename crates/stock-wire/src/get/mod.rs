@@ -1,5 +1,15 @@
 //! The shard get and multi-get: `GetRequest`, `GetResponse`,
-//! `MultiGetShardRequest` and `MultiGetShardResponse`.
+//! `MultiGetShardRequest` and `MultiGetShardResponse`. `GetResponse` writes
+//! its `GetResult` alone, so [`GetResult`] reads and writes it.
+
+pub mod request;
+pub mod result;
+
+pub use request::{
+    GetRequest, MultiGetFailure, MultiGetItem, MultiGetShardItem, MultiGetShardRequest,
+    MultiGetShardResponse, SingleShardHeader,
+};
+pub use result::{Found, GetResult};
 
 /// The action names of the shard get and multi-get.
 pub mod actions {

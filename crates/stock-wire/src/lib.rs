@@ -12,6 +12,7 @@ pub mod bulk;
 pub mod common;
 pub mod document;
 pub mod error;
+pub mod exception;
 pub mod format;
 pub mod generic;
 pub mod get;

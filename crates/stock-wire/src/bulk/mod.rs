@@ -1,6 +1,20 @@
 //! The shard bulk: `BulkShardRequest`, its primary and replica wrappers,
 //! `BulkShardResponse` and `ReplicationResponse.ShardInfo`.
 
+pub mod item;
+pub mod replication;
+pub mod request;
+pub mod response;
+
+pub use item::{DeleteRequest, DocWriteRequest, IndexRequest, Script, UpdateRequest};
+pub use replication::{
+    Concrete, RefreshPolicy, ReplicaCheckpoints, ReplicationHeader, ShardFailure, ShardInfo, Target,
+};
+pub use request::{BulkItemRequest, BulkShardRequest};
+pub use response::{
+    BulkItemResponse, BulkShardResponse, DocWriteResponse, ItemFailure, ResponseKind,
+};
+
 /// The action names of the shard bulk.
 pub mod actions {
     /// `BulkAction.NAME`: the bulk a coordinator receives.

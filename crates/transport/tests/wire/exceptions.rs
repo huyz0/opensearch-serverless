@@ -254,3 +254,48 @@ fn what_cannot_be_written_or_read_is_refused() {
         Err(WireError::Malformed { .. })
     ));
 }
+
+#[test]
+fn a_suppressed_exception_with_fields_of_its_own_stops_the_read() {
+    // A version conflict (52, no fields of its own) whose one suppressed
+    // exception is id 12, which has fields of its own after the common ones.
+    // Its own fields here are two zero bytes, which a reader that went on
+    // would take for the outer exception's two empty maps.
+    let mut bytes = vec![1, 0, 52, 0, 0, 0, 1];
+    bytes.extend([1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let read = RemoteException::read(&mut Input::new(&bytes))
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.kind, Some(ExceptionKind::OpenSearch(52)));
+    assert!(!read.complete);
+    // With no suppressed exception the same version conflict is read in full.
+    let plain = [1, 0, 52, 0, 0, 0, 0, 0, 0];
+    let mut input = Input::new(&plain);
+    assert!(RemoteException::read(&mut input).unwrap().unwrap().complete);
+    assert_eq!(input.remaining(), 0);
+}
+
+#[test]
+fn an_exception_with_no_fields_of_its_own_is_written_and_read_back() {
+    let conflict = RemoteException {
+        kind: Some(ExceptionKind::OpenSearch(52)),
+        message: Some("version conflict".to_owned()),
+        complete: true,
+        ..RemoteException::default()
+    };
+    let mut buf = Vec::new();
+    conflict.write(&mut Output::new(&mut buf, 1 << 10)).unwrap();
+    let mut input = Input::new(&buf);
+    assert_eq!(RemoteException::read(&mut input).unwrap(), Some(conflict));
+    assert_eq!(input.remaining(), 0);
+    // An id with fields of its own is not written.
+    let other = RemoteException {
+        kind: Some(ExceptionKind::OpenSearch(12)),
+        ..RemoteException::default()
+    };
+    assert!(
+        other
+            .write(&mut Output::new(&mut Vec::new(), 1 << 10))
+            .is_err()
+    );
+}
