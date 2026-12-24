@@ -154,14 +154,14 @@ class Feedback(unittest.TestCase):
                                         env={**env, "COVERAGE_EXIT": str(status)}, capture_output=True, text=True)
                 self.assertEqual(result.returncode, status)
                 recorded = calls.read_text().splitlines()
-                self.assertEqual(len(recorded), 14)
+                self.assertEqual(len(recorded), 15)
                 self.assertEqual(recorded[:3], ["cargo fmt --all --check",
                     "cargo clippy --workspace --all-targets --all-features -- -D warnings",
                     "cargo clippy --workspace --all-targets -- -D warnings"])
                 self.assertEqual(sum(line.startswith("cargo check -p oss-node") for line in recorded), 7)
-                self.assertEqual(recorded[-4:], ["tree", "py scripts/gen-crate-map.py --check",
+                self.assertEqual(recorded[-5:], ["tree", "py scripts/gen-crate-map.py --check",
                     "cargo doc --workspace --all-features --no-deps --document-private-items",
-                    "coverage --fail-under-lines 95"])
+                    "py scripts/no-stock-tests.py", "coverage --fail-under-lines 95"])
                 self.assertIn(f"exit={status}  tests + >=95% line coverage", result.stdout)
 
     def test_report_handles_failure_repeats_ansi_and_partial_logs(self):

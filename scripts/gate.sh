@@ -81,6 +81,11 @@ py scripts/gen-crate-map.py --check
 step "cargo doc (rustdoc link lints)"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --document-private-items
 
+# Every other test run builds --all-features, so code behind
+# cfg(not(feature = "stock")) is tested only here (docs/adr/0218).
+step "request-count, idle and depth tests without the stock feature (scripts/no-stock-tests.py)"
+py scripts/no-stock-tests.py
+
 if [ "$coverage" = 1 ]; then
   step "tests + >=95% line coverage"
   scripts/coverage.sh --fail-under-lines 95
