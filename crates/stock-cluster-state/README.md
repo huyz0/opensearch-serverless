@@ -14,7 +14,7 @@ The model (`ClusterState`, `Metadata`, `IndexMetadata`, templates, aliases, `Coo
 - `ClusterState::from_bytes` / `read` / `write`, and `ClusterStateDiff::from_bytes` / `read` / `write` / `apply` (refused unless the diff was made from the state it is applied to).
 
 ## Limits
-- An unassigned shard's failure is kept as its bytes, measured by `oss-transport`'s exception reader. A failure whose OpenSearch exception carries fields that reader does not know cannot be measured, so the state holding it is refused (`StateError::Unsupported`) until the reader learns that exception.
+- An unassigned shard's failure is kept as its bytes, measured by `oss-transport`'s exception reader. It reads the 90 3.10.0 exception types with no fields of their own (shard lock, recovery and engine failures among them); a failure whose exception, or a cause in its chain, carries fields that reader does not know cannot be measured, so the state holding it is refused (`StateError::Unsupported`) until the reader learns that exception.
 - Read then written, a state or diff is byte-identical to Java's. A state made by applying a diff is equal to Java's but may write its maps in another order: Java iterates its hash maps in hash order, this crate keeps upserts last.
 - Generic values nest at most `MAX_DEPTH` (100) deep; Java allows 1,000.
 - Fixtures: `tests/fixtures/README.md` says how they were recorded from a stock node.

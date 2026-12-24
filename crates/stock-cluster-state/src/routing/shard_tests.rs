@@ -42,6 +42,17 @@ fn an_unassigned_failure_writes_back_its_bytes() {
 }
 
 #[test]
+fn common_allocation_failures_decode() {
+    // ShardLockObtainFailedException (147), RecoveryFailedException (44),
+    // IndexShardRecoveryException (106): no fields of their own.
+    for id in [147, 44, 106] {
+        let bytes = info(&failure(id));
+        let read = UnassignedInfo::read(&mut Input::new(&bytes)).unwrap();
+        assert!(read.failure.unwrap().summary.complete);
+    }
+}
+
+#[test]
 fn a_failure_the_transport_cannot_measure_is_refused() {
     // An OpenSearch exception with its own unknown fields: where it ends
     // cannot be found.
