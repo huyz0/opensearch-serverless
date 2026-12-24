@@ -8,3 +8,4 @@
 - AC-4: `no_prefix_or_byte_change_of_a_recording_panics` and `a_count_past_the_bytes_left_is_refused_before_allocating`.
 - AC-5: `scripts/tree-checks.sh` passes; the largest source file is 445 lines.
 - AC-6: `every_recording_decodes_and_re_encodes_to_the_same_bytes` over the 28 generic value rows and 10 format rows; `a_type_id_not_ported_is_refused_by_number` and `a_plugin_format_is_refused_by_name`.
+- AC-7: `every_recorded_bulk_and_get_message_decodes_and_re_encodes` and `recorded_answers_agree_with_their_requests` (crates/stock-wire/tests/live_frames.rs), over the 4 `bulk[s]`, 5 `bulk[s][r]`, 1 `get[s]` and 1 `mget[shard][s]` exchanges of `fixtures/stock-3.10.0/three-nodes`. Swapping `ReplicaResponse`'s two checkpoints in both read and write fails the second test on the first replica answer.

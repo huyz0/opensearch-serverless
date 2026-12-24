@@ -8,7 +8,8 @@ pub mod response;
 
 pub use item::{DeleteRequest, DocWriteRequest, IndexRequest, Script, UpdateRequest};
 pub use replication::{
-    Concrete, RefreshPolicy, ReplicaCheckpoints, ReplicationHeader, ShardFailure, ShardInfo, Target,
+    Concrete, RefreshPolicy, ReplicaCheckpoints, ReplicaResponse, ReplicationHeader, ShardFailure,
+    ShardInfo, Target,
 };
 pub use request::{BulkItemRequest, BulkShardRequest};
 pub use response::{
