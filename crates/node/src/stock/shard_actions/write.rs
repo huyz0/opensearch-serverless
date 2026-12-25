@@ -1,6 +1,7 @@
-//! `indices:data/write/bulk[s][p]`: the primary phase of a shard bulk,
-//! applied by the shard's serverless writer; and `[s][r]`, which a hybrid
-//! or ebs replica never takes.
+//! `indices:data/write/bulk[s]`, the shard bulk a coordinator sends to the
+//! node holding the primary, and `[s][p]`, its primary phase: both applied
+//! by the shard's serverless writer; and `[s][r]`, which a hybrid or ebs
+//! replica never takes.
 //!
 //! The writer makes the operations durable in the bucket (or its quorum
 //! log) itself, and replica copies read them from there: the primary sends
@@ -61,12 +62,7 @@ impl Handler for Primary {
         let concrete = BulkShardRequest::read_primary(&mut Input::new(request.message))
             .map_err(|e| refuse::malformed(&e))?;
         let shard = shard_of(&concrete.request)?;
-        let Some(copy) = self.shards.copy(&shard) else {
-            return Err(refuse::not_held(&shard));
-        };
-        if !copy.primary {
-            return Err(refuse::not_primary(&shard));
-        }
+        let copy = primary(self.shards.as_ref(), &shard)?;
         if copy.allocation_id != concrete.target_allocation_id
             || copy.primary_term != concrete.primary_term
         {
@@ -80,6 +76,55 @@ impl Handler for Primary {
         let response = apply(self.shards.as_ref(), &shard, &concrete.request)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
+}
+
+/// The `[s]` handler: the hop a coordinator's reroute phase sends to the
+/// node holding the primary. A Java node takes it into its own reroute
+/// phase: it waits for a cluster state as new as the one the request was
+/// routed with, or sends the hop on to the primary's node, then runs its
+/// primary phase against the copy it holds. This one applies the bulk to
+/// the primary held, with no allocation id or term to check, and does not
+/// wait or send on yet: a copy not held or not primary is refused, and the
+/// coordinator does not retry a refusal on this hop, so the shard's items
+/// fail where a Java node would have waited for the next state.
+pub(super) struct Reroute {
+    shards: Arc<dyn Shards>,
+}
+
+impl Reroute {
+    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
+        Self { shards }
+    }
+}
+
+impl Handler for Reroute {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let mut input = Input::new(request.message);
+        let bulk = BulkShardRequest::read(&mut input).map_err(|e| refuse::malformed(&e))?;
+        input
+            .finish("a shard bulk")
+            .map_err(|e| refuse::malformed(&e.into()))?;
+        let shard = shard_of(&bulk)?;
+        primary(self.shards.as_ref(), &shard)?;
+        let response = apply(self.shards.as_ref(), &shard, &bulk)?;
+        response.write(out).map_err(|e| refuse::malformed(&e))
+    }
+}
+
+/// The primary copy of `shard` this node holds: `ShardNotFoundException`
+/// when it holds none, and the retryable refusal Java's primary phase gives
+/// a replica.
+pub(super) fn primary(
+    shards: &dyn Shards,
+    shard: &ShardId,
+) -> Result<super::Copy, RemoteException> {
+    let Some(copy) = shards.copy(shard) else {
+        return Err(refuse::not_held(shard));
+    };
+    if !copy.primary {
+        return Err(refuse::not_primary(shard));
+    }
+    Ok(copy)
 }
 
 /// The `[s][r]` handler: a hybrid or ebs replica reads its documents from
@@ -312,7 +357,7 @@ fn delete_operation(request: &DeleteRequest) -> Result<BulkOperation<'static>, S
 }
 
 /// One copy written, one successful: the primary, durable in the bucket.
-fn one_copy() -> ShardInfo {
+pub(super) fn one_copy() -> ShardInfo {
     ShardInfo {
         total: 1,
         successful: 1,

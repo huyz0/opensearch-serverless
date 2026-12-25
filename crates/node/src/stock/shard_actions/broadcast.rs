@@ -1,0 +1,119 @@
+//! `indices:admin/refresh[s]` and `indices:admin/flush[s]`: the shard
+//! requests a refresh or flush broadcast sends, through the coordinator's
+//! reroute phase, to the node holding each primary.
+//!
+//! A refresh asks the engines to make the shard's acknowledged writes
+//! searchable. A flush asks nothing of them: the serverless writer makes
+//! every write durable in the bucket (or its quorum log) before it is
+//! acknowledged, which is what a stock flush's Lucene commit gives a Java
+//! shard. Replica copies read the primary's writes from the bucket, so each
+//! answer says one copy, one successful, as a bulk's does.
+
+use std::sync::Arc;
+
+use oss_stock_wire::bulk::{ReplicationHeader, Target};
+use oss_stock_wire::shard::ShardId;
+use oss_transport::exception::RemoteException;
+use oss_transport::server::{Handler, Request};
+use oss_transport::stream::{Input, Output, TaskId};
+
+use super::write::{one_copy, primary};
+use super::{Shards, refuse};
+
+/// `RefreshAction.NAME` + `[s]`: `TransportShardRefreshAction`'s hop.
+pub(super) const REFRESH_SHARD: &str = "indices:admin/refresh[s]";
+/// `FlushAction.NAME` + `[s]`: `TransportShardFlushAction`'s hop.
+pub(super) const FLUSH_SHARD: &str = "indices:admin/flush[s]";
+
+/// More values than either of `IndicesOptions`' enums has.
+const ENUM_SET_MAX: i32 = 16;
+
+/// Reads a refresh's `BasicReplicationRequest`, or a flush's
+/// `ShardFlushRequest` when `flush`: the replication fields, then a
+/// flush's `FlushRequest`, which a flush answered without the engines reads
+/// only to check the request is whole. An enum set is written as its size
+/// and each value's ordinal.
+fn shard_of(message: &[u8], flush: bool) -> Result<ShardId, RemoteException> {
+    let what = if flush {
+        "a shard flush"
+    } else {
+        "a shard refresh"
+    };
+    let malformed = |e| refuse::malformed(&oss_stock_wire::Error::from(e));
+    let mut input = Input::new(message);
+    let header = ReplicationHeader::read(&mut input, false).map_err(|e| refuse::malformed(&e))?;
+    if flush {
+        // `FlushRequest` is a whole request of its own: its parent task,
+        // its indices, `IndicesOptions` as two enum sets, `force` and
+        // `wait_if_ongoing`.
+        TaskId::read(&mut input).map_err(malformed)?;
+        // ALLOC: the index names a broadcast request carries, bounded by
+        // the frame.
+        input.string_array(what).map_err(malformed)?;
+        for _ in 0..2 {
+            let count = input.vint(what).map_err(malformed)?;
+            if !(0..=ENUM_SET_MAX).contains(&count) {
+                // ALLOC: one message per refused request.
+                return Err(refuse::unsupported(format!(
+                    "{what} whose indices options hold {count} values"
+                )));
+            }
+            for _ in 0..count {
+                input.vint(what).map_err(malformed)?;
+            }
+        }
+        input.bool(what).map_err(malformed)?;
+        input.bool(what).map_err(malformed)?;
+    }
+    input.finish(what).map_err(malformed)?;
+    match header.target {
+        Target::Full {
+            shard: Some(shard), ..
+        } => Ok(shard),
+        // ALLOC: one message per refused request.
+        _ => Err(refuse::unsupported(format!("{what} that names no shard"))),
+    }
+}
+
+fn answer(out: &mut Output<'_>) -> Result<(), RemoteException> {
+    one_copy().write(out).map_err(|e| refuse::malformed(&e))
+}
+
+/// The `refresh[s]` handler.
+pub(super) struct Refresh {
+    shards: Arc<dyn Shards>,
+}
+
+impl Refresh {
+    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
+        Self { shards }
+    }
+}
+
+impl Handler for Refresh {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let shard = shard_of(request.message, false)?;
+        primary(self.shards.as_ref(), &shard)?;
+        self.shards.refresh(&shard)?;
+        answer(out)
+    }
+}
+
+/// The `flush[s]` handler.
+pub(super) struct Flush {
+    shards: Arc<dyn Shards>,
+}
+
+impl Flush {
+    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
+        Self { shards }
+    }
+}
+
+impl Handler for Flush {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let shard = shard_of(request.message, true)?;
+        primary(self.shards.as_ref(), &shard)?;
+        answer(out)
+    }
+}
