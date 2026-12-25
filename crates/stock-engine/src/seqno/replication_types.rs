@@ -116,7 +116,7 @@ pub struct PrimaryContext {
     pub routing: ShardRoutingTable,
 }
 
-/// The outcome of [`ReplicationTracker::mark_allocation_id_as_in_sync`].
+/// The outcome of [`ReplicationTracker::mark_allocation_id_as_in_sync`](super::replication::ReplicationTracker::mark_allocation_id_as_in_sync).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InSync {
     /// The copy is in sync.
