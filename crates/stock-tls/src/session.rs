@@ -35,7 +35,7 @@ impl Shared {
         self.flush_with(locked(&self.socket)?, out)
     }
 
-    /// As [`Self::flush_records`], for the read side: when a writer holds the write lock the
+    /// Seals whatever the session holds to send and writes it, for the read side: when a writer holds the write lock the
     /// records stay queued in the session, and that writer, or the next, seals them before
     /// its own (every write drains all the session holds), so the reader never waits on a
     /// writer stuck on a full socket.
