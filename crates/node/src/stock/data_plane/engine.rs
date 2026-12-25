@@ -11,7 +11,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::Output;
 
-use super::super::shard_actions::{Copy, Shards, refuse};
+use super::super::shard_actions::{Copy, SearchAsk, Searched, Shards, refuse};
 use super::plan::{Assigned, Ledger};
 
 /// Opens, promotes and closes the copies assigned here, and serves them.
@@ -46,6 +46,13 @@ pub(crate) trait Engine: Send + Sync {
     ///
     /// As [`Shards::get`].
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException>;
+
+    /// Runs a search's query on the shard's reader.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::search`].
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException>;
 }
 
 /// The engine of a member that opens no object store: every copy assigned
@@ -75,6 +82,10 @@ impl Engine for NoBucket {
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
         Err(refuse::not_held_named(&request.index, request.shard))
     }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        Err(refuse::not_held(ask.shard))
+    }
 }
 
 /// The shard actions' view of the data plane: the copies the ledger
@@ -98,6 +109,10 @@ impl Shards for Held {
 
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
         self.engine.get(request)
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        self.engine.search(ask)
     }
 }
 

@@ -2,7 +2,7 @@
 //! placed on the member, a scripted engine and a recording manager.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use oss_stock_cluster_state::routing::IndexShardRoutingTable;
 use oss_stock_cluster_state::routing::recovery::RecoverySource;
@@ -129,6 +129,13 @@ impl Engine for Scripted {
     }
 
     fn get(&self, _: &GetRequest) -> Result<GetResponse, RemoteException> {
+        Err(RemoteException::default())
+    }
+
+    fn search(
+        &self,
+        _: &super::super::shard_actions::SearchAsk<'_>,
+    ) -> Result<Arc<dyn super::super::shard_actions::Searched>, RemoteException> {
         Err(RemoteException::default())
     }
 }
