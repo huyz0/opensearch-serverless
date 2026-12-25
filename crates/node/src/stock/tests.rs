@@ -234,6 +234,7 @@ fn member(manager: &Manager) -> Running {
         seeds: vec![format!("127.0.0.1:{}", manager.manager().address.port)],
         coordination: CoordinationSettings::default(),
         placement: super::placement::Placement::default(),
+        data: None,
     };
     start(&config).unwrap()
 }
@@ -419,5 +420,52 @@ fn a_member_answers_each_nodes_action_over_the_transport() {
             .contains("ingest"),
         "{refused:?}"
     );
+    running.stop();
+}
+
+/// A directory removed when dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+#[test]
+fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
+    let manager = Manager::start();
+    let root = Scratch(std::env::temp_dir().join(format!("stock-member-{}", free_port())));
+    std::fs::create_dir_all(&root.0).unwrap();
+    let data = crate::boot::NodeConfig::from_lookup(|key| match key {
+        "OSS_STORE" => Some("fs".into()),
+        "OSS_FS_ROOT" => Some(root.0.display().to_string()),
+        "OSS_NODE_ID" => Some("rust-member".into()),
+        _ => None,
+    })
+    .unwrap();
+    let config = MemberConfig {
+        cluster: manager.state.cluster_name.clone(),
+        name: "rust-member".into(),
+        id: "rust-member-id".into(),
+        ephemeral: "rust-member-ephemeral".into(),
+        bind: SocketAddr::from(([127, 0, 0, 1], free_port())),
+        seeds: vec![format!("127.0.0.1:{}", manager.manager().address.port)],
+        coordination: CoordinationSettings::default(),
+        placement: super::placement::Placement::parse("hybrid", "").unwrap(),
+        data: Some(std::sync::Arc::new(data)),
+    };
+    let running = start(&config).unwrap();
+    let store = crate::boot::support::store_of(&crate::boot::StoreChoice::Fs {
+        root: root.0.clone(),
+    })
+    .unwrap();
+    let state = crate::meta_registers::MetaRegisters::default().lease_state(&store);
+    let key = oss_format::lease_key("", "rust-member").unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let read = state.read(&key, &mut buf).unwrap().unwrap();
+    let lease = oss_format::NodeLease::parse(&buf[..read.len]).unwrap();
+    assert_eq!(lease.ephemeral_id, "rust-member-ephemeral");
+    assert_eq!(lease.address, running.address().to_string());
     running.stop();
 }

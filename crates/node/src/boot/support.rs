@@ -24,7 +24,7 @@ use crate::writer::{LiveLeases, OrphanParts, OrphanTimer, Routes, TombstoneParts
 const LEASE_BUFFER: usize = 1 << 16;
 
 /// A cluster failure as a boot error.
-pub(super) fn cluster<E: std::fmt::Display>(e: E) -> BootError {
+pub(crate) fn cluster<E: std::fmt::Display>(e: E) -> BootError {
     BootError::Cluster(e.to_string())
 }
 
@@ -57,13 +57,13 @@ pub(super) fn health_routes(
 }
 
 /// The store `choice` names.
-pub(super) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootError> {
+pub(crate) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootError> {
     super::seams::BLOB_STORE
         .build(choice.name(), choice)
         .map_err(|e| BootError::Config(format!("store: {e}")))
 }
 
-pub(super) fn next_epoch(epochs: &[NodeLogEpoch]) -> u64 {
+pub(crate) fn next_epoch(epochs: &[NodeLogEpoch]) -> u64 {
     let highest = epochs.iter().map(|e| e.epoch).max().unwrap_or(0);
     u64::try_from(highest).unwrap_or(0).saturating_add(1)
 }
@@ -257,7 +257,7 @@ pub(super) fn apply_janitor_and_hibernation(
 
 /// The writer of the node's lease: it says what the node holds and stops
 /// saying it serves searches once it drains.
-pub(super) fn lease_writer(
+pub(crate) fn lease_writer(
     membership: &Arc<Membership>,
     lease: NodeLease,
     load: &Arc<crate::writer::LoadReport>,
@@ -277,7 +277,7 @@ pub(super) fn lease_writer(
 }
 
 /// The lease this node first describes itself with.
-pub(super) fn own_lease(
+pub(crate) fn own_lease(
     config: &NodeConfig,
     ephemeral: &str,
     advertise: &str,
@@ -326,7 +326,7 @@ pub(super) fn bucket_wiring(
 }
 
 /// The shard head store, routing bucketed members when the wiring is built.
-pub(super) fn head_store(
+pub(crate) fn head_store(
     (config, registers): (&NodeConfig, &MetaRegisters),
     store: &Arc<dyn BlobStore>,
     clock: &Arc<dyn LeaseClock>,

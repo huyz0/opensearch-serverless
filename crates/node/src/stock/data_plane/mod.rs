@@ -11,7 +11,11 @@
 //! a state whose reports could not be sent is planned again after
 //! [`RETRY`].
 
+mod bucket;
+pub(crate) use bucket::Bucket;
+pub(crate) use fence::Fence;
 mod engine;
+mod fence;
 mod plan;
 #[cfg_attr(
     not(test),
