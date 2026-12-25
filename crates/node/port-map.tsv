@@ -1550,6 +1550,7 @@ src/stock/no_manager.rs	port	server/src/main/java/org/opensearch/cluster/coordin
 src/stock/rest/view.rs	new		the applied state as the HTTP front reads it: without the manager while the member follows none
 src/stock/data_plane/bucket.rs	new		a stock member's object store, node write log and bucket node lease, built from the serverless boot builders with the catalog in the projection; the Java serverless shell's node keeps its lease through its own membership
 src/stock/data_plane/bucket_tests.rs	new		tests of the member's bucket: the lease enrolled under the stock ids, inherited epochs, renewal when due
+src/stock/data_plane/gate.rs	new		the writer's head opener on a stock member, opening only the primaries the Java manager assigned here; Java opens shards only from IndicesClusterStateService
 src/stock/data_plane/search.rs	new		search on a stock member's hybrid and ebs copies through the serverless reader over the bucket, built as an assembled node builds it; Java's SearchService runs the stock engine's searcher instead
 src/stock/data_plane/writers.rs	new		the serverless writers behind a stock member's hybrid and ebs copies, built from boot's writer builders over the member's bucket; the Java manager's IndicesClusterStateService opens a stock engine instead
 src/stock/data_plane/writers_tests.rs	new		tests of the member's writers: open, write, close and promote across two members over one bucket, the fence's standing, owed closes

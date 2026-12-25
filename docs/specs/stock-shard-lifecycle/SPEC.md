@@ -87,15 +87,26 @@ Cost: an open costs the head CAS and the shard register read a serverless open m
 
 ## Change (part 2b-3c: search on the copies)
 
-`stock/data_plane/search.rs` gives the writers one serverless reader. It is built as an assembled node builds its reader (buffer pool, hedged reader store, pooled registers, page cache, `SearchService`), never through `assemble()`. It answers the query phase on any copy held here, primary or replica.
+`stock/data_plane/search.rs` gives the writers one serverless reader. It is built as an assembled node builds its reader (buffer pool, hedged reader store, pooled registers, page cache, `SearchService`, search modules), never through `assemble()`. It answers the query phase on any copy held here, primary or replica. Aliases and point-in-time are not installed: the Java coordinator joins alias filters and keeps its own contexts.
 
-- **Visibility.** A copy reads the shard's published commits. The writer publishes them on its timer and on a refresh, much as a stock copy serves what its last refresh made visible.
-- **Incarnation.** The index is found by name, so the copy's uuid is checked against the projected descriptor first. A name deleted and created again is not read; that copy is reported not held.
-- **Source and memory.** The source goes through the forwarded search's own conversion (`search_shard_action::convert`), with the coordinator's `now`. The rows are read in the query phase, their bytes reserved from the query pool (at most the transport's 16 MiB answer bound) and held until the context is freed. That is what `Searched::bytes` reports, which bounds the contexts kept.
-- **Refusals.** A source the reader refuses is an `IllegalArgumentException`; the pool being full, or the shard failing, is an `IllegalStateException`.
-- **Gap.** A hit's routing is not carried yet: the reader's row has none.
+- **Visibility.** A copy reads the shard's published commits; the writer publishes them on its timer and on a refresh.
+  - The member's own reader takes each commit its writer publishes at once, through the writer's commit sink.
+  - A copy whose writer is on another member reads the shard's commit register again at most once per `index.refresh_interval` (stock's setting: default 1 s, never at `-1`), and only while it is searched. That costs one GET per searched copy per interval and none for an idle one, and it is how a stock replica serves what its last refresh made visible.
+- **Incarnation.** The copy's uuid is checked against the projected descriptor first. The register read names the uuid, so a reader open on an older incarnation of the name moves off it.
+- **Source.** The source goes through the forwarded search's own conversion, with the coordinator's `now`.
+- **Memory.** What the query reads into is reserved from the query pool while it runs, up to the 16 MiB answer bound, and let go of after it. The rows are reserved again, by their own size, and held until the context is freed. That second reservation is `Searched::bytes`.
+- **Refusals.**
+  - A tripped breaker or a full pool is a rejection.
+  - A shard the reader does not find (no commit published yet) is not held here.
+  
+  In both cases the coordinator tries another copy. A source the reader cannot run is an `IllegalArgumentException`, and anything else an `IllegalStateException`.
+- **Gaps.**
+  - A hit's routing is not carried, because the reader's row has none.
+  - The source's `timeout` is not applied: `convert` drops it, so `timed_out` is always false.
+  - Each shard reads its whole `from + size` window of rows in the query phase.
+  - The member's data budget (reader, page cache, write buffers) sits beside its transport budget. The process's ceiling is their sum.
 
-Cost: a search makes the reads a serverless search of the shard makes (the shard register, then segment ranges through the page cache), and nothing more.
+Cost: a search makes the reads a serverless search of the shard makes (the shard register, then segment ranges through the page cache), plus the freshness GET above on a copy whose writer is elsewhere.
 
 ## Acceptance criteria
 
@@ -116,7 +127,7 @@ Cost: a search makes the reads a serverless search of the shard makes (the shard
 - AC-15: the lease is renewed only while the member follows a manager whose applied state lists it; losing the manager or being dropped from the state lets go of the shards once and stops the renewals, which resume once listed again; a revoked lease lets go; stopping lets go. A started member serving a mode has its lease in the store under its name, with the stock ephemeral id and the address it listens on.
 - AC-16: a shard closed on purpose is given back: no longer held, its head names no owner at the same term, no LIST or DELETE made, and another node with the first node's lease still live takes it and continues after both writes; closing it again answers not held. A close whose publish fails keeps the shard held and its head this node's, and a later close gives it back. A shard asleep here, and a shard with a staged commit (the register written first, the log left with nothing), and a packed shard are given back too. The forwarded bulk and get handlers answer as before.
 - AC-17: over one emulated bucket, a member opens an assigned hybrid primary and acknowledges a write that a get then reads; a second member's replica opens holding nothing, and its promotion is refused naming the first member while that member holds the head; once the first closes the copy, a get on the replica and a write to the closed copy are refused and take no head, the promotion succeeds and reads the acknowledged write, and the new primary takes writes; no LIST is made. A holder the state no longer lists, its lease unexpired, is revoked and the promotion replays its acknowledged write; the old writer's next write is refused and never reaches the new one. A listed holder is not revoked and keeps writing. A write while the fence does not hold is refused, and taken once it holds. A close whose publish fails is owed: not tried before its wait (no request), tried after it, its next wait doubled, and given back once the store answers; the next primary then reads the write. A copy of an index the state does not mark fails, named.
-- AC-18: after a primary acknowledges two writes and refreshes, a match-all search on the primary's member and on a replica's member each answers both hits, with their ids, and reserves its bytes; a position past the hits is refused; a copy of another incarnation of the name is refused.
+- AC-18: after a primary acknowledges two writes and refreshes, a match-all search on the primary's member and on a replica's member each answers both hits, with their ids, and reserves its bytes; a position past the hits is refused; a copy of another incarnation of the name is refused. Before the first publish a replica's search is refused as not available. Each later refresh is seen by both copies, not only the first one: the primary's at once, the replica's after its refresh interval. A result holds only its rows' bytes (under 256 for two empty documents), and dropping it gives them back to the pool. Stock time values in ms, s and m are read; others are not.
 - AC-10: `scripts/tree-checks.sh` passes; clippy with the workspace lints is clean for `oss-node --all-features`.
 
 ## Test plan
@@ -138,4 +149,4 @@ Cost: a search makes the reads a serverless search of the shard makes (the shard
 - AC-16: `a_closed_shard_gives_its_head_back_and_another_node_takes_every_write`, `a_publish_that_fails_keeps_the_shard_held_and_a_later_close_gives_it_back`, `a_shard_asleep_here_has_its_head_given_back`, `a_packed_shard_is_published_to_its_register_before_its_head_is_given_back` in `crates/node/tests/writer_close_shard.rs`; `a_closed_shard_writes_its_staged_commit_to_the_register_before_giving_its_head_back` in `crates/node/tests/roles/writer_staging.rs`; the handlers' existing tests in `crates/node/tests/roles/bulk_handler.rs` and `crates/node/tests/server/read_forward.rs`.
 - AC-17: `a_primary_opens_writes_and_closes_and_the_promoted_copy_reads_every_write`, `a_member_the_fence_does_not_hold_refuses_writes`, `a_close_that_keeps_its_shard_is_retried_until_given_back`, `a_copy_of_an_index_the_state_does_not_mark_fails_by_name`, `a_holder_the_state_no_longer_lists_is_revoked_and_its_writes_replayed` in `crates/node/src/stock/data_plane/writers_tests.rs`; `the_lease_renews_when_due_and_lets_go_through_its_releaser` for the fence's holding flag.
 - AC-13: `a_routed_index_carries_the_routing_shards_stock_routes_by`, `a_closed_index_is_served_closed_and_reopened_open`, `every_descriptor_change_is_recorded_in_its_change_stripe`, `a_stripe_keeps_only_the_last_changes`, `a_later_projection_never_reuses_an_earlier_ones_generation`.
-- AC-18: `a_replica_searches_what_its_primary_published` in `crates/node/src/stock/data_plane/writers_tests.rs`.
+- AC-18: `a_replica_searches_what_its_primary_published`, `every_copy_sees_each_refresh_not_only_the_first`, `a_refresh_interval_is_read_as_stock_writes_it` in `crates/node/src/stock/data_plane/writers_tests.rs`.

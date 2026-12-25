@@ -49,4 +49,4 @@
 
 2026-12-25, on the branch of its PR.
 
-- AC-18: `a_replica_searches_what_its_primary_published` passes over the in-process S3 emulator (`cargo test -p oss-node --all-features --lib -- stock::data_plane::writers`, 6 pass). It was seen red with the incarnation check removed.
+- AC-18: `a_replica_searches_what_its_primary_published`, `every_copy_sees_each_refresh_not_only_the_first` and `a_refresh_interval_is_read_as_stock_writes_it` pass over the in-process S3 emulator (`cargo test -p oss-node --all-features --lib -- stock::data_plane::writers`, 8 pass). They were seen red five ways: with the incarnation check removed, with no commit sink, with no register read for a replica, with a missing shard mapped to an illegal argument, and with the query's reservation kept as the result's.

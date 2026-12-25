@@ -2,12 +2,19 @@
 //! the serverless reader over the bucket, built as an assembled node
 //! builds it, never through `assemble()`. A copy reads the shard's
 //! published commits, which the writer publishes on its timer and on a
-//! refresh, as a stock replica serves what its last refresh made visible.
+//! refresh. The member's own reader takes each commit its writer publishes
+//! at once; a copy whose writer is elsewhere reads the shard's commit
+//! register again at most once a refresh interval while it is searched, as
+//! a stock replica serves what its last refresh made visible.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
+use oss_blob::state::StateStore;
 use oss_blob::{BlobStore, Shared};
+use oss_format::ShardRef;
 use oss_mem::{BufferPool, MemoryBudget, Pool, Reservation, SMALL_BUFFER};
 use oss_reader::failure::SearchError;
 use oss_reader::response::Row as Fetched;
@@ -20,11 +27,20 @@ use crate::assemble_reader_store::{STORE_BUFFERS, reader_store};
 use crate::meta_registers::MetaRegisters;
 use crate::search::SearchService;
 use crate::search_shard_action::convert;
+use crate::writer::CommitSink;
+
+/// The most bytes a commit register read for a copy's freshness takes.
+const COMMIT_BYTES: usize = 1 << 20;
 
 /// The reader of every copy held here.
 pub(crate) struct Searcher {
     service: Arc<SearchService<Shared>>,
-    budget: MemoryBudget,
+    pub(super) budget: MemoryBudget,
+    /// The shard registers, read for a copy whose writer is elsewhere.
+    registers: Arc<dyn StateStore>,
+    base: String,
+    /// When each copy's register was last read, by (index UUID, shard).
+    read: Mutex<BTreeMap<(String, u32), Instant>>,
     /// The page cache's disk records, held while it serves.
     _cache: Option<Reservation>,
 }
@@ -59,11 +75,62 @@ impl Searcher {
             &config.node_id,
             budget,
         ));
+        // An index pinning analyzer or query modules opens as on any node.
+        crate::search_modules::install(&service, store, &config.base, budget);
         Ok(Self {
             service,
             budget: budget.clone(),
+            registers: registers.shard_state(store),
+            // ALLOC: the base, once.
+            base: config.base.clone(),
+            read: Mutex::default(),
             _cache: records,
         })
+    }
+
+    /// What the writer tells of each commit it publishes: this reader
+    /// takes it at once.
+    pub(crate) fn sink(&self) -> Arc<dyn CommitSink> {
+        Arc::new(OwnTake(Arc::clone(&self.service)))
+    }
+
+    /// Reads the commit register of shard `shard` of `index` (with `uuid`)
+    /// when `every` has passed since the last read, and moves this reader
+    /// to it: one GET a copy an interval, only while it is searched. A
+    /// read that fails leaves the reader where it is.
+    pub(crate) fn freshen(&self, (index, uuid): (&str, &str), shard: u32, every: Duration) {
+        let now = Instant::now();
+        {
+            let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+            let key = (uuid.to_owned(), shard);
+            if read
+                .get(&key)
+                .is_some_and(|at| now.saturating_duration_since(*at) < every)
+            {
+                return;
+            }
+            // ALLOC: one entry a copy searched here, dropped when it closes.
+            read.insert(key, now);
+        }
+        let at = ShardRef { index, uuid, shard };
+        let Ok(key) = at.manifest_key(&self.base) else {
+            return;
+        };
+        // ALLOC: one register's bytes, once an interval for a searched copy.
+        let mut buf = vec![0u8; COMMIT_BYTES];
+        if let Ok(Some(found)) = self.registers.read(&key, &mut buf)
+            && let Some(commit) = buf.get(..found.len)
+        {
+            self.service.take_push(index, uuid, shard, commit);
+        }
+    }
+
+    /// Forgets the copy of shard `shard` of index `uuid`: it closed here.
+    pub(crate) fn forget(&self, uuid: &str, shard: u32) {
+        self.read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(uuid.to_owned(), shard));
     }
 
     /// Runs `ask` on shard `shard` of the index named `index`: its hits'
@@ -83,10 +150,11 @@ impl Searcher {
         let mut source = convert::search_source(ask.source)
             .map_err(|e| refuse::unsupported(format!("a search source that cannot run: {e}")))?;
         source.set_now(ask.now_millis);
+        let full = || RemoteException::rejected("the query pool is full");
         let held = Mutex::new(
             self.budget
                 .try_reserve(Pool::QueryExecution, 0)
-                .map_err(|_| refuse::illegal_state("the query pool is full".to_owned()))?,
+                .map_err(|_| full())?,
         );
         let grow = |bytes: usize| {
             let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,8 +165,15 @@ impl Searcher {
                 .map_err(|_| io::Error::other("the query pool is full"))
         };
         let found = crate::search_shard_action::run(&self.service, index, shard, &source, &grow)
-            .map_err(|e| failed(&e))?;
-        let held = held.into_inner().unwrap_or_else(PoisonError::into_inner);
+            .map_err(|e| failed(&e, ask))?;
+        // What the query read into is let go of; the rows are held until
+        // the context is freed, and only they.
+        drop(held);
+        let kept = found.rows.iter().map(row_bytes).sum::<usize>();
+        let held = self
+            .budget
+            .try_reserve(Pool::QueryExecution, kept)
+            .map_err(|_| full())?;
         Ok(Arc::new(Answer {
             top: Top {
                 total: found.total,
@@ -121,13 +196,38 @@ impl Searcher {
     }
 }
 
-/// The reader's refusal as the stock exception a shard search fails with.
-fn failed(e: &SearchError) -> RemoteException {
+/// The reader's refusal as the stock exception a shard search fails with:
+/// a full pool or tripped breaker is a rejection and a shard the reader
+/// does not find is not held, so the coordinator tries another copy; a
+/// source it cannot run is an `IllegalArgumentException`; anything else
+/// an `IllegalStateException`.
+fn failed(e: &SearchError, ask: &SearchAsk<'_>) -> RemoteException {
     let reason = e.failure.reason.clone();
-    if (400..500).contains(&e.status) {
-        refuse::unsupported(reason)
-    } else {
-        refuse::illegal_state(reason)
+    match e.status {
+        429 => RemoteException::rejected(&reason),
+        404 => refuse::not_held(ask.shard),
+        400..=499 => refuse::unsupported(reason),
+        _ => refuse::illegal_state(reason),
+    }
+}
+
+/// The bytes a row holds.
+fn row_bytes(row: &Fetched) -> usize {
+    let matched = row.matched.iter().fold(0usize, |n, (name, _)| {
+        n.saturating_add(name.len()).saturating_add(4)
+    });
+    row.id_json
+        .len()
+        .saturating_add(row.source.len())
+        .saturating_add(matched)
+}
+
+/// The member's own reader, taking each commit its writer publishes.
+struct OwnTake(Arc<SearchService<Shared>>);
+
+impl CommitSink for OwnTake {
+    fn published(&self, index: &str, uuid: &str, shard: u32, manifest: &[u8], _: bool) {
+        self.0.take_own(index, uuid, shard, manifest);
     }
 }
 

@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
@@ -35,6 +35,7 @@ use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::bucket::Bucket;
 use super::engine::Engine;
 use super::fence::Release;
+use super::gate::{Gated, Primaries, lock};
 use super::plan::Assigned;
 use super::projection::Projection;
 use super::search::Searcher;
@@ -44,8 +45,7 @@ use crate::bulk_handler::BulkHandler;
 use crate::descriptor_routes::DescriptorRoutes;
 use crate::read_forward::GetHandler;
 use crate::writer::{
-    Closed, DescriptorIncarnation, HeadOpener, OpenRefused, PublishTimer, ShardOpener, Takeover,
-    WriterRole,
+    Closed, DescriptorIncarnation, HeadOpener, PublishTimer, ShardOpener, Takeover, WriterRole,
 };
 
 /// How often, and how long, a hold refused by a head the applied state's
@@ -59,11 +59,11 @@ const HOLD_PAUSE: Duration = Duration::from_millis(250);
 const CLOSE_FIRST: Duration = Duration::from_secs(1);
 const CLOSE_LONGEST: Duration = Duration::from_secs(60);
 
-/// The primaries this member was assigned, by (index name, shard), with
-/// the index UUID: the only shards its writer may take a head for. A write
-/// or read that names any other shard (a replica's, or one closed while
-/// the request was in flight) never opens it.
-type Primaries = Arc<Mutex<BTreeMap<(String, u32), String>>>;
+/// `wait` from now, or now when that cannot be told.
+fn later(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait).unwrap_or(now)
+}
 
 /// An owed close: when it is next tried, and the wait after that.
 struct Owed {
@@ -89,45 +89,6 @@ pub(crate) struct Writers {
     /// back.
     closing: Mutex<BTreeMap<(String, u32), Owed>>,
     _publish: PublishTimer,
-}
-
-/// The head opener, opening only the primaries assigned here.
-struct Gated {
-    inner: HeadOpener,
-    primaries: Primaries,
-}
-
-impl ShardOpener for Gated {
-    fn open(&self, role: &WriterRole, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused> {
-        let assigned = lock(&self.primaries)
-            .get(&(index.name.clone(), shard))
-            .is_some_and(|uuid| *uuid == index.uuid);
-        if !assigned {
-            return Err(OpenRefused::from(format!(
-                "shard [{}][{shard}] is not a primary assigned to this node",
-                index.name
-            )));
-        }
-        self.inner.open(role, index, shard)
-    }
-
-    fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
-        self.inner.give_back(index, uuid, shard, term)
-    }
-
-    fn ephemeral_id(&self) -> Option<&str> {
-        self.inner.ephemeral_id()
-    }
-}
-
-/// `wait` from now, or now when that cannot be told.
-fn later(wait: Duration) -> Instant {
-    let now = Instant::now();
-    now.checked_add(wait).unwrap_or(now)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Writers {
@@ -201,6 +162,7 @@ impl Writers {
         );
         stand(&role, bucket, holding);
         let searcher = Searcher::build(&node, &bucket.registers, store, &budget)?;
+        let _ = role.set_commit_sink(searcher.sink());
         let publish = PublishTimer::spawn(Arc::clone(&role), node.publish_every);
         let records: Arc<dyn BlobStore> = Arc::clone(store);
         Ok(Self {
@@ -395,6 +357,21 @@ impl Writers {
         }
     }
 
+    /// How often a copy of index `uuid` whose writer is elsewhere reads the
+    /// shard's commit again: the index's `index.refresh_interval`, one
+    /// second when unset or unreadable; never at `-1`, as stock.
+    fn refresh_every(&self, uuid: &str) -> Option<Duration> {
+        let views = self.catalog.views();
+        let set = views
+            .by_uuid(uuid)
+            .and_then(|view| view.settings.get(REFRESH_INTERVAL).map(str::to_owned));
+        match set.as_deref() {
+            Some("-1") => None,
+            Some(text) => Some(time_value(text).unwrap_or(DEFAULT_REFRESH)),
+            None => Some(DEFAULT_REFRESH),
+        }
+    }
+
     /// Whether `shard` of the index named `index` is a primary assigned
     /// here: a write or read of any other is refused before it reaches the
     /// writer.
@@ -408,6 +385,23 @@ impl Writers {
 /// named by its member's `node.name`.
 fn listed(state: &ClusterState, name: &str) -> bool {
     state.nodes.nodes.iter().any(|(_, node)| node.name == name)
+}
+
+/// Stock's refresh interval setting, and its default.
+const REFRESH_INTERVAL: &str = "index.refresh_interval";
+const DEFAULT_REFRESH: Duration = Duration::from_secs(1);
+
+/// A stock time value of milliseconds, seconds or minutes (`500ms`, `1s`,
+/// `2m`); `None` for any other.
+fn time_value(text: &str) -> Option<Duration> {
+    let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
+    let n: u64 = number.parse().ok()?;
+    match unit {
+        "ms" => Some(Duration::from_millis(n)),
+        "s" => Some(Duration::from_secs(n)),
+        "m" => n.checked_mul(60).map(Duration::from_secs),
+        _ => None,
+    }
 }
 
 /// The shard number of `shard`.
@@ -445,6 +439,7 @@ impl Engine for Writers {
             return;
         };
         let uuid = shard.index.uuid.as_str();
+        self.searcher.forget(uuid, number);
         lock(&self.primaries).remove(&(shard.index.name.clone(), number));
         if !self.close_one(uuid, number) {
             // ALLOC: one entry a shard whose close is owed.
@@ -486,6 +481,15 @@ impl Engine for Writers {
         let described = self.role.index_info(index).map(|info| info.uuid);
         if described.as_deref() != Some(ask.shard.index.uuid.as_str()) {
             return Err(refuse::not_held(ask.shard));
+        }
+        // A copy whose writer is elsewhere reads the register at most once
+        // a refresh interval; the writer's own member takes each commit.
+        if !self.role.held(&ask.shard.index.uuid, shard) {
+            let every = self.refresh_every(&ask.shard.index.uuid);
+            if let Some(every) = every {
+                self.searcher
+                    .freshen((index, &ask.shard.index.uuid), shard, every);
+            }
         }
         self.searcher.search(index, shard, ask)
     }
