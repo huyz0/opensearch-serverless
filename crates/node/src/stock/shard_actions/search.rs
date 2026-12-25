@@ -9,8 +9,9 @@
 //! reaches one shard is answered query and fetch at once, keeping nothing.
 //!
 //! What the engines do not serve yet is refused by name: sorting by a
-//! field, highlighting, stored and docvalue fields, aggregations, an index
-//! boost, and scroll, point-in-time and DFS searches.
+//! field, highlighting, stored and docvalue fields, the aggregations
+//! [`aggs`] does not serve, an index boost, and scroll, point-in-time and
+//! DFS searches.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output};
 
+use super::aggs;
 use super::contexts::{Contexts, Limits};
 use super::{SearchAsk, Searched, Shards, Top, refuse};
 
@@ -181,9 +183,7 @@ fn plan(asked: &ShardSearchRequest) -> Result<Plan, RemoteException> {
         }
         None => default_source(),
     };
-    if !source.aggregations.is_empty() || !source.pipelines.is_empty() {
-        return Err(not_served("aggregations"));
-    }
+    aggs::check(&source)?;
     let from = source.from.max(0);
     let size = if source.size < 0 {
         DEFAULT_SIZE
@@ -337,6 +337,8 @@ impl Handler for QueryPhase {
         })?;
         let top = searched.top();
         check_top(top, &plan, asked.allow_partial_search_results)?;
+        // Written before a context is kept, so a refusal keeps none.
+        let aggregations = aggs::write(&plan.source.aggregations, &top.aggregations)?;
         let single = asked.number_of_shards == 1;
         // Nothing to fetch, or fetched now: no context is kept, as
         // `SearchService` frees a single-session context with no hits.
@@ -352,6 +354,7 @@ impl Handler for QueryPhase {
         result.size = plan.size;
         result.timed_out = top.timed_out;
         result.terminated_early = top.terminated_early;
+        result.aggregations = aggregations;
         let query = QuerySearchResult::Result(Box::new(result));
         if !single {
             let answered = written(query.write(out));
