@@ -20,6 +20,7 @@ mod errors;
 mod handlers;
 mod host;
 mod nodes;
+mod placement;
 mod shard_actions;
 
 use std::process::ExitCode;
@@ -122,7 +123,8 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         local,
         config.coordination,
         calls::resolve(&config.seeds, true),
-        applier::StateApplier::new(oss_stock_cluster_state::customs::registry()),
+        applier::StateApplier::new(oss_stock_cluster_state::customs::registry())
+            .with_placement(config.placement.clone()),
     );
     follower.set_state_limit(STATE_LIMIT);
     // ALLOC: the seed hosts, at most MAX_SEEDS, once.
