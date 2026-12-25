@@ -439,7 +439,7 @@ impl Engine for Writers {
             return;
         };
         let uuid = shard.index.uuid.as_str();
-        self.searcher.forget(uuid, number);
+        self.searcher.forget((&shard.index.name, uuid), number);
         lock(&self.primaries).remove(&(shard.index.name.clone(), number));
         if !self.close_one(uuid, number) {
             // ALLOC: one entry a shard whose close is owed.

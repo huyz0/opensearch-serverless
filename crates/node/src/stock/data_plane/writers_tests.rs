@@ -431,3 +431,60 @@ fn a_replica_searches_what_its_primary_published() {
     };
     assert!(two.writers.search(&ask).is_err());
 }
+
+/// `state` with `logs`'s refresh interval set to `every`.
+fn refreshing(mut state: ClusterState, every: &str) -> ClusterState {
+    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    index.settings.0.remove("index.refresh_interval");
+    index.settings.0.insert(
+        "index.refresh_interval".into(),
+        SettingValue::String(every.into()),
+    );
+    index.version += 1;
+    index.settings_version += 1;
+    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.version += 1;
+    state
+}
+
+#[test]
+fn a_copy_reads_its_register_once_an_interval_and_only_where_its_writer_is_not() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = refreshing(hybrid(), "200ms");
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    let shard = copy(&state, false).shard;
+    assert!(write(&one.writers, "a").failure.is_none());
+    let info = one.writers.role.index_info(INDEX).unwrap();
+    one.writers.role.refresh(&info, 0).unwrap();
+    // Both readers warm.
+    searched(&one.writers, &shard);
+    searched(&two.writers, &shard);
+    let gets = || store.meter().count(S3Op::Get);
+    let search = |writers: &Writers| {
+        let before = gets();
+        searched(writers, &shard);
+        gets() - before
+    };
+    assert_eq!(search(&two.writers), 0, "within its interval: no request");
+    assert_eq!(
+        search(&one.writers),
+        0,
+        "the writer's own member never reads it"
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(search(&two.writers), 1, "one register read an interval");
+    assert_eq!(search(&two.writers), 0);
+    assert_eq!(search(&one.writers), 0);
+    // At -1 a copy is never refreshed by reading.
+    two.writers.catalog.apply(&refreshing(state.clone(), "-1"));
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(search(&two.writers), 0);
+    // A copy closed here lets go of the reader's open shard, so a later
+    // incarnation of the name never reads it.
+    assert_eq!(two.writers.searcher.open_shards(), 1);
+    two.writers.close(&shard);
+    assert_eq!(two.writers.searcher.open_shards(), 0);
+}

@@ -32,6 +32,10 @@ use crate::writer::CommitSink;
 /// The most bytes a commit register read for a copy's freshness takes.
 const COMMIT_BYTES: usize = 1 << 20;
 
+/// The shortest wait between two reads of one copy's commit register: a
+/// refresh interval of zero does not make every search a request.
+pub(super) const FRESHEN_FLOOR: Duration = Duration::from_millis(100);
+
 /// The reader of every copy held here.
 pub(crate) struct Searcher {
     service: Arc<SearchService<Shared>>,
@@ -99,6 +103,7 @@ impl Searcher {
     /// to it: one GET a copy an interval, only while it is searched. A
     /// read that fails leaves the reader where it is.
     pub(crate) fn freshen(&self, (index, uuid): (&str, &str), shard: u32, every: Duration) {
+        let every = every.max(FRESHEN_FLOOR);
         let now = Instant::now();
         {
             let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
@@ -116,7 +121,11 @@ impl Searcher {
         let Ok(key) = at.manifest_key(&self.base) else {
             return;
         };
-        // ALLOC: one register's bytes, once an interval for a searched copy.
+        let Ok(_held) = self.budget.try_reserve(Pool::QueryExecution, COMMIT_BYTES) else {
+            return;
+        };
+        // ALLOC: one register's bytes, reserved above, once an interval for
+        // a searched copy.
         let mut buf = vec![0u8; COMMIT_BYTES];
         if let Ok(Some(found)) = self.registers.read(&key, &mut buf)
             && let Some(commit) = buf.get(..found.len)
@@ -125,12 +134,24 @@ impl Searcher {
         }
     }
 
-    /// Forgets the copy of shard `shard` of index `uuid`: it closed here.
-    pub(crate) fn forget(&self, uuid: &str, shard: u32) {
+    /// Forgets the copy of shard `shard` of index `index` (with `uuid`):
+    /// it closed here. The reader's open shard of that name goes too, so a
+    /// later copy of another incarnation of the name never reads it.
+    pub(crate) fn forget(&self, (index, uuid): (&str, &str), shard: u32) {
         self.read
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&(uuid.to_owned(), shard));
+        let key = crate::search::open_shard::set_key(index, shard);
+        let gone = self.service.lock().release(&key);
+        // Dropped with the set's lock released.
+        drop(gone);
+    }
+
+    /// How many shards the reader holds open.
+    #[cfg(test)]
+    pub(super) fn open_shards(&self) -> usize {
+        self.service.open_indexes()
     }
 
     /// Runs `ask` on shard `shard` of the index named `index`: its hits'
@@ -166,14 +187,17 @@ impl Searcher {
         };
         let found = crate::search_shard_action::run(&self.service, index, shard, &source, &grow)
             .map_err(|e| failed(&e, ask))?;
-        // What the query read into is let go of; the rows are held until
-        // the context is freed, and only they.
-        drop(held);
+        // What the query read into beyond its rows is let go of; the rows
+        // are held until the context is freed, and only they. The query's
+        // own reservation shrinks to them, so they are never uncounted.
+        let mut held = held.into_inner().unwrap_or_else(PoisonError::into_inner);
         let kept = found.rows.iter().map(row_bytes).sum::<usize>();
-        let held = self
-            .budget
-            .try_reserve(Pool::QueryExecution, kept)
-            .map_err(|_| full())?;
+        match held.bytes().checked_sub(kept) {
+            Some(spare) => held.shrink(spare),
+            None => held
+                .try_grow(kept.saturating_sub(held.bytes()))
+                .map_err(|_| full())?,
+        }
         Ok(Arc::new(Answer {
             top: Top {
                 total: found.total,
