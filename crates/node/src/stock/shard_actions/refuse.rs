@@ -1,0 +1,99 @@
+//! The exceptions a shard-level action answers with, each the one a Java
+//! data node throws in the same case, so the coordinator retries, fails the
+//! item or reports the shard as it would for a Java copy.
+
+use oss_stock_wire::shard::ShardId;
+use oss_transport::exception::{ExceptionKind, RemoteException};
+
+/// `ShardNotFoundException`'s registry id.
+const SHARD_NOT_FOUND: i32 = 11;
+/// `VersionConflictEngineException`'s registry id.
+const VERSION_CONFLICT: i32 = 52;
+/// `ReplicationOperation.RetryOnPrimaryException`'s registry id.
+const RETRY_ON_PRIMARY: i32 = 117;
+/// The stream's key for `IllegalArgumentException`.
+const ILLEGAL_ARGUMENT: i32 = 6;
+/// The stream's key for `IllegalStateException`.
+const ILLEGAL_STATE: i32 = 14;
+
+fn exception(kind: ExceptionKind, message: String) -> RemoteException {
+    RemoteException {
+        kind: Some(kind),
+        message: Some(message),
+        complete: true,
+        ..RemoteException::default()
+    }
+}
+
+/// `ShardNotFoundException(shardId)`: no copy of the shard here.
+pub(crate) fn not_held(shard: &ShardId) -> RemoteException {
+    not_held_named(&shard.index.name, shard.id)
+}
+
+/// As [`not_held`], from the index name and shard number.
+pub(crate) fn not_held_named(index: &str, shard: i32) -> RemoteException {
+    exception(
+        ExceptionKind::OpenSearch(SHARD_NOT_FOUND),
+        // ALLOC: one message per refused request.
+        format!("no such shard [{index}][{shard}]"),
+    )
+}
+
+/// `ShardNotFoundException` for a request sent to another copy, or under
+/// another primary term, than the one held: the words of
+/// `TransportReplicationAction.AsyncPrimaryAction`.
+pub(crate) fn other_copy(asked: &str, term: i64, held: &str, held_term: i64) -> RemoteException {
+    let message = if asked == held {
+        // ALLOC: one message per refused request.
+        format!("expected allocation id [{asked}] with term [{term}] but found [{held_term}]")
+    } else {
+        // ALLOC: one message per refused request.
+        format!("expected allocation id [{asked}] but found [{held}]")
+    };
+    exception(ExceptionKind::OpenSearch(SHARD_NOT_FOUND), message)
+}
+
+/// `RetryOnPrimaryException`: the primary phase sent to a replica copy.
+pub(crate) fn not_primary(shard: &ShardId) -> RemoteException {
+    exception(
+        ExceptionKind::OpenSearch(RETRY_ON_PRIMARY),
+        // ALLOC: one message per refused request.
+        format!(
+            "actual shard is not a primary [{}][{}]",
+            shard.index.name, shard.id
+        ),
+    )
+}
+
+/// `VersionConflictEngineException` with the writer's or reader's words.
+pub(crate) fn conflict(message: String) -> RemoteException {
+    exception(ExceptionKind::OpenSearch(VERSION_CONFLICT), message)
+}
+
+/// `IllegalArgumentException(message)`: what the engines do not serve,
+/// named, or a document they refused.
+pub(crate) fn unsupported(message: String) -> RemoteException {
+    exception(ExceptionKind::Jdk(ILLEGAL_ARGUMENT), message)
+}
+
+/// `IllegalStateException(message)`.
+pub(crate) fn illegal_state(message: String) -> RemoteException {
+    exception(ExceptionKind::Jdk(ILLEGAL_STATE), message)
+}
+
+/// A request that did not decode, refused with the decoder's reason.
+pub(crate) fn malformed(error: &oss_stock_wire::Error) -> RemoteException {
+    // ALLOC: one message per refused request.
+    unsupported(error.to_string())
+}
+
+/// The registry ids `TransportActions.isShardNotAvailableException` names:
+/// shard not found, index not found, the illegal shard states (closed, not
+/// started, the base), no shard available, unavailable shards.
+const SHARD_NOT_AVAILABLE: [i32; 7] = [SHARD_NOT_FOUND, 16, 41, 97, 99, 130, 131];
+
+/// Whether `e` says the copy is not available here, which fails a whole
+/// shard request rather than an item of it.
+pub(crate) fn shard_not_available(e: &RemoteException) -> bool {
+    matches!(e.root().kind, Some(ExceptionKind::OpenSearch(id)) if SHARD_NOT_AVAILABLE.contains(&id))
+}

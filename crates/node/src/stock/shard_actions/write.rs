@@ -1,0 +1,415 @@
+//! `indices:data/write/bulk[s][p]`: the primary phase of a shard bulk,
+//! applied by the shard's serverless writer; and `[s][r]`, which a hybrid
+//! or ebs replica never takes.
+//!
+//! The writer makes the operations durable in the bucket (or its quorum
+//! log) itself, and replica copies read them from there: the primary sends
+//! no replica phase, so each answer's shard info says one copy written, one
+//! successful, which is what happened.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use oss_stock_wire::bulk::{
+    BulkItemRequest, BulkItemResponse, BulkShardRequest, BulkShardResponse, DeleteRequest,
+    DocWriteRequest, DocWriteResponse, IndexRequest, ItemFailure, RefreshPolicy, ResponseKind,
+    ShardInfo, Target,
+};
+use oss_stock_wire::exception::WireException;
+use oss_stock_wire::shard::ShardId;
+use oss_transport::actions::write::{
+    BulkOperation, BulkOutcome, BulkRequest, BulkResponse, UNASSIGNED_SEQ_NO,
+};
+use oss_transport::exception::RemoteException;
+use oss_transport::server::{Handler, Request};
+use oss_transport::stream::{Input, Output, TaskId};
+
+use super::{Shards, refuse};
+
+/// `Versions.MATCH_ANY`: no version condition.
+const MATCH_ANY: i64 = -3;
+/// `Versions.MATCH_DELETED`: what `op_type=create` may carry.
+const MATCH_DELETED: i64 = -4;
+/// `IndexRequest.UNSET_AUTO_GENERATED_TIMESTAMP`: an id the client chose.
+const UNSET_AUTO_ID_TIMESTAMP: i64 = -1;
+/// `VersionType.INTERNAL`.
+const INTERNAL: u8 = 0;
+/// `DocWriteRequest.OpType` ids.
+const OP_INDEX: u8 = 0;
+const OP_CREATE: u8 = 1;
+const OP_UPDATE: u8 = 2;
+const OP_DELETE: u8 = 3;
+/// `DocWriteResponse.Result` ordinals.
+const CREATED: u8 = 0;
+const UPDATED: u8 = 1;
+const DELETED: u8 = 2;
+const NOT_FOUND: u8 = 3;
+
+/// The `[s][p]` handler.
+pub(super) struct Primary {
+    shards: Arc<dyn Shards>,
+}
+
+impl Primary {
+    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
+        Self { shards }
+    }
+}
+
+impl Handler for Primary {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let concrete = BulkShardRequest::read_primary(&mut Input::new(request.message))
+            .map_err(|e| refuse::malformed(&e))?;
+        let shard = shard_of(&concrete.request)?;
+        let Some(copy) = self.shards.copy(&shard) else {
+            return Err(refuse::not_held(&shard));
+        };
+        if !copy.primary {
+            return Err(refuse::not_primary(&shard));
+        }
+        if copy.allocation_id != concrete.target_allocation_id
+            || copy.primary_term != concrete.primary_term
+        {
+            return Err(refuse::other_copy(
+                &concrete.target_allocation_id,
+                concrete.primary_term,
+                &copy.allocation_id,
+                copy.primary_term,
+            ));
+        }
+        let response = apply(self.shards.as_ref(), &shard, &concrete.request)?;
+        response.write(out).map_err(|e| refuse::malformed(&e))
+    }
+}
+
+/// The `[s][r]` handler: a hybrid or ebs replica reads its documents from
+/// the bucket, so a replica phase reaching one is a routing error.
+pub(super) struct Replica;
+
+impl Handler for Replica {
+    fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
+        Err(refuse::illegal_state(
+            "a hybrid or ebs replica takes no replica phase: it reads the primary's writes from the bucket"
+                .to_owned(),
+        ))
+    }
+}
+
+/// The shard a bulk names.
+fn shard_of(request: &BulkShardRequest) -> Result<ShardId, RemoteException> {
+    match &request.header.target {
+        Target::Full {
+            shard: Some(shard), ..
+        } => Ok(shard.clone()),
+        _ => Err(refuse::unsupported(
+            "a shard bulk with no resolved shard".to_owned(),
+        )),
+    }
+}
+
+/// Where an item went: to the writer at an operation's position, or
+/// answered here.
+enum Slot {
+    Sent { item: i32, op_type: u8, at: usize },
+    Answered(Box<BulkItemResponse>),
+}
+
+/// Applies `request` to `shard` through the writer and builds the stock
+/// answer, an item at a time in the request's order.
+pub(super) fn apply(
+    shards: &dyn Shards,
+    shard: &ShardId,
+    request: &BulkShardRequest,
+) -> Result<BulkShardResponse, RemoteException> {
+    let index = &shard.index.name;
+    // ALLOC: one slot and at most one operation per item of a request the
+    // transport already bounded.
+    let mut slots = Vec::with_capacity(request.items.len());
+    let mut operations = Vec::with_capacity(request.items.len());
+    for item in request.items.iter().flatten() {
+        if let Some(done) = aborted(item) {
+            slots.push(Slot::Answered(Box::new(done)));
+            continue;
+        }
+        match operation(&item.request) {
+            Ok((op_type, operation)) => {
+                slots.push(Slot::Sent {
+                    item: item.id,
+                    op_type,
+                    at: operations.len(),
+                });
+                operations.push(operation);
+            }
+            Err(why) => slots.push(Slot::Answered(Box::new(failed(
+                index,
+                item,
+                refuse::unsupported(why),
+            )))),
+        }
+    }
+    let refresh = request.refresh != RefreshPolicy::None;
+    // ALLOC: one id per operation, to check the writer's answer against.
+    let sent_ids: Vec<String> = operations.iter().map(|op| op.id.clone()).collect();
+    let answer = if operations.is_empty() {
+        None
+    } else {
+        Some(shards.bulk(BulkRequest {
+            parent: TaskId::EMPTY,
+            // ALLOC: the index name and uuid, once a request.
+            index: index.clone(),
+            shard: shard.id,
+            operations,
+            refresh,
+            // ALLOC: as above.
+            index_uuid: Some(shard.index.uuid.clone()),
+            steered: false,
+            tail_push: false,
+        })?)
+    };
+    if let Some(answer) = &answer {
+        check_outcomes(answer, &sent_ids)?;
+    }
+    let forced =
+        request.refresh == RefreshPolicy::Immediate && answer.as_ref().is_some_and(|a| a.refreshed);
+    // ALLOC: one response per item.
+    let mut items = Vec::with_capacity(slots.len());
+    for slot in slots {
+        items.push(match slot {
+            Slot::Answered(done) => *done,
+            Slot::Sent { item, op_type, at } => {
+                let outcome = answer
+                    .as_ref()
+                    .and_then(|a| a.outcomes.get(at))
+                    .ok_or_else(|| {
+                        refuse::illegal_state(format!(
+                            "the writer answered fewer operations than the {} sent",
+                            at.saturating_add(1)
+                        ))
+                    })?;
+                item_response(index, item, op_type, outcome, forced)
+            }
+        });
+    }
+    Ok(BulkShardResponse {
+        shard_info: one_copy(),
+        shard: shard.clone(),
+        items,
+        service_time_ewma_nanos: 0,
+        node_queue_size: 0,
+    })
+}
+
+/// The writer answered each operation sent, in order, by its id: anything
+/// else is refused rather than matched to the wrong item.
+fn check_outcomes(answer: &BulkResponse, sent: &[String]) -> Result<(), RemoteException> {
+    let answered = answer.outcomes.iter().map(|o| o.id.as_str());
+    if answer.outcomes.len() != sent.len() || !answered.eq(sent.iter().map(String::as_str)) {
+        return Err(refuse::illegal_state(format!(
+            "the writer answered {} outcomes for {} operations, or out of order",
+            answer.outcomes.len(),
+            sent.len()
+        )));
+    }
+    Ok(())
+}
+
+/// An item a previous primary already failed as aborted: answered with
+/// that failure again, as `BulkPrimaryExecutionContext` skips it.
+fn aborted(item: &BulkItemRequest) -> Option<BulkItemResponse> {
+    item.primary_response
+        .as_ref()
+        .filter(|r| r.failure.as_ref().is_some_and(|f| f.aborted))
+        .cloned()
+}
+
+/// The writer's operation for one stock write, with its op type, or why
+/// the writer cannot apply it.
+fn operation(request: &DocWriteRequest) -> Result<(u8, BulkOperation<'static>), String> {
+    match request {
+        DocWriteRequest::Index(index) => index_operation(index),
+        DocWriteRequest::Delete(delete) => delete_operation(delete).map(|op| (OP_DELETE, op)),
+        DocWriteRequest::Update(update) => Err(format!(
+            "[{}]: update is not served on a hybrid or ebs shard",
+            update.id
+        )),
+    }
+}
+
+/// No version condition, or for a create the "must not exist" one a create
+/// already is.
+fn versioned(version: i64, version_type: u8, create: bool, id: &str) -> Result<(), String> {
+    if version_type == INTERNAL && (version == MATCH_ANY || (create && version == MATCH_DELETED)) {
+        return Ok(());
+    }
+    Err(format!(
+        "[{id}]: versioned writes (version [{version}], version_type [{version_type}]) are not served on a hybrid or ebs shard; use if_seq_no and if_primary_term"
+    ))
+}
+
+fn index_operation(request: &IndexRequest) -> Result<(u8, BulkOperation<'static>), String> {
+    let Some(id) = &request.id else {
+        return Err("an index request with no id".to_owned());
+    };
+    versioned(
+        request.version,
+        request.version_type,
+        request.op_type == OP_CREATE,
+        id,
+    )?;
+    if let Some(media) = request
+        .content_type
+        .as_ref()
+        .filter(|m| !m.contains("json"))
+    {
+        return Err(format!(
+            "[{id}]: a {media} source is not served on a hybrid or ebs shard"
+        ));
+    }
+    let Ok(source) = std::str::from_utf8(&request.source) else {
+        return Err(format!("[{id}]: the source is not UTF-8 JSON"));
+    };
+    let op_type = match request.op_type {
+        OP_INDEX | OP_CREATE => request.op_type,
+        other => return Err(format!("[{id}]: op type {other} in an index request")),
+    };
+    Ok((
+        op_type,
+        BulkOperation {
+            // ALLOC: the id and source of one item, held until the writer answers.
+            id: id.clone(),
+            source: Cow::Owned(source.to_owned()),
+            deletion: false,
+            if_seq_no: request.if_seq_no,
+            if_primary_term: request.if_primary_term,
+            // A coordinator's retry of a create with an id it generated
+            // overwrites what the first try wrote, as the engine's
+            // append-only path does; any other create needs the id free.
+            require_absent: op_type == OP_CREATE && !auto_id_retry(request),
+            // ALLOC: as above.
+            routing: request.routing.clone(),
+        },
+    ))
+}
+
+/// A retried write of a document whose id the coordinator generated.
+fn auto_id_retry(request: &IndexRequest) -> bool {
+    request.is_retry && request.auto_generated_timestamp != UNSET_AUTO_ID_TIMESTAMP
+}
+
+fn delete_operation(request: &DeleteRequest) -> Result<BulkOperation<'static>, String> {
+    versioned(request.version, request.version_type, false, &request.id)?;
+    Ok(BulkOperation {
+        // ALLOC: the id of one item, held until the writer answers.
+        id: request.id.clone(),
+        source: Cow::Borrowed(""),
+        deletion: true,
+        if_seq_no: request.if_seq_no,
+        if_primary_term: request.if_primary_term,
+        require_absent: false,
+        // ALLOC: as above.
+        routing: request.routing.clone(),
+    })
+}
+
+/// One copy written, one successful: the primary, durable in the bucket.
+fn one_copy() -> ShardInfo {
+    ShardInfo {
+        total: 1,
+        successful: 1,
+        failures: Vec::new(),
+    }
+}
+
+fn op_type_of(request: &DocWriteRequest) -> u8 {
+    match request {
+        DocWriteRequest::Index(index) => index.op_type,
+        DocWriteRequest::Update(_) => OP_UPDATE,
+        DocWriteRequest::Delete(_) => OP_DELETE,
+    }
+}
+
+fn id_of(request: &DocWriteRequest) -> Option<&str> {
+    match request {
+        DocWriteRequest::Index(index) => index.id.as_deref(),
+        DocWriteRequest::Update(update) => Some(&update.id),
+        DocWriteRequest::Delete(delete) => Some(&delete.id),
+    }
+}
+
+/// An item refused before it reached the writer.
+fn failed(index: &str, item: &BulkItemRequest, cause: RemoteException) -> BulkItemResponse {
+    BulkItemResponse {
+        id: item.id,
+        op_type: op_type_of(&item.request),
+        response: None,
+        failure: Some(failure(index, id_of(&item.request), cause)),
+    }
+}
+
+fn failure(index: &str, id: Option<&str>, cause: RemoteException) -> ItemFailure {
+    ItemFailure {
+        // ALLOC: one index name and id per failed item.
+        index: index.to_owned(),
+        id: id.map(str::to_owned),
+        cause: WireException::new(cause),
+        seq_no: UNASSIGNED_SEQ_NO,
+        term: 0,
+        aborted: false,
+        source: 0,
+    }
+}
+
+/// The stock answer to one operation the writer applied or refused.
+fn item_response(
+    index: &str,
+    item: i32,
+    op_type: u8,
+    outcome: &BulkOutcome,
+    forced_refresh: bool,
+) -> BulkItemResponse {
+    if let Some(why) = &outcome.failure {
+        let cause = if outcome.conflict {
+            // ALLOC: one message per failed item.
+            refuse::conflict(format!("[{}]: version conflict, {why}", outcome.id))
+        } else if outcome.retryable {
+            RemoteException::rejected(why)
+        } else {
+            // ALLOC: one message per failed item.
+            refuse::unsupported(why.clone())
+        };
+        return BulkItemResponse {
+            id: item,
+            op_type,
+            response: None,
+            failure: Some(failure(index, Some(&outcome.id), cause)),
+        };
+    }
+    let (kind, result) = if outcome.deletion {
+        (
+            ResponseKind::Delete,
+            if outcome.found { DELETED } else { NOT_FOUND },
+        )
+    } else {
+        (
+            ResponseKind::Index,
+            if outcome.created { CREATED } else { UPDATED },
+        )
+    };
+    BulkItemResponse {
+        id: item,
+        op_type,
+        response: Some(DocWriteResponse {
+            kind,
+            shard_info: one_copy(),
+            // ALLOC: one id per item answered.
+            id: outcome.id.clone(),
+            version: outcome.version,
+            seq_no: outcome.seq_no,
+            primary_term: outcome.primary_term,
+            forced_refresh,
+            result,
+            get: None,
+        }),
+        failure: None,
+    }
+}

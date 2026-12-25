@@ -1492,6 +1492,21 @@ src/stock/driver_tests.rs	new		tests of the queued-bytes bound
 src/stock/nodes.rs	port	server/src/main/java/org/opensearch/node/NodeService.java@3.10.0	info, stats and usage for a member holding no shard, and the per-node handlers; ingest and search pipeline info refused, which the Java answers from its processors
 src/stock/host.rs	new		the member's OS, process, disk and transport figures in stock's shapes, from the readers the stats routes use; the Java reads them from its monitor service
 src/stock/nodes_tests.rs	new		tests of the member's nodes-level answers to recorded 3.10.0 requests
-src/boot/persisted/node_settings/list.rs	new		a list setting's items, an item holding a comma kept whole (a list of DNs); stock keeps yml lists as indexed keys
+src/boot/persisted/node_settings/list.rs	new		a list of DNs as one setting value, each item's commas and backslashes escaped so it comes back whole; stock keeps yml lists as indexed keys
 src/stock/tls.rs	port	src/main/java/org/opensearch/security/ssl/SecuritySSLSettings.java@3.10.0.0 (security plugin)	the transport TLS settings a stock member reads, the ones it does not implement refused by name
 src/stock/tls_tests.rs	new		tests of the member's transport TLS settings
+src/stock/shard_actions/mod.rs	new		the shard-level actions a Java coordinator sends a Rust-held hybrid or ebs copy, behind the Shards port to the serverless engines; the Java registers them in TransportShardBulkAction, TransportGetAction and TransportShardMultiGetAction
+src/stock/shard_actions/write.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the primary phase's checks (allocation id, term, primary) as AsyncPrimaryAction makes them, then the bulk items applied by the serverless writer and answered as TransportShardBulkAction answers them, with no replica phase
+src/stock/shard_actions/read.rs	port	server/src/main/java/org/opensearch/index/get/ShardGetService.java@3.10.0	a document read through the serverless engine, its version checked and source filtered as ShardGetService does; the multi-get per item as TransportShardMultiGetAction
+src/stock/shard_actions/refuse.rs	port	server/src/main/java/org/opensearch/OpenSearchServerException.java@3.10.0	the exceptions a Java data node throws in each refused case, by registry id
+src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines: one copy, documents in memory
+src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
+src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings
+src/stock/shard_actions/write_tests.rs	new		tests of the bulk answer edges: deletes, refresh policies, retryable and aborted items, retried generated ids, version conditions
+src/stock/catalog/mod.rs	new		the stock catalog: the serverless indices of each applied stock cluster state, guarded against a removed marker; the Java has no serverless index
+src/stock/catalog/marker.rs	new		maps the allocation-require marker to the storage mode and splits a create's settings; the Java refuses index.serverless.* settings
+src/stock/catalog/mapping.rs	port	server/src/main/java/org/opensearch/common/compress/DeflateCompressor.java@3.10.0	inflates a CompressedXContent mapping (DFL header, raw deflate), bounded, for the reader's mapping
+src/stock/catalog/view.rs	new		one serverless index's view from IndexMetadata: uuid, shards, replicas, primary terms, in-sync ids, mapping
+src/stock/catalog/settings.rs	new		the composite index settings: stock keys from the state, index.serverless.* from an immutable bucket record named by a no-op allocation filter setting
+src/stock/catalog/tests.rs	new		tests of the stock catalog over recorded 3.10.0 states
+src/stock/catalog/settings_tests.rs	new		tests of the create split, bucket records, composite settings and mapping inflation
