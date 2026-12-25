@@ -19,6 +19,8 @@ step:
   indices are green;
 - an index of `auto_expand_replicas: 0-all` and the require marker is
   assigned to it;
+- a stock `0-all` index created after the join gets the excludes from the
+  member, ends green with no copy on it;
 - `install.py --remove` restores the awareness list it found (unset).
 
 The stopped Java node stays down; `rig.py down` stops the rest.
@@ -38,6 +40,7 @@ import rig  # noqa: E402
 INSTALL = HERE / "install.py"
 AWARENESS = "cluster.routing.allocation.awareness.attributes"
 BEFORE, AFTER, ALL, HYBRID = "stock-before", "stock-after", "stock-all", "hybrid-1"
+ALL_AFTER = "stock-all-after"
 
 
 def call(method, path, body, port, ok=(200,)):
@@ -94,7 +97,7 @@ def run(binary):
         m.fail("needs a rig of 3 nodes up: rig.py up --nodes 3")
     ports = m.live_ports(state)
     port = ports[0]
-    for index in (BEFORE, AFTER, ALL, HYBRID):
+    for index in (BEFORE, AFTER, ALL, HYBRID, ALL_AFTER):
         cluster.http("DELETE", f"/{index}", port=port)
     install(port, "--remove")
     call("PUT", f"/{BEFORE}", {"settings": {"number_of_shards": 6, "number_of_replicas": 1}}, port)
@@ -150,12 +153,37 @@ def run(binary):
         call("GET", f"/_cluster/health/{BEFORE},{AFTER},{ALL}?wait_for_status=green&timeout=60s", None, port)
         no_stock_on_member(ports, "after the create")
         hybrid = [r for r in m.get("/_cat/shards?h=index,prirep,state,node&format=json", ports) if r["index"] == HYBRID]
-        if not hybrid or any(r.get("node") != m.MEMBER for r in hybrid):
-            m.fail(f"{HYBRID} not on the member: {hybrid}")
+        placed = hybrid and all(r.get("node") == m.MEMBER for r in hybrid)
+        if not placed:
+            # A member with no object store fails the copy it was given
+            # (shard lifecycle): the manager placed it here all the same.
+            why = cluster.http("GET", "/_cluster/allocation/explain",
+                               {"index": HYBRID, "shard": 0, "primary": True}, port=port)[1]
+            details = why.get("unassigned_info", {}).get("details", "")
+            ids = cluster.http("GET", f"/_nodes/{m.MEMBER}", None, port=port)[1].get("nodes", {})
+            if "object store" not in details or not any(f"node [{i}]" in details for i in ids):
+                m.fail(f"{HYBRID} not on the member: {hybrid}, {details}")
+            hybrid = f"failed by the member ({details[:80]})"
         explain = cluster.http("GET", "/_cluster/allocation/explain", {"index": AFTER, "shard": 0, "primary": True}, port=port)[1]
         aware = [d for n in explain.get("node_allocation_decisions", []) if n.get("node_name") == m.MEMBER
                  for d in n.get("deciders", []) if d.get("decider") == "awareness"]
         m.step(f"{AFTER} green, none on the member; {HYBRID} on it: {hybrid}; awareness on the member: {aware[:1]}")
+
+        call("PUT", f"/{ALL_AFTER}", {"settings": {"number_of_shards": 1, "auto_expand_replicas": "0-all"}}, port)
+        m.wait(
+            f"{ALL_AFTER} excluding the member",
+            lambda: settings_of(port)[1].get(ALL_AFTER, {}).get("settings", {}).get(
+                "index.routing.allocation.exclude.oss_storage_hybrid") == "true",
+            30,
+        )
+        call("GET", f"/_cluster/health/{ALL_AFTER}?wait_for_status=green&timeout=60s", None, port)
+        no_stock_on_member(ports, f"after {ALL_AFTER}")
+        asked = [r for r in member.logged("stock placement exclude asked") if r.get("index") == ALL_AFTER]
+        failed = [r for r in member.logged("stock shard copy failed") if r.get("index") == ALL_AFTER]
+        if not asked:
+            m.fail(f"the member did not ask for {ALL_AFTER}'s exclude")
+        m.step(f"{ALL_AFTER} (0-all, created after the join): exclude added by the member, green, "
+               f"none on it; copies it failed once: {len(failed)}")
 
         old = m.manager(ports)
         index = int(old.rsplit("-", 1)[1])
@@ -167,7 +195,7 @@ def run(binary):
         end = time.monotonic() + 180
         while time.monotonic() < end:
             no_stock_on_member(ports, "during the failover")
-            health = m.get(f"/_cluster/health/{BEFORE},{AFTER},{ALL}", ports)
+            health = m.get(f"/_cluster/health/{BEFORE},{AFTER},{ALL},{ALL_AFTER}", ports)
             if health["status"] == "green":
                 break
             time.sleep(0.5)
@@ -189,7 +217,7 @@ def run(binary):
     if "index.routing.allocation.exclude.oss_storage_hybrid" in after[1].get(ALL, {}).get("settings", {}):
         m.fail(f"{ALL} still excluded after --remove")
     m.step("remove: awareness unset again, excludes gone")
-    for index in (BEFORE, AFTER, ALL, HYBRID):
+    for index in (BEFORE, AFTER, ALL, HYBRID, ALL_AFTER):
         cluster.http("DELETE", f"/{index}", port=port)
     call("PUT", "/_cluster/settings", {"persistent": {AWARENESS: None}}, port)
     m.step("ok")

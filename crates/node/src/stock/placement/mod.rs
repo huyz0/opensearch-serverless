@@ -29,7 +29,7 @@ const AUTO_EXPAND: &str = "index.auto_expand_replicas";
 const STORAGE_PREFIX: &str = "oss_storage_";
 
 /// The command that sets the awareness list and the excludes.
-const INSTALL: &str = "scripts/stock-placement/install.py --url <a node's HTTP address>";
+pub(crate) const INSTALL: &str = "scripts/stock-placement/install.py --url <a node's HTTP address>";
 
 /// The storage modes a member may serve.
 const MODES: [&str; 2] = ["hybrid", "ebs"];
@@ -190,25 +190,70 @@ impl Placement {
             }
         }
         for (name, index) in metadata.indices.iter() {
-            let to_all = index
-                .settings
-                .get(AUTO_EXPAND)
-                .is_some_and(|v| v.trim().ends_with("-all"));
-            if !to_all || is_marked(&index.settings) {
+            if !to_all(&index.settings) || is_marked(&index.settings) {
                 continue;
             }
-            for key in &self.excludes {
-                let excluded =
-                    value(&index.settings, key).is_some_and(|v| v.iter().any(|t| t == "true"));
-                if !excluded {
-                    return Err(format!(
-                        "index [{name}] auto-expands to all nodes, which awareness does not stop, and has no [{key}: true]; run `{INSTALL}` once"
-                    ));
-                }
+            if let Some(key) = self.missing_exclude(&index.settings) {
+                return Err(format!(
+                    "index [{name}] auto-expands to all nodes, which awareness does not stop, and has no [{key}: true]; run `{INSTALL}` once"
+                ));
             }
         }
         Ok(())
     }
+
+    /// The exclude of a mode served that `settings` lack, if any.
+    pub(crate) fn missing_exclude(&self, settings: &Settings) -> Option<&str> {
+        self.excludes
+            .iter()
+            .find(|key| !value(settings, key).is_some_and(|v| v.iter().any(|t| t == "true")))
+            .map(String::as_str)
+    }
+
+    /// The exclude settings of the modes served, each `true`.
+    pub(crate) fn exclude_settings(&self) -> Vec<(String, String)> {
+        // ALLOC: one pair a mode served, an update asked.
+        self.excludes
+            .iter()
+            .map(|key| (key.clone(), "true".to_owned()))
+            .collect()
+    }
+
+    /// The indices of `state` that auto-expand to all nodes, are not
+    /// marked for a storage mode and lack an exclude of a mode served, by
+    /// name and UUID: stock indices whose copies awareness does not keep
+    /// off this node.
+    pub(crate) fn unguarded(&self, state: &ClusterState) -> Vec<(String, String)> {
+        if !self.serves() {
+            return Vec::new();
+        }
+        // ALLOC: the unguarded indices, rare, once a committed state.
+        state
+            .metadata
+            .indices
+            .iter()
+            .filter(|(_, index)| {
+                to_all(&index.settings)
+                    && !is_marked(&index.settings)
+                    && self.missing_exclude(&index.settings).is_some()
+            })
+            .filter_map(|(name, index)| {
+                let uuid = index.settings.get(UUID)?;
+                Some((name.clone(), uuid.to_owned()))
+            })
+            .collect()
+    }
+}
+
+/// The index setting holding an index's UUID.
+pub(crate) const UUID: &str = "index.uuid";
+
+/// Whether an index is set to auto-expand to all nodes, which awareness
+/// ignores.
+pub(crate) fn to_all(settings: &Settings) -> bool {
+    settings
+        .get(AUTO_EXPAND)
+        .is_some_and(|v| v.trim().ends_with("-all"))
 }
 
 /// The require markers of the storage modes.
@@ -218,7 +263,7 @@ const MARKERS: [&str; 2] = [
 ];
 
 /// Whether an index is marked for a storage mode.
-fn is_marked(settings: &Settings) -> bool {
+pub(crate) fn is_marked(settings: &Settings) -> bool {
     MARKERS
         .iter()
         .any(|key| settings.get(key).is_some_and(|v| v.trim() == "true"))
@@ -235,6 +280,8 @@ fn value(settings: &Settings, key: &str) -> Option<Vec<String>> {
     };
     Some(items.into_iter().filter(|t| !t.is_empty()).collect())
 }
+
+pub(crate) mod guard;
 
 #[cfg(test)]
 mod tests;
