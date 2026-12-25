@@ -1,0 +1,355 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/_bulk?refresh=true",
+  "node": 0,
+  "body": "{\"index\": {\"_index\": \"rig-b\", \"_id\": \"0\"}}\n{\"title\": \"stock rig doc 0\", \"n\": 0, \"tag\": \"t0\", \"price\": 0.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"1\"}}\n{\"title\": \"stock rig doc 1\", \"n\": 1, \"tag\": \"t1\", \"price\": 1.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"2\"}}\n{\"title\": \"stock rig doc 2\", \"n\": 2, \"tag\": \"t2\", \"price\": 3.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"3\"}}\n{\"title\": \"stock rig doc 3\", \"n\": 3, \"tag\": \"t3\", \"price\": 4.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"4\"}}\n{\"title\": \"stock rig doc 4\", \"n\": 4, \"tag\": \"t0\", \"price\": 6.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"5\"}}\n{\"title\": \"stock rig doc 5\", \"n\": 5, \"tag\": \"t1\", \"price\": 7.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"6\"}}\n{\"title\": \"stock rig doc 6\", \"n\": 6, \"tag\": \"t2\", \"price\": 9.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"7\"}}\n{\"title\": \"stock rig doc 7\", \"n\": 7, \"tag\": \"t3\", \"price\": 10.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"8\"}}\n{\"title\": \"stock rig doc 8\", \"n\": 8, \"tag\": \"t0\", \"price\": 12.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"9\"}}\n{\"title\": \"stock rig doc 9\", \"n\": 9, \"tag\": \"t1\", \"price\": 13.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"10\"}}\n{\"title\": \"stock rig doc 10\", \"n\": 10, \"tag\": \"t2\", \"price\": 15.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"11\"}}\n{\"title\": \"stock rig doc 11\", \"n\": 11, \"tag\": \"t3\", \"price\": 16.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"12\"}}\n{\"title\": \"stock rig doc 12\", \"n\": 12, \"tag\": \"t0\", \"price\": 18.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"13\"}}\n{\"title\": \"stock rig doc 13\", \"n\": 13, \"tag\": \"t1\", \"price\": 19.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"14\"}}\n{\"title\": \"stock rig doc 14\", \"n\": 14, \"tag\": \"t2\", \"price\": 21.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"15\"}}\n{\"title\": \"stock rig doc 15\", \"n\": 15, \"tag\": \"t3\", \"price\": 22.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"16\"}}\n{\"title\": \"stock rig doc 16\", \"n\": 16, \"tag\": \"t0\", \"price\": 24.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"17\"}}\n{\"title\": \"stock rig doc 17\", \"n\": 17, \"tag\": \"t1\", \"price\": 25.5}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"18\"}}\n{\"title\": \"stock rig doc 18\", \"n\": 18, \"tag\": \"t2\", \"price\": 27.0}\n{\"index\": {\"_index\": \"rig-b\", \"_id\": \"19\"}}\n{\"title\": \"stock rig doc 19\", \"n\": 19, \"tag\": \"t3\", \"price\": 28.5}\n"
+ },
+ "status": 200,
+ "response": {
+  "took": 82,
+  "errors": false,
+  "items": [
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "0",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 0,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "1",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 1,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "2",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 2,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "3",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 3,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "4",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 4,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "5",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 5,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "6",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 6,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "7",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 7,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "8",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 8,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "9",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 9,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "10",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 10,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "11",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 11,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "12",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 12,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "13",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 13,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "14",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 14,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "15",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 15,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "16",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 16,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "17",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 17,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "18",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 18,
+     "_primary_term": 1,
+     "status": 201
+    }
+   },
+   {
+    "index": {
+     "_index": "rig-b",
+     "_id": "19",
+     "_version": 1,
+     "result": "created",
+     "forced_refresh": true,
+     "_shards": {
+      "total": 3,
+      "successful": 3,
+      "failed": 0
+     },
+     "_seq_no": 19,
+     "_primary_term": 1,
+     "status": 201
+    }
+   }
+  ]
+ }
+}

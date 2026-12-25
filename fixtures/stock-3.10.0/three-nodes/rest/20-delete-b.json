@@ -1,0 +1,12 @@
+{
+ "request": {
+  "method": "DELETE",
+  "path": "/rig-b",
+  "node": 0,
+  "body": null
+ },
+ "status": 200,
+ "response": {
+  "acknowledged": true
+ }
+}

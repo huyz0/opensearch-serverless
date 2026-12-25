@@ -1,0 +1,69 @@
+{
+ "blocks": {},
+ "cluster_manager_node": "6bkUzCLtRAKIsZxi9aP5OA",
+ "cluster_name": "oss-stock-rig",
+ "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
+ "master_node": "6bkUzCLtRAKIsZxi9aP5OA",
+ "metadata": {
+  "cluster_coordination": {
+   "last_accepted_config": [
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
+   ],
+   "last_committed_config": [
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
+   ],
+   "term": 1,
+   "voting_config_exclusions": []
+  },
+  "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
+  "cluster_uuid_committed": true,
+  "index-graveyard": {
+   "tombstones": []
+  },
+  "indices": {},
+  "templates": {}
+ },
+ "nodes": {
+  "6bkUzCLtRAKIsZxi9aP5OA": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "vEzMrKxyS7Waw7tF-y9BMA",
+   "name": "stock-2",
+   "transport_address": "127.0.0.1:19402"
+  },
+  "D093u8bFSK6Q9eeZ0CqZ6g": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "RvRTiu6iRKGfqNPpbWyypQ",
+   "name": "stock-1",
+   "transport_address": "127.0.0.1:19401"
+  },
+  "xOMoGqIASEe409sMast1MA": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "42Lh1rtiTI2MZoyKy-ml3Q",
+   "name": "stock-0",
+   "transport_address": "127.0.0.1:19400"
+  }
+ },
+ "routing_nodes": {
+  "nodes": {
+   "6bkUzCLtRAKIsZxi9aP5OA": [],
+   "D093u8bFSK6Q9eeZ0CqZ6g": [],
+   "xOMoGqIASEe409sMast1MA": []
+  },
+  "unassigned": []
+ },
+ "routing_table": {
+  "indices": {}
+ },
+ "state_uuid": "XG70A6P7Qrya9QegW9x6wg",
+ "version": 4
+}

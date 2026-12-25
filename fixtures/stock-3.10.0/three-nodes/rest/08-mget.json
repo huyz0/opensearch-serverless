@@ -1,0 +1,61 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/_mget",
+  "node": 0,
+  "body": {
+   "docs": [
+    {
+     "_index": "rig-a",
+     "_id": "1"
+    },
+    {
+     "_index": "rig-b",
+     "_id": "2"
+    },
+    {
+     "_index": "rig-a",
+     "_id": "missing"
+    }
+   ]
+  }
+ },
+ "status": 200,
+ "response": {
+  "docs": [
+   {
+    "_index": "rig-a",
+    "_id": "1",
+    "_version": 1,
+    "_seq_no": 0,
+    "_primary_term": 1,
+    "found": true,
+    "_source": {
+     "title": "stock rig doc 1",
+     "n": 1,
+     "tag": "t1",
+     "price": 1.5
+    }
+   },
+   {
+    "_index": "rig-b",
+    "_id": "2",
+    "_version": 1,
+    "_seq_no": 2,
+    "_primary_term": 1,
+    "found": true,
+    "_source": {
+     "title": "stock rig doc 2",
+     "n": 2,
+     "tag": "t2",
+     "price": 3.0
+    }
+   },
+   {
+    "_index": "rig-a",
+    "_id": "missing",
+    "found": false
+   }
+  ]
+ }
+}

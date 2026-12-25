@@ -2432,6 +2432,7 @@ dependencies = [
  "miniz_oxide",
  "oss-mem",
  "oss-obs",
+ "oss-testkit",
  "sha2 0.11.1",
 ]
 

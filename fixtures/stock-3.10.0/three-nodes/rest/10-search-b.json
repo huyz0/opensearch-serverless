@@ -1,0 +1,57 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/rig-b/_search",
+  "node": 0,
+  "body": {
+   "query": {
+    "term": {
+     "tag": "t1"
+    }
+   },
+   "size": 2
+  }
+ },
+ "status": 200,
+ "response": {
+  "took": 100,
+  "timed_out": false,
+  "_shards": {
+   "total": 1,
+   "successful": 1,
+   "skipped": 0,
+   "failed": 0
+  },
+  "hits": {
+   "total": {
+    "value": 5,
+    "relation": "eq"
+   },
+   "max_score": 1.0,
+   "hits": [
+    {
+     "_index": "rig-b",
+     "_id": "1",
+     "_score": 1.0,
+     "_source": {
+      "title": "stock rig doc 1",
+      "n": 1,
+      "tag": "t1",
+      "price": 1.5
+     }
+    },
+    {
+     "_index": "rig-b",
+     "_id": "5",
+     "_score": 1.0,
+     "_source": {
+      "title": "stock rig doc 5",
+      "n": 5,
+      "tag": "t1",
+      "price": 7.5
+     }
+    }
+   ]
+  }
+ }
+}

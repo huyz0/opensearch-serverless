@@ -1,0 +1,26 @@
+{
+ "request": {
+  "method": "PUT",
+  "path": "/_cluster/settings",
+  "node": 0,
+  "body": {
+   "persistent": {
+    "cluster.routing.allocation.cluster_concurrent_rebalance": 3
+   }
+  }
+ },
+ "status": 200,
+ "response": {
+  "acknowledged": true,
+  "persistent": {
+   "cluster": {
+    "routing": {
+     "allocation": {
+      "cluster_concurrent_rebalance": "3"
+     }
+    }
+   }
+  },
+  "transient": {}
+ }
+}

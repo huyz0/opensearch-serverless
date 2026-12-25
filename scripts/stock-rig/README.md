@@ -1,0 +1,38 @@
+# Stock rig
+
+A stock OpenSearch 3.10.0 cluster of 1 to 3 nodes on loopback, with no Docker, and a recorder that saves the transport frames its nodes send each other as fixtures. The stock-cluster mode ([ADR 0218](../../docs/adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) decodes what these fixtures hold: cluster state publications, the Zen2 follower side, shard-level actions. Spec: [docs/specs/stock-rig](../../docs/specs/stock-rig/SPEC.md).
+
+```bash
+python3 scripts/stock-rig/rig.py up                    # 3 nodes of the min distribution, waits for green
+python3 scripts/stock-rig/rig.py up --dist bundle      # the bundle, every bundled plugin, security off
+python3 scripts/stock-rig/rig.py status
+python3 scripts/stock-rig/rig.py down
+python3 scripts/stock-rig/rig.py record --out fixtures/stock-3.10.0/three-nodes   # up, scenario, down
+python3 scripts/stock-rig/selftest.py                  # offline; a tree check
+```
+
+Node `i` answers HTTP on `127.0.0.1:1920i` and transport on `1930i`. The tarball is downloaded once into `target/stock-rig/dist/` (`STOCK_RIG_HOME` moves the whole rig), and its SHA-256 is checked against the one in `dist.py` on every use: a wrong tarball is refused before it is extracted. Under root the nodes run as `nobody`, since OpenSearch refuses root. Each node gets a 512 MiB heap; three need about 2.5 GB of memory.
+
+## Recording
+
+With `--record DIR`, node `i` publishes transport port `1940i`, where `recorder.py` listens and forwards to `1930i`, so every connection between nodes passes through it unchanged. The recorder splits both directions into frames and writes:
+
+| Path | What |
+|---|---|
+| `manifest.tsv` | one row per frame: seq, connection, target node, direction, kind (request, response, error), action, request id, version, status, compressed, length, file |
+| `frames/<seq>-<kind>-<action>.bin` | the frame as the wire carried it, fixed header included |
+| `cluster-state/<name>.json` | `GET _cluster/state` at points of the scenario (`record` only) |
+| `rest/<nn>-<name>.json` | each REST call the scenario made and its answer (`record` only) |
+
+A response is named by its request's action. Pings are dropped, and at most 100 requests of one action are kept (`recorder.py --per-action`), with their answers. `scenario.py` sends its REST calls to a node that is not the elected manager, so admin actions cross the transport too.
+
+Rust tests read a recording with `oss_testkit::stock_fixtures::FixtureSet` (`FixtureSet::recorded("3.10.0", "three-nodes")`). A new scenario is a new directory under `fixtures/stock-3.10.0/`; re-recording an existing one changes every UUID in it, so a test pins what a frame says, not its bytes in another recording.
+
+## Files
+
+- `rig.py`: the command line; rig state in `target/stock-rig/state.json`.
+- `dist.py`: the distributions, their URLs and SHA-256s, download and extraction.
+- `cluster.py`: per-node config, start, health wait, stop.
+- `recorder.py`, `frames.py`: the recording proxy and the frame splitter.
+- `scenario.py`: the REST calls `record` drives.
+- `selftest.py`: the wrong-tarball refusal and the frame split, offline.

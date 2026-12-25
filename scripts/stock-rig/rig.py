@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""A stock OpenSearch 3.10.0 cluster on loopback, and a recorder of its transport.
+
+  rig.py up [--nodes 3] [--dist min|bundle] [--record DIR]   start, wait for green
+  rig.py status                                              health and nodes
+  rig.py down                                                stop nodes and recorder
+  rig.py record --out DIR [--nodes 3] [--dist min]           up --record, scenario, down
+  rig.py selftest                                            hash refusal, frame split, pairing; offline
+
+The tarball is downloaded once into the cache and checked against the SHA-256
+in dist.py before every use; a wrong one is refused. A recording is written
+beside DIR and moves into DIR only when it completed. Rig state lives under
+STOCK_RIG_HOME (default target/stock-rig). See README.md.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cluster  # noqa: E402
+import dist  # noqa: E402
+import scenario  # noqa: E402
+
+REPO = HERE.parent.parent
+RECORDER = str(HERE / "recorder.py")
+
+
+def rig_home():
+    return Path(os.environ.get("STOCK_RIG_HOME", REPO / "target" / "stock-rig")).resolve()
+
+
+def state_path():
+    return rig_home() / "state.json"
+
+
+def load_state():
+    try:
+        return json.loads(state_path().read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        sys.exit(f"stock-rig: {state_path()} unreadable ({e}); stop the nodes by hand and delete it")
+
+
+def save_state(state):
+    state_path().parent.mkdir(parents=True, exist_ok=True)
+    state_path().write_text(json.dumps(state))
+
+
+def record_target(record):
+    """The directory a recording ends in, refused when replacing it could lose
+    anything but an earlier recording."""
+    out = Path(record).resolve()
+    if out == Path(out.anchor) or out in (REPO, Path.home()) or out in REPO.parents:
+        sys.exit(f"stock-rig: refusing to record into {out}")
+    if out.exists() and any(out.iterdir()) and not (out / "manifest.tsv").exists():
+        sys.exit(f"stock-rig: {out} holds files and no earlier recording; refusing to replace it")
+    return out
+
+
+def start_recorder(state, run_root, out, nodes):
+    tmp = out.parent / f".{out.name}.recording"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    routes = []
+    for i in range(nodes):
+        routes += ["--route", f"{cluster.RECORD_BASE + i}:{cluster.TRANSPORT_BASE + i}"]
+    with open(run_root / "recorder.log", "wb") as log:
+        proc = subprocess.Popen(
+            [sys.executable, RECORDER, "--out", str(tmp), *routes],
+            stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+    state.update(recorder=proc.pid, record=str(out), record_tmp=str(tmp))
+    save_state(state)
+    end = time.monotonic() + 15
+    while not all(cluster.listening(cluster.RECORD_BASE + i) for i in range(nodes)):
+        if proc.poll() is not None or time.monotonic() > end:
+            raise RuntimeError(f"recorder did not start; see {run_root / 'recorder.log'}")
+        time.sleep(0.2)
+
+
+def up(nodes, dist_name, record):
+    if load_state():
+        sys.exit("stock-rig: a rig is already up; run `rig.py down` first")
+    if not 1 <= nodes <= 3:
+        sys.exit("stock-rig: --nodes is 1 to 3")
+    out = record_target(record) if record else None
+    busy = cluster.busy_ports(nodes)
+    if busy:
+        sys.exit(f"stock-rig: ports {busy} already listen; a leftover node or recorder would answer for this rig")
+    home = rig_home()
+    os_home = dist.install(dist_name, home / "dist", home / "install")
+    run_root = home / "run"
+    if run_root.exists():
+        shutil.rmtree(run_root)
+    run_root.mkdir(parents=True)
+    os.chmod(run_root, 0o755)
+    state = {"nodes": nodes, "dist": dist_name, "run": str(run_root), "pids": [], "recorder": None}
+    save_state(state)
+    try:
+        if out:
+            start_recorder(state, run_root, out, nodes)
+        try:
+            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"])
+        finally:
+            save_state(state)
+        health = cluster.wait_green(nodes)
+    except BaseException:
+        down(keep=False)
+        raise
+    print(f"stock-rig: {health['number_of_nodes']} nodes up, {health['status']}; HTTP 127.0.0.1:{cluster.HTTP_BASE}")
+
+
+def status():
+    state = load_state()
+    if not state:
+        print("stock-rig: down")
+        return 1
+    _, health = cluster.http("GET", "/_cluster/health")
+    _, nodes = cluster.http("GET", "/_cat/nodes?v&h=name,version,node.role,cluster_manager")
+    print(json.dumps(health, indent=1))
+    print(nodes)
+    return 0
+
+
+def down(keep=True):
+    """Stops the nodes, then the recorder. The recording moves into place
+    when `keep` and the recorder saw no error; otherwise it stays beside it.
+    Returns False when a recording failed."""
+    state = load_state()
+    if not state:
+        print("stock-rig: already down")
+        return True
+    cluster.stop(Path(state["run"]), state.get("pids", []))
+    ok = True
+    if state.get("recorder"):
+        cluster.stop_pid(state["recorder"], RECORDER, grace_s=10)
+        tmp, out = Path(state["record_tmp"]), Path(state["record"])
+        failed = (tmp / "FAILED").exists() or not (tmp / "manifest.tsv").exists()
+        if keep and not failed:
+            if out.exists():
+                shutil.rmtree(out)
+            os.replace(tmp, out)
+            print(f"stock-rig: recorded into {out}")
+        else:
+            ok = not failed
+            print(f"stock-rig: recording not kept; partial output in {tmp}" + (" (recorder FAILED)" if failed else ""))
+    state_path().unlink()
+    print("stock-rig: down")
+    return ok
+
+
+def record(out, nodes, dist_name):
+    up(nodes, dist_name, out)
+    try:
+        scenario.run(Path(load_state()["record_tmp"]), nodes)
+    except BaseException:
+        down(keep=False)
+        raise
+    if not down():
+        sys.exit("stock-rig: the recorder failed; nothing replaced")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    u = sub.add_parser("up")
+    u.add_argument("--nodes", type=int, default=3)
+    u.add_argument("--dist", choices=sorted(dist.DISTS), default="min")
+    u.add_argument("--record")
+    sub.add_parser("status")
+    sub.add_parser("down")
+    r = sub.add_parser("record")
+    r.add_argument("--out", required=True)
+    r.add_argument("--nodes", type=int, default=3)
+    r.add_argument("--dist", choices=sorted(dist.DISTS), default="min")
+    sub.add_parser("selftest")
+    a = p.parse_args()
+    if a.cmd == "up":
+        up(a.nodes, a.dist, a.record)
+    elif a.cmd == "status":
+        return status()
+    elif a.cmd == "down":
+        return 0 if down() else 1
+    elif a.cmd == "record":
+        record(a.out, a.nodes, a.dist)
+    elif a.cmd == "selftest":
+        import selftest
+        return selftest.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -12,3 +12,6 @@ src/index/support.rs	new		small encoders the index builder shares
 src/index/geo.rs	new		the geo_point field of a Spec::with_geo index
 src/index/multi.rs	new		the multi-valued long field of a Spec::with_multi_values index
 src/index/model.rs	new		a vector field mapped by a trained model
+src/stock_fixtures/mod.rs	new		reads the transport frames scripts/stock-rig records from a stock cluster; the Java tests talk to real nodes instead
+src/stock_fixtures/manifest.rs	new		the stock recording manifest.tsv format
+src/stock_fixtures/tests.rs	new		the manifest parser and the committed recording

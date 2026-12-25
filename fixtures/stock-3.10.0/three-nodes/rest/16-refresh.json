@@ -1,0 +1,16 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/_refresh",
+  "node": 0,
+  "body": null
+ },
+ "status": 200,
+ "response": {
+  "_shards": {
+   "total": 7,
+   "successful": 7,
+   "failed": 0
+  }
+ }
+}

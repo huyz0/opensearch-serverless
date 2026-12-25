@@ -2,7 +2,8 @@
 //!
 //! Holds the counting allocator used to assert peak memory under load,
 //! [`TempDir`], a directory a test owns, and [`budget`], the object-store
-//! request budgets a gate checks a measurement against. Used only as a dev-dependency.
+//! request budgets a gate checks a measurement against, and [`stock_fixtures`],
+//! the transport frames recorded from a stock cluster by `scripts/stock-rig`. Used only as a dev-dependency.
 //!
 //! The allocator is the pinned `cap` crate's `Cap<System>` with its `stats`
 //! feature, so this repository holds no `unsafe` of its own. Install it in a
@@ -26,6 +27,7 @@ pub mod budget;
 #[cfg(feature = "index")]
 pub mod index;
 mod peak;
+pub mod stock_fixtures;
 mod temp;
 
 pub use peak::{

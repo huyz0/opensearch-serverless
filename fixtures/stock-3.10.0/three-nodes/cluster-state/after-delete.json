@@ -1,0 +1,267 @@
+{
+ "blocks": {},
+ "cluster_manager_node": "6bkUzCLtRAKIsZxi9aP5OA",
+ "cluster_name": "oss-stock-rig",
+ "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
+ "master_node": "6bkUzCLtRAKIsZxi9aP5OA",
+ "metadata": {
+  "cluster_coordination": {
+   "last_accepted_config": [
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
+   ],
+   "last_committed_config": [
+    "6bkUzCLtRAKIsZxi9aP5OA",
+    "D093u8bFSK6Q9eeZ0CqZ6g",
+    "xOMoGqIASEe409sMast1MA"
+   ],
+   "term": 1,
+   "voting_config_exclusions": []
+  },
+  "cluster_uuid": "EBEQrVfnQKytmG8XbzgV3Q",
+  "cluster_uuid_committed": true,
+  "index-graveyard": {
+   "tombstones": [
+    {
+     "delete_date_in_millis": 1798148125693,
+     "index": {
+      "index_name": "rig-b",
+      "index_uuid": "0Rn27i0LSnK8qCHGguGlVA"
+     }
+    }
+   ]
+  },
+  "indices": {
+   "rig-a": {
+    "aliases": [],
+    "aliases_version": 1,
+    "in_sync_allocations": {
+     "0": [
+      "ceVIpKOKSYuB2Dqsmus1-Q",
+      "kIjL3PjiRmOCucqKzeIlsg"
+     ],
+     "1": [
+      "mZ2pf9gwTlmKIFnRGFdXHA",
+      "qf3RG7t5RzK2c_PODmpm5w"
+     ]
+    },
+    "ingestion_status": {
+     "is_paused": false
+    },
+    "mapping_version": 3,
+    "mappings": {
+     "_doc": {
+      "properties": {
+       "added": {
+        "type": "keyword"
+       },
+       "fresh_field": {
+        "type": "long"
+       },
+       "n": {
+        "type": "long"
+       },
+       "price": {
+        "type": "double"
+       },
+       "tag": {
+        "type": "keyword"
+       },
+       "title": {
+        "type": "text"
+       }
+      }
+     }
+    },
+    "primary_terms": {
+     "0": 1,
+     "1": 1
+    },
+    "primary_terms_map": {
+     "0": 1,
+     "1": 1
+    },
+    "rollover_info": {},
+    "routing_num_shards": 1024,
+    "settings": {
+     "index": {
+      "creation_date": "1798148121011",
+      "number_of_replicas": "1",
+      "number_of_shards": "2",
+      "provided_name": "rig-a",
+      "replication": {
+       "type": "DOCUMENT"
+      },
+      "uuid": "KwCW7bEWSQ62RoZM7Du4Yg",
+      "version": {
+       "created": "137317827"
+      }
+     }
+    },
+    "settings_version": 1,
+    "split_shards_metadata": {
+     "active_shard_ids": [
+      0,
+      1
+     ],
+     "max_shard_id": 1,
+     "num_of_root_shards": 2,
+     "parent_to_child_shards": {},
+     "root_shards_to_all_children": {}
+    },
+    "state": "open",
+    "system": false,
+    "version": 8
+   }
+  },
+  "templates": {}
+ },
+ "nodes": {
+  "6bkUzCLtRAKIsZxi9aP5OA": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "vEzMrKxyS7Waw7tF-y9BMA",
+   "name": "stock-2",
+   "transport_address": "127.0.0.1:19402"
+  },
+  "D093u8bFSK6Q9eeZ0CqZ6g": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "RvRTiu6iRKGfqNPpbWyypQ",
+   "name": "stock-1",
+   "transport_address": "127.0.0.1:19401"
+  },
+  "xOMoGqIASEe409sMast1MA": {
+   "attributes": {
+    "shard_indexing_pressure_enabled": "true"
+   },
+   "ephemeral_id": "42Lh1rtiTI2MZoyKy-ml3Q",
+   "name": "stock-0",
+   "transport_address": "127.0.0.1:19400"
+  }
+ },
+ "routing_nodes": {
+  "nodes": {
+   "6bkUzCLtRAKIsZxi9aP5OA": [
+    {
+     "allocation_id": {
+      "id": "kIjL3PjiRmOCucqKzeIlsg"
+     },
+     "index": "rig-a",
+     "node": "6bkUzCLtRAKIsZxi9aP5OA",
+     "primary": true,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 0,
+     "state": "STARTED"
+    }
+   ],
+   "D093u8bFSK6Q9eeZ0CqZ6g": [
+    {
+     "allocation_id": {
+      "id": "qf3RG7t5RzK2c_PODmpm5w"
+     },
+     "index": "rig-a",
+     "node": "D093u8bFSK6Q9eeZ0CqZ6g",
+     "primary": true,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 1,
+     "state": "STARTED"
+    },
+    {
+     "allocation_id": {
+      "id": "ceVIpKOKSYuB2Dqsmus1-Q"
+     },
+     "index": "rig-a",
+     "node": "D093u8bFSK6Q9eeZ0CqZ6g",
+     "primary": false,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 0,
+     "state": "STARTED"
+    }
+   ],
+   "xOMoGqIASEe409sMast1MA": [
+    {
+     "allocation_id": {
+      "id": "mZ2pf9gwTlmKIFnRGFdXHA"
+     },
+     "index": "rig-a",
+     "node": "xOMoGqIASEe409sMast1MA",
+     "primary": false,
+     "relocating_node": null,
+     "searchOnly": false,
+     "shard": 1,
+     "state": "STARTED"
+    }
+   ]
+  },
+  "unassigned": []
+ },
+ "routing_table": {
+  "indices": {
+   "rig-a": {
+    "shards": {
+     "0": [
+      {
+       "allocation_id": {
+        "id": "kIjL3PjiRmOCucqKzeIlsg"
+       },
+       "index": "rig-a",
+       "node": "6bkUzCLtRAKIsZxi9aP5OA",
+       "primary": true,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 0,
+       "state": "STARTED"
+      },
+      {
+       "allocation_id": {
+        "id": "ceVIpKOKSYuB2Dqsmus1-Q"
+       },
+       "index": "rig-a",
+       "node": "D093u8bFSK6Q9eeZ0CqZ6g",
+       "primary": false,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 0,
+       "state": "STARTED"
+      }
+     ],
+     "1": [
+      {
+       "allocation_id": {
+        "id": "qf3RG7t5RzK2c_PODmpm5w"
+       },
+       "index": "rig-a",
+       "node": "D093u8bFSK6Q9eeZ0CqZ6g",
+       "primary": true,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 1,
+       "state": "STARTED"
+      },
+      {
+       "allocation_id": {
+        "id": "mZ2pf9gwTlmKIFnRGFdXHA"
+       },
+       "index": "rig-a",
+       "node": "xOMoGqIASEe409sMast1MA",
+       "primary": false,
+       "relocating_node": null,
+       "searchOnly": false,
+       "shard": 1,
+       "state": "STARTED"
+      }
+     ]
+    }
+   }
+  }
+ },
+ "state_uuid": "12rRCVRRTzOUfgy4P796WA",
+ "version": 20
+}

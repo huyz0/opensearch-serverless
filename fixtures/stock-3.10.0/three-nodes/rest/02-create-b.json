@@ -1,0 +1,35 @@
+{
+ "request": {
+  "method": "PUT",
+  "path": "/rig-b",
+  "node": 0,
+  "body": {
+   "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 2
+   },
+   "mappings": {
+    "properties": {
+     "title": {
+      "type": "text"
+     },
+     "n": {
+      "type": "long"
+     },
+     "tag": {
+      "type": "keyword"
+     },
+     "price": {
+      "type": "double"
+     }
+    }
+   }
+  }
+ },
+ "status": 200,
+ "response": {
+  "acknowledged": true,
+  "shards_acknowledged": true,
+  "index": "rig-b"
+ }
+}

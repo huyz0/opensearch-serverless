@@ -1,0 +1,1196 @@
+{
+ "request": {
+  "method": "GET",
+  "path": "/_stats",
+  "node": 0,
+  "body": null
+ },
+ "status": 200,
+ "response": {
+  "_shards": {
+   "total": 7,
+   "successful": 7,
+   "failed": 0
+  },
+  "_all": {
+   "primaries": {
+    "docs": {
+     "count": 61,
+     "deleted": 0
+    },
+    "store": {
+     "size_in_bytes": 14078,
+     "reserved_in_bytes": 0
+    },
+    "indexing": {
+     "index_total": 61,
+     "index_time_in_millis": 121,
+     "index_current": 0,
+     "index_failed": 0,
+     "delete_total": 0,
+     "delete_time_in_millis": 0,
+     "delete_current": 0,
+     "noop_update_total": 0,
+     "is_throttled": false,
+     "throttle_time_in_millis": 0,
+     "max_last_index_request_timestamp": 1798148125095
+    },
+    "get": {
+     "total": 2,
+     "getTime": "9ms",
+     "time_in_millis": 9,
+     "exists_total": 1,
+     "exists_time_in_millis": 9,
+     "missing_total": 1,
+     "missing_time_in_millis": 0,
+     "current": 0
+    },
+    "search": {
+     "open_contexts": 0,
+     "query_total": 3,
+     "query_time_in_millis": 164,
+     "query_current": 0,
+     "query_failed": 0,
+     "concurrent_query_total": 1,
+     "concurrent_query_time_in_millis": 130,
+     "concurrent_query_current": 0,
+     "concurrent_avg_slice_count": 1.0,
+     "startree_query_total": 0,
+     "startree_query_time_in_millis": 0,
+     "startree_query_current": 0,
+     "startree_query_failed": 0,
+     "fetch_total": 2,
+     "fetch_time_in_millis": 32,
+     "fetch_current": 0,
+     "scroll_total": 0,
+     "scroll_time_in_millis": 0,
+     "scroll_current": 0,
+     "point_in_time_total": 0,
+     "point_in_time_time_in_millis": 0,
+     "point_in_time_current": 0,
+     "suggest_total": 0,
+     "suggest_time_in_millis": 0,
+     "suggest_current": 0,
+     "search_idle_reactivate_count_total": 0
+    },
+    "merges": {
+     "current": 0,
+     "current_docs": 0,
+     "current_size_in_bytes": 0,
+     "total": 0,
+     "total_time_in_millis": 0,
+     "total_docs": 0,
+     "total_size_in_bytes": 0,
+     "total_stopped_time_in_millis": 0,
+     "total_throttled_time_in_millis": 0,
+     "total_auto_throttle_in_bytes": 62914560,
+     "unreferenced_file_cleanups_performed": 0,
+     "warmer": {
+      "total_invocations_count": 0,
+      "total_time_millis": 0,
+      "total_failure_count": 0,
+      "total_bytes_sent": 0,
+      "total_bytes_received": 0,
+      "total_send_time_millis": 0,
+      "total_receive_time_millis": 0,
+      "ongoing_count": 0
+     }
+    },
+    "refresh": {
+     "total": 30,
+     "total_time_in_millis": 303,
+     "external_total": 15,
+     "external_total_time_in_millis": 312,
+     "listeners": 0
+    },
+    "flush": {
+     "total": 3,
+     "periodic": 0,
+     "total_time_in_millis": 51
+    },
+    "warmer": {
+     "current": 0,
+     "total": 9,
+     "total_time_in_millis": 2
+    },
+    "query_cache": {
+     "memory_size_in_bytes": 0,
+     "total_count": 0,
+     "hit_count": 0,
+     "miss_count": 0,
+     "cache_size": 0,
+     "cache_count": 0,
+     "evictions": 0
+    },
+    "fielddata": {
+     "memory_size_in_bytes": 0,
+     "evictions": 0
+    },
+    "completion": {
+     "size_in_bytes": 0
+    },
+    "segments": {
+     "count": 4,
+     "memory_in_bytes": 0,
+     "terms_memory_in_bytes": 0,
+     "stored_fields_memory_in_bytes": 0,
+     "term_vectors_memory_in_bytes": 0,
+     "norms_memory_in_bytes": 0,
+     "points_memory_in_bytes": 0,
+     "doc_values_memory_in_bytes": 0,
+     "index_writer_memory_in_bytes": 0,
+     "version_map_memory_in_bytes": 0,
+     "fixed_bit_set_memory_in_bytes": 0,
+     "max_unsafe_auto_id_timestamp": -1,
+     "remote_store": {
+      "upload": {
+       "total_upload_size": {
+        "started_bytes": 0,
+        "succeeded_bytes": 0,
+        "failed_bytes": 0
+       },
+       "refresh_size_lag": {
+        "total_bytes": 0,
+        "max_bytes": 0
+       },
+       "max_refresh_time_lag_in_millis": 0,
+       "total_time_spent_in_millis": 0,
+       "pressure": {
+        "total_rejections": 0
+       }
+      },
+      "download": {
+       "total_download_size": {
+        "started_bytes": 0,
+        "succeeded_bytes": 0,
+        "failed_bytes": 0
+       },
+       "total_time_spent_in_millis": 0
+      }
+     },
+     "segment_replication": {
+      "max_bytes_behind": 0,
+      "total_bytes_behind": 0,
+      "max_replication_lag": 0
+     },
+     "file_sizes": {}
+    },
+    "translog": {
+     "operations": 0,
+     "size_in_bytes": 165,
+     "uncommitted_operations": 0,
+     "uncommitted_size_in_bytes": 165,
+     "earliest_last_modified_age": 238,
+     "remote_store": {
+      "upload": {
+       "total_uploads": {
+        "started": 0,
+        "failed": 0,
+        "succeeded": 0
+       },
+       "total_upload_size": {
+        "started_bytes": 0,
+        "failed_bytes": 0,
+        "succeeded_bytes": 0
+       }
+      }
+     }
+    },
+    "request_cache": {
+     "memory_size_in_bytes": 669,
+     "evictions": 0,
+     "hit_count": 0,
+     "miss_count": 1
+    },
+    "recovery": {
+     "current_as_source": 0,
+     "current_as_target": 0,
+     "throttle_time_in_millis": 0
+    }
+   },
+   "total": {
+    "docs": {
+     "count": 142,
+     "deleted": 0
+    },
+    "store": {
+     "size_in_bytes": 51989,
+     "reserved_in_bytes": 0
+    },
+    "indexing": {
+     "index_total": 142,
+     "index_time_in_millis": 279,
+     "index_current": 0,
+     "index_failed": 0,
+     "delete_total": 0,
+     "delete_time_in_millis": 0,
+     "delete_current": 0,
+     "noop_update_total": 0,
+     "is_throttled": false,
+     "throttle_time_in_millis": 0,
+     "max_last_index_request_timestamp": 1798148125095
+    },
+    "get": {
+     "total": 4,
+     "getTime": "25ms",
+     "time_in_millis": 25,
+     "exists_total": 3,
+     "exists_time_in_millis": 25,
+     "missing_total": 1,
+     "missing_time_in_millis": 0,
+     "current": 0
+    },
+    "search": {
+     "open_contexts": 0,
+     "query_total": 5,
+     "query_time_in_millis": 312,
+     "query_current": 0,
+     "query_failed": 0,
+     "concurrent_query_total": 2,
+     "concurrent_query_time_in_millis": 261,
+     "concurrent_query_current": 0,
+     "concurrent_avg_slice_count": 1.0,
+     "startree_query_total": 0,
+     "startree_query_time_in_millis": 0,
+     "startree_query_current": 0,
+     "startree_query_failed": 0,
+     "fetch_total": 3,
+     "fetch_time_in_millis": 49,
+     "fetch_current": 0,
+     "scroll_total": 0,
+     "scroll_time_in_millis": 0,
+     "scroll_current": 0,
+     "point_in_time_total": 0,
+     "point_in_time_time_in_millis": 0,
+     "point_in_time_current": 0,
+     "suggest_total": 0,
+     "suggest_time_in_millis": 0,
+     "suggest_current": 0,
+     "search_idle_reactivate_count_total": 0
+    },
+    "merges": {
+     "current": 0,
+     "current_docs": 0,
+     "current_size_in_bytes": 0,
+     "total": 0,
+     "total_time_in_millis": 0,
+     "total_docs": 0,
+     "total_size_in_bytes": 0,
+     "total_stopped_time_in_millis": 0,
+     "total_throttled_time_in_millis": 0,
+     "total_auto_throttle_in_bytes": 146800640,
+     "unreferenced_file_cleanups_performed": 0,
+     "warmer": {
+      "total_invocations_count": 0,
+      "total_time_millis": 0,
+      "total_failure_count": 0,
+      "total_bytes_sent": 0,
+      "total_bytes_received": 0,
+      "total_send_time_millis": 0,
+      "total_receive_time_millis": 0,
+      "ongoing_count": 0
+     }
+    },
+    "refresh": {
+     "total": 59,
+     "total_time_in_millis": 545,
+     "external_total": 36,
+     "external_total_time_in_millis": 559,
+     "listeners": 0
+    },
+    "flush": {
+     "total": 7,
+     "periodic": 0,
+     "total_time_in_millis": 134
+    },
+    "warmer": {
+     "current": 0,
+     "total": 22,
+     "total_time_in_millis": 3
+    },
+    "query_cache": {
+     "memory_size_in_bytes": 0,
+     "total_count": 0,
+     "hit_count": 0,
+     "miss_count": 0,
+     "cache_size": 0,
+     "cache_count": 0,
+     "evictions": 0
+    },
+    "fielddata": {
+     "memory_size_in_bytes": 0,
+     "evictions": 0
+    },
+    "completion": {
+     "size_in_bytes": 0
+    },
+    "segments": {
+     "count": 10,
+     "memory_in_bytes": 0,
+     "terms_memory_in_bytes": 0,
+     "stored_fields_memory_in_bytes": 0,
+     "term_vectors_memory_in_bytes": 0,
+     "norms_memory_in_bytes": 0,
+     "points_memory_in_bytes": 0,
+     "doc_values_memory_in_bytes": 0,
+     "index_writer_memory_in_bytes": 0,
+     "version_map_memory_in_bytes": 0,
+     "fixed_bit_set_memory_in_bytes": 0,
+     "max_unsafe_auto_id_timestamp": -1,
+     "remote_store": {
+      "upload": {
+       "total_upload_size": {
+        "started_bytes": 0,
+        "succeeded_bytes": 0,
+        "failed_bytes": 0
+       },
+       "refresh_size_lag": {
+        "total_bytes": 0,
+        "max_bytes": 0
+       },
+       "max_refresh_time_lag_in_millis": 0,
+       "total_time_spent_in_millis": 0,
+       "pressure": {
+        "total_rejections": 0
+       }
+      },
+      "download": {
+       "total_download_size": {
+        "started_bytes": 0,
+        "succeeded_bytes": 0,
+        "failed_bytes": 0
+       },
+       "total_time_spent_in_millis": 0
+      }
+     },
+     "segment_replication": {
+      "max_bytes_behind": 0,
+      "total_bytes_behind": 0,
+      "max_replication_lag": 0
+     },
+     "file_sizes": {}
+    },
+    "translog": {
+     "operations": 0,
+     "size_in_bytes": 385,
+     "uncommitted_operations": 0,
+     "uncommitted_size_in_bytes": 385,
+     "earliest_last_modified_age": 211,
+     "remote_store": {
+      "upload": {
+       "total_uploads": {
+        "started": 0,
+        "failed": 0,
+        "succeeded": 0
+       },
+       "total_upload_size": {
+        "started_bytes": 0,
+        "failed_bytes": 0,
+        "succeeded_bytes": 0
+       }
+      }
+     }
+    },
+    "request_cache": {
+     "memory_size_in_bytes": 1338,
+     "evictions": 0,
+     "hit_count": 0,
+     "miss_count": 2
+    },
+    "recovery": {
+     "current_as_source": 0,
+     "current_as_target": 0,
+     "throttle_time_in_millis": 0
+    }
+   }
+  },
+  "indices": {
+   "rig-b": {
+    "uuid": "0Rn27i0LSnK8qCHGguGlVA",
+    "primaries": {
+     "docs": {
+      "count": 20,
+      "deleted": 0
+     },
+     "store": {
+      "size_in_bytes": 6935,
+      "reserved_in_bytes": 0
+     },
+     "indexing": {
+      "index_total": 20,
+      "index_time_in_millis": 14,
+      "index_current": 0,
+      "index_failed": 0,
+      "delete_total": 0,
+      "delete_time_in_millis": 0,
+      "delete_current": 0,
+      "noop_update_total": 0,
+      "is_throttled": false,
+      "throttle_time_in_millis": 0,
+      "max_last_index_request_timestamp": 1798148124098
+     },
+     "get": {
+      "total": 0,
+      "getTime": "0s",
+      "time_in_millis": 0,
+      "exists_total": 0,
+      "exists_time_in_millis": 0,
+      "missing_total": 0,
+      "missing_time_in_millis": 0,
+      "current": 0
+     },
+     "search": {
+      "open_contexts": 0,
+      "query_total": 1,
+      "query_time_in_millis": 24,
+      "query_current": 0,
+      "query_failed": 0,
+      "concurrent_query_total": 0,
+      "concurrent_query_time_in_millis": 0,
+      "concurrent_query_current": 0,
+      "concurrent_avg_slice_count": 0.0,
+      "startree_query_total": 0,
+      "startree_query_time_in_millis": 0,
+      "startree_query_current": 0,
+      "startree_query_failed": 0,
+      "fetch_total": 1,
+      "fetch_time_in_millis": 16,
+      "fetch_current": 0,
+      "scroll_total": 0,
+      "scroll_time_in_millis": 0,
+      "scroll_current": 0,
+      "point_in_time_total": 0,
+      "point_in_time_time_in_millis": 0,
+      "point_in_time_current": 0,
+      "suggest_total": 0,
+      "suggest_time_in_millis": 0,
+      "suggest_current": 0,
+      "search_idle_reactivate_count_total": 0
+     },
+     "merges": {
+      "current": 0,
+      "current_docs": 0,
+      "current_size_in_bytes": 0,
+      "total": 0,
+      "total_time_in_millis": 0,
+      "total_docs": 0,
+      "total_size_in_bytes": 0,
+      "total_stopped_time_in_millis": 0,
+      "total_throttled_time_in_millis": 0,
+      "total_auto_throttle_in_bytes": 20971520,
+      "unreferenced_file_cleanups_performed": 0,
+      "warmer": {
+       "total_invocations_count": 0,
+       "total_time_millis": 0,
+       "total_failure_count": 0,
+       "total_bytes_sent": 0,
+       "total_bytes_received": 0,
+       "total_send_time_millis": 0,
+       "total_receive_time_millis": 0,
+       "ongoing_count": 0
+      }
+     },
+     "refresh": {
+      "total": 11,
+      "total_time_in_millis": 37,
+      "external_total": 4,
+      "external_total_time_in_millis": 37,
+      "listeners": 0
+     },
+     "flush": {
+      "total": 1,
+      "periodic": 0,
+      "total_time_in_millis": 16
+     },
+     "warmer": {
+      "current": 0,
+      "total": 2,
+      "total_time_in_millis": 0
+     },
+     "query_cache": {
+      "memory_size_in_bytes": 0,
+      "total_count": 0,
+      "hit_count": 0,
+      "miss_count": 0,
+      "cache_size": 0,
+      "cache_count": 0,
+      "evictions": 0
+     },
+     "fielddata": {
+      "memory_size_in_bytes": 0,
+      "evictions": 0
+     },
+     "completion": {
+      "size_in_bytes": 0
+     },
+     "segments": {
+      "count": 1,
+      "memory_in_bytes": 0,
+      "terms_memory_in_bytes": 0,
+      "stored_fields_memory_in_bytes": 0,
+      "term_vectors_memory_in_bytes": 0,
+      "norms_memory_in_bytes": 0,
+      "points_memory_in_bytes": 0,
+      "doc_values_memory_in_bytes": 0,
+      "index_writer_memory_in_bytes": 0,
+      "version_map_memory_in_bytes": 0,
+      "fixed_bit_set_memory_in_bytes": 0,
+      "max_unsafe_auto_id_timestamp": -1,
+      "remote_store": {
+       "upload": {
+        "total_upload_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "refresh_size_lag": {
+         "total_bytes": 0,
+         "max_bytes": 0
+        },
+        "max_refresh_time_lag_in_millis": 0,
+        "total_time_spent_in_millis": 0,
+        "pressure": {
+         "total_rejections": 0
+        }
+       },
+       "download": {
+        "total_download_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "total_time_spent_in_millis": 0
+       }
+      },
+      "segment_replication": {
+       "max_bytes_behind": 0,
+       "total_bytes_behind": 0,
+       "max_replication_lag": 0
+      },
+      "file_sizes": {}
+     },
+     "translog": {
+      "operations": 0,
+      "size_in_bytes": 55,
+      "uncommitted_operations": 0,
+      "uncommitted_size_in_bytes": 55,
+      "earliest_last_modified_age": 238,
+      "remote_store": {
+       "upload": {
+        "total_uploads": {
+         "started": 0,
+         "failed": 0,
+         "succeeded": 0
+        },
+        "total_upload_size": {
+         "started_bytes": 0,
+         "failed_bytes": 0,
+         "succeeded_bytes": 0
+        }
+       }
+      }
+     },
+     "request_cache": {
+      "memory_size_in_bytes": 0,
+      "evictions": 0,
+      "hit_count": 0,
+      "miss_count": 0
+     },
+     "recovery": {
+      "current_as_source": 0,
+      "current_as_target": 0,
+      "throttle_time_in_millis": 0
+     }
+    },
+    "total": {
+     "docs": {
+      "count": 60,
+      "deleted": 0
+     },
+     "store": {
+      "size_in_bytes": 20805,
+      "reserved_in_bytes": 0
+     },
+     "indexing": {
+      "index_total": 60,
+      "index_time_in_millis": 51,
+      "index_current": 0,
+      "index_failed": 0,
+      "delete_total": 0,
+      "delete_time_in_millis": 0,
+      "delete_current": 0,
+      "noop_update_total": 0,
+      "is_throttled": false,
+      "throttle_time_in_millis": 0,
+      "max_last_index_request_timestamp": 1798148124200
+     },
+     "get": {
+      "total": 1,
+      "getTime": "8ms",
+      "time_in_millis": 8,
+      "exists_total": 1,
+      "exists_time_in_millis": 8,
+      "missing_total": 0,
+      "missing_time_in_millis": 0,
+      "current": 0
+     },
+     "search": {
+      "open_contexts": 0,
+      "query_total": 1,
+      "query_time_in_millis": 24,
+      "query_current": 0,
+      "query_failed": 0,
+      "concurrent_query_total": 0,
+      "concurrent_query_time_in_millis": 0,
+      "concurrent_query_current": 0,
+      "concurrent_avg_slice_count": 0.0,
+      "startree_query_total": 0,
+      "startree_query_time_in_millis": 0,
+      "startree_query_current": 0,
+      "startree_query_failed": 0,
+      "fetch_total": 1,
+      "fetch_time_in_millis": 16,
+      "fetch_current": 0,
+      "scroll_total": 0,
+      "scroll_time_in_millis": 0,
+      "scroll_current": 0,
+      "point_in_time_total": 0,
+      "point_in_time_time_in_millis": 0,
+      "point_in_time_current": 0,
+      "suggest_total": 0,
+      "suggest_time_in_millis": 0,
+      "suggest_current": 0,
+      "search_idle_reactivate_count_total": 0
+     },
+     "merges": {
+      "current": 0,
+      "current_docs": 0,
+      "current_size_in_bytes": 0,
+      "total": 0,
+      "total_time_in_millis": 0,
+      "total_docs": 0,
+      "total_size_in_bytes": 0,
+      "total_stopped_time_in_millis": 0,
+      "total_throttled_time_in_millis": 0,
+      "total_auto_throttle_in_bytes": 62914560,
+      "unreferenced_file_cleanups_performed": 0,
+      "warmer": {
+       "total_invocations_count": 0,
+       "total_time_millis": 0,
+       "total_failure_count": 0,
+       "total_bytes_sent": 0,
+       "total_bytes_received": 0,
+       "total_send_time_millis": 0,
+       "total_receive_time_millis": 0,
+       "ongoing_count": 0
+      }
+     },
+     "refresh": {
+      "total": 25,
+      "total_time_in_millis": 92,
+      "external_total": 14,
+      "external_total_time_in_millis": 92,
+      "listeners": 0
+     },
+     "flush": {
+      "total": 3,
+      "periodic": 0,
+      "total_time_in_millis": 56
+     },
+     "warmer": {
+      "current": 0,
+      "total": 8,
+      "total_time_in_millis": 0
+     },
+     "query_cache": {
+      "memory_size_in_bytes": 0,
+      "total_count": 0,
+      "hit_count": 0,
+      "miss_count": 0,
+      "cache_size": 0,
+      "cache_count": 0,
+      "evictions": 0
+     },
+     "fielddata": {
+      "memory_size_in_bytes": 0,
+      "evictions": 0
+     },
+     "completion": {
+      "size_in_bytes": 0
+     },
+     "segments": {
+      "count": 3,
+      "memory_in_bytes": 0,
+      "terms_memory_in_bytes": 0,
+      "stored_fields_memory_in_bytes": 0,
+      "term_vectors_memory_in_bytes": 0,
+      "norms_memory_in_bytes": 0,
+      "points_memory_in_bytes": 0,
+      "doc_values_memory_in_bytes": 0,
+      "index_writer_memory_in_bytes": 0,
+      "version_map_memory_in_bytes": 0,
+      "fixed_bit_set_memory_in_bytes": 0,
+      "max_unsafe_auto_id_timestamp": -1,
+      "remote_store": {
+       "upload": {
+        "total_upload_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "refresh_size_lag": {
+         "total_bytes": 0,
+         "max_bytes": 0
+        },
+        "max_refresh_time_lag_in_millis": 0,
+        "total_time_spent_in_millis": 0,
+        "pressure": {
+         "total_rejections": 0
+        }
+       },
+       "download": {
+        "total_download_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "total_time_spent_in_millis": 0
+       }
+      },
+      "segment_replication": {
+       "max_bytes_behind": 0,
+       "total_bytes_behind": 0,
+       "max_replication_lag": 0
+      },
+      "file_sizes": {}
+     },
+     "translog": {
+      "operations": 0,
+      "size_in_bytes": 165,
+      "uncommitted_operations": 0,
+      "uncommitted_size_in_bytes": 165,
+      "earliest_last_modified_age": 212,
+      "remote_store": {
+       "upload": {
+        "total_uploads": {
+         "started": 0,
+         "failed": 0,
+         "succeeded": 0
+        },
+        "total_upload_size": {
+         "started_bytes": 0,
+         "failed_bytes": 0,
+         "succeeded_bytes": 0
+        }
+       }
+      }
+     },
+     "request_cache": {
+      "memory_size_in_bytes": 0,
+      "evictions": 0,
+      "hit_count": 0,
+      "miss_count": 0
+     },
+     "recovery": {
+      "current_as_source": 0,
+      "current_as_target": 0,
+      "throttle_time_in_millis": 0
+     }
+    }
+   },
+   "rig-a": {
+    "uuid": "KwCW7bEWSQ62RoZM7Du4Yg",
+    "primaries": {
+     "docs": {
+      "count": 41,
+      "deleted": 0
+     },
+     "store": {
+      "size_in_bytes": 7143,
+      "reserved_in_bytes": 0
+     },
+     "indexing": {
+      "index_total": 41,
+      "index_time_in_millis": 107,
+      "index_current": 0,
+      "index_failed": 0,
+      "delete_total": 0,
+      "delete_time_in_millis": 0,
+      "delete_current": 0,
+      "noop_update_total": 0,
+      "is_throttled": false,
+      "throttle_time_in_millis": 0,
+      "max_last_index_request_timestamp": 1798148125095
+     },
+     "get": {
+      "total": 2,
+      "getTime": "9ms",
+      "time_in_millis": 9,
+      "exists_total": 1,
+      "exists_time_in_millis": 9,
+      "missing_total": 1,
+      "missing_time_in_millis": 0,
+      "current": 0
+     },
+     "search": {
+      "open_contexts": 0,
+      "query_total": 2,
+      "query_time_in_millis": 140,
+      "query_current": 0,
+      "query_failed": 0,
+      "concurrent_query_total": 1,
+      "concurrent_query_time_in_millis": 130,
+      "concurrent_query_current": 0,
+      "concurrent_avg_slice_count": 1.0,
+      "startree_query_total": 0,
+      "startree_query_time_in_millis": 0,
+      "startree_query_current": 0,
+      "startree_query_failed": 0,
+      "fetch_total": 1,
+      "fetch_time_in_millis": 16,
+      "fetch_current": 0,
+      "scroll_total": 0,
+      "scroll_time_in_millis": 0,
+      "scroll_current": 0,
+      "point_in_time_total": 0,
+      "point_in_time_time_in_millis": 0,
+      "point_in_time_current": 0,
+      "suggest_total": 0,
+      "suggest_time_in_millis": 0,
+      "suggest_current": 0,
+      "search_idle_reactivate_count_total": 0
+     },
+     "merges": {
+      "current": 0,
+      "current_docs": 0,
+      "current_size_in_bytes": 0,
+      "total": 0,
+      "total_time_in_millis": 0,
+      "total_docs": 0,
+      "total_size_in_bytes": 0,
+      "total_stopped_time_in_millis": 0,
+      "total_throttled_time_in_millis": 0,
+      "total_auto_throttle_in_bytes": 41943040,
+      "unreferenced_file_cleanups_performed": 0,
+      "warmer": {
+       "total_invocations_count": 0,
+       "total_time_millis": 0,
+       "total_failure_count": 0,
+       "total_bytes_sent": 0,
+       "total_bytes_received": 0,
+       "total_send_time_millis": 0,
+       "total_receive_time_millis": 0,
+       "ongoing_count": 0
+      }
+     },
+     "refresh": {
+      "total": 19,
+      "total_time_in_millis": 266,
+      "external_total": 11,
+      "external_total_time_in_millis": 275,
+      "listeners": 0
+     },
+     "flush": {
+      "total": 2,
+      "periodic": 0,
+      "total_time_in_millis": 35
+     },
+     "warmer": {
+      "current": 0,
+      "total": 7,
+      "total_time_in_millis": 2
+     },
+     "query_cache": {
+      "memory_size_in_bytes": 0,
+      "total_count": 0,
+      "hit_count": 0,
+      "miss_count": 0,
+      "cache_size": 0,
+      "cache_count": 0,
+      "evictions": 0
+     },
+     "fielddata": {
+      "memory_size_in_bytes": 0,
+      "evictions": 0
+     },
+     "completion": {
+      "size_in_bytes": 0
+     },
+     "segments": {
+      "count": 3,
+      "memory_in_bytes": 0,
+      "terms_memory_in_bytes": 0,
+      "stored_fields_memory_in_bytes": 0,
+      "term_vectors_memory_in_bytes": 0,
+      "norms_memory_in_bytes": 0,
+      "points_memory_in_bytes": 0,
+      "doc_values_memory_in_bytes": 0,
+      "index_writer_memory_in_bytes": 0,
+      "version_map_memory_in_bytes": 0,
+      "fixed_bit_set_memory_in_bytes": 0,
+      "max_unsafe_auto_id_timestamp": -1,
+      "remote_store": {
+       "upload": {
+        "total_upload_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "refresh_size_lag": {
+         "total_bytes": 0,
+         "max_bytes": 0
+        },
+        "max_refresh_time_lag_in_millis": 0,
+        "total_time_spent_in_millis": 0,
+        "pressure": {
+         "total_rejections": 0
+        }
+       },
+       "download": {
+        "total_download_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "total_time_spent_in_millis": 0
+       }
+      },
+      "segment_replication": {
+       "max_bytes_behind": 0,
+       "total_bytes_behind": 0,
+       "max_replication_lag": 0
+      },
+      "file_sizes": {}
+     },
+     "translog": {
+      "operations": 0,
+      "size_in_bytes": 110,
+      "uncommitted_operations": 0,
+      "uncommitted_size_in_bytes": 110,
+      "earliest_last_modified_age": 238,
+      "remote_store": {
+       "upload": {
+        "total_uploads": {
+         "started": 0,
+         "failed": 0,
+         "succeeded": 0
+        },
+        "total_upload_size": {
+         "started_bytes": 0,
+         "failed_bytes": 0,
+         "succeeded_bytes": 0
+        }
+       }
+      }
+     },
+     "request_cache": {
+      "memory_size_in_bytes": 669,
+      "evictions": 0,
+      "hit_count": 0,
+      "miss_count": 1
+     },
+     "recovery": {
+      "current_as_source": 0,
+      "current_as_target": 0,
+      "throttle_time_in_millis": 0
+     }
+    },
+    "total": {
+     "docs": {
+      "count": 82,
+      "deleted": 0
+     },
+     "store": {
+      "size_in_bytes": 31184,
+      "reserved_in_bytes": 0
+     },
+     "indexing": {
+      "index_total": 82,
+      "index_time_in_millis": 228,
+      "index_current": 0,
+      "index_failed": 0,
+      "delete_total": 0,
+      "delete_time_in_millis": 0,
+      "delete_current": 0,
+      "noop_update_total": 0,
+      "is_throttled": false,
+      "throttle_time_in_millis": 0,
+      "max_last_index_request_timestamp": 1798148125095
+     },
+     "get": {
+      "total": 3,
+      "getTime": "17ms",
+      "time_in_millis": 17,
+      "exists_total": 2,
+      "exists_time_in_millis": 17,
+      "missing_total": 1,
+      "missing_time_in_millis": 0,
+      "current": 0
+     },
+     "search": {
+      "open_contexts": 0,
+      "query_total": 4,
+      "query_time_in_millis": 288,
+      "query_current": 0,
+      "query_failed": 0,
+      "concurrent_query_total": 2,
+      "concurrent_query_time_in_millis": 261,
+      "concurrent_query_current": 0,
+      "concurrent_avg_slice_count": 1.0,
+      "startree_query_total": 0,
+      "startree_query_time_in_millis": 0,
+      "startree_query_current": 0,
+      "startree_query_failed": 0,
+      "fetch_total": 2,
+      "fetch_time_in_millis": 33,
+      "fetch_current": 0,
+      "scroll_total": 0,
+      "scroll_time_in_millis": 0,
+      "scroll_current": 0,
+      "point_in_time_total": 0,
+      "point_in_time_time_in_millis": 0,
+      "point_in_time_current": 0,
+      "suggest_total": 0,
+      "suggest_time_in_millis": 0,
+      "suggest_current": 0,
+      "search_idle_reactivate_count_total": 0
+     },
+     "merges": {
+      "current": 0,
+      "current_docs": 0,
+      "current_size_in_bytes": 0,
+      "total": 0,
+      "total_time_in_millis": 0,
+      "total_docs": 0,
+      "total_size_in_bytes": 0,
+      "total_stopped_time_in_millis": 0,
+      "total_throttled_time_in_millis": 0,
+      "total_auto_throttle_in_bytes": 83886080,
+      "unreferenced_file_cleanups_performed": 0,
+      "warmer": {
+       "total_invocations_count": 0,
+       "total_time_millis": 0,
+       "total_failure_count": 0,
+       "total_bytes_sent": 0,
+       "total_bytes_received": 0,
+       "total_send_time_millis": 0,
+       "total_receive_time_millis": 0,
+       "ongoing_count": 0
+      }
+     },
+     "refresh": {
+      "total": 34,
+      "total_time_in_millis": 453,
+      "external_total": 22,
+      "external_total_time_in_millis": 467,
+      "listeners": 0
+     },
+     "flush": {
+      "total": 4,
+      "periodic": 0,
+      "total_time_in_millis": 78
+     },
+     "warmer": {
+      "current": 0,
+      "total": 14,
+      "total_time_in_millis": 3
+     },
+     "query_cache": {
+      "memory_size_in_bytes": 0,
+      "total_count": 0,
+      "hit_count": 0,
+      "miss_count": 0,
+      "cache_size": 0,
+      "cache_count": 0,
+      "evictions": 0
+     },
+     "fielddata": {
+      "memory_size_in_bytes": 0,
+      "evictions": 0
+     },
+     "completion": {
+      "size_in_bytes": 0
+     },
+     "segments": {
+      "count": 7,
+      "memory_in_bytes": 0,
+      "terms_memory_in_bytes": 0,
+      "stored_fields_memory_in_bytes": 0,
+      "term_vectors_memory_in_bytes": 0,
+      "norms_memory_in_bytes": 0,
+      "points_memory_in_bytes": 0,
+      "doc_values_memory_in_bytes": 0,
+      "index_writer_memory_in_bytes": 0,
+      "version_map_memory_in_bytes": 0,
+      "fixed_bit_set_memory_in_bytes": 0,
+      "max_unsafe_auto_id_timestamp": -1,
+      "remote_store": {
+       "upload": {
+        "total_upload_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "refresh_size_lag": {
+         "total_bytes": 0,
+         "max_bytes": 0
+        },
+        "max_refresh_time_lag_in_millis": 0,
+        "total_time_spent_in_millis": 0,
+        "pressure": {
+         "total_rejections": 0
+        }
+       },
+       "download": {
+        "total_download_size": {
+         "started_bytes": 0,
+         "succeeded_bytes": 0,
+         "failed_bytes": 0
+        },
+        "total_time_spent_in_millis": 0
+       }
+      },
+      "segment_replication": {
+       "max_bytes_behind": 0,
+       "total_bytes_behind": 0,
+       "max_replication_lag": 0
+      },
+      "file_sizes": {}
+     },
+     "translog": {
+      "operations": 0,
+      "size_in_bytes": 220,
+      "uncommitted_operations": 0,
+      "uncommitted_size_in_bytes": 220,
+      "earliest_last_modified_age": 211,
+      "remote_store": {
+       "upload": {
+        "total_uploads": {
+         "started": 0,
+         "failed": 0,
+         "succeeded": 0
+        },
+        "total_upload_size": {
+         "started_bytes": 0,
+         "failed_bytes": 0,
+         "succeeded_bytes": 0
+        }
+       }
+      }
+     },
+     "request_cache": {
+      "memory_size_in_bytes": 1338,
+      "evictions": 0,
+      "hit_count": 0,
+      "miss_count": 2
+     },
+     "recovery": {
+      "current_as_source": 0,
+      "current_as_target": 0,
+      "throttle_time_in_millis": 0
+     }
+    }
+   }
+  }
+ }
+}
