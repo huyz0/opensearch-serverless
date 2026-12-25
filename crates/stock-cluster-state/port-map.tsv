@@ -41,3 +41,8 @@ src/customs/fixture_tests.rs	new		tests: the codecs against bytes a stock 3.10.0
 src/customs/snapshots.rs	port	server/src/main/java/org/opensearch/cluster/SnapshotsInProgress.java	Entry, ShardSnapshotStatus; also repositories/IndexId.java, repositories/RepositoryShardId.java
 src/customs/tasks.rs	port	server/src/main/java/org/opensearch/persistent/PersistentTasksCustomMetadata.java	PersistentTask, Assignment
 src/customs/replication_tasks.rs	port	cross-cluster-replication:src/main/kotlin/org/opensearch/replication/task/index/IndexReplicationState.kt	also task/shard/ShardReplicationState.kt, the three *Params.kt, task/ReplicationState.kt (huyz0/cross-cluster-replication at its 3.10.0 release)
+src/customs/templates.rs	port	server/src/main/java/org/opensearch/cluster/metadata/ComposableIndexTemplate.java	also ComponentTemplate.java, ComponentTemplateMetadata.java, ComposableIndexTemplateMetadata.java, Template.java
+src/customs/data_streams.rs	port	server/src/main/java/org/opensearch/cluster/metadata/DataStream.java	also DataStreamMetadata.java
+src/customs/value_tests.rs	new		tests: decoded custom values pinned to what the stock node was given
+src/customs/replication.rs	port	cross-cluster-replication:src/main/kotlin/org/opensearch/replication/metadata/state/ReplicationStateMetadata.kt	also metadata/state/BulkReplicationTaskMetadata.kt (huyz0/cross-cluster-replication at its 3.10.0 release)
+src/customs/plugins.rs	port	opensearch-security-3.10.0.0.jar:org/opensearch/security/state/SecurityMetadata.class	also state/SecurityConfig, securityconf/impl/CType, and opensearch-knn-3.10.0.0.jar:org/opensearch/knn/indices/ModelGraveyard (bytecode of the bundle's plugin jars)

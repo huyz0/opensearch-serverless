@@ -1,0 +1,3 @@
+
+follower-a$REPLICATION_LAST_KNOWN_OVERALL_STATEPAUSEDleader_aliasleader-clusterleader_indexleader-a
+follower-b$REPLICATION_LAST_KNOWN_OVERALL_STATERUNNINGleader_aliasleader-clusterleader_indexleader-b
