@@ -7,8 +7,8 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_blob::{BlobStore, MemState, S3Op, StateStore};
@@ -26,8 +26,12 @@ use oss_writer::log::{CommitterConfig, NodeLogCommitter, NodeLogStore, Refusal, 
 use super::writer_ebs::{EBS, written};
 use super::writer_opener::{Rig, create_with, rig_with, write_doc};
 
-/// Four replicas, `p-b` failing every call while `down`.
-struct Replicas(HashMap<String, Arc<QuorumReplica>>, Arc<AtomicBool>);
+/// The highest entry each peer answered held, by node.
+type Held = Arc<Mutex<HashMap<String, u64>>>;
+
+/// Four replicas, `p-b` failing every call while `down`, noting in the
+/// third field what each peer holds.
+struct Replicas(HashMap<String, Arc<QuorumReplica>>, Arc<AtomicBool>, Held);
 
 impl Replicas {
     fn reach(&self, node: &str) -> Result<&QuorumReplica, PeerError> {
@@ -44,7 +48,13 @@ impl LogPeer for Replicas {
     }
 
     fn append_run(&self, node: &str, run: &Run<'_>) -> Result<RunAnswer, PeerError> {
-        Ok(self.reach(node)?.append_run(run))
+        let answer = self.reach(node)?.append_run(run);
+        if let Some(through) = answer.through {
+            let mut held = self.2.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = held.entry(node.to_owned()).or_default();
+            *at = (*at).max(through);
+        }
+        Ok(answer)
     }
 
     fn seal(
@@ -113,7 +123,7 @@ impl ShardAdmission for Admit {
 const ROLL_AFTER: Duration = Duration::from_millis(50);
 
 /// A quorum log committer for `node-1` rolling after [`ROLL_AFTER`].
-fn rolling(r: &Rig, dir: &TempDir, down: &Arc<AtomicBool>) -> Arc<NodeLogCommitter> {
+fn rolling(r: &Rig, dir: &TempDir, down: &Arc<AtomicBool>, held: &Held) -> Arc<NodeLogCommitter> {
     let replicas: HashMap<String, Arc<QuorumReplica>> = ["node-1", "p-b", "p-c", "p-d"]
         .into_iter()
         .map(|node| {
@@ -130,7 +140,7 @@ fn rolling(r: &Rig, dir: &TempDir, down: &Arc<AtomicBool>) -> Arc<NodeLogCommitt
         "",
         Arc::new(MemState::new(1 << 20)) as Arc<dyn StateStore>,
         Box::new(Zones(Arc::clone(down))),
-        Arc::new(Replicas(replicas, Arc::clone(down))),
+        Arc::new(Replicas(replicas, Arc::clone(down), Arc::clone(held))),
         Box::new(own),
         QuorumConfig {
             ack_timeout: Duration::from_secs(5),
@@ -169,6 +179,38 @@ fn requests(r: &Rig, work: impl FnOnce()) -> u64 {
     S3Op::ALL.iter().map(|op| meter.count(*op)).sum::<u64>() - before
 }
 
+/// Waits until `p-c`, the peer left once `p-b` fails, holds every landed
+/// entry. An append lands on the own copy and one peer; a peer whose run
+/// is still out when a later append trims the log past it is lost to the
+/// epoch, and once `p-b` fails no peer acks, so the roll this test is
+/// about never comes. A peer is sent entries only by an append: while
+/// `p-c` stays behind, another write to `durable` sends it what it lacks.
+fn survivor_caught_up(r: &Rig, held: &Held) {
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut nudges = 0u32;
+    loop {
+        let stats = r.role.quorum_log_stats().expect("quorum");
+        assert_eq!((stats.epochs_opened, stats.unknown), (1, 0), "{stats:?}");
+        let last = stats.landed.checked_sub(1).expect("landed");
+        let wait = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < wait {
+            let at = held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get("p-c")
+                .copied();
+            if at.is_some_and(|t| t >= last) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(Instant::now() < end, "p-c behind {last}: {stats:?}");
+        nudges += 1;
+        let id = format!("nudge-{nudges}");
+        assert!(written(&write_doc(&r.role, "durable", &id, r#"{"n":0}"#)));
+    }
+}
+
 /// Writes to `durable` until the quorum log rolled past the failing peer.
 fn write_until_rolled(r: &Rig) {
     let end = Instant::now() + Duration::from_secs(20);
@@ -176,12 +218,12 @@ fn write_until_rolled(r: &Rig) {
     while r.role.quorum_log_stats().expect("quorum").rolled == 0 {
         assert!(Instant::now() < end, "never rolled");
         n += 1;
-        assert!(written(&write_doc(
-            &r.role,
-            "durable",
-            &n.to_string(),
-            r#"{"n":1}"#
-        )));
+        let got = write_doc(&r.role, "durable", &n.to_string(), r#"{"n":1}"#);
+        assert!(
+            written(&got),
+            "write {n}: {got:?}; {:?}",
+            r.role.quorum_log_stats()
+        );
         std::thread::sleep(ROLL_AFTER / 2);
     }
 }
@@ -190,7 +232,8 @@ fn fleet(on: bool) -> (Rig, TempDir, Arc<AtomicBool>) {
     let r = rig_with(true, None);
     let dir = TempDir::new("writer-ebs-roll");
     let down = Arc::new(AtomicBool::new(false));
-    assert!(r.role.with_quorum_log(rolling(&r, &dir, &down)));
+    let held = Held::default();
+    assert!(r.role.with_quorum_log(rolling(&r, &dir, &down, &held)));
     r.role.set_publish_on_roll(on);
     create_with(&r, "durable", "u1", EBS);
     let never = br#"{"index.serverless.storage.mode":"ebs","index.refresh_interval":"-1"}"#;
@@ -202,12 +245,14 @@ fn fleet(on: bool) -> (Rig, TempDir, Arc<AtomicBool>) {
     assert!(written(&write_doc(&r.role, "durable", "1", doc)));
     assert!(written(&write_doc(&r.role, "plain", "1", doc)));
     // A shard's first write publishes at once.
+    survivor_caught_up(&r, &held);
     assert!(r.role.publish_due().failed.is_empty());
     assert!(written(&write_doc(&r.role, "never", "2", doc)));
     assert!(written(&write_doc(&r.role, "durable", "2", doc)));
     assert!(written(&write_doc(&r.role, "plain", "2", doc)));
     // Before any roll a pass publishes nothing more (the clock is before
     // every shard's age) and asks nothing of a roll.
+    survivor_caught_up(&r, &held);
     assert_eq!(
         requests(&r, || assert!(r.role.publish_due().failed.is_empty())),
         0
