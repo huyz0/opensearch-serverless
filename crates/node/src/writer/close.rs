@@ -1,24 +1,40 @@
 //! Letting go of one held shard on purpose, with its head given back: what
 //! a stock member does when the Java manager moves the copy away. The
-//! serverless node lets go of a shard only when it sleeps, hands it over or
-//! loses its lease.
+//! serverless node lets go of a shard only when it sleeps, hands it over,
+//! is evicted for room or loses its lease; this is eviction's give-back for
+//! a named shard, with what it holds published first.
 
 use super::pipelined::quiet_slot;
 use super::{WriterRole, lock};
 
+/// What [`WriterRole::close_shard`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Closed {
+    /// The shard was let go of and its head given back: a successor takes
+    /// it at once, every acknowledged write in its register.
+    GivenBack,
+    /// This node neither held the shard nor kept it asleep.
+    NotHeld,
+    /// The shard is still held, its head this node's: something was not
+    /// published yet, a write raced the close, or the shard is failing,
+    /// splitting or pinned. Closing again later may give it back.
+    Kept(String),
+    /// The shard was let go of but the head was not given back (it moved,
+    /// or the answer was lost): it is remembered asleep, so this node's next
+    /// write reads the head again, and a successor takes it once this
+    /// node's lease is revoked or lapses, replaying this node's log.
+    Released,
+}
+
 impl WriterRole {
-    /// Publishes what shard `shard` of index `uuid` holds, lets go of it
-    /// and gives its head back, so a successor takes it at once with every
-    /// acknowledged write in the commit it opens. Returns whether the head
-    /// was given back.
-    ///
-    /// A shard whose publish fails is let go of with its head kept: its
-    /// writes stay in this node's log, which a successor replays once it
-    /// takes the head, after this node's lease is revoked or lapses. A
-    /// shard not held is a no-op.
-    pub fn close_shard(&self, uuid: &str, shard: u32) -> bool {
+    /// Publishes shard `shard` of index `uuid` in full (a publish not only
+    /// due writes its register, staged commits included), then, with its groups held back and
+    /// nothing acknowledged left unpublished, gives its head back and lets
+    /// go of it. A shard that cannot be closed so is kept held and named
+    /// why; a shard asleep here has its head given back at its term.
+    pub fn close_shard(&self, uuid: &str, shard: u32) -> Closed {
         let Some(slot) = self.slot(uuid, shard) else {
-            return false;
+            return self.close_asleep(uuid, shard);
         };
         // ALLOC: one key, once a close.
         let key = (uuid.to_owned(), shard);
@@ -27,39 +43,68 @@ impl WriterRole {
             self.publishing.as_ref(),
             self.opener.as_ref(),
         ) else {
-            self.release_lost(&key, &slot);
-            return false;
+            return Closed::Kept("this node does not publish or open shards".to_owned());
         };
+        if self.pinned(uuid) || self.splits.is_moving(uuid, shard) {
+            return Closed::Kept("the shard is pinned or splitting".to_owned());
+        }
         let max_seq_no = lock(&slot).acked_seq_no();
         if publishing.unpublished(&key, max_seq_no) {
             match self.publish_shard(publishing, &key, &index, &slot, false) {
                 Ok(Some((done, max_seq_no))) => {
-                    if let Some(t) = self.tail.get() {
+                    if !done.staged
+                        && let Some(t) = self.tail.get()
+                    {
                         t.published(&key.0, key.1, max_seq_no);
                     }
                     self.staged(&key.0, key.1, &done.manifest);
                 }
                 Ok(None) => {}
-                Err(reason) => {
-                    oss_obs::warn!(
-                        "a closed shard was not published; its head is kept",
-                        index = index.as_str(),
-                        shard = shard,
-                        why = reason.as_str()
-                    );
-                    self.release_lost(&key, &slot);
-                    return false;
-                }
+                Err(reason) => return Closed::Kept(reason),
             }
         }
         let (mut held, quiet) = quiet_slot(&slot);
-        // QUIESCED: `quiet_slot` above holds the shard's groups back.
-        let published = !publishing.unpublished(&key, held.max_seq_no());
+        if held.asleep()
+            || held.released()
+            || held.failed()
+            // QUIESCED: `quiet_slot` above holds the shard's groups back.
+            || publishing.unpublished(&key, held.max_seq_no())
+        {
+            return Closed::Kept(
+                "a write raced the close, or the shard is failing or let go of".to_owned(),
+            );
+        }
+        held.sleep();
         let term = held.term();
-        held.release();
+        // The head goes first, while the shard's groups are held back, as
+        // eviction does: a write queued behind the close finds the shard
+        // asleep and reads the head again.
+        let given = opener.give_back(&index, uuid, shard, term);
         drop(held);
+        if !given {
+            self.remember_asleep(&key, term, super::now_millis());
+        }
         self.release(uuid, shard, &slot);
         drop(quiet);
-        published && opener.give_back(&index, uuid, shard, term)
+        if given {
+            Closed::GivenBack
+        } else {
+            Closed::Released
+        }
+    }
+
+    /// The head of a shard asleep here given back at the term it slept at.
+    fn close_asleep(&self, uuid: &str, shard: u32) -> Closed {
+        let (Some(index), Some(opener)) = (self.names.name_of(uuid), self.opener.as_ref()) else {
+            return Closed::NotHeld;
+        };
+        let Some(slept) = self.take_asleep(uuid, shard) else {
+            return Closed::NotHeld;
+        };
+        if opener.give_back(&index, uuid, shard, slept.term) {
+            Closed::GivenBack
+        } else {
+            Closed::Released
+        }
     }
 }
