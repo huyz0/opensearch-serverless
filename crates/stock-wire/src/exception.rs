@@ -132,15 +132,16 @@ mod tests {
 
     #[test]
     fn an_exception_with_unported_fields_or_none_is_refused() {
-        // Registry id 12 has fields of its own after the common ones.
-        let mut buf = vec![1, 0, 12, 0, 0];
+        // Registry id 36 (a search exception) has fields of its own after
+        // the common ones that the reader does not know.
+        let mut buf = vec![1, 0, 36, 0, 0];
         buf.extend([0, 0, 0, 0]);
         assert_eq!(
             WireException::read(&mut Input::new(&buf)).unwrap_err(),
-            Error::unsupported("an exception", "OpenSearch exception id 12")
+            Error::unsupported("an exception", "OpenSearch exception id 36")
         );
-        // A version conflict whose suppressed exception is id 12.
-        let suppressed = [1, 0, 52, 0, 0, 0, 1, 1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        // A version conflict whose suppressed exception is id 36.
+        let suppressed = [1, 0, 52, 0, 0, 0, 1, 1, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(
             WireException::read(&mut Input::new(&suppressed)).unwrap_err(),
             Error::unsupported(
