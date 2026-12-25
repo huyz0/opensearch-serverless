@@ -23,6 +23,8 @@ mod suite_rig;
 mod run {
     use super::suite_rig::{Cluster, wait_for};
 
+    use oss_blob::S3Op;
+
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -62,6 +64,28 @@ mod run {
             .filter_map(|l| l.rsplit_once(' '))
             .map(|(k, v)| (k.to_owned(), v.parse().unwrap_or(0.0)))
             .collect()
+    }
+
+    /// The searches the breakdown counted, over every source.
+    fn searches(m: &HashMap<String, f64>) -> f64 {
+        m.iter()
+            .filter(|(k, _)| k.starts_with("oss_request_source_total{kind=\"search\""))
+            .map(|(_, v)| v)
+            .sum()
+    }
+
+    /// A scrape once the breakdown counted `n` searches. A search is
+    /// counted after its answer is sent, so a scrape right after it can
+    /// miss it; two equal scrapes in a row show no count is mid-way.
+    fn scrape_counted(c: &Cluster, slot: usize, n: f64) -> HashMap<String, f64> {
+        let mut last = scrape(c, slot);
+        wait_for("the breakdown counted every search", 30, || {
+            let now = scrape(c, slot);
+            let settled = searches(&now) == n && now == last;
+            last = now;
+            settled
+        });
+        last
     }
 
     fn search(c: &Cluster, slot: usize, index: &str, i: usize) {
@@ -177,6 +201,10 @@ mod run {
     /// The breakdown counts what a booted node did: the first search opens
     /// the shard, so it is a cold open that waited on the store before its
     /// fan-out; the next ones are served from memory, with no store wait.
+    /// A warm search that finds the freshness verdict on the released
+    /// shard's head older than its keep (2 s, `tail_fresh`) reads the head
+    /// again: on a slow host one of the ten can, and it is counted as
+    /// served from the store, one head GET and nothing else.
     #[test]
     fn a_cold_then_a_warm_search_are_told_apart() {
         let mut c = built(300, &[]);
@@ -185,20 +213,52 @@ mod run {
             c.call(slot, "GET", "/_prometheus/metrics", None).status == 200
         });
         let t0 = scrape(&c, slot);
+        let before = searches(&t0);
         search(&c, slot, "main", 1);
-        let t1 = scrape(&c, slot);
+        let t1 = scrape_counted(&c, slot, before + 1.0);
+        // GETs of the shard's head, `shards/<hex>-main#0`.
+        let heads = || {
+            c.reads_by_key()
+                .into_iter()
+                .filter(|(op, key, _)| {
+                    *op == S3Op::Get && key.starts_with("shards/") && key.ends_with("-main#0")
+                })
+                .map(|(_, _, n)| n)
+                .sum::<u64>()
+        };
+        let heads_before = heads();
+        let warm = std::time::Instant::now();
         for i in 2..12 {
             search(&c, slot, "main", i);
         }
-        let t2 = scrape(&c, slot);
+        let warm_ms = warm.elapsed().as_millis() as f64;
+        let t2 = scrape_counted(&c, slot, before + 11.0);
+        let heads_read = (heads() - heads_before) as f64;
         let d = |a: &HashMap<String, f64>, b: &HashMap<String, f64>, k: &str| {
             b.get(k).copied().unwrap_or(0.0) - a.get(k).copied().unwrap_or(0.0)
         };
         let source =
             |s: &str| format!("oss_request_source_total{{kind=\"search\",source=\"{s}\"}}");
         assert_eq!(d(&t0, &t1, &source("cold_open")), 1.0);
-        assert_eq!(d(&t1, &t2, &source("memory")), 10.0);
+        let from_store = d(&t1, &t2, &source("store"));
+        assert_eq!(
+            from_store, heads_read,
+            "a warm search read the store for more than a head"
+        );
+        // The head is read again at most once a keep (250 ms for the owner
+        // read, the shorter of the two): a verdict not kept fails this.
+        assert!(
+            from_store <= (warm_ms / 250.0).floor() + 1.0,
+            "{from_store} head reads in {warm_ms} ms of warm searches"
+        );
+        assert_eq!(d(&t1, &t2, &source("memory")), 10.0 - from_store);
         assert_eq!(d(&t1, &t2, &source("cold_open")), 0.0);
+        let reads = |s: &str| {
+            format!(
+                "oss_request_store_reads_total{{kind=\"search\",source=\"{s}\",what=\"requests\"}}"
+            )
+        };
+        assert_eq!(d(&t1, &t2, &reads("store")), from_store);
         let store = |s: &str| {
             format!("oss_request_coordinate_store_seconds_total{{kind=\"search\",source=\"{s}\"}}")
         };
@@ -209,7 +269,8 @@ mod run {
                 "oss_request_phase_seconds_count{{kind=\"search\",source=\"{s}\",phase=\"shard_wait\"}}"
             )
         };
-        assert_eq!(d(&t1, &t2, &fanned("memory")), 10.0);
+        assert_eq!(d(&t1, &t2, &fanned("memory")), 10.0 - from_store);
+        assert_eq!(d(&t1, &t2, &fanned("store")), from_store);
     }
 
     /// `profile: true` answers where this search's time went, over one shard
