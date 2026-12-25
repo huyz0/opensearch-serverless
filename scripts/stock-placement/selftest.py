@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline checks of install.py's changes (docs/specs/stock-placement AC-5)."""
+"""Offline checks of install.py's changes (docs/specs/stock-placement)."""
 import sys
 from pathlib import Path
 
@@ -25,6 +25,9 @@ def main():
     check("remove keeps", install.awareness_changes({"persistent": {A: f"zone,{S}"}}, True), {"persistent": {A: "zone"}})
     check("remove last", install.awareness_changes({"persistent": {A: S}}, True), {"persistent": {A: None}})
     check("remove none", install.awareness_changes({}, True), {})
+    check("from the yml", install.awareness_changes({"defaults": {A: "zone"}}, False), {"persistent": {A: f"zone,{S}"}})
+    check("blocked", install.blocked({"a": {"settings": {"index.blocks.read_only_allow_delete": "true"}},
+                                      "b": {"settings": {}}}, ["a", "b"]), ["a"])
     indices = {
         "all": {"settings": {"index.auto_expand_replicas": "0-all"}},
         "one-all": {"settings": {"index.auto_expand_replicas": "1-all"}},

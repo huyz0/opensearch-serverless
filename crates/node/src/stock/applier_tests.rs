@@ -200,3 +200,18 @@ fn a_cluster_publishing_through_a_repository_is_refused_at_join() {
         .validate(&encoded(&state))
         .expect("a cluster publishing over the transport");
 }
+
+#[test]
+fn a_committed_state_that_could_place_a_stock_shard_here_is_noted() {
+    let placement = super::super::placement::Placement::parse("hybrid", "").unwrap();
+    let mut applier = applier().with_placement(placement);
+    let state = decoded(&recorded("state-20"));
+    applier.read(&Publication::full(&encoded(&state))).unwrap();
+    applier.accept();
+    applier.commit(state.metadata.coordination.term, state.version);
+    let why = applier
+        .placement_problem
+        .clone()
+        .expect("no awareness: unguarded");
+    assert!(why.contains("shard_indexing_pressure_enabled"), "{why}");
+}

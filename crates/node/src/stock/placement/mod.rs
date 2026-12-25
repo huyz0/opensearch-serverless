@@ -41,6 +41,8 @@ pub(crate) struct Placement {
     modes: Vec<&'static str>,
     /// The node's own attributes, `node.attr.*` as stock names them.
     attributes: Vec<(String, String)>,
+    /// The exclude key of each mode served.
+    excludes: Vec<String>,
 }
 
 impl Placement {
@@ -75,7 +77,12 @@ impl Placement {
                 ));
             };
             if !placement.modes.contains(known) {
+                // ALLOC: at most two modes, once at start.
                 placement.modes.push(known);
+                // ALLOC: as above.
+                placement.excludes.push(format!(
+                    "index.routing.allocation.exclude.{STORAGE_PREFIX}{known}"
+                ));
             }
         }
         for pair in attributes
@@ -137,14 +144,18 @@ impl Placement {
         }
     }
 
-    /// Refuses to join a cluster that could place a stock shard here.
+    /// Refuses to join a cluster that could place a stock shard here. The
+    /// same check runs on each committed state, logged when it changes
+    /// (`super::applier`).
     ///
     /// # Errors
     ///
     /// The awareness list (transient over persistent) does not name the
-    /// sentinel, or an index set to auto-expand to all nodes and not marked
-    /// for a storage mode does not exclude every mode served. Each names
-    /// the command that fixes it.
+    /// sentinel; an awareness attribute this node announces has a value no
+    /// other data node has, which adds an awareness value and can leave
+    /// stock copies unassigned; or an index set to auto-expand to all
+    /// nodes and not marked for a storage mode does not exclude every mode
+    /// served. Each names what fixes it.
     pub(crate) fn check_join(&self, state: &ClusterState) -> Result<(), String> {
         if !self.serves() {
             return Ok(());
@@ -159,6 +170,25 @@ impl Placement {
                 "[{AWARENESS}] does not name [{SENTINEL}], so the manager could place stock shards on this data node, which cannot hold them; run `{INSTALL}` once"
             ));
         }
+        for (key, mine) in &self.attributes {
+            if !listed.contains(key) {
+                continue;
+            }
+            let others = state.nodes.nodes.iter().map(|(_, n)| n).filter(|n| {
+                n.roles.iter().any(|r| r.can_contain_data)
+                    && !n
+                        .attributes
+                        .iter()
+                        .any(|(k, _)| k.starts_with(STORAGE_PREFIX))
+            });
+            let mut values =
+                others.filter_map(|n| n.attributes.iter().find(|(k, _)| k == key).map(|(_, v)| v));
+            if !values.any(|v| v == mine) {
+                return Err(format!(
+                    "this node's awareness attribute [{key}: {mine}] is a value no other data node has, which would add an awareness value and could leave stock copies unassigned; set [serverless.node.attributes] to a value the cluster's data nodes use"
+                ));
+            }
+        }
         for (name, index) in metadata.indices.iter() {
             let to_all = index
                 .settings
@@ -167,10 +197,9 @@ impl Placement {
             if !to_all || is_marked(&index.settings) {
                 continue;
             }
-            for mode in &self.modes {
-                let key = format!("index.routing.allocation.exclude.{STORAGE_PREFIX}{mode}");
+            for key in &self.excludes {
                 let excluded =
-                    value(&index.settings, &key).is_some_and(|v| v.iter().any(|t| t == "true"));
+                    value(&index.settings, key).is_some_and(|v| v.iter().any(|t| t == "true"));
                 if !excluded {
                     return Err(format!(
                         "index [{name}] auto-expands to all nodes, which awareness does not stop, and has no [{key}: true]; run `{INSTALL}` once"
@@ -182,21 +211,23 @@ impl Placement {
     }
 }
 
+/// The require markers of the storage modes.
+const MARKERS: [&str; 2] = [
+    "index.routing.allocation.require.oss_storage_hybrid",
+    "index.routing.allocation.require.oss_storage_ebs",
+];
+
 /// Whether an index is marked for a storage mode.
 fn is_marked(settings: &Settings) -> bool {
-    MODES.iter().any(|mode| {
-        settings
-            .get(&format!(
-                "index.routing.allocation.require.{STORAGE_PREFIX}{mode}"
-            ))
-            .is_some_and(|v| v.trim() == "true")
-    })
+    MARKERS
+        .iter()
+        .any(|key| settings.get(key).is_some_and(|v| v.trim() == "true"))
 }
 
 /// The comma-separated or list value of `key`, trimmed, when it is set.
 fn value(settings: &Settings, key: &str) -> Option<Vec<String>> {
     let (_, found) = settings.0.iter().find(|(k, _)| k == key)?;
-    // ALLOC: the list's items, a handful, at join only.
+    // ALLOC: the list's items, a handful, once a committed state.
     let items: Vec<String> = match found {
         SettingValue::Null => return None,
         SettingValue::String(s) => s.split(',').map(|t| t.trim().to_owned()).collect(),

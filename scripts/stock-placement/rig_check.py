@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stock shards stay off a Rust data node, in the stock rig
-(docs/specs/stock-placement AC-5 to AC-7).
+(docs/specs/stock-placement).
 
   rig_check.py [--binary target/debug/oss-node]
 
@@ -163,7 +163,8 @@ def run(binary):
         ports = m.live_ports(state)
         port = ports[0]
         m.wait("a new manager", lambda: m.manager(ports) not in (None, old), 60)
-        end = time.monotonic() + 60
+        # Recovery of the stopped node's copies onto the two left.
+        end = time.monotonic() + 180
         while time.monotonic() < end:
             no_stock_on_member(ports, "during the failover")
             health = m.get(f"/_cluster/health/{BEFORE},{AFTER},{ALL}", ports)

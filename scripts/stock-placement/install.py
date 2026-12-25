@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """Keeps stock shards off Rust nodes in a stock OpenSearch cluster (ADR 0218
 decision D6, docs/specs/stock-placement). Run once, before a Rust node with
-`serverless.node.stock_storage` joins; `--remove` undoes it (M4).
+`serverless.node.stock_storage` joins; `--remove` undoes it once Rust nodes
+can hold stock shards, and refuses while a Rust data node is in the cluster.
 
-  install.py --url http://java-node:9200 [--user name:password] [--remove] [--dry-run]
+  install.py --url https://java-node:9200 [--user name:password]
+             [--cert admin.pem --key admin-key.pem] [--cacert root-ca.pem]
+             [--remove] [--dry-run]
+
+With the security plugin, the security config index is a protected system
+index: only the admin certificate (`--cert`, `--key`) may change its settings.
+An index with a write block on its metadata (`index.blocks.read_only`,
+`read_only_allow_delete`, `metadata`) is named and nothing is changed.
 
 It does two things through the REST API, nothing else:
 
 - appends `shard_indexing_pressure_enabled` to the persistent
   `cluster.routing.allocation.awareness.attributes` (and to the transient
-  one, when set), keeping the entries already there. Every Java node
+  one, when set), keeping the entries already there, those of
+  `opensearch.yml` included. Every Java node
   carries that attribute and a Rust node never does, so the manager's
   awareness decider places no shard of a stock index on a Rust node;
 - sets `index.routing.allocation.exclude.oss_storage_hybrid` and `_ebs` to
@@ -37,12 +46,19 @@ REQUIRES = [f"index.routing.allocation.require.oss_storage_{m}" for m in MODES]
 
 
 class Api:
-    def __init__(self, url, user, insecure):
-        self.url = url.rstrip("/")
+    def __init__(self, args):
+        self.url = args.url.rstrip("/")
         self.headers = {"Content-Type": "application/json"}
-        if user:
-            self.headers["Authorization"] = "Basic " + base64.b64encode(user.encode()).decode()
-        self.context = ssl._create_unverified_context() if insecure else None
+        if args.user:
+            self.headers["Authorization"] = "Basic " + base64.b64encode(args.user.encode()).decode()
+        self.context = None
+        if self.url.startswith("https:"):
+            if args.insecure:
+                self.context = ssl._create_unverified_context()
+            else:
+                self.context = ssl.create_default_context(cafile=args.cacert)
+            if args.cert:
+                self.context.load_cert_chain(args.cert, args.key)
 
     def call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -52,6 +68,8 @@ class Api:
                 return json.loads(resp.read())
         except urllib.error.HTTPError as e:
             sys.exit(f"install: {method} {path}: {e.code} {e.read().decode(errors='replace')}")
+        except (urllib.error.URLError, OSError) as e:
+            sys.exit(f"install: {method} {self.url}{path}: {e}")
 
 
 def listed(value):
@@ -63,13 +81,16 @@ def listed(value):
 
 
 def awareness_changes(settings, remove):
-    """The cluster settings body that adds or removes the sentinel."""
+    """The cluster settings body that adds or removes the sentinel. The
+    persistent list starts from the effective one: the node's own
+    (`opensearch.yml`, under `defaults`) when none is persistent."""
     body = {}
     for layer in ("persistent", "transient"):
         current = listed(settings.get(layer, {}).get(AWARENESS))
         if current is None and (layer == "transient" or remove):
             continue
-        current = current or []
+        if current is None:
+            current = listed(settings.get("defaults", {}).get(AWARENESS)) or []
         if remove:
             after = [a for a in current if a != SENTINEL]
         else:
@@ -77,6 +98,14 @@ def awareness_changes(settings, remove):
         if after != current:
             body[layer] = {AWARENESS: ",".join(after) if after else None}
     return body
+
+
+BLOCKS = ("index.blocks.read_only", "index.blocks.read_only_allow_delete", "index.blocks.metadata")
+
+
+def blocked(indices, names):
+    """The indices among `names` whose metadata a write block refuses."""
+    return [n for n in names if any(str(indices[n].get("settings", {}).get(b, "")).strip() == "true" for b in BLOCKS)]
 
 
 def index_changes(indices, remove):
@@ -99,20 +128,38 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", required=True, help="a node's HTTP address, as http://host:9200")
     parser.add_argument("--user", help="name:password for basic authentication")
+    parser.add_argument("--cert", help="client certificate (PEM), the admin's for the security config index")
+    parser.add_argument("--key", help="the client certificate's key (PEM)")
+    parser.add_argument("--cacert", help="CA bundle (PEM) to verify the node's TLS certificate")
     parser.add_argument("--insecure", action="store_true", help="do not verify the node's TLS certificate")
-    parser.add_argument("--remove", action="store_true", help="undo the install (M4)")
+    parser.add_argument("--remove", action="store_true", help="undo the install, once Rust nodes hold stock shards")
     parser.add_argument("--dry-run", action="store_true", help="print the changes, make none")
     args = parser.parse_args()
-    api = Api(args.url, args.user, args.insecure)
+    api = Api(args)
 
-    wanted = ",".join(EXCLUDES + REQUIRES + ["index.auto_expand_replicas"])
+    if args.remove:
+        rust = [r for r in api.call("GET", "/_cat/nodeattrs?format=json&h=node,attr")
+                if r["attr"].startswith("oss_storage_")]
+        if rust:
+            sys.exit(f"install: --remove refused: Rust data nodes are in the cluster ({sorted({r['node'] for r in rust})}); "
+                     "stock shards would be placed on them")
+    wanted = ",".join(EXCLUDES + REQUIRES + list(BLOCKS) + ["index.auto_expand_replicas"])
     indices = api.call("GET", f"/_all/_settings/{wanted}?expand_wildcards=all&flat_settings=true")
-    for name, body in index_changes(indices, args.remove):
+    plugins = {r["component"] for r in api.call("GET", "/_cat/plugins?format=json&h=component")}
+    if "opensearch-security" in plugins and ".opendistro_security" not in indices:
+        sys.exit("install: the security plugin is installed but its config index [.opendistro_security] is not "
+                 "visible to these credentials; run with the admin certificate (--cert, --key)")
+    changes = index_changes(indices, args.remove)
+    refused = blocked(indices, [n for n, _ in changes])
+    if refused:
+        sys.exit(f"install: indices with a metadata write block, changed nothing: {refused}; "
+                 f"lift the block, run again, and set it back")
+    for name, body in changes:
         print(f"install: index [{name}]: {json.dumps(body)}")
         if not args.dry_run:
             api.call("PUT", f"/{urllib.parse.quote(name)}/_settings?expand_wildcards=all", body)
 
-    settings = api.call("GET", "/_cluster/settings?flat_settings=true")
+    settings = api.call("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
     body = awareness_changes(settings, args.remove)
     if body:
         print(f"install: cluster settings: {json.dumps(body)}")

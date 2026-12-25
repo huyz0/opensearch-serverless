@@ -242,3 +242,41 @@ fn the_node_keys_reach_the_members_description() {
             .contains(&("oss_storage_hybrid".to_owned(), "true".to_owned()))
     );
 }
+
+#[test]
+fn an_exclude_counts_only_when_true_in_either_form() {
+    let p = placement("hybrid", "").unwrap();
+    let key = "index.routing.allocation.exclude.oss_storage_hybrid";
+    let mut state = guarded(SENTINEL);
+    first_index(
+        &mut state,
+        &[("index.auto_expand_replicas", "0-all"), (key, "false")],
+    );
+    assert!(p.check_join(&state).is_err(), "false is no exclude");
+    let name = state.metadata.indices.keys().next().unwrap().clone();
+    let mut index = state.metadata.indices.get(&name).unwrap().clone();
+    put(
+        &mut index.settings,
+        key,
+        SettingValue::List(vec!["true".to_owned()]),
+    );
+    state.metadata.indices.insert(name, index);
+    p.check_join(&state).unwrap();
+}
+
+#[test]
+fn an_awareness_value_no_other_data_node_has_is_refused() {
+    let p = placement("hybrid", "zone:a").unwrap();
+    let why = p
+        .check_join(&guarded("zone,shard_indexing_pressure_enabled"))
+        .unwrap_err();
+    assert!(why.contains("zone: a"), "{why}");
+    // Not in the awareness list: any value.
+    p.check_join(&guarded(SENTINEL)).unwrap();
+    let mut state = guarded("zone,shard_indexing_pressure_enabled");
+    let id = state.nodes.nodes.keys().next().unwrap().clone();
+    let mut java = state.nodes.nodes.get(&id).unwrap().clone();
+    java.attributes.push(("zone".to_owned(), "a".to_owned()));
+    state.nodes.nodes.insert(id, java);
+    p.check_join(&state).unwrap();
+}

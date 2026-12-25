@@ -19,6 +19,8 @@ pub(crate) struct StateApplier {
     pending: Option<ClusterState>,
     committed: Option<Arc<ClusterState>>,
     placement: super::placement::Placement,
+    /// Why the last committed state could place a stock shard here, if it could.
+    placement_problem: Option<String>,
 }
 
 impl StateApplier {
@@ -30,6 +32,24 @@ impl StateApplier {
             pending: None,
             committed: None,
             placement: super::placement::Placement::default(),
+            placement_problem: None,
+        }
+    }
+
+    /// Logs when the committed state starts or stops allowing a stock
+    /// shard here: after the join the operator may change the awareness
+    /// list or an index's auto-expand.
+    fn recheck_placement(&mut self) {
+        let Some(state) = self.committed.as_deref() else {
+            return;
+        };
+        let problem = self.placement.check_join(state).err();
+        if problem != self.placement_problem {
+            match &problem {
+                Some(why) => oss_obs::warn!("stock placement unguarded", why = why.as_str()),
+                None => oss_obs::info!("stock placement guarded again"),
+            }
+            self.placement_problem = problem;
         }
     }
 
@@ -167,6 +187,7 @@ impl Applier for StateApplier {
             && state.metadata.coordination.term == term
         {
             self.committed = Some(Arc::clone(state));
+            self.recheck_placement();
         }
     }
 

@@ -48,6 +48,7 @@ ci-code-run.py --self-test
 strip-pr-footer.py --self-test
 stock-rig/selftest.py
 stock-rig/bench/selftest.py
+stock-placement/selftest.py
 "
 
 quiet=false
