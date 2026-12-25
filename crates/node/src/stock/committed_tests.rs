@@ -46,10 +46,10 @@ fn a_newer_state_wakes_a_waiter() {
 fn following_and_closing_are_changes() {
     let slot = Committed::default();
     let seen = slot.wait_change(u64::MAX, soon(0));
-    assert!(!seen.following && !seen.closed);
-    slot.following(true);
+    assert!(seen.leader.is_none() && !seen.closed);
+    slot.following(Some("m1".to_owned()));
     let next = slot.wait_change(seen.changes, soon(10_000));
-    assert!(next.following);
+    assert_eq!(next.leader.as_deref(), Some("m1"));
     assert_ne!(next.changes, seen.changes);
     // Unchanged, the wait ends at the deadline.
     assert_eq!(

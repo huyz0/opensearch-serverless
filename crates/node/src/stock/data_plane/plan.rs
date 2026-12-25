@@ -2,12 +2,15 @@
 //! table assigns to this node, set against the copies it holds, the
 //! reports it owes the manager and the failures it already sent.
 //!
-//! As the Java's `IndicesClusterStateService`: a copy assigned here and not
-//! held is opened; a held copy no longer assigned here, or assigned under
-//! another allocation id, is closed; a held replica the table makes primary
-//! is promoted; an open copy the table still shows initializing is
-//! reported started to each manager in turn; a copy that failed is
-//! reported failed, again to a new manager, until the table drops its
+//! As the Java's `IndicesClusterStateService`: a held copy no longer
+//! assigned here, or assigned under another allocation id, is closed; a
+//! copy assigned here, initializing and not held, is opened; one the table
+//! shows active but not held is failed (`failMissingShards`); a held
+//! replica the table makes primary is promoted, and a held primary it makes
+//! a replica is failed; an open copy the table still shows initializing is
+//! reported started with every new state (`updateShard`, as the manager
+//! answers a started report before acting on it); a copy that failed is
+//! reported failed with every new state until the table drops its
 //! allocation id (`failedShardsCache`).
 
 use std::collections::HashMap;
@@ -19,6 +22,20 @@ use oss_stock_wire::shard::{Index, ShardId};
 
 use super::super::shard_actions::Copy;
 
+/// The failure message of a copy that could not be opened, the Java's.
+pub(crate) const OPEN_FAILED: &str = "failed to create shard";
+/// The failure message of a copy whose new role could not be applied.
+pub(crate) const UPDATE_FAILED: &str = "failed updating shard routing entry";
+/// The failure message of a copy the table shows active that is not here.
+pub(crate) const MISSING: &str =
+    "master marked shard as active, but shard has not been created, mark shard as failed";
+/// Why a primary turned replica is failed: the Java's `updateShardState`
+/// refuses the demotion.
+pub(crate) const DEMOTED: &str = "a primary copy cannot become a replica";
+/// Why a relocation onto this node is failed.
+pub(crate) const RELOCATION: &str = "a hybrid or ebs copy does not relocate onto a Rust node \
+     by peer recovery: the copy moves through the object store";
+
 /// A copy the routing table assigns to this node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Assigned {
@@ -28,8 +45,26 @@ pub(crate) struct Assigned {
     pub(crate) copy: Copy,
     /// Whether the table shows it initializing.
     pub(crate) initializing: bool,
+    /// Whether it is the target of a relocation onto this node.
+    pub(crate) relocation_target: bool,
     /// Why it recovers, in the words a started report uses.
     pub(crate) recovery: &'static str,
+}
+
+/// A failure owed to the manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Failure {
+    /// The Java's message for the case.
+    pub(crate) message: &'static str,
+    /// The reason carried as the report's exception, if any.
+    pub(crate) reason: Option<String>,
+}
+
+impl Failure {
+    /// A failure with `message` and `reason`.
+    pub(crate) fn new(message: &'static str, reason: Option<String>) -> Self {
+        Self { message, reason }
+    }
 }
 
 /// One thing to do.
@@ -43,93 +78,123 @@ pub(crate) enum Step {
     Promote(Assigned),
     /// Report the open copy started.
     Started(Assigned),
-    /// Report the copy failed, for the reason given when it failed.
-    Fail(Assigned, String),
+    /// Fail the copy and report it, or report a failure again.
+    Fail(Assigned, Failure),
 }
 
 /// A copy held here.
 #[derive(Debug, Clone)]
 struct Held {
     assigned: Assigned,
-    /// The manager last told it started.
-    started_to: Option<String>,
+    /// The state version it was last reported started with.
+    reported: Option<i64>,
 }
 
 /// A copy that failed here.
 #[derive(Debug, Clone)]
 struct Failed {
     assigned: Assigned,
-    reason: String,
-    /// The manager last told.
-    sent_to: Option<String>,
+    failure: Failure,
+    /// The state version it was last reported with.
+    reported: Option<i64>,
 }
 
-/// The copies held and failed here, by shard.
+/// The copies held and failed here: held by index uuid and shard number,
+/// failed by allocation id.
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
-    held: HashMap<(String, i32), Held>,
+    held: HashMap<String, HashMap<i32, Held>>,
     failed: HashMap<String, Failed>,
 }
 
-fn key(shard: &ShardId) -> (String, i32) {
-    // ALLOC: one key a held or failed copy, bounded by the shards assigned here.
-    (shard.index.uuid.clone(), shard.id)
-}
-
 impl Ledger {
-    /// The copy held of `shard`, if any.
+    /// The copy held of `shard`, if any. Allocates nothing but the copy.
     pub(crate) fn copy(&self, shard: &ShardId) -> Option<Copy> {
-        self.held
-            .get(&(shard.index.uuid.clone(), shard.id))
+        self.find(shard)
             .filter(|held| held.assigned.shard.index.name == shard.index.name)
+            // ALLOC: the copy's allocation id, a shard request.
             .map(|held| held.assigned.copy.clone())
+    }
+
+    fn find(&self, shard: &ShardId) -> Option<&Held> {
+        self.held
+            .get(shard.index.uuid.as_str())
+            .and_then(|shards| shards.get(&shard.id))
+    }
+
+    fn find_mut(&mut self, shard: &ShardId) -> Option<&mut Held> {
+        self.held
+            .get_mut(shard.index.uuid.as_str())
+            .and_then(|shards| shards.get_mut(&shard.id))
     }
 
     /// The shards held here.
     pub(crate) fn held(&self) -> impl Iterator<Item = &Assigned> {
-        self.held.values().map(|held| &held.assigned)
+        self.held
+            .values()
+            .flat_map(|shards| shards.values().map(|held| &held.assigned))
     }
 
-    /// The steps `state` asks of the node `local`, and forgets failures
-    /// whose allocation id the table no longer holds. Reports go to the
-    /// state's manager: with none, none is owed.
+    /// The steps `state` asks of the node `local`. Forgets failures whose
+    /// allocation id the table no longer assigns here, and takes each held
+    /// copy's primary term and initializing flag from the table. Reports
+    /// go to the state's manager: with none, none is owed.
     pub(crate) fn plan(&mut self, state: &ClusterState, local: &str) -> Vec<Step> {
-        let manager = state.nodes.cluster_manager.as_deref();
+        let manager = state.nodes.cluster_manager.is_some();
+        let version = Some(state.version);
         let assigned = assigned_to(state, local);
         // ALLOC: one step a copy assigned or held here.
         let mut steps = Vec::new();
-        for (at, held) in &self.held {
-            let kept = assigned.iter().any(|a| {
-                key(&a.shard) == *at && a.copy.allocation_id == held.assigned.copy.allocation_id
-            });
+        for held in self.held() {
+            let kept = assigned
+                .iter()
+                .any(|a| a.shard == held.shard && a.copy.allocation_id == held.copy.allocation_id);
             if !kept {
-                steps.push(Step::Close(held.assigned.shard.clone()));
+                // ALLOC: the shard id, a copy closed.
+                steps.push(Step::Close(held.shard.clone()));
             }
         }
         self.failed
             .retain(|id, _| assigned.iter().any(|a| a.copy.allocation_id == *id));
         for a in assigned {
             if let Some(failed) = self.failed.get(&a.copy.allocation_id) {
-                if manager.is_some() && failed.sent_to.as_deref() != manager {
-                    steps.push(Step::Fail(failed.assigned.clone(), failed.reason.clone()));
+                if manager && failed.reported != version {
+                    // ALLOC: a failure owed again, once a state.
+                    steps.push(Step::Fail(failed.assigned.clone(), failed.failure.clone()));
                 }
                 continue;
             }
-            let held = self
-                .held
-                .get(&key(&a.shard))
-                .filter(|h| h.assigned.copy.allocation_id == a.copy.allocation_id);
-            match held {
-                None => steps.push(Step::Open(a)),
-                Some(held) if a.copy.primary && !held.assigned.copy.primary => {
-                    steps.push(Step::Promote(a));
-                }
-                Some(held) => {
-                    if a.initializing && manager.is_some() && held.started_to.as_deref() != manager
-                    {
-                        steps.push(Step::Started(a));
+            let allocation = a.copy.allocation_id.as_str();
+            let Some(held) = self
+                .find_mut(&a.shard)
+                .filter(|h| h.assigned.copy.allocation_id == allocation)
+            else {
+                steps.push(match (a.initializing, a.relocation_target) {
+                    (true, false) => Step::Open(a),
+                    // ALLOC: the reason, a relocation refused.
+                    (true, true) => {
+                        Step::Fail(a, Failure::new(OPEN_FAILED, Some(RELOCATION.to_owned())))
                     }
-                }
+                    (false, _) => Step::Fail(a, Failure::new(MISSING, None)),
+                });
+                continue;
+            };
+            if a.copy.primary && !held.assigned.copy.primary {
+                steps.push(Step::Promote(a));
+                continue;
+            }
+            if !a.copy.primary && held.assigned.copy.primary {
+                // ALLOC: the reason, a demoted copy.
+                steps.push(Step::Fail(
+                    a,
+                    Failure::new(UPDATE_FAILED, Some(DEMOTED.to_owned())),
+                ));
+                continue;
+            }
+            held.assigned.copy.primary_term = a.copy.primary_term;
+            held.assigned.initializing = a.initializing;
+            if a.initializing && manager && held.reported != version {
+                steps.push(Step::Started(a));
             }
         }
         steps
@@ -137,60 +202,68 @@ impl Ledger {
 
     /// Records `assigned` open (or promoted) here.
     pub(crate) fn opened(&mut self, assigned: Assigned) {
-        let started_to = self
-            .held
-            .get(&key(&assigned.shard))
+        let reported = self
+            .find(&assigned.shard)
             .filter(|h| h.assigned.copy.allocation_id == assigned.copy.allocation_id)
-            .and_then(|h| h.started_to.clone());
-        self.held.insert(
-            key(&assigned.shard),
-            Held {
-                assigned,
-                started_to,
-            },
-        );
+            .and_then(|h| h.reported);
+        self.held
+            // ALLOC: the index uuid, once an index held here.
+            .entry(assigned.shard.index.uuid.clone())
+            .or_default()
+            .insert(assigned.shard.id, Held { assigned, reported });
     }
 
     /// Records the copy of `shard` closed.
     pub(crate) fn closed(&mut self, shard: &ShardId) {
-        self.held.remove(&key(shard));
+        if let Some(shards) = self.held.get_mut(shard.index.uuid.as_str()) {
+            shards.remove(&shard.id);
+            if shards.is_empty() {
+                self.held.remove(shard.index.uuid.as_str());
+            }
+        }
     }
 
-    /// Records `assigned` failed for `reason`; a copy held is dropped.
-    pub(crate) fn failed(&mut self, assigned: Assigned, reason: String) {
-        self.held.remove(&key(&assigned.shard));
+    /// Records `assigned` failed with `failure`; a copy held is dropped.
+    pub(crate) fn failed(&mut self, assigned: Assigned, failure: Failure) {
+        self.closed(&assigned.shard);
+        let reported = self
+            .failed
+            .get(&assigned.copy.allocation_id)
+            .and_then(|f| f.reported);
         self.failed.insert(
+            // ALLOC: the allocation id, a copy failed.
             assigned.copy.allocation_id.clone(),
             Failed {
                 assigned,
-                reason,
-                sent_to: None,
+                failure,
+                reported,
             },
         );
     }
 
-    /// Records the copy with `allocation_id` reported started to `manager`.
-    pub(crate) fn reported_started(&mut self, shard: &ShardId, allocation_id: &str, manager: &str) {
+    /// Records the copy with `allocation_id` reported started with the
+    /// state at `version`.
+    pub(crate) fn reported_started(&mut self, shard: &ShardId, allocation_id: &str, version: i64) {
         if let Some(held) = self
-            .held
-            .get_mut(&key(shard))
+            .find_mut(shard)
             .filter(|h| h.assigned.copy.allocation_id == allocation_id)
         {
-            // ALLOC: one manager id a report.
-            held.started_to = Some(manager.to_owned());
+            held.reported = Some(version);
         }
     }
 
-    /// Records the failure of `allocation_id` reported to `manager`.
-    pub(crate) fn reported_failed(&mut self, allocation_id: &str, manager: &str) {
+    /// Records the failure of `allocation_id` reported with the state at
+    /// `version`.
+    pub(crate) fn reported_failed(&mut self, allocation_id: &str, version: i64) {
         if let Some(failed) = self.failed.get_mut(allocation_id) {
-            // ALLOC: one manager id a report.
-            failed.sent_to = Some(manager.to_owned());
+            failed.reported = Some(version);
         }
     }
 }
 
-/// The copies `state` assigns to `local`, each with its primary term.
+/// The copies `state` assigns to `local`, each with its primary term: the
+/// copies on it, and the targets of relocations onto it, which the wire's
+/// routing table carries only as their source's `relocating_node_id`.
 fn assigned_to(state: &ClusterState, local: &str) -> Vec<Assigned> {
     // ALLOC: one entry a copy assigned here, bounded by the routing table.
     let mut out = Vec::new();
@@ -198,16 +271,23 @@ fn assigned_to(state: &ClusterState, local: &str) -> Vec<Assigned> {
         let terms = state.metadata.indices.get(name).map(|m| &m.primary_terms);
         for (number, shard) in index.shards.iter() {
             for copy in &shard.shards {
-                if copy.current_node_id.as_deref() != Some(local) {
-                    continue;
-                }
                 let Some(allocation) = &copy.allocation_id else {
                     continue;
                 };
-                // A relocation's target is the copy initializing with the
-                // relocation's id: this node is the source when it holds
-                // the copy relocating.
-                let initializing = copy.state == state::INITIALIZING;
+                let (id, initializing, target) = if copy.current_node_id.as_deref() == Some(local) {
+                    (
+                        allocation.id.as_str(),
+                        copy.state == state::INITIALIZING,
+                        false,
+                    )
+                } else if copy.relocating_node_id.as_deref() == Some(local)
+                    && copy.state == state::RELOCATING
+                    && let Some(target) = &allocation.relocation_id
+                {
+                    (target.as_str(), true, true)
+                } else {
+                    continue;
+                };
                 out.push(Assigned {
                     shard: ShardId {
                         // ALLOC: the index name and uuid, a copy assigned here.
@@ -219,12 +299,17 @@ fn assigned_to(state: &ClusterState, local: &str) -> Vec<Assigned> {
                     },
                     copy: Copy {
                         // ALLOC: the allocation id, a copy assigned here.
-                        allocation_id: allocation.id.clone(),
+                        allocation_id: id.to_owned(),
                         primary: copy.primary,
                         primary_term: terms.and_then(|t| t.get(number).copied()).unwrap_or(0),
                     },
                     initializing,
-                    recovery: recovery(copy),
+                    relocation_target: target,
+                    recovery: if target {
+                        "peer recovery"
+                    } else {
+                        recovery(copy)
+                    },
                 });
             }
         }
@@ -232,7 +317,8 @@ fn assigned_to(state: &ClusterState, local: &str) -> Vec<Assigned> {
     out
 }
 
-/// `RecoverySource.toString` for an initializing copy.
+/// `RecoverySource.toString` for an initializing copy, without the
+/// details some sources add.
 fn recovery(copy: &ShardRouting) -> &'static str {
     match &copy.recovery_source {
         Some(RecoverySource::EmptyStore) => "new shard recovery",
@@ -241,7 +327,7 @@ fn recovery(copy: &ShardRouting) -> &'static str {
         Some(RecoverySource::Snapshot(_)) => "snapshot recovery",
         Some(RecoverySource::LocalShards) => "local shards recovery",
         Some(RecoverySource::RemoteStore { .. }) => "remote store recovery",
-        Some(RecoverySource::InPlaceSplitShard) => "in-place split shard recovery",
+        Some(RecoverySource::InPlaceSplitShard) => "in-place shard split",
         None => "recovery",
     }
 }

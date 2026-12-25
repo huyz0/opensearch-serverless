@@ -322,7 +322,9 @@ impl Run {
                     },
                     leader = leader.as_ref().map_or("", |l| l.name.as_str())
                 );
-                self.committed.following(leader.is_some());
+                // ALLOC: the leader's id, a change of leader.
+                self.committed
+                    .following(leader.as_ref().map(|l| l.id.clone()));
                 self.view
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)

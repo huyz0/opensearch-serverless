@@ -48,13 +48,14 @@ pub(crate) trait Engine: Send + Sync {
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException>;
 }
 
-/// The engine of a member with no bucket configured: every copy assigned
-/// here fails, naming the setting that gives the node one.
+/// The engine of a member that opens no object store: every copy assigned
+/// here fails by name. A member advertises no data role, so the manager
+/// places no copy on it; this is the safety net if one is placed anyway.
 pub(crate) struct NoBucket;
 
 /// Why a member with no bucket fails each copy assigned to it.
-pub(crate) const NO_BUCKET: &str = "this Rust node has no object store configured \
-     ([serverless.node.store] is unset), so it cannot open a hybrid or ebs shard copy";
+pub(crate) const NO_BUCKET: &str = "this Rust stock member opens no object store yet, \
+     so it cannot open a hybrid or ebs shard copy";
 
 impl Engine for NoBucket {
     fn open(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {

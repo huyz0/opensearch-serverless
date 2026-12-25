@@ -12,30 +12,42 @@ use oss_transport::client::{Call, Client, PeerId};
 use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::{Output, TaskId};
 
-use super::plan::Assigned;
+use super::plan::{Assigned, Failure};
 
 /// The largest report written: a shard id, an allocation id and a reason.
 const MAX_REPORT: usize = 64 * 1024;
-/// How long a report may take before it is sent again with a later state.
-const REPORT_TIMEOUT: Duration = Duration::from_secs(30);
-/// The message of a failure to open a copy, the Java's words.
-pub(crate) const OPEN_FAILED: &str = "failed to create shard";
+/// How long a report may take; it is sent again with the next state, or
+/// on the data plane's retry.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Sends a report to a node.
 pub(crate) trait Reporter: Send + Sync {
-    /// Sends `body` as `action` to `to` and waits for its empty answer.
+    /// Sends `body` as `action` to `to` and waits for its empty answer,
+    /// or until `give_up` says so.
     ///
     /// # Errors
     ///
     /// The call failing, in words.
-    fn send(&self, to: &DiscoveryNode, action: &'static str, body: &[u8]) -> Result<(), String>;
+    fn send(
+        &self,
+        to: &DiscoveryNode,
+        action: &'static str,
+        body: &[u8],
+        give_up: &dyn Fn() -> bool,
+    ) -> Result<(), String>;
 }
 
 /// Reports sent over the member's transport client.
 pub(crate) struct OverTransport(pub(crate) Arc<Client>);
 
 impl Reporter for OverTransport {
-    fn send(&self, to: &DiscoveryNode, action: &'static str, body: &[u8]) -> Result<(), String> {
+    fn send(
+        &self,
+        to: &DiscoveryNode,
+        action: &'static str,
+        body: &[u8],
+        give_up: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
         let port = u16::try_from(to.address.port).map_err(|e| e.to_string())?;
         let peer = PeerId {
             address: SocketAddr::new(to.address.ip, port),
@@ -51,7 +63,7 @@ impl Reporter for OverTransport {
             deadline: now.checked_add(REPORT_TIMEOUT).unwrap_or(now),
         };
         self.0
-            .call(&peer, call, |out| out.bytes(body))
+            .call_until(&peer, call, give_up, |out| out.bytes(body))
             .map(|_| ())
             .map_err(|e| format!("{e:?}"))
     }
@@ -65,7 +77,9 @@ impl Reporter for OverTransport {
 pub(crate) fn started(assigned: &Assigned) -> Result<Vec<u8>, String> {
     let entry = StartedShardEntry {
         parent: TaskId::EMPTY,
+        // ALLOC: the shard id, a report.
         shard: assigned.shard.clone(),
+        // ALLOC: the allocation id, a report.
         allocation_id: assigned.copy.allocation_id.clone(),
         primary_term: assigned.copy.primary_term,
         // ALLOC: one message a report.
@@ -74,21 +88,25 @@ pub(crate) fn started(assigned: &Assigned) -> Result<Vec<u8>, String> {
     encode(|out| entry.write(out))
 }
 
-/// `internal:cluster/shard/failure`'s request for `assigned`, failed for
-/// `reason`: the copy is marked stale, as a Java node fails a copy it
-/// removes.
+/// `internal:cluster/shard/failure`'s request for `assigned`, failed with
+/// `why`: as the Java's `localShardFailed`, the copy is marked stale and
+/// the primary term is 0, which the manager reads as a copy failing itself
+/// rather than a primary failing a replica.
 ///
 /// # Errors
 ///
 /// A field past the report's bound.
-pub(crate) fn failed(assigned: &Assigned, reason: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn failed(assigned: &Assigned, why: &Failure) -> Result<Vec<u8>, String> {
     let entry = FailedShardEntry {
         parent: TaskId::EMPTY,
+        // ALLOC: the shard id, a report.
         shard: assigned.shard.clone(),
+        // ALLOC: the allocation id, a report.
         allocation_id: assigned.copy.allocation_id.clone(),
-        primary_term: assigned.copy.primary_term,
-        message: OPEN_FAILED.to_owned(),
-        failure: Some(failure(reason)),
+        primary_term: 0,
+        // ALLOC: the message, a report.
+        message: why.message.to_owned(),
+        failure: why.reason.as_deref().map(failure),
         mark_as_stale: true,
     };
     encode(|out| entry.write(out))

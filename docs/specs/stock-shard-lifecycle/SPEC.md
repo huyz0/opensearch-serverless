@@ -26,10 +26,17 @@ Not changed by part 1: no wiring into `oss-node`, no handler, no action register
 `oss-node`'s stock member gains:
 
 - `stock/committed.rs`: the last applied state and whether the member follows a manager, set by the coordination thread; `get()`, `wait_newer(version, deadline)` and `wait_change` for readers (the data plane here, the REST front later).
-- `stock/data_plane/`: one thread that, for each state applied while following a manager, sets the copies the routing table assigns to this node against the copies held, as the Java's `IndicesClusterStateService` does: a copy assigned and not held is opened through the `Engine` port; a held copy no longer assigned here (or under another allocation id) is closed; a held replica made primary is promoted; an open copy the table shows initializing is reported `shard/started` to each manager in turn; a copy that could not be opened is closed and reported `shard/failure` (marked stale, `failed to create shard`, the engine's reason as the failure), again to a new manager, until the table drops its allocation id. A report not sent is sent with the next state, or a second later with the same one. Each copy's primary term is the index's term for the shard in the applied metadata.
+- `stock/data_plane/`: one thread that, for each state applied while the member follows the manager that state names (a state kept from an earlier manager waits for the new one's), sets the copies the routing table assigns to this node against the copies held, as the Java's `IndicesClusterStateService` does:
+  - a held copy no longer assigned here, or assigned under another allocation id, is closed (dropped from what the shard actions see first);
+  - a copy assigned here, initializing and not held, is opened through the `Engine` port; one the table shows active but not held is failed with the Java's `failMissingShards` message, never opened;
+  - the target of a relocation onto this node (the source's `relocating_node_id` and `relocation_id`, as the wire carries it) is failed by name: a hybrid or ebs copy does not move by peer recovery;
+  - a held replica made primary is promoted; a held primary made replica is failed (`failed updating shard routing entry`); a held copy takes the applied primary term;
+  - an open copy the table shows initializing is reported `shard/started` with every new state, as the Java resends it (the manager answers a started report before acting on it);
+  - a copy that could not be opened is reported `shard/failure` (`failed to create shard`, marked stale, primary term 0 as `localShardFailed` sends, the engine's reason as an id-68 failure), again with every new state, until the table drops its allocation id.
+  A state whose reports could not all be sent is planned again a second later. Stopping, a report gives up and no further step starts; every copy held is closed. Each copy's primary term is the index's term for the shard in the applied metadata.
 - The shard actions (`Shards`) answer from the copies the data plane holds, served by the engine; `NoShards` stays for tests.
 - `internal:index/shard/recovery/start_recovery` is refused by name: a hybrid or ebs copy opens from the bucket, never from a peer.
-- The engine in this step is `NoBucket`: every copy assigned here fails with a reason naming the unset `serverless.node.store`, so a hybrid index placed on a Rust node goes red by name, not initializing forever.
+- The engine in this step is `NoBucket`: a member opens no object store yet and advertises no data role, so the manager places no copy on it; a copy placed anyway fails by name, and after the manager's `index.allocation.max_retries` failed allocations it stays unassigned with that reason.
 
 Not changed by part 2a: no bucket, lease or object-store request on a member; a serverless node compiles none of it (`no-stock-tests`).
 
@@ -41,10 +48,10 @@ Not changed by part 2a: no bucket, lease or object-store request on a member; a 
 - AC-4: every proper prefix of every row is an error, and every single-byte change (all 256 values) of the first 64 bytes of each row decodes to a value or an error, never a panic. Every counted list (batch request shards, both batch answers' shards, snapshot files, commit user data, retention leases, a file's hash, checkpoint files) refuses a count past the bytes left having allocated under 64 KiB, and a count the bytes allow over bytes that do not decode having allocated under 64 KiB: nothing is reserved for a declared count.
 - AC-5: `scripts/tree-checks.sh` passes, every new source file under 500 lines; clippy with the workspace lints is clean for `oss-stock-wire`.
 
-- AC-6: a copy assigned to the member, initializing, is opened once and reported `shard/started` once to the state's manager, with the shard, its allocation id, the applied primary term for the shard and `after <recovery source>`; the same state again opens and reports nothing; the copy is then what the shard actions see as held; its started state owes nothing.
-- AC-7: a copy the engine refuses is reported `shard/failure` once, marked stale, with the engine's reason as an id-68 failure; it is not held; the same state again does nothing; a new manager is told again; reassigned under a new allocation id it is opened afresh. With no bucket configured the reason names `serverless.node.store`.
-- AC-8: a report the manager could not take is sent with the next state; with no manager in the state nothing is reported until one is; a held replica the table makes primary is promoted; a copy moved off the member is closed.
-- AC-9: a peer recovery request is refused with an exception naming why; the applied-state slot wakes a waiter on a newer state and on a change of following, and answers at once once closed.
+- AC-6: a copy assigned to the member, initializing, is opened once and reported `shard/started` to the state's manager, with the shard, its allocation id, the applied primary term and `after <recovery source>`; the same state again reports nothing; a newer state still showing it initializing reports it again without reopening; the copy is what the shard actions see as held; a term the table raises is taken.
+- AC-7: a copy the engine refuses is reported `shard/failure`, marked stale, primary term 0, with the engine's reason as an id-68 failure; it is not held; the same state again does nothing; a newer state still holding its allocation id reports it again, never reopening it; reassigned under a new allocation id it is opened afresh. The `NoBucket` engine's reason says the member opens no object store.
+- AC-8: a report the manager could not take is owed until sent; with no manager nothing is reported until one is; a held replica made primary is promoted and a refused promotion is failed as an update; a held primary made replica is failed; a copy moved off the member is closed; an active copy not held is failed with the Java's missing-shard message without an engine call; a relocation onto the member is failed by name.
+- AC-9: a peer recovery request is refused with an exception naming why; the applied-state slot wakes a waiter on a newer state and on a change of leader, and answers at once once closed; the thread does nothing while the member follows no manager or another one, retries an unsent report, and closes its copies when stopped.
 - AC-10: `scripts/tree-checks.sh` passes; clippy with the workspace lints is clean for `oss-node --all-features`.
 
 ## Test plan
@@ -54,8 +61,8 @@ Not changed by part 2a: no bucket, lease or object-store request on a member; a 
 - AC-3: `recorded_shard_started_reports_decode_and_are_answered_empty`, `recorded_store_listings_decode_and_answer_what_was_asked`, in `tests/shard_lifecycle/live.rs`.
 - AC-4: `every_prefix_is_refused_and_no_byte_change_panics`; `a_declared_count_never_reserves_past_what_decodes` in `tests/shard_lifecycle_alloc.rs`, its own binary for the process-wide counting allocator; unit tests in `src/gateway/mod.rs` and `src/cluster_shard/mod.rs`.
 - AC-5: the tree checks and clippy.
-- AC-6: `an_assigned_primary_is_opened_and_reported_started_to_the_manager` in `crates/node/src/stock/data_plane/tests.rs`.
-- AC-7: `a_refused_open_is_reported_failed_once_a_manager_and_forgotten_when_reassigned`, `no_bucket_fails_every_copy_by_name`.
-- AC-8: `an_unsent_report_is_sent_with_the_next_state`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_promoted_replica_and_a_moved_copy`.
-- AC-9: `peer_recovery_is_refused_by_name`; `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes`, `an_empty_slot_waits_to_its_deadline` in `crates/node/src/stock/committed_tests.rs`.
+- AC-6: `an_assigned_primary_is_opened_and_reported_started_with_each_new_state` in `crates/node/src/stock/data_plane/tests.rs`.
+- AC-7: `a_refused_open_is_failed_with_term_zero_and_resent_until_the_table_drops_it`, `no_bucket_fails_every_copy_by_name`.
+- AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it`, `a_relocation_onto_the_member_is_failed_by_name`.
+- AC-9: `peer_recovery_is_refused_by_name`, `the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop`; `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes`, `an_empty_slot_waits_to_its_deadline` in `crates/node/src/stock/committed_tests.rs`.
 - AC-10: the tree checks and clippy.

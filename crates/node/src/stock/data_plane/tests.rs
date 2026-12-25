@@ -1,167 +1,22 @@
 //! Tests of the data plane: each applied state opened, reported and closed
 //! through a scripted engine and reporter.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::routing::IndexShardRoutingTable;
-use oss_stock_cluster_state::routing::recovery::RecoverySource;
-use oss_stock_cluster_state::routing::shard::{AllocationId, ShardRouting, state};
-use oss_stock_cluster_state::{ClusterState, WireCtx};
+use oss_stock_cluster_state::routing::shard::{ShardRouting, state};
 use oss_stock_wire::cluster_shard::{FailedShardEntry, StartedShardEntry};
-use oss_stock_wire::shard::ShardId;
-use oss_transport::actions::read::{GetRequest, GetResponse};
-use oss_transport::actions::write::{BulkRequest, BulkResponse};
-use oss_transport::exception::RemoteException;
-use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::Input;
 use oss_transport::version::WireVersion;
 
+use super::super::committed::Committed;
 use super::super::shard_actions::Shards;
 use super::engine::{Engine, Held, NO_BUCKET, NoBucket};
-use super::plan::{Assigned, Ledger};
-use super::report::{FAILURE, OPEN_FAILED, Reporter, STARTED};
-use super::{Plane, add_handlers};
-
-/// The index the recorded state holds.
-pub(crate) const INDEX: &str = "logs";
-
-/// One copy of `logs` placed on the local node: shard, primary, routing
-/// state, allocation id.
-pub(crate) type Placed<'a> = (i32, bool, u8, &'a str);
-
-#[allow(clippy::disallowed_methods, reason = "a test reads its fixture whole")]
-fn recorded() -> ClusterState {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../stock-cluster-state/tests/fixtures/3.10.0/single-node/state-15.bin");
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let customs = oss_stock_cluster_state::customs::registry();
-    ClusterState::from_bytes(&bytes, &WireCtx::new(WireVersion::SHELL, &customs).unwrap()).unwrap()
-}
-
-/// The recorded single-node state holding `logs`, at `version`, with the
-/// node `local` beside the Java manager and `placed` copies of `logs` on
-/// it: each shard named replaces its recorded copies.
-pub(crate) fn test_state(version: i64, local: &str, placed: &[Placed<'_>]) -> ClusterState {
-    let mut state = recorded();
-    state.version = version;
-    let manager = state.nodes.cluster_manager.clone().unwrap();
-    let mut node = state.nodes.nodes.get(&manager).unwrap().clone();
-    node.id = local.to_owned();
-    node.name = local.to_owned();
-    node.ephemeral_id = format!("{local}-ephemeral");
-    state.nodes.nodes.insert(local.to_owned(), node);
-    let mut shards: Vec<i32> = placed.iter().map(|p| p.0).collect();
-    shards.dedup();
-    let index = state.routing_table.indices.get(INDEX).unwrap().clone();
-    let mut index = index;
-    for shard in shards {
-        let copies = placed
-            .iter()
-            .filter(|p| p.0 == shard)
-            .map(|&(_, primary, at, id)| routing(local, primary, at, id))
-            .collect();
-        index.shards.insert(
-            shard,
-            IndexShardRoutingTable {
-                shard_id: shard,
-                shards: copies,
-            },
-        );
-    }
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
-    state
-}
-
-fn routing(local: &str, primary: bool, at: u8, id: &str) -> ShardRouting {
-    let initializing = at == state::INITIALIZING;
-    ShardRouting {
-        current_node_id: Some(local.to_owned()),
-        relocating_node_id: None,
-        primary,
-        search_only: false,
-        state: at,
-        recovery_source: initializing.then_some(if primary {
-            RecoverySource::EmptyStore
-        } else {
-            RecoverySource::Peer
-        }),
-        unassigned_info: None,
-        allocation_id: Some(AllocationId {
-            id: id.to_owned(),
-            relocation_id: None,
-            split_child_ids: None,
-            parent_id: None,
-        }),
-        expected_shard_size: initializing.then_some(0),
-    }
-}
-
-/// An engine that opens what it is told to and records each call.
-#[derive(Default)]
-pub(crate) struct Scripted {
-    pub(crate) refuse: Mutex<Option<String>>,
-    pub(crate) calls: Mutex<Vec<String>>,
-}
-
-impl Scripted {
-    fn log(&self, call: String) {
-        self.calls.lock().unwrap().push(call);
-    }
-}
-
-impl Engine for Scripted {
-    fn open(&self, _: &ClusterState, a: &Assigned) -> Result<(), String> {
-        self.log(format!(
-            "open {} {} {}",
-            a.shard.id, a.copy.primary, a.copy.allocation_id
-        ));
-        self.refuse.lock().unwrap().clone().map_or(Ok(()), Err)
-    }
-
-    fn promote(&self, _: &ClusterState, a: &Assigned) -> Result<(), String> {
-        self.log(format!("promote {} {}", a.shard.id, a.copy.allocation_id));
-        self.refuse.lock().unwrap().clone().map_or(Ok(()), Err)
-    }
-
-    fn close(&self, shard: &ShardId) {
-        self.log(format!("close {}", shard.id));
-    }
-
-    fn bulk(&self, _: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
-        Err(RemoteException::default())
-    }
-
-    fn get(&self, _: &GetRequest) -> Result<GetResponse, RemoteException> {
-        Err(RemoteException::default())
-    }
-}
-
-/// A reporter that records each report, failing while told to.
-#[derive(Default)]
-pub(crate) struct Recorder {
-    pub(crate) down: Mutex<bool>,
-    pub(crate) sent: Mutex<Vec<(String, &'static str, Vec<u8>)>>,
-}
-
-impl Reporter for Recorder {
-    fn send(&self, to: &DiscoveryNode, action: &'static str, body: &[u8]) -> Result<(), String> {
-        if *self.down.lock().unwrap() {
-            return Err("connection refused".to_owned());
-        }
-        self.sent
-            .lock()
-            .unwrap()
-            .push((to.id.clone(), action, body.to_vec()));
-        Ok(())
-    }
-}
-
-impl Recorder {
-    fn take(&self) -> Vec<(String, &'static str, Vec<u8>)> {
-        std::mem::take(&mut *self.sent.lock().unwrap())
-    }
-}
+use super::plan::{DEMOTED, Ledger, MISSING, OPEN_FAILED, RELOCATION, UPDATE_FAILED};
+use super::report::{FAILURE, Reporter, STARTED};
+use super::support::{INDEX, Recorder, Scripted, routing, test_state};
+use super::{DataPlane, Plane, add_handlers};
 
 fn plane() -> (Plane, Arc<Scripted>, Arc<Recorder>) {
     let engine = Arc::new(Scripted::default());
@@ -171,27 +26,51 @@ fn plane() -> (Plane, Arc<Scripted>, Arc<Recorder>) {
         ledger: Arc::new(Mutex::new(Ledger::default())),
         engine: Arc::clone(&engine) as Arc<dyn Engine>,
         reporter: Arc::clone(&reporter) as Arc<dyn Reporter>,
+        stopping: Arc::default(),
     };
     (plane, engine, reporter)
 }
 
 fn started(body: &[u8]) -> StartedShardEntry {
-    let mut input = Input::new(body);
-    StartedShardEntry::read(&mut input).unwrap()
+    StartedShardEntry::read(&mut Input::new(body)).unwrap()
 }
 
 fn failed(body: &[u8]) -> FailedShardEntry {
-    let mut input = Input::new(body);
-    FailedShardEntry::read(&mut input).unwrap()
+    FailedShardEntry::read(&mut Input::new(body)).unwrap()
+}
+
+fn calls(engine: &Scripted) -> Vec<String> {
+    std::mem::take(&mut *engine.calls.lock().unwrap())
+}
+
+fn held(plane: &Plane) -> Held {
+    Held {
+        ledger: Arc::clone(&plane.ledger),
+        engine: Arc::clone(&plane.engine),
+    }
+}
+
+/// `state` with `logs` shard 0's copies replaced by `copies`.
+fn with_copies(mut state: ClusterState, copies: Vec<ShardRouting>) -> ClusterState {
+    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    index.shards.insert(
+        0,
+        IndexShardRoutingTable {
+            shard_id: 0,
+            shards: copies,
+        },
+    );
+    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
 }
 
 #[test]
-fn an_assigned_primary_is_opened_and_reported_started_to_the_manager() {
+fn an_assigned_primary_is_opened_and_reported_started_with_each_new_state() {
     let (plane, engine, reporter) = plane();
     let state = test_state(20, "rust-1", &[(0, true, state::INITIALIZING, "a0")]);
     let manager = state.nodes.cluster_manager.clone().unwrap();
-    plane.apply(&state);
-    assert_eq!(*engine.calls.lock().unwrap(), vec!["open 0 true a0"]);
+    assert!(plane.apply(&state));
+    assert_eq!(calls(&engine), vec!["open 0 true a0"]);
     let sent = reporter.take();
     assert_eq!(sent.len(), 1);
     assert_eq!((sent[0].0.as_str(), sent[0].1), (manager.as_str(), STARTED));
@@ -202,121 +81,195 @@ fn an_assigned_primary_is_opened_and_reported_started_to_the_manager() {
     assert_eq!(entry.message, "after new shard recovery");
     let terms = &state.metadata.indices.get(INDEX).unwrap().primary_terms;
     assert_eq!(entry.primary_term, *terms.get(&0).unwrap());
-    // The same state again owes nothing: the copy is open and reported.
-    plane.apply(&state);
+    // The same state again owes nothing.
+    assert!(plane.apply(&state));
     assert!(reporter.take().is_empty());
-    assert_eq!(engine.calls.lock().unwrap().len(), 1);
-    // Started, the copy is served by the shard actions.
-    let held = Held {
-        ledger: Arc::clone(&plane.ledger),
-        engine: Arc::clone(&plane.engine),
-    };
-    let shard = entry.shard;
-    let copy = held.copy(&shard).unwrap();
+    // A newer state still showing it initializing is told again: the
+    // manager answers a started report before acting on it.
+    plane.apply(&test_state(
+        21,
+        "rust-1",
+        &[(0, true, state::INITIALIZING, "a0")],
+    ));
+    assert_eq!(reporter.take().len(), 1);
+    assert!(calls(&engine).is_empty());
+    // Held, the copy is what the shard actions see.
+    let copy = held(&plane).copy(&entry.shard).unwrap();
     assert_eq!((copy.allocation_id.as_str(), copy.primary), ("a0", true));
-    let started_state = test_state(21, "rust-1", &[(0, true, state::STARTED, "a0")]);
+    // Started, nothing is owed; a term the table raises is taken.
+    let mut started_state = test_state(22, "rust-1", &[(0, true, state::STARTED, "a0")]);
+    let mut meta = started_state.metadata.indices.get(INDEX).unwrap().clone();
+    meta.primary_terms.insert(0, 9);
+    started_state
+        .metadata
+        .indices
+        .insert(INDEX.to_owned(), meta);
     plane.apply(&started_state);
     assert!(reporter.take().is_empty());
+    assert_eq!(held(&plane).copy(&entry.shard).unwrap().primary_term, 9);
 }
 
 #[test]
-fn a_refused_open_is_reported_failed_once_a_manager_and_forgotten_when_reassigned() {
+fn a_refused_open_is_failed_with_term_zero_and_resent_until_the_table_drops_it() {
     let (plane, engine, reporter) = plane();
     *engine.refuse.lock().unwrap() = Some("index record failed".to_owned());
-    let state = test_state(20, "rust-1", &[(0, false, state::INITIALIZING, "r0")]);
-    plane.apply(&state);
+    plane.apply(&test_state(
+        20,
+        "rust-1",
+        &[(0, false, state::INITIALIZING, "r0")],
+    ));
+    assert_eq!(calls(&engine), vec!["open 0 false r0"]);
     let sent = reporter.take();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].1, FAILURE);
+    assert_eq!((sent.len(), sent[0].1), (1, FAILURE));
     let entry = failed(&sent[0].2);
     assert_eq!(entry.allocation_id, "r0");
     assert_eq!(entry.message, OPEN_FAILED);
-    assert!(entry.mark_as_stale);
-    let failure = entry.failure.unwrap();
     assert_eq!(
-        failure.exception.message.as_deref(),
-        Some("index record failed")
+        entry.primary_term, 0,
+        "a copy failing itself, as localShardFailed"
     );
-    // Not held: the shard actions refuse it.
-    let held = Held {
-        ledger: Arc::clone(&plane.ledger),
-        engine: Arc::clone(&plane.engine),
-    };
-    assert!(held.copy(&entry.shard).is_none());
-    // The same state again: neither reopened nor reported again.
+    assert!(entry.mark_as_stale);
+    let failure = entry.failure.unwrap().exception;
+    assert_eq!(
+        failure.kind,
+        Some(oss_transport::exception::ExceptionKind::OpenSearch(68))
+    );
+    assert_eq!(failure.message.as_deref(), Some("index record failed"));
+    assert!(held(&plane).copy(&entry.shard).is_none());
+    // The same state: nothing; a newer one still holding it: told again,
+    // never reopened.
+    plane.apply(&test_state(
+        20,
+        "rust-1",
+        &[(0, false, state::INITIALIZING, "r0")],
+    ));
+    assert!(reporter.take().is_empty());
     plane.apply(&test_state(
         21,
         "rust-1",
         &[(0, false, state::INITIALIZING, "r0")],
     ));
-    assert!(reporter.take().is_empty());
-    assert_eq!(engine.calls.lock().unwrap().len(), 2, "open then close");
-    // A new manager is told again.
-    let mut moved = test_state(22, "rust-1", &[(0, false, state::INITIALIZING, "r0")]);
-    moved.nodes.cluster_manager = Some("rust-1".to_owned());
-    plane.apply(&moved);
     let again = reporter.take();
-    assert_eq!((again.len(), again[0].0.as_str()), (1, "rust-1"));
-    // Reassigned under a new allocation id, the copy is opened afresh.
+    assert_eq!((again.len(), again[0].1), (1, FAILURE));
+    assert!(calls(&engine).is_empty());
+    // Reassigned under a new allocation id, it is opened afresh.
     *engine.refuse.lock().unwrap() = None;
     plane.apply(&test_state(
-        23,
+        22,
         "rust-1",
         &[(0, false, state::INITIALIZING, "r1")],
     ));
-    assert_eq!(
-        engine.calls.lock().unwrap().last().unwrap(),
-        "open 0 false r1"
-    );
+    assert_eq!(calls(&engine), vec!["open 0 false r1"]);
     assert_eq!(reporter.take()[0].1, STARTED);
 }
 
 #[test]
-fn an_unsent_report_is_sent_with_the_next_state() {
+fn an_unsent_report_is_owed_until_sent() {
     let (plane, _, reporter) = plane();
     *reporter.down.lock().unwrap() = true;
     let state = test_state(20, "rust-1", &[(0, true, state::INITIALIZING, "a0")]);
-    plane.apply(&state);
-    assert!(reporter.take().is_empty());
+    assert!(!plane.apply(&state));
     *reporter.down.lock().unwrap() = false;
-    plane.apply(&state);
+    assert!(plane.apply(&state));
     let sent = reporter.take();
     assert_eq!((sent.len(), sent[0].1), (1, STARTED));
 }
 
 #[test]
-fn a_promoted_replica_and_a_moved_copy() {
+fn a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed() {
     let (plane, engine, reporter) = plane();
     plane.apply(&test_state(
         20,
         "rust-1",
-        &[(0, false, state::STARTED, "r0")],
+        &[(0, false, state::INITIALIZING, "r0")],
     ));
     plane.apply(&test_state(
         21,
         "rust-1",
+        &[(0, false, state::STARTED, "r0")],
+    ));
+    plane.apply(&test_state(
+        22,
+        "rust-1",
         &[(0, true, state::STARTED, "r0")],
     ));
-    // A copy no longer on this node is closed.
-    plane.apply(&test_state(22, "rust-1", &[]));
-    let mut gone = test_state(22, "rust-1", &[]);
-    let index = gone.routing_table.indices.get(INDEX).unwrap().clone();
-    let mut index = index;
-    index.shards.insert(
-        0,
-        IndexShardRoutingTable {
-            shard_id: 0,
-            shards: vec![routing("java-1", true, state::STARTED, "r0")],
-        },
-    );
-    gone.routing_table.indices.insert(INDEX.to_owned(), index);
-    plane.apply(&gone);
+    assert_eq!(calls(&engine), vec!["open 0 false r0", "promote 0 r0"]);
+    // Moved to another node, the copy is closed and no longer served.
+    let state = test_state(23, "rust-1", &[]);
+    let moved = with_copies(state, vec![routing("java-1", true, state::STARTED, "r0")]);
+    plane.apply(&moved);
+    assert_eq!(calls(&engine), vec!["close 0"]);
+    assert_eq!(plane.ledger.lock().unwrap().held().count(), 0);
+    reporter.take();
+    // A held primary the table makes a replica is failed.
+    plane.apply(&test_state(
+        30,
+        "rust-1",
+        &[(0, true, state::INITIALIZING, "p0")],
+    ));
+    plane.apply(&test_state(
+        31,
+        "rust-1",
+        &[(0, false, state::STARTED, "p0")],
+    ));
+    assert_eq!(calls(&engine), vec!["open 0 true p0", "close 0"]);
+    let sent = reporter.take();
+    let entry = failed(&sent.last().unwrap().2);
+    assert_eq!(entry.message, UPDATE_FAILED);
     assert_eq!(
-        *engine.calls.lock().unwrap(),
-        vec!["open 0 false r0", "promote 0 r0", "close 0"]
+        entry.failure.unwrap().exception.message.as_deref(),
+        Some(DEMOTED)
     );
-    // A started copy opened here was never initializing: nothing to report.
-    assert!(reporter.take().is_empty());
+    // A promotion the engine refuses is failed as an update.
+    plane.apply(&test_state(
+        40,
+        "rust-1",
+        &[(0, false, state::INITIALIZING, "q0")],
+    ));
+    *engine.refuse.lock().unwrap() = Some("head taken".to_owned());
+    plane.apply(&test_state(
+        41,
+        "rust-1",
+        &[(0, true, state::STARTED, "q0")],
+    ));
+    let entry = failed(&reporter.take().last().unwrap().2);
+    assert_eq!(
+        (entry.allocation_id.as_str(), entry.message.as_str()),
+        ("q0", UPDATE_FAILED)
+    );
+}
+
+#[test]
+fn an_active_copy_not_held_is_failed_without_opening_it() {
+    let (plane, engine, reporter) = plane();
+    plane.apply(&test_state(
+        20,
+        "rust-1",
+        &[(0, true, state::STARTED, "a0")],
+    ));
+    assert!(calls(&engine).is_empty());
+    let entry = failed(&reporter.take()[0].2);
+    assert_eq!(
+        (entry.allocation_id.as_str(), entry.message.as_str()),
+        ("a0", MISSING)
+    );
+    assert!(entry.failure.is_none());
+}
+
+#[test]
+fn a_relocation_onto_the_member_is_failed_by_name() {
+    let (plane, engine, reporter) = plane();
+    let mut source = routing("java-1", true, state::RELOCATING, "s0");
+    source.relocating_node_id = Some("rust-1".to_owned());
+    source.allocation_id.as_mut().unwrap().relocation_id = Some("t0".to_owned());
+    plane.apply(&with_copies(test_state(20, "rust-1", &[]), vec![source]));
+    assert!(calls(&engine).is_empty());
+    let entry = failed(&reporter.take()[0].2);
+    assert_eq!(entry.allocation_id, "t0");
+    assert_eq!(
+        entry.failure.unwrap().exception.message.as_deref(),
+        Some(RELOCATION)
+    );
 }
 
 #[test]
@@ -324,7 +277,7 @@ fn with_no_manager_nothing_is_reported_until_one_is_elected() {
     let (plane, _, reporter) = plane();
     let mut state = test_state(20, "rust-1", &[(0, true, state::INITIALIZING, "a0")]);
     state.nodes.cluster_manager = None;
-    plane.apply(&state);
+    assert!(!plane.apply(&state));
     assert!(reporter.take().is_empty());
     plane.apply(&test_state(
         21,
@@ -342,17 +295,72 @@ fn no_bucket_fails_every_copy_by_name() {
         ledger: Arc::new(Mutex::new(Ledger::default())),
         engine: Arc::new(NoBucket),
         reporter: Arc::clone(&reporter) as Arc<dyn Reporter>,
+        stopping: Arc::default(),
     };
     plane.apply(&test_state(
         20,
         "rust-1",
         &[(0, true, state::INITIALIZING, "a0")],
     ));
-    let sent = reporter.take();
-    let entry = failed(&sent[0].2);
+    let entry = failed(&reporter.take()[0].2);
     assert_eq!(
         entry.failure.unwrap().exception.message.as_deref(),
         Some(NO_BUCKET)
+    );
+}
+
+/// Waits up to 10 s for `done`.
+fn eventually(done: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(10))
+        .unwrap();
+    while std::time::Instant::now() < until {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
+}
+
+#[test]
+fn the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop() {
+    let engine = Arc::new(Scripted::default());
+    let reporter = Arc::new(Recorder::default());
+    let committed = Arc::new(Committed::default());
+    let plane = DataPlane::start(
+        "rust-1".to_owned(),
+        Arc::clone(&committed),
+        Arc::new(Mutex::new(Ledger::default())),
+        (
+            Arc::clone(&engine) as Arc<dyn Engine>,
+            Arc::clone(&reporter) as Arc<dyn Reporter>,
+        ),
+    )
+    .unwrap();
+    let state = Arc::new(test_state(
+        20,
+        "rust-1",
+        &[(0, true, state::INITIALIZING, "a0")],
+    ));
+    let manager = state.nodes.cluster_manager.clone().unwrap();
+    // Not following, or following another manager: the state waits.
+    committed.applied(Arc::clone(&state));
+    committed.following(Some("another".to_owned()));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(engine.calls.lock().unwrap().is_empty());
+    // Its manager followed, but unreachable: retried until reached.
+    *reporter.down.lock().unwrap() = true;
+    committed.following(Some(manager));
+    assert!(eventually(|| !engine.calls.lock().unwrap().is_empty()));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    *reporter.down.lock().unwrap() = false;
+    assert!(eventually(|| !reporter.sent.lock().unwrap().is_empty()));
+    assert_eq!(reporter.take()[0].1, STARTED);
+    drop(plane);
+    assert_eq!(
+        *engine.calls.lock().unwrap(),
+        vec!["open 0 true a0", "close 0"]
     );
 }
 

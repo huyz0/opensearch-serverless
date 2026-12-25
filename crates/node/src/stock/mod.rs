@@ -5,9 +5,9 @@
 //! actions, runs the Zen2 follower of `oss-stock-coordination` on one
 //! thread, and applies each published state with `oss-stock-cluster-state`.
 //! The data plane acts on each applied state for the `hybrid` and `ebs`
-//! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`);
-//! with no object store configured it fails each one by name, and the member
-//! makes no object-store request.
+//! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`).
+//! A member advertises no data role yet, so none is assigned; one placed
+//! anyway is failed by name, and the member makes no object-store request.
 
 mod applier;
 mod calls;
@@ -58,10 +58,12 @@ const MAX_MEMBERS: usize = 256;
 pub(crate) struct Member;
 
 /// A running member. Dropping it stops the transport first, so answers
-/// still owed fail without a socket write, then the follower.
+/// still owed fail without a socket write and no shard request reaches a
+/// copy being closed, then the data plane, which closes its copies, then
+/// the follower.
 pub(crate) struct Running {
-    _data_plane: data_plane::DataPlane,
     server: Server,
+    _data_plane: data_plane::DataPlane,
     driver: driver::Driver,
 }
 
@@ -157,8 +159,8 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         data_plane::DataPlane::start(config.id.clone(), committed, ledger, (engine, reporter))
             .map_err(|e| format!("the data plane thread: {e}"))?;
     Ok(Running {
-        _data_plane: data_plane,
         server,
+        _data_plane: data_plane,
         driver,
     })
 }

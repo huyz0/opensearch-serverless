@@ -10,10 +10,10 @@
 
 ## Part 2a
 
-2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- data_plane committed` (12 pass).
+2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- data_plane committed` (15 pass). Two independent reviews of the first version found the failure report's term, the started resend, active copies not held and relocation targets wrong against the 3.10.0 Java; each is fixed and has a test.
 
-- AC-6: `an_assigned_primary_is_opened_and_reported_started_to_the_manager` passes over the recorded single-node 3.10.0 state holding the logs index, decoding the report the scripted manager received.
-- AC-7: `a_refused_open_is_reported_failed_once_a_manager_and_forgotten_when_reassigned` and `no_bucket_fails_every_copy_by_name` pass.
-- AC-8: `an_unsent_report_is_sent_with_the_next_state`, `with_no_manager_nothing_is_reported_until_one_is_elected` and `a_promoted_replica_and_a_moved_copy` pass.
-- AC-9: `peer_recovery_is_refused_by_name`, `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes` and `an_empty_slot_waits_to_its_deadline` pass.
+- AC-6: `an_assigned_primary_is_opened_and_reported_started_with_each_new_state` passes over the recorded single-node 3.10.0 state holding the logs index, decoding each report the recording manager received.
+- AC-7: `a_refused_open_is_failed_with_term_zero_and_resent_until_the_table_drops_it` and `no_bucket_fails_every_copy_by_name` pass; the first was seen red with the copy's own term in the failure report.
+- AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it` and `a_relocation_onto_the_member_is_failed_by_name` pass.
+- AC-9: `peer_recovery_is_refused_by_name`, `the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop`, `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes` and `an_empty_slot_waits_to_its_deadline` pass.
 - AC-10: `scripts/tree-checks.sh` passes; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` is clean.
