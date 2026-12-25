@@ -250,9 +250,10 @@ fn id_of(row: &Row) -> Result<String, RemoteException> {
         .map_err(|_| refuse("a stored id that is not text", "INTERNAL_SERVER_ERROR"))
 }
 
-/// The shard's results as the wire writes them: the single-value metrics over
-/// a number or a date, which a Java coordinator reduces.
-fn answers<'a>(
+/// The shard's results as the forwarded answer writes them, which a Java
+/// coordinator reduces with stock code: metrics, sketches and buckets with
+/// their sub-aggregations, over a number, a keyword or a date.
+pub(crate) fn answers<'a>(
     parts: &'a [oss_reader::aggs::partial::Partial],
     asked: &[oss_transport::actions::search_shard::AggRequest],
 ) -> Result<Vec<AggAnswer<'a>>, RemoteException> {

@@ -16,6 +16,7 @@
 //! node does not have.
 
 mod aggs;
+mod aggs_tree;
 mod contexts;
 mod read;
 pub(crate) mod refuse;
@@ -243,6 +244,10 @@ mod search_edge_tests;
 #[cfg(test)]
 #[path = "aggs_tests.rs"]
 mod aggs_tests;
+
+#[cfg(test)]
+#[path = "aggs_bucket_tests.rs"]
+mod aggs_bucket_tests;
 
 #[cfg(test)]
 #[path = "contexts_tests.rs"]

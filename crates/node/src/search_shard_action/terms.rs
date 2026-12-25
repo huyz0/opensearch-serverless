@@ -115,11 +115,19 @@ pub fn numeric(
 /// # Errors
 ///
 /// [`RemoteException`] for a sub-aggregation result of a kind this node does
-/// not answer.
+/// not answer, or for the keys of an ip field.
 pub fn keyword(
     r: &oss_reader::aggs::bucket::keyword_terms::KeywordTermsResult,
     req: &AggRequest,
 ) -> Result<TermsAnswer, RemoteException> {
+    // The reader keeps an ip's keys as hex text, which would reach the
+    // coordinator as keyword keys where a Java shard writes the ip format.
+    if r.spec.keyword.ip_keys {
+        return Err(refuse(
+            "a terms aggregation over an ip field across nodes is not supported by this node yet",
+            "BAD_REQUEST",
+        ));
+    }
     let shape = Shape {
         spec: &r.spec,
         other_doc_count: r.other_doc_count,

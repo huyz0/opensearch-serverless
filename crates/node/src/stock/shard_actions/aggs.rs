@@ -2,50 +2,33 @@
 //! shard, and their shard-level results written as stock
 //! `InternalAggregations`, which the Java coordinator reduces.
 //!
-//! The numeric metrics are served: `min`, `max`, `sum`, `avg`,
-//! `value_count` and `stats`, each as the `Internal*` result a Java shard
-//! answers. Every other aggregation, and pipeline aggregations, are refused
-//! by name before the engines are asked.
+//! The numeric metrics (`min`, `max`, `sum`, `avg`, `value_count`,
+//! `stats`) are built here, each as the `Internal*` result a Java shard
+//! answers, over any field format the reader gives. Every other aggregation
+//! the source reader reads (buckets with their sub-aggregations, sketches,
+//! geo metrics) is written by the serverless node's own forwarded-search
+//! answer, which the Java serverless shell already reduces as stock results,
+//! then read back as stock `InternalAggregations` and held against the
+//! request at every depth ([`super::aggs_tree`]), so a result the stock
+//! reader would not read, or one another request would get, fails the
+//! shard rather than reaching the coordinator. Pipeline aggregations need nothing from a shard: the
+//! coordinator runs them over the reduced results, as it does for a Java
+//! shard's.
 
 use oss_reader::aggs::partial::{Format, Partial, Value};
 use oss_stock_wire::DocValueFormat;
 use oss_stock_wire::aggs::{
     AggResult, Avg, InternalAggregation, InternalAggregations, SingleValue, Stats,
 };
-use oss_transport::actions::search_shard::Source;
-use oss_transport::actions::search_shard::aggs::{AggKind, AggRequest};
+use oss_transport::actions::search_shard::MAX_BYTES;
+use oss_transport::actions::search_shard::aggs::{AggKind, AggRequest, write_answers};
 use oss_transport::exception::RemoteException;
-use oss_transport::stream::Output;
+use oss_transport::stream::{Input, Output};
 
 use super::refuse;
 
-/// The bytes a metric result takes besides its name: the writeable's
-/// name, the metadata marker, a date format (about a hundred bytes) and
-/// up to four numbers.
-const RESULT_BYTES: usize = 256;
-
-/// Refuses the aggregations of `source` the engines do not serve here.
-pub(super) fn check(source: &Source) -> Result<(), RemoteException> {
-    if !source.pipelines.is_empty() {
-        return Err(not_served("pipeline aggregations"));
-    }
-    for agg in &source.aggregations {
-        if !served(agg.kind) || !agg.subs.is_empty() {
-            // ALLOC: one message per refused request.
-            return Err(not_served(&format!("a {} aggregation", agg.kind.name())));
-        }
-    }
-    Ok(())
-}
-
-fn not_served(what: &str) -> RemoteException {
-    // ALLOC: one message per refused request.
-    refuse::unsupported(format!(
-        "{what} on a shard a rust node holds is not served yet"
-    ))
-}
-
-const fn served(kind: AggKind) -> bool {
+/// Whether this module builds `kind`'s result itself.
+const fn metric(kind: AggKind) -> bool {
     matches!(
         kind,
         AggKind::Min
@@ -80,7 +63,7 @@ fn format(format: Format) -> Option<DocValueFormat> {
     }
 }
 
-fn wrong(asked: &AggRequest) -> RemoteException {
+pub(super) fn wrong(asked: &AggRequest) -> RemoteException {
     // ALLOC: one message per failed query phase.
     refuse::illegal_state(format!(
         "the reader answered the {} aggregation [{}] with another result",
@@ -151,21 +134,64 @@ pub(super) fn write(
     // ALLOC: one result an aggregation, at most the request's 64.
     let mut results = Vec::with_capacity(asked.len());
     for (a, p) in asked.iter().zip(parts) {
-        // ALLOC: the name, once an aggregation.
-        results.push(InternalAggregation::new(a.name.clone(), result(a, p)?));
+        if p.name != a.name {
+            return Err(wrong(a));
+        }
+        if metric(a.kind) {
+            // ALLOC: the name, once an aggregation.
+            results.push(InternalAggregation::new(a.name.clone(), result(a, p)?));
+        } else {
+            results.push(shared(a, asked, p)?);
+        }
     }
-    let limit = asked
-        .iter()
-        .map(|a| a.name.len().saturating_add(RESULT_BYTES))
-        .fold(RESULT_BYTES, usize::saturating_add);
-    // ALLOC: the results' bytes, bounded by `limit`: the request's names
-    // and a few hundred bytes for each of its at most 64 results.
+    // ALLOC: the results' bytes, bounded by a forwarded answer's limit.
     let mut bytes = Vec::new();
     InternalAggregations::new(results)
-        .write(&mut Output::new(&mut bytes, limit))
+        .write(&mut Output::new(&mut bytes, MAX_BYTES))
         .map_err(|e| {
             // ALLOC: one message per failed query phase.
             refuse::illegal_state(format!("the aggregations were not written: {e}"))
         })?;
     Ok(Some(bytes))
+}
+
+/// `part`, the result of `asked`, as the serverless forwarded answer writes
+/// it, read back as the stock result it must be.
+fn shared(
+    asked: &AggRequest,
+    all: &[AggRequest],
+    part: &Partial,
+) -> Result<InternalAggregation, RemoteException> {
+    let answers = crate::search_shard_action::answers(std::slice::from_ref(part), all)?;
+    // ALLOC: one result's bytes, bounded by a forwarded answer's limit.
+    let mut bytes = Vec::new();
+    write_answers(&answers, &mut Output::new(&mut bytes, MAX_BYTES)).map_err(|e| {
+        // ALLOC: one message per failed query phase.
+        refuse::illegal_state(format!(
+            "the aggregation [{}] was not written: {e}",
+            asked.name
+        ))
+    })?;
+    let mut input = Input::new(&bytes);
+    let read = InternalAggregations::read(&mut input).and_then(|r| {
+        input
+            .finish("an aggregation result")
+            .map(|()| r)
+            .map_err(Into::into)
+    });
+    let mut read = read.map_err(|e| {
+        // ALLOC: one message per failed query phase.
+        refuse::illegal_state(format!(
+            "the {} aggregation [{}] is not a stock result: {e}",
+            asked.kind.name(),
+            asked.name
+        ))
+    })?;
+    match (read.aggregations.pop(), read.aggregations.is_empty()) {
+        (Some(mut one), true) => {
+            super::aggs_tree::hold(asked, &mut one)?;
+            Ok(one)
+        }
+        _ => Err(wrong(asked)),
+    }
 }

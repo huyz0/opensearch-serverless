@@ -9,9 +9,9 @@
 //! reaches one shard is answered query and fetch at once, keeping nothing.
 //!
 //! What the engines do not serve yet is refused by name: sorting by a
-//! field, highlighting, stored and docvalue fields, the aggregations
-//! [`aggs`] does not serve, an index boost, and scroll, point-in-time and
-//! DFS searches.
+//! field, highlighting, stored and docvalue fields, an index boost, and
+//! scroll, point-in-time and DFS searches. Aggregations are those the
+//! source reader reads, answered by [`aggs`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,9 +30,9 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output};
 
-use super::aggs;
 use super::contexts::{Contexts, Limits};
 use super::{SearchAsk, Searched, Shards, Top, refuse};
+use super::{aggs, aggs_tree};
 
 /// `search.default_keep_alive`'s default: how long a query phase's result
 /// waits for its fetch.
@@ -183,7 +183,6 @@ fn plan(asked: &ShardSearchRequest) -> Result<Plan, RemoteException> {
         }
         None => default_source(),
     };
-    aggs::check(&source)?;
     let from = source.from.max(0);
     let size = if source.size < 0 {
         DEFAULT_SIZE
@@ -198,6 +197,7 @@ fn plan(asked: &ShardSearchRequest) -> Result<Plan, RemoteException> {
              [{MAX_RESULT_WINDOW}] but was [{window}]"
         )));
     }
+    aggs_tree::check(&source.aggregations)?;
     source.from = 0;
     // `size: 0` collects no hits whatever `from` says.
     source.size = if size == 0 { 0 } else { window };
