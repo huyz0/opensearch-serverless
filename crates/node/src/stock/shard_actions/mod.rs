@@ -12,7 +12,7 @@
 //!
 //! The engines are reached through [`Shards`], so the handlers neither open
 //! nor find a shard themselves: the node's data plane implements it.
-//! [`NoShards`], in tests, answers every request as Java does for a shard a
+//! `NoShards`, in tests, answers every request as Java does for a shard a
 //! node does not have.
 
 mod aggs;
