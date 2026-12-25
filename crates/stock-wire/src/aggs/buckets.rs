@@ -9,6 +9,7 @@ use oss_transport::stream::{Input, Output};
 use super::wire::read_count;
 use super::{InternalAggregations, read_at, write_at};
 use crate::Error;
+use crate::search::wire::preallocated;
 
 /// One bucket: its doc count and its sub-aggregations.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,9 +58,9 @@ impl Filters {
     pub(super) fn read(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
         let what = "a filters result";
         let keyed = input.bool(what)?;
-        // ALLOC: each bucket takes at least 3 bytes; the count is checked against the bytes left.
+        // ALLOC: each bucket takes at least 3 bytes; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
         let count = input.count(3, what)?;
-        let mut buckets = Vec::with_capacity(count);
+        let mut buckets = preallocated(count);
         for _ in 0..count {
             buckets.push(FiltersBucket {
                 key: input.optional_string(what)?,

@@ -8,6 +8,7 @@ use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_count, read_double, write_double};
 use super::{InternalAggregations, read_at, write_at};
+use crate::search::wire::preallocated;
 use crate::{DocValueFormat, Error};
 
 /// A range result.
@@ -41,9 +42,9 @@ impl Range {
         let what = "a range result";
         let format = DocValueFormat::read(input)?;
         let keyed = input.bool(what)?;
-        // ALLOC: each bucket takes at least 19 bytes (key, two doubles, count, sub-aggregation count); the count is checked against the bytes left.
+        // ALLOC: each bucket takes at least 19 bytes (key, two doubles, count, sub-aggregation count); the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
         let count = input.count(19, what)?;
-        let mut buckets = Vec::with_capacity(count);
+        let mut buckets = preallocated(count);
         for _ in 0..count {
             buckets.push(RangeBucket {
                 key: input.string(what)?,

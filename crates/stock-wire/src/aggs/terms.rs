@@ -11,6 +11,7 @@ use oss_transport::stream::{Input, Output};
 use super::order::BucketOrder;
 use super::wire::{read_count, read_double, write_double};
 use super::{InternalAggregations, read_at, write_at};
+use crate::search::wire::preallocated;
 use crate::{DocValueFormat, Error};
 
 /// A `terms` result, one variant a writeable.
@@ -149,9 +150,9 @@ impl<K> MappedTerms<K> {
         let shard_size = input.vint(what)?;
         let show = input.bool(what)?;
         let other_doc_count = read_count(input, what)?;
-        // ALLOC: each bucket takes at least 3 bytes; a string term's bytes are bounded by the bytes left (`bytes_reference`). (count, sub-aggregation count, term); the count is checked against the bytes left.
+        // ALLOC: each bucket takes at least 3 bytes (count, sub-aggregation count, term); the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`). A string term's bytes are bounded by the bytes left (`bytes_reference`).
         let count = input.count(3, what)?;
-        let mut buckets = Vec::with_capacity(count);
+        let mut buckets = preallocated(count);
         for _ in 0..count {
             let doc_count = read_count(input, what)?;
             let doc_count_error = if show { input.long(what)? } else { -1 };

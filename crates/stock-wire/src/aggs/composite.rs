@@ -8,6 +8,7 @@ use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_count, read_ints, write_ints};
 use super::{InternalAggregations, read_at, write_at};
+use crate::search::wire::preallocated;
 use crate::{DocValueFormat, Error, GenericValue};
 
 /// A `composite` result.
@@ -74,9 +75,9 @@ impl MissingOrder {
 }
 
 fn read_key(input: &mut Input<'_>) -> Result<Vec<GenericValue>, Error> {
-    // ALLOC: each value takes at least 1 byte; the count is checked against the bytes left.
+    // ALLOC: each value takes at least 1 byte; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
     let count = input.count(1, "a composite key")?;
-    let mut values = Vec::with_capacity(count);
+    let mut values = preallocated(count);
     for _ in 0..count {
         values.push(GenericValue::read(input)?);
     }
@@ -92,26 +93,26 @@ impl Composite {
     pub(super) fn read(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
         let what = "a composite result";
         let size = input.vint(what)?;
-        // ALLOC: each name takes at least 1 byte, and is followed by its format; the count is checked against the bytes left.
+        // ALLOC: each name takes at least 1 byte, and is followed by its format; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
         let sources = input.count(2, what)?;
-        let mut source_names = Vec::with_capacity(sources);
+        let mut source_names = preallocated(sources);
         for _ in 0..sources {
             source_names.push(input.string(what)?);
         }
-        let mut formats = Vec::with_capacity(sources);
+        let mut formats = preallocated(sources);
         for _ in 0..sources {
             formats.push(DocValueFormat::read(input)?);
         }
         let reverse_muls = read_ints(input, what)?;
-        // ALLOC: each order takes at least 1 byte; the count is checked against the bytes left.
+        // ALLOC: each order takes at least 1 byte; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
         let orders = input.count(1, what)?;
-        let mut missing_orders = Vec::with_capacity(orders);
+        let mut missing_orders = preallocated(orders);
         for _ in 0..orders {
             missing_orders.push(MissingOrder::read(input)?);
         }
-        // ALLOC: each bucket takes at least 3 bytes (key count, doc count, sub-aggregation count); the count is checked against the bytes left.
+        // ALLOC: each bucket takes at least 3 bytes (key count, doc count, sub-aggregation count); the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
         let count = input.count(3, what)?;
-        let mut buckets = Vec::with_capacity(count);
+        let mut buckets = preallocated(count);
         for _ in 0..count {
             buckets.push(CompositeBucket {
                 key: read_key(input)?,

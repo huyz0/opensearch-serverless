@@ -25,6 +25,7 @@ mod tests;
 
 use oss_transport::stream::{Input, Output};
 
+use crate::search::wire::preallocated;
 use crate::{Error, GenericValue};
 
 pub use buckets::{Filters, FiltersBucket, SingleBucket};
@@ -150,9 +151,9 @@ pub(super) fn read_at(input: &mut Input<'_>, depth: usize) -> Result<InternalAgg
     if depth >= MAX_DEPTH {
         return Err(Error::malformed(what, "results nest too deep"));
     }
-    // ALLOC: each result takes at least 3 bytes (two strings and a metadata byte); the count is checked against the bytes left.
+    // ALLOC: each result takes at least 3 bytes (two strings and a metadata byte); the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
     let count = input.count(3, what)?;
-    let mut aggregations = Vec::with_capacity(count);
+    let mut aggregations = preallocated(count);
     for _ in 0..count {
         aggregations.push(InternalAggregation::read_at(input, depth)?);
     }

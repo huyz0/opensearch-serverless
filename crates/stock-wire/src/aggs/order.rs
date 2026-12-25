@@ -5,6 +5,7 @@
 use oss_transport::stream::{Input, Output};
 
 use crate::Error;
+use crate::search::wire::preallocated;
 
 /// How deep compound orders may nest. Java builds them one level deep;
 /// deeper bytes are refused rather than recursed into.
@@ -89,9 +90,9 @@ fn read_at(input: &mut Input<'_>, depth: usize) -> Result<BucketOrder, Error> {
             if depth >= MAX_ORDER_DEPTH {
                 return Err(Error::malformed(what, "compound orders nest too deep"));
             }
-            // ALLOC: each order takes at least one byte; the count is checked against the bytes left.
+            // ALLOC: each order takes at least one byte; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
             let count = input.count(1, what)?;
-            let mut orders = Vec::with_capacity(count);
+            let mut orders = preallocated(count);
             for _ in 0..count {
                 orders.push(read_at(input, depth.saturating_add(1))?);
             }
