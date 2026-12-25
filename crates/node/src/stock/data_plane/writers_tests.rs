@@ -278,3 +278,213 @@ fn a_holder_the_state_no_longer_lists_is_revoked_and_its_writes_replayed() {
     assert!(fenced.failure.is_some(), "{fenced:?}");
     assert!(!found(&two.writers, "c"));
 }
+
+fn match_all() -> oss_transport::actions::search_shard::Source {
+    oss_transport::actions::search_shard::Source {
+        query: None,
+        from: 0,
+        size: 10,
+        min_score: None,
+        terminate_after: 0,
+        timeout_millis: None,
+        track_total_hits_up_to: None,
+        fetch_source: None,
+        aggregations: Vec::new(),
+        pipelines: Vec::new(),
+    }
+}
+
+fn ask<'a>(
+    shard: &'a ShardId,
+    source: &'a oss_transport::actions::search_shard::Source,
+) -> super::super::super::shard_actions::SearchAsk<'a> {
+    super::super::super::shard_actions::SearchAsk {
+        shard,
+        source,
+        now_millis: 0,
+    }
+}
+
+/// The ids a search of `writers` finds, sorted, with its total.
+fn searched(writers: &Writers, shard: &ShardId) -> (u64, Vec<String>) {
+    let source = match_all();
+    let answer = writers.search(&ask(shard, &source)).unwrap();
+    let top = answer.top();
+    let positions: Vec<usize> = (0..top.scores.len()).collect();
+    let mut ids: Vec<String> = answer
+        .rows(&positions)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    ids.sort();
+    (top.total, ids)
+}
+
+#[test]
+fn every_copy_sees_each_refresh_not_only_the_first() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut state = hybrid();
+    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    index.settings.0.insert(
+        "index.refresh_interval".into(),
+        SettingValue::String("1ms".into()),
+    );
+    state.metadata.indices.insert(INDEX.to_owned(), index);
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    let shard = copy(&state, false).shard;
+    let info = one.writers.role.index_info(INDEX).unwrap();
+    // Before the first publish the replica finds no shard: not held here,
+    // so the coordinator tries another copy.
+    let source = match_all();
+    let refused = two.writers.search(&ask(&shard, &source)).err().unwrap();
+    assert!(
+        super::super::super::shard_actions::refuse::shard_not_available(&refused),
+        "{refused:?}"
+    );
+    assert!(write(&one.writers, "a").failure.is_none());
+    one.writers.role.refresh(&info, 0).unwrap();
+    assert_eq!(searched(&one.writers, &shard).0, 1);
+    assert_eq!(searched(&two.writers, &shard).0, 1);
+    assert!(write(&one.writers, "b").failure.is_none());
+    one.writers.role.refresh(&info, 0).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(
+        searched(&one.writers, &shard),
+        (2, vec!["a".into(), "b".into()])
+    );
+    assert_eq!(
+        searched(&two.writers, &shard),
+        (2, vec!["a".into(), "b".into()])
+    );
+    // A result's rows are all it holds, and dropping it lets them go.
+    let pool = || {
+        two.writers
+            .searcher
+            .budget
+            .in_use(oss_mem::Pool::QueryExecution)
+    };
+    let before = pool();
+    let answer = two.writers.search(&ask(&shard, &source)).unwrap();
+    assert!(
+        answer.bytes() > 0 && answer.bytes() < 256,
+        "only the rows: {}",
+        answer.bytes()
+    );
+    assert_eq!(pool() - before, answer.bytes());
+    drop(answer);
+    assert_eq!(pool(), before);
+}
+
+#[test]
+fn a_refresh_interval_is_read_as_stock_writes_it() {
+    assert_eq!(super::time_value("500ms"), Some(Duration::from_millis(500)));
+    assert_eq!(super::time_value("1s"), Some(Duration::from_secs(1)));
+    assert_eq!(super::time_value("2m"), Some(Duration::from_secs(120)));
+    assert_eq!(super::time_value("1h"), None);
+    assert_eq!(super::time_value("s"), None);
+}
+
+#[test]
+fn a_replica_searches_what_its_primary_published() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    assert!(write(&one.writers, "a").failure.is_none());
+    assert!(write(&one.writers, "b").failure.is_none());
+    let info = one.writers.role.index_info(INDEX).unwrap();
+    one.writers.role.refresh(&info, 0).unwrap();
+    let source = match_all();
+    let shard = copy(&state, false).shard;
+    let ask = super::super::super::shard_actions::SearchAsk {
+        shard: &shard,
+        source: &source,
+        now_millis: 0,
+    };
+    for searcher in [&one.writers, &two.writers] {
+        let answer = searcher.search(&ask).unwrap();
+        assert_eq!(answer.top().total, 2);
+        assert!(answer.bytes() > 0, "its bytes are reserved");
+        let mut ids: Vec<String> = answer
+            .rows(&[0, 1])
+            .unwrap()
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(answer.rows(&[2]).is_err(), "no third hit");
+    }
+    // Another incarnation of the name is not read.
+    let mut other = shard.clone();
+    other.index.uuid = "another".into();
+    let ask = super::super::super::shard_actions::SearchAsk {
+        shard: &other,
+        source: &source,
+        now_millis: 0,
+    };
+    assert!(two.writers.search(&ask).is_err());
+}
+
+/// `state` with `logs`'s refresh interval set to `every`.
+fn refreshing(mut state: ClusterState, every: &str) -> ClusterState {
+    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    index.settings.0.remove("index.refresh_interval");
+    index.settings.0.insert(
+        "index.refresh_interval".into(),
+        SettingValue::String(every.into()),
+    );
+    index.version += 1;
+    index.settings_version += 1;
+    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.version += 1;
+    state
+}
+
+#[test]
+fn a_copy_reads_its_register_once_an_interval_and_only_where_its_writer_is_not() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = refreshing(hybrid(), "200ms");
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    let shard = copy(&state, false).shard;
+    assert!(write(&one.writers, "a").failure.is_none());
+    let info = one.writers.role.index_info(INDEX).unwrap();
+    one.writers.role.refresh(&info, 0).unwrap();
+    // Both readers warm.
+    searched(&one.writers, &shard);
+    searched(&two.writers, &shard);
+    let gets = || store.meter().count(S3Op::Get);
+    let search = |writers: &Writers| {
+        let before = gets();
+        searched(writers, &shard);
+        gets() - before
+    };
+    assert_eq!(search(&two.writers), 0, "within its interval: no request");
+    assert_eq!(
+        search(&one.writers),
+        0,
+        "the writer's own member never reads it"
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(search(&two.writers), 1, "one register read an interval");
+    assert_eq!(search(&two.writers), 0);
+    assert_eq!(search(&one.writers), 0);
+    // At -1 a copy is never refreshed by reading.
+    two.writers.catalog.apply(&refreshing(state.clone(), "-1"));
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(search(&two.writers), 0);
+    // A copy closed here lets go of the reader's open shard, so a later
+    // incarnation of the name never reads it.
+    assert_eq!(two.writers.searcher.open_shards(), 1);
+    two.writers.close(&shard);
+    assert_eq!(two.writers.searcher.open_shards(), 0);
+}

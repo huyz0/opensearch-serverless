@@ -16,9 +16,11 @@ pub(crate) use bucket::Bucket;
 pub(crate) use fence::Fence;
 mod engine;
 mod fence;
+mod gate;
 mod plan;
 mod projection;
 mod report;
+mod search;
 mod writers;
 pub(crate) use writers::Writers;
 
