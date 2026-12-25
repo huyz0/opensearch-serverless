@@ -5,7 +5,7 @@
 //! at 3.10.0. `InternalAggregations.writeTo` writes a list of named
 //! writeables: each result's writeable name, then `InternalAggregation`'s
 //! name and metadata, then the result's own `doWriteTo`. A writeable name
-//! not in [`PORTED`] (`top_hits` until hits are ported, a plugin's) is
+//! not in [`PORTED`] (`scripted_metric`, a plugin's) is
 //! refused by name: a result has no length prefix, so it cannot be skipped.
 
 mod buckets;
@@ -17,6 +17,7 @@ mod range;
 mod result;
 mod sketch;
 mod terms;
+mod top_hits;
 mod wire;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ mod tests;
 
 use oss_transport::stream::{Input, Output};
 
+use crate::search::wire::preallocated;
 use crate::{Error, GenericValue};
 
 pub use buckets::{Filters, FiltersBucket, SingleBucket};
@@ -38,6 +40,7 @@ pub use range::{Range, RangeBucket};
 pub use result::{AggResult, PORTED};
 pub use sketch::{Cardinality, HyperLogLog, MedianAbsoluteDeviation, Percentiles};
 pub use terms::{MappedTerms, Terms, TermsBucket, TermsHeader};
+pub use top_hits::TopHits;
 
 /// How many levels of results may nest: the top-level list and up to 31
 /// levels of buckets' sub-aggregations under it, on read and on write.
@@ -148,9 +151,9 @@ pub(super) fn read_at(input: &mut Input<'_>, depth: usize) -> Result<InternalAgg
     if depth >= MAX_DEPTH {
         return Err(Error::malformed(what, "results nest too deep"));
     }
-    // ALLOC: each result takes at least 3 bytes (two strings and a metadata byte); the count is checked against the bytes left.
+    // ALLOC: each result takes at least 3 bytes (two strings and a metadata byte); the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
     let count = input.count(3, what)?;
-    let mut aggregations = Vec::with_capacity(count);
+    let mut aggregations = preallocated(count);
     for _ in 0..count {
         aggregations.push(InternalAggregation::read_at(input, depth)?);
     }

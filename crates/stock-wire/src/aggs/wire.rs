@@ -4,6 +4,7 @@
 use oss_transport::stream::{Input, Output};
 
 use crate::Error;
+use crate::search::wire::preallocated;
 
 /// `readDouble`: the IEEE bits as a long.
 pub(super) fn read_double(input: &mut Input<'_>, what: &'static str) -> Result<f64, Error> {
@@ -21,9 +22,9 @@ pub(super) fn write_double(out: &mut Output<'_>, value: f64) -> Result<(), Error
 
 /// `readDoubleArray`: a count, then each double.
 pub(super) fn read_doubles(input: &mut Input<'_>, what: &'static str) -> Result<Vec<f64>, Error> {
-    // ALLOC: each double takes 8 bytes; the count is checked against the bytes left.
+    // ALLOC: each double takes 8 bytes; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
     let count = input.count(8, what)?;
-    let mut values = Vec::with_capacity(count);
+    let mut values = preallocated(count);
     for _ in 0..count {
         values.push(read_double(input, what)?);
     }
@@ -38,9 +39,9 @@ pub(super) fn write_doubles(out: &mut Output<'_>, values: &[f64]) -> Result<(), 
 
 /// `readIntArray`: a count, then each int in four bytes.
 pub(super) fn read_ints(input: &mut Input<'_>, what: &'static str) -> Result<Vec<i32>, Error> {
-    // ALLOC: each int takes 4 bytes; the count is checked against the bytes left.
+    // ALLOC: each int takes 4 bytes; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
     let count = input.count(4, what)?;
-    let mut values = Vec::with_capacity(count);
+    let mut values = preallocated(count);
     for _ in 0..count {
         values.push(input.int(what)?);
     }

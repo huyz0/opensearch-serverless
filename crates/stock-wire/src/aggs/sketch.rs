@@ -13,6 +13,7 @@
 use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_double, read_doubles, write_double, write_doubles};
+use crate::search::wire::preallocated;
 use crate::{DocValueFormat, Error};
 
 /// The least and greatest HyperLogLog++ precision stock builds
@@ -92,8 +93,8 @@ impl HyperLogLog {
             if size.saturating_mul(4) > input.remaining() {
                 return Err(oss_transport::WireError::Truncated { what }.into());
             }
-            // ALLOC: each hash takes 4 bytes; the count is checked against the bytes left.
-            let mut hashes = Vec::with_capacity(size);
+            // ALLOC: each hash takes 4 bytes; the count is checked against the bytes left; at most 16 are reserved up front (`preallocated`).
+            let mut hashes = preallocated(size);
             for _ in 0..size {
                 hashes.push(input.int(what)?);
             }

@@ -78,7 +78,7 @@ fn one(name: &str, result: AggResult) -> InternalAggregations {
 #[test]
 fn every_recording_decodes_and_re_encodes_to_the_same_bytes() {
     let all = recordings();
-    assert_eq!(all.len(), 37);
+    assert_eq!(all.len(), 39);
     for (name, bytes) in all {
         let aggs = decode(&bytes);
         assert_eq!(encode(&aggs), bytes, "{name}");
@@ -396,6 +396,83 @@ fn fields_of_one_type_are_in_java_order() {
         panic!("avg");
     };
     assert_eq!((avg.sum, avg.count), (3.0e12, 2));
+}
+
+#[test]
+fn top_hits_carry_the_recorded_docs_and_hits() {
+    use oss_stock_wire::search::{FieldDoc, ScoreDoc, SortValue, TopHits as Docs, TotalHits};
+
+    let AggResult::TopHits(top) = first("top_hits.score") else {
+        panic!("top_hits");
+    };
+    let five = TotalHits {
+        value: 5,
+        lower_bound: false,
+    };
+    assert_eq!((top.from, top.size), (0, 2));
+    assert_eq!(top.top_docs.total, five);
+    assert_eq!(top.top_docs.max_score, 2.5);
+    assert_eq!(
+        top.top_docs.hits,
+        Docs::Scores(vec![
+            ScoreDoc { doc: 3, score: 2.5 },
+            ScoreDoc {
+                doc: 7,
+                score: 1.25
+            },
+        ])
+    );
+    assert_eq!(top.hits.total, Some(five));
+    assert_eq!(top.hits.max_score, 2.5);
+    let hits: Vec<_> = top
+        .hits
+        .hits
+        .iter()
+        .map(|hit| (hit.id.as_deref(), hit.score))
+        .collect();
+    assert_eq!(hits, [(Some("doc-3"), 2.5), (Some("doc-7"), 1.25)]);
+    assert_eq!(top.hits.hits[0].source, br#"{"user":"kimchy"}"#);
+    assert!(top.hits.hits[1].source.is_empty());
+
+    let AggResult::Terms(Terms::String(terms)) = first("top_hits.sort") else {
+        panic!("sterms");
+    };
+    let AggResult::TopHits(top) = &terms.buckets[0].aggregations.aggregations[0].result else {
+        panic!("top_hits");
+    };
+    let nine = TotalHits {
+        value: 9,
+        lower_bound: true,
+    };
+    assert_eq!((top.from, top.size), (1, 1));
+    assert_eq!(top.top_docs.total, nine);
+    assert!(top.top_docs.max_score.is_nan());
+    let Docs::Fields { fields, docs } = &top.top_docs.hits else {
+        panic!("sorted top docs");
+    };
+    assert_eq!(fields.len(), 1);
+    // `SortField.Type.LONG`, reversed.
+    let field = &fields[0];
+    assert_eq!(
+        (field.field.as_deref(), field.sort_type, field.reverse),
+        (Some("ts"), 5, true)
+    );
+    let [FieldDoc { fields: keys, doc }] = docs.as_slice() else {
+        panic!("one field doc");
+    };
+    assert_eq!(
+        (doc.doc, keys.as_slice()),
+        (4, [SortValue::Long(10)].as_slice())
+    );
+    assert!(doc.score.is_nan());
+    assert_eq!(top.hits.total, Some(nine));
+    let [hit] = top.hits.hits.as_slice() else {
+        panic!("one hit");
+    };
+    assert_eq!(hit.id.as_deref(), Some("doc-4"));
+    assert!(hit.score.is_nan());
+    assert_eq!(hit.sort_values.raw, [SortValue::Long(10)]);
+    assert_eq!(top.hits.sort_fields.as_ref().map(Vec::len), Some(1));
 }
 
 #[test]

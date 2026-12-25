@@ -279,7 +279,9 @@ impl SearchHits {
         Self::read_at(input, 0)
     }
 
-    fn read_at(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
+    /// As [`SearchHits::read`], with `depth` levels of nesting already
+    /// spent by whatever holds these hits.
+    pub(crate) fn read_at(input: &mut Input<'_>, depth: usize) -> Result<Self, Error> {
         let total = if input.bool("total hits")? {
             Some(TotalHits::read(input)?)
         } else {
