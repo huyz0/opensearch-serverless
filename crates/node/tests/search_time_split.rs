@@ -216,11 +216,22 @@ mod run {
         let before = searches(&t0);
         search(&c, slot, "main", 1);
         let t1 = scrape_counted(&c, slot, before + 1.0);
-        let heads = || c.sent_under(S3Op::Get, "shards/");
+        // GETs of the shard's head, `shards/<hex>-main#0`.
+        let heads = || {
+            c.reads_by_key()
+                .into_iter()
+                .filter(|(op, key, _)| {
+                    *op == S3Op::Get && key.starts_with("shards/") && key.ends_with("-main#0")
+                })
+                .map(|(_, _, n)| n)
+                .sum::<u64>()
+        };
         let heads_before = heads();
+        let warm = std::time::Instant::now();
         for i in 2..12 {
             search(&c, slot, "main", i);
         }
+        let warm_ms = warm.elapsed().as_millis() as f64;
         let t2 = scrape_counted(&c, slot, before + 11.0);
         let heads_read = (heads() - heads_before) as f64;
         let d = |a: &HashMap<String, f64>, b: &HashMap<String, f64>, k: &str| {
@@ -233,6 +244,12 @@ mod run {
         assert_eq!(
             from_store, heads_read,
             "a warm search read the store for more than a head"
+        );
+        // The head is read again at most once a keep (250 ms for the owner
+        // read, the shorter of the two): a verdict not kept fails this.
+        assert!(
+            from_store <= (warm_ms / 250.0).floor() + 1.0,
+            "{from_store} head reads in {warm_ms} ms of warm searches"
         );
         assert_eq!(d(&t1, &t2, &source("memory")), 10.0 - from_store);
         assert_eq!(d(&t1, &t2, &source("cold_open")), 0.0);
