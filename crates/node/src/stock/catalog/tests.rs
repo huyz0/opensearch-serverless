@@ -84,6 +84,14 @@ pub(super) fn mark(state: &mut ClusterState, name: &str, storage: Storage) {
 
 /// The single-node recording's last state holding `logs` with its `msg`
 /// mapping and two shards.
+/// Names the record `id` on the index `name`, as a settings update would.
+pub(super) fn name_record(state: &mut ClusterState, name: &str, id: &str) {
+    edit(state, name, |index| {
+        set(index, super::marker::RECORD_KEY, id);
+        index.settings_version += 1;
+    });
+}
+
 pub(super) fn logs_state() -> ClusterState {
     recorded("single-node", "state-15")
 }
@@ -159,13 +167,17 @@ fn a_marked_index_maps_to_its_view() {
         view.mapping.json
     );
     assert!(view.mapping.mapping.get("msg").is_some());
-    assert_eq!(view.record, Record::Missing);
+    assert_eq!(view.record, Record::None);
     assert_eq!(
         view.settings.get("index.serverless.storage.mode"),
         Some("hybrid")
     );
     assert_eq!(view.settings.get("index.number_of_shards"), Some("2"));
-    assert_eq!(*records.reads.lock().unwrap(), 1);
+    assert_eq!(
+        *records.reads.lock().unwrap(),
+        0,
+        "an index naming no record reads none"
+    );
     // Other indices stay stock.
     assert_eq!(views.len(), 1);
 }
@@ -249,10 +261,14 @@ fn a_removed_marker_is_refused_by_name_and_the_index_stays_serverless() {
         catalog.views().get("logs").unwrap().storage,
         Storage::Hybrid
     );
-    // Each later state refuses it again; it stays hybrid.
-    edit(&mut state, "logs", |_| {});
+    // Each later state refuses it again; it stays hybrid, and its fencing
+    // data still follows the state.
+    edit(&mut state, "logs", |index| {
+        index.primary_terms.insert(0, 99)
+    });
     assert_eq!(catalog.apply(&state).failures.len(), 1);
-    assert_eq!(catalog.views().len(), 1);
+    let view = Arc::clone(catalog.views().get("logs").unwrap());
+    assert_eq!((view.storage, view.primary_terms[0]), (Storage::Hybrid, 99));
 }
 
 #[test]
@@ -330,26 +346,43 @@ fn malformed_markers_are_refused_by_name() {
 }
 
 #[test]
-fn a_deleted_index_is_removed_and_a_new_one_by_its_name_rebuilt() {
+fn a_deleted_index_is_removed_by_uuid_even_when_its_name_returns_in_the_same_state() {
     let mut state = logs_state();
     mark(&mut state, "logs", Storage::Hybrid);
     let (catalog, _) = catalog();
     catalog.apply(&state);
     let old = Arc::clone(catalog.views().get("logs").unwrap());
-    let index = state.metadata.indices.remove("logs").unwrap();
-    state.metadata.version += 1;
+    // Deleted and created again under the name before this node applied a
+    // state: one state shows the new UUID.
+    edit(&mut state, "logs", |index| {
+        set(index, "index.uuid", "anotherUuid0000000000A")
+    });
     let applied = catalog.apply(&state);
-    assert_eq!(applied.removed, vec!["logs".to_owned()]);
-    assert!(catalog.views().get("logs").is_none());
+    assert_eq!(applied.removed, vec![("logs".to_owned(), old.uuid.clone())]);
+    assert_eq!(applied.changed, vec!["logs".to_owned()]);
     assert!(catalog.views().by_uuid(&old.uuid).is_none());
-    // Created again, unmarked, under a new uuid: a stock index, no error.
-    let mut again = index;
-    set(&mut again, "index.uuid", "anotherUuid0000000000A");
-    again.settings.0.remove(Storage::Hybrid.marker());
-    state.metadata.indices.insert("logs".to_owned(), again);
-    state.metadata.version += 1;
+    assert_eq!(
+        catalog.views().get("logs").unwrap().uuid,
+        "anotherUuid0000000000A"
+    );
+    // Created again as a stock index: removed, no error.
+    edit(&mut state, "logs", |index| {
+        set(index, "index.uuid", "thirdUuid000000000000A");
+        index.settings.0.remove(Storage::Hybrid.marker());
+    });
     let applied = catalog.apply(&state);
-    assert_eq!(applied, Applied::default());
+    assert_eq!(
+        applied.removed,
+        vec![("logs".to_owned(), "anotherUuid0000000000A".to_owned())]
+    );
+    assert!(applied.failures.is_empty() && applied.changed.is_empty());
+    // Deleted outright.
+    mark(&mut state, "logs", Storage::Hybrid);
+    catalog.apply(&state);
+    state.metadata.indices.remove("logs");
+    state.metadata.version += 1;
+    assert_eq!(catalog.apply(&state).removed.len(), 1);
+    assert_eq!(catalog.views().len(), 0);
 }
 
 #[test]
@@ -373,19 +406,28 @@ fn a_view_that_cannot_be_built_is_named_and_the_old_one_kept() {
 }
 
 /// The request-cost rule (ADR 0218, "Cost"): over 1,000 publications that
-/// each change one of 50 serverless indices' settings, the bucket is read
-/// once an index first seen and once a changed index; publications that
-/// change only a mapping, only a stock index, or no metadata read nothing.
+/// each name a new record on one of 50 serverless indices, the bucket is
+/// read once an index first seen and once a new record; publications that
+/// change only a mapping, only replicas (auto-expand moves the settings
+/// version), only a stock index, or no metadata read nothing; a record
+/// that cannot be read is read once, not once a publication.
 #[test]
-fn publications_read_the_bucket_only_for_an_index_whose_settings_changed() {
+fn publications_read_the_bucket_only_for_a_record_new_to_its_index() {
     const INDICES: usize = 50;
     const PUBLICATIONS: usize = 1_000;
-    let store = Arc::new(Emulator::new(1 << 20, 7));
+    let store = Arc::new(Emulator::new(1 << 24, 7));
     let records = Arc::new(BucketRecords::new(
         Arc::clone(&store) as Arc<dyn BlobStore>,
         "c1/",
     ));
-    let catalog = Catalog::new(records);
+    let catalog = Catalog::new(Arc::clone(&records) as Arc<dyn RecordStore>);
+    let record = |mode: &str| {
+        ServerlessSettings::new(vec![(
+            "index.serverless.storage.mode".to_owned(),
+            mode.to_owned(),
+        )])
+        .unwrap()
+    };
     let mut state = logs_state();
     let logs = state.metadata.indices.get("logs").unwrap().clone();
     for i in 0..INDICES {
@@ -393,34 +435,46 @@ fn publications_read_the_bucket_only_for_an_index_whose_settings_changed() {
         index.name = format!("h{i}");
         set(&mut index, "index.uuid", &format!("uuid{i}"));
         set(&mut index, Storage::Hybrid.marker(), "true");
+        set(&mut index, super::marker::RECORD_KEY, &format!("r{i}-0"));
+        catalog
+            .write_record(&format!("r{i}-0"), &record("hybrid"))
+            .unwrap();
         state.metadata.indices.insert(index.name.clone(), index);
     }
     state.metadata.version += 1;
     let gets = || store.meter().count(S3Op::Get);
     assert_eq!(catalog.apply(&state).changed.len(), INDICES);
     assert_eq!(gets(), INDICES as u64, "one read an index first seen");
-    assert_eq!(store.meter().total(), INDICES as u64);
+    assert!(
+        catalog
+            .views()
+            .iter()
+            .all(|v| matches!(v.record, Record::Found(_)))
+    );
 
     for p in 0..PUBLICATIONS {
-        edit(&mut state, &format!("h{}", p % INDICES), |index| {
-            index.settings_version += 1
-        });
-        let applied = catalog.apply(&state);
-        assert_eq!(applied.changed.len(), 1);
+        let id = format!("r{}-{}", p % INDICES, p + 1);
+        catalog.write_record(&id, &record("hybrid")).unwrap();
+        name_record(&mut state, &format!("h{}", p % INDICES), &id);
+        assert_eq!(catalog.apply(&state).changed.len(), 1);
     }
     assert_eq!(
         gets(),
         (INDICES + PUBLICATIONS) as u64,
-        "one read a changed index"
+        "one read a new record"
     );
 
     let total = store.meter().total();
     for p in 0..PUBLICATIONS {
-        match p % 3 {
+        match p % 4 {
             0 => edit(&mut state, &format!("h{}", p % INDICES), |index| {
                 index.mapping_version += 1
             }),
-            1 => edit(&mut state, "logs", |index| index.settings_version += 1),
+            1 => edit(&mut state, &format!("h{}", p % INDICES), |index| {
+                set(index, "index.number_of_replicas", &format!("{}", p % 3));
+                index.settings_version += 1;
+            }),
+            2 => edit(&mut state, "logs", |index| index.settings_version += 1),
             _ => state.version += 1,
         }
         catalog.apply(&state);
@@ -428,6 +482,19 @@ fn publications_read_the_bucket_only_for_an_index_whose_settings_changed() {
     assert_eq!(
         store.meter().total(),
         total,
-        "no read for a mapping, a stock index or no change"
+        "no read for a mapping, replicas, a stock index or no change"
+    );
+
+    // A record that is not in the bucket fails once and is not read again
+    // a publication.
+    name_record(&mut state, "h0", "never-written");
+    catalog.apply(&state);
+    for _ in 0..10 {
+        edit(&mut state, "h0", |index| index.mapping_version += 1);
+        catalog.apply(&state);
+    }
+    assert_eq!(store.meter().total(), total + 1);
+    assert!(
+        matches!(&catalog.views().get("h0").unwrap().record, Record::Failed { id, .. } if id == "never-written")
     );
 }

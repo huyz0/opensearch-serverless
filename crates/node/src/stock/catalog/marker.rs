@@ -10,6 +10,8 @@
 use oss_format::{EngineCaps, STORAGE_MODE_KEY};
 use oss_stock_cluster_state::{SettingValue, Settings};
 
+use super::settings::ServerlessSettings;
+
 /// What every marker key starts with.
 const MARKER_PREFIX: &str = "index.routing.allocation.require.oss_storage_";
 /// What every serverless index setting starts with.
@@ -70,8 +72,11 @@ pub(crate) enum MarkerError {
     UnknownMode(String),
     /// A serverless setting on an index created without a storage mode.
     NoMode(String),
-    /// A marker in a create's own settings: the storage mode names it.
+    /// A marker or record setting in a create's own settings: the storage
+    /// mode and the creator set them.
     MarkerInCreate(String),
+    /// The serverless settings cannot make a record.
+    Record(String),
 }
 
 impl std::fmt::Display for MarkerError {
@@ -98,6 +103,7 @@ impl std::fmt::Display for MarkerError {
             Self::MarkerInCreate(key) => {
                 write!(f, "[{key}] is set by [{STORAGE_MODE_KEY}], not on its own")
             }
+            Self::Record(why) => write!(f, "the index.serverless.* settings: {why}"),
         }
     }
 }
@@ -127,33 +133,45 @@ pub(crate) fn marked(settings: &Settings) -> Result<Option<Storage>, MarkerError
     Ok(found)
 }
 
+/// The stock setting naming an index's bucket record, as a no-op
+/// allocation filter: no node carries the attribute, so stock's
+/// `FilterAllocationDecider` never excludes a node for it, and the manager
+/// accepts any value for a group setting. A new value, written by a Rust
+/// node after it wrote the record under that id, moves the settings
+/// version and tells every node to read the new record.
+pub(crate) const RECORD_KEY: &str = "index.routing.allocation.exclude.oss_settings_record";
+
 /// A create's settings, split for a stock cluster: what the Java manager is
-/// sent, and what the index's bucket record keeps.
+/// sent, and the record its creator writes first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct CreateSettings {
     /// The storage mode, `None` for a stock index.
     pub(crate) storage: Option<Storage>,
     /// The settings sent to the manager: the request's own, with the marker
-    /// in place of the storage mode.
+    /// in place of the storage mode and [`RECORD_KEY`] naming the record.
     pub(crate) stock: Vec<(String, String)>,
-    /// The `index.serverless.*` settings, the storage mode among them, for
-    /// the index's bucket record. Empty for a stock index.
-    pub(crate) serverless: Vec<(String, String)>,
+    /// The `index.serverless.*` settings, the storage mode among them, to
+    /// write as the record before the create. `None` for a stock index.
+    pub(crate) record: Option<ServerlessSettings>,
 }
 
 /// Splits a create's flat settings (`index.` prefix optional, as stock
 /// reads them) for a stock cluster: `index.serverless.storage.mode` becomes
-/// the marker, and every `index.serverless.*` setting moves to the bucket
-/// record, as the manager refuses them.
+/// the marker, every `index.serverless.*` setting moves to the record
+/// `record_id` names, and [`RECORD_KEY`] names it. The caller writes the
+/// record ([`super::Catalog::write_record`]) before it sends the create, so
+/// every node that sees the index can read it.
 ///
 /// # Errors
 ///
-/// An unknown storage mode, a serverless setting without one, or a marker
-/// set by hand.
+/// An unknown storage mode, a serverless setting without one, a marker or
+/// record setting set by hand, a key given twice, or a record too large.
 pub(crate) fn create_settings(
     requested: &[(String, String)],
+    record_id: &str,
 ) -> Result<CreateSettings, MarkerError> {
     let mut split = CreateSettings::default();
+    let mut serverless = Vec::new();
     for (key, value) in requested {
         let key = if key.starts_with("index.") {
             key.clone()
@@ -161,7 +179,7 @@ pub(crate) fn create_settings(
             // ALLOC: one key of a create's settings, once a create.
             format!("index.{key}")
         };
-        if key.starts_with(MARKER_PREFIX) {
+        if key.starts_with(MARKER_PREFIX) || key == RECORD_KEY {
             return Err(MarkerError::MarkerInCreate(key));
         }
         if key == STORAGE_MODE_KEY {
@@ -170,17 +188,24 @@ pub(crate) fn create_settings(
             split.storage = Some(mode);
         }
         if key.starts_with(SERVERLESS_PREFIX) {
-            split.serverless.push((key, value.clone()));
+            serverless.push((key, value.clone()));
         } else {
             split.stock.push((key, value.clone()));
         }
     }
     match split.storage {
-        Some(mode) => split
-            .stock
-            .push((mode.marker().to_owned(), "true".to_owned())),
+        Some(mode) => {
+            let record = ServerlessSettings::new(serverless).map_err(MarkerError::Record)?;
+            split
+                .stock
+                .push((mode.marker().to_owned(), "true".to_owned()));
+            split
+                .stock
+                .push((RECORD_KEY.to_owned(), record_id.to_owned()));
+            split.record = Some(record);
+        }
         None => {
-            if let Some((key, _)) = split.serverless.first() {
+            if let Some((key, _)) = serverless.first() {
                 return Err(MarkerError::NoMode(key.clone()));
             }
         }

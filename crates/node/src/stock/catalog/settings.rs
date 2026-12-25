@@ -1,11 +1,14 @@
 //! The composite index-settings store of a stock cluster's serverless index
 //! (ADR 0218, "Other index settings"): stock keys from the applied state,
-//! `index.serverless.*` keys from the index's record in the bucket, keyed
-//! by its UUID, since the Java manager refuses them.
+//! `index.serverless.*` keys from the index's record in the bucket, since
+//! the Java manager refuses them.
 //!
 //! The record is one small JSON object of flat keys to string values,
 //! `{"index.serverless.storage.mode":"hybrid",...}`, at most
-//! [`MAX_RECORD_BYTES`]. It is read with one GET, written with one PUT.
+//! [`MAX_RECORD_BYTES`], under an id its writer chose and names in the
+//! stock setting [`super::marker::RECORD_KEY`]. It is never rewritten: a
+//! change is a new record under a new id. It is read with one GET, written
+//! with one PUT, before the stock create or settings update that names it.
 
 use std::sync::Arc;
 
@@ -23,19 +26,19 @@ const IO_BUF: usize = 16 * 1024;
 
 /// Where an index's `index.serverless.*` settings are kept.
 pub(crate) trait RecordStore: Send + Sync {
-    /// The record of the index `uuid`, `None` when it has none: one read.
+    /// The record `id`, `None` when there is none: one read.
     ///
     /// # Errors
     ///
     /// The store failing, or a record that is not one.
-    fn read(&self, uuid: &str) -> Result<Option<ServerlessSettings>, String>;
+    fn read(&self, id: &str) -> Result<Option<ServerlessSettings>, String>;
 
-    /// Replaces the record of the index `uuid`: one write.
+    /// Writes the record `id`: one write.
     ///
     /// # Errors
     ///
     /// The store failing, or settings too large for a record.
-    fn write(&self, uuid: &str, settings: &ServerlessSettings) -> Result<(), String>;
+    fn write(&self, id: &str, settings: &ServerlessSettings) -> Result<(), String>;
 }
 
 /// An index's `index.serverless.*` settings, sorted by key.
@@ -47,7 +50,8 @@ impl ServerlessSettings {
     ///
     /// # Errors
     ///
-    /// A key outside `index.serverless.`, or one given twice.
+    /// A key outside `index.serverless.`, one given twice, or more than a
+    /// record holds.
     pub(crate) fn new(mut pairs: Vec<(String, String)>) -> Result<Self, String> {
         pairs.sort();
         for pair in pairs.windows(2) {
@@ -61,7 +65,14 @@ impl ServerlessSettings {
         {
             return Err(format!("[{key}] is not an {SERVERLESS_PREFIX}* setting"));
         }
-        Ok(Self(pairs))
+        let settings = Self(pairs);
+        let len = settings.to_json().len();
+        if len > MAX_RECORD_BYTES {
+            return Err(format!(
+                "{len} bytes, more than a record's {MAX_RECORD_BYTES}"
+            ));
+        }
+        Ok(settings)
     }
 
     /// The value of `key`.
@@ -182,24 +193,25 @@ impl BucketRecords {
         }
     }
 
-    fn key(&self, uuid: &str) -> Result<String, String> {
-        if uuid.is_empty()
-            || !uuid
+    fn key(&self, id: &str) -> Result<String, String> {
+        if id.is_empty()
+            || id.len() > 64
+            || !id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            return Err(format!("index uuid [{uuid}] cannot name a record"));
+            return Err(format!("[{id}] cannot name a record"));
         }
         // ALLOC: one key, once a read or write.
-        Ok(format!("{}{RECORDS_PREFIX}{uuid}", self.base))
+        Ok(format!("{}{RECORDS_PREFIX}{id}", self.base))
     }
 }
 
 impl RecordStore for BucketRecords {
-    fn read(&self, uuid: &str) -> Result<Option<ServerlessSettings>, String> {
-        let key = self.key(uuid)?;
+    fn read(&self, id: &str) -> Result<Option<ServerlessSettings>, String> {
+        let key = self.key(id)?;
         let mut buf = [0_u8; IO_BUF];
-        // ALLOC: one record, at most MAX_RECORD_BYTES; once an index's settings change.
+        // ALLOC: one record, at most MAX_RECORD_BYTES; once an index's record id changes.
         let mut body = Vec::new();
         let mut sink = |chunk: &[u8]| {
             if body.len().saturating_add(chunk.len()) > MAX_RECORD_BYTES {
@@ -217,8 +229,8 @@ impl RecordStore for BucketRecords {
         }
     }
 
-    fn write(&self, uuid: &str, settings: &ServerlessSettings) -> Result<(), String> {
-        let key = self.key(uuid)?;
+    fn write(&self, id: &str, settings: &ServerlessSettings) -> Result<(), String> {
+        let key = self.key(id)?;
         let json = settings.to_json();
         if json.len() > MAX_RECORD_BYTES {
             return Err(format!(

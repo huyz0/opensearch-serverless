@@ -9,11 +9,14 @@
 //! this node holds as serverless is refused by name, and the index keeps
 //! its mode: it never becomes "now stock".
 //!
-//! Cost: a state whose metadata version did not move is not looked at. A
-//! serverless index's bucket record is read once when the index is first
-//! seen and again only when its settings version moves, so an idle index
-//! makes no request, and a publication changing one index reads at most
-//! one record.
+//! Cost: a state whose metadata version did not move is not looked at. An
+//! index's `index.serverless.*` settings are a bucket record its writer
+//! names in the stock setting [`marker::RECORD_KEY`]; a record is read
+//! only when an index names an id its view has not read (first seen, or a
+//! new record written), so an idle index, a mapping change, a replica
+//! change and an index created through a Java node (no record) make no
+//! request, and a publication changing one record reads one. The reads of
+//! one state run together, not one after another.
 
 pub(crate) mod mapping;
 pub(crate) mod marker;
@@ -25,7 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use oss_stock_cluster_state::ClusterState;
 
-use marker::{CreateSettings, MarkerError, Storage};
+use marker::{MarkerError, Storage};
 use settings::{RecordStore, ServerlessSettings};
 use view::IndexView;
 
@@ -133,18 +136,23 @@ impl std::fmt::Display for CatalogError {
 pub(crate) struct Applied {
     /// Serverless indices whose view was built or rebuilt, by name.
     pub(crate) changed: Vec<String>,
-    /// Serverless indices no longer in the state, by name.
-    pub(crate) removed: Vec<String>,
+    /// Serverless indices no longer in the state, as (name, UUID): an index
+    /// deleted and created again under its name is one of them.
+    pub(crate) removed: Vec<(String, String)>,
     /// Indices refused, each named.
     pub(crate) failures: Vec<CatalogError>,
 }
+
+/// How many record reads run at once.
+const READ_FAN_OUT: usize = 16;
 
 /// The stock catalog of one member: applied on the follower's thread,
 /// read from any thread, shared in an `Arc`.
 pub(crate) struct Catalog {
     records: Arc<dyn RecordStore>,
     /// The cluster UUID and metadata version last applied, held while a
-    /// state is applied or a record read again, so the two never race.
+    /// state is applied or a refreshed record put in, so the two never
+    /// race.
     applied: Mutex<Option<(String, i64)>>,
     views: RwLock<Arc<Views>>,
 }
@@ -181,23 +189,21 @@ impl Catalog {
         }
         let views = self.views();
         let mut applied = Applied::default();
-        let mut next = Views::default();
+        // ALLOC: one entry a serverless index, once a metadata change.
+        let mut plans = Vec::new();
         for (name, index) in metadata.indices.iter() {
             let uuid = index.settings.get(view::UUID_KEY);
             let before = views.get(name).filter(|b| Some(b.uuid.as_str()) == uuid);
-            let keep = |next: &mut Views| {
-                if let Some(before) = before {
-                    next.insert(Arc::clone(before));
-                }
-            };
             let storage = match (marker::marked(&index.settings), before) {
-                (Err(why), _) => {
+                (Err(why), b) => {
                     applied.failures.push(CatalogError::Marker {
                         index: name.clone(),
                         why,
                     });
-                    keep(&mut next);
-                    continue;
+                    match b {
+                        Some(b) => b.storage,
+                        None => continue,
+                    }
                 }
                 (Ok(None), None) => continue,
                 (Ok(None), Some(b)) => {
@@ -205,8 +211,7 @@ impl Catalog {
                         index: name.clone(),
                         storage: b.storage,
                     });
-                    keep(&mut next);
-                    continue;
+                    b.storage
                 }
                 (Ok(Some(marked)), Some(b)) if marked != b.storage => {
                     applied.failures.push(CatalogError::MarkerChanged {
@@ -214,68 +219,111 @@ impl Catalog {
                         storage: b.storage,
                         marked,
                     });
-                    keep(&mut next);
-                    continue;
+                    b.storage
                 }
                 (Ok(Some(marked)), _) => marked,
             };
+            plans.push((index, storage, before));
+        }
+        // Every record id new to its view, read at once off this lock's
+        // readers: a state's reads cost one round, not one each.
+        let ids: Vec<&str> = plans
+            .iter()
+            .filter_map(|(index, _, before)| view::needs_read(index, before.map(AsRef::as_ref)))
+            .collect(); // ALLOC: the record ids to read, once a metadata change.
+        let reads = self.read_all(&ids);
+        let mut next = Views::default();
+        for (index, storage, before) in plans {
             if let Some(b) = before.filter(|b| b.version == index.version) {
                 next.insert(Arc::clone(b));
                 continue;
             }
+            let before_view = before.map(AsRef::as_ref);
+            let read = view::needs_read(index, before_view)
+                .and_then(|id| ids.iter().position(|i| *i == id))
+                .map(|i| &reads[i]);
             let build = view::Build {
                 storage,
-                before: before.map(AsRef::as_ref),
-                records: self.records.as_ref(),
+                before: before_view,
+                read,
             };
             match IndexView::build(index, &build) {
                 Ok(view) => {
-                    applied.changed.push(name.clone());
+                    applied.changed.push(index.name.clone());
                     next.insert(Arc::new(view));
                 }
                 Err(why) => {
                     applied.failures.push(CatalogError::View {
-                        index: name.clone(),
+                        index: index.name.clone(),
                         why,
                     });
-                    keep(&mut next);
+                    if let Some(b) = before {
+                        next.insert(Arc::clone(b));
+                    }
                 }
             }
         }
         applied.removed = views
-            .by_name
-            .keys()
-            .filter(|name| !metadata.indices.contains_key(*name))
-            .cloned()
-            .collect(); // ALLOC: the names of the serverless indices deleted, once a state.
+            .iter()
+            .filter(|old| !next.by_uuid.contains_key(&old.uuid))
+            .map(|old| (old.name.clone(), old.uuid.clone()))
+            .collect(); // ALLOC: the serverless indices deleted, once a state.
         *last = Some((metadata.cluster_uuid.clone(), metadata.version));
         self.publish(next);
         applied
     }
 
+    /// Reads the records `ids`, at most [`READ_FAN_OUT`] at once.
+    fn read_all(&self, ids: &[&str]) -> Vec<Result<Option<ServerlessSettings>, String>> {
+        // ALLOC: one result a record read, once a metadata change.
+        let mut reads = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(READ_FAN_OUT) {
+            if let [id] = chunk {
+                reads.push(self.records.read(id));
+                continue;
+            }
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|id| scope.spawn(|| self.records.read(id)))
+                    .collect(); // ALLOC: one handle a read in flight, at most READ_FAN_OUT.
+                for handle in handles {
+                    reads.push(
+                        handle
+                            .join()
+                            .unwrap_or_else(|_| Err("the record read panicked".to_owned())),
+                    );
+                }
+            });
+        }
+        reads
+    }
+
     /// Reads the bucket record of the serverless index `uuid` again, for a
-    /// caller that needs one its creator wrote after the index appeared
-    /// (a shard opening an index whose record was [`view::Record::Missing`]):
-    /// one read.
+    /// view whose record [`view::Record::Failed`]: one read, made before
+    /// the catalog's lock is taken.
     ///
     /// # Errors
     ///
-    /// No serverless index has the UUID, or the read failed.
+    /// No serverless index has the UUID.
     pub(crate) fn refresh(&self, uuid: &str) -> Result<Arc<IndexView>, CatalogError> {
+        let unknown = || CatalogError::View {
+            index: uuid.to_owned(),
+            why: "no serverless index has this uuid".to_owned(),
+        };
+        let before = self.views().by_uuid(uuid).cloned().ok_or_else(unknown)?;
+        let Some(id) = before.record.id() else {
+            return Ok(before);
+        };
+        let read = self.records.read(id);
         let _applying = self.applied.lock().unwrap_or_else(PoisonError::into_inner);
         let views = self.views();
-        let Some(before) = views.by_uuid(uuid).cloned() else {
-            return Err(CatalogError::View {
-                index: uuid.to_owned(),
-                why: "no serverless index has this uuid".to_owned(),
-            });
-        };
-        let named = |why| CatalogError::View {
-            index: before.name.clone(),
-            why,
-        };
-        let record = self.records.read(uuid).map_err(named)?;
-        let view = Arc::new(before.with_record(record).map_err(named)?);
+        let current = views.by_uuid(uuid).cloned().ok_or_else(unknown)?;
+        if current.record.id() != Some(id) {
+            // An apply read a newer record meanwhile.
+            return Ok(current);
+        }
+        let view = Arc::new(current.with_read(&read));
         let mut next = Views::default();
         for other in views.iter() {
             next.insert(Arc::clone(if other.uuid == uuid { &view } else { other }));
@@ -284,25 +332,19 @@ impl Catalog {
         Ok(view)
     }
 
-    /// Keeps the serverless settings a create through this node asked for
-    /// (`index.serverless.*`, from [`marker::create_settings`]) in the bucket
-    /// record of the index the manager created as `uuid`, then reads them
-    /// into its view: one write and one read.
+    /// Writes the record `id` holding `settings`, before the stock create
+    /// or settings update that names it ([`marker::RECORD_KEY`]): one
+    /// write. A record is never rewritten; a change writes a new id.
     ///
     /// # Errors
     ///
-    /// The settings are not serverless ones, or the write failed.
-    pub(crate) fn keep_create_settings(
+    /// The id cannot name a record, or the write failed.
+    pub(crate) fn write_record(
         &self,
-        uuid: &str,
-        create: &CreateSettings,
+        id: &str,
+        settings: &ServerlessSettings,
     ) -> Result<(), String> {
-        let record = ServerlessSettings::new(create.serverless.clone())?;
-        self.records.write(uuid, &record)?;
-        if self.views().by_uuid(uuid).is_some() {
-            self.refresh(uuid).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        self.records.write(id, settings)
     }
 }
 
