@@ -233,6 +233,7 @@ fn member(manager: &Manager) -> Running {
         bind: SocketAddr::from(([127, 0, 0, 1], free_port())),
         seeds: vec![format!("127.0.0.1:{}", manager.manager().address.port)],
         coordination: CoordinationSettings::default(),
+        placement: super::placement::Placement::default(),
     };
     start(&config).unwrap()
 }

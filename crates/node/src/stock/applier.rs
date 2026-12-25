@@ -18,6 +18,7 @@ pub(crate) struct StateApplier {
     accepted: Option<Arc<ClusterState>>,
     pending: Option<ClusterState>,
     committed: Option<Arc<ClusterState>>,
+    placement: super::placement::Placement,
 }
 
 impl StateApplier {
@@ -28,7 +29,15 @@ impl StateApplier {
             accepted: None,
             pending: None,
             committed: None,
+            placement: super::placement::Placement::default(),
         }
+    }
+
+    /// Refuses join validation where a stock shard could be placed on this
+    /// node (`super::placement`).
+    pub(crate) fn with_placement(mut self, placement: super::placement::Placement) -> Self {
+        self.placement = placement;
+        self
     }
 
     /// The last committed state.
@@ -165,6 +174,13 @@ impl Applier for StateApplier {
         let ctx = self.ctx()?;
         let state = ClusterState::from_bytes(state, &ctx).map_err(refused)?;
         refuse_remote_publication(&state)?;
+        self.placement.check_join(&state).map_err(|message| {
+            oss_obs::warn!("stock join refused", why = message.as_str());
+            Rejection {
+                kind: oss_stock_coordination::wire::RejectionKind::IllegalArgument,
+                message,
+            }
+        })?;
         Ok(summary(&state))
     }
 }

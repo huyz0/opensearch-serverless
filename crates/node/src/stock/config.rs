@@ -35,6 +35,8 @@ pub(crate) struct MemberConfig {
     pub(crate) seeds: Vec<String>,
     /// The discovery and fault-detection settings, the Java's defaults.
     pub(crate) coordination: CoordinationSettings,
+    /// The storage modes served and the attributes announced.
+    pub(crate) placement: super::placement::Placement,
 }
 
 impl MemberConfig {
@@ -76,14 +78,16 @@ impl MemberConfig {
             bind,
             seeds,
             coordination: CoordinationSettings::default(),
+            placement: super::placement::Placement::read(settings)?,
         })
     }
 
     /// This node as its handshake and its joins describe it, listening on
-    /// `bound`: no role, so the manager places no shard on it.
+    /// `bound`: no role unless it serves a storage mode
+    /// (`super::placement`).
     pub(crate) fn local(&self, bound: SocketAddr) -> DiscoveryNode {
         let ip = bound.ip();
-        DiscoveryNode {
+        let mut node = DiscoveryNode {
             name: self.name.clone(),
             id: self.id.clone(),
             ephemeral_id: self.ephemeral.clone(),
@@ -98,7 +102,9 @@ impl MemberConfig {
             attributes: Vec::new(),
             roles: Vec::new(),
             version: WireVersion::SHELL,
-        }
+        };
+        self.placement.announce(&mut node);
+        node
     }
 }
 
