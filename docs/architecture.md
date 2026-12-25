@@ -37,6 +37,7 @@ graph TD
     oss-doc --> oss-ext
     oss-doc --> oss-rest
     oss-edge --> oss-mem
+    oss-edge --> oss-x500
     oss-ext
     oss-ext-grpc --> oss-ext
     oss-ext-native --> oss-ext
@@ -118,6 +119,7 @@ graph TD
     oss-writer --> oss-quorum-log
     oss-writer --> oss-rest
     oss-writer --> oss-types
+    oss-x500
     oss-xmldsig
 ```
 <!-- crate-map:end -->

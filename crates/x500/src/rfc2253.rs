@@ -1,5 +1,5 @@
-//! A verified client certificate's whole subject, printed as Java's `X500Principal.getName()`
-//! prints it (RFC 2253), for `OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE=DN`
+//! A certificate's whole subject, printed as Java's `X500Principal.getName()` prints it
+//! (RFC 2253): the edge sends it as a client certificate's user name
 //! ([ADR 0144](../../../docs/adr/0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md)).
 //! Recorded Java output pins every rule (`fixtures/security/x500-names.tsv`).
 
@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use x509_parser::prelude::{FromDer, X509Certificate, X509Name};
 
 /// The longest DN sent, in bytes, after escaping.
-pub(crate) const MAX_DN_BYTES: usize = 512;
+pub const MAX_DN_BYTES: usize = 512;
 
 /// The attribute types Java prints by keyword; every other type is its dotted OID.
 fn keyword(oid: &str) -> Option<&'static str> {
@@ -28,7 +28,7 @@ fn keyword(oid: &str) -> Option<&'static str> {
 
 /// The subject DN of the certificate `der`, or nothing when it is not one the server can
 /// safely take as a name.
-pub(crate) fn dn_of(der: &[u8]) -> Option<String> {
+pub fn dn_of(der: &[u8]) -> Option<String> {
     let (_, cert) = X509Certificate::from_der(der).ok()?;
     print(cert.subject())
 }
@@ -37,7 +37,7 @@ pub(crate) fn dn_of(der: &[u8]) -> Option<String> {
 /// `+` between the values of one RDN in encoded order. Nothing when the name is empty, a value
 /// does not decode in its string type, the result holds a control or line-separator character,
 /// or it is over [`MAX_DN_BYTES`].
-pub(crate) fn print(name: &X509Name<'_>) -> Option<String> {
+pub fn print(name: &X509Name<'_>) -> Option<String> {
     // ALLOC: one entry per RDN of the subject, read once per connection.
     let rdns: Vec<_> = name.iter().collect();
     if rdns.is_empty() {
@@ -84,7 +84,7 @@ pub(crate) fn print(name: &X509Name<'_>) -> Option<String> {
 
 /// The DER identifier byte of a value's `header`: class, constructed bit and a tag number
 /// under 31 (no attribute value uses the long form).
-fn identifier(header: &x509_parser::der_parser::asn1_rs::Header<'_>) -> Option<u8> {
+pub(crate) fn identifier(header: &x509_parser::der_parser::asn1_rs::Header<'_>) -> Option<u8> {
     let tag = u8::try_from(header.tag().0).ok().filter(|t| *t < 31)?;
     let class = (header.class() as u8) << 6;
     let constructed = if header.is_constructed() { 0x20 } else { 0 };
@@ -156,7 +156,7 @@ fn hex(tag: u8, data: &[u8], out: &mut String) -> Option<()> {
 
 /// Appends `value` with Java's RFC 2253 escapes: `\` before each of `,=+<>#;"\`, NUL as
 /// `\00`, and `\` before each space or carriage return of a leading or trailing run.
-pub(crate) fn escape(value: &str, out: &mut String) {
+pub fn escape(value: &str, out: &mut String) {
     let edge = |c: char| c == ' ' || c == '\r';
     let total = value.chars().count();
     let trail_from = total.saturating_sub(value.chars().rev().take_while(|c| edge(*c)).count());
@@ -179,5 +179,5 @@ pub(crate) fn escape(value: &str, out: &mut String) {
 }
 
 #[cfg(test)]
-#[path = "subject_dn_tests.rs"]
+#[path = "rfc2253_tests.rs"]
 mod tests;

@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 oss-mem = { workspace = true }
+oss-x500 = { workspace = true }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 h2 = "0.4"
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }

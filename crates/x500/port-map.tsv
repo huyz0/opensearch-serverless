@@ -1,0 +1,6 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		the crate root: two printers of a certificate subject
+src/rfc2253.rs	port	java.base/javax/security/auth/x500/X500Principal.java	getName(): RFC 2253 escapes, keywords and hex values, checked against recorded JDK 21 output
+src/principal.rs	port	src/main/java/org/opensearch/security/ssl/transport/DefaultPrincipalExtractor.java@3.10.0.0	with sun.security.x509.AVA.toString and javax.naming.ldap.Rdn, checked against recorded JDK 21 output
+src/rfc2253_tests.rs	new		tests of the RFC 2253 printer against recorded Java output
+src/principal_tests.rs	new		tests of the principal printer against recorded Java output

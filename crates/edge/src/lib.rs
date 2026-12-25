@@ -16,7 +16,7 @@ pub mod reload;
 mod serve;
 mod stream;
 mod subject;
-mod subject_dn;
+use oss_x500::rfc2253 as subject_dn;
 mod tls;
 mod translate;
 mod upstream;

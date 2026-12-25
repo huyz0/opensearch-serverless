@@ -2081,6 +2081,7 @@ dependencies = [
  "oss-mem",
  "oss-rest",
  "oss-testkit",
+ "oss-x500",
  "prost",
  "prost-reflect",
  "protox",
@@ -2468,6 +2469,14 @@ dependencies = [
  "oss-types",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "oss-x500"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "x509-parser",
 ]
 
 [[package]]

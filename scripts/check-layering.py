@@ -41,6 +41,7 @@ LAYERS = {
     "chunkjson": (0, "core"),
     "oss-xmldsig": (0, "core"),
     "oss-ext": (0, "core"),
+    "oss-x500": (0, "core"),
     "oss-blob": (1, "core"),
     "oss-rest": (1, "core"),
     "oss-query": (1, "core"),
