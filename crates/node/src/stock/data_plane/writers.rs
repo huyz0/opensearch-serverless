@@ -37,6 +37,7 @@ use super::engine::Engine;
 use super::fence::Release;
 use super::plan::Assigned;
 use super::projection::Projection;
+use super::search::Searcher;
 use crate::assemble_writer::{Writer, role};
 use crate::boot::support::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};
 use crate::bulk_handler::BulkHandler;
@@ -46,10 +47,6 @@ use crate::writer::{
     Closed, DescriptorIncarnation, HeadOpener, OpenRefused, PublishTimer, ShardOpener, Takeover,
     WriterRole,
 };
-
-/// Why a search on a copy held here is refused.
-pub(crate) const NO_SEARCH: &str = "search on a Rust node's hybrid or ebs shard copy is not \
-     served yet";
 
 /// How often, and how long, a hold refused by a head the applied state's
 /// own member still holds is tried again: that member closes the copy on
@@ -85,6 +82,8 @@ pub(crate) struct Writers {
     primaries: Primaries,
     /// How often a hold refused by a listed holder is tried.
     hold_tries: u32,
+    /// The reader of every copy held here.
+    searcher: Searcher,
     /// Shards whose close kept them held, by (index UUID, shard): closed
     /// again, each wait twice the last up to [`CLOSE_LONGEST`], until given
     /// back.
@@ -201,6 +200,7 @@ impl Writers {
             },
         );
         stand(&role, bucket, holding);
+        let searcher = Searcher::build(&node, &bucket.registers, store, &budget)?;
         let publish = PublishTimer::spawn(Arc::clone(&role), node.publish_every);
         let records: Arc<dyn BlobStore> = Arc::clone(store);
         Ok(Self {
@@ -212,6 +212,7 @@ impl Writers {
             membership: Arc::clone(&bucket.membership),
             primaries,
             hold_tries: HOLD_TRIES,
+            searcher,
             closing: Mutex::default(),
             _publish: publish,
         })
@@ -477,8 +478,16 @@ impl Engine for Writers {
         self.get.answer(request.clone())
     }
 
-    fn search(&self, _: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
-        Err(refuse::illegal_state(NO_SEARCH.to_owned()))
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        let index = ask.shard.index.name.as_str();
+        let shard = u32::try_from(ask.shard.id).map_err(|_| refuse::not_held(ask.shard))?;
+        // The reader finds the index by name: the copy's incarnation is
+        // checked first, so a name deleted and created again is not read.
+        let described = self.role.index_info(index).map(|info| info.uuid);
+        if described.as_deref() != Some(ask.shard.index.uuid.as_str()) {
+            return Err(refuse::not_held(ask.shard));
+        }
+        self.searcher.search(index, shard, ask)
     }
 }
 

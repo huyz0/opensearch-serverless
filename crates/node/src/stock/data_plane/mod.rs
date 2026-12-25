@@ -19,6 +19,7 @@ mod fence;
 mod plan;
 mod projection;
 mod report;
+mod search;
 mod writers;
 pub(crate) use writers::Writers;
 

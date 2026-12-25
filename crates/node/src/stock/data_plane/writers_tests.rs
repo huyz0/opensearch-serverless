@@ -278,3 +278,62 @@ fn a_holder_the_state_no_longer_lists_is_revoked_and_its_writes_replayed() {
     assert!(fenced.failure.is_some(), "{fenced:?}");
     assert!(!found(&two.writers, "c"));
 }
+
+fn match_all() -> oss_transport::actions::search_shard::Source {
+    oss_transport::actions::search_shard::Source {
+        query: None,
+        from: 0,
+        size: 10,
+        min_score: None,
+        terminate_after: 0,
+        timeout_millis: None,
+        track_total_hits_up_to: None,
+        fetch_source: None,
+        aggregations: Vec::new(),
+        pipelines: Vec::new(),
+    }
+}
+
+#[test]
+fn a_replica_searches_what_its_primary_published() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    assert!(write(&one.writers, "a").failure.is_none());
+    assert!(write(&one.writers, "b").failure.is_none());
+    let info = one.writers.role.index_info(INDEX).unwrap();
+    one.writers.role.refresh(&info, 0).unwrap();
+    let source = match_all();
+    let shard = copy(&state, false).shard;
+    let ask = super::super::super::shard_actions::SearchAsk {
+        shard: &shard,
+        source: &source,
+        now_millis: 0,
+    };
+    for searcher in [&one.writers, &two.writers] {
+        let answer = searcher.search(&ask).unwrap();
+        assert_eq!(answer.top().total, 2);
+        assert!(answer.bytes() > 0, "its bytes are reserved");
+        let mut ids: Vec<String> = answer
+            .rows(&[0, 1])
+            .unwrap()
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(answer.rows(&[2]).is_err(), "no third hit");
+    }
+    // Another incarnation of the name is not read.
+    let mut other = shard.clone();
+    other.index.uuid = "another".into();
+    let ask = super::super::super::shard_actions::SearchAsk {
+        shard: &other,
+        source: &source,
+        now_millis: 0,
+    };
+    assert!(two.writers.search(&ask).is_err());
+}

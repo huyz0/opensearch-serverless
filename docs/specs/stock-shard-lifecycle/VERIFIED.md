@@ -44,3 +44,9 @@
 2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- stock::` (202 pass) and clippy with `-D warnings` clean.
 
 - AC-17: the five writers tests pass over the in-process S3 emulator. They were seen red six ways: with the fence's holding left out of the writers' standing, with a kept close not owed, with a promotion that does not hold the shard, with the assigned-primary gate removed (a replica get took the head), with no revocation of a departed holder, with owed closes tried at every wake, and with every holder treated as departed (a listed holder revoked). After a takeover the old writer's write is refused and never reaches the new one. `the_lease_renews_when_due_and_lets_go_through_its_releaser` passes with the holding flag asserted.
+
+## Part 2b-3c
+
+2026-12-25, on the branch of its PR.
+
+- AC-18: `a_replica_searches_what_its_primary_published` passes over the in-process S3 emulator (`cargo test -p oss-node --all-features --lib -- stock::data_plane::writers`, 6 pass). It was seen red with the incarnation check removed.

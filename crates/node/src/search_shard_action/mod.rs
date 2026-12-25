@@ -9,7 +9,7 @@
 //! fencing: see ADR 0057.
 
 mod answer_value;
-mod convert;
+pub(crate) mod convert;
 mod histogram;
 mod local;
 mod multi;
