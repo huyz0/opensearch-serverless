@@ -1,0 +1,152 @@
+//! Transport TLS as the security plugin runs it (docs/specs/stock-transport-tls), for a stock
+//! member joining a cluster that runs the plugin: every channel is TLS with a certificate both
+//! ways, an accepted peer's requests are let through only when its certificate names a node of
+//! the cluster, and every request this member sends names its cluster in the header the
+//! plugin's own nodes send.
+
+use std::io;
+use std::net::{SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::time::Instant;
+
+use oss_transport::secure::{ChannelSecurity, Secured, Security};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, Connection, ServerConnection};
+
+mod config;
+pub mod nodes;
+mod session;
+#[cfg(test)]
+mod test_certs;
+
+pub use config::Pems;
+pub use nodes::NodeNames;
+
+/// The header naming the sender's cluster on every request between nodes.
+pub const REMOTE_CLUSTER_HEADER: &str = "_opendistro_security_remotecn";
+
+/// The node OID the plugin looks for when `plugins.security.cert.oid` is not set.
+pub const DEFAULT_NODE_OID: &str = "1.2.3.4.5.5";
+
+/// What a member read from its settings.
+#[derive(Debug, Clone)]
+pub struct TlsSettings {
+    /// Its certificate, key and trusted CAs.
+    pub pems: Pems,
+    /// `plugins.security.nodes_dn`.
+    pub nodes_dn: Vec<String>,
+    /// `plugins.security.cert.oid`.
+    pub node_oid: String,
+    /// Whether a server's certificate must name the address connected to.
+    pub verify_hostname: bool,
+    /// The cluster's name.
+    pub cluster: String,
+}
+
+/// The member's transport TLS.
+pub struct StockTls {
+    configs: config::Configs,
+    nodes: NodeNames,
+    node_oid: String,
+    headers: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for StockTls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StockTls")
+            .field("nodes", &self.nodes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StockTls {
+    /// Builds it.
+    ///
+    /// # Errors
+    ///
+    /// A certificate, key or CA that does not read, or a node name pattern that does not
+    /// compile, named.
+    pub fn new(settings: &TlsSettings) -> Result<Self, String> {
+        Ok(Self {
+            configs: config::build(&settings.pems, settings.verify_hostname)?,
+            nodes: NodeNames::new(&settings.nodes_dn)?,
+            // ALLOC: once at start.
+            node_oid: settings.node_oid.clone(),
+            // ALLOC: one header, once at start.
+            headers: vec![(REMOTE_CLUSTER_HEADER.to_owned(), settings.cluster.clone())],
+        })
+    }
+
+    /// For the member's transport server and client.
+    #[must_use]
+    pub fn security(self) -> Security {
+        Security(Arc::new(self))
+    }
+
+    /// The check of an accepted peer whose leaf certificate is `leaf`.
+    fn check_of(&self, leaf: Option<&[u8]>) -> nodes::NodeCheck {
+        let principal = leaf.and_then(oss_x500::principal::of_certificate);
+        let node = principal.as_deref().is_some_and(|p| self.nodes.matches(p))
+            || leaf.is_some_and(|der| nodes::carries_oid(der, &self.node_oid));
+        if !node {
+            let shown = principal.as_deref().unwrap_or_default();
+            oss_obs::warn!(
+                "transport peer is not a node of the cluster",
+                principal = shown
+            );
+        }
+        nodes::NodeCheck { principal, node }
+    }
+}
+
+fn tls_error(e: rustls::Error) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e)
+}
+
+impl ChannelSecurity for StockTls {
+    fn accept(&self, stream: &TcpStream, deadline: Instant) -> io::Result<Secured> {
+        let mut tls = Connection::Server(
+            ServerConnection::new(Arc::clone(&self.configs.server)).map_err(tls_error)?,
+        );
+        session::handshake(&mut tls, stream, deadline)?;
+        let leaf = tls
+            .peer_certificates()
+            .and_then(|c| c.first())
+            // ALLOC: the peer's certificate, once per accepted channel.
+            .map(|c| c.as_ref().to_vec());
+        let check = self.check_of(leaf.as_deref());
+        let (read, write) = session::halves(tls, stream)?;
+        Ok(Secured {
+            read: Box::new(read),
+            write: Box::new(write),
+            authorize: Box::new(check),
+        })
+    }
+
+    fn connect(
+        &self,
+        stream: &TcpStream,
+        peer: SocketAddr,
+        deadline: Instant,
+    ) -> io::Result<Secured> {
+        let name = ServerName::IpAddress(peer.ip().into());
+        let mut tls = Connection::Client(
+            ClientConnection::new(Arc::clone(&self.configs.client), name).map_err(tls_error)?,
+        );
+        session::handshake(&mut tls, stream, deadline)?;
+        let (read, write) = session::halves(tls, stream)?;
+        Ok(Secured {
+            read: Box::new(read),
+            write: Box::new(write),
+            // Answers on a channel this member opened come from the peer it chose.
+            authorize: Box::new(nodes::NodeCheck {
+                principal: None,
+                node: true,
+            }),
+        })
+    }
+
+    fn request_headers(&self) -> &[(String, String)] {
+        &self.headers
+    }
+}

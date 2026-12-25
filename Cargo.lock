@@ -2408,6 +2408,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-stock-tls"
+version = "0.1.0"
+dependencies = [
+ "oss-mem",
+ "oss-obs",
+ "oss-transport",
+ "oss-x500",
+ "rcgen",
+ "regex",
+ "rustls",
+ "x509-parser",
+]
+
+[[package]]
 name = "oss-stock-wire"
 version = "0.1.0"
 dependencies = [

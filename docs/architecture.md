@@ -104,6 +104,9 @@ graph TD
     oss-stock-cluster-state --> oss-transport
     oss-stock-coordination --> oss-transport
     oss-stock-engine --> oss-transport
+    oss-stock-tls --> oss-obs
+    oss-stock-tls --> oss-transport
+    oss-stock-tls --> oss-x500
     oss-stock-wire --> oss-transport
     oss-testkit
     oss-transport --> oss-mem

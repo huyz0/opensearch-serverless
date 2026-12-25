@@ -66,6 +66,7 @@ LAYERS = {
     "oss-stock-cluster-state": (2, "stock"),
     "oss-stock-coordination": (2, "stock"),
     "oss-stock-wire": (2, "stock"),
+    "oss-stock-tls": (2, "stock"),
     "oss-stock-allocation": (2, "stock"),
     "oss-stock-engine": (3, "stock"),
     "oss-node": (5, "root"),
