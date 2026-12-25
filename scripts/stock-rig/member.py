@@ -2,7 +2,7 @@
 """A Rust stock member's run against the rig: join, publications, a manager
 failover, leave (docs/specs/stock-member AC-6).
 
-  member.py [--publications 1000] [--binary target/debug/oss-node]
+  member.py [--publications 1000] [--binary target/debug/oss-node] [--intruder]
 
 Needs a rig that is up (`rig.py up --nodes 3`, `--dist bundle` for k-NN and
 ISM) and the node binary built with the `stock` feature:
@@ -18,6 +18,10 @@ on transport port 19310, and checks, printing each step:
 - once publications stop, the member's applied state version and UUID equal
   the manager's (read from the member's stop log);
 - after `SIGTERM` the member exits 0 and leaves `_cat/nodes` within 15 s.
+
+With a rig up with `--security`, the member runs transport TLS with the rig's
+certificate for `rust-1`; `--intruder` instead starts a member the nodes do not
+list and checks it never joins and logs the refusal.
 
 The stopped Java node stays down; `rig.py down` stops the rest. Exits 1 on the
 first failed check.
@@ -111,19 +115,23 @@ def wait(what, check, deadline_s):
 class Member:
     """The member process and the lines it logs."""
 
-    def __init__(self, binary):
+    def __init__(self, binary, name=MEMBER, certs=None):
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "OSS_NODE_COORDINATION": "stock",
             "OSS_CLUSTER": cluster.CLUSTER,
-            "OSS_NODE_ID": MEMBER,
+            "OSS_NODE_ID": name,
             "OSS_TRANSPORT_ADDR": f"127.0.0.1:{MEMBER_PORT}",
             "OSS_DISCOVERY_SEED_HOSTS": ",".join(
                 f"127.0.0.1:{cluster.TRANSPORT_BASE + i}" for i in range(3)
             ),
         }
+        tls = []
+        if certs:
+            import security
+            tls = security.member_args(certs, name)
         self.proc = subprocess.Popen(
-            [binary], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+            [binary, *tls], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
         )
         self.lines = []
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -175,7 +183,9 @@ def run(publications, binary):
         fail(f"only {len(ports)} Java nodes run")
     if not Path(binary).is_file():
         fail(f"no node binary at {binary}")
-    member = Member(binary)
+    member = Member(binary, certs=state.get("certs"))
+    if state.get("certs"):
+        step("transport TLS on: the member holds CN=rust-1 from the rig's CA")
     try:
         started = time.monotonic()
         wait("the member in _cat/nodes", lambda: MEMBER in node_names(ports), 60)
@@ -258,12 +268,42 @@ def run(publications, binary):
             member.proc.kill()
 
 
+def intruder(binary, watch_s=20):
+    """A member whose certificate the nodes' `nodes_dn` does not list never joins, and its
+    log names the refusal the nodes sent (docs/specs/stock-transport-tls AC-6)."""
+    state = rig.load_state()
+    if not state or not state.get("certs"):
+        fail("needs a rig up with --security")
+    ports = live_ports(state)
+    member = Member(binary, name="intruder", certs=state["certs"])
+    try:
+        end = time.monotonic() + watch_s
+        while time.monotonic() < end:
+            if "intruder" in node_names(ports):
+                fail("the intruder joined")
+            time.sleep(0.5)
+        refusal = [l for l in list(member.lines) if "nodes_dn" in l]
+        if not refusal:
+            fail("the intruder's log names no nodes_dn refusal: " + "\n".join(member.lines[-10:]))
+        step(f"the intruder stayed out for {watch_s} s; its log: {refusal[0][:300]}")
+        member.stop()
+        step("ok")
+    finally:
+        if member.proc.poll() is None:
+            member.proc.kill()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--publications", type=int, default=1000)
     parser.add_argument("--binary", default=str(rig.REPO / "target" / "debug" / "oss-node"))
+    parser.add_argument("--intruder", action="store_true",
+                        help="with --security: a member outside nodes_dn is refused, and says so")
     args = parser.parse_args()
-    run(args.publications, args.binary)
+    if args.intruder:
+        intruder(args.binary)
+    else:
+        run(args.publications, args.binary)
 
 
 if __name__ == "__main__":

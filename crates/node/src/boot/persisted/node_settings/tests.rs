@@ -275,3 +275,35 @@ fn a_node_attribute_is_read_as_stock_sets_it() {
     // An attribute the node does not read is no unread-setting warning.
     assert!(!s.unread().iter().any(|k| k.starts_with("node.attr.")));
 }
+
+// docs/specs/stock-transport-tls AC-7
+#[test]
+fn a_node_that_does_not_read_the_transport_tls_keys_starts_and_names_them_unread() {
+    let args: Vec<String> = vec!["-Ecluster.name=c".to_owned()];
+    let s = NodeSettings::load(&Inputs {
+        args: &args,
+        env: Vec::new(),
+        file: Some((
+            "opensearch.yml".to_owned(),
+            "plugins.security.ssl.transport.pemcert_filepath: node.pem\n\
+             plugins.security.nodes_dn: [\"CN=a,O=b\", \"CN=c\"]\n\
+             plugins.security.ssl.http.enabled: false\n"
+                .to_owned(),
+        )),
+        is_persisted: &none,
+        is_node_local: &transport_tls_key,
+    })
+    .unwrap();
+    let _ = s.get("OSS_CLUSTER");
+    assert_eq!(
+        s.unread(),
+        [
+            "plugins.security.nodes_dn",
+            "plugins.security.ssl.transport.pemcert_filepath"
+        ]
+    );
+    assert_eq!(
+        s.warnings(),
+        ["[plugins.security.ssl.http.enabled] is ignored: this node does not use it"]
+    );
+}

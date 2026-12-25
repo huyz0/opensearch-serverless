@@ -6,7 +6,7 @@ The protocol front: HTTP/2 over clear text (`h2c`) and HTTP/2 with HTTP/1.1 over
 Listeners, TLS configuration, HTTP/2 connection and stream limits, the request and response translation, and the memory charge for all of it.
 
 ## Depends on
-`oss-mem` (the budget the front charges at start). `oss-rest` and `oss-testkit` only in tests.
+`oss-mem` (the budget the front charges at start), `oss-x500` (a client certificate's subject printed as Java prints it). `oss-rest` and `oss-testkit` only in tests.
 
 ## Entry points
 `src/lib.rs`:

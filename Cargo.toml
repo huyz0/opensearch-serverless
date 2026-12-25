@@ -6,6 +6,8 @@ resolver = "2"
 members = [
     "crates/types",
     "crates/anomaly",
+    "crates/x500",
+    "crates/stock-tls",
     "crates/mem",
     "crates/obs",
     "crates/ml",
@@ -77,6 +79,8 @@ oss-obs = { path = "crates/obs" }
 oss-ml = { path = "crates/ml" }
 oss-query = { path = "crates/query" }
 oss-edge = { path = "crates/edge" }
+oss-x500 = { path = "crates/x500" }
+oss-stock-tls = { path = "crates/stock-tls" }
 oss-testkit = { path = "crates/testkit" }
 oss-blob = { path = "crates/blob" }
 oss-state = { path = "crates/state" }

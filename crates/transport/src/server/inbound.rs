@@ -14,6 +14,7 @@ use crate::channel::Inbound;
 use crate::error::WireError;
 use crate::exception::RemoteException;
 use crate::frame::{FixedHeader, PING};
+use crate::secure::Halves;
 use crate::version::WireVersion;
 
 pub(super) fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
@@ -80,19 +81,48 @@ fn bound(timeout: std::time::Duration) -> Option<std::time::Duration> {
     (!timeout.is_zero()).then_some(timeout)
 }
 
-fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
+/// The channel's halves: the socket's own, or wrapped by the server's
+/// security, whose handshake runs here within the handshake timeout.
+fn halves(stream: TcpStream, config: &super::ServerConfig) -> std::io::Result<Halves> {
+    let Some(security) = &config.security else {
+        return Halves::plain(stream);
+    };
+    let within = bound(config.handshake_timeout).unwrap_or(HANDSHAKE_WITHOUT_BOUND);
+    let deadline = std::time::Instant::now()
+        .checked_add(within)
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let secured = security.0.accept(&stream, deadline)?;
+    Ok(Halves::of(stream, secured))
+}
+
+/// How long a wrapped channel's own handshake may take when the server sets
+/// no handshake timeout: a peer that never finishes it holds a thread.
+const HANDSHAKE_WITHOUT_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn serve_channel(stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
     let config = &shared.config;
-    let Ok(write_half) = stream.try_clone() else {
+    let _ = stream.set_write_timeout(Some(config.write_timeout));
+    let _ = stream.set_read_timeout(bound(config.handshake_timeout));
+    let Ok(Halves {
+        read: mut reader,
+        write,
+        authorize,
+    }) = halves(stream, config)
+    else {
         return;
     };
-    let _ = write_half.set_write_timeout(Some(config.write_timeout));
-    let writer = Arc::new(Mutex::new(write_half));
-    let _ = stream.set_read_timeout(bound(config.handshake_timeout));
+    let writer = Arc::new(Mutex::new(write));
     let mut seen = false;
     loop {
-        let inbound = shared
-            .reader
-            .read(&mut stream, |header, _| precheck(header));
+        let inbound = shared.reader.read(&mut reader, |header, variable| {
+            precheck(header)?;
+            match &authorize {
+                Some(check) if header.status.is_request() && !header.status.is_handshake() => {
+                    check.check(&variable.action, &variable.request_headers)
+                }
+                _ => Ok(()),
+            }
+        });
         let inbound = match inbound {
             Ok(Some(inbound)) => inbound,
             Ok(None) | Err(_) => return,
@@ -101,7 +131,10 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
             // A Java peer makes the TCP handshake on its connection's first
             // channel only; any whole frame shows the channel is the wire.
             seen = true;
-            let _ = stream.set_read_timeout(bound(config.idle_timeout));
+            let _ = writer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .set_read_timeout(bound(config.idle_timeout));
         }
         if let Inbound::Frame(frame) = &inbound {
             config.traffic.received(frame.header.wire_bytes());

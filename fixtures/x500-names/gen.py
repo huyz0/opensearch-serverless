@@ -86,3 +86,28 @@ raw_cases = {
 }
 if len(sys.argv)>1:
     for k,v in raw_cases.items(): print(k, name_raw(v).hex())
+
+# Extra cases for the security plugin's principal (`principal.tsv`): keywords Java's
+# X500Principal.toString() names that getName() prints as OIDs, values it quotes, and
+# multi-valued RDNs in an order LdapName's Rdn re-sorts.
+OIDS.update({'SURNAME':'2.5.4.4','GIVENNAME':'2.5.4.42','INITIALS':'2.5.4.43','GENERATION':'2.5.4.44','DNQ':'2.5.4.46','IP':'1.3.6.1.4.1.42.2.11.2.1'})
+principal_cases = {
+ 'p_surname_given': [[('SURNAME','utf8','Doe')],[('GIVENNAME','utf8','Jane')],[('INITIALS','utf8','JD')],[('GENERATION','utf8','III')]],
+ 'p_dnq_ip': [[('DNQ','printable','q1')],[('IP','ia5','10.0.0.1')]],
+ 'p_multi_unsorted': [[('O','utf8','z'),('CN','utf8','a')]],
+ 'p_multi_same_type': [[('CN','utf8','b'),('CN','utf8','a')]],
+ 'p_multi_case': [[('ou','utf8','x'),('CN','utf8','y')]] if False else [[('UID','utf8','u'),('CN','utf8','c'),('DC','ia5','d')]],
+ 'p_multi_three_oid': [[('1.2.3.4','utf8','x'),('CN','utf8','c')]],
+ 'p_quote_mid': [[('CN','utf8','a"b')]],
+ 'p_space_mid': [[('CN','utf8','a b  c')]],
+ 'p_plus_eq': [[('CN','utf8','a+b=c')]],
+ 'p_semicolon': [[('CN','utf8','a;b')],[('O','utf8','x,y')]],
+ 'p_angle': [[('CN','utf8','<a>')]],
+ 'p_backslash': [[('CN','utf8','a\\b')]],
+ 'p_node_typical': [[('DC','ia5','com')],[('DC','ia5','example')],[('O','utf8','Example Com Inc.')],[('OU','utf8','Example Com Inc. Root CA')],[('CN','utf8','node-0.example.com')]],
+ 'p_hash_mid': [[('CN','utf8','a#b')]],
+ 'p_trail_hash': [[('CN','utf8','ab#')]],
+ 'p_email_printable': [[('EMAIL','ia5','n@x.io')],[('SERIAL','printable','7')],[('CN','utf8','n')]],
+}
+if len(sys.argv)>2:
+    for k,v in principal_cases.items(): print(k, name(v).hex())

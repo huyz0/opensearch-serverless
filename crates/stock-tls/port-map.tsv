@@ -1,0 +1,8 @@
+rust_path	kind	java_source	note
+src/lib.rs	port	src/main/java/org/opensearch/security/ssl/transport/SecuritySSLNettyTransport.java@3.10.0.0	the transport TLS handlers, with SSLConfig and the PEM settings of SecuritySSLSettings
+src/session.rs	new		one rustls session read and written from two threads; Netty does this in its SslHandler on one event loop
+src/nodes.rs	port	src/main/java/org/opensearch/security/transport/DefaultInterClusterRequestEvaluator.java@3.10.0.0	with WildcardMatcher and the refusals of SecurityRequestHandler and SecuritySSLRequestHandler
+src/config.rs	port	src/main/java/org/opensearch/security/ssl/DefaultSecurityKeyStore.java@3.10.0.0	the PEM certificate, key and trusted CAs, and the server certificate check with hostname verification on or off
+src/nodes_tests.rs	new		tests of the node check against the plugin's rules
+src/session_tests.rs	new		tests of the duplex session: 16 MiB both ways through a key update
+src/test_certs.rs	new		a throwaway CA and certificates for the tests

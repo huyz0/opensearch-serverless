@@ -28,6 +28,7 @@ mod nodes;
 mod placement;
 mod rest;
 mod shard_actions;
+mod tls;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -116,7 +117,11 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         .map_err(|e| format!("memory: {e}"))?;
     let budget = MemoryBudget::new(&budget);
     let (events, inbox) = sync_channel(INBOX);
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let client_config = ClientConfig {
+        security: config.tls.clone(),
+        ..ClientConfig::default()
+    };
+    let client = Arc::new(Client::new(client_config, budget.clone()));
     // The bind names its port, so the node describes itself before binding.
     let me = config.local(config.bind);
     let mut handlers = handlers::handlers(&events, QUEUED_BYTES);
@@ -148,6 +153,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     // most of them; one closed drops the connection, and the node with it.
     server_config.handshake_timeout = std::time::Duration::ZERO;
     server_config.idle_timeout = std::time::Duration::ZERO;
+    server_config.security = config.tls.clone();
     let server = Server::bind(config.bind, server_config, budget, handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
     let bucket = match &config.data {

@@ -9,13 +9,13 @@
 //! out its deadline. The server hands out at most `max_deferred` at once;
 //! past that a handler is told none is left and answers as it would have.
 
-use std::net::TcpStream;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use super::Shared;
 use super::reply::respond;
 use crate::exception::RemoteException;
+use crate::secure::ChannelWriter;
 use crate::stream::Output;
 use crate::version::WireVersion;
 
@@ -33,7 +33,7 @@ pub const MAX_DEFERRED: usize = 4_096;
 /// are closed and an answer goes nowhere.
 pub struct Later {
     shared: Weak<Shared>,
-    writer: Arc<Mutex<TcpStream>>,
+    writer: Arc<Mutex<ChannelWriter>>,
     request_id: i64,
     action: String,
     version: WireVersion,
@@ -82,7 +82,7 @@ impl Later {
         if sent.is_err() {
             // The peer is gone or stuck; its reader notices and ends the channel.
             let stream = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            let _ = stream.shutdown();
         }
     }
 }
@@ -125,7 +125,7 @@ impl Defer<'_> {
 /// [`MAX_DEFERRED`].
 pub(super) fn later_for(
     shared: &Arc<Shared>,
-    writer: &Arc<Mutex<TcpStream>>,
+    writer: &Arc<Mutex<ChannelWriter>>,
     request_id: i64,
     action: &str,
     version: WireVersion,

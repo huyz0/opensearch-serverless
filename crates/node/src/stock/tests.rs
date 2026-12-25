@@ -233,6 +233,7 @@ fn member(manager: &Manager) -> Running {
         bind: SocketAddr::from(([127, 0, 0, 1], free_port())),
         seeds: vec![format!("127.0.0.1:{}", manager.manager().address.port)],
         coordination: CoordinationSettings::default(),
+        tls: None,
         placement: super::placement::Placement::default(),
         data: None,
     };
@@ -452,6 +453,7 @@ fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
         bind: SocketAddr::from(([127, 0, 0, 1], free_port())),
         seeds: vec![format!("127.0.0.1:{}", manager.manager().address.port)],
         coordination: CoordinationSettings::default(),
+        tls: None,
         placement: super::placement::Placement::parse("hybrid", "").unwrap(),
         data: Some(std::sync::Arc::new(data)),
     };

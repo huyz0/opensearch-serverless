@@ -41,6 +41,8 @@ pub(crate) struct MemberConfig {
     pub(crate) seeds: Vec<String>,
     /// The discovery and fault-detection settings, the Java's defaults.
     pub(crate) coordination: CoordinationSettings,
+    /// The transport's TLS, when the security plugin's settings turn it on.
+    pub(crate) tls: Option<oss_transport::secure::Security>,
     /// The storage modes served and the attributes announced.
     pub(crate) placement: super::placement::Placement,
     /// The serverless node configuration its writers commit with, when the
@@ -53,8 +55,8 @@ impl MemberConfig {
     ///
     /// # Errors
     ///
-    /// A transport address that does not parse, no seed host, or no
-    /// randomness for the node's ids.
+    /// A transport address that does not parse, no seed host, no
+    /// randomness for the node's ids, or transport TLS settings refused.
     pub(crate) fn read(settings: &NodeSettings) -> Result<Self, String> {
         let get = |name: &str| settings.get(name).filter(|v| !v.trim().is_empty());
         let bind: SocketAddr = get("OSS_TRANSPORT_ADDR")
@@ -79,6 +81,8 @@ impl MemberConfig {
         }
         let id = random_id()?;
         let ephemeral = random_id()?;
+        let cluster = get("OSS_CLUSTER").unwrap_or_else(|| DEFAULT_CLUSTER.to_owned());
+        let tls = super::tls::read(settings, &cluster)?;
         let placement = super::placement::Placement::read(settings)?;
         let data = if placement.serves() {
             // The lease and the write log are keyed by the node's name, so a
@@ -91,13 +95,14 @@ impl MemberConfig {
             None
         };
         Ok(Self {
-            cluster: get("OSS_CLUSTER").unwrap_or_else(|| DEFAULT_CLUSTER.to_owned()),
+            cluster,
             name: get("OSS_NODE_ID").unwrap_or_else(|| id.clone()),
             id,
             ephemeral,
             bind,
             seeds,
             coordination: CoordinationSettings::default(),
+            tls,
             placement,
             data,
         })

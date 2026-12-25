@@ -37,6 +37,7 @@ graph TD
     oss-doc --> oss-ext
     oss-doc --> oss-rest
     oss-edge --> oss-mem
+    oss-edge --> oss-x500
     oss-ext
     oss-ext-grpc --> oss-ext
     oss-ext-native --> oss-ext
@@ -75,6 +76,7 @@ graph TD
     oss-node -.-> oss-state
     oss-node -.-> oss-stock-cluster-state
     oss-node -.-> oss-stock-coordination
+    oss-node -.-> oss-stock-tls
     oss-node -.-> oss-stock-wire
     oss-node -.-> oss-transport
     oss-node --> oss-types
@@ -103,6 +105,9 @@ graph TD
     oss-stock-cluster-state --> oss-transport
     oss-stock-coordination --> oss-transport
     oss-stock-engine --> oss-transport
+    oss-stock-tls --> oss-obs
+    oss-stock-tls --> oss-transport
+    oss-stock-tls --> oss-x500
     oss-stock-wire --> oss-transport
     oss-testkit
     oss-transport --> oss-mem
@@ -118,6 +123,7 @@ graph TD
     oss-writer --> oss-quorum-log
     oss-writer --> oss-rest
     oss-writer --> oss-types
+    oss-x500
     oss-xmldsig
 ```
 <!-- crate-map:end -->

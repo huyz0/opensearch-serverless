@@ -1,0 +1,19 @@
+[package]
+name = "oss-x500"
+description = "opensearch-serverless: certificate subject names printed as Java prints them, for the edge's client certificates and the stock transport's node certificates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+x509-parser = { version = "0.17", default-features = false }
+
+[dev-dependencies]
+# Test-only: certificates to read a subject from.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+
+[lints]
+workspace = true

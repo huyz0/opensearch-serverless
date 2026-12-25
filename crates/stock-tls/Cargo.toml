@@ -1,0 +1,25 @@
+[package]
+name = "oss-stock-tls"
+description = "opensearch-serverless: transport TLS as the security plugin runs it, for a stock member joining a cluster that runs the plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-transport = { workspace = true }
+oss-x500 = { workspace = true }
+oss-obs = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+x509-parser = { version = "0.17", default-features = false }
+regex = { workspace = true }
+
+[dev-dependencies]
+oss-mem = { workspace = true }
+# Test-only: a throwaway CA and node certificates.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+
+[lints]
+workspace = true
