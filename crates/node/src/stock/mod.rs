@@ -59,8 +59,9 @@ impl Running {
         self.server.address()
     }
 
-    /// The manager followed and the last version applied.
-    pub(crate) fn view(&self) -> (Option<String>, Option<i64>) {
+    /// The manager followed, and the version and UUID of the last state
+    /// applied.
+    pub(crate) fn view(&self) -> (Option<String>, Option<i64>, Option<String>) {
         let view = self.driver.view();
         let view = view
             .lock()
@@ -68,6 +69,7 @@ impl Running {
         (
             view.leader.as_ref().map(|l| l.name.clone()),
             view.applied_version,
+            view.applied_uuid.clone(),
         )
     }
 
@@ -149,11 +151,12 @@ impl Profile for Member {
             running.stop();
             return ExitCode::FAILURE;
         }
-        let (leader, version) = running.view();
+        let (leader, version, uuid) = running.view();
         oss_obs::info!(
             "stock member stopping",
             leader = leader.as_deref().unwrap_or(""),
-            applied_version = version.unwrap_or(-1)
+            applied_version = version.unwrap_or(-1),
+            state_uuid = uuid.as_deref().unwrap_or("")
         );
         running.stop();
         ExitCode::SUCCESS

@@ -91,6 +91,8 @@ pub(crate) struct View {
     pub(crate) leader: Option<DiscoveryNode>,
     /// The version of the last state applied.
     pub(crate) applied_version: Option<i64>,
+    /// The UUID of the last state applied.
+    pub(crate) applied_uuid: Option<String>,
 }
 
 /// The running driver; dropping it stops the thread.
@@ -284,10 +286,16 @@ impl Run {
                 manager_known,
                 ..
             } => {
-                self.view
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .applied_version = Some(version);
+                let uuid = follower
+                    .applier()
+                    .committed()
+                    .filter(|state| state.version == version)
+                    // ALLOC: one state UUID per applied state.
+                    .map(|state| state.state_uuid.clone());
+                let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
+                view.applied_version = Some(version);
+                view.applied_uuid = uuid;
+                drop(view);
                 oss_obs::debug!(
                     "stock state applied",
                     version = version,
