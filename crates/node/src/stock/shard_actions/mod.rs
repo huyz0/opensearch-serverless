@@ -1,6 +1,7 @@
 //! The shard-level actions a Java coordinator sends the node holding a
 //! copy of a `hybrid` or `ebs` shard: the primary's bulk, a document get,
-//! a shard's multi-get and the search phases (spec
+//! a shard's multi-get, the search phases and a broadcast's shard refresh
+//! and flush (spec
 //! `docs/specs/stock-shard-actions`).
 //!
 //! Each handler decodes the stock request with `oss-stock-wire`, checks it
@@ -17,6 +18,7 @@
 
 mod aggs;
 mod aggs_tree;
+mod broadcast;
 mod contexts;
 mod read;
 pub(crate) mod refuse;
@@ -25,7 +27,7 @@ mod write;
 
 use std::sync::Arc;
 
-use oss_stock_wire::bulk::actions::{BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
+use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
 use oss_stock_wire::get::actions::{GET_SHARD, MGET_SHARD};
 #[cfg(test)]
 use oss_stock_wire::search::actions::{CAN_MATCH, FETCH_ID, FREE_CONTEXT, QUERY};
@@ -95,6 +97,24 @@ pub(crate) trait Shards: Send + Sync {
     /// The shard refusing the search: a query it cannot run is an
     /// `IllegalArgumentException` or `QueryShardException` naming it.
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException>;
+
+    /// Makes every write the shard acknowledged before the call searchable
+    /// on every copy, as a stock refresh of the primary and its replicas
+    /// does, before it returns.
+    ///
+    /// Until the engines implement it, a refresh is refused by name, which
+    /// fails that shard in the broadcast's answer.
+    ///
+    /// # Errors
+    ///
+    /// The shard refusing the refresh.
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        // ALLOC: one message per refused request.
+        Err(refuse::unsupported(format!(
+            "a refresh of [{}][{}] is not served on this node yet",
+            shard.index.name, shard.id
+        )))
+    }
 }
 
 /// One shard's query phase, as the engines run it.
@@ -186,11 +206,16 @@ impl Shards for NoShards {
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         Err(refuse::not_held(ask.shard))
     }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        Err(refuse::not_held(shard))
+    }
 }
 
 /// The actions [`add`] serves, by name.
 #[cfg(test)]
-pub(crate) const ACTIONS: [&str; 8] = [
+pub(crate) const ACTIONS: [&str; 11] = [
+    BULK_SHARD,
     BULK_SHARD_PRIMARY,
     BULK_SHARD_REPLICA,
     GET_SHARD,
@@ -199,12 +224,26 @@ pub(crate) const ACTIONS: [&str; 8] = [
     FETCH_ID,
     CAN_MATCH,
     FREE_CONTEXT,
+    broadcast::REFRESH_SHARD,
+    broadcast::FLUSH_SHARD,
 ];
 
 /// Adds the shard-level actions' handlers, answering from `shards`.
 pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
     let primary: Arc<dyn Handler> = Arc::new(write::Primary::new(Arc::clone(&shards)));
     handlers.insert(BULK_SHARD_PRIMARY.to_owned(), primary);
+    handlers.insert(
+        BULK_SHARD.to_owned(),
+        Arc::new(write::Reroute::new(Arc::clone(&shards))),
+    );
+    handlers.insert(
+        broadcast::REFRESH_SHARD.to_owned(),
+        Arc::new(broadcast::Refresh::new(Arc::clone(&shards))),
+    );
+    handlers.insert(
+        broadcast::FLUSH_SHARD.to_owned(),
+        Arc::new(broadcast::Flush::new(Arc::clone(&shards))),
+    );
     handlers.insert(BULK_SHARD_REPLICA.to_owned(), Arc::new(write::Replica));
     handlers.insert(
         GET_SHARD.to_owned(),
@@ -248,6 +287,8 @@ mod aggs_tests;
 #[cfg(test)]
 #[path = "aggs_bucket_tests.rs"]
 mod aggs_bucket_tests;
+#[cfg(test)]
+mod broadcast_tests;
 
 #[cfg(test)]
 #[path = "contexts_tests.rs"]

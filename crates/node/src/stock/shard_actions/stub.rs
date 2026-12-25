@@ -48,6 +48,8 @@ struct Inner {
     short_rows: bool,
     /// The aggregation results each search answers.
     aggregations: Vec<oss_reader::aggs::partial::Partial>,
+    /// The shards refreshed, in order.
+    refreshes: Vec<ShardId>,
 }
 
 /// A search's result: every document, best first by a falling score.
@@ -147,6 +149,11 @@ impl Stub {
         self.inner.lock().unwrap().searches.clone()
     }
 
+    /// The shards the engine was asked to refresh.
+    pub(super) fn refreshes(&self) -> Vec<ShardId> {
+        self.inner.lock().unwrap().refreshes.clone()
+    }
+
     /// The bulks the writer was asked to apply.
     pub(super) fn bulks(&self) -> Vec<BulkRequest<'static>> {
         self.inner.lock().unwrap().bulks.clone()
@@ -177,6 +184,11 @@ impl Stub {
 }
 
 impl Shards for Stub {
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        self.inner.lock().unwrap().refreshes.push(shard.clone());
+        Ok(())
+    }
+
     fn copy(&self, shard: &ShardId) -> Option<Copy> {
         (shard.index.name == self.index && shard.index.uuid == self.uuid && shard.id == self.shard)
             .then(|| self.copy.clone())
