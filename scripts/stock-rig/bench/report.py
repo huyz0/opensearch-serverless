@@ -13,6 +13,7 @@ COLUMNS = (
     ("search p50 ms", 14),
     ("search p99 ms", 14),
     ("qps", 8),
+    ("errors", 6),
     ("answers", 12),
 )
 
@@ -42,6 +43,7 @@ class Row:
         self.p99_ms = None
         self.qps = None
         self.answers = None
+        self.errors = None
 
     def skip(self, why):
         self.skipped = why
@@ -49,7 +51,7 @@ class Row:
 
     def cells(self):
         if self.skipped:
-            return [self.index, self.via, "-", "-", "-", "-", "-", "-"]
+            return [self.index, self.via] + ["-"] * (len(COLUMNS) - 2)
 
         def num(v, fmt):
             return "-" if v is None else format(v, fmt)
@@ -62,6 +64,7 @@ class Row:
             num(self.p50_ms, ".1f"),
             num(self.p99_ms, ".1f"),
             num(self.qps, ",.0f"),
+            num(self.errors, ","),
             self.answers or "-",
         ]
 

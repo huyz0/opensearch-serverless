@@ -9,7 +9,9 @@ category, an integer price, a date and a status. The queries cover what the
 Rust reader serves and the shard wire carries (match, bool with a filter, a
 range, a sort, terms and date_histogram aggregations) and are answered the same
 way by any correct engine: they are compared on hit totals and buckets, which
-do not depend on score ties or shard placement.
+do not depend on score ties or shard placement. Searches are sent with
+`request_cache=false`: Java's shard request cache would answer repeated
+`size: 0` searches from memory, which the hybrid engine has no twin of.
 """
 import json
 import random
@@ -37,8 +39,14 @@ def vocabulary():
     return [f"w{i:04d}" for i in range(WORDS)]
 
 
-def _zipf_weights(n, s=1.1):
-    return [1.0 / ((rank + 1) ** s) for rank in range(n)]
+def _zipf_cum_weights(n, s=1.1):
+    """Cumulative Zipf weights, built once: `choices` with `weights=` would
+    rebuild the running total on every call."""
+    total, out = 0.0, []
+    for rank in range(n):
+        total += 1.0 / ((rank + 1) ** s)
+        out.append(total)
+    return out
 
 
 class Corpus:
@@ -48,13 +56,13 @@ class Corpus:
         self.size = size
         self.seed = seed
         self.words = vocabulary()
-        self.weights = _zipf_weights(WORDS)
+        self.cum_weights = _zipf_cum_weights(WORDS)
 
     def documents(self):
         """(id, source) for every document, in id order."""
         rng = random.Random(self.seed)
         for i in range(self.size):
-            title = " ".join(rng.choices(self.words, self.weights, k=rng.randint(4, 12)))
+            title = " ".join(rng.choices(self.words, cum_weights=self.cum_weights, k=rng.randint(4, 12)))
             yield f"d{i}", {
                 "title": title,
                 "category": CATEGORIES[rng.randrange(len(CATEGORIES))],
@@ -104,8 +112,16 @@ def query(template, rng, words):
         low = rng.randint(1, 9_000)
         body = {"query": {"range": {"price": {"gte": low, "lt": low + 500}}}, "size": 0}
     elif template == "terms_agg":
+        low = rng.randint(1, 8_000)
         body = {
-            "query": {"term": {"status": rng.choice(STATUSES)}},
+            "query": {
+                "bool": {
+                    "filter": [
+                        {"term": {"status": rng.choice(STATUSES)}},
+                        {"range": {"price": {"gte": low, "lt": low + 2_000}}},
+                    ]
+                }
+            },
             "aggs": {"by_category": {"terms": {"field": "category", "size": 50}}},
             "size": 0,
         }
@@ -121,6 +137,9 @@ def query(template, rng, words):
     return body
 
 
+WARMUP_SEED = 12
+
+
 def queries(count, seed=11):
     """`count` (template, body) pairs, the templates in turn."""
     rng = random.Random(seed)
@@ -128,16 +147,26 @@ def queries(count, seed=11):
     return [(TEMPLATES[i % len(TEMPLATES)], query(TEMPLATES[i % len(TEMPLATES)], rng, words)) for i in range(count)]
 
 
+def is_error(key):
+    return bool(key) and key[0] == "error"
+
+
 def answer_key(response):
-    """What two engines must agree on for one query: the total and the
-    aggregation buckets (key and count). Scores, ids under ties and timings
-    are left out."""
-    if not isinstance(response, dict) or "hits" not in response:
+    """What two engines must agree on for one query: the total, the hits'
+    sort values (the same under id ties), the aggregation buckets (key and
+    count), and that no shard failed or timed out. Scores, ids under ties and
+    timings are left out. A response that is no complete answer is an error
+    key."""
+    if not isinstance(response, dict) or not isinstance(response.get("hits"), dict):
         return ("error", str(response)[:200])
-    total = response["hits"]["total"]
-    total = total["value"] if isinstance(total, dict) else total
+    shards = response.get("_shards") or {}
+    if shards.get("failed") or response.get("timed_out"):
+        return ("error", f"partial: {shards.get('failed')} shards failed, timed_out {response.get('timed_out')}")
+    total = response["hits"].get("total")
+    total = total.get("value") if isinstance(total, dict) else total
+    sorts = tuple(tuple(h.get("sort") or ()) for h in response["hits"].get("hits", []) if "sort" in h)
     aggs = []
     for name, agg in sorted((response.get("aggregations") or {}).items()):
         buckets = agg.get("buckets", [])
         aggs.append((name, tuple((str(b.get("key")), b.get("doc_count")) for b in buckets)))
-    return (total, tuple(aggs))
+    return (total, sorts, tuple(aggs))

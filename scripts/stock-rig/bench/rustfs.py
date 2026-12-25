@@ -37,7 +37,8 @@ UNSIGNED = "UNSIGNED-PAYLOAD"
 
 
 def fetch(cache_dir, url=URL, sha=SHA256):
-    """The verified zip in `cache_dir`, downloaded when it is not there."""
+    """The verified zip in `cache_dir`, downloaded when it is not there. A
+    cached zip of another hash is refused, naming the file to delete."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     path = cache_dir / url.rsplit("/", 1)[1]
@@ -47,29 +48,25 @@ def fetch(cache_dir, url=URL, sha=SHA256):
         with urllib.request.urlopen(url, timeout=60) as resp, open(partial, "wb") as out:
             shutil.copyfileobj(resp, out, dist.CHUNK)
         os.replace(partial, path)
-    dist.verify(path, sha)
+    try:
+        dist.verify(path, sha)
+    except dist.HashMismatch as e:
+        raise dist.HashMismatch(f"{e} (delete it to download again)") from None
     return path
 
 
-def install(cache_dir):
-    """The path of the `rustfs` binary, extracted once from the verified zip;
-    the zip is verified on every call."""
+def install(cache_dir, run_dir):
+    """The `rustfs` binary, extracted afresh under `run_dir` from the zip
+    verified on this call, so no binary from an earlier run is trusted."""
     archive = fetch(cache_dir)
-    binary = Path(cache_dir) / "rustfs-1.0.6" / "rustfs"
-    if binary.is_file():
-        return binary
-    tmp = binary.parent.with_name(".rustfs-1.0.6.tmp")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True)
-    with zipfile.ZipFile(archive) as z:
-        member = z.getinfo("rustfs")
-        with z.open(member) as src, open(tmp / "rustfs", "wb") as out:
-            shutil.copyfileobj(src, out, dist.CHUNK)
-    os.chmod(tmp / "rustfs", 0o755)
-    if binary.parent.exists():
-        shutil.rmtree(binary.parent)
-    os.replace(tmp, binary.parent)
+    target = Path(run_dir) / "rustfs-bin"
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    binary = target / "rustfs"
+    with zipfile.ZipFile(archive) as z, z.open("rustfs") as src, open(binary, "wb") as out:
+        shutil.copyfileobj(src, out, dist.CHUNK)
+    os.chmod(binary, 0o755)
     return binary
 
 
@@ -85,13 +82,18 @@ def signing_key(secret, date, region, service="s3"):
     return _hmac(k, "aws4_request")
 
 
-def authorization(method, path, query, headers, payload_hash, access, secret, amz_date, region=REGION):
-    """The SigV4 `Authorization` header value for one request; `headers` are
-    (lowercase name, value) pairs, all of them signed."""
+def canonical_request(method, path, query, headers, payload_hash):
+    """(canonical request, signed header names) of SigV4; `headers` are
+    (name, value) pairs with distinct names, all of them signed."""
     ordered = sorted((k.lower(), v.strip()) for k, v in headers)
     canonical_headers = "".join(f"{k}:{v}\n" for k, v in ordered)
     signed = ";".join(k for k, _ in ordered)
-    canonical = "\n".join([method, path, query, canonical_headers, signed, payload_hash])
+    return "\n".join([method, path, query, canonical_headers, signed, payload_hash]), signed
+
+
+def authorization(method, path, query, headers, payload_hash, access, secret, amz_date, region=REGION):
+    """The SigV4 `Authorization` header value for one request."""
+    canonical, signed = canonical_request(method, path, query, headers, payload_hash)
     scope = f"{amz_date[:8]}/{region}/s3/aws4_request"
     to_sign = "\n".join(
         ["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()]
@@ -122,10 +124,14 @@ class RustFs:
             "RUSTFS_CONSOLE_ENABLE": "false",
         }
         self.log = open(self.data_dir.parent / "rustfs.log", "wb")
-        self.proc = subprocess.Popen(
-            [str(binary), str(self.data_dir)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-        )
+        try:
+            self.proc = subprocess.Popen(
+                [str(binary), str(self.data_dir)], env=env, stdout=self.log, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+            )
+        except OSError:
+            self.log.close()
+            raise
 
     def create_bucket(self, bucket, deadline_s=30):
         """Creates `bucket`, retrying while RustFS starts (refused or 503)."""

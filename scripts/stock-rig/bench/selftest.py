@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
+import bench  # noqa: E402
 import corpus  # noqa: E402
 import dist  # noqa: E402
 import report  # noqa: E402
@@ -44,6 +45,9 @@ def corpus_checks():
     check("same queries on every run", q1 == q2)
     check("every template used", {t for t, _ in q1} == set(corpus.TEMPLATES))
     check("totals tracked exactly", all(body["track_total_hits"] is True for _, body in q1))
+    check("the warm-up queries are not the measured ones", corpus.queries(30, seed=corpus.WARMUP_SEED) != q1)
+    terms = [json.dumps(b, sort_keys=True) for t, b in corpus.queries(600) if t == "terms_agg"]
+    check("terms_agg bodies mostly distinct", len(set(terms)) > len(terms) * 9 // 10)
     try:
         corpus.query("nope", None, [])
         check("an unknown template is refused", False)
@@ -66,7 +70,39 @@ def answer_checks():
     other = json.loads(json.dumps(base))
     other["hits"]["total"]["value"] = 8
     check("the total matters", corpus.answer_key(base) != corpus.answer_key(other))
-    check("an error is no answer", corpus.answer_key({"error": "x"})[0] == "error")
+    check("an error is no answer", corpus.is_error(corpus.answer_key({"error": "x"})))
+    partial = json.loads(json.dumps(base))
+    partial["_shards"] = {"total": 3, "failed": 1}
+    check("a shard failure is no answer", corpus.is_error(corpus.answer_key(partial)))
+    partial = json.loads(json.dumps(base))
+    partial["timed_out"] = True
+    check("a timed-out search is no answer", corpus.is_error(corpus.answer_key(partial)))
+    check("hits without a total do not raise", corpus.answer_key({"hits": {}})[0] is None)
+    a = {"hits": {"total": {"value": 2}, "hits": [{"_id": "x", "sort": [9]}, {"_id": "y", "sort": [5]}]}}
+    b = {"hits": {"total": {"value": 2}, "hits": [{"_id": "z", "sort": [9]}, {"_id": "y", "sort": [5]}]}}
+    c = {"hits": {"total": {"value": 2}, "hits": [{"_id": "x", "sort": [9]}, {"_id": "y", "sort": [4]}]}}
+    check("ids under sort ties do not matter", corpus.answer_key(a) == corpus.answer_key(b))
+    check("a sort value matters", corpus.answer_key(a) != corpus.answer_key(c))
+
+
+def compare_checks():
+    ok, err = (1, (), ()), ("error", "x")
+    check("the stock index through Java is the reference", bench.compare([ok], None, True) == "reference")
+    check("no reference is not called one", bench.compare([ok], None, False) == "no reference")
+    check("equal answers", bench.compare([ok, ok], [ok, ok], False) == "equal")
+    check("a differing answer is counted", bench.compare([ok, err], [ok, ok], False) == "1 differ")
+    failures = []
+
+    def work(i):
+        if i == 1:
+            raise RuntimeError("boom")
+
+    try:
+        bench.run_threads(3, work)
+        failures.append("no raise")
+    except RuntimeError:
+        pass
+    check("a failed thread fails the phase", not failures)
 
 
 def report_checks():
@@ -83,6 +119,7 @@ def report_checks():
             pass
     done = report.Row("stock", "java")
     done.docs, done.docs_per_s, done.p50_ms, done.p99_ms, done.qps, done.answers = 50_000, 12345.6, 1.24, 9.87, 400.2, "reference"
+    done.errors = 0
     skipped = report.Row("hybrid", "rust").skip("no Rust REST (M2-E)")
     out = report.table([done, skipped], ["header"])
     lines = out.splitlines()
@@ -100,6 +137,16 @@ def sigv4_checks():
         "the signing key equals AWS's example",
         key.hex() == "f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d",
     )
+    # The oss-blob signer's canonical request test (its distinct headers).
+    canonical, signed = rustfs.canonical_request(
+        "PUT", "/b/k", "", [("X-Amz-Date", "d"), ("host", "h"), ("content-length", "5"), ("if-none-match", "*")], "p"
+    )
+    check(
+        "the canonical request equals oss-blob's",
+        canonical == "PUT\n/b/k\n\ncontent-length:5\nhost:h\nif-none-match:*\nx-amz-date:d\n\n"
+        "content-length;host;if-none-match;x-amz-date\np"
+        and signed == "content-length;host;if-none-match;x-amz-date",
+    )
     auth = rustfs.authorization(
         "PUT", "/b", "", [("X-Amz-Date", "20260101T000000Z"), ("Host", "h")], "p", "AK", "SK", "20260101T000000Z"
     )
@@ -116,18 +163,19 @@ def rustfs_hash_checks():
         planted = Path(tmp) / rustfs.URL.rsplit("/", 1)[1]
         planted.write_bytes(b"not the vendor zip")
         try:
-            rustfs.install(tmp)
+            rustfs.install(tmp, Path(tmp) / "run")
             check("a RustFS zip of another hash is refused", False)
         except dist.HashMismatch as e:
             check("the refusal names the expected hash", rustfs.SHA256 in str(e))
         except Exception as e:  # noqa: BLE001 - any other outcome is a failed check
             check(f"a RustFS zip of another hash is refused by its hash, not by {type(e).__name__}", False)
-        check("nothing extracted from a refused zip", not (Path(tmp) / "rustfs-1.0.6").exists())
+        check("nothing extracted from a refused zip", not (Path(tmp) / "run").exists())
 
 
 def main():
     corpus_checks()
     answer_checks()
+    compare_checks()
     report_checks()
     sigv4_checks()
     rustfs_hash_checks()

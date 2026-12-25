@@ -44,6 +44,13 @@ BUCKET = "oss-stock-bench"
 HYBRID_MARKER = "index.routing.allocation.require.oss_storage_hybrid"
 
 
+def decode(raw):
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw.decode(errors="replace")
+
+
 class Client:
     """One keep-alive HTTP connection; not shared between threads."""
 
@@ -51,25 +58,25 @@ class Client:
         host, port = addr.rsplit(":", 1)
         self.conn = http.client.HTTPConnection(host, int(port), timeout=timeout)
 
-    def call(self, method, path, body=None):
-        headers = {}
-        data = None
-        if body is not None:
-            if isinstance(body, str):
-                data, headers["Content-Type"] = body.encode(), "application/x-ndjson"
-            else:
-                data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    def send(self, method, path, data=None, content_type="application/json"):
+        """(status, raw body) of one request whose body is already bytes."""
+        headers = {"Content-Type": content_type} if data is not None else {}
         try:
             self.conn.request(method, path, body=data, headers=headers)
             resp = self.conn.getresponse()
-            raw = resp.read()
+            return resp.status, resp.read()
         except (OSError, http.client.HTTPException):
             self.conn.close()
             raise
-        try:
-            return resp.status, json.loads(raw)
-        except ValueError:
-            return resp.status, raw.decode(errors="replace")
+
+    def call(self, method, path, body=None):
+        data, content_type = None, "application/json"
+        if isinstance(body, str):
+            data, content_type = body.encode(), "application/x-ndjson"
+        elif body is not None:
+            data = json.dumps(body).encode()
+        status, raw = self.send(method, path, data, content_type)
+        return status, decode(raw)
 
     def close(self):
         self.conn.close()
@@ -81,7 +88,7 @@ def answers_http(addr):
         status, _ = c.call("GET", "/")
         c.close()
         return status == 200
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return False
 
 
@@ -118,6 +125,8 @@ def create_index(java, name, shards, hybrid, stock_replicas):
         )
     else:
         settings["number_of_replicas"] = stock_replicas
+        # Keeps the stock index off Rust nodes once they carry the data role.
+        settings["index.routing.allocation.exclude.oss_storage_hybrid"] = "true"
     status, body = c.call("PUT", f"/{name}", {"settings": settings, "mappings": corpus.MAPPING})
     c.close()
     if status != 200:
@@ -125,9 +134,10 @@ def create_index(java, name, shards, hybrid, stock_replicas):
 
 
 def wait_ready(java, name, timeout_s):
-    """None once the index is at least yellow, else why it is not."""
+    """None once every copy of the index is started (green), so no recovery
+    runs during the load, else why it is not."""
     c = Client(java, timeout=timeout_s + 10)
-    status, body = c.call("GET", f"/_cluster/health/{name}?wait_for_status=yellow&timeout={timeout_s}s")
+    status, body = c.call("GET", f"/_cluster/health/{name}?wait_for_status=green&timeout={timeout_s}s")
     c.close()
     if status == 200 and not body.get("timed_out"):
         return None
@@ -138,20 +148,22 @@ def wait_ready(java, name, timeout_s):
 
 def index_phase(addr, name, docs, batch, clients):
     """(docs per second to searchable, documents counted) for one load."""
-    bodies = corpus.Corpus(docs).bulk_bodies(name, batch)
+    # ALLOC: the whole corpus as encoded bulk bodies (about 10 MB at 50,000
+    # documents), built before the clock starts so it times the cluster.
+    bodies = iter([body.encode() for _, body in corpus.Corpus(docs).bulk_bodies(name, batch)])
     lock = threading.Lock()
     failures = []
 
     def work(_):
         c = Client(addr)
         try:
-            while True:
+            while not failures:
                 with lock:
-                    item = next(bodies, None)
-                if item is None:
+                    body = next(bodies, None)
+                if body is None:
                     return
-                n, body = item
-                status, resp = c.call("POST", "/_bulk", body)
+                status, raw = c.send("POST", "/_bulk", body, "application/x-ndjson")
+                resp = decode(raw)
                 if status != 200 or not isinstance(resp, dict) or resp.get("errors"):
                     failures.append((status, str(resp)[:300]))
                     return
@@ -175,15 +187,19 @@ def index_phase(addr, name, docs, batch, clients):
     return docs / elapsed, counted
 
 
-def search_phase(addr, name, bodies, clients, warmup):
-    """(latencies in ms, answer keys by query position, seconds) of one pass of
-    `bodies` from `clients` threads, after a warm-up pass of `warmup` queries."""
+def search_phase(addr, name, bodies, warmup, clients):
+    """(latencies in ms of the answered queries, answer keys by query position,
+    seconds) of one pass of `bodies` from `clients` threads, after a warm-up
+    pass of `warmup`, which are other queries. Bodies are encoded before the
+    clock starts and answers decoded after it stops; the request cache is off."""
+    path = f"/{name}/_search?request_cache=false"
     c = Client(addr)
-    for _, body in bodies[:warmup]:
-        c.call("POST", f"/{name}/_search", body)
+    for _, body in warmup:
+        c.call("POST", path, body)
     c.close()
+    encoded = [json.dumps(body).encode() for _, body in bodies]
     latencies = [None] * len(bodies)
-    keys = [None] * len(bodies)
+    raws = [None] * len(bodies)
     cursor = iter(range(len(bodies)))
     lock = threading.Lock()
 
@@ -196,49 +212,67 @@ def search_phase(addr, name, bodies, clients, warmup):
                 if i is None:
                     return
                 start = time.perf_counter()
-                status, resp = c.call("POST", f"/{name}/_search", bodies[i][1])
+                raws[i] = c.send("POST", path, encoded[i])
                 latencies[i] = (time.perf_counter() - start) * 1000
-                keys[i] = corpus.answer_key(resp) if status == 200 else ("status", status, str(resp)[:200])
         finally:
             c.close()
 
     began = time.monotonic()
     run_threads(clients, work)
-    return latencies, keys, time.monotonic() - began
+    seconds = time.monotonic() - began
+    keys = [
+        corpus.answer_key(decode(raw)) if status == 200 else ("error", f"status {status}: {raw[:200]!r}")
+        for status, raw in raws
+    ]
+    answered = [ms for ms, key in zip(latencies, keys) if not corpus.is_error(key)]
+    return answered, keys, seconds
 
 
-def compare(keys, reference):
-    if reference is None:
+def compare(keys, reference, is_reference):
+    """The answers cell: `reference` for the stock index through a Java node,
+    else how many answers differ from it."""
+    if is_reference:
         return "reference"
+    if reference is None:
+        return "no reference"
     differ = [i for i, (a, b) in enumerate(zip(keys, reference)) if a != b]
     return "equal" if not differ else f"{len(differ)} differ"
 
 
-def measure(row, addr, java, args, bodies, reference):
-    """Fills `row` from one fresh index; (row, answer keys or None)."""
+def measure(row, addr, java, args, bodies, warmup, reference):
+    """Fills `row` from one fresh index; (row, answer keys or None). Any
+    failure of the row skips it with the reason; the other rows still run."""
     name = f"bench-{row.index}"
-    create_index(java, name, args.shards, row.index == "hybrid", args.stock_replicas)
+    is_reference = row.index == "stock" and row.via == "java"
     try:
+        create_index(java, name, args.shards, row.index == "hybrid", args.stock_replicas)
         why = wait_ready(java, name, args.ready_timeout)
         if why:
             if row.index == "hybrid":
                 why += "; needs a Rust node that holds hybrid shards (M2-A data role, M2-C shard lifecycle)"
             return row.skip(why), None
-        try:
-            row.docs_per_s, row.docs = index_phase(addr, name, args.docs, args.batch, args.clients)
-        except (RuntimeError, OSError) as e:
-            return row.skip(f"indexing failed: {e}"), None
-        latencies, keys, seconds = search_phase(addr, name, bodies, args.clients, args.warmup)
-        row.p50_ms = report.percentile(latencies, 50)
-        row.p99_ms = report.percentile(latencies, 99)
-        row.qps = len(bodies) / seconds
-        row.answers = compare(keys, reference)
+        row.docs_per_s, row.docs = index_phase(addr, name, args.docs, args.batch, args.clients)
+        latencies, keys, seconds = search_phase(addr, name, bodies, warmup, args.clients)
+        row.errors = sum(1 for k in keys if corpus.is_error(k))
+        if is_reference and row.errors:
+            first = next(k for k in keys if corpus.is_error(k))
+            return row.skip(f"{row.errors} queries failed on the reference, so it compares nothing: {first[1]}"), None
+        if latencies:
+            row.p50_ms = report.percentile(latencies, 50)
+            row.p99_ms = report.percentile(latencies, 99)
+        row.qps = len(latencies) / seconds
+        row.answers = compare(keys, reference, is_reference)
         return row, keys
+    except Exception as e:  # noqa: BLE001 - a row's failure is its reason
+        return row.skip(f"{type(e).__name__}: {e}"), None
     finally:
         if not args.keep:
-            c = Client(java)
-            c.call("DELETE", f"/{name}")
-            c.close()
+            try:
+                c = Client(java)
+                c.call("DELETE", f"/{name}")
+                c.close()
+            except (OSError, http.client.HTTPException) as e:
+                print(f"bench: could not delete {name}: {e}", flush=True)
 
 
 def java_node(state):
@@ -260,15 +294,14 @@ def joined(java, node_id, deadline_s):
     return False
 
 
-def start_rust(args, java, nodes, home):
-    """(Rust HTTP address or None, why not, things to stop)."""
+def start_rust(args, java, nodes, home, stops):
+    """(Rust HTTP address or None, why not). Each process it starts goes
+    onto `stops` as it starts, so the caller stops it whatever fails later."""
     binary = Path(args.binary)
     if not binary.is_file():
-        return None, (
-            f"no node binary at {binary}; cargo build --release -p oss-node --all-features --bin oss-node"
-        ), []
-    store = rustfs.RustFs(rustfs.install(home / "rustfs-dist"), home / "bench" / "rustfs-data")
-    stops = [store.stop]
+        return None, f"no node binary at {binary}; cargo build --release -p oss-node --all-features --bin oss-node"
+    store = rustfs.RustFs(rustfs.install(home / "rustfs-dist", home / "bench"), home / "bench" / "rustfs-data")
+    stops.insert(0, store.stop)
     store.create_bucket(BUCKET)
     env = rust_node.environment(store.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes)
     node = rust_node.RustNode(binary, env)
@@ -276,11 +309,11 @@ def start_rust(args, java, nodes, home):
     if not joined(java, rust_node.NODE_ID, 60):
         state = "exited" if not node.running() else "runs"
         tail = node.problems()[-3:] or node.lines[-3:]
-        return None, f"the Rust node did not join in 60 s ({state}): {tail}", stops
+        return None, f"the Rust node did not join in 60 s ({state}): {tail}"
     addr = f"127.0.0.1:{rust_node.HTTP_PORT}"
     if not answers_http(addr):
-        return None, f"the Rust node joined but {addr} does not answer HTTP (REST coordinator, M2-E)", stops
-    return addr, None, stops
+        return None, f"the Rust node joined but {addr} does not answer HTTP (REST coordinator, M2-E)"
+    return addr, None
 
 
 def main():
@@ -309,13 +342,17 @@ def main():
     rust_desc = "none (--rust none)"
     try:
         if args.rust == "start":
-            rust_addr, rust_why, stops = start_rust(args, java, nodes, rig.rig_home())
+            try:
+                rust_addr, rust_why = start_rust(args, java, nodes, rig.rig_home(), stops)
+            except Exception as e:  # noqa: BLE001 - the Rust rows say why
+                rust_addr, rust_why = None, f"starting RustFS or the Rust node failed: {type(e).__name__}: {e}"
             rust_desc = f"{rust_node.NODE_ID} at {rust_addr}" if rust_addr else f"{rust_node.NODE_ID}: {rust_why}"
         elif args.rust != "none":
             rust_addr = args.rust if answers_http(args.rust) else None
             rust_why = None if rust_addr else f"{args.rust} does not answer HTTP"
             rust_desc = args.rust
         bodies = corpus.queries(args.queries)
+        warmup = corpus.queries(args.warmup, seed=corpus.WARMUP_SEED)
         rows = []
         reference = None
         for index in ("stock", "hybrid"):
@@ -329,14 +366,15 @@ def main():
                     row.skip(rust_why)
                     continue
                 print(f"bench: {index} via {via}", flush=True)
-                _, keys = measure(row, java if via == "java" else rust_addr, java, args, bodies, reference)
+                _, keys = measure(row, java if via == "java" else rust_addr, java, args, bodies, warmup, reference)
                 if index == "stock" and via == "java" and keys is not None:
                     reference = keys
         header = [
             f"stock M2 bench, {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M}Z, provisional (one sandbox machine)",
             f"corpus {args.docs:,} docs in bulks of {args.batch:,}, {args.queries} queries after {args.warmup} warm-up, "
             f"{args.clients} clients; {args.shards} shards; stock {args.stock_replicas} replica(s), "
-            f"hybrid auto_expand_replicas 0-all on RustFS 1.0.6 (loopback)",
+            f"hybrid auto_expand_replicas 0-all on RustFS 1.0.6 (loopback); request cache off; "
+            "p50/p99/qps over answered queries",
             f"rig: {nodes} Java 3.10.0 nodes; Rust node: {rust_desc}",
             "",
         ]
