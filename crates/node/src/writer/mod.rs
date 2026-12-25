@@ -10,6 +10,7 @@ mod apply_group;
 mod bounded;
 mod buckets;
 pub(crate) mod capacity;
+mod close;
 mod committers;
 #[cfg(feature = "reader")]
 mod configure;
@@ -90,6 +91,7 @@ pub use capacity::{
     EVICT_AFTER_MILLIS, EVICT_HEADROOM_PERCENT, MAX_SHARDS, PINNED_INDEXES,
     SETTINGS as CAPACITY_SETTINGS, ShardCap, ShardCapStats,
 };
+pub use close::Closed;
 pub use committers::{Fate, MAX_LOOKS, MAX_RELEASED, ReleasedLook, ReleasedStats};
 pub use dead_log_pass::{
     DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, OwnCover, REAPERS,

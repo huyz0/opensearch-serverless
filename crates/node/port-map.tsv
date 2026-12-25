@@ -361,6 +361,7 @@ src/writer/packs.rs	new		the node's pack settings and its one pack writer, made 
 src/snapshot_restore_aliases.rs	new		the alias step of a restore (ADR 0065); the Java shell makes the matching change on its own branch
 src/writer/gate.rs	new		the publish gate: node-wide, or one a shard when packs are on; the shell holds one lock for the pass
 src/writer/bounded.rs	new		the pass's bounded scoped threads; the shell publishes from its reconciler thread
+src/writer/close.rs	new		letting go of one held shard on purpose with its head given back, as a stock member does when the manager moves the copy away; the Java serverless shell lets go only when it sleeps, hands over or loses its lease
 src/writer/publish_pass.rs	new		the publish pass split out of the writer role: due shards published at once when packs are on
 src/writer/pressure.rs	new		the pass writes pressed shards' staged commits early or publishes them in full; the shell has no staging
 src/usage_metrics.rs	new		the Prometheus text route over the usage ledger, the memory pools and the search gate; the Java shell has no metrics route
@@ -1529,3 +1530,26 @@ src/stock/data_plane/report.rs	port	server/src/main/java/org/opensearch/cluster/
 src/stock/data_plane/engine.rs	new		the engine port behind the copies held, the no-bucket engine that fails each by name, and the refused peer recovery; the Java opens IndexShard over its local store
 src/stock/data_plane/tests.rs	new		tests of the data plane over recorded 3.10.0 states with a scripted engine and manager
 src/stock/data_plane/support.rs	new		what the data plane's tests run on: recorded states with copies placed on the member, a scripted engine and a recording manager
+src/stock/data_plane/projection.rs	new		the index descriptors the serverless engines read on a stock member, projected read-only from the applied state's catalog views through the pluggable catalog register home; the Java serverless shell keeps them in the bucket
+src/stock/data_plane/projection_tests.rs	new		tests of the projected descriptors: layout, generations, refused writes, split settings, failed records, listing
+src/stock/rest/mod.rs	new		the member's HTTP routes: local reads answered from the applied state, everything else forwarded; the Java's RestController for a node with no role
+src/stock/rest/listen.rs	new		the member's HTTP listener on serverless.node.http_addr; the Java's HttpServerTransport
+src/stock/rest/json.rs	new		the JSON writers the local reads use, Jackson's number forms included; the Java writes through XContentBuilder
+src/stock/rest/java_order.rs	port	java.base java/util/HashMap.java	the order a HashMap<String, _> filled from empty iterates in, so bodies list keys as a Java node does
+src/stock/rest/params.rs	port	server/src/main/java/org/opensearch/rest/RestRequest.java@3.10.0	strict boolean and comma-list parameters (paramAsBoolean, Strings.splitStringByCommaToArray)
+src/stock/rest/resolve.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	plain index names only for a local read; patterns, aliases, exclusions and date math refused by name
+src/stock/rest/tests.rs	new		the member's routes over HTTP with a counting forward
+src/stock/rest/health/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	request parsing as RestClusterHealthAction.fromRequest, waits as getWaitCount and prepareResponse, over the applied state only
+src/stock/rest/health/compute.rs	port	server/src/main/java/org/opensearch/cluster/health/ClusterStateHealth.java@3.10.0	cluster, index and shard health from the routing table (ClusterIndexHealth, ClusterShardHealth)
+src/stock/rest/health/compute_tests.rs	new		health of recorded 3.10.0 states
+src/stock/rest/health/render.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/ClusterHealthResponse.java@3.10.0	the response's XContent, human fields before raw ones
+src/stock/rest/state/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/state/TransportClusterStateAction.java@3.10.0	request parsing as RestClusterStateAction, buildResponse's filter, the metadata-version wait; metadata and customs refused by name
+src/stock/rest/state/render.rs	port	server/src/main/java/org/opensearch/cluster/ClusterState.java@3.10.0	toXContent for blocks, nodes, routing_table and routing_nodes (RoutingNodes' grouping)
+src/stock/rest/state/shard.rs	port	server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java@3.10.0	ShardRouting, RecoverySource and UnassignedInfo XContent; a failure refused by name
+src/stock/rest/state/tests.rs	new		the local state against Java's rendering of recorded 3.10.0 states
+src/stock/no_manager.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	the state applied on becoming a candidate (clusterStateWithNoClusterManagerBlock) with the block NoClusterManagerBlockService names
+src/stock/rest/view.rs	new		the applied state as the HTTP front reads it: without the manager while the member follows none
+src/stock/data_plane/bucket.rs	new		a stock member's object store, node write log and bucket node lease, built from the serverless boot builders with the catalog in the projection; the Java serverless shell's node keeps its lease through its own membership
+src/stock/data_plane/bucket_tests.rs	new		tests of the member's bucket: the lease enrolled under the stock ids, inherited epochs, renewal when due
+src/stock/data_plane/fence.rs	new		when a stock member renews its bucket node lease: only while it follows a manager whose applied state lists it; lets go of its shards otherwise
+src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only while listed and following, let go once, revoked leases

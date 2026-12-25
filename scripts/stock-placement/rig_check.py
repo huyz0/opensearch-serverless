@@ -26,8 +26,11 @@ step:
 The stopped Java node stays down; `rig.py down` stops the rest.
 """
 import argparse
+import atexit
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -82,7 +85,11 @@ def start_member(binary, storage):
     popen = subprocess.Popen
 
     def with_storage(args, env, **kw):
-        return popen(args, env={**env, "OSS_NODE_STOCK_STORAGE": storage}, **kw)
+        # A member serving a mode writes to an object store: a fresh fs root.
+        root = tempfile.mkdtemp(prefix="stock-member-")
+        atexit.register(shutil.rmtree, root, True)
+        extra = {"OSS_NODE_STOCK_STORAGE": storage, "OSS_STORE": "fs", "OSS_FS_ROOT": root}
+        return popen(args, env={**env, **extra}, **kw)
 
     m.subprocess.Popen = with_storage
     try:

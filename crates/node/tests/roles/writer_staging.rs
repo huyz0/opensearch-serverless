@@ -139,3 +139,19 @@ fn a_node_told_to_stop_writes_the_register_of_a_shard_with_a_staged_commit() {
     assert!(register(&c).0 > generation, "retiring publishes in full");
     assert!(logged(&one).is_none());
 }
+
+#[test]
+fn a_closed_shard_writes_its_staged_commit_to_the_register_before_giving_its_head_back() {
+    let c = cluster();
+    let one = staging_node(&c, LONG);
+    let (generation, _) = register(&c);
+    assert_eq!(seq(&write(&one.role, "b")), 1);
+    assert_eq!(one.role.publish_due().published, 1);
+    assert_eq!(register(&c).0, generation, "staged only");
+    assert_eq!(
+        one.role.close_shard("u1", 0),
+        oss_node::writer::Closed::GivenBack
+    );
+    assert!(register(&c).0 > generation, "the register was written");
+    assert!(logged(&one).is_none(), "nothing left for a log replay");
+}

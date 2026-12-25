@@ -63,6 +63,9 @@ pub(crate) struct IndexView {
     pub(crate) open: bool,
     /// Its shard count.
     pub(crate) shards: u32,
+    /// The routing shard count the manager routes ids by: stock keeps it
+    /// on the index metadata, not in its settings.
+    pub(crate) routing_shards: u32,
     /// `index.number_of_replicas`.
     pub(crate) replicas: u32,
     /// `index.auto_expand_replicas`, when set.
@@ -132,6 +135,8 @@ impl IndexView {
             settings_version: index.settings_version,
             open: index.state == 0,
             shards,
+            routing_shards: u32::try_from(index.routing_num_shards)
+                .map_err(|_| format!("routing shards [{}]", index.routing_num_shards))?,
             replicas,
             auto_expand_replicas: index.settings.get(AUTO_EXPAND_KEY).map(str::to_owned),
             primary_terms: by_shard(

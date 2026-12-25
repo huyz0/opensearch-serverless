@@ -2,7 +2,7 @@
 
 use oss_writer::admission::LimiterConfig;
 
-pub(in crate::boot) mod log_window;
+pub(crate) mod log_window;
 
 use super::NodeConfig;
 

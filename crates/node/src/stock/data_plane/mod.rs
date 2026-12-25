@@ -11,8 +11,20 @@
 //! a state whose reports could not be sent is planned again after
 //! [`RETRY`].
 
+mod bucket;
+pub(crate) use bucket::Bucket;
+pub(crate) use fence::Fence;
 mod engine;
+mod fence;
 mod plan;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the serverless engine reads its descriptors through it"
+    )
+)]
+mod projection;
 mod report;
 
 use std::sync::atomic::{AtomicBool, Ordering};
