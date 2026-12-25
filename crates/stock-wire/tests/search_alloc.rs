@@ -3,7 +3,7 @@
 //! left, but each nested level checks against nearly the same bytes. Its
 //! own binary, because the counting allocator is process-wide.
 
-use oss_stock_wire::search::{Explanation, MAX_DEPTH, SearchHits};
+use oss_stock_wire::search::{Explanation, MAX_DEPTH, SearchHits, SearchSource};
 use oss_testkit::{CountingAllocator, PeakWindow, counting_allocator};
 use oss_transport::stream::Input;
 
@@ -67,4 +67,29 @@ fn nested_readers_hold_memory_in_proportion_to_the_input() {
         let _ = SearchHits::read(&mut Input::new(bytes));
     });
     assert!(held < SIZE.saturating_mul(4), "hits held {held} bytes");
+}
+
+/// The 19 option bytes of a highlighter with nothing set.
+const NO_OPTIONS: [u8; 19] = [0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0];
+
+#[test]
+fn a_source_of_tiny_hit_shaping_items_holds_little() {
+    // A source whose highlight declares 40,000 fields of 22 bytes each, then
+    // its docvalue fields: each decodes to hundreds of bytes for its few.
+    let fields = 40_000_u32;
+    let mut source = vec![0, 2, 0, 0, 0, 0, 1];
+    source.extend_from_slice(&NO_OPTIONS);
+    source.extend_from_slice(&[0, 0]);
+    vint(&mut source, fields);
+    for _ in 0..fields {
+        source.extend_from_slice(&NO_OPTIONS);
+        source.extend_from_slice(&[1, b'f', 0, 0]);
+    }
+    source.resize(SIZE, 0);
+    let mut refused = false;
+    let held = peak(&source, |bytes| {
+        refused = SearchSource::read(&mut Input::new(bytes)).is_err();
+    });
+    assert!(held < SIZE.saturating_mul(4), "a source held {held} bytes");
+    assert!(refused, "40,000 highlight fields pass the item cap");
 }

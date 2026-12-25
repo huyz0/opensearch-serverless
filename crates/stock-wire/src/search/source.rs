@@ -4,14 +4,16 @@
 //! Stock writes no length around a source or a query, so each is read field
 //! by field to find its end. `oss_transport::actions::search_shard` already
 //! reads both at 3.10.0 for the part a Rust node runs; what it does not run
-//! is refused by name, and nothing after it is read. The bytes read are kept
+//! is refused by name, and nothing after it is read. The parts that shape
+//! the hits (sort, highlight, stored and docvalue fields) are read with
+//! `Source::read_with`. The bytes read are kept
 //! beside the parsed view, so a message re-encodes byte for byte.
 //!
 //! Ported from 3.10.0's `server/src/main/java/org/opensearch/search/internal/AliasFilter.java`
 //! (the stream constructor and `writeTo`); the source and query readers are
 //! `oss_transport`'s.
 
-use oss_transport::actions::search_shard::{self, Bounds, Node, Refusal, Source};
+use oss_transport::actions::search_shard::{self, Bounds, HitOptions, Node, Refusal, Source};
 use oss_transport::stream::{Input, Output};
 
 use super::context::write_strings;
@@ -36,10 +38,13 @@ fn consumed<'a>(before: &'a [u8], input: &Input<'a>) -> Vec<u8> {
     before[..used].to_vec()
 }
 
-/// A `SearchSourceBuilder`: the part a Rust node runs, and its wire bytes.
+/// A `SearchSourceBuilder`: the part a Rust node runs, the parts that shape
+/// its hits (sort, highlight, stored and docvalue fields), and its wire
+/// bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchSource {
     source: Source,
+    options: HitOptions,
     bytes: Vec<u8>,
 }
 
@@ -52,12 +57,12 @@ impl SearchSource {
     /// # Errors
     ///
     /// [`Error::Unsupported`] for a query `oss_transport`'s writer does not
-    /// encode (anything but match-all), or a source its reader refuses (a
-    /// window past this node's bound).
-    pub fn new(source: &Source) -> Result<Self, Error> {
+    /// encode (anything but match-all, as the query or a highlight query),
+    /// or a source its reader refuses (a window past this node's bound).
+    pub fn new(source: &Source, options: &HitOptions) -> Result<Self, Error> {
         let mut bytes = Vec::new();
         source
-            .write(&mut Output::new(&mut bytes, Bounds::DEFAULT.bytes))
+            .write_with(options, &mut Output::new(&mut bytes, Bounds::DEFAULT.bytes))
             .map_err(refused)?;
         let mut input = Input::new(&bytes);
         let read = Self::read(&mut input)?;
@@ -73,9 +78,10 @@ impl SearchSource {
     /// does not run, or a bound passed (`from` plus `size` past 10,000).
     pub fn read(input: &mut Input<'_>) -> Result<Self, Error> {
         let before = input.rest();
-        let source = Source::read(input, &Bounds::DEFAULT).map_err(refused)?;
+        let (source, options) = Source::read_with(input, &Bounds::DEFAULT).map_err(refused)?;
         Ok(Self {
             source,
+            options,
             bytes: consumed(before, input),
         })
     }
@@ -93,6 +99,11 @@ impl SearchSource {
     /// The part of the source a Rust node runs.
     pub const fn source(&self) -> &Source {
         &self.source
+    }
+
+    /// The sort, highlight, stored and docvalue fields.
+    pub const fn options(&self) -> &HitOptions {
+        &self.options
     }
 
     /// The wire bytes.

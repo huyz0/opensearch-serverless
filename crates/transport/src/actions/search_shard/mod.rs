@@ -10,7 +10,8 @@
 //! The source and query readers serve two wires: the shell's
 //! `ForwardedSearchRequest` and stock 3.10.0's search shard phases
 //! (`oss-stock-wire`, through [`Source::read`] and [`read_query`]), whose
-//! recorded fixtures they must keep reading.
+//! recorded fixtures they must keep reading. Only the stock wire reads the
+//! hit-shaping parts ([`hit_options`]); the forwarded search refuses them.
 
 pub mod aggs;
 mod aggs_answer;
@@ -23,6 +24,7 @@ pub mod aggs_pipeline;
 pub mod aggs_range;
 pub mod aggs_rare;
 pub mod aggs_terms;
+pub mod hit_options;
 mod query;
 mod response;
 mod write;
@@ -36,6 +38,7 @@ pub use aggs_pipeline::{PipelineKind, PipelinePlace, PipelineRequest, SortField}
 pub use aggs_range::{RangeAnswer, RangeAsk, RangeBucketAnswer, RangesRequest};
 pub use aggs_rare::{FILTER_THRESHOLD, RareAnswer, RareKeys, RareRequest};
 pub use aggs_terms::{Keys, Order, OrderSpec, SubAnswer, TermsAnswer, TermsRequest};
+pub use hit_options::HitOptions;
 pub use query::{Limits, Node, Query, Value};
 pub use response::{Hit, MAX_BYTES, Response};
 
@@ -149,7 +152,14 @@ fn not_true(input: &mut Input<'_>, what: &'static str) -> Result<(), Refusal> {
     }
 }
 
-fn source(input: &mut Input<'_>, bounds: &Bounds) -> Result<Source, Refusal> {
+/// Reads a source; `wide` reads the hit-shaping parts, which are otherwise
+/// refused by name.
+fn source(
+    input: &mut Input<'_>,
+    bounds: &Bounds,
+    wide: bool,
+) -> Result<(Source, HitOptions), Refusal> {
+    let mut budget = query::Budget::new(bounds.query);
     let (aggregations, pipelines) = if input.bool("aggregations")? {
         aggs::read_with_pipelines(input)?
     } else {
@@ -164,10 +174,28 @@ fn source(input: &mut Input<'_>, bounds: &Bounds) -> Result<Source, Refusal> {
     } else {
         None
     };
-    none(input, "docvalue_fields")?;
-    none(input, "stored_fields")?;
+    let docvalue_fields = hit_options::part(
+        input,
+        wide,
+        "docvalue_fields",
+        &mut budget,
+        hit_options::docvalue_fields,
+    )?;
+    let stored_fields = hit_options::part(
+        input,
+        wide,
+        "stored_fields",
+        &mut budget,
+        hit_options::stored_fields,
+    )?;
     let from = input.vint("from")?;
-    none(input, "highlight")?;
+    let highlight = hit_options::part(
+        input,
+        wide,
+        "highlight",
+        &mut budget,
+        hit_options::highlight,
+    )?;
     if input.vint("indices_boost")? != 0 {
         return Err(Refusal::Unsupported("indices_boost"));
     }
@@ -177,7 +205,6 @@ fn source(input: &mut Input<'_>, bounds: &Bounds) -> Result<Source, Refusal> {
         None
     };
     none(input, "post_filter")?;
-    let mut budget = query::Budget::new(bounds.query);
     let query = if input.bool("query")? {
         Some(query::node(input, &mut budget)?)
     } else {
@@ -186,7 +213,7 @@ fn source(input: &mut Input<'_>, bounds: &Bounds) -> Result<Source, Refusal> {
     none(input, "rescore")?;
     none(input, "script_fields")?;
     let size = input.vint("size")?;
-    none(input, "sort")?;
+    let sort = hit_options::part(input, wide, "sort", &mut budget, hit_options::sorts)?;
     none(input, "stats")?;
     none(input, "suggest")?;
     let terminate_after = input.vint("terminate_after")?;
@@ -224,7 +251,13 @@ fn source(input: &mut Input<'_>, bounds: &Bounds) -> Result<Source, Refusal> {
     if window > bounds.window {
         return Err(Refusal::TooLarge("from plus size"));
     }
-    Ok(Source {
+    let options = HitOptions {
+        docvalue_fields,
+        stored_fields,
+        highlight,
+        sort,
+    };
+    let source = Source {
         query,
         from,
         size,
@@ -235,7 +268,8 @@ fn source(input: &mut Input<'_>, bounds: &Bounds) -> Result<Source, Refusal> {
         fetch_source,
         aggregations,
         pipelines,
-    })
+    };
+    Ok((source, options))
 }
 
 /// `TimeValue`: a zigzag count and a `TimeUnit` ordinal, as milliseconds.
@@ -263,7 +297,21 @@ impl Source {
     ///
     /// As [`Request::read`].
     pub fn read(input: &mut Input<'_>, bounds: &Bounds) -> Result<Self, Refusal> {
-        source(input, bounds)
+        source(input, bounds, false).map(|(source, _)| source)
+    }
+
+    /// As [`Self::read`], reading the hit-shaping parts (`sort`,
+    /// `highlight`, `stored_fields`, `docvalue_fields`) rather than refusing
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Request::read`], and for what [`hit_options`] does not read.
+    pub fn read_with(
+        input: &mut Input<'_>,
+        bounds: &Bounds,
+    ) -> Result<(Self, HitOptions), Refusal> {
+        source(input, bounds, true)
     }
 }
 
@@ -294,7 +342,7 @@ impl Request {
         let parent = TaskId::read(&mut input)?;
         let index = input.string("an index")?;
         let shard = input.vint("a shard")?;
-        let source = source(&mut input, bounds)?;
+        let (source, _) = source(&mut input, bounds, false)?;
         let index_uuid = input.optional_string("an index uuid")?;
         let now_millis = input.long("now")?;
         input.finish("a forwarded search request")?;
