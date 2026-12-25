@@ -65,7 +65,7 @@ fn refused(check: &NodeCheck, headers: &[(&str, &str)]) -> Option<String> {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
     check
-        .check("cluster:monitor/nodes/info[n]", &headers)
+        .check("cluster:monitor/health", &headers)
         .err()
         .map(|e| {
             assert_eq!(e.kind, Some(ExceptionKind::OpenSearch(68)));

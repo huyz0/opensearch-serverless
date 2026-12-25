@@ -83,7 +83,7 @@ fn bound(timeout: std::time::Duration) -> Option<std::time::Duration> {
 
 /// The channel's halves: the socket's own, or wrapped by the server's
 /// security, whose handshake runs here within the handshake timeout.
-fn halves(stream: &TcpStream, config: &super::ServerConfig) -> std::io::Result<Halves> {
+fn halves(stream: TcpStream, config: &super::ServerConfig) -> std::io::Result<Halves> {
     let Some(security) = &config.security else {
         return Halves::plain(stream);
     };
@@ -91,8 +91,8 @@ fn halves(stream: &TcpStream, config: &super::ServerConfig) -> std::io::Result<H
     let deadline = std::time::Instant::now()
         .checked_add(within)
         .ok_or(std::io::ErrorKind::InvalidInput)?;
-    let secured = security.0.accept(stream, deadline)?;
-    Halves::of(stream, secured)
+    let secured = security.0.accept(&stream, deadline)?;
+    Ok(Halves::of(stream, secured))
 }
 
 /// How long a wrapped channel's own handshake may take when the server sets
@@ -107,7 +107,7 @@ fn serve_channel(stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job
         read: mut reader,
         write,
         authorize,
-    }) = halves(&stream, config)
+    }) = halves(stream, config)
     else {
         return;
     };
@@ -131,7 +131,10 @@ fn serve_channel(stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job
             // A Java peer makes the TCP handshake on its connection's first
             // channel only; any whole frame shows the channel is the wire.
             seen = true;
-            let _ = stream.set_read_timeout(bound(config.idle_timeout));
+            let _ = writer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .set_read_timeout(bound(config.idle_timeout));
         }
         if let Inbound::Frame(frame) = &inbound {
             config.traffic.received(frame.header.wire_bytes());

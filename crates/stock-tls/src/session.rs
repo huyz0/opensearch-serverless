@@ -14,6 +14,8 @@ use rustls::Connection;
 
 /// The most TLS bytes read from the socket at once: one record and its header.
 const RAW_BYTES: usize = 18 * 1024;
+/// The most plaintext the session holds to send; every write drains it at once.
+const SENDABLE_BYTES: usize = 64 * 1024;
 
 /// The session and the socket's write side, shared by both halves.
 pub(crate) struct Shared {
@@ -28,8 +30,30 @@ fn locked<T>(m: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
 
 impl Shared {
     /// Seals whatever the session holds to send and writes it, under the write lock.
+    #[cfg(test)]
     fn flush_records(&self, out: &mut Vec<u8>) -> io::Result<()> {
-        let mut socket = locked(&self.socket)?;
+        self.flush_with(locked(&self.socket)?, out)
+    }
+
+    /// As [`Self::flush_records`], for the read side: when a writer holds the write lock the
+    /// records stay queued in the session, and that writer, or the next, seals them before
+    /// its own (every write drains all the session holds), so the reader never waits on a
+    /// writer stuck on a full socket.
+    fn flush_if_free(&self, out: &mut Vec<u8>) -> io::Result<()> {
+        match self.socket.try_lock() {
+            Ok(socket) => self.flush_with(socket, out),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(()),
+            Err(std::sync::TryLockError::Poisoned(_)) => Err(io::Error::other(
+                "a thread failed while holding the TLS session",
+            )),
+        }
+    }
+
+    fn flush_with(
+        &self,
+        mut socket: MutexGuard<'_, TcpStream>,
+        out: &mut Vec<u8>,
+    ) -> io::Result<()> {
         out.clear();
         {
             let mut tls = locked(&self.tls)?;
@@ -74,7 +98,8 @@ pub(crate) fn handshake(
 }
 
 /// Splits a session whose handshake is done into the channel's two halves.
-pub(crate) fn halves(tls: Connection, stream: &TcpStream) -> io::Result<(TlsRead, TlsWrite)> {
+pub(crate) fn halves(mut tls: Connection, stream: &TcpStream) -> io::Result<(TlsRead, TlsWrite)> {
+    tls.set_buffer_limit(Some(SENDABLE_BYTES));
     let shared = Arc::new(Shared {
         tls: Mutex::new(tls),
         socket: Mutex::new(stream.try_clone()?),
@@ -126,7 +151,7 @@ impl Read for TlsRead {
                 let send = tls.wants_write();
                 drop(tls);
                 if send {
-                    self.shared.flush_records(&mut self.out)?;
+                    self.shared.flush_if_free(&mut self.out)?;
                 }
                 state.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                 continue;

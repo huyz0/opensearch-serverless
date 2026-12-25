@@ -52,7 +52,7 @@ fn tls_is_off_until_the_plugin_settings_turn_it_on() {
     assert_eq!(read("cluster.name: rig\n", None), Ok(false));
     assert_eq!(
         read(
-            "plugins.security.ssl.transport.enabled: false\nplugins.security.ssl.transport.resolve_hostname: false\n",
+            "plugins.security.ssl.transport.enabled: false\ntransport.ssl.resolve_hostname: false\n",
             None
         ),
         Ok(false)
@@ -104,6 +104,27 @@ fn every_setting_the_member_does_not_implement_is_refused_by_name() {
         assert!(err.starts_with(&format!("[{key}] is true")), "{err}");
         assert_eq!(read(&format!("{key}: false\n"), None), Ok(false));
     }
+    for (core, plugin) in super::PAIRS {
+        let err = read(&format!("{core}: true\n{plugin}: true\n"), None).unwrap_err();
+        assert!(err.contains("are both set"), "{err}");
+    }
+    let dir = conf_dir("off");
+    assert_eq!(
+        read(
+            &format!("{PEMS}plugins.security.disabled: true\n"),
+            Some(&dir)
+        ),
+        Ok(false),
+        "no plugin, no TLS"
+    );
+    assert_eq!(
+        read(
+            &format!("{PEMS}plugins.security.ssl.transport.resolve_hostname: true\n"),
+            Some(&dir)
+        ),
+        Ok(true),
+        "the member checks IP names either way"
+    );
     let err = read("plugins.security.ssl.transport.enabled: yes\n", None).unwrap_err();
     assert!(err.contains("not true or false"), "{err}");
 }

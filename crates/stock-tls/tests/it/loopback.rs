@@ -398,3 +398,38 @@ fn wait_for(mut cond: impl FnMut() -> bool, within: Duration) -> bool {
     }
     cond()
 }
+
+// docs/specs/stock-transport-tls AC-2
+#[test]
+fn a_server_that_never_answers_the_handshake_is_given_up_by_the_deadline() {
+    let (ca, _, m) = nodes();
+    let budget = budget();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let held = std::thread::spawn(move || listener.accept().map(|(s, _)| s));
+    let client = client(&budget, Some(tls(&ca, &m, &[], true)));
+    let peer = PeerId {
+        address,
+        ephemeral_id: None,
+        zone: None,
+    };
+    let call = Call {
+        action: "test:echo",
+        headers: &[],
+        compress: false,
+        deadline: Instant::now() + Duration::from_millis(500),
+    };
+    let start = Instant::now();
+    let result = client.call(&peer, call, |o| TaskId::EMPTY.write(o));
+    assert!(
+        matches!(result, Err(CallError::Unreached | CallError::Timeout)),
+        "{:?}",
+        result.err()
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    drop(held.join());
+}

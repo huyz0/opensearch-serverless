@@ -43,7 +43,7 @@ fn keyword(oid: &str) -> Option<&'static str> {
 }
 
 /// The principal of the certificate `der`, or nothing when it is not a certificate or its
-/// subject prints as no principal.
+/// subject prints as no principal (see [`print`]).
 pub fn of_certificate(der: &[u8]) -> Option<String> {
     let (_, cert) = X509Certificate::from_der(der).ok()?;
     print(cert.subject())
@@ -62,14 +62,16 @@ enum Value {
 }
 
 /// `name` printed as the plugin prints a principal: RDNs last first, `,` between them, the
-/// values of one RDN sorted as `Rdn` sorts them and joined with `+`. Nothing when the name
-/// is empty (the plugin matches no node name against an empty principal), a value's tag is
-/// not one a subject uses, or the result is over [`MAX_PRINCIPAL_BYTES`].
+/// values of one RDN sorted as `Rdn` sorts them and joined with `+`; empty for an empty
+/// name, as Java prints it. Nothing when Java would fail on the name or print it differently
+/// (a value that does not decode in its string type, a value of exactly `""`), a value's tag
+/// is not one a subject uses, or the result is over [`MAX_PRINCIPAL_BYTES`]: such a peer is no
+/// node.
 pub fn print(name: &X509Name<'_>) -> Option<String> {
     // ALLOC: one entry per RDN of the subject, read once per channel.
     let rdns: Vec<_> = name.iter().collect();
     if rdns.is_empty() {
-        return None;
+        return Some(String::new());
     }
     // ALLOC: one principal per channel, at most MAX_PRINCIPAL_BYTES plus one value.
     let mut out = String::with_capacity(128);
@@ -85,7 +87,7 @@ pub fn print(name: &X509Name<'_>) -> Option<String> {
             };
             let value = atv.attr_value();
             let id = identifier(&value.header)?;
-            let value = match text(id, value.data) {
+            let value = match text(id, value.data).ok()? {
                 Some(s) => Value::Text(reparsed(&s)?),
                 None => Value::Der(hex(id, value.data)?),
             };
@@ -137,51 +139,47 @@ fn comparable(value: &Value) -> Vec<u16> {
     }
 }
 
-/// A value of identifier `id` as text, decoded as Java's `DerValue.getAsString` decodes it
-/// (bytes that do not decode become U+FFFD, as Java's decoders replace them), or nothing for
-/// every type Java prints as hex.
-fn text(id: u8, data: &[u8]) -> Option<String> {
-    let ascii = |data: &[u8]| -> String {
-        data.iter()
-            .map(|&b| {
-                if b.is_ascii() {
-                    char::from(b)
-                } else {
-                    '\u{fffd}'
-                }
-            })
-            .collect()
-    };
+/// A value of identifier `id` as text, decoded as Java's `DerValue.getAsString` decodes it:
+/// `Ok(None)` for every type Java prints as hex, and `Err` for bytes that do not decode,
+/// where Java's decoders put replacement characters whose count differs from Rust's: such a
+/// name is no node's.
+fn text(id: u8, data: &[u8]) -> Result<Option<String>, ()> {
     // ALLOC: one value, at most a few times the certificate's subject value.
-    Some(match id {
+    Ok(Some(match id {
         // UTF8String.
-        12 => String::from_utf8_lossy(data).into_owned(),
+        12 => std::str::from_utf8(data).map_err(|_| ())?.to_owned(),
         // PrintableString, IA5String, GeneralString: US-ASCII.
-        19 | 22 | 27 => ascii(data),
+        19 | 22 | 27 => {
+            if !data.is_ascii() {
+                return Err(());
+            }
+            data.iter().map(|&b| char::from(b)).collect()
+        }
         // TeletexString: Latin-1.
         20 => data.iter().map(|&b| char::from(b)).collect(),
         // UniversalString: UTF-32.
-        28 => data
-            .chunks(4)
-            .map(|q| {
-                <[u8; 4]>::try_from(q)
-                    .ok()
-                    .and_then(|q| char::from_u32(u32::from_be_bytes(q)))
-                    .unwrap_or('\u{fffd}')
-            })
-            .collect(),
+        28 => {
+            if !data.len().is_multiple_of(4) {
+                return Err(());
+            }
+            data.chunks_exact(4)
+                .map(|q| char::from_u32(u32::from_be_bytes([q[0], q[1], q[2], q[3]])).ok_or(()))
+                .collect::<Result<String, ()>>()?
+        }
         // BMPString: UTF-16.
         30 => {
-            let units = data.chunks(2).map(|p| match p {
-                [hi, lo] => u16::from_be_bytes([*hi, *lo]),
-                _ => 0xfffd,
-            });
+            if !data.len().is_multiple_of(2) {
+                return Err(());
+            }
+            let units = data
+                .chunks_exact(2)
+                .map(|p| u16::from_be_bytes([p[0], p[1]]));
             char::decode_utf16(units)
-                .map(|c| c.unwrap_or('\u{fffd}'))
-                .collect()
+                .collect::<Result<String, _>>()
+                .map_err(|_| ())?
         }
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
 }
 
 /// The characters Java's `AVA.toString` quotes a value for.

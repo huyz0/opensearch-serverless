@@ -32,8 +32,11 @@ fn the_principal_is_printed_as_the_security_plugin_prints_it() {
     for (case, der, java) in rows {
         let (_, name) = X509Name::from_der(&der).unwrap();
         let got = print(&name);
-        if java.is_empty() {
-            assert_eq!(got, None, "{case}: an empty principal matches no node");
+        if java.contains('\u{fffd}') {
+            assert_eq!(
+                got, None,
+                "{case}: Java replaced bytes that do not decode: no node"
+            );
         } else {
             assert_eq!(got.as_deref(), Some(java.as_str()), "{case}");
         }

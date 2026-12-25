@@ -159,12 +159,26 @@ pub struct NodeCheck {
 }
 
 impl oss_transport::secure::Authorize for NodeCheck {
-    fn check(&self, _action: &str, headers: &[(String, String)]) -> Result<(), RemoteException> {
-        if headers.iter().any(|(k, _)| k.starts_with(RESERVED_HEADERS)) {
+    fn check(&self, action: &str, headers: &[(String, String)]) -> Result<(), RemoteException> {
+        // `SSLRequestHelper.containsBadHeader`: the key trimmed and lower-cased.
+        if headers
+            .iter()
+            .any(|(k, _)| k.trim().to_ascii_lowercase().starts_with(RESERVED_HEADERS))
+        {
             return Err(refusal(BAD_HEADER));
         }
         if self.node {
             return Ok(());
+        }
+        // `SecurityRequestHandler` refuses an internal or shard request from a peer that is
+        // no node before it looks at the principal.
+        if action != "internal:transport/handshake"
+            && (action.starts_with("internal:") || action.contains('['))
+        {
+            return Err(RemoteException::security(
+                "Internal or shard requests not allowed from a non-server node for transport type transport",
+                "INTERNAL_SERVER_ERROR",
+            ));
         }
         let principal = self.principal.as_deref().unwrap_or_default();
         // ALLOC: one message per refused request.

@@ -126,6 +126,17 @@ impl ChannelWriter {
         }
     }
 
+    /// Sets the socket's read timeout, which the read half shares.
+    ///
+    /// # Errors
+    ///
+    /// As [`TcpStream::set_read_timeout`].
+    pub fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
+        match self {
+            Self::Plain(stream) | Self::Secured(_, stream) => stream.set_read_timeout(timeout),
+        }
+    }
+
     /// Shuts the socket down both ways, as a broken channel is.
     ///
     /// # Errors
@@ -176,10 +187,10 @@ impl Halves {
     /// # Errors
     ///
     /// The socket could not be cloned.
-    pub(crate) fn plain(stream: &TcpStream) -> io::Result<Self> {
+    pub(crate) fn plain(stream: TcpStream) -> io::Result<Self> {
         Ok(Self {
             read: ChannelReader::Plain(stream.try_clone()?),
-            write: ChannelWriter::Plain(stream.try_clone()?),
+            write: ChannelWriter::Plain(stream),
             authorize: None,
         })
     }
@@ -189,11 +200,11 @@ impl Halves {
     /// # Errors
     ///
     /// The socket could not be cloned.
-    pub(crate) fn of(stream: &TcpStream, secured: Secured) -> io::Result<Self> {
-        Ok(Self {
+    pub(crate) fn of(stream: TcpStream, secured: Secured) -> Self {
+        Self {
             read: ChannelReader::Secured(secured.read),
-            write: ChannelWriter::Secured(secured.write, stream.try_clone()?),
+            write: ChannelWriter::Secured(secured.write, stream),
             authorize: Some(secured.authorize),
-        })
+        }
     }
 }

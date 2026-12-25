@@ -115,3 +115,25 @@ fn a_clean_close_reads_as_the_end() {
     let mut buf = [0u8; 16];
     assert_eq!(sr.read(&mut buf).unwrap(), 0);
 }
+
+// docs/specs/stock-transport-tls AC-1
+#[test]
+fn bytes_already_read_count_as_readable() {
+    let ((mut sr, _sw), (_cr, mut cw)) = pair();
+    cw.write_all(b"first").unwrap();
+    cw.write_all(b"second").unwrap();
+    // Both records arrive before the first read takes one of them.
+    thread::sleep(Duration::from_millis(200));
+    assert!(!sr.buffered() || sr.start < sr.end, "nothing read yet");
+    let mut buf = [0u8; 5];
+    sr.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"first");
+    assert!(
+        sr.buffered(),
+        "the second record is held, not on the socket"
+    );
+    let mut rest = [0u8; 6];
+    sr.read_exact(&mut rest).unwrap();
+    assert_eq!(&rest, b"second");
+    assert!(!sr.buffered());
+}

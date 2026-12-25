@@ -55,13 +55,13 @@ impl Client {
             .set_write_timeout(Some(remaining(deadline)?))
             .map_err(io_error)?;
         let mut halves = match &self.config.security {
-            None => Halves::plain(&stream).map_err(io_error)?,
+            None => Halves::plain(stream.try_clone().map_err(io_error)?).map_err(io_error)?,
             Some(security) => {
                 let secured = security
                     .0
                     .connect(&stream, peer.address, opened_by)
                     .map_err(wrap_error)?;
-                Halves::of(&stream, secured).map_err(io_error)?
+                Halves::of(stream.try_clone().map_err(io_error)?, secured)
             }
         };
         // The TCP handshake: our minimum compatible version, their version back.

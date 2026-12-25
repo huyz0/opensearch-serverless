@@ -4,6 +4,11 @@
 //! verification. A plugin setting the member does not implement is refused by name, never
 //! ignored: a member that joined with a weaker check than its cluster's would be worse than
 //! one that did not start.
+//!
+//! With hostname verification on, the member checks the address it dialed against the
+//! peer certificate's IP names, whatever `resolve_hostname` says: Java checks the name a
+//! reverse lookup gives when it is true (its default). A cluster whose node certificates
+//! carry only DNS names fails closed: the member does not join.
 
 use std::path::{Path, PathBuf};
 
@@ -46,14 +51,27 @@ const REFUSED: &[(&str, &str)] = &[
 
 /// Settings the member refuses when they are true.
 const REFUSED_WHEN_TRUE: &[(&str, &str)] = &[
-    (
-        "plugins.security.ssl.transport.resolve_hostname",
-        "a reverse lookup of each peer",
-    ),
     ("plugins.security_config.ssl_dual_mode_enabled", "dual mode"),
+    ("transport.ssl.dual_mode.enabled", "dual mode"),
     (
         "plugins.security.nodes_dn_dynamic_config_enabled",
         "node names from the security index",
+    ),
+    (
+        "plugins.security.ssl_only",
+        "TLS without the plugin's node check",
+    ),
+];
+
+/// Core's key and the plugin's deprecated one for the same value: stock refuses both set.
+const PAIRS: &[(&str, &str)] = &[
+    (
+        "transport.ssl.enforce_hostname_verification",
+        "plugins.security.ssl.transport.enforce_hostname_verification",
+    ),
+    (
+        "transport.ssl.resolve_hostname",
+        "plugins.security.ssl.transport.resolve_hostname",
     ),
 ];
 
@@ -89,6 +107,17 @@ pub(crate) fn read(settings: &NodeSettings, cluster: &str) -> Result<Option<Secu
                 "[{key}] is true: a stock member does not support {what}"
             ));
         }
+    }
+    for (core, plugin) in PAIRS {
+        if get(core).is_some() && get(plugin).is_some() {
+            return Err(format!(
+                "[{core}] and [{plugin}] are both set: set [{core}] only"
+            ));
+        }
+    }
+    // Without the plugin a Java node runs its transport in the clear.
+    if flag("plugins.security.disabled")? == Some(true) {
+        return Ok(None);
     }
     let cert = get("plugins.security.ssl.transport.pemcert_filepath");
     let on = flag("plugins.security.ssl.transport.enabled")?.unwrap_or(cert.is_some());

@@ -86,8 +86,11 @@ impl StockTls {
     /// The check of an accepted peer whose leaf certificate is `leaf`.
     fn check_of(&self, leaf: Option<&[u8]>) -> nodes::NodeCheck {
         let principal = leaf.and_then(oss_x500::principal::of_certificate);
-        let node = principal.as_deref().is_some_and(|p| self.nodes.matches(p))
-            || leaf.is_some_and(|der| nodes::carries_oid(der, &self.node_oid));
+        // A subject Java would fail on or print differently names no node, whatever its
+        // alternative names carry: the plugin's request would fail before the OID check.
+        let node = principal.as_deref().is_some_and(|p| {
+            self.nodes.matches(p) || leaf.is_some_and(|der| nodes::carries_oid(der, &self.node_oid))
+        });
         if !node {
             let shown = principal.as_deref().unwrap_or_default();
             oss_obs::warn!(

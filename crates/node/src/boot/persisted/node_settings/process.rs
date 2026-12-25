@@ -94,7 +94,11 @@ pub fn transport_tls_key(key: &str) -> bool {
                 | "plugins.security.cert.oid"
                 | "plugins.security.nodes_dn_dynamic_config_enabled"
                 | "plugins.security_config.ssl_dual_mode_enabled"
+                | "plugins.security.ssl_only"
+                | "plugins.security.disabled"
                 | "transport.ssl.enforce_hostname_verification"
+                | "transport.ssl.resolve_hostname"
+                | "transport.ssl.dual_mode.enabled"
         )
 }
 

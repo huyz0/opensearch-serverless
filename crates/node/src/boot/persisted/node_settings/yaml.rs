@@ -8,8 +8,8 @@ pub const MAX_BYTES: usize = 1 << 20;
 /// The settings `text` holds, each key as its dotted path.
 ///
 /// A scalar keeps the text it was written with; a list of scalars becomes one
-/// comma-joined value, an item holding a comma escaped so [`super::list::items`] gives it
-/// back whole (a list of DNs); a null is not a setting. Anchors, aliases, more than one
+/// comma-joined value (the items of a list of DNs, [`super::list::ESCAPED`], escaped so
+/// [`super::list::items`] gives them back whole); a null is not a setting. Anchors, aliases, more than one
 /// document, a key named twice (also once nested and once flat) and a value
 /// that is a list of lists or maps are refused.
 ///
@@ -113,7 +113,11 @@ fn walk(
                     let text = text_of(item).ok_or_else(|| {
                         format!("[{path}] is a list of something other than plain values")
                     })?;
-                    parts.push(super::list::escaped(text));
+                    parts.push(if super::list::ESCAPED.contains(&path.as_str()) {
+                        super::list::escaped(&text)
+                    } else {
+                        text
+                    });
                 }
                 out.push((path, parts.join(",")));
             }

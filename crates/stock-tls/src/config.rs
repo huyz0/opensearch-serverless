@@ -14,8 +14,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig};
 
-/// The PEM contents a member's TLS is built from.
-#[derive(Debug, Clone)]
+/// The PEM contents a member's TLS is built from. Its `Debug` never shows the key.
+#[derive(Clone)]
 pub struct Pems {
     /// The node certificate chain, leaf first.
     pub certificate: Vec<u8>,
@@ -23,6 +23,16 @@ pub struct Pems {
     pub key: Vec<u8>,
     /// The CAs a peer's certificate must chain to.
     pub trusted_cas: Vec<u8>,
+}
+
+impl std::fmt::Debug for Pems {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pems")
+            .field("certificate_bytes", &self.certificate.len())
+            .field("key", &"(hidden)")
+            .field("trusted_cas_bytes", &self.trusted_cas.len())
+            .finish()
+    }
 }
 
 /// Both configurations of one member.

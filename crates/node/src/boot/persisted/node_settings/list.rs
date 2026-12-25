@@ -1,14 +1,14 @@
-//! A list setting's one value: items joined by commas, an item that holds a comma written
-//! with `\,` (and its backslashes as `\\`), so a list of DNs read from `opensearch.yml` comes
-//! back item by item. An item with no comma is joined as written, as before.
+//! A list of DNs as one setting value: items joined by commas, each item's commas and
+//! backslashes written `\,` and `\\`, so the list comes back item by item. Only the keys in
+//! [`ESCAPED`] are joined this way; every other list is joined as written, as before.
+
+/// The list settings whose items are escaped when a file gives them as a list.
+pub const ESCAPED: &[&str] = &["plugins.security.nodes_dn"];
 
 /// `item` as it is joined into a list value.
 #[must_use]
-pub fn escaped(item: String) -> String {
-    if !item.contains(',') {
-        return item;
-    }
-    // ALLOC: one list item holding a comma, once at start.
+pub fn escaped(item: &str) -> String {
+    // ALLOC: one list item, once at start.
     let mut out = String::with_capacity(item.len().saturating_add(4));
     for c in item.chars() {
         if c == ',' || c == '\\' {
@@ -53,11 +53,9 @@ mod tests {
 
     #[test]
     fn an_item_holding_a_comma_comes_back_whole() {
-        let dns = ["CN=node-0,O=Acme\\, Inc.", "CN=node-*"];
-        let joined: Vec<String> = dns.iter().map(|d| escaped((*d).to_owned())).collect();
+        let dns = ["CN=node-0,O=Acme\\, Inc.", "CN=a\\\\b", "/CN=x\\b/"];
+        let joined: Vec<String> = dns.iter().map(|d| escaped(d)).collect();
         assert_eq!(items(&joined.join(",")), dns);
         assert_eq!(items("a, b,,c"), ["a", "b", "c"]);
-        assert_eq!(escaped("C:\\x".to_owned()), "C:\\x", "no comma, as written");
-        assert_eq!(items("C:\\x"), ["C:\\x"]);
     }
 }
