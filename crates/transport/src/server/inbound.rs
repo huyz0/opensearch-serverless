@@ -74,6 +74,11 @@ pub(super) fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &[
     }
 }
 
+/// A read timeout, or none for zero.
+fn bound(timeout: std::time::Duration) -> Option<std::time::Duration> {
+    (!timeout.is_zero()).then_some(timeout)
+}
+
 fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
     let config = &shared.config;
     let Ok(write_half) = stream.try_clone() else {
@@ -81,7 +86,7 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
     };
     let _ = write_half.set_write_timeout(Some(config.write_timeout));
     let writer = Arc::new(Mutex::new(write_half));
-    let _ = stream.set_read_timeout(Some(config.handshake_timeout));
+    let _ = stream.set_read_timeout(bound(config.handshake_timeout));
     let mut seen = false;
     loop {
         let inbound = shared
@@ -95,7 +100,7 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
             // A Java peer makes the TCP handshake on its connection's first
             // channel only; any whole frame shows the channel is the wire.
             seen = true;
-            let _ = stream.set_read_timeout(Some(config.idle_timeout));
+            let _ = stream.set_read_timeout(bound(config.idle_timeout));
         }
         if let Inbound::Frame(frame) = &inbound {
             config.traffic.received(frame.header.wire_bytes());

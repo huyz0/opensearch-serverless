@@ -119,9 +119,11 @@ pub struct ServerConfig {
     pub lanes: Vec<Lane>,
     /// The most inbound channels held at once.
     pub max_inbound_channels: usize,
-    /// How long a new channel has to send its first whole frame.
+    /// How long a new channel has to send its first whole frame; zero for
+    /// no bound.
     pub handshake_timeout: Duration,
-    /// How long a channel may carry nothing before it is closed.
+    /// How long a channel may carry nothing before it is closed; zero for
+    /// no bound, as a Java node keeps channels it may never use.
     pub idle_timeout: Duration,
     /// How long a response write may block.
     pub write_timeout: Duration,
