@@ -122,7 +122,19 @@ impl ShardAdmission for Admit {
 
 const ROLL_AFTER: Duration = Duration::from_millis(50);
 
-/// A quorum log committer for `node-1` rolling after [`ROLL_AFTER`].
+/// The quorum log's waits, rolling after `roll_after` (0: never).
+fn rolls_after(roll_after: Duration) -> QuorumConfig {
+    QuorumConfig {
+        ack_timeout: Duration::from_secs(5),
+        open_backoff: Duration::ZERO,
+        roll_after,
+        ..QuorumConfig::default()
+    }
+}
+
+/// A quorum log committer for `node-1`, not rolling until it is set to
+/// roll after [`ROLL_AFTER`] once `p-b` fails: a catch-up write for `p-c`
+/// must not roll past it first.
 fn rolling(r: &Rig, dir: &TempDir, down: &Arc<AtomicBool>, held: &Held) -> Arc<NodeLogCommitter> {
     let replicas: HashMap<String, Arc<QuorumReplica>> = ["node-1", "p-b", "p-c", "p-d"]
         .into_iter()
@@ -142,12 +154,7 @@ fn rolling(r: &Rig, dir: &TempDir, down: &Arc<AtomicBool>, held: &Held) -> Arc<N
         Box::new(Zones(Arc::clone(down))),
         Arc::new(Replicas(replicas, Arc::clone(down), Arc::clone(held))),
         Box::new(own),
-        QuorumConfig {
-            ack_timeout: Duration::from_secs(5),
-            open_backoff: Duration::ZERO,
-            roll_after: ROLL_AFTER,
-            ..QuorumConfig::default()
-        },
+        rolls_after(Duration::ZERO),
     );
     let store: Arc<dyn BlobStore> = r.store.clone();
     let names = NodeLogStore::new(store, "", "node-1").expect("names");
@@ -190,7 +197,11 @@ fn survivor_caught_up(r: &Rig, held: &Held) {
     let mut nudges = 0u32;
     loop {
         let stats = r.role.quorum_log_stats().expect("quorum");
-        assert_eq!((stats.epochs_opened, stats.unknown), (1, 0), "{stats:?}");
+        assert_eq!(
+            (stats.epochs_opened, stats.unknown, stats.rolled),
+            (1, 0, 0),
+            "{stats:?}"
+        );
         let last = stats.landed.checked_sub(1).expect("landed");
         let wait = Instant::now() + Duration::from_millis(200);
         while Instant::now() < wait {
@@ -233,7 +244,8 @@ fn fleet(on: bool) -> (Rig, TempDir, Arc<AtomicBool>) {
     let dir = TempDir::new("writer-ebs-roll");
     let down = Arc::new(AtomicBool::new(false));
     let held = Held::default();
-    assert!(r.role.with_quorum_log(rolling(&r, &dir, &down, &held)));
+    let committer = rolling(&r, &dir, &down, &held);
+    assert!(r.role.with_quorum_log(Arc::clone(&committer)));
     r.role.set_publish_on_roll(on);
     create_with(&r, "durable", "u1", EBS);
     let never = br#"{"index.serverless.storage.mode":"ebs","index.refresh_interval":"-1"}"#;
@@ -257,6 +269,7 @@ fn fleet(on: bool) -> (Rig, TempDir, Arc<AtomicBool>) {
         requests(&r, || assert!(r.role.publish_due().failed.is_empty())),
         0
     );
+    committer.set_quorum_config(rolls_after(ROLL_AFTER));
     down.store(true, Ordering::SeqCst);
     write_until_rolled(&r);
     (r, dir, down)
