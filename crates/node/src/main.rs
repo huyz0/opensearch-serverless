@@ -25,6 +25,21 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    match oss_node::profile::run(&settings, serverless) {
+        Ok(status) => status,
+        Err(why) => {
+            for warning in settings.warnings() {
+                eprintln!("opensearch-serverless node: {warning}");
+            }
+            eprintln!("opensearch-serverless node: {why}");
+            std::process::ExitCode::from(2)
+        }
+    }
+}
+
+/// The serverless node: its configuration, start, stop and retirement.
+#[cfg(all(feature = "reader", feature = "writer"))]
+fn serverless(settings: &NodeSettings) -> std::process::ExitCode {
     let config = match oss_node::boot::persisted::node_config(|key| settings.get(key)) {
         Ok((config, warnings)) => {
             for warning in settings.warnings().iter().chain(&warnings) {

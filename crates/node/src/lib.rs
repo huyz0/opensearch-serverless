@@ -1,8 +1,5 @@
-//! The node binary's composition root.
-//!
-//! Each role is compiled in only when its build switch (a Cargo feature) is
-//! on, so a reader-only build carries no writer code. [`enabled_roles`] reports
-//! what this binary was built with.
+//! The node binary's composition root. Each role is compiled in only when its build switch (a
+//! Cargo feature) is on, so a reader-only build carries no writer code; [`enabled_roles`] reports it.
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ad_route;
 pub mod ad_setting;
@@ -286,6 +283,8 @@ pub mod plugins_native_setting;
 pub mod prepare_handler;
 #[cfg(feature = "writer")]
 pub(crate) mod proc_stats;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod profile;
 #[cfg(feature = "reader")]
 pub mod push;
 #[cfg(feature = "reader")]
