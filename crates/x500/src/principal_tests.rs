@@ -89,3 +89,30 @@ fn a_long_principal_is_none() {
     );
     assert_eq!(name(MAX_PRINCIPAL_BYTES - 2), None);
 }
+
+// docs/specs/stock-transport-tls AC-3
+#[test]
+fn a_value_is_quoted_for_an_edge_space_a_special_or_two_spaces_and_trimmed_otherwise() {
+    let r = |v: &str| reparsed(v);
+    // A trailing space quotes it: the quote keeps the CR before it.
+    assert_eq!(r("a\r ").as_deref(), Some("a\r"));
+    // A comma quotes it: one CR of the two is dropped, as the parser drops one.
+    assert_eq!(r("a,b\r\r").as_deref(), Some("a,b\r"));
+    // One space between words quotes nothing: unquoted, the CRs are trimmed.
+    assert_eq!(r("a b\r\r").as_deref(), Some("a b"));
+    assert_eq!(r("a  b\r\r").as_deref(), Some("a  b\r"));
+}
+
+// docs/specs/stock-transport-tls AC-3
+#[test]
+fn a_hex_value_carries_its_der_length_in_the_short_or_long_form() {
+    let head = |n: usize| hex(0x0c, &vec![0xab; n]).map(|h| h[..h.len() - 2 * n].to_owned());
+    assert_eq!(hex(0x04, &[]).as_deref(), Some("#0400"));
+    assert_eq!(head(127).as_deref(), Some("#0c7f"));
+    assert_eq!(head(128).as_deref(), Some("#0c8180"));
+    assert_eq!(head(255).as_deref(), Some("#0c81ff"));
+    assert_eq!(head(256).as_deref(), Some("#0c820100"));
+    assert_eq!(head(MAX_PRINCIPAL_BYTES).as_deref(), Some("#0c821000"));
+    assert_eq!(hex(0x0c, &vec![0; MAX_PRINCIPAL_BYTES + 1]), None);
+    assert!(hex(0x04, &[0x01, 0xfe]).unwrap().ends_with("01fe"));
+}

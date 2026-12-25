@@ -16,6 +16,9 @@ use rustls::Connection;
 const RAW_BYTES: usize = 18 * 1024;
 /// The most plaintext the session holds to send; every write drains it at once.
 const SENDABLE_BYTES: usize = 64 * 1024;
+// A TLS record carries at most 16 KiB of plaintext, plus its header and tag: one raw read
+// holds a whole record, and one write's plaintext fills one.
+const _: () = assert!(RAW_BYTES >= (16 << 10) + 256 + 5 && SENDABLE_BYTES >= 16 << 10);
 
 /// The session and the socket's write side, shared by both halves.
 pub(crate) struct Shared {
@@ -165,10 +168,9 @@ impl Read for TlsRead {
                 tls.read_tls(&mut &[][..])?;
                 tls.process_new_packets()
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                return match tls.reader().read(buf) {
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(0),
-                    other => other,
-                };
+                // Past the end the session answers the end (0) after a close_notify, or
+                // `UnexpectedEof` without one; it never waits.
+                return tls.reader().read(buf);
             }
         }
     }

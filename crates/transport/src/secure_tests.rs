@@ -1,3 +1,5 @@
+//! Tests; compiled only under `#[cfg(test)]` from the parent module.
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -48,7 +50,10 @@ impl SecureRead for Holding {
     }
 }
 
-fn writers() -> Vec<(ChannelWriter, TcpStream, Arc<Mutex<Vec<u8>>>)> {
+/// A writer, the far end of its socket, and what its half holds unflushed.
+type Writer = (ChannelWriter, TcpStream, Arc<Mutex<Vec<u8>>>);
+
+fn writers() -> Vec<Writer> {
     let (plain, plain_theirs) = pair();
     let (wrapped, wrapped_theirs) = pair();
     let held = Arc::new(Mutex::new(Vec::new()));

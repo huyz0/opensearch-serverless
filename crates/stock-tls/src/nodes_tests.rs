@@ -69,6 +69,7 @@ fn refused(check: &NodeCheck, headers: &[(&str, &str)]) -> Option<String> {
         .err()
         .map(|e| {
             assert_eq!(e.kind, Some(ExceptionKind::OpenSearch(68)));
+            assert!(e.complete, "nothing of the refusal is left out");
             e.message.unwrap()
         })
 }
@@ -155,4 +156,30 @@ fn san_with_oid(arcs: &[u64]) -> Vec<u8> {
     let mut seq = vec![0x30, id.len() as u8];
     seq.extend(id);
     seq
+}
+
+// docs/specs/stock-transport-tls AC-3
+#[test]
+fn a_peer_that_is_no_node_sends_no_internal_or_shard_request() {
+    let stranger = NodeCheck {
+        principal: Some("CN=client".into()),
+        node: false,
+    };
+    let kind = |action: &str| stranger.check(action, &[]).unwrap_err().kind;
+    let security = kind("internal:cluster/coordination/join");
+    assert_ne!(security, Some(ExceptionKind::OpenSearch(68)), "internal");
+    assert_eq!(
+        kind("indices:data/write/bulk[s]"),
+        security,
+        "a shard action"
+    );
+    assert_eq!(
+        kind("indices:data/read/get"),
+        Some(ExceptionKind::OpenSearch(68))
+    );
+    assert_eq!(
+        kind("internal:transport/handshake"),
+        Some(ExceptionKind::OpenSearch(68)),
+        "the handshake goes on to the principal"
+    );
 }

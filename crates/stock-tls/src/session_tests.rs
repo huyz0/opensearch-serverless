@@ -137,3 +137,140 @@ fn bytes_already_read_count_as_readable() {
     assert_eq!(&rest, b"second");
     assert!(!sr.buffered());
 }
+
+// docs/specs/stock-transport-tls AC-1
+#[test]
+fn a_record_that_does_not_decrypt_is_refused_and_the_reader_sends_the_alert_itself() {
+    let ((accepted_read, _accepted_write), (mut connected_read, _connected_write)) = pair();
+    let mut socket = accepted_read.socket.try_clone().unwrap();
+    // An application-data record of 32 bytes no key sealed.
+    let mut forged = vec![0x17, 0x03, 0x03, 0x00, 0x20];
+    forged.extend_from_slice(&[0x5a; 32]);
+    socket.write_all(&forged).unwrap();
+    let mut buf = [0u8; 8];
+    let refused = connected_read.read(&mut buf).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut alert = [0u8; 1];
+    assert_eq!(
+        socket.peek(&mut alert).unwrap(),
+        1,
+        "the reader wrote the alert with no write of its own"
+    );
+    assert_eq!(
+        alert[0], 0x17,
+        "an encrypted alert is an application-data record"
+    );
+}
+
+// docs/specs/stock-transport-tls AC-1
+#[test]
+fn a_close_without_a_close_notify_is_an_error_not_the_end() {
+    let ((accepted_read, mut accepted_write), (mut connected_read, _connected_write)) = pair();
+    accepted_write.write_all(b"x").unwrap();
+    accepted_read
+        .socket
+        .shutdown(std::net::Shutdown::Both)
+        .unwrap();
+    let mut buf = [0u8; 8];
+    assert_eq!(connected_read.read(&mut buf).unwrap(), 1);
+    let end = connected_read.read(&mut buf).unwrap_err();
+    assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
+}
+
+// docs/specs/stock-transport-tls AC-1
+#[test]
+fn raw_bytes_not_yet_given_to_the_session_count_as_readable() {
+    let (_, (mut connected_read, _)) = pair();
+    assert!(!connected_read.buffered());
+    (connected_read.start, connected_read.end) = (0, 5);
+    assert!(connected_read.buffered());
+}
+
+fn server_session() -> Connection {
+    let ca = Ca::new("test ca");
+    let server = build(&pems(&ca, "server"), true).unwrap().server;
+    Connection::Server(ServerConnection::new(server).unwrap())
+}
+
+/// The first bytes a client sends: its hello.
+fn client_hello() -> Vec<u8> {
+    let ca = Ca::new("test ca");
+    let client = build(&pems(&ca, "client"), true).unwrap().client;
+    let name = ServerName::IpAddress(std::net::Ipv4Addr::LOCALHOST.into());
+    let mut tls = ClientConnection::new(client, name).unwrap();
+    let mut hello = Vec::new();
+    while tls.wants_write() {
+        tls.write_tls(&mut hello).unwrap();
+    }
+    hello
+}
+
+/// A handshake by the accepting side against a peer that sends `sent` and then
+/// closes (`close`) or stalls.
+fn handshake_against(sent: Vec<u8>, close: bool) -> (io::Error, Duration) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let peer = thread::spawn(move || {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(&sent).unwrap();
+        if close {
+            drop(stream);
+        } else {
+            thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let (stream, _) = listener.accept().unwrap();
+    let mut tls = server_session();
+    let start = Instant::now();
+    let error = handshake(&mut tls, &stream, start + Duration::from_millis(800)).unwrap_err();
+    let took = start.elapsed();
+    drop(stream);
+    peer.join().unwrap();
+    (error, took)
+}
+
+// docs/specs/stock-transport-tls AC-2
+#[test]
+fn a_peer_that_closes_in_the_handshake_ends_it_at_once_and_one_that_stalls_at_the_deadline() {
+    let (closed, took) = handshake_against(Vec::new(), true);
+    assert_eq!(closed.kind(), io::ErrorKind::UnexpectedEof, "{closed}");
+    assert!(took < Duration::from_millis(500), "{took:?}");
+    let hello = client_hello();
+    let half = hello[..hello.len() / 2].to_vec();
+    let (stalled, took) = handshake_against(half, false);
+    assert_eq!(stalled.kind(), io::ErrorKind::TimedOut, "{stalled}");
+    assert!(took >= Duration::from_millis(700), "{took:?}");
+}
+
+// docs/specs/stock-transport-tls AC-6
+#[test]
+fn the_pems_print_their_sizes_and_never_the_key() {
+    let ca = Ca::new("test ca");
+    let p = pems(&ca, "node");
+    let shown = format!("{p:?}");
+    assert!(shown.starts_with("Pems {"), "{shown}");
+    assert!(shown.contains("(hidden)"), "{shown}");
+    assert!(!shown.contains("PRIVATE"), "{shown}");
+    assert!(shown.contains(&format!("certificate_bytes: {}", p.certificate.len())));
+}
+
+// docs/specs/stock-transport-tls AC-6
+#[test]
+fn a_member_security_prints_its_node_names_and_no_key() {
+    let ca = Ca::new("test ca");
+    let tls = crate::StockTls::new(&crate::TlsSettings {
+        pems: pems(&ca, "node"),
+        nodes_dn: vec!["CN=node-*".to_owned()],
+        node_oid: crate::DEFAULT_NODE_OID.to_owned(),
+        verify_hostname: true,
+        cluster: "c".to_owned(),
+    })
+    .unwrap();
+    let shown = format!("{tls:?}");
+    assert!(shown.starts_with("StockTls {"), "{shown}");
+    assert!(shown.contains("nodes: NodeNames"), "{shown}");
+    assert!(!shown.contains("PRIVATE"), "{shown}");
+}

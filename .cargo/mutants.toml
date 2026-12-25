@@ -3,6 +3,17 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # rustls's complete_io fails a handshake the peer ended by itself, so it
+    # answers no progress at all only on a write of zero bytes, which a TCP
+    # socket never makes: whether that guard also wants no bytes written
+    # cannot show.
+    "crates/stock-tls/src/session.rs:[0-9]+:30: replace == with != in handshake",
+    # Whether a peer that is no node is logged: the check it returns is the
+    # same either way, and no test reads the log.
+    "crates/stock-tls/src/lib.rs:.*delete ! in StockTls::check_of",
+    # A read the session refuses other than "wait" comes only after the end
+    # of the stream; going round again reads the end and gives the same error.
+    "crates/stock-tls/src/session.rs:.*replace match guard e.kind\\(\\) == io::ErrorKind::WouldBlock with true in <impl Read for TlsRead>::read",
     # A security's headers default to none: an empty leaked Vec is the same
     # empty slice.
     "crates/transport/src/secure.rs:.*replace ChannelSecurity::request_headers -> &\\[\\(String, String\\)\\] with Vec::leak\\(Vec::new\\(\\)\\)",
