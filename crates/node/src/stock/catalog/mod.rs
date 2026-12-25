@@ -1,0 +1,315 @@
+//! The stock catalog (ADR 0218, "Catalog"): from each applied stock
+//! cluster state, the view of every serverless (`hybrid` or `ebs`) index
+//! the serverless engines need, built and kept on the follower's thread
+//! and read by any thread (spec `docs/specs/stock-catalog`).
+//!
+//! An index is serverless when its settings carry a storage marker
+//! ([`marker`]). The serverless catalog never reads the marker: only this
+//! one maps it to a storage mode. A marker removed or changed on an index
+//! this node holds as serverless is refused by name, and the index keeps
+//! its mode: it never becomes "now stock".
+//!
+//! Cost: a state whose metadata version did not move is not looked at. A
+//! serverless index's bucket record is read once when the index is first
+//! seen and again only when its settings version moves, so an idle index
+//! makes no request, and a publication changing one index reads at most
+//! one record.
+
+pub(crate) mod mapping;
+pub(crate) mod marker;
+pub(crate) mod settings;
+pub(crate) mod view;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+
+use oss_stock_cluster_state::ClusterState;
+
+use marker::{CreateSettings, MarkerError, Storage};
+use settings::{RecordStore, ServerlessSettings};
+use view::IndexView;
+
+/// Every serverless index of the applied state.
+#[derive(Debug, Default)]
+pub(crate) struct Views {
+    by_name: BTreeMap<String, Arc<IndexView>>,
+    by_uuid: BTreeMap<String, String>,
+}
+
+impl Views {
+    /// The serverless index named `name`.
+    pub(crate) fn get(&self, name: &str) -> Option<&Arc<IndexView>> {
+        self.by_name.get(name)
+    }
+
+    /// The serverless index whose UUID is `uuid`.
+    pub(crate) fn by_uuid(&self, uuid: &str) -> Option<&Arc<IndexView>> {
+        self.by_uuid
+            .get(uuid)
+            .and_then(|name| self.by_name.get(name))
+    }
+
+    /// Every serverless index, by name.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<IndexView>> {
+        self.by_name.values()
+    }
+
+    /// How many serverless indices there are.
+    pub(crate) fn len(&self) -> usize {
+        self.by_name.len()
+    }
+
+    fn insert(&mut self, view: Arc<IndexView>) {
+        self.by_uuid.insert(view.uuid.clone(), view.name.clone());
+        self.by_name.insert(view.name.clone(), view);
+    }
+}
+
+/// A serverless index this node could not take from a state, named. The
+/// index keeps the view it had, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CatalogError {
+    /// Its marker is malformed.
+    Marker {
+        /// The index.
+        index: String,
+        /// Why.
+        why: MarkerError,
+    },
+    /// The marker of a serverless index was removed.
+    MarkerRemoved {
+        /// The index.
+        index: String,
+        /// The mode it keeps.
+        storage: Storage,
+    },
+    /// The marker of a serverless index names another mode.
+    MarkerChanged {
+        /// The index.
+        index: String,
+        /// The mode it keeps.
+        storage: Storage,
+        /// The mode the marker names now.
+        marked: Storage,
+    },
+    /// Its view could not be built.
+    View {
+        /// The index.
+        index: String,
+        /// Why.
+        why: String,
+    },
+}
+
+impl std::fmt::Display for CatalogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Marker { index, why } => write!(f, "index [{index}]: {why}"),
+            Self::MarkerRemoved { index, storage } => write!(
+                f,
+                "index [{index}] is {}, but [{}] was removed: a serverless index never becomes stock by losing its marker; it stays {}",
+                storage.name(),
+                storage.marker(),
+                storage.name()
+            ),
+            Self::MarkerChanged {
+                index,
+                storage,
+                marked,
+            } => write!(
+                f,
+                "index [{index}] is {}, but its marker now names {}: a storage mode is not changed by a settings update; it stays {}",
+                storage.name(),
+                marked.name(),
+                storage.name()
+            ),
+            Self::View { index, why } => write!(f, "index [{index}]: {why}"),
+        }
+    }
+}
+
+/// What applying a state changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Applied {
+    /// Serverless indices whose view was built or rebuilt, by name.
+    pub(crate) changed: Vec<String>,
+    /// Serverless indices no longer in the state, by name.
+    pub(crate) removed: Vec<String>,
+    /// Indices refused, each named.
+    pub(crate) failures: Vec<CatalogError>,
+}
+
+/// The stock catalog of one member: applied on the follower's thread,
+/// read from any thread, shared in an `Arc`.
+pub(crate) struct Catalog {
+    records: Arc<dyn RecordStore>,
+    /// The cluster UUID and metadata version last applied, held while a
+    /// state is applied or a record read again, so the two never race.
+    applied: Mutex<Option<(String, i64)>>,
+    views: RwLock<Arc<Views>>,
+}
+
+impl Catalog {
+    /// A catalog that has applied no state, reading bucket records from
+    /// `records`.
+    pub(crate) fn new(records: Arc<dyn RecordStore>) -> Self {
+        Self {
+            records,
+            applied: Mutex::new(None),
+            views: RwLock::default(),
+        }
+    }
+
+    /// The views of the last applied state: a reader holds them as long as
+    /// it likes.
+    pub(crate) fn views(&self) -> Arc<Views> {
+        Arc::clone(&self.views.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn publish(&self, views: Views) {
+        *self.views.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(views);
+    }
+
+    /// Takes the serverless indices of `state`.
+    pub(crate) fn apply(&self, state: &ClusterState) -> Applied {
+        let metadata = &state.metadata;
+        let mut last = self.applied.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_ref().is_some_and(|(uuid, version)| {
+            *uuid == metadata.cluster_uuid && *version == metadata.version
+        }) {
+            return Applied::default();
+        }
+        let views = self.views();
+        let mut applied = Applied::default();
+        let mut next = Views::default();
+        for (name, index) in metadata.indices.iter() {
+            let uuid = index.settings.get(view::UUID_KEY);
+            let before = views.get(name).filter(|b| Some(b.uuid.as_str()) == uuid);
+            let keep = |next: &mut Views| {
+                if let Some(before) = before {
+                    next.insert(Arc::clone(before));
+                }
+            };
+            let storage = match (marker::marked(&index.settings), before) {
+                (Err(why), _) => {
+                    applied.failures.push(CatalogError::Marker {
+                        index: name.clone(),
+                        why,
+                    });
+                    keep(&mut next);
+                    continue;
+                }
+                (Ok(None), None) => continue,
+                (Ok(None), Some(b)) => {
+                    applied.failures.push(CatalogError::MarkerRemoved {
+                        index: name.clone(),
+                        storage: b.storage,
+                    });
+                    keep(&mut next);
+                    continue;
+                }
+                (Ok(Some(marked)), Some(b)) if marked != b.storage => {
+                    applied.failures.push(CatalogError::MarkerChanged {
+                        index: name.clone(),
+                        storage: b.storage,
+                        marked,
+                    });
+                    keep(&mut next);
+                    continue;
+                }
+                (Ok(Some(marked)), _) => marked,
+            };
+            if let Some(b) = before.filter(|b| b.version == index.version) {
+                next.insert(Arc::clone(b));
+                continue;
+            }
+            let build = view::Build {
+                storage,
+                before: before.map(AsRef::as_ref),
+                records: self.records.as_ref(),
+            };
+            match IndexView::build(index, &build) {
+                Ok(view) => {
+                    applied.changed.push(name.clone());
+                    next.insert(Arc::new(view));
+                }
+                Err(why) => {
+                    applied.failures.push(CatalogError::View {
+                        index: name.clone(),
+                        why,
+                    });
+                    keep(&mut next);
+                }
+            }
+        }
+        applied.removed = views
+            .by_name
+            .keys()
+            .filter(|name| !metadata.indices.contains_key(*name))
+            .cloned()
+            .collect(); // ALLOC: the names of the serverless indices deleted, once a state.
+        *last = Some((metadata.cluster_uuid.clone(), metadata.version));
+        self.publish(next);
+        applied
+    }
+
+    /// Reads the bucket record of the serverless index `uuid` again, for a
+    /// caller that needs one its creator wrote after the index appeared
+    /// (a shard opening an index whose record was [`view::Record::Missing`]):
+    /// one read.
+    ///
+    /// # Errors
+    ///
+    /// No serverless index has the UUID, or the read failed.
+    pub(crate) fn refresh(&self, uuid: &str) -> Result<Arc<IndexView>, CatalogError> {
+        let _applying = self.applied.lock().unwrap_or_else(PoisonError::into_inner);
+        let views = self.views();
+        let Some(before) = views.by_uuid(uuid).cloned() else {
+            return Err(CatalogError::View {
+                index: uuid.to_owned(),
+                why: "no serverless index has this uuid".to_owned(),
+            });
+        };
+        let named = |why| CatalogError::View {
+            index: before.name.clone(),
+            why,
+        };
+        let record = self.records.read(uuid).map_err(named)?;
+        let view = Arc::new(before.with_record(record).map_err(named)?);
+        let mut next = Views::default();
+        for other in views.iter() {
+            next.insert(Arc::clone(if other.uuid == uuid { &view } else { other }));
+        }
+        self.publish(next);
+        Ok(view)
+    }
+
+    /// Keeps the serverless settings a create through this node asked for
+    /// (`index.serverless.*`, from [`marker::create_settings`]) in the bucket
+    /// record of the index the manager created as `uuid`, then reads them
+    /// into its view: one write and one read.
+    ///
+    /// # Errors
+    ///
+    /// The settings are not serverless ones, or the write failed.
+    pub(crate) fn keep_create_settings(
+        &self,
+        uuid: &str,
+        create: &CreateSettings,
+    ) -> Result<(), String> {
+        let record = ServerlessSettings::new(create.serverless.clone())?;
+        self.records.write(uuid, &record)?;
+        if self.views().by_uuid(uuid).is_some() {
+            self.refresh(uuid).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod settings_tests;

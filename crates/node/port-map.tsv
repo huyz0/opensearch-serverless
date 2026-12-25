@@ -1500,3 +1500,10 @@ src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines:
 src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
 src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings
 src/stock/shard_actions/write_tests.rs	new		tests of the bulk answer edges: deletes, refresh policies, retryable and aborted items, retried generated ids, version conditions
+src/stock/catalog/mod.rs	new		the stock catalog: the serverless indices of each applied stock cluster state, guarded against a removed marker; the Java has no serverless index
+src/stock/catalog/marker.rs	new		maps the allocation-require marker to the storage mode and splits a create's settings; the Java refuses index.serverless.* settings
+src/stock/catalog/mapping.rs	port	server/src/main/java/org/opensearch/common/compress/DeflateCompressor.java@3.10.0	inflates a CompressedXContent mapping (DFL header, raw deflate), bounded, for the reader's mapping
+src/stock/catalog/view.rs	new		one serverless index's view from IndexMetadata: uuid, shards, replicas, primary terms, in-sync ids, mapping
+src/stock/catalog/settings.rs	new		the composite index settings: stock keys from the state, index.serverless.* from a bucket record keyed by index uuid
+src/stock/catalog/tests.rs	new		tests of the stock catalog over recorded 3.10.0 states
+src/stock/catalog/settings_tests.rs	new		tests of the create split, bucket records, composite settings and mapping inflation
