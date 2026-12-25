@@ -8,8 +8,8 @@ A document is small and log-like: a title of Zipf-distributed words, a keyword
 category, an integer price, a date and a status. The queries cover what the
 Rust reader serves and the shard wire carries (match, bool with a filter, a
 range, a sort, terms and date_histogram aggregations) and are answered the same
-way by any correct engine: they are compared on hit totals and buckets, which
-do not depend on score ties or shard placement. Searches are sent with
+way by any correct engine: they are compared on hit totals, sort values and
+buckets, which do not depend on score ties or shard placement. Searches are sent with
 `request_cache=false`: Java's shard request cache would answer repeated
 `size: 0` searches from memory, which the hybrid engine has no twin of.
 """

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Offline checks of the bench harness: the corpus is the same on every run,
-percentiles are nearest-rank, answers compare on totals and buckets only, the
+percentiles are nearest-rank, answers compare on totals, sort values and
+buckets only, a failing bulk, search or count skips its row and nothing else, the
 table names every skipped row, the SigV4 signing key matches AWS's published
 example, and a RustFS zip of another hash is refused before it is extracted.
 
   selftest.py      exits 1 naming the first failed check
 """
 import json
+import socket
 import sys
 import tempfile
+import threading
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -105,6 +110,96 @@ def compare_checks():
     check("a failed thread fails the phase", not failures)
 
 
+class Stub(BaseHTTPRequestHandler):
+    """A cluster that answers the bench's calls, failing as `mode` says."""
+
+    mode = "ok"
+    docs = 0
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, body):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_DELETE(self):
+        self.answer(200, {"acknowledged": True})
+
+    def do_PUT(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.answer(200, {"acknowledged": True})
+
+    def do_GET(self):
+        if self.path.startswith("/_cluster/health"):
+            self.answer(200, {"status": "green", "timed_out": False})
+        elif self.path.endswith("/_count"):
+            self.answer(200, {"count": Stub.docs + (1 if Stub.mode == "bad_count" else 0)})
+        else:
+            self.answer(404, {})
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/_bulk":
+            self.answer(200, {"errors": Stub.mode == "bulk_errors", "items": []})
+        elif self.path.endswith("/_refresh"):
+            self.answer(200, {})
+        elif "/_search" in self.path:
+            if Stub.mode == "search_500":
+                self.answer(500, {"error": "boom"})
+            else:
+                self.answer(200, {"hits": {"total": {"value": 1}, "hits": []}, "_shards": {"failed": 0}})
+        else:
+            self.answer(404, {})
+
+
+def row_checks():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    addr = f"127.0.0.1:{server.server_address[1]}"
+    args = types.SimpleNamespace(shards=1, stock_replicas=0, ready_timeout=1, docs=50, batch=20, clients=2, keep=False)
+    Stub.docs = args.docs
+    bodies, warmup = corpus.queries(12), corpus.queries(2, seed=corpus.WARMUP_SEED)
+
+    def run(mode, index, via, reference=None):
+        Stub.mode = mode
+        row = bench.report.Row(index, via)
+        _, keys = bench.measure(row, addr, addr, args, bodies, warmup, reference)
+        return row, keys
+
+    try:
+        row, reference = run("ok", "stock", "java")
+        check("a served row is measured", row.skipped is None and row.docs == 50 and row.errors == 0)
+        check("the stock row through Java is the reference", row.answers == "reference" and reference)
+        row, _ = run("ok", "hybrid", "java", reference)
+        check("equal answers are equal", row.answers == "equal")
+        row, _ = run("bulk_errors", "hybrid", "java", reference)
+        check("a bulk item error skips the row", row.skipped and "bulk" in row.skipped)
+        row, _ = run("bad_count", "hybrid", "java", reference)
+        check("a wrong count skips the row", row.skipped and "counts 51" in row.skipped)
+        row, _ = run("search_500", "stock", "java")
+        check("a reference with failed queries is refused", row.skipped and "failed on the reference" in row.skipped)
+        row, _ = run("search_500", "hybrid", "java", reference)
+        check(
+            "failed queries are counted, not timed",
+            row.skipped is None and row.errors == 12 and row.p50_ms is None and row.answers == "12 differ",
+        )
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            closed = f"127.0.0.1:{s.getsockname()[1]}"
+        row = bench.report.Row("hybrid", "rust")
+        Stub.mode = "ok"
+        bench.measure(row, closed, addr, args, bodies, warmup, reference)
+        check("a refused connection skips only its row", row.skipped and "ConnectionRefused" in row.skipped)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def report_checks():
     check("p50 of 1..100 is 50", report.percentile(list(range(1, 101)), 50) == 50)
     check("p99 of 1..100 is 99", report.percentile(list(range(1, 101)), 99) == 99)
@@ -176,6 +271,7 @@ def main():
     corpus_checks()
     answer_checks()
     compare_checks()
+    row_checks()
     report_checks()
     sigv4_checks()
     rustfs_hash_checks()

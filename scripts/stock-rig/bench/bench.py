@@ -13,10 +13,11 @@ HOST:PORT` uses a Rust node that already runs instead, `--rust none` skips it.
 For each row (stock or hybrid index, Java or Rust node) the bench creates the
 index fresh through a Java node, sends the same seeded corpus as `_bulk`
 bodies from `--clients` threads, refreshes, checks the count, then runs the
-same seeded queries (after a warm-up pass) from `--clients` threads. It prints
-one table: documents per second to searchable, search p50 and p99, queries per
-second, and whether every query's total and buckets equal the stock index's
-through a Java node. A row the cluster cannot serve yet (no Rust REST, hybrid
+same seeded queries (after a warm-up pass of other queries, with the request
+and query caches off) from `--clients` threads. It prints one table: documents
+per second to searchable, search p50 and p99 and queries per second over the
+answered queries, failed queries, and whether every query's total, sort values
+and buckets equal the stock index's through a Java node. A row the cluster cannot serve yet (no Rust REST, hybrid
 shards not started) is printed with the reason and the rest still run. Numbers
 from the sandbox are provisional: one machine runs every node, RustFS and the
 clients.
@@ -25,6 +26,7 @@ import argparse
 import datetime
 import http.client
 import json
+import signal
 import sys
 import threading
 import time
@@ -114,7 +116,9 @@ def run_threads(count, work):
 def create_index(java, name, shards, hybrid, stock_replicas):
     c = Client(java)
     c.call("DELETE", f"/{name}")
-    settings = {"number_of_shards": shards}
+    # The node query cache would answer repeated filters from memory on
+    # Java nodes; the request cache is off per search.
+    settings = {"number_of_shards": shards, "index.queries.cache.enabled": False}
     if hybrid:
         settings.update(
             {
@@ -228,6 +232,14 @@ def search_phase(addr, name, bodies, warmup, clients):
     return answered, keys, seconds
 
 
+def refuse_reference(keys):
+    """Why answers with a failed query cannot be the reference, or None."""
+    failed = [k for k in keys if corpus.is_error(k)]
+    if not failed:
+        return None
+    return f"{len(failed)} queries failed on the reference, so it compares nothing: {failed[0][1]}"
+
+
 def compare(keys, reference, is_reference):
     """The answers cell: `reference` for the stock index through a Java node,
     else how many answers differ from it."""
@@ -254,9 +266,10 @@ def measure(row, addr, java, args, bodies, warmup, reference):
         row.docs_per_s, row.docs = index_phase(addr, name, args.docs, args.batch, args.clients)
         latencies, keys, seconds = search_phase(addr, name, bodies, warmup, args.clients)
         row.errors = sum(1 for k in keys if corpus.is_error(k))
-        if is_reference and row.errors:
-            first = next(k for k in keys if corpus.is_error(k))
-            return row.skip(f"{row.errors} queries failed on the reference, so it compares nothing: {first[1]}"), None
+        if is_reference:
+            refused = refuse_reference(keys)
+            if refused:
+                return row.skip(refused), None
         if latencies:
             row.p50_ms = report.percentile(latencies, 50)
             row.p99_ms = report.percentile(latencies, 99)
@@ -331,6 +344,8 @@ def main():
     parser.add_argument("--only", choices=["stock", "hybrid"], help="run the rows of one index only")
     parser.add_argument("--keep", action="store_true", help="keep the bench indices")
     args = parser.parse_args()
+    # A SIGTERM ends the run through `finally`, so RustFS and the Rust node stop.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
     state = rig.load_state()
     if not state:
@@ -373,8 +388,8 @@ def main():
             f"stock M2 bench, {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M}Z, provisional (one sandbox machine)",
             f"corpus {args.docs:,} docs in bulks of {args.batch:,}, {args.queries} queries after {args.warmup} warm-up, "
             f"{args.clients} clients; {args.shards} shards; stock {args.stock_replicas} replica(s), "
-            f"hybrid auto_expand_replicas 0-all on RustFS 1.0.6 (loopback); request cache off; "
-            "p50/p99/qps over answered queries",
+            f"hybrid auto_expand_replicas 0-all{' on RustFS 1.0.6 (loopback)' if args.rust == 'start' else ''}; "
+            "request and query caches off; p50/p99/qps over answered queries",
             f"rig: {nodes} Java 3.10.0 nodes; Rust node: {rust_desc}",
             "",
         ]

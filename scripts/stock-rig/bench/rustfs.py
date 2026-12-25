@@ -47,6 +47,7 @@ def fetch(cache_dir, url=URL, sha=SHA256):
         print(f"bench: downloading {url} ({SIZE / 1e6:.0f} MB)", flush=True)
         with urllib.request.urlopen(url, timeout=60) as resp, open(partial, "wb") as out:
             shutil.copyfileobj(resp, out, dist.CHUNK)
+        dist.verify(partial, sha)
         os.replace(partial, path)
     try:
         dist.verify(path, sha)
@@ -109,12 +110,14 @@ class RustFs:
         self.host = f"127.0.0.1:{port}"
         self.endpoint = f"http://{self.host}"
         self.data_dir = Path(data_dir)
-        if self.data_dir.exists():
-            shutil.rmtree(self.data_dir)
-        self.data_dir.mkdir(parents=True)
+        # Checked before the data directory goes: a RustFS still running
+        # from another bench keeps its data.
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:
                 raise RuntimeError(f"port {port} already listens; is another RustFS running?")
+        if self.data_dir.exists():
+            shutil.rmtree(self.data_dir)
+        self.data_dir.mkdir(parents=True)
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "RUSTFS_ADDRESS": self.host,

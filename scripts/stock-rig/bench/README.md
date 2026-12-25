@@ -12,7 +12,7 @@ python3 scripts/stock-rig/bench/selftest.py              # offline
 python3 scripts/stock-rig/rig.py down
 ```
 
-Each row gets a fresh index created through a Java node, the same seeded corpus (`--docs`, default 50,000, in bulks of `--batch`) and the same seeded queries (`--queries` after `--warmup`), from `--clients` threads. The table gives documents per second to searchable (bulk and refresh), search p50 and p99, queries per second, and whether each query's total and buckets equal the stock index's through a Java node. A row the cluster cannot serve yet says why.
+Each row gets a fresh index created through a Java node, the same seeded corpus (`--docs`, default 50,000, in bulks of `--batch`) and the same seeded queries (`--queries` after `--warmup`), from `--clients` threads. The table gives documents per second to searchable (bulk and refresh), search p50 and p99, queries per second, failed queries, and whether each query's total, sort values and buckets equal the stock index's through a Java node. The request and query caches are off on both indices. A row the cluster cannot serve yet says why.
 
 The Rust node's bucket is RustFS 1.0.6 on `127.0.0.1:19500`, the vendor zip checked against the SHA-256 in `rustfs.py` (the project's RustFS recipe) before it is extracted, cached under `target/stock-rig/rustfs-dist/`. The Rust member listens on transport 19310 and HTTP 19210.
 
