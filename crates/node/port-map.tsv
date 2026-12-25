@@ -1528,3 +1528,20 @@ src/stock/data_plane/tests.rs	new		tests of the data plane over recorded 3.10.0 
 src/stock/data_plane/support.rs	new		what the data plane's tests run on: recorded states with copies placed on the member, a scripted engine and a recording manager
 src/stock/data_plane/projection.rs	new		the index descriptors the serverless engines read on a stock member, projected read-only from the applied state's catalog views through the pluggable catalog register home; the Java serverless shell keeps them in the bucket
 src/stock/data_plane/projection_tests.rs	new		tests of the projected descriptors: layout, generations, refused writes, split settings, failed records, listing
+src/stock/rest/mod.rs	new		the member's HTTP routes: local reads answered from the applied state, everything else forwarded; the Java's RestController for a node with no role
+src/stock/rest/listen.rs	new		the member's HTTP listener on serverless.node.http_addr; the Java's HttpServerTransport
+src/stock/rest/json.rs	new		the JSON writers the local reads use, Jackson's number forms included; the Java writes through XContentBuilder
+src/stock/rest/java_order.rs	port	java.base java/util/HashMap.java	the order a HashMap<String, _> filled from empty iterates in, so bodies list keys as a Java node does
+src/stock/rest/params.rs	port	server/src/main/java/org/opensearch/rest/RestRequest.java@3.10.0	strict boolean and comma-list parameters (paramAsBoolean, Strings.splitStringByCommaToArray)
+src/stock/rest/resolve.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	plain index names only for a local read; patterns, aliases, exclusions and date math refused by name
+src/stock/rest/tests.rs	new		the member's routes over HTTP with a counting forward
+src/stock/rest/health/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/TransportClusterHealthAction.java@3.10.0	request parsing as RestClusterHealthAction.fromRequest, waits as getWaitCount and prepareResponse, over the applied state only
+src/stock/rest/health/compute.rs	port	server/src/main/java/org/opensearch/cluster/health/ClusterStateHealth.java@3.10.0	cluster, index and shard health from the routing table (ClusterIndexHealth, ClusterShardHealth)
+src/stock/rest/health/compute_tests.rs	new		health of recorded 3.10.0 states
+src/stock/rest/health/render.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/health/ClusterHealthResponse.java@3.10.0	the response's XContent, human fields before raw ones
+src/stock/rest/state/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/state/TransportClusterStateAction.java@3.10.0	request parsing as RestClusterStateAction, buildResponse's filter, the metadata-version wait; metadata and customs refused by name
+src/stock/rest/state/render.rs	port	server/src/main/java/org/opensearch/cluster/ClusterState.java@3.10.0	toXContent for blocks, nodes, routing_table and routing_nodes (RoutingNodes' grouping)
+src/stock/rest/state/shard.rs	port	server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java@3.10.0	ShardRouting, RecoverySource and UnassignedInfo XContent; a failure refused by name
+src/stock/rest/state/tests.rs	new		the local state against Java's rendering of recorded 3.10.0 states
+src/stock/no_manager.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	the state applied on becoming a candidate (clusterStateWithNoClusterManagerBlock) with the block NoClusterManagerBlockService names
+src/stock/rest/view.rs	new		the applied state as the HTTP front reads it: without the manager while the member follows none

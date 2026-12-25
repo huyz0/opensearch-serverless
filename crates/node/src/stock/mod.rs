@@ -23,8 +23,10 @@ mod driver;
 mod errors;
 mod handlers;
 mod host;
+mod no_manager;
 mod nodes;
 mod placement;
+mod rest;
 mod shard_actions;
 
 use std::process::ExitCode;
@@ -65,6 +67,7 @@ pub(crate) struct Running {
     server: Server,
     _data_plane: data_plane::DataPlane,
     driver: driver::Driver,
+    committed: Arc<committed::Committed>,
 }
 
 impl Running {
@@ -85,6 +88,11 @@ impl Running {
             view.applied_version,
             view.applied_uuid.clone(),
         )
+    }
+
+    /// The applied state, for the HTTP front.
+    pub(crate) fn committed(&self) -> Arc<committed::Committed> {
+        Arc::clone(&self.committed)
     }
 
     /// Stops the transport, then the follower: a Java manager sees the
@@ -157,6 +165,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         Arc::clone(&committed),
     )
     .map_err(|e| format!("the coordination thread: {e}"))?;
+    let shared = Arc::clone(&committed);
     let data_plane =
         data_plane::DataPlane::start(config.id.clone(), committed, ledger, (engine, reporter))
             .map_err(|e| format!("the data plane thread: {e}"))?;
@@ -167,6 +176,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         server,
         _data_plane: data_plane,
         driver,
+        committed: shared,
     })
 }
 
@@ -186,10 +196,24 @@ impl Profile for Member {
                 return ExitCode::FAILURE;
             }
         };
+        let http = match rest::serve(settings, running.committed()) {
+            Ok(http) => http,
+            // HTTP is an extra on a member: one that cannot listen still
+            // follows its cluster, as it did before it served any.
+            Err(why) => {
+                oss_obs::warn!("stock member serves no http", why = why.as_str());
+                None
+            }
+        };
         oss_obs::info!(
             "stock member listening",
             node = config.name.as_str(),
-            address = running.address().to_string().as_str()
+            address = running.address().to_string().as_str(),
+            http = http
+                .as_ref()
+                .map(|h| h.address().to_string())
+                .unwrap_or_default()
+                .as_str()
         );
         if let Err(why) = wait_for_stop() {
             oss_obs::error!("stock member has no signal handler", why = why.as_str());
@@ -203,6 +227,9 @@ impl Profile for Member {
             applied_version = version.unwrap_or(-1),
             state_uuid = uuid.as_deref().unwrap_or("")
         );
+        // Waiting reads end now, so the HTTP workers can be joined.
+        running.committed().close();
+        drop(http);
         running.stop();
         ExitCode::SUCCESS
     }

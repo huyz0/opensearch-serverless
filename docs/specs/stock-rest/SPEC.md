@@ -35,6 +35,21 @@ Rejected: a configured upstream list; the top-level transport actions; a native 
 - **Native.** Create (E6), `_cluster/health?local=true`, `_cluster/state[/metrics]?local=true` (E7).
 - **Advertised.** Once the listener is up, the member's nodes-info answer carries its HTTP address, so `_nodes/http` and sniffing clients see it.
 
+## Built in two steps
+
+1. **Local reads** (AC-8, AC-9, AC-13): the listener, reads from the applied-state slot (`stock/committed.rs`, which the coordination thread fills with each state applied and the manager it follows); from when the member stops following the manager its applied state names until it applies a state from the one it follows now, the reads answer the state a Java node applies on losing its manager (no manager, the no-cluster-manager block; `stock/rest/view.rs`), and the native `local=true` reads. Every request that would be forwarded answers a named 503 (`stock_forward_unavailable_exception`) instead, and a path no route matches gets `oss-rest`'s own no-handler answer, until step 2. Two limits hold until step 2: the listener binds only a loopback address (the reads answer without the cluster's security plugin; another address logs a warning and serves no HTTP; so does a failed bind, so a member whose `network.host` or `http.port` names a taken port still follows its cluster), and at most half the HTTP workers may wait at once (`wait_for_*`, `wait_for_metadata_version`): a wait past that gets 429 `rejected_execution_exception`, where Java parks the wait on an observer and holds no thread. A stopping node ends every wait at once.
+2. **Forwarding and create**: the relay, upstreams from nodes info, the router fallback, the security trigger, and create (AC-1 to AC-7, AC-10 to AC-12). Create now follows M2-B's catalog (PR 2164): `catalog::marker::create_settings` gives the stock settings and a settings record, written with `Catalog::write_record` (one PUT) before the create is forwarded. This replaces E6's "no descriptor write"; E6's narrowing and refusals stand.
+
+Found while porting the reads, from Java 3.10.0's sources and the recorded states:
+- Java orders the keys of `indices`, `nodes` and `blocks.indices`, and the `routing_nodes` lists, by `HashMap` iteration: `String.hashCode`, a table of 16 doubled past three quarters full, insertion order within a bucket. `rest/java_order.rs` ports that for a map read from the wire; a Java node whose map grew another way (diffs, copies) can list the same keys in another order.
+- `expected_shard_size_in_bytes` of -1 is not rendered; a node holds its primaries, then its replicas.
+- A shard whose unassigned info carries a failure is refused by name: rendering it needs Java's `detailedMessage` over the exception chain, and `oss-transport` keeps neither the class names nor a file-system exception's fields. A follow-up.
+- `wait_for_metadata_version` that times out: Java builds a response with no state and then fails rendering it. The member answers `{"wait_for_timed_out":true,"cluster_name":...}`.
+- Before its first state the member answers a named 503 at once; a Java node answers from its initial state (red, no manager).
+- Comma lists split as Java's `split(",")`: nothing trimmed, only trailing empty parts dropped.
+- Still stricter than Java, to follow: time values go through the node's own parser (no `-1`, no upper-case units), and Java's deprecation `Warning` headers are not sent.
+- A Java map that shrank through diffs can iterate in another order than one read whole; the member orders as a map read whole.
+
 ## Needs from files this slice does not own
 
 Asked of their owners before the build; none changes serverless behaviour.
@@ -74,4 +89,5 @@ A serverless node's routes, handlers, action table and request counts; `crates/n
 - Native serving of requests whose every target is `hybrid`/`ebs` (E3, E4), behind an index setting off by default, turned on only when M2-F measures a win over forwarding; M2-F labels the through-Rust numbers as forwarded until then.
 - Setting `index.serverless.*` keys after create, with the catalog re-reading the descriptor when they change.
 - `_cluster/state?local=true` `metadata`, custom by custom.
+- Rendering an unassigned shard's failure (`ExceptionsHelper.detailedMessage`), which needs the exception class names and file-system exception fields from `oss-transport`.
 - Passing the client's address to Java's security IP rules and audit through a trusted-proxy header.
