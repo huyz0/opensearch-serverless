@@ -140,10 +140,14 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
             Inbound::Frame(frame) if frame.header.status.is_handshake() => {
                 if let Err(error) = answer_tcp_handshake(&writer, shared, &frame) {
                     if let WireError::UnsupportedVersion { id } = error {
+                        // ALLOC: a short version text per refused handshake.
+                        let theirs = WireVersion::from_id(id).to_string();
+                        // ALLOC: as above.
+                        let ours = WireVersion::SHELL.to_string();
                         oss_obs::warn!(
                             "transport handshake refused",
-                            version = WireVersion::from_id(id).to_string().as_str(),
-                            speaks = WireVersion::SHELL.to_string().as_str()
+                            version = theirs.as_str(),
+                            speaks = ours.as_str()
                         );
                     }
                     return;
