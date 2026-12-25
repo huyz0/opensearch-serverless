@@ -1,11 +1,13 @@
-//! A node that joins a stock OpenSearch cluster as a member that holds no
-//! data (spec `docs/specs/stock-member`).
+//! A node that joins a stock OpenSearch cluster as a member (spec
+//! `docs/specs/stock-member`).
 //!
 //! It binds the transport with the coordination actions as plain stock
 //! actions, runs the Zen2 follower of `oss-stock-coordination` on one
 //! thread, and applies each published state with `oss-stock-cluster-state`.
-//! It starts nothing a serverless node runs: no bucket, no lease, no
-//! object-store request.
+//! The data plane acts on each applied state for the `hybrid` and `ebs`
+//! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`).
+//! A member advertises no data role yet, so none is assigned; one placed
+//! anyway is failed by name, and the member makes no object-store request.
 
 mod applier;
 mod calls;
@@ -14,12 +16,15 @@ mod calls;
     expect(dead_code, reason = "the shard lifecycle and REST slices call it")
 )]
 mod catalog;
+mod committed;
 mod config;
+mod data_plane;
 mod driver;
 mod errors;
 mod handlers;
 mod host;
 mod nodes;
+mod placement;
 mod shard_actions;
 mod tls;
 
@@ -54,9 +59,12 @@ const MAX_MEMBERS: usize = 256;
 pub(crate) struct Member;
 
 /// A running member. Dropping it stops the transport first, so answers
-/// still owed fail without a socket write, then the follower.
+/// still owed fail without a socket write and no shard request reaches a
+/// copy being closed, then the data plane, which closes its copies, then
+/// the follower.
 pub(crate) struct Running {
     server: Server,
+    _data_plane: data_plane::DataPlane,
     driver: driver::Driver,
 }
 
@@ -112,7 +120,20 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         Arc::clone(client.traffic()),
     ));
     nodes::add_handlers(&mut handlers, &local);
-    shard_actions::add(&mut handlers, Arc::new(shard_actions::NoShards));
+    let ledger = Arc::new(std::sync::Mutex::new(data_plane::Ledger::default()));
+    let engine: Arc<dyn data_plane::Engine> = Arc::new(data_plane::NoBucket);
+    let committed = Arc::new(committed::Committed::default());
+    let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
+    let (engine, guard) =
+        placement::guard::guard(&config.placement, engine, &committed, reporter.clone());
+    shard_actions::add(
+        &mut handlers,
+        Arc::new(data_plane::Held {
+            ledger: Arc::clone(&ledger),
+            engine: Arc::clone(&engine),
+        }),
+    );
+    data_plane::add_handlers(&mut handlers);
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
@@ -128,14 +149,31 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         local,
         config.coordination,
         calls::resolve(&config.seeds, true),
-        applier::StateApplier::new(oss_stock_cluster_state::customs::registry()),
+        applier::StateApplier::new(oss_stock_cluster_state::customs::registry())
+            .with_placement(config.placement.clone()),
     );
     follower.set_state_limit(STATE_LIMIT);
     // ALLOC: the seed hosts, at most MAX_SEEDS, once.
     let seeds: Arc<[String]> = config.seeds.clone().into();
-    let driver = driver::Driver::start(follower, client, seeds, (events, inbox))
-        .map_err(|e| format!("the coordination thread: {e}"))?;
-    Ok(Running { server, driver })
+    let driver = driver::Driver::start(
+        follower,
+        client,
+        seeds,
+        (events, inbox),
+        Arc::clone(&committed),
+    )
+    .map_err(|e| format!("the coordination thread: {e}"))?;
+    let data_plane =
+        data_plane::DataPlane::start(config.id.clone(), committed, ledger, (engine, reporter))
+            .map_err(|e| format!("the data plane thread: {e}"))?;
+    guard
+        .start()
+        .map_err(|e| format!("the placement thread: {e}"))?;
+    Ok(Running {
+        server,
+        _data_plane: data_plane,
+        driver,
+    })
 }
 
 impl Profile for Member {

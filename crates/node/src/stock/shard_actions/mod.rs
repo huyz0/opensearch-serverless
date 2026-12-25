@@ -1,6 +1,7 @@
 //! The shard-level actions a Java coordinator sends the node holding a
-//! copy of a `hybrid` or `ebs` shard: the primary's bulk, a document get
-//! and a shard's multi-get (spec `docs/specs/stock-shard-actions`).
+//! copy of a `hybrid` or `ebs` shard: the primary's bulk, a document get,
+//! a shard's multi-get and the search phases (spec
+//! `docs/specs/stock-shard-actions`).
 //!
 //! Each handler decodes the stock request with `oss-stock-wire`, checks it
 //! is for the copy this node holds as Java's replication action checks it
@@ -10,20 +11,26 @@
 //! name, an item at a time where stock fails an item, never answered wrong.
 //!
 //! The engines are reached through [`Shards`], so the handlers neither open
-//! nor find a shard themselves: the node's shard lifecycle implements it.
-//! Until that lands a member holds no copy, and [`NoShards`] answers every
-//! request as Java does for a shard a node does not have.
+//! nor find a shard themselves: the node's data plane implements it.
+//! `NoShards`, in tests, answers every request as Java does for a shard a
+//! node does not have.
 
+mod aggs;
+mod contexts;
 mod read;
-mod refuse;
+pub(crate) mod refuse;
+mod search;
 mod write;
 
 use std::sync::Arc;
 
 use oss_stock_wire::bulk::actions::{BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
 use oss_stock_wire::get::actions::{GET_SHARD, MGET_SHARD};
+#[cfg(test)]
+use oss_stock_wire::search::actions::{CAN_MATCH, FETCH_ID, FREE_CONTEXT, QUERY};
 use oss_stock_wire::shard::ShardId;
 use oss_transport::actions::read::{GetRequest, GetResponse};
+use oss_transport::actions::search_shard::Source;
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Handlers};
@@ -66,11 +73,102 @@ pub(crate) trait Shards: Send + Sync {
     ///
     /// The shard refusing the read.
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException>;
+
+    /// Runs a search's query phase on the shard, keeping what its fetch
+    /// phase reads.
+    ///
+    /// The engine applies every field of [`SearchAsk::source`]: the query,
+    /// `min_score`, `terminate_after`, `timeout_millis`, `fetch_source`
+    /// (to each [`Row`]'s source) and `track_total_hits_up_to` (`None` is
+    /// stock's 10,000, -1 none counted, `i32::MAX` an exact total), and
+    /// answers its hits best first. It answers every aggregation of the
+    /// source, in request order, an empty shard included (a `min` of
+    /// positive infinity, a `stats` of count 0), and refuses an aggregation
+    /// over a date field whose mapping names a format pattern, as the REST
+    /// path's `resolve_source` does: a result carries only "a date", which
+    /// is written in the default date format. It runs on the transport
+    /// worker, as the serverless node's own shard handlers do.
+    ///
+    /// # Errors
+    ///
+    /// The shard refusing the search: a query it cannot run is an
+    /// `IllegalArgumentException` or `QueryShardException` naming it.
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException>;
+}
+
+/// One shard's query phase, as the engines run it.
+#[derive(Debug)]
+#[allow(
+    dead_code,
+    reason = "read by the engines behind `Shards`, which the shard lifecycle implements"
+)]
+pub(crate) struct SearchAsk<'a> {
+    /// The shard.
+    pub(crate) shard: &'a ShardId,
+    /// The source, its query already joined with the aliases' filter, from
+    /// 0 and of the size the request's window spans (`from + size`): the
+    /// coordinator picks the hits after `from` from every shard's top.
+    pub(crate) source: &'a Source,
+    /// What `now` means for the whole search, in epoch milliseconds.
+    pub(crate) now_millis: i64,
+}
+
+/// A shard's best hits, by score, and its aggregations' results.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Top {
+    /// How many documents matched.
+    pub(crate) total: u64,
+    /// Whether `total` is exact rather than a lower bound.
+    pub(crate) exact: bool,
+    /// The best score, `None` when none was computed.
+    pub(crate) max_score: Option<f32>,
+    /// The hits' scores, best first; a hit is named by its position here.
+    pub(crate) scores: Vec<f32>,
+    /// Whether the search timed out.
+    pub(crate) timed_out: bool,
+    /// Whether `terminate_after` ended it, when that was asked.
+    pub(crate) terminated_early: Option<bool>,
+    /// The aggregations' shard-level results, one for each asked, in
+    /// request order, an empty shard's included.
+    pub(crate) aggregations: Vec<oss_reader::aggs::partial::Partial>,
+}
+
+/// One hit as its fetch phase returns it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Row {
+    /// The document id.
+    pub(crate) id: String,
+    /// The `_source` as the request's source filter leaves it; empty for
+    /// none.
+    pub(crate) source: Vec<u8>,
+    /// The named queries the hit matches, in order, with their scores.
+    pub(crate) matched: Vec<(String, f32)>,
+    /// The `_routing` the document was written with.
+    pub(crate) routing: Option<String>,
+}
+
+/// What a shard's query phase found, kept until its fetch phase.
+pub(crate) trait Searched: Send + Sync {
+    /// The hits, best first.
+    fn top(&self) -> &Top;
+
+    /// The hits at `positions` of [`Searched::top`], in that order.
+    ///
+    /// # Errors
+    ///
+    /// The shard failing to read them.
+    fn rows(&self, positions: &[usize]) -> Result<Vec<Row>, RemoteException>;
+
+    /// The bytes this result holds or keeps from being dropped (a reader
+    /// snapshot it pins included), which bound how many are kept.
+    fn bytes(&self) -> usize;
 }
 
 /// A node holding no shard: every request is for a shard it does not have.
+#[cfg(test)]
 pub(crate) struct NoShards;
 
+#[cfg(test)]
 impl Shards for NoShards {
     fn copy(&self, _: &ShardId) -> Option<Copy> {
         None
@@ -83,15 +181,23 @@ impl Shards for NoShards {
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
         Err(refuse::not_held_named(&request.index, request.shard))
     }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        Err(refuse::not_held(ask.shard))
+    }
 }
 
 /// The actions [`add`] serves, by name.
 #[cfg(test)]
-pub(crate) const ACTIONS: [&str; 4] = [
+pub(crate) const ACTIONS: [&str; 8] = [
     BULK_SHARD_PRIMARY,
     BULK_SHARD_REPLICA,
     GET_SHARD,
     MGET_SHARD,
+    QUERY,
+    FETCH_ID,
+    CAN_MATCH,
+    FREE_CONTEXT,
 ];
 
 /// Adds the shard-level actions' handlers, answering from `shards`.
@@ -103,7 +209,11 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
         GET_SHARD.to_owned(),
         Arc::new(read::Get::new(Arc::clone(&shards))),
     );
-    handlers.insert(MGET_SHARD.to_owned(), Arc::new(read::MultiGet::new(shards)));
+    handlers.insert(
+        MGET_SHARD.to_owned(),
+        Arc::new(read::MultiGet::new(Arc::clone(&shards))),
+    );
+    search::add(handlers, shards);
 }
 
 #[cfg(test)]
@@ -121,3 +231,19 @@ mod read_tests;
 #[cfg(test)]
 #[path = "write_tests.rs"]
 mod write_tests;
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod search_tests;
+
+#[cfg(test)]
+#[path = "search_edge_tests.rs"]
+mod search_edge_tests;
+
+#[cfg(test)]
+#[path = "aggs_tests.rs"]
+mod aggs_tests;
+
+#[cfg(test)]
+#[path = "contexts_tests.rs"]
+mod contexts_tests;

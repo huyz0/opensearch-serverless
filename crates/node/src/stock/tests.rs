@@ -234,6 +234,7 @@ fn member(manager: &Manager) -> Running {
         seeds: vec![format!("127.0.0.1:{}", manager.manager().address.port)],
         coordination: CoordinationSettings::default(),
         tls: None,
+        placement: super::placement::Placement::default(),
     };
     start(&config).unwrap()
 }

@@ -1503,6 +1503,13 @@ src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines:
 src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
 src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings
 src/stock/shard_actions/write_tests.rs	new		tests of the bulk answer edges: deletes, refresh policies, retryable and aborted items, retried generated ids, version conditions
+src/stock/shard_actions/search.rs	port	server/src/main/java/org/opensearch/search/SearchService.java@3.10.0	query-then-fetch as SearchService serves it: the query phase's top kept under a context id, the fetch by positions in it, one-shard searches answered query and fetch at once, can-match and free-context; what the engines do not serve refused by name
+src/stock/shard_actions/contexts.rs	new		the query phases' results kept for their fetch, bounded by count and bytes, expired at their keep-alive; the Java keeps a reader context instead
+src/stock/shard_actions/search_tests.rs	new		tests of the search phases over Java-recorded search requests
+src/stock/shard_actions/search_edge_tests.rs	new		tests of the search phases' edges: tops merged wrong, timeouts, windows, routed hits
+src/stock/shard_actions/aggs.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalNumericMetricsAggregation.java@3.10.0	the reader's shard-level metric results written as the Internal* results a Java shard answers; other aggregations refused by name
+src/stock/shard_actions/aggs_tests.rs	new		tests of the query phase's aggregations against Java-recorded results
+src/stock/shard_actions/contexts_tests.rs	new		tests of the context store's bounds, expiry and sessions
 src/stock/catalog/mod.rs	new		the stock catalog: the serverless indices of each applied stock cluster state, guarded against a removed marker; the Java has no serverless index
 src/stock/catalog/marker.rs	new		maps the allocation-require marker to the storage mode and splits a create's settings; the Java refuses index.serverless.* settings
 src/stock/catalog/mapping.rs	port	server/src/main/java/org/opensearch/common/compress/DeflateCompressor.java@3.10.0	inflates a CompressedXContent mapping (DFL header, raw deflate), bounded, for the reader's mapping
@@ -1510,3 +1517,15 @@ src/stock/catalog/view.rs	new		one serverless index's view from IndexMetadata: u
 src/stock/catalog/settings.rs	new		the composite index settings: stock keys from the state, index.serverless.* from an immutable bucket record named by a no-op allocation filter setting
 src/stock/catalog/tests.rs	new		tests of the stock catalog over recorded 3.10.0 states
 src/stock/catalog/settings_tests.rs	new		tests of the create split, bucket records, composite settings and mapping inflation
+src/stock/placement/mod.rs	new		where a stock manager may place shards on this member: the data role and storage attributes it announces, and the join refusal while the cluster awareness list or a stock auto-expand-to-all index could place a stock shard here; the Java has no such node
+src/stock/placement/tests.rs	new		tests of the placement announcement and the join refusal on a recorded 3.10.0 state
+src/stock/placement/guard.rs	new		the member asks the manager to exclude it from a stock auto-expand-to-all index created after the join, and fails a copy of it only once the exclude is in the state or the ask was refused; the Java has no such node
+src/stock/placement/guard_tests.rs	new		tests of the exclude ask, its retries and the copy refusal against a fake manager
+src/stock/committed.rs	new		the last applied cluster state and whether the member follows a manager, for the data plane and the REST front to read or wait on; the Java's ClusterApplierService holds the applied state
+src/stock/committed_tests.rs	new		tests of the applied-state slot and its waits
+src/stock/data_plane/mod.rs	port	server/src/main/java/org/opensearch/indices/cluster/IndicesClusterStateService.java@3.10.0	acts on each applied state for the hybrid and ebs copies assigned here: opens, promotes and closes them through the engine and reports each to the manager
+src/stock/data_plane/plan.rs	port	server/src/main/java/org/opensearch/indices/cluster/IndicesClusterStateService.java@3.10.0	the copies assigned here set against those held: removeShards, createOrUpdateShards, failMissingShards, updateShard's started resend and failedShardsCache, relocation targets from their source
+src/stock/data_plane/report.rs	port	server/src/main/java/org/opensearch/cluster/action/shard/ShardStateAction.java@3.10.0	shard started and shard failed sent to the elected manager
+src/stock/data_plane/engine.rs	new		the engine port behind the copies held, the no-bucket engine that fails each by name, and the refused peer recovery; the Java opens IndexShard over its local store
+src/stock/data_plane/tests.rs	new		tests of the data plane over recorded 3.10.0 states with a scripted engine and manager
+src/stock/data_plane/support.rs	new		what the data plane's tests run on: recorded states with copies placed on the member, a scripted engine and a recording manager

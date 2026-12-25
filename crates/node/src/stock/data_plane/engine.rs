@@ -1,0 +1,134 @@
+//! The engine behind the copies a member holds, and the shard actions'
+//! view of them: a copy is served only while the ledger holds it.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use oss_stock_cluster_state::ClusterState;
+use oss_stock_wire::shard::ShardId;
+use oss_transport::actions::read::{GetRequest, GetResponse};
+use oss_transport::actions::write::{BulkRequest, BulkResponse};
+use oss_transport::exception::RemoteException;
+use oss_transport::server::{Handler, Request};
+use oss_transport::stream::Output;
+
+use super::super::shard_actions::{Copy, SearchAsk, Searched, Shards, refuse};
+use super::plan::{Assigned, Ledger};
+
+/// Opens, promotes and closes the copies assigned here, and serves them.
+pub(crate) trait Engine: Send + Sync {
+    /// Opens `assigned` as `state` describes its index.
+    ///
+    /// # Errors
+    ///
+    /// Why the copy cannot be opened, the reason its failure report names.
+    fn open(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String>;
+
+    /// Makes the replica held of `assigned`'s shard its primary.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::open`].
+    fn promote(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String>;
+
+    /// Closes the copy held of `shard`.
+    fn close(&self, shard: &ShardId);
+
+    /// Applies `request` on the shard's writer.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::bulk`].
+    fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException>;
+
+    /// Reads one document from the shard.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::get`].
+    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException>;
+
+    /// Runs a search's query on the shard's reader.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::search`].
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException>;
+}
+
+/// The engine of a member that opens no object store: every copy assigned
+/// here fails by name. A member advertises no data role, so the manager
+/// places no copy on it; this is the safety net if one is placed anyway.
+pub(crate) struct NoBucket;
+
+/// Why a member with no bucket fails each copy assigned to it.
+pub(crate) const NO_BUCKET: &str = "this Rust stock member opens no object store yet, \
+     so it cannot open a hybrid or ebs shard copy";
+
+impl Engine for NoBucket {
+    fn open(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {
+        Err(NO_BUCKET.to_owned())
+    }
+
+    fn promote(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {
+        Err(NO_BUCKET.to_owned())
+    }
+
+    fn close(&self, _: &ShardId) {}
+
+    fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        Err(refuse::not_held_named(&request.index, request.shard))
+    }
+
+    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
+        Err(refuse::not_held_named(&request.index, request.shard))
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        Err(refuse::not_held(ask.shard))
+    }
+}
+
+/// The shard actions' view of the data plane: the copies the ledger
+/// holds, served by the engine.
+pub(crate) struct Held {
+    pub(crate) ledger: Arc<Mutex<Ledger>>,
+    pub(crate) engine: Arc<dyn Engine>,
+}
+
+impl Shards for Held {
+    fn copy(&self, shard: &ShardId) -> Option<Copy> {
+        self.ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .copy(shard)
+    }
+
+    fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        self.engine.bulk(request)
+    }
+
+    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
+        self.engine.get(request)
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        self.engine.search(ask)
+    }
+}
+
+/// `PeerRecoverySourceService.Actions.START_RECOVERY`.
+pub(crate) const START_RECOVERY: &str = "internal:index/shard/recovery/start_recovery";
+
+/// Refuses a peer recovery from a copy held here: a hybrid or ebs copy
+/// opens from the bucket, never from a peer.
+pub(crate) struct RefuseRecovery;
+
+impl Handler for RefuseRecovery {
+    fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
+        Err(refuse::illegal_state(
+            "peer recovery from a Rust node is refused: a hybrid or ebs shard copy opens from \
+             the object store, never from a peer"
+                .to_owned(),
+        ))
+    }
+}

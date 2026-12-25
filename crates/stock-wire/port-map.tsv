@@ -18,6 +18,7 @@ src/cluster_shard/mod.rs	port	server/src/main/java/org/opensearch/cluster/action
 src/get/mod.rs	new		module root for the get and multi-get family, its re-exports and its action names
 src/get/request.rs	port	server/src/main/java/org/opensearch/action/get/GetRequest.java@3.10.0	with SingleShardRequest, MultiGetShardRequest, MultiGetRequest.Item, MultiGetShardResponse and MultiGetResponse.Failure
 src/get/result.rs	port	server/src/main/java/org/opensearch/index/get/GetResult.java@3.10.0	GetResult, which GetResponse writes alone
+src/index_settings/mod.rs	port	server/src/main/java/org/opensearch/action/admin/indices/settings/put/UpdateSettingsRequest.java@3.10.0	with AcknowledgedResponse: the stream constructor and writeTo, string-valued settings only
 src/search/mod.rs	new		module root for the search shard phases: the module list, re-exports and SearchTransportService's action names
 src/search/context.rs	port	server/src/main/java/org/opensearch/search/internal/ShardSearchContextId.java@3.10.0	with OriginalIndices, IndicesOptions (read/writeIndicesOptions), RescoreDocIds and SearchSortValuesAndFormats: the stream constructors and writeTo
 src/search/source.rs	port	server/src/main/java/org/opensearch/search/internal/AliasFilter.java@3.10.0	the alias filter's stream constructor and writeTo; SearchSourceBuilder and the filter query are read by oss_transport's search_shard reader and kept as the bytes read
