@@ -11,6 +11,7 @@ use std::thread;
 use super::reply::{answer_tcp_handshake, respond, write_all};
 use super::{Job, Shared};
 use crate::channel::Inbound;
+use crate::error::WireError;
 use crate::exception::RemoteException;
 use crate::frame::{FixedHeader, PING};
 use crate::version::WireVersion;
@@ -137,7 +138,14 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
                 return;
             }
             Inbound::Frame(frame) if frame.header.status.is_handshake() => {
-                if answer_tcp_handshake(&writer, shared, &frame).is_err() {
+                if let Err(error) = answer_tcp_handshake(&writer, shared, &frame) {
+                    if let WireError::UnsupportedVersion { id } = error {
+                        oss_obs::warn!(
+                            "transport handshake refused",
+                            version = WireVersion::from_id(id).to_string().as_str(),
+                            speaks = WireVersion::SHELL.to_string().as_str()
+                        );
+                    }
                     return;
                 }
             }
