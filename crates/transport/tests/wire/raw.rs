@@ -135,6 +135,11 @@ fn a_request_at_another_version_is_refused() {
         .unwrap()
         .unwrap();
     assert_eq!(failure.http_status(), 400);
+    let message = failure.root().message.clone().unwrap_or_default();
+    assert_eq!(
+        message,
+        "version 2.19.0 (2190099) is not supported: this node speaks 3.10.0 only"
+    );
 }
 
 #[test]

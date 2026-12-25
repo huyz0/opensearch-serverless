@@ -19,7 +19,7 @@ Milestone M1 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-thro
 
 **Slice 1c, answers a member owes (AC-9 to AC-10).** The nodes-level transport actions a Java node sends to every member (`cluster:monitor/nodes/info[n]`, `stats[n]`, `usage[n]`, `hot_threads[n]`), answered from this node's own state and host, so `_cat/nodes`, `_nodes/stats` and `_stats` through a Java node have no node failure. The codecs are `oss-stock-wire`'s `nodes` and `stats` modules. Answered with what is true and nothing more: a member reports no JVM, HTTP or stock plugin; its indices stats are those of a node holding no shard. Refused by name: ingest and search pipeline info asked for alone (a Java manager checks a new pipeline's processors against every node that answers that request, so a member answering with none would fail every pipeline put; among other metrics, as `GET _nodes` asks, they are answered absent), and `cluster:monitor/stats[n]` (stock's cluster stats read the JVM figures of every node that answers). Shard-level broadcasts (`indices:monitor/stats`, refresh, flush) go only to nodes holding a shard, so none reach a member.
 
-**Slice 1d, REST on the member (AC-11).** `GET _cluster/state`, `_cluster/health`, `_cat/nodes` served from the applied state.
+**Slice 1d, the rig run automated (AC-6, AC-8, AC-12, AC-13).** A stock-rig test that joins, follows 1,000 publications and a manager failover and leaves, checking the member's applied version and state UUID against the manager's; tests pinning that a serverless node serves no stock action and a member runs only its own threads; the handshake's refusal naming the version. REST on the member (AC-11) moved to M2's REST coordinator (ADR 0218, amended 2026-12-25).
 
 Not changed: anything a `serverless` node does, answers or requests (`serverless.node.coordination` is a node-local boot value, not in the cluster settings registry, so `_cluster/settings` is unchanged); `WireVersion::ACCEPTED` and the action table of a `serverless` node.
 
@@ -30,12 +30,12 @@ Not changed: anything a `serverless` node does, answers or requests (`serverless
 - AC-3: `scripts/check-mode-branches.py` allows `"serverless.node.coordination"` and `feature = "stock"` only in `crates/node/src/profile/mod.rs`, and fails on a planted use elsewhere.
 - AC-4: the `coordination` seam is a bootstrap seam read under `OSS_NODE_COORDINATION`, which `names.tsv` maps to `serverless.node.coordination`; it offers `serverless` and, from 1b in a `stock` build, `stock`.
 - AC-5: against a recorded or scripted stock manager, a `stock` node sends its join to a seed host, answers validate-join, applies a published full state and the diffs after it, and its applied state equals the manager's at each version.
-- AC-6: in a rig of three Java 3.10.0 nodes with k-NN and ISM and no transport TLS (the stock rig of the test-rig slice), a `stock` Rust node joins, applies 1,000 publications, follows a manager failover, and on stop leaves: the Java manager's `GET _cat/nodes` lists it after join, and no longer within 15 s of its stop (disconnect, or the follower checks' 1 s x 3 with a 10 s timeout); `GET _cat/shards` never places a shard on it.
+- AC-6: in a rig of three Java 3.10.0 nodes with k-NN and ISM and no transport TLS (the stock rig of the test-rig slice), a `stock` Rust node joins, applies 1,000 publications, follows a manager failover, and on stop leaves: the Java manager's `GET _cat/nodes` lists it after join, and no longer within 15 s of its stop (disconnect, or the follower checks' 1 s x 3 with a 10 s timeout); `GET _cat/shards` never places a shard on it; after the failover and after the 1,000th publication its applied state's version and UUID equal the manager's.
 - AC-7: a published state carrying a custom the decoder refuses makes the node refuse validate-join with the custom's name; it does not join.
 - AC-8: a `stock` node makes zero object-store requests and starts no serverless thread (asserted by the node's request meter and its thread names).
 - AC-9: in the rig, `GET _cat/nodes`, `GET _nodes/stats` and `GET _stats` through a Java node answer with no node failure while the Rust node is a member.
 - AC-10: an unsupported nodes-level action or metric gets a named failure, never a hang (each answered within the Java's request timeout); a `PUT _ingest/pipeline` through a Java node still succeeds while the member is in the cluster.
-- AC-11: `GET _cluster/state` on the Rust node equals the Java manager's after normalising node-local fields; `_cluster/health` and `_cat/nodes` match the Java answers for the same state.
+- AC-11: moved to M2 (ADR 0218, amended 2026-12-25): `GET _cluster/state` on the Rust node equals the Java manager's after normalising node-local fields; `_cluster/health` and `_cat/nodes` match the Java answers for the same state. In M1 the applied state is checked against the manager's by version and state UUID (AC-6).
 - AC-12: a `serverless` node's transport action table and handshake are unchanged: it registers no stock coordination action, and a stock action sent to it gets the unknown-action error it got before.
 - AC-13: the handshake refuses a peer at any version other than 3.10.0, with the version named.
 - AC-14: a cluster with remote cluster-state publication on (every node naming both remote repositories) is refused at join validation with that reason; one node without them, and the join is validated.
@@ -49,7 +49,7 @@ Not changed: anything a `serverless` node does, answers or requests (`serverless
 - AC-13 to AC-15: in-process handshake tests with a planted older version, a remote-publication state and a TLS client hello.
 - AC-3: planted violations in `selftest-checks.py`.
 - AC-5, AC-7: in-process tests with `oss-stock-coordination`'s scripted manager over real transport sockets; a planted refused custom.
-- AC-6, AC-9, AC-11: a stock-rig test, ignored by default (needs the 3.10.0 tarball by hash), run in the slice's evidence.
+- AC-6, AC-9: a stock-rig test, ignored by default (needs the 3.10.0 tarball by hash), run in the slice's evidence.
 - AC-10: a Java node's nodes-level request for an action the member does not serve, answered with an error within the timeout.
 
 ## S3 request budget

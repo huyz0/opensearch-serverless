@@ -168,7 +168,7 @@ impl TransportLogPeer {
 /// Whether `e` says the lease view names a process that no longer answers
 /// at its address.
 fn view_is_stale(e: &CallError) -> bool {
-    matches!(e, CallError::WrongPeer(_))
+    matches!(e, CallError::WrongPeer(_) | CallError::OtherVersion(_))
 }
 
 impl LogPeer for TransportLogPeer {

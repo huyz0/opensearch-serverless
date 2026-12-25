@@ -415,6 +415,9 @@ fn another_process_at_a_peers_address_says_the_lease_view_is_stale() {
     assert!(view_is_stale(&CallError::WrongPeer(
         "another process answers at the lease's address"
     )));
+    assert!(view_is_stale(&CallError::OtherVersion(
+        oss_transport::version::WireVersion::MIN_COMPAT
+    )));
     assert!(!view_is_stale(&CallError::TooLarge));
 }
 

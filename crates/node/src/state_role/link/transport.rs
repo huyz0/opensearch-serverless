@@ -184,7 +184,9 @@ impl TransportLink {
             // Another process answers at the lease's address (the node
             // restarted), or the peer speaks a version this node does not:
             // both are found in the handshake, before the request went out.
-            Err(CallError::WrongPeer(_)) => Err(LinkError::Unreachable),
+            Err(CallError::WrongPeer(_) | CallError::OtherVersion(_)) => {
+                Err(LinkError::Unreachable)
+            }
             Err(_) => Err(LinkError::Lost),
         }
     }

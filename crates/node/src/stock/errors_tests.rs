@@ -132,6 +132,7 @@ fn an_unhealthy_node_and_transport_failures() {
         CallError::Unreached,
         CallError::Io(std::io::ErrorKind::ConnectionReset),
         CallError::WrongPeer("version"),
+        CallError::OtherVersion(oss_transport::version::WireVersion::MIN_COMPAT),
     ] {
         assert_eq!(failure(error), (CallFailure::Disconnected, true));
     }

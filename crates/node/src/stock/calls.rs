@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use oss_stock_coordination::actions::JOIN;
 use oss_stock_coordination::{CallFailure, CallId};
-use oss_transport::client::{Call, Client, PeerId};
+use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 
 use super::driver::Event;
@@ -144,6 +144,13 @@ impl Jobs {
                         lost: None,
                     },
                     Err(error) => {
+                        if let CallError::OtherVersion(version) = &error {
+                            oss_obs::warn!(
+                                "stock peer speaks another version",
+                                peer = to.name.as_str(),
+                                version = version.to_string().as_str()
+                            );
+                        }
                         let (failure, gone) = errors::failure(error);
                         Event::Answered {
                             call,

@@ -237,7 +237,9 @@ fn member(manager: &Manager) -> Running {
     start(&config).unwrap()
 }
 
-fn wait_for(running: &Running, what: &str, done: impl Fn(&(Option<String>, Option<i64>)) -> bool) {
+type Seen = (Option<String>, Option<i64>, Option<String>);
+
+fn wait_for(running: &Running, what: &str, done: impl Fn(&Seen) -> bool) {
     let until = Instant::now() + WAIT;
     loop {
         let view = running.view();
@@ -281,10 +283,10 @@ fn a_member_joins_accepts_the_state_and_follows_the_manager() {
     manager.next("with-the-member");
     manager.publish(&joiner).expect("published and committed");
     later.answer(&[]);
-    let version = manager.state.version;
+    let (version, uuid) = (manager.state.version, manager.state.state_uuid.clone());
     let leader = manager.manager().name;
-    wait_for(&running, "follows and applied", |(l, v)| {
-        l.as_deref() == Some(leader.as_str()) && *v == Some(version)
+    wait_for(&running, "follows and applied", |(l, v, u)| {
+        l.as_deref() == Some(leader.as_str()) && *v == Some(version) && u.as_ref() == Some(&uuid)
     });
 
     let check = FollowerCheckRequest {
@@ -299,9 +301,9 @@ fn a_member_joins_accepts_the_state_and_follows_the_manager() {
 
     manager.next("a-later-change");
     manager.publish(&joiner).expect("the next state");
-    let version = manager.state.version;
-    wait_for(&running, "the next state applied", |(_, v)| {
-        *v == Some(version)
+    let (version, uuid) = (manager.state.version, manager.state.state_uuid.clone());
+    wait_for(&running, "the next state applied", |(_, v, u)| {
+        *v == Some(version) && u.as_ref() == Some(&uuid)
     });
     running.stop();
 }

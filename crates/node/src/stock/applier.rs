@@ -32,7 +32,6 @@ impl StateApplier {
     }
 
     /// The last committed state.
-    #[cfg(test)]
     pub(crate) fn committed(&self) -> Option<&ClusterState> {
         self.committed.as_deref()
     }

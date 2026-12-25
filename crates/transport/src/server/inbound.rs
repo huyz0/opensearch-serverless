@@ -11,6 +11,7 @@ use std::thread;
 use super::reply::{answer_tcp_handshake, respond, write_all};
 use super::{Job, Shared};
 use crate::channel::Inbound;
+use crate::error::WireError;
 use crate::exception::RemoteException;
 use crate::frame::{FixedHeader, PING};
 use crate::version::WireVersion;
@@ -137,7 +138,18 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender
                 return;
             }
             Inbound::Frame(frame) if frame.header.status.is_handshake() => {
-                if answer_tcp_handshake(&writer, shared, &frame).is_err() {
+                if let Err(error) = answer_tcp_handshake(&writer, shared, &frame) {
+                    if let WireError::UnsupportedVersion { id } = error {
+                        // ALLOC: a short version text per refused handshake.
+                        let theirs = WireVersion::from_id(id).to_string();
+                        // ALLOC: as above.
+                        let ours = WireVersion::SHELL.to_string();
+                        oss_obs::warn!(
+                            "transport handshake refused",
+                            version = theirs.as_str(),
+                            speaks = ours.as_str()
+                        );
+                    }
                     return;
                 }
             }
@@ -202,6 +214,11 @@ fn precheck(header: &FixedHeader) -> Result<(), RemoteException> {
         return Ok(());
     }
     // ALLOC: one message per refused request.
-    let message = format!("version {} is not supported", header.version.id());
+    let message = format!(
+        "version {} ({}) is not supported: this node speaks {} only",
+        header.version,
+        header.version.id(),
+        crate::version::WireVersion::SHELL
+    );
     Err(RemoteException::status(&message, "BAD_REQUEST"))
 }
