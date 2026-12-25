@@ -83,3 +83,12 @@ impl WireVersion {
         Ok(Self::from_wire_id(u32::from_ne_bytes(wire.to_ne_bytes())))
     }
 }
+
+/// `major.minor.revision`, as OpenSearch prints a release: `3.10.0`.
+impl std::fmt::Display for WireVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let id = self.0;
+        let (major, minor, revision) = (id / 1_000_000, id / 10_000 % 100, id / 100 % 100);
+        write!(f, "{major}.{minor}.{revision}")
+    }
+}

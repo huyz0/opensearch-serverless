@@ -63,9 +63,11 @@ pub(crate) fn failure(error: CallError) -> (CallFailure, bool) {
         CallError::Remote(remote) | CallError::Unauthorized(remote) => {
             (remote_failure(remote.root()), false)
         }
-        CallError::Refused | CallError::Unreached | CallError::Io(_) | CallError::WrongPeer(_) => {
-            (CallFailure::Disconnected, true)
-        }
+        CallError::Refused
+        | CallError::Unreached
+        | CallError::Io(_)
+        | CallError::WrongPeer(_)
+        | CallError::OtherVersion(_) => (CallFailure::Disconnected, true),
     }
 }
 

@@ -73,9 +73,10 @@ pub enum CallError {
     Unauthorized(RemoteException),
     /// The request or the answer is larger than a frame.
     TooLarge,
-    /// The node that answered is not the one expected, or speaks another
-    /// version.
+    /// The node that answered is not the one expected.
     WrongPeer(&'static str),
+    /// The node that answered speaks a version this node does not, named.
+    OtherVersion(WireVersion),
 }
 
 /// How the client runs.
@@ -368,7 +369,7 @@ impl Client {
         let version = theirs
             .version
             .check_accepted()
-            .map_err(|_| CallError::WrongPeer("a version this node does not speak"))?;
+            .map_err(|_| CallError::OtherVersion(theirs.version))?;
         // The transport handshake: who answers.
         let meta = FrameMeta {
             request_id: 0,

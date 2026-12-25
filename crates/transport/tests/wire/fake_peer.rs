@@ -129,7 +129,7 @@ fn a_refused_tcp_handshake_is_told_apart() {
 }
 
 #[test]
-fn a_peer_at_another_version_is_the_wrong_peer() {
+fn a_peer_at_another_version_is_refused_naming_it() {
     let peer = fake(|mut s| {
         let id = request_id(&mut s);
         answer(&mut s, id, true, |o| {
@@ -139,10 +139,10 @@ fn a_peer_at_another_version_is_the_wrong_peer() {
             .write(o)
         });
     });
-    assert!(matches!(
-        echo(&client(), &peer, b"x", false),
-        Err(CallError::WrongPeer(_))
-    ));
+    match echo(&client(), &peer, b"x", false) {
+        Err(CallError::OtherVersion(v)) => assert_eq!(v.to_string(), "2.19.0"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

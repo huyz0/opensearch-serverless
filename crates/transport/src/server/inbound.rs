@@ -202,6 +202,11 @@ fn precheck(header: &FixedHeader) -> Result<(), RemoteException> {
         return Ok(());
     }
     // ALLOC: one message per refused request.
-    let message = format!("version {} is not supported", header.version.id());
+    let message = format!(
+        "version {} ({}) is not supported: this node speaks {} only",
+        header.version,
+        header.version.id(),
+        crate::version::WireVersion::SHELL
+    );
     Err(RemoteException::status(&message, "BAD_REQUEST"))
 }
