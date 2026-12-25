@@ -11,5 +11,8 @@ repository.workspace = true
 [dependencies]
 oss-transport = { workspace = true }
 
+[dev-dependencies]
+oss-testkit = { workspace = true }
+
 [lints]
 workspace = true
