@@ -20,8 +20,8 @@ mod errors;
 mod handlers;
 mod host;
 mod nodes;
-mod shard_actions;
 mod placement;
+mod shard_actions;
 
 use std::process::ExitCode;
 use std::sync::Arc;
