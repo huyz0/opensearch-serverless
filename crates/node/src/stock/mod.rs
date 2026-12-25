@@ -1,11 +1,13 @@
-//! A node that joins a stock OpenSearch cluster as a member that holds no
-//! data (spec `docs/specs/stock-member`).
+//! A node that joins a stock OpenSearch cluster as a member (spec
+//! `docs/specs/stock-member`).
 //!
 //! It binds the transport with the coordination actions as plain stock
 //! actions, runs the Zen2 follower of `oss-stock-coordination` on one
 //! thread, and applies each published state with `oss-stock-cluster-state`.
-//! It starts nothing a serverless node runs: no bucket, no lease, no
-//! object-store request.
+//! The data plane acts on each applied state for the `hybrid` and `ebs`
+//! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`);
+//! with no object store configured it fails each one by name, and the member
+//! makes no object-store request.
 
 mod applier;
 mod calls;
@@ -14,7 +16,9 @@ mod calls;
     expect(dead_code, reason = "the shard lifecycle and REST slices call it")
 )]
 mod catalog;
+mod committed;
 mod config;
+mod data_plane;
 mod driver;
 mod errors;
 mod handlers;
@@ -56,6 +60,7 @@ pub(crate) struct Member;
 /// A running member. Dropping it stops the transport first, so answers
 /// still owed fail without a socket write, then the follower.
 pub(crate) struct Running {
+    _data_plane: data_plane::DataPlane,
     server: Server,
     driver: driver::Driver,
 }
@@ -108,7 +113,16 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         Arc::clone(client.traffic()),
     ));
     nodes::add_handlers(&mut handlers, &local);
-    shard_actions::add(&mut handlers, Arc::new(shard_actions::NoShards));
+    let ledger = Arc::new(std::sync::Mutex::new(data_plane::Ledger::default()));
+    let engine: Arc<dyn data_plane::Engine> = Arc::new(data_plane::NoBucket);
+    shard_actions::add(
+        &mut handlers,
+        Arc::new(data_plane::Held {
+            ledger: Arc::clone(&ledger),
+            engine: Arc::clone(&engine),
+        }),
+    );
+    data_plane::add_handlers(&mut handlers);
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
@@ -129,9 +143,24 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     follower.set_state_limit(STATE_LIMIT);
     // ALLOC: the seed hosts, at most MAX_SEEDS, once.
     let seeds: Arc<[String]> = config.seeds.clone().into();
-    let driver = driver::Driver::start(follower, client, seeds, (events, inbox))
-        .map_err(|e| format!("the coordination thread: {e}"))?;
-    Ok(Running { server, driver })
+    let committed = Arc::new(committed::Committed::default());
+    let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
+    let driver = driver::Driver::start(
+        follower,
+        client,
+        seeds,
+        (events, inbox),
+        Arc::clone(&committed),
+    )
+    .map_err(|e| format!("the coordination thread: {e}"))?;
+    let data_plane =
+        data_plane::DataPlane::start(config.id.clone(), committed, ledger, (engine, reporter))
+            .map_err(|e| format!("the data plane thread: {e}"))?;
+    Ok(Running {
+        _data_plane: data_plane,
+        server,
+        driver,
+    })
 }
 
 impl Profile for Member {

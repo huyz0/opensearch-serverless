@@ -1516,3 +1516,10 @@ src/stock/catalog/tests.rs	new		tests of the stock catalog over recorded 3.10.0 
 src/stock/catalog/settings_tests.rs	new		tests of the create split, bucket records, composite settings and mapping inflation
 src/stock/placement/mod.rs	new		where a stock manager may place shards on this member: the data role and storage attributes it announces, and the join refusal while the cluster awareness list or a stock auto-expand-to-all index could place a stock shard here; the Java has no such node
 src/stock/placement/tests.rs	new		tests of the placement announcement and the join refusal on a recorded 3.10.0 state
+src/stock/committed.rs	new		the last applied cluster state and whether the member follows a manager, for the data plane and the REST front to read or wait on; the Java's ClusterApplierService holds the applied state
+src/stock/committed_tests.rs	new		tests of the applied-state slot and its waits
+src/stock/data_plane/mod.rs	port	server/src/main/java/org/opensearch/indices/cluster/IndicesClusterStateService.java@3.10.0	acts on each applied state for the hybrid and ebs copies assigned here: opens, promotes and closes them through the engine and reports each to the manager
+src/stock/data_plane/plan.rs	port	server/src/main/java/org/opensearch/indices/cluster/IndicesClusterStateService.java@3.10.0	the copies assigned here set against those held: removeShards, createOrUpdateShards, updateShard's started resend and failedShardsCache
+src/stock/data_plane/report.rs	port	server/src/main/java/org/opensearch/cluster/action/shard/ShardStateAction.java@3.10.0	shard started and shard failed sent to the elected manager
+src/stock/data_plane/engine.rs	new		the engine port behind the copies held, the no-bucket engine that fails each by name, and the refused peer recovery; the Java opens IndexShard over its local store
+src/stock/data_plane/tests.rs	new		tests of the data plane over recorded 3.10.0 states with a scripted engine and manager
