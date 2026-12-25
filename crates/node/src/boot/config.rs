@@ -15,7 +15,7 @@ pub(super) mod edge;
 pub(super) mod geo;
 pub(super) mod local_copy;
 pub(super) mod ltr;
-pub(super) mod membership;
+pub(crate) mod membership;
 pub(super) mod ml;
 mod orphans;
 mod packs;

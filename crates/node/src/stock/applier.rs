@@ -2,6 +2,8 @@
 //! each state or diff is decoded with `oss-stock-cluster-state`, applied to
 //! the last one seen, and kept until the follower accepts or drops it.
 
+use std::sync::Arc;
+
 use oss_stock_cluster_state::{
     ClusterState, ClusterStateDiff, CustomRegistry, StateError, WireCtx,
 };
@@ -13,9 +15,9 @@ use oss_transport::version::WireVersion;
 /// the last committed, which the node applies.
 pub(crate) struct StateApplier {
     customs: CustomRegistry,
-    accepted: Option<ClusterState>,
+    accepted: Option<Arc<ClusterState>>,
     pending: Option<ClusterState>,
-    committed: Option<ClusterState>,
+    committed: Option<Arc<ClusterState>>,
 }
 
 impl StateApplier {
@@ -32,7 +34,7 @@ impl StateApplier {
     /// The last committed state.
     #[cfg(test)]
     pub(crate) fn committed(&self) -> Option<&ClusterState> {
-        self.committed.as_ref()
+        self.committed.as_deref()
     }
 
     fn ctx(&self) -> Result<WireCtx<'_>, Rejection> {
@@ -44,7 +46,7 @@ impl StateApplier {
         if publication.is_full() {
             return ClusterState::from_bytes(publication.state(), &ctx).map_err(refused);
         }
-        let Some(before) = self.accepted.as_ref().or(self.committed.as_ref()) else {
+        let Some(before) = self.accepted.as_deref().or(self.committed.as_deref()) else {
             return Err(Rejection::incompatible(
                 "no state to apply the diff to".to_owned(),
             ));
@@ -143,7 +145,7 @@ impl Applier for StateApplier {
 
     fn accept(&mut self) {
         if let Some(state) = self.pending.take() {
-            self.accepted = Some(state);
+            self.accepted = Some(Arc::new(state));
         }
     }
 
@@ -156,7 +158,7 @@ impl Applier for StateApplier {
             && state.version == version
             && state.metadata.coordination.term == term
         {
-            self.committed = Some(state.clone());
+            self.committed = Some(Arc::clone(state));
         }
     }
 

@@ -8,6 +8,7 @@
 //! object-store request.
 
 mod applier;
+mod calls;
 mod config;
 mod driver;
 mod errors;
@@ -32,6 +33,9 @@ pub(crate) use config::MemberConfig;
 const TRANSPORT_BYTES: usize = 768 * 1024 * 1024;
 /// The largest cluster state accepted, once inflated.
 const STATE_LIMIT: usize = 256 * 1024 * 1024;
+/// The bytes of requests waiting for the follower's thread, and the largest
+/// frame: one compressed state fits.
+const QUEUED_BYTES: usize = 256 * 1024 * 1024;
 /// Requests the follower's thread may have waiting.
 const INBOX: usize = 1024;
 /// Members of the stock cluster the server is sized for.
@@ -40,7 +44,8 @@ const MAX_MEMBERS: usize = 256;
 /// The stock member profile.
 pub(crate) struct Member;
 
-/// A running member.
+/// A running member. Dropping it stops the transport first, so answers
+/// still owed fail without a socket write, then the follower.
 pub(crate) struct Running {
     server: Server,
     driver: driver::Driver,
@@ -64,11 +69,10 @@ impl Running {
         )
     }
 
-    /// Stops the follower, then the transport: a Java manager sees the
+    /// Stops the transport, then the follower: a Java manager sees the
     /// connection drop and removes the node.
     pub(crate) fn stop(self) {
-        self.driver.stop();
-        drop(self.server);
+        drop(self);
     }
 }
 
@@ -83,11 +87,11 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         .map_err(|e| format!("memory: {e}"))?;
     let budget = MemoryBudget::new(&budget);
     let (events, inbox) = sync_channel(INBOX);
-    let handlers = handlers::handlers(&events);
-    // The node's address is known once bound: bind first, then describe.
+    let handlers = handlers::handlers(&events, QUEUED_BYTES);
+    // The bind names its port, so the node describes itself before binding.
     let mut server_config =
         ServerConfig::new(config.local(config.bind), &config.cluster, MAX_MEMBERS);
-    server_config.max_frame_bytes = TRANSPORT_BYTES / 2;
+    server_config.max_frame_bytes = QUEUED_BYTES;
     let server = Server::bind(config.bind, server_config, budget.clone(), handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
     let local = config.local(server.address());
@@ -95,11 +99,13 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let mut follower = Follower::new(
         local,
         config.coordination,
-        driver::resolve(&config.seeds),
+        calls::resolve(&config.seeds, true),
         applier::StateApplier::new(oss_stock_cluster_state::customs::registry()),
     );
     follower.set_state_limit(STATE_LIMIT);
-    let driver = driver::Driver::start(follower, client, (events, inbox))
+    // ALLOC: the seed hosts, at most MAX_SEEDS, once.
+    let seeds: Arc<[String]> = config.seeds.clone().into();
+    let driver = driver::Driver::start(follower, client, seeds, (events, inbox))
         .map_err(|e| format!("the coordination thread: {e}"))?;
     Ok(Running { server, driver })
 }
@@ -125,7 +131,11 @@ impl Profile for Member {
             node = config.name.as_str(),
             address = running.address().to_string().as_str()
         );
-        wait_for_stop();
+        if let Err(why) = wait_for_stop() {
+            oss_obs::error!("stock member has no signal handler", why = why.as_str());
+            running.stop();
+            return ExitCode::FAILURE;
+        }
         let (leader, version) = running.view();
         oss_obs::info!(
             "stock member stopping",
@@ -138,21 +148,21 @@ impl Profile for Member {
 }
 
 /// Waits for `SIGTERM` or `SIGINT`; without signals, until killed.
+///
+/// # Errors
+///
+/// No signal handler could be installed.
 #[cfg(unix)]
-fn wait_for_stop() {
+fn wait_for_stop() -> Result<(), String> {
     use signal_hook::consts::{SIGINT, SIGTERM};
-    match signal_hook::iterator::Signals::new([SIGTERM, SIGINT]) {
-        Ok(mut signals) => {
-            let _ = signals.forever().next();
-        }
-        Err(e) => {
-            oss_obs::error!("no signal handler", why = e.to_string().as_str());
-        }
-    }
+    let mut signals =
+        signal_hook::iterator::Signals::new([SIGTERM, SIGINT]).map_err(|e| e.to_string())?;
+    let _ = signals.forever().next();
+    Ok(())
 }
 
 #[cfg(not(unix))]
-fn wait_for_stop() {
+fn wait_for_stop() -> Result<(), String> {
     loop {
         std::thread::park();
     }

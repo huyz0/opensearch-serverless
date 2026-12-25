@@ -82,9 +82,11 @@ extensions = ["reader", "writer", "dep:oss-ext-wasm"]
 plugins-native = ["writer", "dep:oss-ext-native"]
 # Out-of-process gRPC plugins reached over a Unix socket (docs/adr/0080): the policy names the socket, and each plugin's manifest is read once at start with one Describe call.
 plugins-grpc = ["writer", "dep:oss-ext-grpc"]
-# Membership of a stock OpenSearch cluster (docs/adr/0218): empty until the node profile that reads it exists.
+# Membership of a stock OpenSearch cluster (docs/adr/0218): a node that joins one as a member holding no data.
 # Off by default, so a serverless build holds no stock code; scripts/no-stock-tests.py tests the request
 # counts, idle and depth with every other feature on and this one off.
+# reader and writer: the profile module, which declares the stock code,
+# is built with both (src/lib.rs).
 stock = ["reader", "writer", "dep:oss-stock-coordination", "dep:oss-stock-cluster-state"]
 coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-meta", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring", "dep:serde_json"]
 

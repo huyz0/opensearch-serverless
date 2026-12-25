@@ -40,19 +40,20 @@ pub(crate) fn answer(rejection: Rejection) -> RemoteException {
     exception(rejection)
 }
 
-/// What a failed call means to the follower.
-pub(crate) fn failure(error: CallError) -> CallFailure {
+/// What a failed call means to the follower, and whether the connection
+/// to the peer is gone (`ConnectTransportException` in the Java, which
+/// fails a leader at once; any other failure counts toward the retries).
+pub(crate) fn failure(error: CallError) -> (CallFailure, bool) {
     match error {
-        CallError::Timeout => CallFailure::TimedOut,
-        CallError::Remote(remote) | CallError::Unauthorized(remote) => {
-            remote_failure(remote.root())
+        CallError::Timeout | CallError::Busy | CallError::TooLarge => {
+            (CallFailure::TimedOut, false)
         }
-        CallError::Refused
-        | CallError::Unreached
-        | CallError::Io(_)
-        | CallError::Busy
-        | CallError::TooLarge
-        | CallError::WrongPeer(_) => CallFailure::Disconnected,
+        CallError::Remote(remote) | CallError::Unauthorized(remote) => {
+            (remote_failure(remote.root()), false)
+        }
+        CallError::Refused | CallError::Unreached | CallError::Io(_) | CallError::WrongPeer(_) => {
+            (CallFailure::Disconnected, true)
+        }
     }
 }
 

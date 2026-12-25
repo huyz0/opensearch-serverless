@@ -2,16 +2,23 @@
 //! member: each request is handed to the follower's thread with the means
 //! to answer it later, so a transport worker never waits on the follower.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Defer, Handler, Handlers, Request};
 use oss_transport::stream::Output;
 
-use super::driver::Event;
+use super::driver::{Event, Held};
 
-/// Hands a request to the follower's thread.
-struct ToFollower(SyncSender<Event>);
+/// Hands a request to the follower's thread, its body copied and counted
+/// against `bound` bytes waiting there.
+struct ToFollower {
+    events: SyncSender<Event>,
+    queued: Arc<AtomicUsize>,
+    bound: usize,
+}
 
 impl Handler for ToFollower {
     fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
@@ -24,40 +31,61 @@ impl Handler for ToFollower {
         _: &mut Output<'_>,
         mut defer: Defer<'_>,
     ) -> Result<(), RemoteException> {
+        let Some(held) = Held::take(&self.queued, request.message.len(), self.bound) else {
+            oss_obs::warn!(
+                "stock coordination requests at their byte bound",
+                action = request.action
+            );
+            return Err(RemoteException::rejected(
+                "too many coordination request bytes waiting",
+            ));
+        };
         let Some(later) = defer.take() else {
             return Err(RemoteException::rejected(
                 "too many coordination answers waiting",
             ));
         };
         let event = Event::Request {
-            // ALLOC: one action name and one message a coordination request.
+            // ALLOC: one action name and one body a request, the bodies
+            // bounded by `bound` bytes while they wait.
             action: request.action.to_owned(),
             body: request.message.to_vec(),
             later,
+            held,
         };
-        match self.0.try_send(event) {
-            Ok(()) => Ok(()),
+        match self.events.try_send(event) {
+            Ok(()) => {}
             Err(
                 TrySendError::Full(Event::Request { later, .. })
                 | TrySendError::Disconnected(Event::Request { later, .. }),
             ) => {
+                oss_obs::warn!(
+                    "stock coordination queue full or stopped",
+                    action = request.action
+                );
                 later.fail(RemoteException::rejected(
                     "the coordination thread is busy or stopped",
                 ));
-                Ok(())
             }
-            Err(_) => Ok(()),
+            Err(_) => {}
         }
+        Ok(())
     }
 }
 
-/// The handlers of every action the follower answers.
-pub(crate) fn handlers(events: &SyncSender<Event>) -> Handlers {
+/// The handlers of every action the follower answers, the bodies waiting
+/// for it bounded by `bound` bytes.
+pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize) -> Handlers {
+    let to_follower = Arc::new(ToFollower {
+        events: events.clone(),
+        queued: Arc::new(AtomicUsize::new(0)),
+        bound,
+    });
     let mut handlers = Handlers::new();
     for action in oss_stock_coordination::actions::ANSWERED {
         handlers.insert(
             action.to_owned(),
-            std::sync::Arc::new(ToFollower(events.clone())),
+            Arc::clone(&to_follower) as Arc<dyn Handler>,
         );
     }
     handlers

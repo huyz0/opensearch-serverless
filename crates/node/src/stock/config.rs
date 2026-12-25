@@ -46,17 +46,20 @@ impl MemberConfig {
     /// randomness for the node's ids.
     pub(crate) fn read(settings: &NodeSettings) -> Result<Self, String> {
         let get = |name: &str| settings.get(name).filter(|v| !v.trim().is_empty());
-        let bind = get("OSS_TRANSPORT_ADDR")
+        let bind: SocketAddr = get("OSS_TRANSPORT_ADDR")
             .unwrap_or_else(|| DEFAULT_BIND.to_owned())
             .parse()
             .map_err(|e| format!("transport address: {e}"))?;
-        let seeds: Vec<String> = get("OSS_DISCOVERY_SEED_HOSTS")
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect(); // ALLOC: one entry a seed host, at start.
+        // The node advertises the address it binds: a wildcard or a port
+        // chosen at bind would send the manager nowhere.
+        if bind.ip().is_unspecified() || bind.port() == 0 {
+            return Err(format!(
+                "transport address {bind}: a stock member advertises the address it binds, so it names a host and a port"
+            ));
+        }
+        let seeds = crate::boot::config::membership::seeds::parse(
+            &get("OSS_DISCOVERY_SEED_HOSTS").unwrap_or_default(),
+        )?;
         if seeds.is_empty() {
             return Err(
                 "[discovery.seed_hosts] names no host: a stock member finds its cluster through it"
@@ -109,3 +112,7 @@ fn random_id() -> Result<String, String> {
         .map_err(|_| "no randomness for the node's ids".to_owned())?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

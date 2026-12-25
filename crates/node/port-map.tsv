@@ -1481,7 +1481,11 @@ src/stock/config.rs	new		the member's configuration from node settings; the Java
 src/stock/driver.rs	new		the thread owning the sans-IO Zen2 follower: transport calls, connects and the clock; the Java runs Coordinator on its generic threadpool
 src/stock/handlers.rs	new		hands each coordination request to the follower's thread, answered later; the Java registers request handlers in Coordinator and its helpers
 src/stock/applier.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PublicationTransportHandler.java@3.10.0	decodes a published full state or a diff on the last one seen, refusing a diff with no base as IncompatibleClusterStateVersionException
-src/stock/errors.rs	port	server/src/main/java/org/opensearch/transport/OutboundHandler.java@3.10.0	the exception a rejection is answered with, and what a peer's failure means to the follower
+src/stock/errors.rs	port	server/src/main/java/org/opensearch/cluster/coordination/LeaderChecker.java@3.10.0	the exception a rejection is answered with (OpenSearchServerException ids, StreamOutput.writeException keys), and what a peer's failure means to the follower: a lost connection fails at once, anything else counts
 src/stock/applier_tests.rs	new		tests of the state applier against recorded 3.10.0 states and diffs
 src/stock/errors_tests.rs	new		tests that each rejection crosses the wire as the Java exception it is
 src/stock/tests.rs	new		a member joins a scripted cluster manager over the real transport
+src/stock/calls.rs	new		the driver's blocking work on bounded short-lived threads: calls, connects, seed lookups; the Java uses its transport and generic threadpools
+src/stock/calls_tests.rs	new		tests of seed resolution
+src/stock/config_tests.rs	new		tests of the member's configuration and its refusals
+src/stock/driver_tests.rs	new		tests of the queued-bytes bound

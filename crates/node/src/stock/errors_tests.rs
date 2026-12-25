@@ -78,7 +78,7 @@ fn every_rejection_crosses_the_wire_as_the_failure_it_is() {
         assert!(sent.root().complete, "{kind:?} read in full");
         assert_eq!(
             failure(CallError::Remote(sent)),
-            CallFailure::Remote(rejection),
+            (CallFailure::Remote(rejection), false),
             "{kind:?} reads back as itself"
         );
     }
@@ -117,17 +117,23 @@ fn an_unhealthy_node_and_transport_failures() {
         ..RemoteException::default()
     };
     let wrapped = RemoteException::remote("java-1", local().address, "a", unhealthy);
-    assert_eq!(failure(CallError::Remote(wrapped)), CallFailure::Unhealthy);
-    assert_eq!(failure(CallError::Timeout), CallFailure::TimedOut);
+    assert_eq!(
+        failure(CallError::Remote(wrapped)),
+        (CallFailure::Unhealthy, false)
+    );
+    // Local failures count toward the retries; the peer may be fine.
+    for error in [CallError::Timeout, CallError::Busy, CallError::TooLarge] {
+        assert_eq!(failure(error), (CallFailure::TimedOut, false));
+    }
+    // A connection gone fails a leader at once, as the Java's
+    // ConnectTransportException does.
     for error in [
         CallError::Refused,
         CallError::Unreached,
         CallError::Io(std::io::ErrorKind::ConnectionReset),
-        CallError::Busy,
-        CallError::TooLarge,
         CallError::WrongPeer("version"),
     ] {
-        assert_eq!(failure(error), CallFailure::Disconnected);
+        assert_eq!(failure(error), (CallFailure::Disconnected, true));
     }
 }
 
@@ -141,9 +147,12 @@ fn an_exception_no_rejection_names_is_an_illegal_state() {
     };
     assert_eq!(
         failure(CallError::Unauthorized(other)),
-        CallFailure::Remote(Rejection {
-            kind: RejectionKind::IllegalState,
-            message: String::new(),
-        })
+        (
+            CallFailure::Remote(Rejection {
+                kind: RejectionKind::IllegalState,
+                message: String::new(),
+            }),
+            false
+        )
     );
 }

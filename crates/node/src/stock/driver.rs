@@ -3,45 +3,46 @@
 //! time, and carries out the effects the follower asks for.
 //!
 //! The follower is sans-IO and single-threaded; this is its only owner.
-//! Calls and connects run on short-lived threads, at most
-//! [`MAX_IN_FLIGHT`] at once, and come back as events.
+//! Blocking work runs as [`Jobs`]; a job refused at their bound is fed
+//! back from a local queue, so every call the follower sends is answered.
 
-use std::collections::HashMap;
-use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use oss_stock_coordination::{CallFailure, CallId, Effect, Follower, Millis, Mode, RequestId};
-use oss_transport::client::{Call, Client, PeerId};
+use oss_transport::client::Client;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::server::Later;
 
 use super::applier::StateApplier;
+use super::calls::Jobs;
 use super::errors;
 
-/// The most calls and connects running at once; past it a call fails at
-/// once as a lost connection, which the follower retries on its own clock.
-const MAX_IN_FLIGHT: usize = 64;
-/// How long a call or connect may take when the follower names no deadline.
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest the thread sleeps with nothing to do.
 const IDLE: Duration = Duration::from_millis(500);
+/// How often the seed hosts are resolved again while no manager is
+/// followed (the Java resolves them on each peer-finder round).
+const RESOLVE_EVERY: Millis = 5_000;
 
 /// What reaches the driver.
 pub(crate) enum Event {
-    /// A request the transport heard, answered through `later`.
+    /// A request the transport heard, answered through `later`; `held`
+    /// counts its body against the queued-bytes bound until it is fed.
     Request {
         action: String,
         body: Vec<u8>,
         later: Later,
+        held: Held,
     },
-    /// A call's answer.
+    /// A call's answer; `lost` names the peer when its connection is gone.
     Answered {
         call: CallId,
         result: Result<Vec<u8>, CallFailure>,
+        lost: Option<Box<DiscoveryNode>>,
     },
     /// A connect and its handshake succeeded.
     Connected {
@@ -50,8 +51,37 @@ pub(crate) enum Event {
     },
     /// A connect failed.
     ConnectFailed { address: TransportAddress },
+    /// The seed hosts, resolved again.
+    Seeds(Vec<TransportAddress>),
     /// Stop the thread.
     Stop,
+}
+
+/// Bytes of request bodies waiting for the driver, released on drop.
+pub(crate) struct Held {
+    bytes: usize,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Held {
+    /// Holds `bytes` against `bound`, or `None` past it.
+    pub(crate) fn take(queued: &Arc<AtomicUsize>, bytes: usize, bound: usize) -> Option<Self> {
+        let before = queued.fetch_add(bytes, Ordering::AcqRel);
+        if before.saturating_add(bytes) > bound {
+            queued.fetch_sub(bytes, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self {
+            bytes,
+            queued: Arc::clone(queued),
+        })
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
 }
 
 /// What the rest of the node can see of the follower.
@@ -63,43 +93,46 @@ pub(crate) struct View {
     pub(crate) applied_version: Option<i64>,
 }
 
-/// The running driver.
+/// The running driver; dropping it stops the thread.
 pub(crate) struct Driver {
     events: SyncSender<Event>,
+    stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     view: Arc<Mutex<View>>,
 }
 
 impl Driver {
-    /// Starts the thread over `follower`, sending calls through `client`.
+    /// Starts the thread over `follower`, sending calls through `client`
+    /// and resolving `seeds` again while it finds no manager.
     pub(crate) fn start(
         mut follower: Follower<StateApplier>,
         client: Arc<Client>,
+        seeds: Arc<[String]>,
         (events, inbox): (SyncSender<Event>, Receiver<Event>),
     ) -> std::io::Result<Self> {
         let view = Arc::new(Mutex::new(View::default()));
-        let shared = Arc::clone(&view);
-        let back = events.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let mut run = Run {
+            jobs: Jobs::new(client, events.clone()),
+            own: VecDeque::new(),
+            pending: HashMap::new(),
+            next_request: 0,
+            view: Arc::clone(&view),
+            stopping: Arc::clone(&stopping),
+            seeds,
+            next_resolve: RESOLVE_EVERY,
+            epoch: Instant::now(),
+        };
         let thread = thread::Builder::new()
             .name("stock-coordination".into())
             .spawn(move || {
-                let epoch = Instant::now();
                 follower.start(0);
-                let mut run = Run {
-                    follower,
-                    client,
-                    events: back,
-                    pending: HashMap::new(),
-                    next_request: 0,
-                    in_flight: Arc::new(AtomicUsize::new(0)),
-                    view: shared,
-                    epoch,
-                };
-                run.drain();
-                run.serve(&inbox);
+                run.drain(&mut follower);
+                run.serve(&mut follower, &inbox);
             })?;
         Ok(Self {
             events,
+            stopping,
             thread: Some(thread),
             view,
         })
@@ -109,10 +142,14 @@ impl Driver {
     pub(crate) fn view(&self) -> Arc<Mutex<View>> {
         Arc::clone(&self.view)
     }
+}
 
-    /// Stops the thread and waits for it.
-    pub(crate) fn stop(mut self) {
-        let _ = self.events.send(Event::Stop);
+impl Drop for Driver {
+    /// Stops the thread and waits for it: it sees the flag after the event
+    /// in hand, or at its next wake.
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        let _ = self.events.try_send(Event::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -120,13 +157,15 @@ impl Driver {
 }
 
 struct Run {
-    follower: Follower<StateApplier>,
-    client: Arc<Client>,
-    events: SyncSender<Event>,
+    jobs: Jobs,
+    /// Events the driver made itself: jobs refused at their bound.
+    own: VecDeque<Event>,
     pending: HashMap<RequestId, Later>,
     next_request: u64,
-    in_flight: Arc<AtomicUsize>,
     view: Arc<Mutex<View>>,
+    stopping: Arc<AtomicBool>,
+    seeds: Arc<[String]>,
+    next_resolve: Millis,
     epoch: Instant,
 }
 
@@ -135,75 +174,109 @@ impl Run {
         u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn serve(&mut self, inbox: &Receiver<Event>) {
-        loop {
-            let wait = self
-                .follower
-                .next_wake()
-                .map_or(IDLE, |at| {
-                    Duration::from_millis(at.saturating_sub(self.now()))
-                })
-                .min(IDLE);
-            match inbox.recv_timeout(wait) {
-                Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(event) => self.feed(event),
-                Err(RecvTimeoutError::Timeout) => {}
+    fn serve(&mut self, follower: &mut Follower<StateApplier>, inbox: &Receiver<Event>) {
+        while !self.stopping.load(Ordering::Acquire) {
+            let event = if let Some(own) = self.own.pop_front() {
+                Some(own)
+            } else {
+                let wait = follower
+                    .next_wake()
+                    .map_or(IDLE, |at| {
+                        Duration::from_millis(at.saturating_sub(self.now()))
+                    })
+                    .min(IDLE);
+                match inbox.recv_timeout(wait) {
+                    Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                    Ok(event) => Some(event),
+                    Err(RecvTimeoutError::Timeout) => None,
+                }
+            };
+            if let Some(event) = event {
+                self.feed(follower, event);
             }
             let now = self.now();
-            self.follower.tick(now);
-            self.drain();
+            follower.tick(now);
+            self.resolve_when_due(follower, now);
+            self.drain(follower);
         }
     }
 
-    fn feed(&mut self, event: Event) {
+    fn resolve_when_due(&mut self, follower: &Follower<StateApplier>, now: Millis) {
+        if follower.mode() == Some(Mode::Follower) || now < self.next_resolve {
+            return;
+        }
+        self.next_resolve = now.saturating_add(RESOLVE_EVERY);
+        if let Some(refused) = self.jobs.resolve(Arc::clone(&self.seeds)) {
+            self.own.push_back(refused);
+        }
+    }
+
+    fn feed(&mut self, follower: &mut Follower<StateApplier>, event: Event) {
         let now = self.now();
         match event {
             Event::Request {
                 action,
                 body,
                 later,
+                held,
             } => {
                 self.next_request = self.next_request.wrapping_add(1);
                 let id = RequestId(self.next_request);
+                // ALLOC: one answer a request, at most the server's
+                // deferred-answer bound.
                 self.pending.insert(id, later);
-                self.follower.request(now, id, &action, &body);
+                follower.request(now, id, &action, &body);
+                drop(held);
             }
-            Event::Answered { call, result } => match result {
-                Ok(body) => self.follower.answered(now, call, Ok(&body)),
-                Err(failure) => self.follower.answered(now, call, Err(failure)),
-            },
-            Event::Connected { address, node } => self.follower.connected(now, &address, *node),
-            Event::ConnectFailed { address } => self.follower.connect_failed(now, &address),
+            Event::Answered { call, result, lost } => {
+                match result {
+                    Ok(body) => follower.answered(now, call, Ok(&body)),
+                    Err(failure) => follower.answered(now, call, Err(failure)),
+                }
+                if let Some(node) = lost {
+                    follower.disconnected(now, &node);
+                }
+            }
+            Event::Connected { address, node } => follower.connected(now, &address, *node),
+            Event::ConnectFailed { address } => follower.connect_failed(now, &address),
+            Event::Seeds(seeds) => {
+                // A lookup that found nothing keeps the seeds known.
+                if !seeds.is_empty() {
+                    follower.set_seeds(seeds);
+                }
+            }
             Event::Stop => {}
         }
     }
 
-    fn drain(&mut self) {
-        while let Some(effect) = self.follower.poll() {
-            self.perform(effect);
+    fn drain(&mut self, follower: &mut Follower<StateApplier>) {
+        while let Some(effect) = follower.poll() {
+            self.perform(follower, effect);
         }
     }
 
-    fn perform(&mut self, effect: Effect) {
-        match effect {
-            Effect::Connect { address } => self.connect(address),
-            Effect::Release { .. } => {}
+    fn perform(&mut self, follower: &mut Follower<StateApplier>, effect: Effect) {
+        let refused = match effect {
+            Effect::Connect { address } => self.jobs.connect(address),
+            // Sockets stay pooled: discovery probes the few
+            // manager-eligible nodes, the same that publish and take the
+            // joins, and closing one could cut a join or the connection to
+            // the manager the leader checks use.
+            Effect::Release { .. } => None,
             Effect::Send {
                 call,
                 to,
                 action,
                 body,
-            } => self.send(call, &to, action, body),
+            } => self.jobs.send(call, to, action, body),
             Effect::Reply { request, result } => {
-                let Some(later) = self.pending.remove(&request) else {
-                    return;
-                };
-                match result {
-                    Ok(bytes) => later.answer(&bytes),
-                    Err(rejection) => {
-                        later.fail(errors::answer(rejection));
+                if let Some(later) = self.pending.remove(&request) {
+                    match result {
+                        Ok(bytes) => later.answer(&bytes),
+                        Err(rejection) => later.fail(errors::answer(rejection)),
                     }
                 }
+                None
             }
             Effect::Apply {
                 request,
@@ -211,17 +284,18 @@ impl Run {
                 manager_known,
                 ..
             } => {
-                {
-                    let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
-                    view.applied_version = Some(version);
-                }
+                self.view
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .applied_version = Some(version);
                 oss_obs::debug!(
                     "stock state applied",
                     version = version,
                     manager_known = manager_known
                 );
                 let now = self.now();
-                self.follower.applied(now, request, Ok(()));
+                follower.applied(now, request, Ok(()));
+                None
             }
             Effect::Mode { mode, leader } => {
                 oss_obs::info!(
@@ -232,123 +306,19 @@ impl Run {
                     },
                     leader = leader.as_ref().map_or("", |l| l.name.as_str())
                 );
-                let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
-                view.leader = leader;
+                self.view
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .leader = leader;
+                None
             }
+        };
+        if let Some(event) = refused {
+            self.own.push_back(event);
         }
     }
-
-    /// Runs `job` on a thread of its own, or answers `refused` at once
-    /// when [`MAX_IN_FLIGHT`] are running.
-    fn spawn(&self, job: impl FnOnce() -> Event + Send + 'static, refused: Event) {
-        if self.in_flight.fetch_add(1, Ordering::AcqRel) >= MAX_IN_FLIGHT {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
-            let _ = self.events.try_send(refused);
-            return;
-        }
-        let events = self.events.clone();
-        let in_flight = Arc::clone(&self.in_flight);
-        let started = thread::Builder::new()
-            .name("stock-coordination-call".into())
-            .spawn(move || {
-                let event = job();
-                in_flight.fetch_sub(1, Ordering::AcqRel);
-                let _ = events.send(event);
-            });
-        if started.is_err() {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
-
-    fn connect(&self, address: TransportAddress) {
-        let client = Arc::clone(&self.client);
-        let refused = Event::ConnectFailed {
-            address: address.clone(),
-        };
-        self.spawn(
-            move || match socket(&address)
-                .and_then(|at| client.describe(at, deadline()).map_err(|_| ()))
-            {
-                Ok(node) => Event::Connected {
-                    address,
-                    node: Box::new(node),
-                },
-                Err(()) => Event::ConnectFailed { address },
-            },
-            refused,
-        );
-    }
-
-    fn send(&self, call: CallId, to: &DiscoveryNode, action: &'static str, body: Vec<u8>) {
-        let client = Arc::clone(&self.client);
-        let refused = Event::Answered {
-            call,
-            result: Err(CallFailure::Disconnected),
-        };
-        let Ok(address) = socket(&to.address) else {
-            let _ = self.events.try_send(refused);
-            return;
-        };
-        let peer = PeerId {
-            address,
-            ephemeral_id: Some(to.ephemeral_id.clone()),
-            zone: None,
-        };
-        self.spawn(
-            move || {
-                let call_spec = Call {
-                    action,
-                    headers: &[],
-                    compress: false,
-                    deadline: deadline(),
-                };
-                let result = client
-                    .call(&peer, call_spec, |out| out.bytes(&body))
-                    .map(|answer| answer.message().to_vec())
-                    .map_err(errors::failure);
-                Event::Answered { call, result }
-            },
-            refused,
-        );
-    }
 }
 
-/// When a call started now must end.
-fn deadline() -> Instant {
-    let now = Instant::now();
-    now.checked_add(CALL_TIMEOUT).unwrap_or(now)
-}
-
-/// The socket address of a transport address.
-fn socket(address: &TransportAddress) -> Result<SocketAddr, ()> {
-    let port = u16::try_from(address.port).map_err(|_| ())?;
-    Ok(SocketAddr::new(address.ip, port))
-}
-
-/// Resolves `discovery.seed_hosts` entries (`host` or `host:port`, port
-/// 9300 by default) to transport addresses.
-pub(crate) fn resolve(seeds: &[String]) -> Vec<TransportAddress> {
-    seeds
-        .iter()
-        .filter_map(|seed| {
-            let with_port = if seed
-                .rsplit_once(':')
-                .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
-            {
-                seed.clone()
-            } else {
-                format!("{seed}:9300")
-            };
-            let host = with_port.rsplit_once(':').map_or("", |(h, _)| h).to_owned();
-            with_port
-                .to_socket_addrs()
-                .ok()?
-                .next()
-                .map(|at| TransportAddress {
-                    ip: at.ip(),
-                    host,
-                    port: i32::from(at.port()),
-                })
-        })
-        .collect() // ALLOC: one address a seed, at start.
-}
+#[cfg(test)]
+#[path = "driver_tests.rs"]
+mod tests;
