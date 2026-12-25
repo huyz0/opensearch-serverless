@@ -32,10 +32,7 @@ pub(super) fn check(source: &Source) -> Result<(), RemoteException> {
     for agg in &source.aggregations {
         if !served(agg.kind) || !agg.subs.is_empty() {
             // ALLOC: one message per refused request.
-            return Err(not_served(&format!(
-                "a {} aggregation",
-                agg.kind.name()
-            )));
+            return Err(not_served(&format!("a {} aggregation", agg.kind.name())));
         }
     }
     Ok(())
@@ -43,7 +40,9 @@ pub(super) fn check(source: &Source) -> Result<(), RemoteException> {
 
 fn not_served(what: &str) -> RemoteException {
     // ALLOC: one message per refused request.
-    refuse::unsupported(format!("{what} on a shard a rust node holds is not served yet"))
+    refuse::unsupported(format!(
+        "{what} on a shard a rust node holds is not served yet"
+    ))
 }
 
 const fn served(kind: AggKind) -> bool {

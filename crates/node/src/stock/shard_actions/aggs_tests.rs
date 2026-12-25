@@ -111,7 +111,10 @@ fn numeric_metrics_are_answered_as_a_java_shard_writes_them() {
     stub.answer_aggs(parts);
     let result = query(&handlers, &asking(asked.clone())).expect("answered");
     let (source, _) = stub.searches().pop().unwrap();
-    assert_eq!(source.aggregations, asked, "the reader got the aggregations");
+    assert_eq!(
+        source.aggregations, asked,
+        "the reader got the aggregations"
+    );
     let bytes = result.aggregations.expect("aggregations");
     let aggs = InternalAggregations::read(&mut Input::new(&bytes)).unwrap();
     let names: Vec<&str> = aggs.aggregations.iter().map(|a| a.name.as_str()).collect();
@@ -146,10 +149,14 @@ fn a_search_without_aggregations_answers_none() {
 #[test]
 fn other_aggregations_are_refused_by_name_before_the_reader() {
     let (stub, handlers, _) = setup(0);
-    for kind_asked in [AggKind::Cardinality, AggKind::GeoCentroid, AggKind::GeoBounds] {
+    for kind_asked in [
+        AggKind::Cardinality,
+        AggKind::GeoCentroid,
+        AggKind::GeoBounds,
+    ] {
         let other = agg("t", kind_asked);
-        let e = query(&handlers, &asking(vec![agg("lo", AggKind::Min), other]))
-            .expect_err("refused");
+        let e =
+            query(&handlers, &asking(vec![agg("lo", AggKind::Min), other])).expect_err("refused");
         assert_eq!(kind(&e), Some(ILLEGAL_ARGUMENT));
         assert_eq!(
             message(&e),
@@ -217,18 +224,12 @@ fn many_long_names_fit_the_bound_their_lengths_set() {
     let name = |i: usize| format!("{i:0>1100}");
     let asked: Vec<AggRequest> = (0..64).map(|i| agg(&name(i), AggKind::Avg)).collect();
     let parts = (0..64)
-        .map(|i| {
-            part(
-                &name(i),
-                Format::Date,
-                Value::Avg {
-                    sum: 1.0,
-                    count: 1,
-                },
-            )
-        })
+        .map(|i| part(&name(i), Format::Date, Value::Avg { sum: 1.0, count: 1 }))
         .collect();
     stub.answer_aggs(parts);
     let result = query(&handlers, &asking(asked)).expect("answered");
-    assert!(result.aggregations.unwrap().len() > 64 << 10, "past a fixed 64 KiB");
+    assert!(
+        result.aggregations.unwrap().len() > 64 << 10,
+        "past a fixed 64 KiB"
+    );
 }
