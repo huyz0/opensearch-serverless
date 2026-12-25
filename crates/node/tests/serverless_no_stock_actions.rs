@@ -15,7 +15,7 @@ use oss_transport::client::{Call, CallError, Client, ClientConfig, PeerId};
 /// The actions a stock member serves, pinned by name: the Zen2 follower's
 /// the nodes-level ones Java nodes send to every member, and the
 /// shard-level ones a Java coordinator sends a copy's node.
-const STOCK_ACTIONS: [&str; 19] = [
+const STOCK_ACTIONS: [&str; 23] = [
     "internal:discovery/request_peers",
     "internal:cluster/coordination/join",
     "internal:cluster/coordination/join/validate",
@@ -35,6 +35,10 @@ const STOCK_ACTIONS: [&str; 19] = [
     "indices:data/write/bulk[s][r]",
     "indices:data/read/get[s]",
     "indices:data/read/mget[shard][s]",
+    "indices:data/read/search[phase/query]",
+    "indices:data/read/search[phase/fetch/id]",
+    "indices:data/read/search[can_match]",
+    "indices:data/read/search[free_context]",
 ];
 
 #[test]

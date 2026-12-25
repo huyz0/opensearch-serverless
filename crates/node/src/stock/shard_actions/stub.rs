@@ -8,14 +8,15 @@
 )]
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use oss_stock_wire::shard::ShardId;
 use oss_transport::actions::read::{GetRequest, GetResponse};
+use oss_transport::actions::search_shard::Source;
 use oss_transport::actions::write::{BulkOutcome, BulkRequest, BulkResponse, UNASSIGNED_SEQ_NO};
 use oss_transport::exception::RemoteException;
 
-use super::{Copy, Shards};
+use super::{Copy, Row, SearchAsk, Searched, Shards, Top};
 
 /// The writer's primary term the stub answers with, not the stock one.
 pub(super) const ENGINE_TERM: i64 = 7;
@@ -38,6 +39,39 @@ struct Inner {
     short: bool,
     /// Fail every get with this.
     get_error: Option<RemoteException>,
+    searches: Vec<(Source, i64)>,
+    /// The bytes each search result says it holds, when set.
+    result_bytes: Option<usize>,
+    /// The top each search answers in place of its own, when set.
+    top: Option<Top>,
+    /// Answer one row fewer than asked.
+    short_rows: bool,
+}
+
+/// A search's result: every document, best first by a falling score.
+pub(super) struct Found {
+    top: Top,
+    rows: Vec<Row>,
+    bytes: usize,
+    short: bool,
+}
+
+impl Searched for Found {
+    fn top(&self) -> &Top {
+        &self.top
+    }
+
+    fn rows(&self, positions: &[usize]) -> Result<Vec<Row>, RemoteException> {
+        let mut rows: Vec<Row> = positions.iter().map(|at| self.rows[*at].clone()).collect();
+        if self.short {
+            rows.pop();
+        }
+        Ok(rows)
+    }
+
+    fn bytes(&self) -> usize {
+        self.bytes
+    }
 }
 
 /// One copy of shard `index`/`id`, held as `copy`.
@@ -84,6 +118,26 @@ impl Stub {
     /// Makes every get fail with `error`.
     pub(super) fn fail_gets(&self, error: RemoteException) {
         self.inner.lock().unwrap().get_error = Some(error);
+    }
+
+    /// Makes every search result say it holds `bytes`.
+    pub(super) fn result_bytes(&self, bytes: usize) {
+        self.inner.lock().unwrap().result_bytes = Some(bytes);
+    }
+
+    /// Makes every search answer `top`, whatever it found.
+    pub(super) fn answer_top(&self, top: Top) {
+        self.inner.lock().unwrap().top = Some(top);
+    }
+
+    /// Makes every fetch answer one row fewer than asked.
+    pub(super) fn answer_short_rows(&self) {
+        self.inner.lock().unwrap().short_rows = true;
+    }
+
+    /// The searches the reader was asked for, with their `now`.
+    pub(super) fn searches(&self) -> Vec<(Source, i64)> {
+        self.inner.lock().unwrap().searches.clone()
     }
 
     /// The bulks the writer was asked to apply.
@@ -227,5 +281,43 @@ impl Shards for Stub {
                 routing: doc.routing.clone(),
             },
         })
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        if self.copy(ask.shard).is_none() {
+            return Err(RemoteException::rejected("not this stub's shard"));
+        }
+        let mut inner = self.inner.lock().unwrap();
+        inner.searches.push((ask.source.clone(), ask.now_millis));
+        let window = usize::try_from(ask.source.size).unwrap();
+        let rows: Vec<Row> = inner
+            .docs
+            .iter()
+            .take(window)
+            .map(|(id, doc)| Row {
+                id: id.clone(),
+                source: doc.source.clone().into_bytes(),
+                matched: Vec::new(),
+                routing: doc.routing.clone(),
+            })
+            .collect();
+        let scores: Vec<f32> = (0..rows.len()).map(|i| 2.0 - i as f32 / 8.0).collect();
+        let bytes = inner
+            .result_bytes
+            .unwrap_or_else(|| rows.iter().map(|r| r.source.len()).sum());
+        let top = inner.top.clone().unwrap_or(Top {
+            total: inner.docs.len() as u64,
+            exact: true,
+            max_score: scores.first().copied(),
+            scores,
+            timed_out: false,
+            terminated_early: None,
+        });
+        Ok(Arc::new(Found {
+            top,
+            rows,
+            bytes,
+            short: inner.short_rows,
+        }))
     }
 }

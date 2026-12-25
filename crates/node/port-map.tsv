@@ -1500,3 +1500,8 @@ src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines:
 src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
 src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings
 src/stock/shard_actions/write_tests.rs	new		tests of the bulk answer edges: deletes, refresh policies, retryable and aborted items, retried generated ids, version conditions
+src/stock/shard_actions/search.rs	port	server/src/main/java/org/opensearch/search/SearchService.java@3.10.0	query-then-fetch as SearchService serves it: the query phase's top kept under a context id, the fetch by positions in it, one-shard searches answered query and fetch at once, can-match and free-context; what the engines do not serve refused by name
+src/stock/shard_actions/contexts.rs	new		the query phases' results kept for their fetch, bounded by count and bytes, expired at their keep-alive; the Java keeps a reader context instead
+src/stock/shard_actions/search_tests.rs	new		tests of the search phases over Java-recorded search requests
+src/stock/shard_actions/search_edge_tests.rs	new		tests of the search phases' edges: tops merged wrong, timeouts, windows, routed hits
+src/stock/shard_actions/contexts_tests.rs	new		tests of the context store's bounds, expiry and sessions
