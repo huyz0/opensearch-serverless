@@ -303,3 +303,39 @@ impl<R> Concrete<R> {
         Ok(())
     }
 }
+
+/// `TransportReplicationAction.ReplicaResponse`: a replica's answer to a
+/// replica request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplicaResponse {
+    /// The replica's local checkpoint.
+    pub local_checkpoint: i64,
+    /// The replica's global checkpoint.
+    pub global_checkpoint: i64,
+}
+
+impl ReplicaResponse {
+    /// `ReplicaResponse(StreamInput)`: two zlongs.
+    ///
+    /// # Errors
+    ///
+    /// As the stream reads.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, Error> {
+        let what = "a replica response";
+        Ok(Self {
+            local_checkpoint: input.zlong(what)?,
+            global_checkpoint: input.zlong(what)?,
+        })
+    }
+
+    /// `writeTo`.
+    ///
+    /// # Errors
+    ///
+    /// Past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
+        out.zlong(self.local_checkpoint)?;
+        out.zlong(self.global_checkpoint)?;
+        Ok(())
+    }
+}
