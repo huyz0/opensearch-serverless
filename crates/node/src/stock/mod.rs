@@ -92,6 +92,10 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let mut server_config =
         ServerConfig::new(config.local(config.bind), &config.cluster, MAX_MEMBERS);
     server_config.max_frame_bytes = QUEUED_BYTES;
+    // A Java node opens a dozen channels to each peer and may never use
+    // most of them; one closed drops the connection, and the node with it.
+    server_config.handshake_timeout = std::time::Duration::ZERO;
+    server_config.idle_timeout = std::time::Duration::ZERO;
     let server = Server::bind(config.bind, server_config, budget.clone(), handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
     let local = config.local(server.address());

@@ -183,6 +183,34 @@ fn channels_past_the_cap_are_closed_and_silent_ones_time_out() {
 }
 
 #[test]
+fn with_no_timeouts_a_silent_channel_stays_open() {
+    // A Java node opens a dozen channels to each peer and may send nothing
+    // on most of them for its whole life; closing one drops the peer.
+    let budget = budget();
+    let mut config = config();
+    config.handshake_timeout = Duration::ZERO;
+    config.idle_timeout = Duration::ZERO;
+    let server = serve(config, &budget, handlers(vec![]));
+    let mut silent = raw(server.address());
+    let mut used = raw(server.address());
+    tcp_handshake(&mut used);
+    silent
+        .set_read_timeout(Some(Duration::from_millis(400)))
+        .unwrap();
+    used.set_read_timeout(Some(Duration::from_millis(400)))
+        .unwrap();
+    let mut byte = [0u8; 1];
+    for stream in [&mut silent, &mut used] {
+        let read = stream.read(&mut byte);
+        assert!(
+            matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut),
+            "still open: {read:?}"
+        );
+    }
+    assert_eq!(server.channels(), 2);
+}
+
+#[test]
 fn a_garbled_frame_closes_the_channel() {
     let budget = budget();
     let server = serve(config(), &budget, handlers(vec![]));
