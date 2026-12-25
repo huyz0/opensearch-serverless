@@ -1492,3 +1492,6 @@ src/stock/driver_tests.rs	new		tests of the queued-bytes bound
 src/stock/nodes.rs	port	server/src/main/java/org/opensearch/node/NodeService.java@3.10.0	info, stats and usage for a member holding no shard, and the per-node handlers; ingest and search pipeline info refused, which the Java answers from its processors
 src/stock/host.rs	new		the member's OS, process, disk and transport figures in stock's shapes, from the readers the stats routes use; the Java reads them from its monitor service
 src/stock/nodes_tests.rs	new		tests of the member's nodes-level answers to recorded 3.10.0 requests
+src/boot/persisted/node_settings/list.rs	new		a list setting's items, an item holding a comma kept whole (a list of DNs); stock keeps yml lists as indexed keys
+src/stock/tls.rs	port	src/main/java/org/opensearch/security/ssl/SecuritySSLSettings.java@3.10.0.0 (security plugin)	the transport TLS settings a stock member reads, the ones it does not implement refused by name
+src/stock/tls_tests.rs	new		tests of the member's transport TLS settings

@@ -10,8 +10,10 @@ use std::sync::Mutex;
 
 mod aliases;
 mod args;
+pub mod list;
 mod names;
 mod process;
+pub use process::transport_tls_key;
 mod subst;
 mod yaml;
 

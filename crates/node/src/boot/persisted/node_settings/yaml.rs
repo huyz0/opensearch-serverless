@@ -8,7 +8,8 @@ pub const MAX_BYTES: usize = 1 << 20;
 /// The settings `text` holds, each key as its dotted path.
 ///
 /// A scalar keeps the text it was written with; a list of scalars becomes one
-/// comma-joined value; a null is not a setting. Anchors, aliases, more than one
+/// comma-joined value, an item holding a comma escaped so [`super::list::items`] gives it
+/// back whole (a list of DNs); a null is not a setting. Anchors, aliases, more than one
 /// document, a key named twice (also once nested and once flat) and a value
 /// that is a list of lists or maps are refused.
 ///
@@ -109,9 +110,10 @@ fn walk(
             Yaml::Sequence(items) => {
                 let mut parts = Vec::with_capacity(items.len());
                 for item in items {
-                    parts.push(text_of(item).ok_or_else(|| {
+                    let text = text_of(item).ok_or_else(|| {
                         format!("[{path}] is a list of something other than plain values")
-                    })?);
+                    })?;
+                    parts.push(super::list::escaped(text));
                 }
                 out.push((path, parts.join(",")));
             }

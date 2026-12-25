@@ -71,15 +71,31 @@ pub fn read_file(env: &[(String, String)]) -> Result<Option<(String, String)>, S
 /// Whether `key` is a node-local boot value read under its own key: the state role's.
 #[cfg(feature = "reader")]
 fn node_local_key(key: &str) -> bool {
-    crate::state_role::settings::SETTINGS
-        .iter()
-        .any(|setting| setting.key == key && !setting.dynamic)
+    transport_tls_key(key)
+        || crate::state_role::settings::SETTINGS
+            .iter()
+            .any(|setting| setting.key == key && !setting.dynamic)
 }
 
 /// Without the reader role there is no state role to set.
 #[cfg(not(feature = "reader"))]
-fn node_local_key(_key: &str) -> bool {
-    false
+fn node_local_key(key: &str) -> bool {
+    transport_tls_key(key)
+}
+
+/// The security plugin's transport TLS settings, read under their own keys by a stock
+/// member (docs/specs/stock-transport-tls), which refuses the ones it does not implement by
+/// name: kept whole here so a list of DNs is not lost and a refused key is seen.
+pub fn transport_tls_key(key: &str) -> bool {
+    key.starts_with("plugins.security.ssl.transport.")
+        || matches!(
+            key,
+            "plugins.security.nodes_dn"
+                | "plugins.security.cert.oid"
+                | "plugins.security.nodes_dn_dynamic_config_enabled"
+                | "plugins.security_config.ssl_dual_mode_enabled"
+                | "transport.ssl.enforce_hostname_verification"
+        )
 }
 
 #[cfg(test)]
