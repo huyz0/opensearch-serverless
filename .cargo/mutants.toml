@@ -3,6 +3,9 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # A security's headers default to none: an empty leaked Vec is the same
+    # empty slice.
+    "crates/transport/src/secure.rs:.*replace ChannelSecurity::request_headers -> &\\[\\(String, String\\)\\] with Vec::leak\\(Vec::new\\(\\)\\)",
     # The stock translog's file-system disk: the Windows loops are not built
     # on Linux, and a missing fsync shows only after a power loss, which the
     # MemDisk crash tests model instead. A MemFile grown to exactly its end

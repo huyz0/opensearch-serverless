@@ -209,8 +209,10 @@ impl Write for TlsWrite {
         Ok(n)
     }
 
+    /// Every write has already sealed and written its records, and a socket
+    /// holds nothing to flush.
     fn flush(&mut self) -> io::Result<()> {
-        locked(&self.shared.socket)?.flush()
+        Ok(())
     }
 }
 

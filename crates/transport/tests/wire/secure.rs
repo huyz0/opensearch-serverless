@@ -159,3 +159,78 @@ fn a_plain_client_cannot_talk_to_a_wrapped_server() {
         Ok(_) => panic!("a plain client was answered"),
     }
 }
+
+/// Wraps nothing: the socket's own bytes, with the node header to send.
+struct Clear;
+
+impl ChannelSecurity for Clear {
+    fn accept(&self, stream: &TcpStream, _: Instant) -> io::Result<Secured> {
+        self.connect(stream, stream.peer_addr()?, Instant::now())
+    }
+
+    fn connect(&self, stream: &TcpStream, _: SocketAddr, _: Instant) -> io::Result<Secured> {
+        Ok(Secured {
+            read: Box::new(Clear::half(stream)?),
+            write: Box::new(stream.try_clone()?),
+            authorize: Box::new(NodeHeader),
+        })
+    }
+
+    fn request_headers(&self) -> &[(String, String)] {
+        static HEADERS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+        HEADERS.get_or_init(|| vec![(HEADER.to_owned(), "yes".to_owned())])
+    }
+}
+
+struct Plainly(TcpStream);
+
+impl Read for Plainly {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl SecureRead for Plainly {
+    fn buffered(&self) -> bool {
+        false
+    }
+}
+
+impl Clear {
+    fn half(stream: &TcpStream) -> io::Result<Plainly> {
+        Ok(Plainly(stream.try_clone()?))
+    }
+}
+
+#[test]
+fn the_wraps_headers_go_on_the_tcp_handshake_too() {
+    use oss_transport::handshake::TCP_HANDSHAKE_ACTION;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let seen = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let bytes = crate::raw::receive(&mut stream);
+        let frame = oss_transport::frame::decode(&bytes, crate::support::MIB).unwrap();
+        (
+            frame.variable.action.clone(),
+            frame.variable.request_headers.clone(),
+        )
+    });
+    let budget = budget();
+    let client = client(&budget, Some(Security(Arc::new(Clear))));
+    let peer = oss_transport::client::PeerId {
+        address,
+        ephemeral_id: None,
+        zone: None,
+    };
+    let _ = client.call(&peer, call("test:echo", false, 300), |o| {
+        oss_transport::stream::TaskId::EMPTY.write(o)
+    });
+    let (action, headers) = seen.join().unwrap();
+    assert_eq!(action, TCP_HANDSHAKE_ACTION);
+    assert_eq!(headers, [(HEADER.to_owned(), "yes".to_owned())]);
+}

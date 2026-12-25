@@ -208,3 +208,7 @@ impl Halves {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "secure_tests.rs"]
+mod tests;

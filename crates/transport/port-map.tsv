@@ -82,3 +82,4 @@ src/auth/guarded.rs	port	serverless/shell/src/main/java/org/opensearch/serverles
 src/auth/nonces.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TransportAuthenticator.java@429b4cbc	the replay cache, split out of auth.rs: each nonce once within the window, full refuses; refusals for a full cache counted and logged once a window
 src/client/open.rs	new		opening a socket: connect, the channel security's handshake, then the TCP and transport handshakes; split from client/mod.rs for its size
 src/secure.rs	new		the channel seam a transport security wraps every socket with (TLS for stock clusters running the security plugin, in oss-stock-tls); plain TCP when none is set
+src/secure_tests.rs	new		tests of the channel halves: writes, flushes, shared timeouts and what a reader holds
