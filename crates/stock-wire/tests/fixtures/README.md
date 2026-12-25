@@ -29,3 +29,5 @@ java -cp "$CP:out" org.opensearch.cluster.action.shard.ShardLifecycleRecordings 
 ```
 
 `crates/stock-wire/tests/shard_lifecycle/main.rs` checks every row; `tests/shard_lifecycle/live.rs` checks the shard started reports and the replica store listing in the three-node recording.
+
+`index-settings.txt` is `indices:admin/settings/update` as a stock 3.10.0 cluster sent it between its nodes: `PUT settings-fx/_settings` with the two `index.routing.allocation.exclude.oss_storage_*` keys, sent to a node that was not the manager, recorded by `scripts/stock-rig/rig.py up --nodes 3 --record DIR` (frame 214 and its answer, the message after the frame's variable header, in hex). `crates/stock-wire/tests/index_settings.rs` checks both rows.

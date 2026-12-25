@@ -117,6 +117,10 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     nodes::add_handlers(&mut handlers, &local);
     let ledger = Arc::new(std::sync::Mutex::new(data_plane::Ledger::default()));
     let engine: Arc<dyn data_plane::Engine> = Arc::new(data_plane::NoBucket);
+    let committed = Arc::new(committed::Committed::default());
+    let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
+    let (engine, guard) =
+        placement::guard::guard(&config.placement, engine, &committed, reporter.clone());
     shard_actions::add(
         &mut handlers,
         Arc::new(data_plane::Held {
@@ -145,8 +149,6 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     follower.set_state_limit(STATE_LIMIT);
     // ALLOC: the seed hosts, at most MAX_SEEDS, once.
     let seeds: Arc<[String]> = config.seeds.clone().into();
-    let committed = Arc::new(committed::Committed::default());
-    let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
     let driver = driver::Driver::start(
         follower,
         client,
@@ -158,6 +160,9 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let data_plane =
         data_plane::DataPlane::start(config.id.clone(), committed, ledger, (engine, reporter))
             .map_err(|e| format!("the data plane thread: {e}"))?;
+    guard
+        .start()
+        .map_err(|e| format!("the placement thread: {e}"))?;
     Ok(Running {
         server,
         _data_plane: data_plane,

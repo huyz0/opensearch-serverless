@@ -110,6 +110,11 @@ impl Committed {
         self.change(|slot| slot.closed = true);
     }
 
+    /// Whether the member is stopping.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.lock().closed
+    }
+
     fn change(&self, set: impl FnOnce(&mut Slot)) {
         let mut slot = self.lock();
         set(&mut slot);
