@@ -30,48 +30,10 @@ use std::time::{Duration, Instant};
 
 use ebs_rig::{Fleet, ebs_fleet, pending, recorded, until};
 
-/// What a writer thread saw: the ids acknowledged, each with its instant,
-/// and the last refusal with how many writes were refused.
-struct Seen {
-    acked: Vec<(u32, Instant)>,
-    refused: u32,
-    /// Refusals that were not a 503.
-    other: Vec<String>,
-    last_refusal: String,
-}
+#[path = "ebs_zone_loss_boot/writes.rs"]
+mod writes;
 
-/// Writes documents 2, 3, ... to `addr` until `stop`, retrying an id
-/// until it is acknowledged; only a 2xx counts.
-fn write_until(addr: std::net::SocketAddr, stop: &AtomicBool) -> Seen {
-    let mut seen = Seen {
-        acked: Vec::new(),
-        refused: 0,
-        other: Vec::new(),
-        last_refusal: String::new(),
-    };
-    let mut id = 2u32;
-    while !stop.load(Ordering::Relaxed) {
-        let body = format!(r#"{{"n":{id}}}"#);
-        let put = support::request(
-            addr,
-            "PUT",
-            &format!("/kept/_doc/{id}"),
-            Some(body.as_bytes()),
-        );
-        if (200..300).contains(&put.status) {
-            seen.acked.push((id, Instant::now()));
-            id += 1;
-        } else {
-            seen.refused += 1;
-            if put.status != 503 && seen.other.len() < 5 {
-                seen.other.push(format!("{} {}", put.status, put.text()));
-            }
-            seen.last_refusal = format!("{} {}", put.status, put.text());
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-    seen
-}
+use writes::write_until;
 
 /// The node's `serverless_quorum_log` stats.
 fn quorum_stats(node: &oss_node::boot::Node) -> String {
@@ -275,18 +237,22 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             outage.last_refusal
         );
     } else {
-        // A holder's zone leaves the writer alone. A writer's zone: a write
-        // the dead writer had in flight fails once (sent before the kill,
-        // its own replica closed under it); every later one waits for the
-        // takeover (the owner-lost wait, docs/specs/zone-loss-takeover Z2)
-        // instead of being refused.
+        // A holder's zone leaves the writer alone. A writer's zone: the write
+        // in flight at the kill fails once, as the writer's 500 (its replica
+        // closed under it) or the forwarder's 503 (the crash closed the
+        // connection; sent, so not held). Later writes wait for the takeover
+        // (owner-lost wait, docs/specs/zone-loss-takeover Z2), not refused.
+        let last = &outage.last_refusal;
+        let in_flight = outage.last_refused_sent.is_some_and(|at| at < dead_at)
+            && (last.contains("replica was closed")
+                || (last.starts_with("503") && last.contains("forward failed: Io(UnexpectedEof)")));
         assert!(
             (writer_zone || outage.refused == 0)
                 && outage.refused <= 1
-                && (outage.refused == 0 || outage.last_refusal.contains("replica was closed")),
-            "a write refused: {} refused, last {}",
+                && (outage.refused == 0 || in_flight),
+            "a write refused: {} refused, last {last}, sent at {:?}, kill done {dead_at:?}",
             outage.refused,
-            outage.last_refusal
+            outage.last_refused_sent
         );
         assert!(
             after_loss > 0,
