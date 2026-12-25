@@ -12,12 +12,14 @@
 //! back, so the next primary takes it at once with every acknowledged
 //! write.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
-use oss_cluster::LeaseClock;
+use oss_cluster::lease::DeadOutcome;
+use oss_cluster::{LeaseClock, Membership};
 use oss_mem::MemoryBudget;
 use oss_meta::DeleteMode;
 use oss_stock_cluster_state::ClusterState;
@@ -41,24 +43,92 @@ use crate::bulk_handler::BulkHandler;
 use crate::descriptor_routes::DescriptorRoutes;
 use crate::read_forward::GetHandler;
 use crate::writer::{
-    Closed, DescriptorIncarnation, HeadOpener, PublishTimer, ShardOpener, Takeover, WriterRole,
+    Closed, DescriptorIncarnation, HeadOpener, OpenRefused, PublishTimer, ShardOpener, Takeover,
+    WriterRole,
 };
 
 /// Why a search on a copy held here is refused.
 pub(crate) const NO_SEARCH: &str = "search on a Rust node's hybrid or ebs shard copy is not \
      served yet";
 
+/// How often, and how long, a hold refused by a head the applied state's
+/// own member still holds is tried again: that member closes the copy on
+/// the same state, and each refusal reported spends one of the manager's
+/// few allocation retries.
+const HOLD_TRIES: u32 = 20;
+const HOLD_PAUSE: Duration = Duration::from_millis(250);
+
+/// The first and the longest wait before an owed close is tried again.
+const CLOSE_FIRST: Duration = Duration::from_secs(1);
+const CLOSE_LONGEST: Duration = Duration::from_secs(60);
+
+/// The primaries this member was assigned, by (index name, shard), with
+/// the index UUID: the only shards its writer may take a head for. A write
+/// or read that names any other shard (a replica's, or one closed while
+/// the request was in flight) never opens it.
+type Primaries = Arc<Mutex<BTreeMap<(String, u32), String>>>;
+
+/// An owed close: when it is next tried, and the wait after that.
+struct Owed {
+    at: Instant,
+    wait: Duration,
+}
+
 /// The member's writers: one role for every primary held here.
 pub(crate) struct Writers {
     role: Arc<WriterRole>,
     catalog: Catalog,
     projection: Arc<Projection>,
+    membership: Arc<Membership>,
     bulk: BulkHandler,
     get: GetHandler,
-    /// Shards whose close kept them held, as (index UUID, shard): closed
-    /// again on each tidy until given back.
-    closing: Mutex<BTreeSet<(String, u32)>>,
+    primaries: Primaries,
+    /// How often a hold refused by a listed holder is tried.
+    hold_tries: u32,
+    /// Shards whose close kept them held, by (index UUID, shard): closed
+    /// again, each wait twice the last up to [`CLOSE_LONGEST`], until given
+    /// back.
+    closing: Mutex<BTreeMap<(String, u32), Owed>>,
     _publish: PublishTimer,
+}
+
+/// The head opener, opening only the primaries assigned here.
+struct Gated {
+    inner: HeadOpener,
+    primaries: Primaries,
+}
+
+impl ShardOpener for Gated {
+    fn open(&self, role: &WriterRole, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused> {
+        let assigned = lock(&self.primaries)
+            .get(&(index.name.clone(), shard))
+            .is_some_and(|uuid| *uuid == index.uuid);
+        if !assigned {
+            return Err(OpenRefused::from(format!(
+                "shard [{}][{shard}] is not a primary assigned to this node",
+                index.name
+            )));
+        }
+        self.inner.open(role, index, shard)
+    }
+
+    fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
+        self.inner.give_back(index, uuid, shard, term)
+    }
+
+    fn ephemeral_id(&self) -> Option<&str> {
+        self.inner.ephemeral_id()
+    }
+}
+
+/// `wait` from now, or now when that cannot be told.
+fn later(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait).unwrap_or(now)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Writers {
@@ -98,6 +168,11 @@ impl Writers {
         )
         .with_takeover(takeover)
         .with_open_from_logged(config.commit_logged.opens());
+        let primaries = Primaries::default();
+        let opener = Gated {
+            inner: opener,
+            primaries: Arc::clone(&primaries),
+        };
         let routes: Arc<dyn crate::writer::Routes> =
             Arc::new(DescriptorRoutes::new(descriptors()?, READ_BUFFER));
         let mut node = crate::boot::config::apply::assembly(config, false);
@@ -134,6 +209,9 @@ impl Writers {
             role,
             catalog: Catalog::new(Arc::new(BucketRecords::new(records, &config.base))),
             projection: Arc::clone(&bucket.projection),
+            membership: Arc::clone(&bucket.membership),
+            primaries,
+            hold_tries: HOLD_TRIES,
             closing: Mutex::default(),
             _publish: publish,
         })
@@ -206,16 +284,78 @@ impl Writers {
         Ok(info)
     }
 
-    /// Holds `assigned`'s shard as its writer.
+    /// Holds `assigned`'s shard as its writer. A head another member
+    /// holds is taken from a member the applied state no longer lists (its
+    /// lease revoked first, so it can renew no more and a takeover replays
+    /// its log); a listed holder is waited for a few seconds, as it closes
+    /// the copy on this same state.
     fn hold(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
         let info = self.index(state, assigned)?;
         let shard = shard_number(&assigned.shard)?;
-        self.closing().remove(&(info.uuid.clone(), shard));
-        self.role.hold(&info, shard).map_err(|e| e.to_string())
+        lock(&self.closing).remove(&(info.uuid.clone(), shard));
+        // ALLOC: one entry a primary assigned here.
+        lock(&self.primaries).insert((info.name.clone(), shard), info.uuid.clone());
+        let held = self.hold_info(state, &info, shard);
+        if held.is_err() {
+            // Not held: a write or read of it must not take its head.
+            lock(&self.primaries).remove(&(info.name.clone(), shard));
+        }
+        held
     }
 
-    fn closing(&self) -> std::sync::MutexGuard<'_, BTreeSet<(String, u32)>> {
-        self.closing.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Holds shard `shard` of `info`, as [`Self::hold`] says.
+    fn hold_info(&self, state: &ClusterState, info: &IndexInfo, shard: u32) -> Result<(), String> {
+        let mut tries: u32 = 0;
+        let mut revoked = false;
+        loop {
+            let refused = match self.role.hold(info, shard) {
+                Ok(()) => return Ok(()),
+                Err(refused) => refused,
+            };
+            tries = tries.saturating_add(1);
+            let Some(holder) = refused.holder.as_deref() else {
+                return Err(refused.reason);
+            };
+            if tries >= self.hold_tries {
+                return Err(refused.reason);
+            }
+            if !revoked && !listed(state, holder) {
+                if !self.revoke_departed(holder) {
+                    return Err(format!(
+                        "{}; its holder [{holder}] left the cluster and its lease could not be \
+                         revoked",
+                        refused.reason
+                    ));
+                }
+                revoked = true;
+                oss_obs::warn!(
+                    "stock member revoked a departed holder's lease",
+                    holder = holder,
+                    index = info.name.as_str(),
+                    shard = shard
+                );
+            }
+            std::thread::sleep(HOLD_PAUSE);
+        }
+    }
+
+    /// Revokes the lease of `holder`, a member the applied state no longer
+    /// lists, even unexpired: its renewal then fails and it lets go, and a
+    /// takeover replays its log. Whether it can no longer renew. A renewal
+    /// that lands first wins, so a live member is never revoked over it.
+    fn revoke_departed(&self, holder: &str) -> bool {
+        let lease = match self.membership.read(holder) {
+            Ok(Some(lease)) => lease,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        matches!(
+            self.membership.revoke_dead(holder, &lease.ephemeral_id),
+            DeadOutcome::Revoked
+                | DeadOutcome::Finished
+                | DeadOutcome::Absent
+                | DeadOutcome::Superseded
+        )
     }
 
     /// Closes shard `shard` of index `uuid`: whether it is let go of.
@@ -233,6 +373,40 @@ impl Writers {
             Closed::GivenBack | Closed::NotHeld | Closed::Released => true,
         }
     }
+
+    /// Tries each owed close due at `now` again.
+    fn tidy_at(&self, now: Instant) {
+        // ALLOC: the closes due, few and short-lived.
+        let due: Vec<(String, u32)> = lock(&self.closing)
+            .iter()
+            .filter(|(_, owed)| owed.at <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for (uuid, shard) in due {
+            let given = self.close_one(&uuid, shard);
+            let mut closing = lock(&self.closing);
+            if given {
+                closing.remove(&(uuid, shard));
+            } else if let Some(owed) = closing.get_mut(&(uuid, shard)) {
+                owed.wait = owed.wait.saturating_mul(2).min(CLOSE_LONGEST);
+                owed.at = later(owed.wait);
+            }
+        }
+    }
+
+    /// Whether `shard` of the index named `index` is a primary assigned
+    /// here: a write or read of any other is refused before it reaches the
+    /// writer.
+    fn assigned(&self, index: &str, shard: i32) -> bool {
+        u32::try_from(shard)
+            .is_ok_and(|shard| lock(&self.primaries).contains_key(&(index.to_owned(), shard)))
+    }
+}
+
+/// Whether the member named `name` is a node of `state`: a head's holder is
+/// named by its member's `node.name`.
+fn listed(state: &ClusterState, name: &str) -> bool {
+    state.nodes.nodes.iter().any(|(_, node)| node.name == name)
 }
 
 /// The shard number of `shard`.
@@ -270,27 +444,36 @@ impl Engine for Writers {
             return;
         };
         let uuid = shard.index.uuid.as_str();
+        lock(&self.primaries).remove(&(shard.index.name.clone(), number));
         if !self.close_one(uuid, number) {
             // ALLOC: one entry a shard whose close is owed.
-            self.closing().insert((uuid.to_owned(), number));
+            lock(&self.closing).insert(
+                (uuid.to_owned(), number),
+                Owed {
+                    at: later(CLOSE_FIRST),
+                    wait: CLOSE_FIRST,
+                },
+            );
         }
     }
 
     fn tidy(&self) {
-        // ALLOC: the closes owed, few and short-lived.
-        let owed: Vec<(String, u32)> = self.closing().iter().cloned().collect();
-        for (uuid, shard) in owed {
-            if self.close_one(&uuid, shard) {
-                self.closing().remove(&(uuid, shard));
-            }
-        }
+        self.tidy_at(Instant::now());
     }
 
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        if !self.assigned(&request.index, request.shard) {
+            return Err(refuse::not_held_named(&request.index, request.shard));
+        }
         self.bulk.apply_bulk(request)
     }
 
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
+        // A replica holds no writer, and a realtime get is the primary's:
+        // the coordinator tries the next copy.
+        if !self.assigned(&request.index, request.shard) {
+            return Err(refuse::not_held_named(&request.index, request.shard));
+        }
         self.get.answer(request.clone())
     }
 

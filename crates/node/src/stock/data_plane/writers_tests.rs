@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_stock_cluster_state::ClusterState;
@@ -21,7 +22,7 @@ use super::super::Bucket;
 use super::super::engine::Engine;
 use super::super::plan::Assigned;
 use super::super::support::{INDEX, test_state};
-use super::Writers;
+use super::{Writers, lock};
 use crate::boot::NodeConfig;
 
 fn config(id: &str) -> Arc<NodeConfig> {
@@ -52,7 +53,8 @@ fn member(store: &Arc<Emulator>, id: &str) -> Member {
     )
     .unwrap();
     let holding = Arc::new(AtomicBool::new(true));
-    let writers = Writers::over(&bucket, Arc::clone(&holding)).unwrap();
+    let mut writers = Writers::over(&bucket, Arc::clone(&holding)).unwrap();
+    writers.hold_tries = 2;
     Member {
         writers,
         holding,
@@ -61,9 +63,9 @@ fn member(store: &Arc<Emulator>, id: &str) -> Member {
 }
 
 /// The recorded state, its `logs` index marked hybrid and the recording's
-/// write block lifted.
-fn hybrid() -> ClusterState {
-    let mut state = test_state(20, "rust-1", &[]);
+/// write block lifted, listing the member `local`.
+fn hybrid_on(local: &str) -> ClusterState {
+    let mut state = test_state(20, local, &[]);
     let mut index = state.metadata.indices.remove(INDEX).unwrap();
     index.settings.0.remove("index.blocks.write");
     index.settings.0.insert(
@@ -75,6 +77,11 @@ fn hybrid() -> ClusterState {
     state.metadata.indices.insert(INDEX.to_owned(), index);
     state.metadata.version += 1;
     state
+}
+
+/// As [`hybrid_on`], listing `member-1`.
+fn hybrid() -> ClusterState {
+    hybrid_on("member-1")
 }
 
 fn uuid(state: &ClusterState) -> String {
@@ -126,7 +133,7 @@ fn write(writers: &Writers, id: &str) -> BulkOutcome {
     answer.outcomes.remove(0)
 }
 
-fn found(writers: &Writers, id: &str) -> bool {
+fn get(writers: &Writers, id: &str) -> Result<bool, String> {
     writers
         .get(&GetRequest {
             index: INDEX.into(),
@@ -135,8 +142,16 @@ fn found(writers: &Writers, id: &str) -> bool {
             realtime: true,
             ..GetRequest::default()
         })
-        .unwrap()
-        .found
+        .map(|answer| answer.found)
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn found(writers: &Writers, id: &str) -> bool {
+    get(writers, id).unwrap()
+}
+
+fn held(writers: &Writers, state: &ClusterState) -> bool {
+    writers.role.held(&uuid(state), 0)
 }
 
 #[test]
@@ -149,7 +164,7 @@ fn a_primary_opens_writes_and_closes_and_the_promoted_copy_reads_every_write() {
     two.writers.open(&state, &copy(&state, false)).unwrap();
     assert!(write(&one.writers, "a").failure.is_none());
     assert!(found(&one.writers, "a"));
-    // The other member holds the head: a promotion now is refused, named.
+    // A listed member holds the head: a promotion now is refused, named.
     let refused = two
         .writers
         .promote(&state, &copy(&state, true))
@@ -157,7 +172,18 @@ fn a_primary_opens_writes_and_closes_and_the_promoted_copy_reads_every_write() {
     assert!(refused.contains("member-1"), "{refused}");
     let lists = store.meter().count(S3Op::List);
     one.writers.close(&copy(&state, true).shard);
-    assert!(one.writers.closing().is_empty(), "given back");
+    assert!(lock(&one.writers.closing).is_empty(), "given back");
+    // With the head free, a replica's read and the closed copy's write
+    // are refused, and neither takes the head.
+    assert!(get(&two.writers, "a").is_err());
+    assert!(!held(&two.writers, &state));
+    let late = one.writers.bulk(BulkRequest {
+        index: INDEX.into(),
+        shard: 0,
+        ..BulkRequest::default()
+    });
+    assert!(late.is_err());
+    assert!(!held(&one.writers, &state));
     two.writers.promote(&state, &copy(&state, true)).unwrap();
     assert!(
         found(&two.writers, "a"),
@@ -189,12 +215,27 @@ fn a_close_that_keeps_its_shard_is_retried_until_given_back() {
     assert!(write(&one.writers, "a").failure.is_none());
     store.fail_next(S3Op::Put, 1_000);
     one.writers.close(&copy(&state, true).shard);
-    assert_eq!(one.writers.closing().len(), 1, "kept, owed");
-    one.writers.tidy();
-    assert_eq!(one.writers.closing().len(), 1, "still failing");
+    assert_eq!(lock(&one.writers.closing).len(), 1, "kept, owed");
+    let puts = store.meter().count(S3Op::Put);
+    one.writers.tidy_at(Instant::now());
+    assert_eq!(
+        store.meter().count(S3Op::Put),
+        puts,
+        "not due yet: no request"
+    );
+    let later = Instant::now() + Duration::from_secs(2);
+    one.writers.tidy_at(later);
+    assert!(store.meter().count(S3Op::Put) > puts, "tried again");
+    let wait = lock(&one.writers.closing)
+        .values()
+        .next()
+        .map(|owed| owed.wait)
+        .unwrap();
+    assert_eq!(wait, Duration::from_secs(2), "each wait twice the last");
     store.fail_next(S3Op::Put, 0);
-    one.writers.tidy();
-    assert!(one.writers.closing().is_empty(), "given back");
+    one.writers
+        .tidy_at(Instant::now() + Duration::from_secs(120));
+    assert!(lock(&one.writers.closing).is_empty(), "given back");
     let two = member(&store, "member-2");
     two.writers.promote(&state, &copy(&state, true)).unwrap();
     assert!(found(&two.writers, "a"));
@@ -207,4 +248,24 @@ fn a_copy_of_an_index_the_state_does_not_mark_fails_by_name() {
     let one = member(&store, "member-1");
     let refused = one.writers.open(&plain, &copy(&plain, true)).unwrap_err();
     assert!(refused.contains("not a hybrid or ebs index"), "{refused}");
+}
+
+#[test]
+fn a_holder_the_state_no_longer_lists_is_revoked_and_its_writes_replayed() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let one = member(&store, "member-1");
+    let mut two = member(&store, "member-2");
+    two.writers.hold_tries = 20;
+    let before = hybrid();
+    one.writers.open(&before, &copy(&before, true)).unwrap();
+    assert!(write(&one.writers, "a").failure.is_none());
+    // member-1 is gone from the cluster without closing its copy: its
+    // lease still stands, its write is only in its log.
+    let after = hybrid_on("member-2");
+    two.writers.promote(&after, &copy(&after, true)).unwrap();
+    assert!(
+        found(&two.writers, "a"),
+        "the acknowledged write is replayed"
+    );
+    assert!(write(&two.writers, "b").failure.is_none());
 }

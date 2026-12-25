@@ -43,4 +43,4 @@
 
 2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- stock::` (202 pass) and clippy with `-D warnings` clean.
 
-- AC-17: the four writers tests pass over the in-process S3 emulator. They were seen red three ways: with the fence's holding left out of the writers' standing, with a kept close not owed, and with a promotion that does not hold the shard. `the_lease_renews_when_due_and_lets_go_through_its_releaser` passes with the holding flag asserted.
+- AC-17: the five writers tests pass over the in-process S3 emulator. They were seen red six ways: with the fence's holding left out of the writers' standing, with a kept close not owed, with a promotion that does not hold the shard, with the assigned-primary gate removed (a replica get took the head), with no revocation of a departed holder, and with owed closes tried at every wake. `the_lease_renews_when_due_and_lets_go_through_its_releaser` passes with the holding flag asserted.
