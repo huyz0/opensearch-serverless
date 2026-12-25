@@ -17,7 +17,7 @@ Milestone M1 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-thro
 - Roles announced: none (coordinating-only), so the stock manager places no shard on it. The transport handshake refuses any peer not at 3.10.0. The node carries `node.attr.oss_storage_hybrid` and `_ebs` only from M2.
 - No bucket, no lease, no serverless loop starts in stock mode: the node makes zero object-store requests.
 
-**Slice 1c, answers a member owes (AC-9 to AC-10).** The nodes-level and broadcast transport actions a Java node sends to every member (`cluster:monitor/nodes/info[n]`, `stats[n]`, `usage[n]`, `indices:monitor/stats[n]` broadcasts with no shards here, `indices:admin/refresh`/`flush` broadcasts, the cluster info service's disk stats), answered from this node's own state, so `_cat/nodes`, `_nodes/stats` and `_stats` through a Java node have no node failure.
+**Slice 1c, answers a member owes (AC-9 to AC-10).** The nodes-level transport actions a Java node sends to every member (`cluster:monitor/nodes/info[n]`, `stats[n]`, `usage[n]`, `hot_threads[n]`), answered from this node's own state and host, so `_cat/nodes`, `_nodes/stats` and `_stats` through a Java node have no node failure. The codecs are `oss-stock-wire`'s `nodes` and `stats` modules. Answered with what is true and nothing more: a member reports no JVM, HTTP or stock plugin; its indices stats are those of a node holding no shard. Refused by name: ingest and search pipeline info asked for alone (a Java manager checks a new pipeline's processors against every node that answers that request, so a member answering with none would fail every pipeline put; among other metrics, as `GET _nodes` asks, they are answered absent), and `cluster:monitor/stats[n]` (stock's cluster stats read the JVM figures of every node that answers). Shard-level broadcasts (`indices:monitor/stats`, refresh, flush) go only to nodes holding a shard, so none reach a member.
 
 **Slice 1d, REST on the member (AC-11).** `GET _cluster/state`, `_cluster/health`, `_cat/nodes` served from the applied state.
 
@@ -34,7 +34,7 @@ Not changed: anything a `serverless` node does, answers or requests (`serverless
 - AC-7: a published state carrying a custom the decoder refuses makes the node refuse validate-join with the custom's name; it does not join.
 - AC-8: a `stock` node makes zero object-store requests and starts no serverless thread (asserted by the node's request meter and its thread names).
 - AC-9: in the rig, `GET _cat/nodes`, `GET _nodes/stats` and `GET _stats` through a Java node answer with no node failure while the Rust node is a member.
-- AC-10: an unsupported nodes-level action gets a named failure, never a hang (each answered within the Java's request timeout).
+- AC-10: an unsupported nodes-level action or metric gets a named failure, never a hang (each answered within the Java's request timeout); a `PUT _ingest/pipeline` through a Java node still succeeds while the member is in the cluster.
 - AC-11: `GET _cluster/state` on the Rust node equals the Java manager's after normalising node-local fields; `_cluster/health` and `_cat/nodes` match the Java answers for the same state.
 - AC-12: a `serverless` node's transport action table and handshake are unchanged: it registers no stock coordination action, and a stock action sent to it gets the unknown-action error it got before.
 - AC-13: the handshake refuses a peer at any version other than 3.10.0, with the version named.

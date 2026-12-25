@@ -358,3 +358,63 @@ fn a_tls_client_is_dropped_never_left_waiting() {
     assert!(started.elapsed() < Duration::from_secs(5), "closed at once");
     running.stop();
 }
+
+/// A row of the nodes-level recordings, as bytes.
+fn nodes_fixture(kind: &str, desc: &str) -> Vec<u8> {
+    let line = include_str!("../../../stock-wire/tests/fixtures/nodes.txt")
+        .lines()
+        .find(|l| l.starts_with(&format!("{kind}\t{desc}\t")))
+        .unwrap();
+    let hex = line.rsplit('\t').next().unwrap();
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_member_answers_each_nodes_action_over_the_transport() {
+    use oss_stock_wire::nodes::actions::{HOT_THREADS, INFO, STATS, USAGE};
+    let manager = Manager::start();
+    let running = member(&manager);
+    let (join, _later) = manager.joins.recv_timeout(WAIT).expect("a join");
+    let me = join.source.clone();
+    // Each answer starts with the member itself, with its attributes; what
+    // follows tells the actions apart.
+    let answered = |action, kind: &str, desc: &str| -> Vec<u8> {
+        let answer = manager
+            .call(&me, action, &nodes_fixture(kind, desc))
+            .unwrap_or_else(|e| panic!("{action}: {e:?}"));
+        let mut input = oss_transport::stream::Input::new(&answer);
+        let node = DiscoveryNode::read(&mut input).unwrap();
+        assert_eq!(node.ephemeral_id, me.ephemeral_id, "{action}");
+        input.rest().to_vec()
+    };
+    // Info: the version, then the build naming the stock version.
+    let info = answered(INFO, "info_request", "all");
+    assert!(info.windows(6).any(|w| w == b"3.10.0"), "info names 3.10.0");
+    // Stats: a timestamp, then the indices section present.
+    let stats = answered(STATS, "stats_request", "cat_nodes");
+    assert!(stats.len() > 400, "stats carry every asked section");
+    // Usage: two longs, then the two maps as type 10, both empty.
+    let usage = answered(USAGE, "usage_request", "all");
+    assert_eq!(usage.get(16..), Some(&[10u8, 0, 10, 0][..]));
+    // Hot threads: one string saying the threads are not sampled.
+    let hot = answered(HOT_THREADS, "hot_threads_request", "default");
+    assert!(hot.windows(11).any(|w| w == b"not sampled"));
+    let Err(CallError::Remote(refused)) =
+        manager.call(&me, INFO, &nodes_fixture("info_request", "ingest"))
+    else {
+        panic!("ingest info asked alone is refused");
+    };
+    assert!(
+        refused
+            .root()
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("ingest"),
+        "{refused:?}"
+    );
+    running.stop();
+}
