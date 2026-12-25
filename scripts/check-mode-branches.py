@@ -47,6 +47,8 @@ STORAGE_ALLOWED = frozenset({
     "crates/node/src/index_route.rs",
     "crates/node/src/index_route/ebs_only.rs",
     "crates/node/src/write_log.rs",
+    # The stock catalog's marker: the one place a stock cluster's marker maps to the mode (ADR 0218).
+    "crates/node/src/stock/catalog/marker.rs",
 })
 # Where the node's coordination is chosen.
 PROFILE_ALLOWED = frozenset({
