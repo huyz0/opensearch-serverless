@@ -3,6 +3,7 @@
 use super::write::{mode_ordinal, scanner_ordinal};
 use super::*;
 use crate::actions::search_shard::query::{HIT_ITEMS, Limits};
+use crate::stream::Output;
 
 fn budget() -> Budget {
     Budget::new(Limits {
@@ -269,4 +270,96 @@ fn hit_shaping_items_stop_at_the_cap() {
         ))
     );
     assert!(highlight(&mut Input::new(&tags), &mut budget()).is_ok());
+}
+
+fn every_option(order: HighlightOrder, scanner: BoundaryScanner, query: bool) -> HighlightOptions {
+    HighlightOptions {
+        pre_tags: Some(vec!["<b>".into(), "<i>".into()]),
+        post_tags: Some(Vec::new()),
+        fragment_size: Some(7),
+        number_of_fragments: Some(9),
+        highlighter_type: Some("plain".into()),
+        fragmenter: Some("simple".into()),
+        query: query.then(|| {
+            Box::new(Node {
+                query: query::Query::MatchAll,
+                boost: 2.0,
+                name: None,
+            })
+        }),
+        order: Some(order),
+        highlight_filter: Some(false),
+        force_source: Some(true),
+        boundary_scanner: Some(scanner),
+        boundary_max_scan: Some(11),
+        boundary_chars: Some(",".into()),
+        boundary_scanner_locale: Some("fr".into()),
+        no_match_size: Some(13),
+        phrase_limit: Some(15),
+        require_field_match: Some(true),
+        max_analyzer_offset: Some(17),
+    }
+}
+
+#[test]
+fn every_part_written_here_reads_back() {
+    let sort = |missing: Value, order: SortOrder, mode: SortMode| {
+        Sort::Field(FieldSort {
+            field: "f".into(),
+            missing,
+            order: Some(order),
+            mode: Some(mode),
+            unmapped_type: Some("long".into()),
+            numeric_type: Some("double".into()),
+        })
+    };
+    let options = HitOptions {
+        docvalue_fields: Some(vec![FieldAndFormat {
+            field: "d".into(),
+            format: Some("x".into()),
+        }]),
+        stored_fields: Some(StoredFields {
+            fields: Some(Vec::new()),
+        }),
+        highlight: Some(Highlight {
+            options: every_option(HighlightOrder::None, BoundaryScanner::Chars, true),
+            encoder: None,
+            explicit_field_order: false,
+            fields: vec![HighlightField {
+                options: every_option(HighlightOrder::Score, BoundaryScanner::Word, false),
+                name: "h".into(),
+                fragment_offset: 4,
+                matched_fields: Some(vec!["m".into()]),
+            }],
+        }),
+        sort: Some(vec![
+            sort(Value::Long(-3), SortOrder::Desc, SortMode::Sum),
+            sort(Value::Float(1.5), SortOrder::Asc, SortMode::Avg),
+            sort(Value::Bool(true), SortOrder::Desc, SortMode::Min),
+            sort(Value::Str("_last".into()), SortOrder::Asc, SortMode::Median),
+            Sort::Score(SortOrder::Desc),
+            Sort::Score(SortOrder::Asc),
+        ]),
+    };
+    let source = crate::actions::search_shard::Source {
+        query: None,
+        from: -1,
+        size: -1,
+        min_score: None,
+        terminate_after: 0,
+        timeout_millis: None,
+        track_total_hits_up_to: None,
+        fetch_source: None,
+        aggregations: Vec::new(),
+        pipelines: Vec::new(),
+    };
+    let mut bytes = Vec::new();
+    source
+        .write_with(&options, &mut Output::new(&mut bytes, 1 << 16))
+        .unwrap();
+    let mut input = Input::new(&bytes);
+    let bounds = crate::actions::search_shard::Bounds::DEFAULT;
+    let read = crate::actions::search_shard::Source::read_with(&mut input, &bounds).unwrap();
+    input.finish("a source").unwrap();
+    assert_eq!(read, (source, options));
 }
