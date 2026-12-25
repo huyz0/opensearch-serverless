@@ -170,6 +170,10 @@ fn a_primary_opens_writes_and_closes_and_the_promoted_copy_reads_every_write() {
         .promote(&state, &copy(&state, true))
         .unwrap_err();
     assert!(refused.contains("member-1"), "{refused}");
+    // A listed holder is waited for, never revoked: it keeps writing.
+    let lease = two._bucket.membership.read("member-1").unwrap().unwrap();
+    assert!(!lease.revoked);
+    assert!(write(&one.writers, "a2").failure.is_none());
     let lists = store.meter().count(S3Op::List);
     one.writers.close(&copy(&state, true).shard);
     assert!(lock(&one.writers.closing).is_empty(), "given back");
@@ -268,4 +272,9 @@ fn a_holder_the_state_no_longer_lists_is_revoked_and_its_writes_replayed() {
         "the acknowledged write is replayed"
     );
     assert!(write(&two.writers, "b").failure.is_none());
+    // The old writer, still holding its slot, is fenced: nothing it takes
+    // is acknowledged, and nothing reaches the new one.
+    let fenced = write(&one.writers, "c");
+    assert!(fenced.failure.is_some(), "{fenced:?}");
+    assert!(!found(&two.writers, "c"));
 }
