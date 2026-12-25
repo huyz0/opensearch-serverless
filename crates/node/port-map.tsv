@@ -1526,3 +1526,5 @@ src/stock/data_plane/report.rs	port	server/src/main/java/org/opensearch/cluster/
 src/stock/data_plane/engine.rs	new		the engine port behind the copies held, the no-bucket engine that fails each by name, and the refused peer recovery; the Java opens IndexShard over its local store
 src/stock/data_plane/tests.rs	new		tests of the data plane over recorded 3.10.0 states with a scripted engine and manager
 src/stock/data_plane/support.rs	new		what the data plane's tests run on: recorded states with copies placed on the member, a scripted engine and a recording manager
+src/stock/data_plane/projection.rs	new		the index descriptors the serverless engines read on a stock member, projected read-only from the applied state's catalog views through the pluggable catalog register home; the Java serverless shell keeps them in the bucket
+src/stock/data_plane/projection_tests.rs	new		tests of the projected descriptors: layout, generations, refused writes, split settings, failed records, listing
