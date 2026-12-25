@@ -9,7 +9,7 @@ use oss_transport::stream::{Input, Output};
 use super::wire::read_count;
 use super::{InternalAggregations, read_at, write_at};
 use crate::Error;
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 
 /// One bucket: its doc count and its sub-aggregations.
 #[derive(Debug, Clone, PartialEq)]

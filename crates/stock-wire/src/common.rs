@@ -2,11 +2,25 @@
 //!
 //! Ported from `libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java`
 //! and `StreamOutput.java` at 3.10.0 (`readTimeValue`, `readOptionalStringArray`
-//! and their writers), and `server/src/main/java/org/opensearch/search/fetch/subphase/FetchSourceContext.java`.
+//! and their writers), and `server/src/main/java/org/opensearch/search/fetch/subphase/FetchSourceContext.java`;
+//! with the cap every reader puts on what it reserves ahead of decoding.
 
 use oss_transport::stream::{Input, Output};
 
 use crate::Error;
+
+/// The most items a reader reserves before it has decoded any. A count is
+/// checked against the bytes left, but nested readers each check against
+/// nearly the same bytes, so reserving the whole count at every level of a
+/// hit, an explanation, a generic value or an aggregation would hold many times the message in memory at
+/// once. Past this many, a vector grows only with the items decoded.
+pub(crate) const PREALLOC: usize = 16;
+
+/// A vector for `count` items, with at most [`PREALLOC`] reserved.
+pub(crate) fn preallocated<T>(count: usize) -> Vec<T> {
+    // ALLOC: at most PREALLOC items.
+    Vec::with_capacity(count.min(PREALLOC))
+}
 
 /// A duration as stock's `TimeValue` writes it: a count and its unit's
 /// `TimeUnit` ordinal, kept as written so a round trip is byte-identical.
@@ -168,6 +182,14 @@ impl FetchSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reservation_covers_a_small_count_and_stops_at_the_cap() {
+        assert!(preallocated::<u64>(3).capacity() >= 3);
+        assert!(preallocated::<u64>(PREALLOC).capacity() >= PREALLOC);
+        // The allocator may round up, but not to a declared count of a million.
+        assert!(preallocated::<u64>(1 << 20).capacity() < 1 << 10);
+    }
 
     #[test]
     fn a_time_value_is_a_zlong_and_a_unit() {

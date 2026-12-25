@@ -5,7 +5,7 @@
 use oss_transport::stream::{Input, Output};
 
 use crate::Error;
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 
 /// How deep compound orders may nest. Java builds them one level deep;
 /// deeper bytes are refused rather than recursed into.

@@ -14,6 +14,7 @@
 use oss_transport::stream::{Input, Output};
 
 use crate::Error;
+use crate::common::preallocated;
 
 /// How deep values may nest. Stock allows 1,000
 /// (`MAX_DESERIALIZATION_DEPTH`); a recursive reader that deep overflows a
@@ -253,9 +254,9 @@ fn read_at(input: &mut Input<'_>, depth: usize) -> Result<GenericValue, Error> {
         7 => GenericValue::List(read_values(input, depth)?),
         8 => GenericValue::Array(read_values(input, depth)?),
         9 | 10 => {
-            // ALLOC: a key and a value take at least 2 bytes each; the count is checked against the bytes left.
             let count = input.count(2, what)?;
-            let mut entries = Vec::with_capacity(count);
+            // ALLOC: up to `PREALLOC` entries up front, then only as entries decode.
+            let mut entries = preallocated(count);
             for _ in 0..count {
                 let key = input.string(what)?;
                 entries.push((key, read_at(input, depth.saturating_add(1))?));
@@ -311,9 +312,9 @@ fn read_at(input: &mut Input<'_>, depth: usize) -> Result<GenericValue, Error> {
 }
 
 fn read_values(input: &mut Input<'_>, depth: usize) -> Result<Vec<GenericValue>, Error> {
-    // ALLOC: each value takes at least 1 byte; the count is checked against the bytes left.
     let count = input.count(1, "a generic value list")?;
-    let mut items = Vec::with_capacity(count);
+    // ALLOC: up to `PREALLOC` values up front, then only as values decode.
+    let mut items = preallocated(count);
     for _ in 0..count {
         items.push(read_at(input, depth.saturating_add(1))?);
     }
