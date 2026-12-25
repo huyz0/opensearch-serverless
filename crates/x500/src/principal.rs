@@ -43,7 +43,7 @@ fn keyword(oid: &str) -> Option<&'static str> {
 }
 
 /// The principal of the certificate `der`, or nothing when it is not a certificate or its
-/// subject prints as no principal (see [`print`]).
+/// subject prints as no principal (see [`print()`]).
 pub fn of_certificate(der: &[u8]) -> Option<String> {
     let (_, cert) = X509Certificate::from_der(der).ok()?;
     print(cert.subject())
