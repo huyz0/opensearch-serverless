@@ -10,11 +10,13 @@
 pub mod actions;
 pub mod aggs;
 pub mod bulk;
+pub mod cluster_shard;
 pub mod common;
 pub mod document;
 pub mod error;
 pub mod exception;
 pub mod format;
+pub mod gateway;
 pub mod generic;
 pub mod get;
 pub mod nodes;
