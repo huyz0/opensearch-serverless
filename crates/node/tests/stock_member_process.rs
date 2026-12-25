@@ -1,0 +1,129 @@
+//! docs/specs/stock-member AC-8: the node binary started as a stock member
+//! starts no serverless thread and opens no socket but its transport. It is
+//! given no object store at all, so a serverless path it reached would fail
+//! its start rather than pass unseen; it listens, and stops on `SIGTERM`.
+
+#![cfg(all(feature = "stock", target_os = "linux"))]
+// The thread names and sockets are read from /proc; the log is read by line.
+#![allow(clippy::disallowed_methods)]
+
+use std::collections::BTreeSet;
+use std::io::BufRead;
+use std::net::TcpListener;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The threads a member runs, by the 15 bytes Linux keeps of a name: the
+/// main thread, the follower's, and the transport server's.
+const THREADS: [&str; 4] = [
+    "oss-node",
+    "stock-coordinat",
+    "transport-accep",
+    "transport-worke",
+];
+
+/// A port nothing listens on: bound, then let go.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a port")
+        .port()
+}
+
+/// The names of `pid`'s threads.
+fn thread_names(pid: u32) -> BTreeSet<String> {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .expect("tasks")
+        .flatten()
+        .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+        .map(|n| n.trim_end().to_owned())
+        .collect()
+}
+
+/// The TCP ports `pid` listens on.
+fn listening(pid: u32) -> BTreeSet<u16> {
+    let mine: BTreeSet<u64> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .expect("fds")
+        .flatten()
+        .filter_map(|e| std::fs::read_link(e.path()).ok())
+        .filter_map(|l| {
+            let s = l.to_string_lossy().into_owned();
+            s.strip_prefix("socket:[")?
+                .strip_suffix(']')?
+                .parse::<u64>()
+                .ok()
+        })
+        .collect();
+    ["tcp", "tcp6"]
+        .iter()
+        .flat_map(|table| {
+            let text =
+                std::fs::read_to_string(format!("/proc/{pid}/net/{table}")).unwrap_or_default();
+            text.lines()
+                .skip(1)
+                .filter_map(|line| {
+                    let f: Vec<&str> = line.split_whitespace().collect();
+                    let (local, state, inode) = (f.get(1)?, f.get(3)?, f.get(9)?);
+                    if !mine.contains(&inode.parse().ok()?) || *state != "0A" {
+                        return None;
+                    }
+                    u16::from_str_radix(local.rsplit(':').next()?, 16).ok()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_stock_member_runs_only_its_own_threads_and_its_transport() {
+    let port = free_port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
+        .env_clear()
+        .env("OSS_NODE_COORDINATION", "stock")
+        .env("OSS_CLUSTER", "c1")
+        .env("OSS_NODE_ID", "rust-1")
+        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{port}"))
+        // A seed nobody answers: the member stays a candidate.
+        .env(
+            "OSS_DISCOVERY_SEED_HOSTS",
+            format!("127.0.0.1:{}", free_port()),
+        )
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the node binary starts");
+    let stderr = child.stderr.take().expect("stderr");
+    let mut lines = std::io::BufReader::new(stderr).lines();
+    let listening_line = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find(|l| l.contains("stock member listening") || l.contains("\"ERROR\""));
+    let pid = child.id();
+    let line = listening_line.unwrap_or_default();
+    assert!(line.contains("stock member listening"), "{line}");
+    // The follower has asked its seed a few times by now.
+    std::thread::sleep(Duration::from_secs(2));
+    let names = thread_names(pid);
+    let unexpected: Vec<_> = names
+        .iter()
+        .filter(|n| !THREADS.contains(&n.as_str()))
+        .collect();
+    assert!(unexpected.is_empty(), "threads {names:?}");
+    assert!(names.contains("stock-coordinat"), "{names:?}");
+    assert_eq!(listening(pid), BTreeSet::from([port]), "the transport only");
+    let _ = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status();
+    let until = Instant::now()
+        .checked_add(Duration::from_secs(10))
+        .expect("a deadline");
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait") {
+            break status;
+        }
+        assert!(Instant::now() < until, "still running 10 s after SIGTERM");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+}
