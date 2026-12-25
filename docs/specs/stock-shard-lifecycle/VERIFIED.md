@@ -7,3 +7,13 @@
 - AC-3: in crates/stock-wire/tests/shard_lifecycle/live.rs, `recorded_shard_started_reports_decode_and_are_answered_empty` (7 reports) and `recorded_store_listings_decode_and_answer_what_was_asked` (1 listing) pass.
 - AC-4: `every_prefix_is_refused_and_no_byte_change_panics` passes; `a_declared_count_never_reserves_past_what_decodes` in crates/stock-wire/tests/shard_lifecycle_alloc.rs passes, and was seen red with the started batch's reservation set to the declared count (47,185,947 bytes allocated for a 1 MiB message); with the unit tests `a_batch_request_round_trips_and_bounds_its_count` and `a_shard_request_refuses_trailing_bytes` (src/gateway/mod.rs) and `a_started_entry_round_trips_and_refuses_trailing_bytes`, `a_negative_primary_term_is_not_written` and `a_failed_entry_carries_an_optional_exception` (src/cluster_shard/mod.rs).
 - AC-5: `scripts/tree-checks.sh` passes; the largest new source file is 341 lines (src/gateway/store.rs); `cargo clippy -p oss-stock-wire --all-targets -- -D warnings` is clean.
+
+## Part 2a
+
+2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- data_plane committed` (15 pass). Two independent reviews of the first version found the failure report's term, the started resend, active copies not held and relocation targets wrong against the 3.10.0 Java; each is fixed and has a test.
+
+- AC-6: `an_assigned_primary_is_opened_and_reported_started_with_each_new_state` passes over the recorded single-node 3.10.0 state holding the logs index, decoding each report the recording manager received.
+- AC-7: `a_refused_open_is_failed_with_term_zero_and_resent_until_the_table_drops_it` and `no_bucket_fails_every_copy_by_name` pass; the first was seen red with the copy's own term in the failure report.
+- AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it` and `a_relocation_onto_the_member_is_failed_by_name` pass.
+- AC-9: `peer_recovery_is_refused_by_name`, `the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop`, `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes` and `an_empty_slot_waits_to_its_deadline` pass.
+- AC-10: `scripts/tree-checks.sh` passes; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` is clean.

@@ -1,0 +1,289 @@
+//! The member's data plane: the `hybrid` and `ebs` shard copies the Java
+//! manager assigns to this node (ADR 0218, as amended for hosting; spec
+//! `docs/specs/stock-shard-lifecycle`).
+//!
+//! The manager decides placement. Each state the member applies while it
+//! follows a manager is planned against the copies held ([`plan`]): a copy
+//! assigned here is opened through the [`Engine`] and reported started, or
+//! reported failed with the engine's reason; a copy no longer assigned
+//! here is closed. One thread does it, so the engine sees one change at a
+//! time. Reports are sent with each new state, as the Java sends them, and
+//! a state whose reports could not be sent is planned again after
+//! [`RETRY`].
+
+mod engine;
+mod plan;
+mod report;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use oss_stock_cluster_state::ClusterState;
+use oss_transport::server::Handlers;
+
+pub(crate) use engine::{Engine, Held, NoBucket};
+pub(crate) use plan::{Assigned, Ledger};
+pub(crate) use report::{OverTransport, Reporter};
+
+use super::committed::Committed;
+use plan::{Failure, OPEN_FAILED, Step, UPDATE_FAILED};
+
+/// How long a state is kept before its unsent reports are tried again.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// Adds the actions the data plane refuses by name.
+pub(crate) fn add_handlers(handlers: &mut Handlers) {
+    handlers.insert(
+        engine::START_RECOVERY.to_owned(),
+        Arc::new(engine::RefuseRecovery),
+    );
+}
+
+/// The running data plane; dropping it stops its reports, closes the
+/// slot's waiters out and waits for the thread, which closes every copy it
+/// holds.
+pub(crate) struct DataPlane {
+    committed: Arc<Committed>,
+    stopping: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DataPlane {
+    /// Starts the thread for the node `local`, acting on the states
+    /// `committed` holds.
+    ///
+    /// # Errors
+    ///
+    /// The thread not starting.
+    pub(crate) fn start(
+        local: String,
+        committed: Arc<Committed>,
+        ledger: Arc<Mutex<Ledger>>,
+        (engine, reporter): (Arc<dyn Engine>, Arc<dyn Reporter>),
+    ) -> std::io::Result<Self> {
+        let slot = Arc::clone(&committed);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let plane = Plane {
+            local,
+            ledger,
+            engine,
+            reporter,
+            stopping: Arc::clone(&stopping),
+        };
+        let thread = thread::Builder::new()
+            .name("stock-data-plane".into())
+            .spawn(move || plane.run(&slot))?;
+        Ok(Self {
+            committed,
+            stopping,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for DataPlane {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        self.committed.close();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The thread's parts.
+pub(crate) struct Plane {
+    pub(crate) local: String,
+    pub(crate) ledger: Arc<Mutex<Ledger>>,
+    pub(crate) engine: Arc<dyn Engine>,
+    pub(crate) reporter: Arc<dyn Reporter>,
+    /// Set when the member stops: no step starts and a report gives up.
+    pub(crate) stopping: Arc<AtomicBool>,
+}
+
+impl Plane {
+    /// Plans each state applied while following its own manager; a state
+    /// kept from an earlier manager waits for the new one's. A state whose
+    /// reports were not all sent is planned again after [`RETRY`].
+    pub(crate) fn run(&self, committed: &Committed) {
+        let mut changes = u64::MAX;
+        let mut owed = false;
+        loop {
+            let now = Instant::now();
+            let seen = committed.wait_change(changes, now.checked_add(RETRY).unwrap_or(now));
+            if seen.closed || self.stopped() {
+                break;
+            }
+            let changed = seen.changes != changes;
+            changes = seen.changes;
+            if !changed && !owed {
+                continue;
+            }
+            owed = match (&seen.state, &seen.leader) {
+                (Some(state), Some(leader))
+                    if state.nodes.cluster_manager.as_deref() == Some(leader.as_str()) =>
+                {
+                    !self.apply(state)
+                }
+                _ => false,
+            };
+        }
+        self.close_all();
+    }
+
+    /// Plans `state` and does each step: whether every report owed was
+    /// sent.
+    pub(crate) fn apply(&self, state: &ClusterState) -> bool {
+        let steps = self.ledger().plan(state, &self.local);
+        let mut sent = true;
+        for step in steps {
+            if self.stopped() {
+                return false;
+            }
+            sent &= match step {
+                Step::Close(shard) => {
+                    self.ledger().closed(&shard);
+                    self.engine.close(&shard);
+                    oss_obs::info!(
+                        "stock shard copy closed",
+                        index = shard.index.name.as_str(),
+                        shard = shard.id
+                    );
+                    true
+                }
+                Step::Open(assigned) => {
+                    let opened = self.engine.open(state, &assigned);
+                    self.settle(state, assigned, opened.map_err(|e| (OPEN_FAILED, e)))
+                }
+                Step::Promote(assigned) => {
+                    let promoted = self.engine.promote(state, &assigned);
+                    self.settle(state, assigned, promoted.map_err(|e| (UPDATE_FAILED, e)))
+                }
+                Step::Started(assigned) => self.report_started(state, &assigned),
+                Step::Fail(assigned, failure) => self.fail(state, assigned, failure),
+            };
+        }
+        sent
+    }
+
+    /// Records the outcome of opening or promoting `assigned` and reports
+    /// it: whether the report owed was sent.
+    fn settle(
+        &self,
+        state: &ClusterState,
+        assigned: Assigned,
+        outcome: Result<(), (&'static str, String)>,
+    ) -> bool {
+        match outcome {
+            Ok(()) => {
+                oss_obs::info!(
+                    "stock shard copy ready",
+                    index = assigned.shard.index.name.as_str(),
+                    shard = assigned.shard.id,
+                    primary = assigned.copy.primary,
+                    allocation_id = assigned.copy.allocation_id.as_str()
+                );
+                // ALLOC: the copy, kept while held.
+                self.ledger().opened(assigned.clone());
+                !assigned.initializing || self.report_started(state, &assigned)
+            }
+            Err((message, reason)) => {
+                self.fail(state, assigned, Failure::new(message, Some(reason)))
+            }
+        }
+    }
+
+    /// Drops `assigned` if held, records it failed and reports it.
+    fn fail(&self, state: &ClusterState, assigned: Assigned, failure: Failure) -> bool {
+        oss_obs::warn!(
+            "stock shard copy failed",
+            index = assigned.shard.index.name.as_str(),
+            shard = assigned.shard.id,
+            message = failure.message,
+            why = failure.reason.as_deref().unwrap_or("")
+        );
+        let held = self.ledger().copy(&assigned.shard).is_some();
+        // ALLOC: the copy and its failure, kept until the table drops it.
+        self.ledger().failed(assigned.clone(), failure.clone());
+        if held {
+            self.engine.close(&assigned.shard);
+        }
+        let sent = self.send(state, report::FAILURE, report::failed(&assigned, &failure));
+        if sent {
+            self.ledger()
+                .reported_failed(&assigned.copy.allocation_id, state.version);
+        }
+        sent
+    }
+
+    fn report_started(&self, state: &ClusterState, assigned: &Assigned) -> bool {
+        let sent = self.send(state, report::STARTED, report::started(assigned));
+        if sent {
+            self.ledger().reported_started(
+                &assigned.shard,
+                &assigned.copy.allocation_id,
+                state.version,
+            );
+        }
+        sent
+    }
+
+    /// Sends `body` to `state`'s manager: whether it was sent.
+    fn send(
+        &self,
+        state: &ClusterState,
+        action: &'static str,
+        body: Result<Vec<u8>, String>,
+    ) -> bool {
+        let Some(node) = state
+            .nodes
+            .cluster_manager
+            .as_deref()
+            .and_then(|id| state.nodes.nodes.get(id))
+        else {
+            return false;
+        };
+        let give_up = || self.stopped();
+        let sent = body.and_then(|body| self.reporter.send(node, action, &body, &give_up));
+        if let Err(why) = &sent {
+            oss_obs::warn!(
+                "stock shard report not sent",
+                action = action,
+                manager = node.name.as_str(),
+                why = why.as_str()
+            );
+        }
+        sent.is_ok()
+    }
+
+    /// Closes every copy held: the member stops.
+    fn close_all(&self) {
+        // ALLOC: the shards held, once at stop.
+        let held: Vec<_> = self.ledger().held().map(|a| a.shard.clone()).collect();
+        for shard in held {
+            self.ledger().closed(&shard);
+            self.engine.close(&shard);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    fn ledger(&self) -> std::sync::MutexGuard<'_, Ledger> {
+        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+pub(crate) use support::test_state;
+
+#[cfg(test)]
+#[path = "support.rs"]
+mod support;
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

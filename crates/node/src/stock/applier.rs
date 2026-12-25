@@ -61,8 +61,14 @@ impl StateApplier {
     }
 
     /// The last committed state.
+    #[cfg(test)]
     pub(crate) fn committed(&self) -> Option<&ClusterState> {
         self.committed.as_deref()
+    }
+
+    /// The last committed state, shared.
+    pub(crate) fn committed_shared(&self) -> Option<Arc<ClusterState>> {
+        self.committed.clone()
     }
 
     fn ctx(&self) -> Result<WireCtx<'_>, Rejection> {

@@ -11,14 +11,14 @@
 //! name, an item at a time where stock fails an item, never answered wrong.
 //!
 //! The engines are reached through [`Shards`], so the handlers neither open
-//! nor find a shard themselves: the node's shard lifecycle implements it.
-//! Until that lands a member holds no copy, and [`NoShards`] answers every
-//! request as Java does for a shard a node does not have.
+//! nor find a shard themselves: the node's data plane implements it.
+//! `NoShards`, in tests, answers every request as Java does for a shard a
+//! node does not have.
 
 mod aggs;
 mod contexts;
 mod read;
-mod refuse;
+pub(crate) mod refuse;
 mod search;
 mod write;
 
@@ -165,8 +165,10 @@ pub(crate) trait Searched: Send + Sync {
 }
 
 /// A node holding no shard: every request is for a shard it does not have.
+#[cfg(test)]
 pub(crate) struct NoShards;
 
+#[cfg(test)]
 impl Shards for NoShards {
     fn copy(&self, _: &ShardId) -> Option<Copy> {
         None

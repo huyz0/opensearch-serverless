@@ -20,6 +20,7 @@ use oss_transport::server::Later;
 
 use super::applier::StateApplier;
 use super::calls::Jobs;
+use super::committed::Committed;
 use super::errors;
 
 /// The longest the thread sleeps with nothing to do.
@@ -111,6 +112,7 @@ impl Driver {
         client: Arc<Client>,
         seeds: Arc<[String]>,
         (events, inbox): (SyncSender<Event>, Receiver<Event>),
+        committed: Arc<Committed>,
     ) -> std::io::Result<Self> {
         let view = Arc::new(Mutex::new(View::default()));
         let stopping = Arc::new(AtomicBool::new(false));
@@ -120,6 +122,7 @@ impl Driver {
             pending: HashMap::new(),
             next_request: 0,
             view: Arc::clone(&view),
+            committed,
             stopping: Arc::clone(&stopping),
             seeds,
             next_resolve: RESOLVE_EVERY,
@@ -165,6 +168,8 @@ struct Run {
     pending: HashMap<RequestId, Later>,
     next_request: u64,
     view: Arc<Mutex<View>>,
+    /// The applied state, for the rest of the node.
+    committed: Arc<Committed>,
     stopping: Arc<AtomicBool>,
     seeds: Arc<[String]>,
     next_resolve: Millis,
@@ -286,12 +291,15 @@ impl Run {
                 manager_known,
                 ..
             } => {
-                let uuid = follower
+                let applied = follower
                     .applier()
-                    .committed()
-                    .filter(|state| state.version == version)
-                    // ALLOC: one state UUID per applied state.
-                    .map(|state| state.state_uuid.clone());
+                    .committed_shared()
+                    .filter(|state| state.version == version);
+                // ALLOC: one state UUID per applied state.
+                let uuid = applied.as_ref().map(|state| state.state_uuid.clone());
+                if let Some(state) = applied {
+                    self.committed.applied(state);
+                }
                 let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
                 view.applied_version = Some(version);
                 view.applied_uuid = uuid;
@@ -314,6 +322,9 @@ impl Run {
                     },
                     leader = leader.as_ref().map_or("", |l| l.name.as_str())
                 );
+                // ALLOC: the leader's id, a change of leader.
+                self.committed
+                    .following(leader.as_ref().map(|l| l.id.clone()));
                 self.view
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
