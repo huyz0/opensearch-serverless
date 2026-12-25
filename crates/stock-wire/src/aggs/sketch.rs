@@ -13,7 +13,7 @@
 use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_double, read_doubles, write_double, write_doubles};
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 use crate::{DocValueFormat, Error};
 
 /// The least and greatest HyperLogLog++ precision stock builds

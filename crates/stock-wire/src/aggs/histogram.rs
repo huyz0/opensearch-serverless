@@ -10,7 +10,7 @@ use oss_transport::stream::{Input, Output};
 use super::order::BucketOrder;
 use super::wire::{read_count, read_double, read_optional_long, write_double, write_optional_long};
 use super::{InternalAggregations, read_at, write_at};
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 use crate::{DocValueFormat, Error};
 
 /// A `histogram` result.

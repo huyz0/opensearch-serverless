@@ -6,6 +6,7 @@
 
 use oss_transport::stream::{Input, Output};
 
+use crate::common::preallocated;
 use crate::{Error, GenericValue};
 
 /// A field and its values.
@@ -26,9 +27,9 @@ impl DocumentField {
     /// As [`GenericValue::read`].
     pub fn read(input: &mut Input<'_>) -> Result<Self, Error> {
         let name = input.string("a document field")?;
-        // ALLOC: each value takes at least 1 byte; the count is checked against the bytes left.
         let count = input.count(1, "a document field's values")?;
-        let mut values = Vec::with_capacity(count);
+        // ALLOC: up to `PREALLOC` values up front, then only as values decode.
+        let mut values = preallocated(count);
         for _ in 0..count {
             values.push(GenericValue::read(input)?);
         }

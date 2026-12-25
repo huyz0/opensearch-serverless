@@ -8,7 +8,7 @@ use oss_transport::stream::{Input, Output};
 
 use super::wire::{read_count, read_ints, write_ints};
 use super::{InternalAggregations, read_at, write_at};
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 use crate::{DocValueFormat, Error, GenericValue};
 
 /// A `composite` result.

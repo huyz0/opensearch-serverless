@@ -25,7 +25,7 @@ mod tests;
 
 use oss_transport::stream::{Input, Output};
 
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 use crate::{Error, GenericValue};
 
 pub use buckets::{Filters, FiltersBucket, SingleBucket};

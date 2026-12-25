@@ -11,18 +11,7 @@ use oss_transport::stream::{Input, Output};
 
 use crate::Error;
 
-/// The most items a reader reserves before it has decoded any. A count is
-/// checked against the bytes left, but nested readers each check against
-/// nearly the same bytes, so reserving the whole count at every level of a
-/// hit or an explanation would hold many times the message in memory at
-/// once. Past this many, a vector grows only with the items decoded.
-pub(crate) const PREALLOC: usize = 16;
-
-/// A vector for `count` items, with at most [`PREALLOC`] reserved.
-pub(crate) fn preallocated<T>(count: usize) -> Vec<T> {
-    // ALLOC: at most PREALLOC items.
-    Vec::with_capacity(count.min(PREALLOC))
-}
+pub(crate) use crate::common::preallocated;
 
 /// `readFloat`: four big-endian bytes.
 pub(crate) fn read_float(input: &mut Input<'_>, what: &'static str) -> Result<f32, Error> {
@@ -199,14 +188,6 @@ mod tests {
         let mut buf = Vec::new();
         f(&mut Output::new(&mut buf, 1 << 16)).unwrap();
         buf
-    }
-
-    #[test]
-    fn a_reservation_covers_a_small_count_and_stops_at_the_cap() {
-        assert!(preallocated::<u64>(3).capacity() >= 3);
-        assert!(preallocated::<u64>(PREALLOC).capacity() >= PREALLOC);
-        // The allocator may round up, but not to a declared count of a million.
-        assert!(preallocated::<u64>(1 << 20).capacity() < 1 << 10);
     }
 
     #[test]

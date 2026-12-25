@@ -11,7 +11,7 @@ use oss_transport::stream::{Input, Output};
 use super::order::BucketOrder;
 use super::wire::{read_count, read_double, write_double};
 use super::{InternalAggregations, read_at, write_at};
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 use crate::{DocValueFormat, Error};
 
 /// A `terms` result, one variant a writeable.

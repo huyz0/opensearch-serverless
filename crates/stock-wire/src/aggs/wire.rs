@@ -4,7 +4,7 @@
 use oss_transport::stream::{Input, Output};
 
 use crate::Error;
-use crate::search::wire::preallocated;
+use crate::common::preallocated;
 
 /// `readDouble`: the IEEE bits as a long.
 pub(super) fn read_double(input: &mut Input<'_>, what: &'static str) -> Result<f64, Error> {
