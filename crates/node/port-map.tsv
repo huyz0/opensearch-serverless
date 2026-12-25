@@ -361,6 +361,7 @@ src/writer/packs.rs	new		the node's pack settings and its one pack writer, made 
 src/snapshot_restore_aliases.rs	new		the alias step of a restore (ADR 0065); the Java shell makes the matching change on its own branch
 src/writer/gate.rs	new		the publish gate: node-wide, or one a shard when packs are on; the shell holds one lock for the pass
 src/writer/bounded.rs	new		the pass's bounded scoped threads; the shell publishes from its reconciler thread
+src/writer/close.rs	new		letting go of one held shard on purpose with its head given back, as a stock member does when the manager moves the copy away; the Java serverless shell lets go only when it sleeps, hands over or loses its lease
 src/writer/publish_pass.rs	new		the publish pass split out of the writer role: due shards published at once when packs are on
 src/writer/pressure.rs	new		the pass writes pressed shards' staged commits early or publishes them in full; the shell has no staging
 src/usage_metrics.rs	new		the Prometheus text route over the usage ledger, the memory pools and the search gate; the Java shell has no metrics route

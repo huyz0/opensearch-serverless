@@ -32,3 +32,9 @@
 
 - AC-14: `a_member_serving_a_mode_reads_its_object_store_under_its_own_id`, `what_a_member_does_not_run_is_refused_by_name`, `a_bucket_enrols_the_members_lease_and_writes_nothing_else`, `an_earlier_processs_epochs_are_kept_and_the_next_one_taken` and `the_lease_renews_when_due_and_lets_go_through_its_releaser` pass, the bucket tests over the in-process S3 emulator.
 - AC-15: `only_a_listed_member_following_the_states_manager_holds`, `the_lease_is_renewed_only_while_held_and_let_go_once_when_not`, `a_revoked_lease_lets_go_of_the_shards` and `a_member_serving_a_mode_enrols_its_lease_under_its_name` pass; the fence tests were seen red with a renewal while not held, with no release on leaving, and with the listed check removed.
+
+## Part 2b-3a
+
+2026-12-25, on the branch of its PR.
+
+- AC-16: the four tests of `crates/node/tests/writer_close_shard.rs` pass (`cargo test -p oss-node --all-features --test writer_close_shard`), the first seen red with the head kept and the asleep one with the asleep path removed; `a_closed_shard_writes_its_staged_commit_to_the_register_before_giving_its_head_back` passes; the handler tests in `crates/node/tests/roles/bulk_handler.rs` and `crates/node/tests/server/read_forward.rs` pass unchanged (6 and 7), as do the lib tests filtered by the handlers' module names and forwarding (18).

@@ -146,10 +146,19 @@ impl BulkHandler {
     }
 }
 
-impl Handler for BulkHandler {
-    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let mut bulk = BulkRequest::read(&mut Input::new(request.message))
-            .map_err(|_| refuse("malformed forwarded bulk", "BAD_REQUEST"))?;
+impl BulkHandler {
+    /// Applies a decoded shard bulk: the answer a sender is sent, or the
+    /// refusal of the whole request.
+    ///
+    /// # Errors
+    ///
+    /// An index the routes do not know or not the one the sender knew, a
+    /// shard out of range, a node leaving, or a group the node no longer
+    /// owns.
+    pub(crate) fn apply_bulk(
+        &self,
+        mut bulk: BulkRequest<'_>,
+    ) -> Result<BulkResponse, RemoteException> {
         let index = self
             .routes
             .index(&bulk.index)
@@ -209,7 +218,7 @@ impl Handler for BulkHandler {
             ));
         }
         let refreshed = bulk.refresh && self.role.refresh(&index, shard).is_ok();
-        let response = BulkResponse {
+        Ok(BulkResponse {
             owner_node_id: self.node_id.clone(),
             outcomes: bulk
                 .operations
@@ -219,7 +228,15 @@ impl Handler for BulkHandler {
                 // ALLOC: one outcome an operation.
                 .collect(),
             refreshed,
-        };
+        })
+    }
+}
+
+impl Handler for BulkHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let bulk = BulkRequest::read(&mut Input::new(request.message))
+            .map_err(|_| refuse("malformed forwarded bulk", "BAD_REQUEST"))?;
+        let response = self.apply_bulk(bulk)?;
         response.write(out).map_err(|_| {
             refuse(
                 "the answer is larger than a transport frame",

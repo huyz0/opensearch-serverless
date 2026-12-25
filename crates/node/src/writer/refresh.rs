@@ -249,7 +249,7 @@ impl WriterRole {
     /// publish: its publisher will not write over the newer commit, so the
     /// shard is released (by the last group in flight, when one is) and the
     /// next write reopens it from its head, as any shard not held is.
-    fn release_lost(&self, key: &Key, slot: &Arc<Mutex<ShardSlot>>) {
+    pub(super) fn release_lost(&self, key: &Key, slot: &Arc<Mutex<ShardSlot>>) {
         let mut held = lock(slot);
         let pipe = held.pipeline();
         pipe.fail();

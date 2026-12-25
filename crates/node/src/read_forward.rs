@@ -42,13 +42,14 @@ impl GetHandler {
     }
 }
 
-impl Handler for GetHandler {
-    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let get = GetRequest::read(&mut Input::new(request.message))
-            // ALLOC: error path; one message.
-            .map_err(|e| {
-                RemoteException::status(&format!("bad get request: {e:?}"), "BAD_REQUEST")
-            })?;
+impl GetHandler {
+    /// The answer to a decoded shard get.
+    ///
+    /// # Errors
+    ///
+    /// A negative shard, an index this node does not know or not the one
+    /// the sender knew, a shard that could not be read.
+    pub(crate) fn answer(&self, get: GetRequest) -> Result<GetResponse, RemoteException> {
         let shard = u32::try_from(get.shard)
             .map_err(|_| RemoteException::status("negative shard", "BAD_REQUEST"))?;
         let index = self
@@ -64,7 +65,7 @@ impl Handler for GetHandler {
             .get(&index, shard, &get.id, get.realtime)
             // ALLOC: error path; one status name.
             .map_err(|e| RemoteException::status(&e, "SERVICE_UNAVAILABLE"))?;
-        let answer = match found {
+        Ok(match found {
             Some(doc) => GetResponse {
                 // ALLOC: the answer's strings, one document.
                 owner_node_id: self.node_id.clone(),
@@ -87,7 +88,18 @@ impl Handler for GetHandler {
                 id: get.id,
                 ..GetResponse::default()
             },
-        };
+        })
+    }
+}
+
+impl Handler for GetHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let get = GetRequest::read(&mut Input::new(request.message))
+            // ALLOC: error path; one message.
+            .map_err(|e| {
+                RemoteException::status(&format!("bad get request: {e:?}"), "BAD_REQUEST")
+            })?;
+        let answer = self.answer(get)?;
         answer.write(out).map_err(|_| {
             RemoteException::status("the answer is too large to send", "INTERNAL_SERVER_ERROR")
         })
