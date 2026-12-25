@@ -113,8 +113,8 @@ public final class WireRecordings {
             out.println("read\tstatus:with metadata:CONFLICT\t" + bytes(o -> o.writeException(remote(withMeta))));
             out.println("read\tjdk:6:bad argument\t" + bytes(o -> o.writeException(remote(iae))));
             out.println("read\tnone\t" + bytes(o -> o.writeException(null)));
-            final Exception unknown = new org.opensearch.transport.ConnectTransportException(null, "no route");
-            out.println("read\tunknown:12\t" + bytes(o -> o.writeException(remote(unknown))));
+            final Exception connect = new org.opensearch.transport.ConnectTransportException(null, "no route");
+            out.println("read\tconnect:12\t" + bytes(o -> o.writeException(remote(connect))));
             // A throwable with no registry id or JDK key travels as NotSerializableExceptionWrapper.
             final Exception unregistered = new java.util.ConcurrentModificationException("changed underneath");
             out.println("read\twrapped:concurrent_modification_exception\t" + bytes(o -> o.writeException(remote(unregistered))));

@@ -6,11 +6,14 @@
 //! failures its handlers raise (a security refusal, a rejection, an action
 //! not found, a failure with a status) without stack traces, and reads any
 //! chain: the JDK kinds the stream encodes by number, and OpenSearch
-//! exceptions by registry id. An OpenSearch exception whose own fields this
-//! reader does not know ends the read after its common fields, since the
+//! exceptions by registry id, with the own fields of those a shard, recovery
+//! or transport failure raises (`exception_fields`). An OpenSearch exception
+//! whose own fields this reader does not know (a search phase failure, a
+//! cluster block, a `ScriptException`) ends the read after its common fields, since the
 //! bytes after it cannot be found; what was read is kept.
 
 use crate::error::WireError;
+use crate::exception_fields;
 use crate::node::TransportAddress;
 use crate::stream::{Input, Output};
 
@@ -35,12 +38,12 @@ pub mod ids {
     /// `super(in)`): a version conflict (52), a missing document (29), a
     /// mapping parse failure (126), an index not found (16) and the like.
     /// Read in full, and written with no fields of their own.
-    pub const NO_OWN_FIELDS: [i32; 90] = [
-        0, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 16, 18, 19, 21, 25, 29, 31, 32, 33, 34, 35, 37, 38,
-        43, 44, 48, 52, 53, 56, 63, 65, 67, 68, 70, 74, 75, 77, 81, 86, 90, 91, 92, 98, 102, 104,
-        105, 106, 109, 111, 112, 113, 115, 116, 118, 121, 126, 128, 130, 131, 132, 135, 137, 140,
-        141, 144, 146, 147, 150, 151, 152, 153, 154, 156, 157, 158, 159, 160, 161, 164, 165, 167,
-        168, 169, 170, 172, 173, 174, 176, 178,
+    pub const NO_OWN_FIELDS: [i32; 97] = [
+        0, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 16, 18, 19, 21, 25, 29, 31, 32, 33, 34, 35, 37,
+        38, 43, 44, 48, 52, 53, 56, 63, 65, 67, 68, 70, 74, 75, 77, 81, 86, 90, 91, 92, 94, 98,
+        102, 104, 105, 106, 109, 111, 112, 113, 115, 116, 117, 118, 121, 123, 125, 126, 128, 130,
+        131, 132, 135, 136, 137, 140, 141, 142, 144, 146, 147, 150, 151, 152, 153, 154, 156, 157,
+        158, 159, 160, 161, 164, 165, 167, 168, 169, 170, 172, 173, 174, 176, 178,
     ];
 }
 
@@ -79,7 +82,9 @@ pub struct RemoteException {
     /// The address a transport exception names.
     pub address: Option<Box<TransportAddress>>,
     /// Whether every byte of it was understood; false when an exception
-    /// whose own fields this reader does not know stopped the read.
+    /// whose own fields this reader does not know stopped the read. True
+    /// does not mean it can be written: own fields read by
+    /// [`crate::exception_fields`] are not kept, and `write` refuses them.
     pub complete: bool,
 }
 
@@ -333,6 +338,7 @@ fn read_at(
             }
             ids::TRANSPORT => {}
             id if ids::NO_OWN_FIELDS.contains(&id) => {}
+            id if exception_fields::read(id, input, &mut out)? => {}
             _ => {
                 // Its own fields follow, unknown here: nothing after them can be found.
                 *stopped = true;
