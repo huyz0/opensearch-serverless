@@ -33,6 +33,10 @@ pub(crate) trait Engine: Send + Sync {
     /// Closes the copy held of `shard`.
     fn close(&self, shard: &ShardId);
 
+    /// Retries what an earlier step left owed, such as a close that kept
+    /// its shard held; called each time the data plane wakes.
+    fn tidy(&self) {}
+
     /// Applies `request` on the shard's writer.
     ///
     /// # Errors
@@ -85,6 +89,54 @@ impl Engine for NoBucket {
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         Err(refuse::not_held(ask.shard))
+    }
+}
+
+/// The engine a member serving a storage mode opens once its bucket is
+/// open, after its transport binds: until then, [`NoBucket`].
+#[derive(Default)]
+pub(crate) struct Later(std::sync::OnceLock<Arc<dyn Engine>>);
+
+impl Later {
+    /// Sets the engine: false, and nothing changed, when one is set.
+    pub(crate) fn set(&self, engine: Arc<dyn Engine>) -> bool {
+        self.0.set(engine).is_ok()
+    }
+
+    fn engine(&self) -> &dyn Engine {
+        self.0
+            .get()
+            .map_or(&NoBucket as &dyn Engine, |e| e.as_ref())
+    }
+}
+
+impl Engine for Later {
+    fn open(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
+        self.engine().open(state, assigned)
+    }
+
+    fn promote(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
+        self.engine().promote(state, assigned)
+    }
+
+    fn close(&self, shard: &ShardId) {
+        self.engine().close(shard);
+    }
+
+    fn tidy(&self) {
+        self.engine().tidy();
+    }
+
+    fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        self.engine().bulk(request)
+    }
+
+    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
+        self.engine().get(request)
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        self.engine().search(ask)
     }
 }
 

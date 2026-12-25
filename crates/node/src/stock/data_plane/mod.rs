@@ -17,15 +17,10 @@ pub(crate) use fence::Fence;
 mod engine;
 mod fence;
 mod plan;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the serverless engine reads its descriptors through it"
-    )
-)]
 mod projection;
 mod report;
+mod writers;
+pub(crate) use writers::Writers;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -35,7 +30,9 @@ use std::time::{Duration, Instant};
 use oss_stock_cluster_state::ClusterState;
 use oss_transport::server::Handlers;
 
-pub(crate) use engine::{Engine, Held, NoBucket};
+#[cfg(test)]
+pub(crate) use engine::NoBucket;
+pub(crate) use engine::{Engine, Held, Later};
 pub(crate) use plan::{Assigned, Ledger};
 pub(crate) use report::{OverTransport, Reporter};
 
@@ -128,6 +125,7 @@ impl Plane {
             if seen.closed || self.stopped() {
                 break;
             }
+            self.engine.tidy();
             let changed = seen.changes != changes;
             changes = seen.changes;
             if !changed && !owed {

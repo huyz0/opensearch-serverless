@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use crate::tail_overlay::REFRESH_VISIBILITY;
 
 mod activation;
-pub(super) mod apply;
+pub(crate) mod apply;
 pub(super) mod authoring;
 pub(super) mod commits;
 pub(super) mod copy_gate;

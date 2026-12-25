@@ -109,12 +109,19 @@ fn the_lease_renews_when_due_and_lets_go_through_its_releaser() {
     let bucket = open(&store);
     let released = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&released);
-    let lease = bucket.lease(Box::new(move |why| seen.lock().unwrap().push(why)));
+    let holding = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lease = bucket.lease(
+        Box::new(move |why| seen.lock().unwrap().push(why)),
+        Arc::clone(&holding),
+    );
     assert!(lease.tick() <= Duration::from_secs(5));
+    let held = || holding.load(std::sync::atomic::Ordering::Acquire);
+    assert!(!held(), "nothing held before the fence holds");
     let (_, enrolled) = stored(&bucket);
     // Not due yet: no request.
     lease.renew_if_due(Instant::now());
     assert_eq!(stored(&bucket).1, enrolled);
+    assert!(held(), "a renewal is asked for only while the fence holds");
     // A period later it renews.
     let later = Instant::now() + bucket.config.renew_every() * 2;
     lease.renew_if_due(later);
@@ -124,4 +131,5 @@ fn the_lease_renews_when_due_and_lets_go_through_its_releaser() {
     assert!(!lease.take_revoked());
     lease.release(Release::NotListed);
     assert_eq!(*released.lock().unwrap(), vec![Release::NotListed]);
+    assert!(!held(), "a release stops the writers' standing");
 }

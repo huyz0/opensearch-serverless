@@ -14,6 +14,7 @@
 //! the Java manager places copies, and the lease is renewed only as
 //! [`super::fence`] allows.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -43,44 +44,27 @@ pub(crate) struct Bucket {
     /// The node's configuration, read from the member's node settings.
     pub(crate) config: Arc<NodeConfig>,
     /// The object store.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the engine opens shards with it")
-    )]
     pub(crate) store: Arc<dyn BlobStore>,
     /// The register homes: the catalog in the projection, the rest in the
     /// store.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the engine opens shards with it")
-    )]
     pub(crate) registers: MetaRegisters,
     /// The index descriptors and change stripes of the applied state.
-    #[expect(dead_code, reason = "the engine opens shards with it")]
     pub(crate) projection: Arc<Projection>,
     /// The lease clock.
-    #[expect(dead_code, reason = "the engine opens shards with it")]
     pub(crate) clock: Arc<dyn LeaseClock>,
     /// The leases.
     pub(crate) membership: Arc<Membership>,
     /// The shard heads, taken by CAS and fenced by the leases.
-    #[expect(dead_code, reason = "the engine opens shards with it")]
     pub(crate) heads: Arc<ShardHeadStore>,
     /// The shards this process writes.
-    #[expect(dead_code, reason = "the engine opens shards with it")]
     pub(crate) names: Arc<ShardNames>,
     /// The node write log's committer.
     pub(crate) committer: Arc<NodeLogCommitter>,
     /// The lease as the write log keeps it.
     pub(crate) keeper: Arc<LeaseKeeper>,
     /// The stock ephemeral id, the lease's.
-    #[expect(dead_code, reason = "the engine opens shards with it")]
     pub(crate) ephemeral: String,
     /// This process's first write-log epoch.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the engine opens shards with it")
-    )]
     pub(crate) first_epoch: u64,
 }
 
@@ -169,8 +153,9 @@ impl Bucket {
         })
     }
 
-    /// The lease as the fence drives it, letting go through `release`.
-    pub(crate) fn lease(&self, release: Releaser) -> Lease {
+    /// The lease as the fence drives it, letting go through `release`;
+    /// `holding` says whether the fence holds, for the writers' standing.
+    pub(crate) fn lease(&self, release: Releaser, holding: Arc<AtomicBool>) -> Lease {
         let every = self.config.renew_every();
         Lease {
             membership: Arc::clone(&self.membership),
@@ -179,6 +164,7 @@ impl Bucket {
             // No fleet refresh runs: the refresh period is never asked about.
             cadence: Mutex::new(Cadence::new(every, every, Instant::now())),
             release,
+            holding,
         }
     }
 }
@@ -190,6 +176,7 @@ pub(crate) struct Lease {
     committer: Arc<NodeLogCommitter>,
     cadence: Mutex<Cadence>,
     release: Releaser,
+    holding: Arc<AtomicBool>,
 }
 
 impl Lease {
@@ -204,6 +191,8 @@ impl Lease {
 
 impl Fenced for Lease {
     fn renew_if_due(&self, now: Instant) {
+        // Called only while the fence holds.
+        self.holding.store(true, Ordering::Release);
         let due = {
             let mut cadence = self.cadence.lock().unwrap_or_else(PoisonError::into_inner);
             renew::due(&mut cadence, now, &self.membership)
@@ -218,6 +207,7 @@ impl Fenced for Lease {
     }
 
     fn release(&self, why: Release) {
+        self.holding.store(false, Ordering::Release);
         (self.release)(why);
     }
 }

@@ -4,13 +4,13 @@
 use std::time::Duration;
 
 /// The buffer a descriptor, a head or a lease is read through.
-pub(super) const READ_BUFFER: usize = 1 << 20;
+pub(crate) const READ_BUFFER: usize = 1 << 20;
 
 /// The bytes a takeover's replay buffers before it commits locally.
-pub(super) const REPLAY_BUFFER: usize = 16_777_216;
+pub(crate) const REPLAY_BUFFER: usize = 16_777_216;
 
 /// How long a held shard's index incarnation is trusted before it is read again.
-pub(super) const INCARNATION_WINDOW: Duration = Duration::from_secs(600);
+pub(crate) const INCARNATION_WINDOW: Duration = Duration::from_secs(600);
 
 /// The transport authentication window for a lease of `lease_ttl_millis`:
 /// how far a request's signed time may be from when a worker takes it, and
