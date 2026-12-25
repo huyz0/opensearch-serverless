@@ -10,6 +10,7 @@ mod apply_group;
 mod bounded;
 mod buckets;
 pub(crate) mod capacity;
+mod close;
 mod committers;
 #[cfg(feature = "reader")]
 mod configure;
