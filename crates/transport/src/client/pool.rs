@@ -34,6 +34,32 @@ impl Client {
         Ok((joined.node_id.clone(), joined.ephemeral_id.clone()))
     }
 
+    /// The node that answers at `address`, as its transport handshake
+    /// described it, from a socket already open there or one opened now:
+    /// for a caller that learns a peer by its address, such as a stock
+    /// node's discovery.
+    ///
+    /// # Errors
+    ///
+    /// [`CallError`] when no socket can be had by `deadline`;
+    /// [`CallError::WrongPeer`] when the handshake described no node.
+    pub fn describe(
+        &self,
+        address: std::net::SocketAddr,
+        deadline: Instant,
+    ) -> Result<crate::node::DiscoveryNode, CallError> {
+        let peer = PeerId {
+            address,
+            ephemeral_id: None,
+            zone: None,
+        };
+        let joined = self.connection(&peer, (deadline, &|| false), None)?;
+        joined
+            .node
+            .clone()
+            .ok_or(CallError::WrongPeer("a handshake that describes no node"))
+    }
+
     /// A socket to `peer` with room for another request, opened if none
     /// has, with this call counted on it under the pool's lock, so a retire
     /// never closes a socket a call was just handed.

@@ -85,10 +85,13 @@ plugins-grpc = ["writer", "dep:oss-ext-grpc"]
 # Membership of a stock OpenSearch cluster (docs/adr/0218): empty until the node profile that reads it exists.
 # Off by default, so a serverless build holds no stock code; scripts/no-stock-tests.py tests the request
 # counts, idle and depth with every other feature on and this one off.
-stock = []
+stock = ["reader", "writer", "dep:oss-stock-coordination", "dep:oss-stock-cluster-state"]
 coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-meta", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring", "dep:serde_json"]
 
 [dependencies]
+# The stock member (ADR 0218): only with the `stock` feature.
+oss-stock-cluster-state = { workspace = true, optional = true }
+oss-stock-coordination = { workspace = true, optional = true }
 oss-types = { workspace = true }
 oss-obs = { workspace = true }
 regex = { workspace = true }

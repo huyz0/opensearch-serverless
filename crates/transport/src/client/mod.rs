@@ -135,6 +135,8 @@ struct Connection {
     ephemeral_id: String,
     /// The node id that process gave in the handshake.
     node_id: String,
+    /// The node the transport handshake described, when it described one.
+    node: Option<DiscoveryNode>,
 }
 
 impl Connection {
@@ -385,7 +387,8 @@ impl Client {
             .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
         let (node_id, ephemeral_id) = described
             .node
-            .map(|n: DiscoveryNode| (n.id, n.ephemeral_id))
+            .as_ref()
+            .map(|n: &DiscoveryNode| (n.id.clone(), n.ephemeral_id.clone()))
             .unwrap_or_default();
         if peer
             .ephemeral_id
@@ -408,6 +411,7 @@ impl Client {
             version,
             ephemeral_id,
             node_id,
+            node: described.node,
         });
         let routed = Arc::clone(&connection);
         let reader = self.reader.clone();

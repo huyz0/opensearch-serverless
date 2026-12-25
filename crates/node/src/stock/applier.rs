@@ -1,0 +1,173 @@
+//! The cluster-state model the Zen2 follower hands published bytes to:
+//! each state or diff is decoded with `oss-stock-cluster-state`, applied to
+//! the last one seen, and kept until the follower accepts or drops it.
+
+use oss_stock_cluster_state::{
+    ClusterState, ClusterStateDiff, CustomRegistry, StateError, WireCtx,
+};
+use oss_stock_coordination::wire::{Publication, Rejection};
+use oss_stock_coordination::{Applier, StateSummary};
+use oss_transport::version::WireVersion;
+
+/// The states a stock member holds: the last accepted, the pending one and
+/// the last committed, which the node applies.
+pub(crate) struct StateApplier {
+    customs: CustomRegistry,
+    accepted: Option<ClusterState>,
+    pending: Option<ClusterState>,
+    committed: Option<ClusterState>,
+}
+
+impl StateApplier {
+    /// An applier that has seen no state, decoding customs with `customs`.
+    pub(crate) fn new(customs: CustomRegistry) -> Self {
+        Self {
+            customs,
+            accepted: None,
+            pending: None,
+            committed: None,
+        }
+    }
+
+    /// The last committed state.
+    #[cfg(test)]
+    pub(crate) fn committed(&self) -> Option<&ClusterState> {
+        self.committed.as_ref()
+    }
+
+    fn ctx(&self) -> Result<WireCtx<'_>, Rejection> {
+        WireCtx::new(WireVersion::SHELL, &self.customs).map_err(refused)
+    }
+
+    fn decode(&self, publication: &Publication) -> Result<ClusterState, Rejection> {
+        let ctx = self.ctx()?;
+        if publication.is_full() {
+            return ClusterState::from_bytes(publication.state(), &ctx).map_err(refused);
+        }
+        let Some(before) = self.accepted.as_ref().or(self.committed.as_ref()) else {
+            return Err(Rejection::incompatible(
+                "no state to apply the diff to".to_owned(),
+            ));
+        };
+        let diff = ClusterStateDiff::from_bytes(publication.state(), &ctx).map_err(refused)?;
+        diff.apply(before, &ctx).map_err(|e| match e {
+            StateError::DiffMismatch { .. } => Rejection::incompatible(e.to_string()),
+            other => refused(other),
+        })
+    }
+}
+
+/// A state this node cannot read: the manager names the reason, and a
+/// custom no codec decodes is named by the error.
+fn refused(error: StateError) -> Rejection {
+    Rejection {
+        kind: oss_stock_coordination::wire::RejectionKind::IllegalArgument,
+        message: error.to_string(),
+    }
+}
+
+/// The node attributes naming a remote cluster-state repository and a
+/// remote routing-table repository (`RemoteStoreNodeAttribute`).
+const REMOTE_STATE_KEYS: [&str; 2] = [
+    "remote_store.state.repository",
+    "remote_publication.state.repository",
+];
+const REMOTE_ROUTING_KEYS: [&str; 2] = [
+    "remote_store.routing_table.repository",
+    "remote_publication.routing_table.repository",
+];
+
+/// Refuses to join a cluster whose every node names both repositories: its
+/// manager may publish through the repository
+/// (`PublicationTransportHandler.newPublicationContext`, which stops
+/// checking once every node had them), and a member reads only states
+/// published over the transport.
+fn refuse_remote_publication(state: &ClusterState) -> Result<(), Rejection> {
+    let has = |node: &oss_transport::node::DiscoveryNode, keys: &[&str]| {
+        node.attributes
+            .iter()
+            .any(|(key, _)| keys.contains(&key.as_str()))
+    };
+    let remote = !state.nodes.nodes.is_empty()
+        && state
+            .nodes
+            .nodes
+            .iter()
+            .all(|(_, node)| has(node, &REMOTE_STATE_KEYS) && has(node, &REMOTE_ROUTING_KEYS));
+    if remote {
+        return Err(Rejection {
+            kind: oss_stock_coordination::wire::RejectionKind::IllegalArgument,
+            message: "remote cluster-state publication is on (every node names a remote state and routing table repository): a stock member reads only states published over the transport".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// The fields of `state` the follower's rules read.
+fn summary(state: &ClusterState) -> StateSummary {
+    let nodes = &state.nodes;
+    let manager = nodes
+        .cluster_manager
+        .as_ref()
+        .and_then(|id| nodes.nodes.get(id))
+        .cloned();
+    let managers = nodes
+        .nodes
+        .iter()
+        .map(|(_, node)| node)
+        .filter(|node| oss_stock_coordination::is_cluster_manager_eligible(node))
+        .cloned()
+        .collect(); // ALLOC: the manager-eligible nodes, a handful, once a state.
+    StateSummary {
+        term: state.metadata.coordination.term,
+        version: state.version,
+        state_uuid: state.state_uuid.clone(),
+        cluster_uuid: state.metadata.cluster_uuid.clone(),
+        cluster_uuid_committed: state.metadata.cluster_uuid_committed,
+        cluster_manager: manager,
+        cluster_manager_nodes: managers,
+    }
+}
+
+impl Applier for StateApplier {
+    fn read(&mut self, publication: &Publication) -> Result<StateSummary, Rejection> {
+        let state = self.decode(publication)?;
+        let summary = summary(&state);
+        self.pending = Some(state);
+        Ok(summary)
+    }
+
+    fn validate_pending(&mut self) -> Result<(), Rejection> {
+        Ok(())
+    }
+
+    fn accept(&mut self) {
+        if let Some(state) = self.pending.take() {
+            self.accepted = Some(state);
+        }
+    }
+
+    fn discard(&mut self) {
+        self.pending = None;
+    }
+
+    fn commit(&mut self, term: i64, version: i64) {
+        if let Some(state) = &self.accepted
+            && state.version == version
+            && state.metadata.coordination.term == term
+        {
+            self.committed = Some(state.clone());
+        }
+    }
+
+    fn validate(&mut self, state: &[u8]) -> Result<StateSummary, Rejection> {
+        let ctx = self.ctx()?;
+        let state = ClusterState::from_bytes(state, &ctx).map_err(refused)?;
+        refuse_remote_publication(&state)?;
+        Ok(summary(&state))
+    }
+}
+
+#[cfg(test)]
+#[path = "applier_tests.rs"]
+mod tests;

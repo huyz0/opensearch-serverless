@@ -2233,6 +2233,8 @@ dependencies = [
  "oss-replication",
  "oss-rest",
  "oss-state",
+ "oss-stock-cluster-state",
+ "oss-stock-coordination",
  "oss-testkit",
  "oss-transport",
  "oss-types",

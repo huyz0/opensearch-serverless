@@ -210,10 +210,34 @@ fn statuses_map_as_opensearch_maps_them() {
 }
 
 #[test]
+fn an_illegal_argument_or_state_is_written_with_its_message_and_cause() {
+    for key in [6, 14] {
+        let written = RemoteException {
+            kind: Some(ExceptionKind::Jdk(key)),
+            message: Some("refused".to_owned()),
+            cause: Some(Box::new(RemoteException::rejected("busy"))),
+            complete: true,
+            ..RemoteException::default()
+        };
+        let mut buf = Vec::new();
+        written.write(&mut Output::new(&mut buf, 1024)).unwrap();
+        let read = RemoteException::read(&mut Input::new(&buf))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.kind, Some(ExceptionKind::Jdk(key)));
+        assert_eq!(read.message.as_deref(), Some("refused"));
+        assert_eq!(
+            read.cause.as_deref().and_then(|c| c.message.as_deref()),
+            Some("busy")
+        );
+    }
+}
+
+#[test]
 fn what_cannot_be_written_or_read_is_refused() {
     let mut buf = Vec::new();
     let jdk = RemoteException {
-        kind: Some(ExceptionKind::Jdk(6)),
+        kind: Some(ExceptionKind::Jdk(17)),
         ..RemoteException::default()
     };
     assert!(matches!(

@@ -12,12 +12,20 @@ fn no_name_and_serverless_choose_the_serverless_node() {
 }
 
 #[test]
-fn stock_and_an_unknown_name_refuse_the_start_with_a_reason() {
-    let stock = build("stock", exit_three).err().expect("refused");
-    assert_eq!(
-        stock,
-        "[serverless.node.coordination] is stock, which this build cannot run yet"
-    );
+fn stock_is_built_only_with_its_feature() {
+    let stock = build("stock", exit_three);
+    if cfg!(feature = "stock") {
+        assert!(stock.is_ok());
+    } else {
+        assert_eq!(
+            stock.err().expect("refused"),
+            "[serverless.node.coordination] is stock, but this build has no stock feature: build oss-node with --features stock"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_name_refuses_the_start_with_a_reason() {
     let other = build("raft", exit_three).err().expect("refused");
     assert_eq!(
         other,
@@ -38,5 +46,10 @@ fn the_seam_is_a_bootstrap_one_named_by_the_setting() {
     )));
     assert_eq!(row.scope, Scope::Bootstrap);
     assert_eq!(row.default, "serverless");
-    assert_eq!(row.valid, vec!["serverless"]);
+    let valid: &[&str] = if cfg!(feature = "stock") {
+        &["serverless", "stock"]
+    } else {
+        &["serverless"]
+    };
+    assert_eq!(row.valid, valid);
 }

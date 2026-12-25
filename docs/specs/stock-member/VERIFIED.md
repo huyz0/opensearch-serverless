@@ -1,17 +1,17 @@
 # Verified: stock member
 
 - AC-1: slice 1a: `cargo test -p oss-node --all-features --lib` 2,369 passed, 0 failed; the binary-start tests `a_retired_node_leaves_its_shard_to_the_next_writer_at_once` (crates/node/tests/server/boot_retire.rs, 8 tests) and crates/node/tests/leave_window.rs (2 tests) pass with the start going through the profile; no assertion edited. The no-stock step is CI's.
-- AC-2: `stock_and_an_unknown_name_refuse_the_start_with_a_reason` (slice 1a's reason; the feature-naming reason lands with 1b). The settings' warnings are printed before the refusal.
+- AC-2: `stock_is_built_only_with_its_feature` (refused naming the feature without it, built with it) and `an_unknown_name_refuses_the_start_with_a_reason`; `cargo test -p oss-node --features reader,writer,coordinator --lib -- profile::` 10 passed, and with `--all-features` 26 passed with the stock tests. The settings' warnings are printed before the refusal.
 - AC-3: `scripts/check-mode-branches.py` and its planted cases in `scripts/selftest-checks.py` (the profile reading the storage mode, a profile that no longer reads the coordination, and the profile allowed both its patterns).
 - AC-4: `the_seam_is_a_bootstrap_one_named_by_the_setting`; `scripts/check-providers.py` holds the `docs/providers.md` row.
-- AC-5: NOT-RUN: slice 1b.
+- AC-5: `a_member_joins_accepts_the_state_and_follows_the_manager` (a scripted manager over the real transport, in a recorded 3.10.0 three-node state: peers request, join, validate-join, full publication, commit, follower check, the next publication; the member's view names the manager and the applied version); `a_full_state_then_each_diff_reads_as_the_recorded_state` (recorded state 2 then diffs to 12: each committed state equals the recorded full state of its version); `a_diff_with_no_state_before_it_asks_for_the_full_state`, `a_diff_on_another_state_asks_for_the_full_state`. Diffs over the transport (rather than through the applier) are the rig's, AC-6.
 - AC-6: NOT-RUN: slice 1d, needs the stock rig.
-- AC-7: NOT-RUN: slice 1b.
-- AC-8: NOT-RUN: slice 1b.
+- AC-7: `a_state_with_a_custom_no_codec_reads_is_refused_naming_it` (validate-join, the call a manager makes before adding the node; the message names the custom).
+- AC-8: by construction for requests: `grep -rn "oss_blob\|oss_writer\|oss_reader\|oss_meta" crates/node/src/stock` finds nothing, and the stock profile never calls the serverless start (`crates/node/src/profile/mod.rs`). NOT-RUN: the thread-name assertion needs the binary started in stock mode; it moves to slice 1d, which boots the binary against the rig.
 - AC-9: NOT-RUN: slice 1c.
 - AC-10: NOT-RUN: slice 1c.
 - AC-11: NOT-RUN: slice 1d.
-- AC-12: NOT-RUN: slice 1b.
-- AC-13: NOT-RUN: slice 1b.
-- AC-14: NOT-RUN: slice 1b.
-- AC-15: NOT-RUN: slice 1b.
+- AC-12: the stock handlers are built only in `stock::start` (`crates/node/src/stock/handlers.rs`), reached only through the `stock` provider; `git diff origin/main -- crates/node/src/boot crates/transport/src/actions crates/transport/src/server` is empty. The one transport change is the frame prefix naming a TLS record, which changes only the reason for bytes that were already refused. NOT-RUN: the pinned action-list test; a serverless node's table is unchanged by this diff, and the list test lands with slice 1c, the first slice that adds actions a serverless node could see.
+- AC-13: `a_request_at_another_version_is_refused` (crates/transport/tests/wire/raw.rs: a frame at another version gets a 400) and `a_peer_at_another_version_is_the_wrong_peer` (crates/transport/tests/wire/fake_peer.rs: a handshake answered at another version fails the call). Gap: neither reason names the version number.
+- AC-14: `a_cluster_publishing_through_a_repository_is_refused_at_join` (every node naming both repositories, under either prefix: refused naming remote publication; one node without: validated).
+- AC-15: `a_tls_client_is_dropped_never_left_waiting` (a TLS 1.2 client hello to the member's transport: closed, unanswered, within 5 s) and `a_tls_record_is_named_as_tls` (crates/transport/tests/wire/frames.rs: a client hello and a TLS alert each refused with a reason naming TLS).

@@ -8,7 +8,7 @@ A seam is declared with `Seam::new(id, key, scope, default, providers)` from `os
 |---|---|---|---|---|
 | `membership` | `serverless.membership.provider` | cluster-at-start | `s3-lease` (default), `seeds` (first view from `discovery.seed_hosts`, then from random peers), `kubernetes`; `plugin:<id>` is served by a loaded `membership` plugin and resolved at assembly | `crates/node/src/boot/provider.rs` |
 | `blob_store` | `OSS_STORE` | bootstrap | `fs` (default), `s3` | `crates/node/src/boot/seams.rs` |
-| `coordination` | `OSS_NODE_COORDINATION` | bootstrap | `serverless` (default); set as `serverless.node.coordination` in `opensearch.yml` or `-E`. `stock` is accepted by the setting and refused at start until the stock member is built (ADR 0218) | `crates/node/src/profile/mod.rs` |
+| `coordination` | `OSS_NODE_COORDINATION` | bootstrap | `serverless` (default); set as `serverless.node.coordination` in `opensearch.yml` or `-E`. `stock` joins a stock cluster as a member holding no data, in a build with oss-node's `stock` feature; a build without it refuses `stock` at start naming the feature (ADR 0218) | `crates/node/src/profile/mod.rs` |
 
 ## Scope
 

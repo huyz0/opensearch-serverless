@@ -25,6 +25,12 @@ const COUNTED_FIXED_BYTES: usize = FIXED_HEADER_BYTES - 6;
 /// hundred bytes in practice.
 pub const MAX_VARIABLE_HEADER_BYTES: usize = 64 * 1024;
 
+/// A TLS record's first bytes: its content type (a handshake, an alert)
+/// and the protocol's major version, which every TLS version shares.
+const TLS_HANDSHAKE: u8 = 0x16;
+const TLS_ALERT: u8 = 0x15;
+const TLS_MAJOR: u8 = 0x03;
+
 /// A ping: the marker and a length of -1.
 pub const PING: [u8; 6] = [b'E', b'S', 0xff, 0xff, 0xff, 0xff];
 
@@ -99,8 +105,23 @@ impl Prefix {
     /// the fixed header; [`WireError::TooLarge`] past the bound.
     pub fn read(prefix: &[u8; 6], max_frame_bytes: usize) -> Result<Self, WireError> {
         const WHAT: &str = "a frame prefix";
-        if prefix.get(..2) != Some(&MARKER[..]) {
-            return Err(WireError::malformed(WHAT, "a frame starts with ES"));
+        match prefix.get(..2) {
+            Some(&[TLS_HANDSHAKE, TLS_MAJOR]) => {
+                return Err(WireError::malformed(
+                    WHAT,
+                    "a TLS handshake: this transport speaks no TLS",
+                ));
+            }
+            Some(&[TLS_ALERT, TLS_MAJOR]) => {
+                return Err(WireError::malformed(
+                    WHAT,
+                    "a TLS alert: the peer speaks only TLS",
+                ));
+            }
+            Some(marker) if marker != MARKER => {
+                return Err(WireError::malformed(WHAT, "a frame starts with ES"));
+            }
+            _ => {}
         }
         let mut len = [0u8; 4];
         len.copy_from_slice(prefix.get(2..).unwrap_or_default());

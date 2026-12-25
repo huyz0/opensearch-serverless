@@ -11,8 +11,9 @@ Milestone M1 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-thro
 - The seam returns a `Profile` that runs the node, so `main.rs` neither knows nor branches on the mode.
 
 **Slice 1b, join and follow (AC-5 to AC-8, AC-12 to AC-15).**
-- `crates/node/src/stock/`, declared from the profile, reads the stock node keys a stock node reads (`cluster.name`, `node.name`, `node.attr.*`, `transport.port`/`transport.host`, `discovery.seed_hosts`, the `cluster.fault_detection.*` and `discovery.*` keys `oss-stock-coordination` defines), binds `oss-transport`'s server with the coordination actions as plain stock actions (no serverless MAC: a stock cluster's transport security is its own), and drives `oss_stock_coordination::Follower` on one thread with wall-clock ticks.
-- The `Applier` decodes each published state or diff with `oss-stock-cluster-state`, keeps the last one applied in memory (bounded by the follower's state limit), and refuses join validation with a named reason when a custom does not decode.
+- `crates/node/src/stock/`, declared from the profile, reads `cluster.name`, `node.name` and `discovery.seed_hosts` as a stock node reads them and binds the transport address the serverless node binds (`serverless.node.transport_addr`); the `cluster.fault_detection.*` and `discovery.*` keys keep the Java's defaults, and `node.attr.*` arrives with M2. It binds `oss-transport`'s server with the coordination actions as plain stock actions (no serverless MAC: a stock cluster's transport security is its own), and drives `oss_stock_coordination::Follower` on one thread with wall-clock ticks.
+- The `Applier` decodes each published state or diff with `oss-stock-cluster-state`, keeps the last one applied in memory (bounded by the follower's state limit), and refuses join validation with a named reason when a custom does not decode, or when every node names a remote cluster-state and routing-table repository (the manager may then publish through the repository, which a member cannot read: `PublicationTransportHandler.newPublicationContext` stops checking the nodes once all had them).
+- A TLS record on the transport is refused naming TLS, in either direction (a client hello to this node, an alert from a TLS-only peer).
 - Roles announced: none (coordinating-only), so the stock manager places no shard on it. The transport handshake refuses any peer not at 3.10.0. The node carries `node.attr.oss_storage_hybrid` and `_ebs` only from M2.
 - No bucket, no lease, no serverless loop starts in stock mode: the node makes zero object-store requests.
 
@@ -37,8 +38,8 @@ Not changed: anything a `serverless` node does, answers or requests (`serverless
 - AC-11: `GET _cluster/state` on the Rust node equals the Java manager's after normalising node-local fields; `_cluster/health` and `_cat/nodes` match the Java answers for the same state.
 - AC-12: a `serverless` node's transport action table and handshake are unchanged: it registers no stock coordination action, and a stock action sent to it gets the unknown-action error it got before.
 - AC-13: the handshake refuses a peer at any version other than 3.10.0, with the version named.
-- AC-14: a cluster with remote cluster-state publication on is refused at join with that reason.
-- AC-15: transport TLS is not offered in M1: a TLS-only peer is refused with a reason naming TLS, never a hang.
+- AC-14: a cluster with remote cluster-state publication on (every node naming both remote repositories) is refused at join validation with that reason; one node without them, and the join is validated.
+- AC-15: transport TLS is not offered in M1: a TLS client hello to the member is dropped at once, never answered or left waiting, and a TLS record read in either direction is refused with a reason naming TLS.
 
 ## Test plan
 
