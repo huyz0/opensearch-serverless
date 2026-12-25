@@ -13,8 +13,9 @@ use oss_testkit::TempDir;
 use oss_transport::client::{Call, CallError, Client, ClientConfig, PeerId};
 
 /// The actions a stock member serves, pinned by name: the Zen2 follower's
-/// and the nodes-level ones Java nodes send to every member.
-const STOCK_ACTIONS: [&str; 15] = [
+/// the nodes-level ones Java nodes send to every member, and the
+/// shard-level ones a Java coordinator sends a copy's node.
+const STOCK_ACTIONS: [&str; 19] = [
     "internal:discovery/request_peers",
     "internal:cluster/coordination/join",
     "internal:cluster/coordination/join/validate",
@@ -30,6 +31,10 @@ const STOCK_ACTIONS: [&str; 15] = [
     "cluster:monitor/nodes/stats[n]",
     "cluster:monitor/nodes/usage[n]",
     "cluster:monitor/nodes/hot_threads[n]",
+    "indices:data/write/bulk[s][p]",
+    "indices:data/write/bulk[s][r]",
+    "indices:data/read/get[s]",
+    "indices:data/read/mget[shard][s]",
 ];
 
 #[test]

@@ -1492,3 +1492,11 @@ src/stock/driver_tests.rs	new		tests of the queued-bytes bound
 src/stock/nodes.rs	port	server/src/main/java/org/opensearch/node/NodeService.java@3.10.0	info, stats and usage for a member holding no shard, and the per-node handlers; ingest and search pipeline info refused, which the Java answers from its processors
 src/stock/host.rs	new		the member's OS, process, disk and transport figures in stock's shapes, from the readers the stats routes use; the Java reads them from its monitor service
 src/stock/nodes_tests.rs	new		tests of the member's nodes-level answers to recorded 3.10.0 requests
+src/stock/shard_actions/mod.rs	new		the shard-level actions a Java coordinator sends a Rust-held hybrid or ebs copy, behind the Shards port to the serverless engines; the Java registers them in TransportShardBulkAction, TransportGetAction and TransportShardMultiGetAction
+src/stock/shard_actions/write.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the primary phase's checks (allocation id, term, primary) as AsyncPrimaryAction makes them, then the bulk items applied by the serverless writer and answered as TransportShardBulkAction answers them, with no replica phase
+src/stock/shard_actions/read.rs	port	server/src/main/java/org/opensearch/index/get/ShardGetService.java@3.10.0	a document read through the serverless engine, its version checked and source filtered as ShardGetService does; the multi-get per item as TransportShardMultiGetAction
+src/stock/shard_actions/refuse.rs	port	server/src/main/java/org/opensearch/OpenSearchServerException.java@3.10.0	the exceptions a Java data node throws in each refused case, by registry id
+src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines: one copy, documents in memory
+src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
+src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings
+src/stock/shard_actions/write_tests.rs	new		tests of the bulk answer edges: deletes, refresh policies, retryable and aborted items, retried generated ids, version conditions
