@@ -4,7 +4,7 @@
 mod compress;
 mod header;
 
-pub use compress::{MARKER as COMPRESSED_MARKER, deflate, inflate_bounded};
+pub use compress::{MARKER as COMPRESSED_MARKER, deflate, inflate_bounded, inflate_reserving};
 pub use header::{
     FIXED_HEADER_BYTES, FixedHeader, MARKER, MAX_VARIABLE_HEADER_BYTES, PING, Prefix, Status,
     VariableHeader,

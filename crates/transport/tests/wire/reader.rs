@@ -87,3 +87,38 @@ fn a_cut_prefix_or_a_broken_deflate_stream_is_an_error() {
     broken[14] |= 0x04;
     assert!(matches!(read(&budget, broken), Err(ChannelError::Wire(_))));
 }
+
+#[test]
+fn inflating_asks_for_memory_a_chunk_at_a_time() {
+    // An odd length, so inflation writes part of a chunk before the end.
+    let message = vec![b'a'; 229_490];
+    let compressed = frame::deflate(&message);
+    // Every grant asked for, in order.
+    let mut asked = Vec::new();
+    let inflated = frame::inflate_reserving(&compressed, usize::MAX, |bytes| {
+        asked.push(bytes);
+        true
+    })
+    .unwrap()
+    .expect("every grant given");
+    assert_eq!(inflated, message);
+    // What the output holds was granted first.
+    assert!(inflated.capacity() <= asked.iter().sum::<usize>());
+    // Never more than a chunk at once, and at most a chunk past the output.
+    assert!(asked.iter().all(|&b| b <= 64 * 1024), "{asked:?}");
+    assert!(asked.iter().sum::<usize>() <= message.len() + 64 * 1024);
+    // A grant refused part way stops the inflation: nothing more is asked.
+    let mut given = 0;
+    let stopped = frame::inflate_reserving(&compressed, usize::MAX, |bytes| {
+        given += bytes;
+        given <= 256 * 1024
+    })
+    .unwrap();
+    assert_eq!(stopped, None);
+    assert!(given <= 256 * 1024 + 64 * 1024);
+    // The bound still refuses output past it, as `inflate_bounded` does.
+    assert!(matches!(
+        frame::inflate_reserving(&compressed, message.len() - 1, |_| true),
+        Err(oss_transport::error::WireError::TooLarge { .. })
+    ));
+}

@@ -15,7 +15,7 @@ use oss_mem::{MemoryBudget, Pool, Reservation};
 
 use crate::error::WireError;
 use crate::exception::RemoteException;
-use crate::frame::{FIXED_HEADER_BYTES, FixedHeader, Prefix, VariableHeader, inflate_bounded};
+use crate::frame::{FIXED_HEADER_BYTES, FixedHeader, Prefix, VariableHeader, inflate_reserving};
 
 /// A frame held in reserved memory.
 #[derive(Debug)]
@@ -166,22 +166,21 @@ impl FrameReader {
         let mut message = vec![0u8; header.message_bytes];
         stream.read_exact(&mut message)?;
         if header.status.is_compressed() {
-            // Deflate declares no inflated length: reserve what the pool can
-            // spare up to the bound, inflate within it, and give back the rest.
+            // Deflate declares no inflated length: charge the pool a chunk at
+            // a time as the output grows, never the whole bound up front,
+            // which would leave nothing for frames read beside this one.
             // The compressed bytes stay held while the inflated ones grow.
-            let room = self.max_frame_bytes;
-            let spare = room.min(self.budget.available(Pool::Transport));
-            if reservation.try_grow(spare).is_err() {
-                return Ok(Some(dropped(busy())));
-            }
-            match inflate_bounded(&message, spare) {
-                Ok(inflated) => {
-                    reservation.shrink(reservation.bytes().saturating_sub(inflated.len()));
+            let inflating = inflate_reserving(&message, self.max_frame_bytes, |bytes| {
+                reservation.try_grow(bytes).is_ok()
+            });
+            match inflating {
+                Ok(Some(inflated)) => {
+                    // The output holds up to a chunk more than it filled: that
+                    // stays charged while the frame is held.
+                    reservation.shrink(reservation.bytes().saturating_sub(inflated.capacity()));
                     message = inflated;
                 }
-                Err(WireError::TooLarge { .. }) if spare < room => {
-                    return Ok(Some(dropped(busy())));
-                }
+                Ok(None) => return Ok(Some(dropped(busy()))),
                 Err(WireError::TooLarge { .. }) => {
                     return Ok(Some(dropped(too_large(self.max_frame_bytes))));
                 }
