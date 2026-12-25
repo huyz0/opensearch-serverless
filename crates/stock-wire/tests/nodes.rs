@@ -180,6 +180,7 @@ fn the_stats_requests_a_real_cluster_sent_are_read() {
         );
         // The cluster info service polls disk use and shard sizes.
         assert!(request.wants("fs"), "{}", entry.file);
+        assert!(!request.wants("not_a_metric"), "{}", entry.file);
         seen += 1;
     }
     assert!(seen > 0);
