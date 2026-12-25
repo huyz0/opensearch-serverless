@@ -38,6 +38,8 @@ struct Seen {
     /// Refusals that were not a 503.
     other: Vec<String>,
     last_refusal: String,
+    /// When the last refused write was sent.
+    last_refused_sent: Option<Instant>,
 }
 
 /// Writes documents 2, 3, ... to `addr` until `stop`, retrying an id
@@ -48,10 +50,12 @@ fn write_until(addr: std::net::SocketAddr, stop: &AtomicBool) -> Seen {
         refused: 0,
         other: Vec::new(),
         last_refusal: String::new(),
+        last_refused_sent: None,
     };
     let mut id = 2u32;
     while !stop.load(Ordering::Relaxed) {
         let body = format!(r#"{{"n":{id}}}"#);
+        let sent = Instant::now();
         let put = support::request(
             addr,
             "PUT",
@@ -67,6 +71,7 @@ fn write_until(addr: std::net::SocketAddr, stop: &AtomicBool) -> Seen {
                 seen.other.push(format!("{} {}", put.status, put.text()));
             }
             seen.last_refusal = format!("{} {}", put.status, put.text());
+            seen.last_refused_sent = Some(sent);
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -276,17 +281,27 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         );
     } else {
         // A holder's zone leaves the writer alone. A writer's zone: a write
-        // the dead writer had in flight fails once (sent before the kill,
-        // its own replica closed under it); every later one waits for the
-        // takeover (the owner-lost wait, docs/specs/zone-loss-takeover Z2)
-        // instead of being refused.
+        // the dead writer had in flight fails once, sent before the kill
+        // returned. Either its own replica closed under it and it answered
+        // a 500, or the crash closed the forward's connection before any
+        // answer and the forwarding node answered a 503: the request was
+        // sent, so it is not held for a retry the owner may already have
+        // applied. Every later write waits for the takeover (the owner-lost
+        // wait, docs/specs/zone-loss-takeover Z2) instead of being refused.
+        let in_flight = outage.last_refused_sent.is_some_and(|at| at < dead_at)
+            && (outage.last_refusal.contains("replica was closed")
+                || (outage.last_refusal.starts_with("503")
+                    && outage.last_refusal.contains("the forward failed: Io(")));
         assert!(
             (writer_zone || outage.refused == 0)
                 && outage.refused <= 1
-                && (outage.refused == 0 || outage.last_refusal.contains("replica was closed")),
-            "a write refused: {} refused, last {}",
+                && (outage.refused == 0 || in_flight),
+            "a write refused: {} refused, last {}, sent {:?} before the kill returned",
             outage.refused,
-            outage.last_refusal
+            outage.last_refusal,
+            outage
+                .last_refused_sent
+                .map(|at| dead_at.saturating_duration_since(at))
         );
         assert!(
             after_loss > 0,
