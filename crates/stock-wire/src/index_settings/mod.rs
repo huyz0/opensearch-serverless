@@ -27,7 +27,7 @@ pub mod actions {
 const GENERIC_STRING: u8 = 0;
 
 /// The most settings read in one request.
-const MAX_SETTINGS: usize = 1024;
+pub const MAX_SETTINGS: usize = 1024;
 
 /// `indices:admin/settings/update`'s request.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! `indices:admin/settings/update` as a stock 3.10.0 node sent it to its
 //! manager, and the manager's answer (`fixtures/index-settings.txt`).
 
-use oss_stock_wire::index_settings::{UpdateSettingsRequest, read_acknowledged};
+use oss_stock_wire::index_settings::{MAX_SETTINGS, UpdateSettingsRequest, read_acknowledged};
 use oss_transport::stream::{Input, Output, TaskId};
 
 fn row(kind: &str) -> Vec<u8> {
@@ -88,4 +88,21 @@ fn truncated_bytes_are_an_error_never_a_panic() {
     for end in 0..bytes.len() {
         assert!(UpdateSettingsRequest::read(&mut Input::new(&bytes[..end])).is_err());
     }
+}
+
+#[test]
+fn settings_up_to_the_bound_read_and_one_more_is_refused() {
+    let encode = |count: usize| {
+        let settings = (0..count)
+            .map(|i| (format!("k{i}"), "v".to_owned()))
+            .collect();
+        let request = UpdateSettingsRequest::new(vec!["i".to_owned()], settings);
+        let mut body = Vec::new();
+        request.write(&mut Output::new(&mut body, 1 << 20)).unwrap();
+        body
+    };
+    let at = UpdateSettingsRequest::read(&mut Input::new(&encode(MAX_SETTINGS))).unwrap();
+    assert_eq!(at.settings.len(), MAX_SETTINGS);
+    let over = UpdateSettingsRequest::read(&mut Input::new(&encode(MAX_SETTINGS + 1)));
+    assert!(format!("{:?}", over.unwrap_err()).contains("bound"));
 }
