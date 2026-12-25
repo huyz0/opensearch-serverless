@@ -115,14 +115,29 @@ pub struct Limits {
 pub(super) struct Budget {
     depth: usize,
     clauses: usize,
+    items: usize,
 }
+
+/// How many items (sorts, highlight fields and tags, stored and docvalue
+/// fields) the hit-shaping parts of one source may hold, so what they decode
+/// stays bounded however few bytes each item takes.
+pub(super) const HIT_ITEMS: usize = 1_024;
 
 impl Budget {
     pub(super) fn new(limits: Limits) -> Self {
         Self {
             depth: limits.depth,
             clauses: limits.clauses,
+            items: HIT_ITEMS,
         }
+    }
+
+    /// Spends `count` hit-shaping items, or refuses past [`HIT_ITEMS`].
+    pub(super) fn items(&mut self, count: usize) -> Result<(), Refusal> {
+        self.items = self.items.checked_sub(count).ok_or(Refusal::TooLarge(
+            "sort, highlight, stored and docvalue items",
+        ))?;
+        Ok(())
     }
 }
 
@@ -145,7 +160,7 @@ pub(super) fn read_float(input: &mut Input<'_>, what: &'static str) -> Result<f3
 }
 
 /// `readGenericValue` for the kinds a query holds; any other kind is refused.
-fn value(input: &mut Input<'_>) -> Result<Value, Refusal> {
+pub(super) fn value(input: &mut Input<'_>) -> Result<Value, Refusal> {
     let tag = input.byte("a value tag")?;
     Ok(match tag {
         0xFF => Value::Null,

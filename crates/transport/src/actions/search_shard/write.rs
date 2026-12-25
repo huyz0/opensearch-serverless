@@ -1,8 +1,9 @@
 //! Writing a `ForwardedSearchRequest`: the bytes the Java shell writes for
 //! the same request, for the part of the source this node reads and a
-//! match-all or absent query.
+//! match-all or absent query, and the hit-shaping parts.
 
-use super::query::Query;
+use super::hit_options::HitOptions;
+use super::query::{Node, Query, Value};
 use super::{Refusal, Request, Source};
 use crate::stream::Output;
 
@@ -30,6 +31,52 @@ fn float(out: &mut Output<'_>, value: f32) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// One query builder as `writeNamedWriteable` writes it: match-all only.
+pub(super) fn query(out: &mut Output<'_>, node: &Node) -> Result<(), Refusal> {
+    if !matches!(node.query, Query::MatchAll) || node.name.is_some() {
+        return Err(Refusal::UnsupportedQuery(
+            "a query other than match_all".into(),
+        ));
+    }
+    out.string("match_all")?;
+    float(out, node.boost)?;
+    out.optional_string(None)?;
+    Ok(())
+}
+
+/// `writeGenericValue` for the kinds [`super::query::value`] reads; a
+/// string is written as a string (tag 0), never as a `BytesRef`.
+pub(super) fn value(out: &mut Output<'_>, value: &Value) -> Result<(), Refusal> {
+    match value {
+        Value::Null => out.byte(0xFF)?,
+        Value::Str(text) => {
+            out.byte(0)?;
+            out.string(text)?;
+        }
+        Value::Int(number) => {
+            out.byte(1)?;
+            out.int(*number)?;
+        }
+        Value::Long(number) => {
+            out.byte(2)?;
+            out.long(*number)?;
+        }
+        Value::Float(number) => {
+            out.byte(3)?;
+            float(out, *number)?;
+        }
+        Value::Double(number) => {
+            out.byte(4)?;
+            out.bytes(&number.to_bits().to_be_bytes())?;
+        }
+        Value::Bool(flag) => {
+            out.byte(5)?;
+            out.bool(*flag)?;
+        }
+    }
+    Ok(())
+}
+
 impl Source {
     /// The source's wire bytes: `SearchSourceBuilder.writeTo` with every
     /// field this node does not run at its default.
@@ -38,6 +85,16 @@ impl Source {
     ///
     /// As [`Request::write`].
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), Refusal> {
+        self.write_with(&HitOptions::default(), out)
+    }
+
+    /// As [`Self::write`], with the hit-shaping parts in `options`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Request::write`], and for a highlight query other than
+    /// match-all.
+    pub fn write_with(&self, options: &HitOptions, out: &mut Output<'_>) -> Result<(), Refusal> {
         if self.aggregations.is_empty() && self.pipelines.is_empty() {
             out.bool(false)?;
         } else {
@@ -54,10 +111,10 @@ impl Source {
             }
             None => out.bool(false)?,
         }
-        out.bool(false)?; // docvalue_fields
-        out.bool(false)?; // stored_fields
+        options.write_docvalue_fields(out)?;
+        options.write_stored_fields(out)?;
         out.vint(self.from)?;
-        out.bool(false)?; // highlight
+        options.write_highlight(out)?;
         out.vint(0)?; // indices_boost
         match self.min_score {
             Some(score) => {
@@ -69,22 +126,15 @@ impl Source {
         out.bool(false)?; // post_filter
         match &self.query {
             None => out.bool(false)?,
-            Some(node) if matches!(node.query, Query::MatchAll) && node.name.is_none() => {
+            Some(node) => {
                 out.bool(true)?;
-                out.string("match_all")?;
-                float(out, node.boost)?;
-                out.optional_string(None)?;
-            }
-            Some(_) => {
-                return Err(Refusal::UnsupportedQuery(
-                    "a query other than match_all".into(),
-                ));
+                query(out, node)?;
             }
         }
         out.bool(false)?; // rescore
         out.bool(false)?; // script_fields
         out.vint(self.size)?;
-        out.bool(false)?; // sort
+        options.write_sort(out)?;
         out.bool(false)?; // stats
         out.bool(false)?; // suggest
         out.vint(self.terminate_after)?;

@@ -26,7 +26,7 @@ fn a_can_match_request_built_here_is_the_recorded_bytes() {
         search_type: SearchType::QueryThenFetch,
         number_of_shards: 3,
         scroll: None,
-        source: Some(SearchSource::new(&source).unwrap()),
+        source: Some(SearchSource::new(&source, &HitOptions::default()).unwrap()),
         alias_filter: Default::default(),
         index_boost: 1.0,
         now_millis: 1_735_000_000_000,

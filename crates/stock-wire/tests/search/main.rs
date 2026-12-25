@@ -11,11 +11,12 @@ use oss_stock_wire::search::{
 };
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_stock_wire::{DocValueFormat, Error, GenericValue};
-use oss_transport::actions::search_shard::{Node, Query, Source};
+use oss_transport::actions::search_shard::{HitOptions, Node, Query, Source};
 use oss_transport::stream::{Input, Output, TaskId};
 
 mod built;
 mod fields;
+mod hit_options;
 
 const FIXTURES: &str = include_str!("../fixtures/search.txt");
 
@@ -83,8 +84,17 @@ fn round_trip(name: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
 /// The rows a Rust node refuses, each with what it names.
 fn refusal(name: &str) -> Option<Error> {
     match name {
-        "query_request_sort" => Some(Error::unsupported("a search source part", "sort")),
         "query_request_match" => Some(Error::unsupported("a query", "match")),
+        "query_request_script_sort" => {
+            Some(Error::unsupported("a search source part", "sort [_script]"))
+        }
+        "query_request_nested_sort" => {
+            Some(Error::unsupported("a search source part", "sort nested"))
+        }
+        "query_request_highlight_options" => Some(Error::unsupported(
+            "a search source part",
+            "highlight options",
+        )),
         _ => None,
     }
 }
@@ -92,7 +102,7 @@ fn refusal(name: &str) -> Option<Error> {
 #[test]
 fn every_recording_decodes_and_re_encodes_to_the_same_bytes() {
     let rows = rows();
-    assert_eq!(rows.len(), 22);
+    assert_eq!(rows.len(), 27);
     for (name, bytes) in rows {
         match refusal(name) {
             Some(expected) => assert_eq!(round_trip(name, &bytes).unwrap_err(), expected, "{name}"),

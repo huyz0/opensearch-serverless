@@ -70,6 +70,13 @@ import org.opensearch.search.internal.ShardSearchRequest;
 import org.opensearch.search.query.QuerySearchResult;
 import org.opensearch.search.sort.MinAndMax;
 import org.opensearch.search.sort.SortOrder;
+import org.opensearch.search.sort.NestedSortBuilder;
+import org.opensearch.search.sort.ScriptSortBuilder;
+import org.opensearch.search.sort.SortBuilders;
+import org.opensearch.search.sort.SortMode;
+import org.opensearch.search.fetch.StoredFieldsContext;
+import org.opensearch.search.fetch.subphase.highlight.HighlightBuilder;
+import org.opensearch.script.Script;
 import org.apache.lucene.search.grouping.CollapseTopFieldDocs;
 
 import java.io.IOException;
@@ -242,6 +249,37 @@ public final class SearchWireRecordings {
         );
     }
 
+    /** A source with every hit-shaping part a Rust node reads. */
+    private static SearchSourceBuilder hitOptions() {
+        HighlightBuilder highlight = new HighlightBuilder().preTags("<em>")
+            .postTags("</em>")
+            .fragmentSize(50)
+            .highlighterType("unified")
+            .fragmenter("span")
+            .order(HighlightBuilder.Order.SCORE)
+            .highlightFilter(true)
+            .forceSource(false)
+            .boundaryScannerType(HighlightBuilder.BoundaryScannerType.SENTENCE)
+            .boundaryMaxScan(30)
+            .boundaryChars(new char[] { '.', '!' })
+            .boundaryScannerLocale("en-US")
+            .phraseLimit(64)
+            .requireFieldMatch(false)
+            .maxAnalyzerOffset(1000)
+            .encoder("html")
+            .useExplicitFieldOrder(true);
+        highlight.field(new HighlightBuilder.Field("title").numOfFragments(2).fragmentOffset(3).matchedFields("title", "title.raw"));
+        highlight.field(new HighlightBuilder.Field("body").noMatchSize(80).highlightQuery(QueryBuilders.matchAllQuery()));
+        return new SearchSourceBuilder().query(QueryBuilders.matchAllQuery())
+            .docValueField("ts", "epoch_millis")
+            .docValueField("n")
+            .storedFields(List.of("a", "b"))
+            .highlighter(highlight)
+            .sort(SortBuilders.fieldSort("ts").order(SortOrder.DESC).missing("_first").sortMode(SortMode.MAX).unmappedType("long").setNumericType("date"))
+            .sort(SortBuilders.scoreSort())
+            .sort(SortBuilders.fieldSort("_doc"));
+    }
+
     public static void main(String[] args) throws IOException {
         registry = new NamedWriteableRegistry(new SearchModule(Settings.EMPTY, List.of()).getNamedWriteables());
         out = new PrintWriter(Files.newBufferedWriter(Path.of(args[0]), StandardCharsets.UTF_8));
@@ -252,6 +290,31 @@ public final class SearchWireRecordings {
         row("can_match_request", withSource(new SearchSourceBuilder().size(0).query(QueryBuilders.matchAllQuery())), ShardSearchRequest::new);
         row("query_request_sort", withSource(new SearchSourceBuilder().sort("ts", SortOrder.DESC)), ShardSearchRequest::new);
         row("query_request_match", withSource(new SearchSourceBuilder().query(QueryBuilders.matchQuery("user", "kimchy"))), ShardSearchRequest::new);
+        row("query_request_hit_options", withSource(hitOptions()), ShardSearchRequest::new);
+        row(
+            "query_request_stored_none",
+            withSource(
+                new SearchSourceBuilder().storedFields(StoredFieldsContext.fromList(List.of("_none_")))
+                    .sort(SortBuilders.fieldSort("n").missing(5).order(SortOrder.ASC))
+                    .sort(SortBuilders.fieldSort("d").missing(2.5d).sortMode(SortMode.MEDIAN))
+            ),
+            ShardSearchRequest::new
+        );
+        row(
+            "query_request_script_sort",
+            withSource(new SearchSourceBuilder().sort(SortBuilders.scriptSort(new Script("1"), ScriptSortBuilder.ScriptSortType.NUMBER))),
+            ShardSearchRequest::new
+        );
+        row(
+            "query_request_nested_sort",
+            withSource(new SearchSourceBuilder().sort(SortBuilders.fieldSort("c.n").setNestedSort(new NestedSortBuilder("c")))),
+            ShardSearchRequest::new
+        );
+        row(
+            "query_request_highlight_options",
+            withSource(new SearchSourceBuilder().highlighter(new HighlightBuilder().field("t").options(Map.of("k", "v")))),
+            ShardSearchRequest::new
+        );
 
         Map<Integer, Set<Integer>> rescore = new LinkedHashMap<>();
         rescore.put(0, new TreeSet<>(Arrays.asList(1, 2)));
