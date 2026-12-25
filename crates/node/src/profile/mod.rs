@@ -2,12 +2,12 @@
 //! seam (ADR 0197, ADR 0218 "A node is a composition of planes").
 //!
 //! `serverless` (the default) runs the serverless node the binary passes
-//! in, unchanged. `stock`, which joins a stock OpenSearch cluster, is a
-//! choice the setting accepts but no build provides yet, so it refuses the
-//! start with that reason. This module is the one place that names the
-//! choice; the rest of the node never asks which one runs. Stock-mode code
-//! will live in `crates/node/src/stock/`, declared from here, so the
-//! choice and the code it builds sit behind this one module.
+//! in, unchanged. `stock` joins a stock OpenSearch cluster as a member
+//! holding no data; it is built only with the `stock` feature, and a build
+//! without it refuses the start naming the feature. This module is the one
+//! place that names the choice; the rest of the node never asks which one
+//! runs. Stock-mode code lives in `crates/node/src/stock/`, declared from
+//! here, so the choice and the code it builds sit behind this one module.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -58,7 +58,21 @@ fn serverless(start: &Start) -> Result<Arc<dyn Profile>, String> {
     Ok(Arc::new(Serverless(start.serverless)))
 }
 
+#[cfg(feature = "stock")]
+#[path = "../stock/mod.rs"]
+pub(crate) mod stock;
+
+#[cfg(feature = "stock")]
+fn stock(_: &Start) -> Result<Arc<dyn Profile>, String> {
+    Ok(Arc::new(stock::Member))
+}
+
+#[cfg(not(feature = "stock"))]
 const PROVIDERS: &[(&str, Constructor<Start, dyn Profile>)] = &[("serverless", serverless)];
+
+#[cfg(feature = "stock")]
+const PROVIDERS: &[(&str, Constructor<Start, dyn Profile>)] =
+    &[("serverless", serverless), ("stock", stock)];
 
 /// The coordination seam.
 pub const COORDINATION: Seam<Start, dyn Profile> = Seam::new(
@@ -90,7 +104,7 @@ fn build(name: &str, main: ServerlessMain) -> Result<Arc<dyn Profile>, String> {
     let start = Start { serverless: main };
     COORDINATION.build(name, &start).map_err(|e| match e {
         ProviderError::Unknown { .. } if name == "stock" => {
-            "[serverless.node.coordination] is stock, which this build cannot run yet".to_owned()
+            "[serverless.node.coordination] is stock, but this build has no stock feature: build oss-node with --features stock".to_owned()
         }
         ProviderError::Unknown { .. } => format!(
             "[serverless.node.coordination] is [{name}], which is not one of {}",

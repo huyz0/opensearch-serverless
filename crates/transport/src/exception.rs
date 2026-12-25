@@ -50,6 +50,10 @@ pub mod ids {
 /// The stream's key for `OpenSearchRejectedExecutionException`.
 const REJECTED_KEY: i32 = 18;
 
+/// The stream's keys for `IllegalArgumentException` and
+/// `IllegalStateException`, which write only a message and a cause.
+const PLAIN_JDK_KEYS: [i32; 2] = [6, 14];
+
 /// The deepest chain of causes and suppressed exceptions read.
 pub const MAX_DEPTH: usize = 16;
 
@@ -210,6 +214,17 @@ impl RemoteException {
                 out.count(0)?;
                 return out.count(0);
             }
+            Some(ExceptionKind::Jdk(key)) if PLAIN_JDK_KEYS.contains(&key) => {
+                out.vint(key)?;
+                out.optional_string(self.message.as_deref())?;
+                match &self.cause {
+                    None => out.bool(false)?,
+                    Some(cause) => cause.write(out)?,
+                }
+                // No stack frames and no suppressed.
+                out.count(0)?;
+                return out.count(0);
+            }
             Some(ExceptionKind::OpenSearch(id)) => {
                 out.vint(0)?;
                 out.vint(id)?;
@@ -217,7 +232,7 @@ impl RemoteException {
             _ => {
                 return Err(WireError::malformed(
                     WHAT,
-                    "only OpenSearch exceptions and rejections are written",
+                    "only OpenSearch exceptions, rejections and illegal-argument or -state exceptions are written",
                 ));
             }
         }

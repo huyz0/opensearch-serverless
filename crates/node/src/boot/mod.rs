@@ -10,7 +10,7 @@ pub mod branch;
 mod branch_child;
 mod certs;
 mod checkpoint;
-mod config;
+pub(crate) mod config;
 mod copy_confirm;
 mod edge;
 mod error;

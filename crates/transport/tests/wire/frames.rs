@@ -202,6 +202,19 @@ fn every_recorded_frame_encodes_and_decodes_as_the_javas() {
 }
 
 #[test]
+fn a_tls_record_is_named_as_tls() {
+    // Client hellos (record versions 1.0 and 1.2) and a TLS-only peer's alert.
+    for (prefix, says) in [
+        (b"\x16\x03\x01\x02\x00\x01", "speaks no TLS"),
+        (b"\x16\x03\x03\x00\x40\x02", "speaks no TLS"),
+        (b"\x15\x03\x03\x00\x02\x02", "speaks only TLS"),
+    ] {
+        let refused = Prefix::read(prefix, MAX).unwrap_err();
+        assert!(refused.to_string().contains(says), "{refused}");
+    }
+}
+
+#[test]
 fn a_ping_and_bad_prefixes() {
     assert_eq!(Prefix::read(&PING, MAX), Ok(Prefix::Ping));
     assert!(matches!(

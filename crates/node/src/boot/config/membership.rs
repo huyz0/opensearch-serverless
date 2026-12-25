@@ -23,7 +23,7 @@ pub struct Settings {
 }
 
 #[path = "membership_seeds.rs"]
-mod seeds;
+pub(crate) mod seeds;
 
 /// The prefix that names a membership plugin: `plugin:<id>`.
 pub const PLUGIN: &str = "plugin:";

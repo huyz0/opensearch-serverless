@@ -73,6 +73,8 @@ graph TD
     oss-node -.-> oss-replication
     oss-node -.-> oss-rest
     oss-node -.-> oss-state
+    oss-node -.-> oss-stock-cluster-state
+    oss-node -.-> oss-stock-coordination
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer
