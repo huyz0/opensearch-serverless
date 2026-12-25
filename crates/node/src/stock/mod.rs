@@ -15,6 +15,7 @@ mod errors;
 mod handlers;
 mod host;
 mod nodes;
+mod shard_actions;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -101,6 +102,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         Arc::clone(client.traffic()),
     ));
     nodes::add_handlers(&mut handlers, &local);
+    shard_actions::add(&mut handlers, Arc::new(shard_actions::NoShards));
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
