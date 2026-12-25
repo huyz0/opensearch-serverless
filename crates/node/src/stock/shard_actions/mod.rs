@@ -15,6 +15,7 @@
 //! Until that lands a member holds no copy, and [`NoShards`] answers every
 //! request as Java does for a shard a node does not have.
 
+mod aggs;
 mod contexts;
 mod read;
 mod refuse;
@@ -80,8 +81,13 @@ pub(crate) trait Shards: Send + Sync {
     /// `min_score`, `terminate_after`, `timeout_millis`, `fetch_source`
     /// (to each [`Row`]'s source) and `track_total_hits_up_to` (`None` is
     /// stock's 10,000, -1 none counted, `i32::MAX` an exact total), and
-    /// answers its hits best first. It runs on the transport worker, as the
-    /// serverless node's own shard handlers do.
+    /// answers its hits best first. It answers every aggregation of the
+    /// source, in request order, an empty shard included (a `min` of
+    /// positive infinity, a `stats` of count 0), and refuses an aggregation
+    /// over a date field whose mapping names a format pattern, as the REST
+    /// path's `resolve_source` does: a result carries only "a date", which
+    /// is written in the default date format. It runs on the transport
+    /// worker, as the serverless node's own shard handlers do.
     ///
     /// # Errors
     ///
@@ -107,7 +113,7 @@ pub(crate) struct SearchAsk<'a> {
     pub(crate) now_millis: i64,
 }
 
-/// A shard's best hits, by score.
+/// A shard's best hits, by score, and its aggregations' results.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Top {
     /// How many documents matched.
@@ -122,6 +128,9 @@ pub(crate) struct Top {
     pub(crate) timed_out: bool,
     /// Whether `terminate_after` ended it, when that was asked.
     pub(crate) terminated_early: Option<bool>,
+    /// The aggregations' shard-level results, one for each asked, in
+    /// request order, an empty shard's included.
+    pub(crate) aggregations: Vec<oss_reader::aggs::partial::Partial>,
 }
 
 /// One hit as its fetch phase returns it.
@@ -228,6 +237,10 @@ mod search_tests;
 #[cfg(test)]
 #[path = "search_edge_tests.rs"]
 mod search_edge_tests;
+
+#[cfg(test)]
+#[path = "aggs_tests.rs"]
+mod aggs_tests;
 
 #[cfg(test)]
 #[path = "contexts_tests.rs"]

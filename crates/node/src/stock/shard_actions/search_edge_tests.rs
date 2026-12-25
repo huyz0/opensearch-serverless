@@ -35,6 +35,7 @@ fn top(scores: &[f32], max_score: Option<f32>) -> Top {
         scores: scores.to_vec(),
         timed_out: false,
         terminated_early: None,
+        aggregations: Vec::new(),
     }
 }
 

@@ -46,6 +46,8 @@ struct Inner {
     top: Option<Top>,
     /// Answer one row fewer than asked.
     short_rows: bool,
+    /// The aggregation results each search answers.
+    aggregations: Vec<oss_reader::aggs::partial::Partial>,
 }
 
 /// A search's result: every document, best first by a falling score.
@@ -128,6 +130,11 @@ impl Stub {
     /// Makes every search answer `top`, whatever it found.
     pub(super) fn answer_top(&self, top: Top) {
         self.inner.lock().unwrap().top = Some(top);
+    }
+
+    /// Makes every search answer `parts` as its aggregations.
+    pub(super) fn answer_aggs(&self, parts: Vec<oss_reader::aggs::partial::Partial>) {
+        self.inner.lock().unwrap().aggregations = parts;
     }
 
     /// Makes every fetch answer one row fewer than asked.
@@ -312,6 +319,7 @@ impl Shards for Stub {
             scores,
             timed_out: false,
             terminated_early: None,
+            aggregations: inner.aggregations.clone(),
         });
         Ok(Arc::new(Found {
             top,
