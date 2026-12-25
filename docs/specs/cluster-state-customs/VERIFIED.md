@@ -1,6 +1,6 @@
 # Stock cluster-state customs: verified
 
-First PR (core customs without nested named values), 2026-12-24.
+First PR (core customs without nested named values) and second (snapshots, persistent tasks), 2026-12-24.
 
 - AC-1: `every_recorded_custom_round_trips_and_its_diffs_apply`.
 - AC-2: `every_recorded_custom_round_trips_and_its_diffs_apply`.
@@ -9,4 +9,5 @@ First PR (core customs without nested named values), 2026-12-24.
 - AC-5: `every_truncation_of_a_recorded_custom_is_an_error`, `every_corruption_of_a_recorded_custom_is_an_error_or_another_value`.
 - AC-6: `a_diff_that_removes_more_than_there_are_is_refused`, `a_diff_drops_the_oldest_and_appends`.
 - AC-7: `scripts/check-port-map.py` prints `check-port-map: ok`.
-- AC-8: `decoded_fields_are_the_values_the_node_was_given`.
+- AC-8: `decoded_fields_are_the_values_the_node_was_given`, `snapshots_and_tasks_decode_to_the_values_the_node_was_given`.
+- AC-9: `every_task_params_and_state_a_stock_node_knows_is_decoded`, `params_and_states_no_codec_reads_are_refused_by_name`, `states_a_task_cannot_be_in_are_refused`, `plain_states_round_trip_and_tasks_nested_too_deep_are_refused`.

@@ -13,6 +13,7 @@ use oss_transport::version::WireVersion;
 use super::{REFUSED, registry};
 use crate::ctx::WireCtx;
 use crate::custom::{Custom, CustomRegistry, CustomScope, read_keyed};
+use crate::wire::generic::GenericValue;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/stock-3.10.0/customs")
@@ -365,4 +366,131 @@ fn decoded_fields_are_the_values_the_node_was_given() {
 
     let cleanups: in_progress::Cleanups = model(ClusterState, "full-59");
     assert_eq!(cleanups.entries[0].repository, "repo1");
+}
+
+#[test]
+fn every_task_params_and_state_a_stock_node_knows_is_decoded() {
+    use super::replication_tasks::{AUTO_FOLLOW, INDEX_REPLICATION, SHARD_REPLICATION};
+    let tsv = String::from_utf8(read(&root().join("registry.tsv"))).unwrap();
+    let names = |class: &str| -> Vec<String> {
+        tsv.lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(c, _)| *c == class)
+            .map(|(_, n)| n.to_owned())
+            .collect()
+    };
+    let mut params = names("org.opensearch.persistent.PersistentTaskParams");
+    params.sort();
+    assert_eq!(params, [AUTO_FOLLOW, INDEX_REPLICATION, SHARD_REPLICATION]);
+    let mut states = names("org.opensearch.persistent.PersistentTaskState");
+    states.sort();
+    assert_eq!(states, [INDEX_REPLICATION, SHARD_REPLICATION]);
+}
+
+#[test]
+fn snapshots_and_tasks_decode_to_the_values_the_node_was_given() {
+    use super::replication_tasks::{
+        IndexReplicationState, ShardReplicationState, TaskParams, TaskState,
+    };
+    use super::{snapshots, tasks};
+
+    // `tools/scenario.sh`: snap1 of `idx` (2 shards) into repo1, with user
+    // metadata, then a clone of it as snap3.
+    let snaps: snapshots::Snapshots = model(CustomScope::ClusterState, "full-39");
+    let entry = &snaps.entries[0];
+    assert_eq!(entry.snapshot.repository, "repo1");
+    assert_eq!(entry.snapshot.id.name, "snap1");
+    assert!(entry.include_global_state);
+    assert_eq!(entry.indices[0].name, "idx");
+    assert_eq!(entry.shards.len(), 2);
+    assert_eq!(entry.version, 137_317_827);
+    assert!(entry.source.is_none());
+    assert!(!entry.partial);
+    assert_eq!(entry.state, 1, "STARTED");
+    assert_eq!(entry.indices[0].id, "7Mhje6_ZQWqPP8Xz7BkF7g");
+    assert_eq!(entry.start_time, 1_798_150_983_802);
+    assert_eq!(entry.repository_state_id, -1);
+    assert_eq!(
+        entry.user_metadata,
+        GenericValue::Map {
+            tag: 9,
+            entries: vec![("by".to_owned(), GenericValue::String("rec".to_owned()))],
+        }
+    );
+    let (first, status) = entry.shards.iter().next().unwrap();
+    assert_eq!((first.index.name.as_str(), first.id), ("idx", 0));
+    assert_eq!(status.node_id.as_deref(), Some("xd-mhbaSSzGRew7T5f79HQ"));
+    assert_eq!(status.state, 0, "INIT");
+    assert_eq!(status.generation.as_deref(), Some("_new"));
+    assert_eq!(status.reason, None);
+    // Once shard 0 succeeds, its generation is the uuid it wrote.
+    let done: snapshots::Snapshots = model(CustomScope::ClusterState, "full-41");
+    let (_, status) = done.entries[0].shards.iter().next().unwrap();
+    assert_eq!(status.state, 2, "SUCCESS");
+    assert_eq!(status.generation.as_deref(), Some("oiuTFpOsR4WSXiThOQ-_4A"));
+    // A clone's shards are keyed by repository shard id.
+    let cloning: snapshots::Snapshots = model(CustomScope::ClusterState, "full-66");
+    let (key, status) = cloning.entries[0].clones.iter().next().unwrap();
+    assert_eq!((key.index.name.as_str(), key.shard), ("idx", 0));
+    assert_eq!(key.index.id, "7Mhje6_ZQWqPP8Xz7BkF7g");
+    assert_eq!(status.state, 2);
+    assert_eq!(status.generation.as_deref(), Some("nkWI50dFT16s7y9-XCY6mg"));
+    let clone = snaps_with_source();
+    assert_eq!(clone.source.as_ref().unwrap().name, "snap1");
+    assert_eq!(clone.snapshot.id.name, "snap3");
+    assert_eq!(clone.repository_state_id, 2);
+
+    // `tools/fixture/SynthTasks.java`.
+    let t3: tasks::PersistentTasks = model(CustomScope::Metadata, "full-3");
+    let index = t3.tasks.get("replication:index:follower-idx").unwrap();
+    assert!(matches!(
+        &index.params,
+        TaskParams::IndexReplication { leader_alias, follower_index, .. }
+            if leader_alias == "leader-cluster" && follower_index == "follower-idx"
+    ));
+    let Some(TaskState::IndexReplication(IndexReplicationState::Failed { shards, error })) =
+        &index.state
+    else {
+        panic!("{:?}", index.state);
+    };
+    assert_eq!(error, "shard 0 failed");
+    assert_eq!(shards.iter().next().unwrap().0.index.name, "follower-idx");
+    let shard = t3.tasks.get("replication:0").unwrap();
+    let Some(TaskState::ShardReplication(ShardReplicationState::Failed(failure))) = &shard.state
+    else {
+        panic!("{:?}", shard.state);
+    };
+    let message = failure.summary.as_ref().unwrap().message.as_deref();
+    assert!(
+        message.unwrap().ends_with("leader shard gone"),
+        "{message:?}"
+    );
+    assert_eq!(shard.executor_node.as_deref(), Some("node-a"));
+    assert!(t3.tasks.get("autofollow-task").is_none());
+    let t1: tasks::PersistentTasks = model(CustomScope::Metadata, "full-1");
+    let auto = t1.tasks.get("autofollow-task").unwrap();
+    assert_eq!(auto.executor_node, None);
+    assert_eq!(auto.explanation, "waiting for a node");
+}
+
+/// The recorded snapshot entry that is a clone (it has a source).
+fn snaps_with_source() -> super::snapshots::SnapshotEntry {
+    let dir = root().join("cluster/snapshots");
+    let mut files: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_str().unwrap().to_owned())
+        .filter(|n| n.starts_with("full-"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .flat_map(|f| {
+            model::<super::snapshots::Snapshots>(
+                CustomScope::ClusterState,
+                f.trim_end_matches(".bin"),
+            )
+            .entries
+        })
+        .find(|e| e.source.is_some())
+        .unwrap()
 }
