@@ -77,6 +77,8 @@ pub(crate) struct Route {
     handler: Arc<dyn Handler>,
     /// A prefix route: any method, any path under its segments, any parameter.
     prefix: bool,
+    /// The fallback route: body and answer pass through, unchecked and unfiltered.
+    fallback: bool,
     /// While this reads false the route is absent, as if never registered.
     gate: Option<Arc<AtomicBool>>,
     owner: Option<&'static str>,
@@ -109,6 +111,11 @@ impl Route {
     pub(crate) fn is_prefix(&self) -> bool {
         self.prefix
     }
+
+    /// Whether this is the fallback route.
+    pub(crate) fn is_fallback(&self) -> bool {
+        self.fallback
+    }
 }
 
 /// A route that could not be registered.
@@ -130,6 +137,9 @@ pub enum RouteError {
 /// The most segments a pattern may have.
 pub const MAX_SEGMENTS: usize = 16;
 
+/// The pattern the fallback route reports, for logs and the authorizer.
+pub const FALLBACK_PATTERN: &str = "/*";
+
 /// The route table, built once at startup and shared by every worker.
 #[derive(Default)]
 pub struct Router {
@@ -138,6 +148,8 @@ pub struct Router {
     trie: Vec<Node>,
     /// Prefix routes, tried only when no ordinary route has the path and method.
     prefixes: Vec<Route>,
+    /// The route for what no other route takes, if one is set.
+    fallback: Option<Route>,
     pub(crate) request_gate: Option<Arc<dyn crate::RequestGate>>,
     pub(crate) serving: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     guard: Option<Arc<dyn Guard>>,
@@ -335,6 +347,7 @@ impl Router {
             // ALLOC: startup only; one handler per route.
             handler: Arc::new(handler),
             prefix: false,
+            fallback: false,
             gate: self.gate.clone(),
             owner: self.owner,
         });
@@ -375,6 +388,7 @@ impl Router {
             // ALLOC: startup only; one handler per prefix.
             handler: Arc::new(handler),
             prefix: true,
+            fallback: false,
             gate: self.gate.clone(),
             owner: self.owner,
         });
@@ -409,6 +423,12 @@ impl Router {
         if best.is_none()
             && method.is_some()
             && let Some(route) = self.prefixes.iter().find(|r| r.live() && under(r, path))
+        {
+            return Resolved::Found(route);
+        }
+        if best.is_none()
+            && method.is_some()
+            && let Some(route) = self.fallback.as_ref().filter(|r| r.live())
         {
             return Resolved::Found(route);
         }
@@ -463,6 +483,8 @@ impl Router {
 
 #[path = "router_access.rs"]
 mod access;
+#[path = "router_fallback.rs"]
+mod router_fallback;
 #[path = "router_legacy.rs"]
 mod router_legacy;
 #[path = "router_list.rs"]

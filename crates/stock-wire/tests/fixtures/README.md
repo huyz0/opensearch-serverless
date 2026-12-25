@@ -19,7 +19,7 @@ javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/Nodes
 java -cp "$CP:out" org.opensearch.action.admin.cluster.node.stats.NodesRecordings > crates/stock-wire/tests/fixtures/nodes.txt
 ```
 
-`crates/stock-wire/tests/nodes.rs` checks every row, and the nodes stats requests in the three-node recording.
+`crates/stock-wire/tests/nodes.rs` checks every row, and the nodes stats requests in the three-node recording; `tests/nodes_peer.rs` reads a Java node's `http` and `plugins` info (`http_info`, `plugins_info security`, `info_response java_http_plugins`).
 
 `shard-lifecycle.txt` is what 3.10.0 writes for a shard copy's lifecycle: the shard started and shard failed reports (with and without a failure, and the stack-frameless `OpenSearchException` a Rust node sends), the gateway's per-node requests in their one-shard and batch forms, and the started shards and shard store answers (none, primary, with a replication checkpoint, with a store exception, batches with a null shard). Every row was read back and written again to the same bytes. `ShardLifecycleRecordings.java` writes it, with the same class path:
 

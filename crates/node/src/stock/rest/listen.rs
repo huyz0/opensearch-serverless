@@ -1,54 +1,45 @@
 //! The member's HTTP listener, on `serverless.node.http_addr` (or stock's
 //! `http.host`, `http.port` and `network.host`, which set it): unset, the
-//! member serves no HTTP. Until requests are forwarded under the cluster's
-//! security plugin, it binds only a loopback address and serves no HTTP
-//! on any other.
+//! member serves no HTTP. Off loopback, it answers local reads natively
+//! only once every Java node has said it runs no security plugin, and
+//! forwards everything else.
 
 use std::net::{SocketAddr, TcpListener};
 use std::sync::Arc;
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
-use oss_rest::{Request, Response, RestError, Server, ServerConfig};
+use oss_rest::{Server, ServerConfig};
 
 use super::super::committed::Committed;
-use super::{Forward, Front, Waiters, router};
+use super::forward::Relay;
+use super::upstreams::{self, AskInfo, Upstreams};
+use super::{Front, Waiters, router};
 use crate::boot::persisted::node_settings::NodeSettings;
 
-/// The bytes of request bodies held at once: the routes served read none,
+/// The bytes of request bodies held at once: the local reads read none,
+/// and a forwarded body streams through these buffers a chunk at a time,
 /// so this bounds what a client can make the member hold.
 const BODY_BYTES: usize = 16 << 20;
 
 /// HTTP worker threads.
 const WORKERS: usize = 16;
-/// Local reads that may wait at once: half the workers, so waits never
-/// take every one.
-const WAITERS: usize = WORKERS / 2;
+/// Local reads that may wait at once.
+const WAITERS: usize = 4;
+/// Requests forwarded at once. With [`WAITERS`] it leaves two workers that
+/// neither kind can hold, so a quick local read is always answered.
+const FORWARDS: usize = WORKERS - WAITERS - 2;
 
-/// A running listener; dropping it stops it.
+/// A running listener; dropping it stops it. The thread learning the
+/// upstreams ends when the applied-state slot closes.
 pub(crate) struct Listening {
     server: Server,
+    _upstreams: std::thread::JoinHandle<()>,
 }
 
 impl Listening {
     /// The address it listens on.
     pub(crate) fn address(&self) -> SocketAddr {
         self.server.local_addr()
-    }
-}
-
-/// Answers every request the member does not serve itself with a named
-/// 503, until forwarding to a Java node is wired.
-struct NotForwarded;
-
-impl Forward for NotForwarded {
-    fn forward(&self, _: &mut Request<'_>, _: &mut Response<'_>) -> Result<(), RestError> {
-        Err(RestError::exception(
-            503,
-            oss_rest::Exception::new(
-                "stock_forward_unavailable_exception",
-                "this node answers only local reads (local=true on _cluster/health and _cluster/state); send other requests to a node of the stock cluster",
-            ),
-        ))
     }
 }
 
@@ -60,6 +51,8 @@ impl Forward for NotForwarded {
 pub(crate) fn serve(
     settings: &NodeSettings,
     committed: Arc<Committed>,
+    me: &str,
+    ask: Arc<dyn AskInfo>,
 ) -> Result<Option<Listening>, String> {
     let Some(text) = settings
         .get("OSS_HTTP_ADDR")
@@ -71,19 +64,13 @@ pub(crate) fn serve(
         .trim()
         .parse()
         .map_err(|e| format!("http address [{text}]: {e}"))?;
-    // The local reads answer without the cluster's security plugin, so
-    // until requests are forwarded with it the member serves loopback only.
-    if !address.ip().is_loopback() {
-        oss_obs::warn!(
-            "stock member serves no http off loopback yet",
-            address = address.to_string().as_str()
-        );
-        return Ok(None);
-    }
+    let upstreams = Arc::new(Upstreams::default());
     let front = Arc::new(Front {
-        committed,
-        forward: Arc::new(NotForwarded),
+        committed: Arc::clone(&committed),
+        forward: Arc::new(Relay::new(Arc::clone(&upstreams), FORWARDS)),
         waiters: Waiters::new(WAITERS),
+        upstreams: Arc::clone(&upstreams),
+        loopback: address.ip().is_loopback(),
     });
     let budget = BudgetConfig::new(BODY_BYTES)
         .with_pool(Pool::RequestBodies, BODY_BYTES)
@@ -98,7 +85,13 @@ pub(crate) fn serve(
     let routes = router(&front).map_err(|e| format!("http routes: {e:?}"))?;
     let server = Server::start(listener, config, routes, &MemoryBudget::new(&budget))
         .map_err(|e| format!("http server: {e:?}"))?;
-    Ok(Some(Listening { server }))
+    // ALLOC: the node id, once.
+    let watcher = upstreams::watch(committed, me.to_owned(), ask, upstreams)
+        .map_err(|e| format!("the upstreams thread: {e}"))?;
+    Ok(Some(Listening {
+        server,
+        _upstreams: watcher,
+    }))
 }
 
 #[cfg(test)]
@@ -107,7 +100,11 @@ mod tests {
 
     use std::sync::Arc;
 
+    use oss_stock_wire::nodes::PeerInfo;
+    use oss_transport::node::DiscoveryNode;
+
     use super::super::super::committed::Committed;
+    use super::super::upstreams::AskInfo;
     use super::serve;
 
     fn settings(args: &[&str]) -> NodeSettings {
@@ -122,50 +119,69 @@ mod tests {
         .expect("settings")
     }
 
-    #[test]
-    fn no_http_address_means_no_listener() {
-        assert!(
-            serve(&settings(&[]), Arc::new(Committed::default()))
-                .expect("serve")
-                .is_none()
-        );
-        let refused = serve(
-            &settings(&["serverless.node.http_addr=nope"]),
-            Arc::new(Committed::default()),
-        );
-        assert!(
-            refused
-                .err()
-                .is_some_and(|e| e.contains("http address [nope]"))
-        );
-        let off_loopback = serve(
-            &settings(&["serverless.node.http_addr=0.0.0.0:0"]),
-            Arc::new(Committed::default()),
-        );
-        assert!(off_loopback.expect("serve").is_none());
+    /// Asks that never answer, so the upstreams stay unknown.
+    struct Silent;
+
+    impl AskInfo for Silent {
+        fn ask(&self, _: &DiscoveryNode, _: &dyn Fn() -> bool) -> Result<PeerInfo, String> {
+            Err("silent".to_owned())
+        }
     }
 
-    #[test]
-    fn a_listener_refuses_what_it_does_not_forward_by_name() {
-        let listening = serve(
-            &settings(&["serverless.node.http_addr=127.0.0.1:0"]),
+    fn start(address: &str) -> Result<Option<super::Listening>, String> {
+        let setting = format!("serverless.node.http_addr={address}");
+        let args: &[&str] = if address.is_empty() { &[] } else { &[&setting] };
+        serve(
+            &settings(args),
             Arc::new(Committed::default()),
+            "me",
+            Arc::new(Silent),
         )
-        .expect("serve")
-        .expect("listening");
+    }
+
+    fn get(listening: &super::Listening, path: &str) -> (u16, String) {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .build()
             .into();
+        let port = listening.address().port();
         let mut answer = agent
-            .get(format!("http://{}/_cluster/health", listening.address()))
+            .get(format!("http://127.0.0.1:{port}{path}"))
             .call()
             .expect("answer");
-        assert_eq!(answer.status().as_u16(), 503);
-        let body = answer.body_mut().read_to_string().expect("body");
+        let status = answer.status().as_u16();
+        (status, answer.body_mut().read_to_string().expect("body"))
+    }
+
+    #[test]
+    fn no_http_address_means_no_listener() {
+        assert!(start("").expect("serve").is_none());
         assert!(
-            body.contains("stock_forward_unavailable_exception"),
+            start("nope")
+                .err()
+                .is_some_and(|e| e.contains("http address [nope]"))
+        );
+    }
+
+    #[test]
+    fn until_the_java_nodes_answer_only_loopback_serves_local_reads() {
+        let loopback = start("127.0.0.1:0").expect("serve").expect("listening");
+        let (status, body) = get(&loopback, "/_cluster/health");
+        assert_eq!(status, 503);
+        assert!(
+            body.contains("no Java node has said where it serves HTTP"),
             "{body}"
         );
+        let (status, body) = get(&loopback, "/rig-a/_search");
+        assert_eq!(status, 503, "{body}");
+        // No state applied yet: the local read itself is answered.
+        let (status, body) = get(&loopback, "/_cluster/health?local=true");
+        assert_eq!(status, 503);
+        assert!(body.contains("cluster_block_exception"), "{body}");
+
+        let any = start("0.0.0.0:0").expect("serve").expect("listening");
+        let (status, body) = get(&any, "/_cluster/health?local=true");
+        assert_eq!(status, 503);
+        assert!(body.contains("security plugin"), "{body}");
     }
 }

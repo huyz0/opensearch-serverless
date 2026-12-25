@@ -50,12 +50,14 @@ import org.opensearch.core.common.transport.TransportAddress;
 import org.opensearch.core.indices.breaker.AllCircuitBreakerStats;
 import org.opensearch.core.indices.breaker.CircuitBreakerStats;
 import org.opensearch.core.tasks.TaskId;
+import org.opensearch.http.HttpInfo;
 import org.opensearch.indices.NodeIndicesStats;
 import org.opensearch.monitor.fs.FsInfo;
 import org.opensearch.monitor.os.OsInfo;
 import org.opensearch.monitor.os.OsStats;
 import org.opensearch.monitor.process.ProcessInfo;
 import org.opensearch.monitor.process.ProcessStats;
+import org.opensearch.plugins.PluginInfo;
 import org.opensearch.script.ScriptStats;
 import org.opensearch.threadpool.ThreadPoolInfo;
 import org.opensearch.threadpool.ThreadPoolStats;
@@ -190,6 +192,49 @@ public final class NodesRecordings {
         return new TransportInfo(bound, Collections.emptyMap());
     }
 
+    static HttpInfo httpInfo() throws Exception {
+        BoundTransportAddress bound = new BoundTransportAddress(new TransportAddress[] { address(19200) }, address(19200));
+        return new HttpInfo(bound, 104857600L);
+    }
+
+    /** What a Java node with the security plugin answers for `plugins`: two plugins, one extending others, and a module. */
+    static PluginsAndModules javaPlugins() {
+        PluginInfo security = new PluginInfo(
+            "opensearch-security",
+            "Provide access control related features for OpenSearch",
+            "3.10.0.0",
+            V,
+            "21",
+            "org.opensearch.security.OpenSearchSecurityPlugin",
+            null,
+            Collections.emptyList(),
+            false
+        );
+        PluginInfo neural = new PluginInfo(
+            "opensearch-neural-search",
+            "A plugin that adds dense neural retrieval into the OpenSearch ecosytem",
+            "3.10.0.0",
+            V,
+            "21",
+            "org.opensearch.neuralsearch.plugin.NeuralSearch",
+            "neural-search",
+            java.util.List.of("opensearch-knn", "opensearch-ml"),
+            false
+        );
+        PluginInfo netty = new PluginInfo(
+            "transport-netty4",
+            "Netty 4 based transport implementation",
+            "3.10.0",
+            V,
+            "21",
+            "org.opensearch.transport.Netty4Plugin",
+            null,
+            Collections.emptyList(),
+            false
+        );
+        return new PluginsAndModules(java.util.List.of(neural, security), java.util.List.of(netty));
+    }
+
     static Settings settings() {
         return Settings.builder().put("cluster.name", "oss-stock-rig").put("node.name", "rust-1").build();
     }
@@ -209,6 +254,11 @@ public final class NodesRecordings {
             new PluginsAndModules(Collections.emptyList(), Collections.emptyList()),
             PluginsAndModules::new
         );
+
+        row("http_info", "one", httpInfo(), HttpInfo::new);
+        row("plugins_info", "security", javaPlugins(), PluginsAndModules::new);
+        NodeInfo java = new NodeInfo(V, build(), node(), null, null, null, null, null, null, httpInfo(), javaPlugins(), null, null, null, null);
+        row("info_response", "java_http_plugins", java, NodeInfo::new);
 
         NodeInfo full = new NodeInfo(
             V,

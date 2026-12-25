@@ -359,10 +359,17 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         // Only after the guard and the authorizer let the request through.
         resp.set_cost(scope.begin());
     }
-    if has_body && let Err(e) = content_type(head, buf) {
+    if has_body
+        && !route.is_fallback()
+        && let Err(e) = content_type(head, buf)
+    {
         return refuse(&mut resp, &e, wants_open, true);
     }
     let filter = check_params(params, bound, route, path, query).and_then(|()| {
+        if route.is_fallback() {
+            // Left to the node the request is relayed to.
+            return Ok(None);
+        }
         crate::filter_path::Filter::parse(&params.get(query, "filter_path").unwrap_or_default())
     });
     match filter {
