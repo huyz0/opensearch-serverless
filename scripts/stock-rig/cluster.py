@@ -35,7 +35,7 @@ def publish_port(i, recording):
     return (RECORD_BASE if recording else TRANSPORT_BASE) + i
 
 
-def opensearch_yml(i, nodes, node_dir, recording, bundle):
+def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None):
     seeds = ", ".join(f'"127.0.0.1:{publish_port(j, recording)}"' for j in range(nodes))
     managers = ", ".join(f'"{node_name(j)}"' for j in range(nodes))
     lines = [
@@ -53,7 +53,10 @@ def opensearch_yml(i, nodes, node_dir, recording, bundle):
         # watermark refuse replicas.
         "cluster.routing.allocation.disk.threshold_enabled: false",
     ]
-    if bundle:
+    if certs:
+        import security
+        lines += security.node_yml(node_name(i))
+    elif bundle:
         # Transport TLS would make the recorded frames unreadable.
         lines.append("plugins.security.disabled: true")
     return "\n".join(lines) + "\n"
@@ -72,7 +75,7 @@ def jvm_options(home, node_dir):
     return "\n".join(out) + "\n"
 
 
-def write_node(home, root, i, nodes, recording, bundle):
+def write_node(home, root, i, nodes, recording, bundle, certs=None):
     node_dir = root / node_name(i)
     if node_dir.exists():
         shutil.rmtree(node_dir)
@@ -82,7 +85,10 @@ def write_node(home, root, i, nodes, recording, bundle):
     (node_dir / "data").mkdir()
     (node_dir / "logs").mkdir()
     (node_dir / "tmp").mkdir()
-    (conf / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, recording, bundle))
+    (conf / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, recording, bundle, certs))
+    if certs:
+        import security
+        security.configure_node(certs, conf, node_name(i))
     (conf / "jvm.options").write_text(jvm_options(home, node_dir))
     return node_dir
 
@@ -110,13 +116,13 @@ def busy_ports(nodes):
     return [p for p in ports(nodes) if listening(p)]
 
 
-def start(home, root, nodes, recording, bundle, pids):
+def start(home, root, nodes, recording, bundle, pids, certs=None):
     """Writes every node's directory and starts each node in a session of its
     own, appending each pid to `pids` as soon as it runs: `bin/opensearch`
     execs the JVM, so the pid is the node's, known before it writes a pid file."""
     as_root = os.geteuid() == 0
     for i in range(nodes):
-        node_dir = write_node(home, root, i, nodes, recording, bundle)
+        node_dir = write_node(home, root, i, nodes, recording, bundle, certs)
         env = dict(os.environ)
         env["OPENSEARCH_PATH_CONF"] = str(node_dir / "config")
         env["OPENSEARCH_TMPDIR"] = str(node_dir / "tmp")

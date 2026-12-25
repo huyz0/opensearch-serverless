@@ -3,10 +3,11 @@
 //! hosts. At most [`MAX_IN_FLIGHT`] run at once; each ends as an
 //! [`Event`] back on the driver's queue.
 
+use std::collections::HashSet;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,42 @@ pub(crate) struct Jobs {
     client: Arc<Client>,
     events: SyncSender<Event>,
     in_flight: Arc<AtomicUsize>,
+    refusals: Arc<Refusals>,
+}
+
+/// The refusals a peer answered a connect with, each logged once: a node
+/// whose certificate the cluster does not list would otherwise retry in
+/// silence, or log the same refusal every second.
+#[derive(Default)]
+pub(crate) struct Refusals(Mutex<HashSet<(String, String)>>);
+
+/// The most distinct refusals remembered; past it each is logged again.
+const MAX_REFUSALS: usize = 64;
+
+impl Refusals {
+    /// Logs `error` from `address` unless it was logged before; only a
+    /// failure the peer answered is a refusal.
+    pub(crate) fn note(&self, address: &str, error: &CallError) {
+        let (CallError::Remote(remote) | CallError::Unauthorized(remote)) = error else {
+            return;
+        };
+        let message = remote.root().message.as_deref().unwrap_or_default();
+        let mut seen = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen.len() >= MAX_REFUSALS {
+            seen.clear();
+        }
+        // ALLOC: one address and message per distinct refusal, at most MAX_REFUSALS.
+        if seen.insert((address.to_owned(), message.to_owned())) {
+            oss_obs::warn!(
+                "stock peer refused the connection",
+                peer = address,
+                reason = message
+            );
+        }
+    }
 }
 
 impl Jobs {
@@ -41,6 +78,7 @@ impl Jobs {
             client,
             events,
             in_flight: Arc::new(AtomicUsize::new(0)),
+            refusals: Arc::default(),
         }
     }
 
@@ -82,13 +120,16 @@ impl Jobs {
     /// Connects to `address` and reads the node its handshake describes.
     pub(crate) fn connect(&self, address: TransportAddress) -> Option<Event> {
         let client = Arc::clone(&self.client);
+        let refusals = Arc::clone(&self.refusals);
         let refused = Event::ConnectFailed {
             address: address.clone(),
         };
         self.spawn(
-            move || match socket(&address)
-                .and_then(|at| client.describe(at, deadline(CALL_TIMEOUT)).map_err(|_| ()))
-            {
+            move || match socket(&address).and_then(|at| {
+                client.describe(at, deadline(CALL_TIMEOUT)).map_err(|e| {
+                    refusals.note(&at.to_string(), &e);
+                })
+            }) {
                 Ok(node) => Event::Connected {
                     address,
                     node: Box::new(node),

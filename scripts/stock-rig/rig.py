@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """A stock OpenSearch 3.10.0 cluster on loopback, and a recorder of its transport.
 
-  rig.py up [--nodes 3] [--dist min|bundle] [--record DIR]   start, wait for green
+  rig.py up [--nodes 3] [--dist min|bundle] [--record DIR] [--security]
+                                                             start, wait for green; --security
+                                                             (bundle only) turns on the security
+                                                             plugin's transport TLS (security.py)
   rig.py status                                              health and nodes
   rig.py down                                                stop nodes and recorder
   rig.py record --out DIR [--nodes 3] [--dist min]           up --record, scenario, down
@@ -85,11 +88,13 @@ def start_recorder(state, run_root, out, nodes):
         time.sleep(0.2)
 
 
-def up(nodes, dist_name, record):
+def up(nodes, dist_name, record, secure=False):
     if load_state():
         sys.exit("stock-rig: a rig is already up; run `rig.py down` first")
     if not 1 <= nodes <= 3:
         sys.exit("stock-rig: --nodes is 1 to 3")
+    if secure and (dist_name != "bundle" or record):
+        sys.exit("stock-rig: --security needs --dist bundle (the plugin) and no --record (TLS frames are unreadable)")
     out = record_target(record) if record else None
     busy = cluster.busy_ports(nodes)
     if busy:
@@ -101,13 +106,18 @@ def up(nodes, dist_name, record):
         shutil.rmtree(run_root)
     run_root.mkdir(parents=True)
     os.chmod(run_root, 0o755)
-    state = {"nodes": nodes, "dist": dist_name, "run": str(run_root), "pids": [], "recorder": None}
+    certs = None
+    if secure:
+        import security
+        certs = security.make_certs(run_root / "certs", [cluster.node_name(i) for i in range(nodes)] + security.MEMBERS)
+    state = {"nodes": nodes, "dist": dist_name, "run": str(run_root), "pids": [], "recorder": None,
+             "certs": str(certs) if certs else None}
     save_state(state)
     try:
         if out:
             start_recorder(state, run_root, out, nodes)
         try:
-            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"])
+            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"], certs)
         finally:
             save_state(state)
         health = cluster.wait_green(nodes)
@@ -174,6 +184,7 @@ def main():
     u.add_argument("--nodes", type=int, default=3)
     u.add_argument("--dist", choices=sorted(dist.DISTS), default="min")
     u.add_argument("--record")
+    u.add_argument("--security", action="store_true")
     sub.add_parser("status")
     sub.add_parser("down")
     r = sub.add_parser("record")
@@ -183,7 +194,7 @@ def main():
     sub.add_parser("selftest")
     a = p.parse_args()
     if a.cmd == "up":
-        up(a.nodes, a.dist, a.record)
+        up(a.nodes, a.dist, a.record, a.security)
     elif a.cmd == "status":
         return status()
     elif a.cmd == "down":
