@@ -75,6 +75,7 @@ graph TD
     oss-node -.-> oss-state
     oss-node -.-> oss-stock-cluster-state
     oss-node -.-> oss-stock-coordination
+    oss-node -.-> oss-stock-wire
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer

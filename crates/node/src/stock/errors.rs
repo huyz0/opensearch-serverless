@@ -40,6 +40,18 @@ pub(crate) fn answer(rejection: Rejection) -> RemoteException {
     exception(rejection)
 }
 
+/// `IllegalArgumentException(message)`: a request this member will not
+/// answer, said why.
+pub(crate) fn illegal_argument(message: &str) -> RemoteException {
+    RemoteException {
+        kind: Some(ExceptionKind::Jdk(ILLEGAL_ARGUMENT_KEY)),
+        // ALLOC: one message per refused request.
+        message: Some(message.to_owned()),
+        complete: true,
+        ..RemoteException::default()
+    }
+}
+
 /// What a failed call means to the follower, and whether the connection
 /// to the peer is gone (`ConnectTransportException` in the Java, which
 /// fails a leader at once; any other failure counts toward the retries).

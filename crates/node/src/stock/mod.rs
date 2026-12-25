@@ -13,6 +13,8 @@ mod config;
 mod driver;
 mod errors;
 mod handlers;
+mod host;
+mod nodes;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -87,19 +89,26 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         .map_err(|e| format!("memory: {e}"))?;
     let budget = MemoryBudget::new(&budget);
     let (events, inbox) = sync_channel(INBOX);
-    let handlers = handlers::handlers(&events, QUEUED_BYTES);
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
     // The bind names its port, so the node describes itself before binding.
+    let me = config.local(config.bind);
+    let mut handlers = handlers::handlers(&events, QUEUED_BYTES);
+    let local = Arc::new(nodes::Local::new(
+        me.clone(),
+        &config.cluster,
+        Arc::clone(client.traffic()),
+    ));
+    nodes::add_handlers(&mut handlers, &local);
     let mut server_config =
-        ServerConfig::new(config.local(config.bind), &config.cluster, MAX_MEMBERS);
+        ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
     // A Java node opens a dozen channels to each peer and may never use
     // most of them; one closed drops the connection, and the node with it.
     server_config.handshake_timeout = std::time::Duration::ZERO;
     server_config.idle_timeout = std::time::Duration::ZERO;
-    let server = Server::bind(config.bind, server_config, budget.clone(), handlers)
+    let server = Server::bind(config.bind, server_config, budget, handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
     let local = config.local(server.address());
-    let client = Arc::new(Client::new(ClientConfig::default(), budget));
     let mut follower = Follower::new(
         local,
         config.coordination,

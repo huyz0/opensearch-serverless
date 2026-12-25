@@ -1,4 +1,5 @@
-//! Stock OpenSearch's shard-level transport messages at wire 3.10.0.
+//! Stock OpenSearch's shard-level and nodes-level transport messages at
+//! wire 3.10.0.
 //!
 //! A Rust node in a stock cluster takes and sends these to Java nodes (ADR
 //! 0218). Each module decodes and encodes one family's request and
@@ -16,8 +17,10 @@ pub mod exception;
 pub mod format;
 pub mod generic;
 pub mod get;
+pub mod nodes;
 pub mod search;
 pub mod shard;
+pub mod stats;
 
 pub use document::DocumentField;
 pub use error::Error;

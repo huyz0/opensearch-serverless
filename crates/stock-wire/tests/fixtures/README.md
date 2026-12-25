@@ -11,3 +11,12 @@ java -cp "$CP:out" org.opensearch.action.get.BulkGetRecordings > crates/stock-wi
 ```
 
 `crates/stock-wire/tests/bulk_get.rs` replays every row. Rows carry Java stack frames inside exceptions, so the recorder's own file and line numbers appear in them.
+
+`nodes.txt` is what 3.10.0 writes for the nodes-level actions: the per-node info, stats, usage and hot threads requests, and the responses of a node holding no shard (each part, each `CommonStats` section alone and all together, the indices stats at each level, and whole responses). Every row was read back through its `StreamInput` constructor and written again to the same bytes. `NodesRecordings.java` writes it, with the same class path as above:
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/NodesRecordings.java
+java -cp "$CP:out" org.opensearch.action.admin.cluster.node.stats.NodesRecordings > crates/stock-wire/tests/fixtures/nodes.txt
+```
+
+`crates/stock-wire/tests/nodes.rs` checks every row, and the nodes stats requests in the three-node recording.

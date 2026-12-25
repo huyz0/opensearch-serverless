@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::NodesService;
 
-pub(super) mod fs;
+pub(crate) mod fs;
 
 /// The transport's counters at one moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
