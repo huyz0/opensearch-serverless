@@ -1,6 +1,5 @@
-//! A query phase's aggregations: the numeric metrics answered as the
-//! `InternalAggregations` a Java shard writes, every other one refused by
-//! name.
+//! A query phase's numeric metric aggregations, answered as the
+//! `InternalAggregations` a Java shard writes.
 
 use oss_reader::aggs::partial::{Format, Partial, Value};
 use oss_stock_wire::aggs::{AggResult, InternalAggregations};
@@ -10,7 +9,7 @@ use oss_transport::actions::search_shard::aggs::{AggKind, AggRequest};
 use oss_transport::stream::Input;
 
 use super::search_tests::{ILLEGAL_STATE, query, setup};
-use super::tests::{ILLEGAL_ARGUMENT, kind, message};
+use super::tests::{kind, message};
 
 const AGGS: &str = include_str!("../../../../stock-wire/tests/fixtures/aggs-3.10.0.txt");
 
@@ -28,7 +27,7 @@ fn recorded(name: &str) -> InternalAggregations {
     InternalAggregations::read(&mut Input::new(&bytes)).unwrap()
 }
 
-fn agg(name: &str, kind: AggKind) -> AggRequest {
+pub(super) fn agg(name: &str, kind: AggKind) -> AggRequest {
     AggRequest {
         name: name.to_owned(),
         kind,
@@ -46,7 +45,7 @@ fn agg(name: &str, kind: AggKind) -> AggRequest {
     }
 }
 
-fn part(name: &str, format: Format, value: Value) -> Partial {
+pub(super) fn part(name: &str, format: Format, value: Value) -> Partial {
     Partial {
         name: name.to_owned(),
         format,
@@ -55,7 +54,7 @@ fn part(name: &str, format: Format, value: Value) -> Partial {
 }
 
 /// The recorded query phase asking `aggs`, size 0.
-fn asking(aggs: Vec<AggRequest>) -> oss_stock_wire::search::ShardSearchRequest {
+pub(super) fn asking(aggs: Vec<AggRequest>) -> oss_stock_wire::search::ShardSearchRequest {
     let (_, _, mut asked) = setup(0);
     let mut source = asked.source.as_ref().unwrap().source().clone();
     source.query = None;
@@ -144,29 +143,6 @@ fn numeric_metrics_are_answered_as_a_java_shard_writes_them() {
 fn a_search_without_aggregations_answers_none() {
     let (_stub, handlers, asked) = setup(1);
     assert!(query(&handlers, &asked).unwrap().aggregations.is_none());
-}
-
-#[test]
-fn other_aggregations_are_refused_by_name_before_the_reader() {
-    let (stub, handlers, _) = setup(0);
-    for kind_asked in [
-        AggKind::Cardinality,
-        AggKind::GeoCentroid,
-        AggKind::GeoBounds,
-    ] {
-        let other = agg("t", kind_asked);
-        let e =
-            query(&handlers, &asking(vec![agg("lo", AggKind::Min), other])).expect_err("refused");
-        assert_eq!(kind(&e), Some(ILLEGAL_ARGUMENT));
-        assert_eq!(
-            message(&e),
-            format!(
-                "a {} aggregation on a shard a rust node holds is not served yet",
-                kind_asked.name()
-            )
-        );
-    }
-    assert!(stub.searches().is_empty());
 }
 
 #[test]

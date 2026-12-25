@@ -1505,8 +1505,10 @@ src/stock/shard_actions/search.rs	port	server/src/main/java/org/opensearch/searc
 src/stock/shard_actions/contexts.rs	new		the query phases' results kept for their fetch, bounded by count and bytes, expired at their keep-alive; the Java keeps a reader context instead
 src/stock/shard_actions/search_tests.rs	new		tests of the search phases over Java-recorded search requests
 src/stock/shard_actions/search_edge_tests.rs	new		tests of the search phases' edges: tops merged wrong, timeouts, windows, routed hits
-src/stock/shard_actions/aggs.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalNumericMetricsAggregation.java@3.10.0	the reader's shard-level metric results written as the Internal* results a Java shard answers; other aggregations refused by name
+src/stock/shard_actions/aggs.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalNumericMetricsAggregation.java@3.10.0	the reader's shard-level metric results written as the Internal* results a Java shard answers; other aggregations through the serverless forwarded answer, read back as stock results
+src/stock/shard_actions/aggs_tree.rs	new		shard-level results read back as stock, held against the request at every depth; empty terms as unmapped; aggregations whose results are not written yet refused
 src/stock/shard_actions/aggs_tests.rs	new		tests of the query phase's aggregations against Java-recorded results
+src/stock/shard_actions/aggs_bucket_tests.rs	new		tests of bucket, sketch and geo aggregations read back as stock results
 src/stock/shard_actions/contexts_tests.rs	new		tests of the context store's bounds, expiry and sessions
 src/stock/catalog/mod.rs	new		the stock catalog: the serverless indices of each applied stock cluster state, guarded against a removed marker; the Java has no serverless index
 src/stock/catalog/marker.rs	new		maps the allocation-require marker to the storage mode and splits a create's settings; the Java refuses index.serverless.* settings
