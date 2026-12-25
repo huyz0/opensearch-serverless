@@ -79,7 +79,7 @@ fn a_member_serving_a_mode_reads_its_object_store_under_its_own_id() {
         "discovery.seed_hosts=java-1",
         "serverless.node.stock_storage=hybrid",
     ];
-    let refused = read(&base).unwrap_err();
+    let refused = read(&[base[0], base[1], "node.name=rust-1"]).unwrap_err();
     assert!(refused.contains("writes to an object store"), "{refused}");
     assert!(refused.contains("OSS_STORE"), "{refused}");
     let config = read(&[
@@ -91,8 +91,17 @@ fn a_member_serving_a_mode_reads_its_object_store_under_its_own_id() {
     ])
     .unwrap();
     let data = config.data.as_ref().unwrap();
-    assert_eq!(data.node_id, config.id);
-    assert_ne!(data.node_id, config.name);
+    assert_eq!(data.node_id, "rust-1");
+    assert_eq!(config.name, "rust-1");
+    // Unnamed, its lease would be new each start: refused.
+    let unnamed = read(&[
+        base[0],
+        base[1],
+        "serverless.node.store=fs",
+        "serverless.node.fs_root=/tmp/member",
+    ])
+    .unwrap_err();
+    assert!(unnamed.contains("[node.name]"), "{unnamed}");
     // A member serving nothing reads no store.
     assert!(read(&[base[0]]).unwrap().data.is_none());
 }
@@ -104,12 +113,22 @@ fn what_a_member_does_not_run_is_refused_by_name() {
         "serverless.node.stock_storage=hybrid",
         "serverless.node.store=fs",
         "serverless.node.fs_root=/tmp/member",
+        "node.name=rust-1",
     ];
     for (env, named) in [
         (("OSS_BRANCH", "b1"), "on a branch"),
         (("OSS_BUCKETS_ENABLED", "true"), "shared buckets"),
+        (
+            ("OSS_ADVERTISE_ADDR", "10.0.0.9:9300"),
+            "advertised address",
+        ),
     ] {
         let refused = read_with(&args, &[env]).unwrap_err();
         assert!(refused.contains(named), "{refused}");
     }
+    let mut copies = args.to_vec();
+    copies.push("serverless.node.local_copy_dir=/tmp/copies");
+    copies.push("serverless.node.local_copy_bytes=1073741824");
+    let refused = read(&copies).unwrap_err();
+    assert!(refused.contains("local copies"), "{refused}");
 }

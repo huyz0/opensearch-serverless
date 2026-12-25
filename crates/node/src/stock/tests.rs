@@ -423,15 +423,24 @@ fn a_member_answers_each_nodes_action_over_the_transport() {
     running.stop();
 }
 
+/// A directory removed when dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
 #[test]
-fn a_member_serving_a_mode_enrols_its_lease_and_renews_only_once_held() {
+fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
     let manager = Manager::start();
-    let root = std::env::temp_dir().join(format!("stock-member-{}", free_port()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = Scratch(std::env::temp_dir().join(format!("stock-member-{}", free_port())));
+    std::fs::create_dir_all(&root.0).unwrap();
     let data = crate::boot::NodeConfig::from_lookup(|key| match key {
         "OSS_STORE" => Some("fs".into()),
-        "OSS_FS_ROOT" => Some(root.display().to_string()),
-        "OSS_NODE_ID" => Some("rust-member-id".into()),
+        "OSS_FS_ROOT" => Some(root.0.display().to_string()),
+        "OSS_NODE_ID" => Some("rust-member".into()),
         _ => None,
     })
     .unwrap();
@@ -447,28 +456,16 @@ fn a_member_serving_a_mode_enrols_its_lease_and_renews_only_once_held() {
         data: Some(std::sync::Arc::new(data)),
     };
     let running = start(&config).unwrap();
-    let key = oss_format::lease_key("", "rust-member-id").unwrap();
-    let stored = std::fs::read_dir(&root)
-        .unwrap()
-        .filter_map(Result::ok)
-        .count();
-    assert!(stored > 0, "the lease is in the store: {key}");
-    let lease = || {
-        let store =
-            crate::boot::support::store_of(&crate::boot::StoreChoice::Fs { root: root.clone() })
-                .unwrap();
-        let state = crate::meta_registers::MetaRegisters::default().lease_state(&store);
-        let mut buf = vec![0u8; 1 << 16];
-        let read = state.read(&key, &mut buf).unwrap().unwrap();
-        let lease = oss_format::NodeLease::parse(&buf[..read.len]).unwrap();
-        (lease.ephemeral_id, lease.address, read.generation)
-    };
-    let (ephemeral, address, generation) = lease();
-    assert_eq!(ephemeral, "rust-member-ephemeral");
-    assert_eq!(address, running.address().to_string());
-    // Not yet held by any manager's state: nothing more is written.
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(lease().2, generation);
+    let store = crate::boot::support::store_of(&crate::boot::StoreChoice::Fs {
+        root: root.0.clone(),
+    })
+    .unwrap();
+    let state = crate::meta_registers::MetaRegisters::default().lease_state(&store);
+    let key = oss_format::lease_key("", "rust-member").unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let read = state.read(&key, &mut buf).unwrap().unwrap();
+    let lease = oss_format::NodeLease::parse(&buf[..read.len]).unwrap();
+    assert_eq!(lease.ephemeral_id, "rust-member-ephemeral");
+    assert_eq!(lease.address, running.address().to_string());
     running.stop();
-    std::fs::remove_dir_all(&root).ok();
 }

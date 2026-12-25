@@ -218,6 +218,7 @@ fn the_node_keys_reach_the_members_description() {
         "serverless.node.attributes=zone:a",
         "serverless.node.store=fs",
         "serverless.node.fs_root=/tmp/member",
+        "node.name=rust-1",
     ]
     .iter()
     .map(|a| format!("-E{a}"))

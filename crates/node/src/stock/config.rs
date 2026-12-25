@@ -4,8 +4,8 @@
 //! (`serverless.node.transport_addr`). Discovery and fault detection keep
 //! the Java's defaults. A member that serves a storage mode also reads the
 //! serverless node configuration its writers commit with: the object store
-//! (`serverless.node.store` and its keys) and the lease timing, with the
-//! member's node id.
+//! (`serverless.node.store` and its keys) and the lease timing, under the
+//! member's `node.name`.
 
 use std::net::SocketAddr;
 
@@ -81,7 +81,12 @@ impl MemberConfig {
         let ephemeral = random_id()?;
         let placement = super::placement::Placement::read(settings)?;
         let data = if placement.serves() {
-            Some(Arc::new(data(settings, &id)?))
+            // The lease and the write log are keyed by the node's name, so a
+            // restarted member takes up the epochs its last process left.
+            let name = get("OSS_NODE_ID").ok_or(
+                "a member serving a storage mode names itself ([node.name]): its lease and write log are kept under that name",
+            )?;
+            Some(Arc::new(data(settings, &name)?))
         } else {
             None
         };
@@ -125,8 +130,8 @@ impl MemberConfig {
 }
 
 /// The serverless node configuration of a member serving a storage mode,
-/// with the member's node id: the lease and the write log are keyed by it.
-/// What a stock member does not run is refused by name.
+/// under `id`, the member's name: the lease and the write log are keyed by
+/// it. What a stock member does not run is refused by name.
 fn data(settings: &NodeSettings, id: &str) -> Result<NodeConfig, String> {
     let config = NodeConfig::from_lookup(|key| {
         if key == "OSS_NODE_ID" {
@@ -154,6 +159,17 @@ fn data(settings: &NodeSettings, id: &str) -> Result<NodeConfig, String> {
     }
     if config.buckets_enabled {
         return refused("shared buckets");
+    }
+    if config.local_copy.is_some() || config.peer_reads.is_some() {
+        return refused("local copies ([serverless.node.local_copy_dir])");
+    }
+    if config.publish_after_copies.is_some() {
+        return refused("the copy gate");
+    }
+    if config.advertise.is_some() {
+        return refused(
+            "a separate advertised address ([serverless.node.advertise_addr]): its lease names the transport address",
+        );
     }
     Ok(config)
 }

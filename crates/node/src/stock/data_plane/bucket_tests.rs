@@ -65,6 +65,7 @@ fn a_bucket_enrols_the_members_lease_and_writes_nothing_else() {
     assert_eq!(lease.ephemeral_id, EPHEMERAL);
     assert_eq!(lease.address, ADVERTISE);
     assert!(lease.node_log.is_empty());
+    assert!(lease.roles().is_empty(), "no serverless role");
     assert_eq!(bucket.first_epoch, 1);
     // The catalog is the projection: nothing of it is in the store, which
     // holds the lease and the members index that lists it.

@@ -427,7 +427,7 @@ pub(super) fn shared_in(
 
 /// A node's readiness: warming from its peers' hot pages when the config asks
 /// for it, ready at once otherwise.
-pub(crate) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness {
+pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness {
     let warm = config
         .page_cache
         .as_ref()

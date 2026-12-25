@@ -6,8 +6,10 @@
 //!
 //! Only a member that serves a storage mode opens one; a member that does
 //! not makes no object-store request. The lease's node id is the member's
-//! stock node id and its ephemeral id the stock ephemeral id, so a
-//! successor revokes exactly the process that left the cluster. No
+//! `node.name`, so a restarted member takes up the epochs its last process
+//! left, and its ephemeral id the stock ephemeral id, so a successor
+//! revokes exactly the process that left the cluster. The lease names no
+//! serverless role: the base is the stock members' own. No
 //! heartbeat, placement, hand-off, fleet refresh or dead-log pass runs:
 //! the Java manager places copies, and the lease is renewed only as
 //! [`super::fence`] allows.
@@ -116,7 +118,10 @@ impl Bucket {
             leases::membership((&config, &registers), &store, &clock, MAX_MEMBERS).map_err(text)?;
         let inherited = leases::epochs(&config, &membership, Duration::ZERO).map_err(text)?;
         let first_epoch = support::next_epoch(&inherited);
-        let lease = support::own_lease(&config, ephemeral, advertise, &inherited);
+        let mut lease = support::own_lease(&config, ephemeral, advertise, &inherited);
+        // No serverless role: the Java manager routes to the member, and no
+        // serverless node may route to it or count it as a peer.
+        lease.set_roles(std::iter::empty());
         let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
         let heads = support::head_store((&config, &registers), &store, &clock, &oracle, None)
             .map_err(text)?;
@@ -124,7 +129,8 @@ impl Bucket {
         let log = NodeLogStore::new(Arc::clone(&store), &config.base, &config.node_id)
             .map_err(|e| format!("the node write log: {e}"))?;
         let load = Arc::new(LoadReport::default());
-        let readiness = Arc::new(support::readiness_for(&config));
+        // Ready from the start: a member warms no page cache before serving.
+        let readiness = Arc::new(crate::lifecycle::Readiness::new());
         let mut first = lease.clone();
         let keeper = Arc::new(LeaseKeeper::new(
             support::lease_writer(&membership, lease, &load, &readiness),
@@ -170,6 +176,7 @@ impl Bucket {
             membership: Arc::clone(&self.membership),
             keeper: Arc::clone(&self.keeper),
             committer: Arc::clone(&self.committer),
+            // No fleet refresh runs: the refresh period is never asked about.
             cadence: Mutex::new(Cadence::new(every, every, Instant::now())),
             release,
         }
