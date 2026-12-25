@@ -38,3 +38,9 @@
 2026-12-25, on the branch of its PR.
 
 - AC-16: the four tests of `crates/node/tests/writer_close_shard.rs` pass (`cargo test -p oss-node --all-features --test writer_close_shard`), the first seen red with the head kept and the asleep one with the asleep path removed; `a_closed_shard_writes_its_staged_commit_to_the_register_before_giving_its_head_back` passes; the handler tests in `crates/node/tests/roles/bulk_handler.rs` and `crates/node/tests/server/read_forward.rs` pass unchanged (6 and 7), as do the lib tests filtered by the handlers' module names and forwarding (18).
+
+## Part 2b-3b
+
+2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- stock::` (202 pass) and clippy with `-D warnings` clean.
+
+- AC-17: the five writers tests pass over the in-process S3 emulator. They were seen red six ways: with the fence's holding left out of the writers' standing, with a kept close not owed, with a promotion that does not hold the shard, with the assigned-primary gate removed (a replica get took the head), with no revocation of a departed holder, with owed closes tried at every wake, and with every holder treated as departed (a listed holder revoked). After a takeover the old writer's write is refused and never reaches the new one. `the_lease_renews_when_due_and_lets_go_through_its_releaser` passes with the holding flag asserted.

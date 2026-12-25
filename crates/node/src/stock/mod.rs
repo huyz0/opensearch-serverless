@@ -127,7 +127,8 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     ));
     nodes::add_handlers(&mut handlers, &local);
     let ledger = Arc::new(std::sync::Mutex::new(data_plane::Ledger::default()));
-    let engine: Arc<dyn data_plane::Engine> = Arc::new(data_plane::NoBucket);
+    let later = Arc::new(data_plane::Later::default());
+    let engine: Arc<dyn data_plane::Engine> = Arc::clone(&later) as Arc<dyn data_plane::Engine>;
     let committed = Arc::new(committed::Committed::default());
     let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
     let (engine, guard) =
@@ -150,7 +151,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let server = Server::bind(config.bind, server_config, budget, handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
     let bucket = match &config.data {
-        Some(data) => Some(open_bucket(config, data, &server, &committed)?),
+        Some(data) => Some(open_bucket(config, data, &server, (&committed, &later))?),
         None => None,
     };
     let local = config.local(server.address());
@@ -188,21 +189,24 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     })
 }
 
-/// Opens the bucket of a member serving a storage mode and starts renewing
-/// its lease while the member is held: the lease names the stock ephemeral
-/// id and the address the transport listens on.
+/// Opens the bucket of a member serving a storage mode, sets the serverless
+/// writers as the data plane's engine, and starts renewing its lease while
+/// the member is held: the lease names the stock ephemeral id and the
+/// address the transport listens on.
 fn open_bucket(
     config: &MemberConfig,
     data: &Arc<crate::boot::NodeConfig>,
     server: &Server,
-    committed: &Arc<committed::Committed>,
+    (committed, later): (&Arc<committed::Committed>, &data_plane::Later),
 ) -> Result<(data_plane::Fence, data_plane::Bucket), String> {
     let advertise = server.address().to_string();
     let bucket = data_plane::Bucket::open(Arc::clone(data), (&config.ephemeral, &advertise))
         .map_err(|e| format!("the bucket: {e}"))?;
-    let lease = bucket.lease(Box::new(|why| {
-        oss_obs::info!("stock member holds no shard to let go", why = why.why());
-    }));
+    let holding = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writers = data_plane::Writers::over(&bucket, Arc::clone(&holding))
+        .map_err(|e| format!("the writers: {e}"))?;
+    let lease = bucket.lease(writers.releaser(), holding);
+    later.set(Arc::new(writers));
     let tick = lease.tick();
     let fence = data_plane::Fence::start(
         config.id.clone(),

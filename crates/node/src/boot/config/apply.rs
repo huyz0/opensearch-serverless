@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::NodeConfig;
 
-pub(in crate::boot) fn assembly(config: &NodeConfig, partitioned: bool) -> crate::assemble::Config {
+pub(crate) fn assembly(config: &NodeConfig, partitioned: bool) -> crate::assemble::Config {
     use crate::boot::support::{address_bytes, apply_janitor_and_hibernation};
     let mut node = crate::assemble::Config::new(
         &config.base,

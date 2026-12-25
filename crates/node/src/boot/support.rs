@@ -453,7 +453,7 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
     readiness
 }
 
-pub(super) use super::limits::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};
+pub(crate) use super::limits::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};
 
 /// What `_nodes/stats` measures: the directory a file store keeps its blobs in
 /// and what `traffic` counts.
