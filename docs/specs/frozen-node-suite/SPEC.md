@@ -12,6 +12,8 @@ The rig (`tests/suite_rig`) gains a `Freezer`, a TCP proxy a node's object-store
 
 What the proxy does not do: the node's own threads and timers keep running while frozen (a stopped process would stop them too), so a frozen node still notices time passing, its requests simply do not complete. The suite holds a node's store traffic for longer than the lease TTL and less than the S3 client's I/O timeout (30 s), so the stall is never turned into an error. The real-process case is `tests/frozen_process.rs`: the node under test is the `oss-node` binary as its own process, stopped with `kill -STOP` and resumed with `kill -CONT`, so its threads and timers stop too.
 
+The freezer can also be armed to freeze when the next PUT to a named path passes (`Freezer::freeze_on_put`): the write sent to the owner freezes it as its log append leaves, so the write has passed the owner's own lease check, which a freeze before sending would race against the lease running out.
+
 A survivor does not forward a write to the frozen owner until the owner is out of its lease view: a write forwarded to a node whose store traffic is held waits the 30 s forward timeout. The suite therefore writes through a survivor two TTLs after the freeze.
 
 ## Acceptance criteria
@@ -25,7 +27,7 @@ A survivor does not forward a write to the frozen owner until the owner is out o
 
 ## Test plan
 
-- AC-1: a unit test of the freezer against a plain TCP echo server (`tests/suite_rig/freeze.rs`'s own tests, run by `tests/frozen_node.rs`).
+- AC-1: a unit test of the freezer against a plain TCP echo server (`tests/suite_rig/freeze.rs`'s own tests, run by `tests/frozen_node.rs`), and one of the armed freeze: a GET to the path and a PUT elsewhere pass, the named PUT and what follows are held until the thaw.
 - AC-6: `tests/frozen_process.rs`, one `oss-node` process (the owner) and two in-process nodes on one emulated store, 3 s lease TTL.
 - AC-2 to AC-5: `tests/frozen_node.rs` over a three-node cluster with a 3 s lease TTL and the owner of the shard behind a freezer, the same shape as `overlay_takeover.rs`.
 

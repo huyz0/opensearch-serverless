@@ -147,20 +147,29 @@ fn a_take_racing_a_roll_replays_every_record_acked_before_it() {
         r.rig.link.set(&failing, Mode::Down);
         let acked = Arc::new(Mutex::new(vec!["d0".to_owned()]));
         let stop = Arc::new(AtomicBool::new(false));
+        let taking = Arc::new(AtomicBool::new(false));
         let writer = {
-            let (committer, acked, stop) = (
+            let (committer, acked, stop, taking) = (
                 Arc::clone(&committer),
                 Arc::clone(&acked),
                 Arc::clone(&stop),
+                Arc::clone(&taking),
             );
             std::thread::spawn(move || {
                 let mut seq = 1i64;
                 while !stop.load(Ordering::Relaxed) {
                     let id = format!("d{seq}");
                     seq = seq.saturating_add(1);
-                    // A take fences the writer: later commits may fail.
                     if committer.commit(&shard(1), 1, &[rec(&id, seq)]).is_ok() {
                         acked.lock().unwrap().push(id);
+                    } else if taking.load(Ordering::Relaxed) {
+                        // A take follows a predecessor that has stopped: a
+                        // node refuses writes once its lease lapses, and its
+                        // shards are taken only after that. A writer that
+                        // went on would open a new epoch after each close,
+                        // and a take gives up on a live writer after a
+                        // bounded number of rounds, by design.
+                        break;
                     }
                 }
             })
@@ -169,6 +178,7 @@ fn a_take_racing_a_roll_replays_every_record_acked_before_it() {
         std::thread::sleep(Duration::from_millis(u64::try_from(at).unwrap()));
         let before: Vec<String> = acked.lock().unwrap().clone();
         rolled_at_take.push(committer.quorum_stats().unwrap().rolled);
+        taking.store(true, Ordering::Relaxed);
         let take = NodeLogTakeover::quorum(QuorumSource::new(
             "w",
             Arc::clone(&r.rig.state) as Arc<dyn StateStore>,

@@ -52,6 +52,42 @@ fn read_exactly(stream: &mut TcpStream, len: usize) -> Vec<u8> {
 }
 
 #[test]
+fn an_armed_freezer_freezes_at_the_put_it_names_and_not_before() {
+    let freezer = Freezer::start(&echo_server());
+    let addr = freezer.endpoint().replace("http://", "");
+    let mut conn = TcpStream::connect(&addr).expect("connects");
+    conn.set_read_timeout(Some(Duration::from_millis(300)))
+        .expect("a timeout");
+    freezer.freeze_on_put("/nodelog/");
+
+    // A GET to the path and a PUT elsewhere pass.
+    for line in [
+        &b"GET /b/nodelog/n1 HTTP/1.1\r\n"[..],
+        b"PUT /b/packs/n1 HTTP/1.1\r\n",
+    ] {
+        conn.write_all(line).expect("writes");
+        assert_eq!(read_exactly(&mut conn, line.len()), line);
+    }
+    assert!(!freezer.is_frozen());
+    // The PUT it names is held, and so is what follows it.
+    let put = b"PUT /b/nodelog/n1/e=1/2 HTTP/1.1\r\n";
+    conn.write_all(put).expect("writes");
+    wait_for("the named PUT froze nothing", 5, || freezer.is_frozen());
+    let mut byte = [0u8; 1];
+    assert!(
+        conn.read(&mut byte).is_err(),
+        "the PUT passed a frozen proxy"
+    );
+    freezer.thaw();
+    conn.set_read_timeout(None).expect("no timeout");
+    assert_eq!(read_exactly(&mut conn, put.len()), put);
+    // Disarmed once tripped: the same PUT again passes.
+    conn.write_all(put).expect("writes");
+    assert_eq!(read_exactly(&mut conn, put.len()), put);
+    assert!(!freezer.is_frozen());
+}
+
+#[test]
 fn a_frozen_freezer_holds_bytes_and_delivers_them_whole_and_in_order_on_thaw() {
     let freezer = Freezer::start(&echo_server());
     let addr = freezer.endpoint().replace("http://", "");
@@ -205,18 +241,23 @@ fn a_write_held_at_a_frozen_owner_is_counted_once_or_not_at_all_after_the_thaw()
     }
     let survivors: Vec<usize> = (0..3).filter(|s| *s != owner).collect();
 
-    cluster.freeze(owner);
-    let frozen_at = Instant::now();
+    // The owner freezes as its log append for the write below leaves it:
+    // the write has passed the owner's own lease check, which a freeze
+    // before it was sent would race, and its append is held at the proxy.
+    cluster.freeze_on_put(owner, "/nodelog/");
     let answered = AtomicBool::new(false);
     let held = ids(100..103);
 
     let reply = std::thread::scope(|scope| {
-        // A write sent to the frozen owner: its append is held at the proxy.
         let sender = scope.spawn(|| {
             let r = cluster.call(owner, "POST", "/_bulk?refresh=true", Some(&body(&held, 9)));
             answered.store(true, Ordering::SeqCst);
             r
         });
+        wait_for("the owner's append never reached the store", 25, || {
+            cluster.is_frozen(owner)
+        });
+        let frozen_at = Instant::now();
 
         wait_for("the others never saw the owner go", 25, || {
             survivors.iter().all(|s| cluster.nodes_seen(*s) == 2)
