@@ -1,0 +1,12 @@
+# Verified: stock catalog
+
+Run 2026-12-25: `cargo test -p oss-node --all-features --lib -- stock::catalog`, 16 passed; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` clean. Each fault named below was planted, its tests seen red, then removed.
+
+- AC-1: `recorded_stock_states_have_no_serverless_index_and_read_nothing` (single-node states 5, 10, 15, 16 and three-node states 2 to 53).
+- AC-2: `a_marked_index_maps_to_its_view`, `an_ebs_marker_maps_to_ebs` (caps equal `EngineCaps::of_settings` of a serverless descriptor naming the mode), `each_recorded_state_after_the_marker_maps_to_its_own_view` (single-node states 2 to 16 holding the logs index; the field count grows at the recorded mapping update). The markers are planted in decoded recordings: no recording carries one yet.
+- AC-3: `a_removed_marker_is_refused_by_name_and_the_index_stays_serverless`, `a_changed_marker_is_refused_and_the_mode_kept`, `malformed_markers_are_refused_by_name`. Seen red: the removed marker read as a stock index; a marker accepted whatever its value; the old view kept whole after a refused marker (its primary term frozen).
+- AC-4: `publications_read_the_bucket_only_for_a_record_new_to_its_index` (in-process emulator's meter: 50 GETs for 50 indices first seen, 1,050 after 1,000 new records, total unchanged over 1,000 mapping, replica, stock-only and no-metadata publications, one GET for a missing record over 11 publications). Seen red: a record read on every rebuild of its index; a missing record taken as found.
+- AC-5: `a_create_splits_its_settings_for_the_manager_and_the_bucket`, `a_created_index_reads_its_record_and_the_composite_settings_answer_both`, `a_record_that_cannot_be_read_fails_the_view_until_a_refresh_reads_it` (seen red with a missing record taken as found).
+- AC-6: `a_mapping_not_compressed_by_stock_or_too_large_is_refused` (seen red with the inflate bound removed), `bucket_records_round_trip_and_refuse_what_is_not_one`, `a_record_naming_another_mode_than_the_marker_fails_the_view`.
+- AC-7: `a_deleted_index_is_removed_by_uuid_even_when_its_name_returns_in_the_same_state` (seen red with removals computed by name).
+- AC-8: `git diff --stat origin/main` lists only `crates/node/src/stock/catalog/`, `docs/specs/stock-catalog/`, the `mod catalog;` line of `crates/node/src/stock/mod.rs`, the `marker.rs` entry of `scripts/check-mode-branches.py`, the slice's rows in `crates/node/port-map.tsv` and one amendment line in ADR 0218; `python3 scripts/check-mode-branches.py` ok.

@@ -9,6 +9,11 @@
 
 mod applier;
 mod calls;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the shard lifecycle and REST slices call it")
+)]
+mod catalog;
 mod config;
 mod driver;
 mod errors;
