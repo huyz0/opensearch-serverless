@@ -40,6 +40,17 @@ Not changed by part 1: no wiring into `oss-node`, no handler, no action register
 
 Not changed by part 2a: no bucket, lease or object-store request on a member; a serverless node compiles none of it (`no-stock-tests`).
 
+## Change (part 2b-1: index metadata projected from the applied state)
+
+The serverless writer and reader read an index's descriptor from the catalog registers (`indices/<name>`), whose home is pluggable (`MetaRegisters::catalog_in`). On a member that home is `stock/data_plane/projection.rs`, a read-only `StateStore` serving, for each serverless index of the last applied state, the `IndexRecord` its catalog view describes: the stock uuid, shard count, mapping, mapping and settings versions, creation date and version, the stock settings flat, and the index's `index.serverless.*` record without `index.serverless.split.*`; `ebs` indices in the ebs record format. Decided by three reviews (two for, one for mirroring into the bucket, which had not seen the seam): one source of truth, no catalog request to the bucket, no name collision there.
+
+- A register's generation moves when its bytes change, from one counter, so it never repeats, across a delete and a re-create of the name included; an unchanged index keeps its generation.
+- Every write (`swap`, `create`, `delete`) is refused with `BlobError::Denied`, which callers do not retry: a writer's mapping growth or a split fails at once rather than changing metadata behind the manager.
+- An index whose settings record could not be read is left out, named, so no copy of it opens.
+- The listing pages over the projected keys in memory.
+
+The engine that reads it comes in a later step; until then the projection is built only by its tests.
+
 ## Acceptance criteria
 
 - AC-1: every row of `crates/stock-wire/tests/fixtures/shard-lifecycle.txt` (19 rows written by `ShardLifecycleRecordings.java` with the 3.10.0 classes and the server exception registry, each read back and rewritten by Java to the same bytes before it is recorded) decodes, consumes every byte and re-encodes to the same bytes. The rows cover: started entries with and without a parent task (a shard number and primary term past one byte) and with a primary term past 2^31; failed entries with no failure, with a Java failure and its cause, and with a stack-frameless failure; the one-shard requests of both gateway actions (with and without a data path and a parent task); both batch requests with two shards; started shards answers holding nothing, a primary, a copy with a replication checkpoint of two files, and a store exception; a started shards batch with a null shard; shard store answers empty and full (files with a hash, one longer than 2^31 bytes, commit user data, a retention lease); shard store batches with an empty listing and a null shard, and with a listing and an exception.
@@ -52,6 +63,8 @@ Not changed by part 2a: no bucket, lease or object-store request on a member; a 
 - AC-7: a copy the engine refuses is reported `shard/failure`, marked stale, primary term 0, with the engine's reason as an id-68 failure; it is not held; the same state again does nothing; a newer state still holding its allocation id reports it again, never reopening it; reassigned under a new allocation id it is opened afresh. The `NoBucket` engine's reason says the member opens no object store.
 - AC-8: a report the manager could not take is owed until sent; with no manager nothing is reported until one is; a held replica made primary is promoted and a refused promotion is failed as an update; a held primary made replica is failed; a copy moved off the member is closed; an active copy not held is failed with the Java's missing-shard message without an engine call; a relocation onto the member is failed by name.
 - AC-9: a peer recovery request is refused with an exception naming why; the applied-state slot wakes a waiter on a newer state and on a change of leader, and answers at once once closed; the thread does nothing while the member follows no manager or another one, retries an unsent report, and closes its copies when stopped.
+- AC-11: a marked index's projected register parses as an index descriptor (the writer's and reader's parse) with the stock uuid, shard count, versions, mapping (which the writer's mapping parse accepts) and settings, the storage mode among them, no bucket and no unit layout, in the plain format for `hybrid` and the ebs format for `ebs`; split settings are left out.
+- AC-12: an unchanged index keeps its generation; a settings change moves it; a deleted index's register is gone; the name re-created under a new uuid gets a higher generation; every write is refused with `Denied` and changes nothing; an index whose record failed is named and not served; a listing visits the projected keys with their stored length, honours its prefix, start key and page size; a buffer too small is an argument error.
 - AC-10: `scripts/tree-checks.sh` passes; clippy with the workspace lints is clean for `oss-node --all-features`.
 
 ## Test plan
@@ -66,3 +79,5 @@ Not changed by part 2a: no bucket, lease or object-store request on a member; a 
 - AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it`, `a_relocation_onto_the_member_is_failed_by_name`.
 - AC-9: `peer_recovery_is_refused_by_name`, `the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop`; `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes`, `an_empty_slot_waits_to_its_deadline` in `crates/node/src/stock/committed_tests.rs`.
 - AC-10: the tree checks and clippy.
+- AC-11: `a_marked_index_is_served_as_its_descriptor`, `split_settings_are_left_out_and_ebs_is_its_own_format` in `crates/node/src/stock/data_plane/projection_tests.rs`.
+- AC-12: `a_generation_moves_only_with_the_descriptor_and_is_never_reused`, `every_write_is_refused_and_not_retried`, `an_index_whose_record_failed_is_left_out_by_name`, `a_listing_pages_through_the_projected_names`.

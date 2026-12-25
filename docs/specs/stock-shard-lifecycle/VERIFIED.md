@@ -17,3 +17,10 @@
 - AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it` and `a_relocation_onto_the_member_is_failed_by_name` pass.
 - AC-9: `peer_recovery_is_refused_by_name`, `the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop`, `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes` and `an_empty_slot_waits_to_its_deadline` pass.
 - AC-10: `scripts/tree-checks.sh` passes; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` is clean.
+
+## Part 2b-1
+
+2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib -- projection` (6 pass) and `cargo test -p oss-node --all-features --lib stock::` (142 pass).
+
+- AC-11: `a_marked_index_is_served_as_its_descriptor` and `split_settings_are_left_out_and_ebs_is_its_own_format` pass over the recorded single-node 3.10.0 state with the logs index marked; the second was seen red with the split filter removed.
+- AC-12: `a_generation_moves_only_with_the_descriptor_and_is_never_reused`, `every_write_is_refused_and_not_retried`, `an_index_whose_record_failed_is_left_out_by_name` and `a_listing_pages_through_the_projected_names` pass.

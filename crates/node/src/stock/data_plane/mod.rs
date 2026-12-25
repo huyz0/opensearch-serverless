@@ -13,6 +13,14 @@
 
 mod engine;
 mod plan;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the serverless engine reads its descriptors through it"
+    )
+)]
+mod projection;
 mod report;
 
 use std::sync::atomic::{AtomicBool, Ordering};
