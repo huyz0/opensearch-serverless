@@ -196,7 +196,7 @@ impl AggResult {
             "date_range" => Self::DateRange(Range::read(input, depth)?),
             "geo_distance" => Self::GeoDistance(Range::read(input, depth)?),
             "composite" => Self::Composite(Composite::read(input, depth)?),
-            "top_hits" => Self::TopHits(Box::new(TopHits::read(input)?)),
+            "top_hits" => Self::TopHits(Box::new(TopHits::read(input, depth)?)),
             other => return Err(Error::unsupported("an aggregation result", other)),
         })
     }

@@ -1,6 +1,7 @@
 //! Refusals and bounds of the aggregation results; the recordings are
 //! replayed in `tests/aggs.rs`.
 
+use oss_transport::WireError;
 use oss_transport::stream::{Input, Output};
 
 use super::*;
@@ -282,5 +283,90 @@ fn an_unknown_terms_order_is_refused() {
     assert_eq!(
         InternalAggregations::read(&mut Input::new(&bytes)).unwrap_err(),
         Error::unsupported("a bucket order", "9")
+    );
+}
+
+fn inner_hits_chain(levels: usize) -> crate::search::SearchHits {
+    let mut hits = crate::search::SearchHits {
+        total: None,
+        max_score: f32::NAN,
+        hits: Vec::new(),
+        sort_fields: None,
+        collapse_field: None,
+        collapse_values: None,
+    };
+    for _ in 0..levels {
+        let mut hit = crate::search::SearchHit::new(Some("d".into()));
+        hit.inner_hits = vec![("i".into(), hits)];
+        hits = crate::search::SearchHits {
+            total: None,
+            max_score: f32::NAN,
+            hits: vec![hit],
+            sort_fields: None,
+            collapse_field: None,
+            collapse_values: None,
+        };
+    }
+    hits
+}
+
+/// `top_hits` in the deepest result list a reader accepts, its hits nested
+/// `hit_levels` deep, encoded.
+fn top_hits_under_the_deepest_results(hit_levels: usize) -> Vec<u8> {
+    let mut aggs = one(AggResult::TopHits(Box::new(TopHits {
+        from: 0,
+        size: 1,
+        top_docs: crate::search::TopDocs {
+            total: crate::search::TotalHits {
+                value: 1,
+                lower_bound: false,
+            },
+            max_score: 1.0,
+            hits: crate::search::TopHits::Scores(Vec::new()),
+        },
+        hits: inner_hits_chain(hit_levels),
+    })));
+    for _ in 0..MAX_DEPTH - 1 {
+        aggs = one(AggResult::Filter(SingleBucket {
+            doc_count: 1,
+            aggregations: aggs,
+        }));
+    }
+    encode(&aggs).unwrap()
+}
+
+/// The transport's 256 KiB channel stack in an optimised build. Unoptimised
+/// frames are about three times larger: the deepest decode needs about
+/// 600 KiB there.
+const CHANNEL_STACK: usize = if cfg!(debug_assertions) { 1024 } else { 256 } * 1024;
+
+/// Decodes and re-encodes `bytes` on a thread with [`CHANNEL_STACK`].
+fn decode_on_a_channel_stack(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+    std::thread::Builder::new()
+        .stack_size(CHANNEL_STACK)
+        .spawn(move || {
+            let aggs = InternalAggregations::read(&mut Input::new(&bytes))?;
+            encode(&aggs)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn hits_under_results_share_the_results_nesting_budget() {
+    // The deepest list is at depth MAX_DEPTH - 1, which leaves one hit level.
+    let bytes = top_hits_under_the_deepest_results(1);
+    assert_eq!(decode_on_a_channel_stack(bytes.clone()).unwrap(), bytes);
+    let err = decode_on_a_channel_stack(top_hits_under_the_deepest_results(2)).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Wire(WireError::TooLarge {
+                what: "a search hit",
+                ..
+            })
+        ),
+        "{err:?}"
     );
 }

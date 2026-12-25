@@ -3,8 +3,10 @@
 //! against nearly the same bytes left. Its own binary, because the
 //! counting allocator is process-wide.
 
+use oss_stock_wire::Error;
 use oss_stock_wire::aggs::{InternalAggregations, MAX_DEPTH};
 use oss_testkit::{CountingAllocator, PeakWindow, counting_allocator};
+use oss_transport::WireError;
 use oss_transport::stream::Input;
 
 #[global_allocator]
@@ -32,7 +34,18 @@ fn nested_results_hold_memory_in_proportion_to_the_input() {
     }
     bytes.resize(SIZE, 0);
     let window = PeakWindow::start(&ALLOC);
-    let _ = InternalAggregations::read(&mut Input::new(&bytes));
+    let read = InternalAggregations::read(&mut Input::new(&bytes));
     let held = window.peak_bytes();
+    // The read reaches the bound rather than failing early on a count.
+    assert!(
+        matches!(
+            read,
+            Err(Error::Wire(WireError::Malformed {
+                reason: "results nest too deep",
+                ..
+            }))
+        ),
+        "{read:?}"
+    );
     assert!(held < SIZE.saturating_mul(4), "results held {held} bytes");
 }
