@@ -367,7 +367,9 @@ fn the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop() {
 #[test]
 fn peer_recovery_is_refused_by_name() {
     let mut handlers = oss_transport::server::Handlers::new();
-    add_handlers(&mut handlers);
+    let engine: Arc<dyn Engine> = Arc::new(NoBucket);
+    let local = super::gateway::tests::local("rust-1");
+    add_handlers(&mut handlers, &local, &Arc::default(), &engine);
     let handler = handlers.get(super::engine::START_RECOVERY).unwrap();
     let variable = oss_transport::frame::VariableHeader::default();
     let request = oss_transport::server::Request {

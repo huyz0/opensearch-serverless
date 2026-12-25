@@ -1559,3 +1559,6 @@ src/stock/data_plane/writers.rs	new		the serverless writers behind a stock membe
 src/stock/data_plane/writers_tests.rs	new		tests of the member's writers: open, write, close and promote across two members over one bucket, the fence's standing, owed closes
 src/stock/data_plane/fence.rs	new		when a stock member renews its bucket node lease: only while it follows a manager whose applied state lists it; lets go of its shards otherwise
 src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only while listed and following, let go once, revoked leases
+src/stock/data_plane/gateway.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShardsBatch.java@3.10.0	the gateway allocator's started shards and shard store questions, one-shard and batch, answered from the applied state's in-sync ids and the writer's held shards; a bucket copy lists no files, where the Java reads its local shard state and store
+src/stock/data_plane/gateway_tests.rs	new		tests of the gateway answers: in-sync ids, primary where the writer holds, held nowhere, each shard once, empty listings
+src/stock/data_plane/refresh.rs	new		how often a stock member's copy whose writer is elsewhere reads its commit again, from index.refresh_interval

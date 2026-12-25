@@ -355,6 +355,10 @@ impl Engine for Guarded {
         self.inner.tidy();
     }
 
+    fn writes(&self, shard: &ShardId) -> Option<bool> {
+        self.inner.writes(shard)
+    }
+
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         self.inner.bulk(request)
     }

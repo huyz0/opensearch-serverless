@@ -98,6 +98,8 @@ pub(crate) fn routing(local: &str, primary: bool, at: u8, id: &str) -> ShardRout
 pub(crate) struct Scripted {
     pub(crate) refuse: Mutex<Option<String>>,
     pub(crate) calls: Mutex<Vec<String>>,
+    /// What [`Engine::writes`] answers.
+    pub(crate) writes: Mutex<Option<bool>>,
 }
 
 impl Scripted {
@@ -122,6 +124,10 @@ impl Engine for Scripted {
 
     fn close(&self, shard: &ShardId) {
         self.log(format!("close {}", shard.id));
+    }
+
+    fn writes(&self, _: &ShardId) -> Option<bool> {
+        *self.writes.lock().unwrap()
     }
 
     fn bulk(&self, _: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
