@@ -11,30 +11,27 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::{self, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use oss_mem::MemoryBudget;
 
-use crate::channel::{ChannelError, FrameReader, HeldFrame, Inbound};
+use crate::channel::{FrameReader, HeldFrame};
 use crate::error::WireError;
 use crate::exception::RemoteException;
 use crate::frame::{self, FrameMeta, Status, VariableHeader};
-use crate::handshake::{
-    TCP_HANDSHAKE_ACTION, TRANSPORT_HANDSHAKE_ACTION, TcpHandshakeRequest, TcpHandshakeResponse,
-    TransportHandshakeRequest, TransportHandshakeResponse,
-};
 use crate::node::DiscoveryNode;
-use crate::stream::{Input, Output, TaskId};
+use crate::secure::ChannelWriter;
+use crate::stream::{Input, Output};
 use crate::traffic::Traffic;
 use crate::version::WireVersion;
 
 mod close;
+mod open;
 mod peer;
 mod pool;
 mod socket;
@@ -43,9 +40,7 @@ mod traced;
 
 pub use peer::{Call, PeerId};
 pub use socket::GIVE_UP_EVERY;
-use socket::{
-    classify, connect_error, dropped, io_error, remaining, route, send_and_wait, wait_readable,
-};
+use socket::{classify, send_and_wait};
 pub use tap::ExchangeTap;
 use tap::wire_bytes;
 
@@ -93,6 +88,9 @@ pub struct ClientConfig {
     /// [`Client::call_opening_quickly`], the connect and its handshakes
     /// together (or less, as that call asks).
     pub connect_timeout: Duration,
+    /// What wraps each socket opened and names the headers every request
+    /// carries; none for plain TCP.
+    pub security: Option<crate::secure::Security>,
 }
 
 impl Default for ClientConfig {
@@ -102,6 +100,7 @@ impl Default for ClientConfig {
             connections_per_peer: 4,
             max_outbound_sockets: 4096,
             connect_timeout: Duration::from_secs(1),
+            security: None,
         }
     }
 }
@@ -124,7 +123,7 @@ type Waiter = SyncSender<Result<HeldFrame, CallError>>;
 
 /// One socket to a peer.
 struct Connection {
-    writer: Mutex<TcpStream>,
+    writer: Mutex<ChannelWriter>,
     waiters: Mutex<HashMap<i64, Waiter>>,
     in_flight: AtomicUsize,
     dead: AtomicBool,
@@ -144,7 +143,7 @@ impl Connection {
     /// Closes the socket; its reader fails what is in flight.
     fn close(&self) {
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = writer.shutdown(std::net::Shutdown::Both);
+        let _ = writer.shutdown();
     }
 
     fn fail_all(&self, kind: io::ErrorKind) {
@@ -243,6 +242,9 @@ impl Client {
         let mut request_headers = call.headers.to_vec();
         // The request's trace, opaque id and tenant, also in what `sign` covered.
         request_headers.extend(oss_obs::context::outgoing_headers());
+        if let Some(security) = &self.config.security {
+            request_headers.extend_from_slice(security.0.request_headers());
+        }
         let variable = VariableHeader {
             request_headers,
             // ALLOC: one action name per call.
@@ -316,163 +318,5 @@ impl Client {
             return Err(classify(failure));
         }
         Ok(Answer { frame })
-    }
-
-    /// Opens a socket and makes both handshakes before its reader starts.
-    fn open(
-        &self,
-        peer: &PeerId,
-        (deadline, give_up): (Instant, &dyn Fn() -> bool),
-        quick: Option<Duration>,
-    ) -> Result<Arc<Connection>, CallError> {
-        let left = remaining(deadline)?;
-        // Quick, the connect and both handshakes share the connect timeout
-        // (or the shorter bound asked): a host that accepts and never
-        // answers (a frozen process) is given up as unreached, not held for
-        // the caller's whole deadline.
-        let opened_by = match quick {
-            Some(within) => Instant::now()
-                .checked_add(left.min(self.config.connect_timeout).min(within))
-                .unwrap_or(deadline),
-            None => deadline,
-        };
-        let mut stream =
-            TcpStream::connect_timeout(&peer.address, left.min(self.config.connect_timeout))
-                .map_err(connect_error)?;
-        let _ = stream.set_nodelay(true);
-        stream
-            .set_read_timeout(Some(remaining(deadline)?))
-            .map_err(io_error)?;
-        stream
-            .set_write_timeout(Some(remaining(deadline)?))
-            .map_err(io_error)?;
-        // The TCP handshake: our minimum compatible version, their version back.
-        let request = TcpHandshakeRequest {
-            parent: TaskId::EMPTY,
-            version: Some(WireVersion::MIN_COMPAT),
-        };
-        let meta = FrameMeta {
-            request_id: 0,
-            status: Status::request(false, true),
-            version: WireVersion::MIN_COMPAT,
-        };
-        let variable = VariableHeader {
-            // ALLOC: one action name per socket opened.
-            action: TCP_HANDSHAKE_ACTION.to_owned(),
-            ..VariableHeader::default()
-        };
-        let answer = self.exchange(&mut stream, (meta, (opened_by, give_up)), &variable, |o| {
-            request.write(o)
-        })?;
-        let theirs = TcpHandshakeResponse::read(&mut Input::new(&answer.message))
-            .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
-        let version = theirs
-            .version
-            .check_accepted()
-            .map_err(|_| CallError::OtherVersion(theirs.version))?;
-        // The transport handshake: who answers.
-        let meta = FrameMeta {
-            request_id: 0,
-            status: Status::request(false, false),
-            version,
-        };
-        let variable = VariableHeader {
-            // ALLOC: one action name per socket opened.
-            action: TRANSPORT_HANDSHAKE_ACTION.to_owned(),
-            ..VariableHeader::default()
-        };
-        let answer = self.exchange(&mut stream, (meta, (opened_by, give_up)), &variable, |o| {
-            TransportHandshakeRequest::default().write(o)
-        })?;
-        let described = TransportHandshakeResponse::read(&mut Input::new(&answer.message))
-            .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
-        let (node_id, ephemeral_id) = described
-            .node
-            .as_ref()
-            .map(|n: &DiscoveryNode| (n.id.clone(), n.ephemeral_id.clone()))
-            .unwrap_or_default();
-        if peer
-            .ephemeral_id
-            .as_ref()
-            .is_some_and(|expected| *expected != ephemeral_id)
-        {
-            return Err(CallError::WrongPeer(
-                "another process answers at the lease's address",
-            ));
-        }
-        stream.set_read_timeout(None).map_err(io_error)?;
-        let reader_stream = stream.try_clone().map_err(io_error)?;
-        let connection = Arc::new(Connection {
-            writer: Mutex::new(stream),
-            // ALLOC: one waiter per request in flight on this socket.
-            waiters: Mutex::new(HashMap::new()),
-            in_flight: AtomicUsize::new(0),
-            dead: AtomicBool::new(false),
-            retired: AtomicBool::new(false),
-            version,
-            ephemeral_id,
-            node_id,
-            node: described.node,
-        });
-        let routed = Arc::clone(&connection);
-        let reader = self.reader.clone();
-        let sockets = Arc::clone(&self.sockets);
-        let traffic = Arc::clone(&self.traffic);
-        thread::Builder::new()
-            .name("transport-client".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                route(reader_stream, &reader, &routed, &traffic);
-                sockets.fetch_sub(1, Ordering::AcqRel);
-                traffic.outbound.fetch_sub(1, Ordering::Relaxed);
-            })
-            .map_err(io_error)?;
-        Ok(connection)
-    }
-
-    /// Sends one handshake request and reads its answer, before the
-    /// socket's reader runs.
-    fn exchange<F>(
-        &self,
-        stream: &mut TcpStream,
-        (meta, until): (FrameMeta, (Instant, &dyn Fn() -> bool)),
-        variable: &VariableHeader,
-        write: F,
-    ) -> Result<HeldFrame, CallError>
-    where
-        F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
-    {
-        // ALLOC: one small handshake frame.
-        let mut buf = Vec::with_capacity(128);
-        frame::encode(&mut buf, self.config.max_frame_bytes, meta, variable, write)
-            .map_err(|_| CallError::Io(io::ErrorKind::InvalidData))?;
-        stream.write_all(&buf).map_err(io_error)?;
-        self.traffic.sent(buf.len());
-        // A peer that accepts and never answers holds the handshake: each
-        // frame's first byte is waited for in slices, so the caller can
-        // give up.
-        loop {
-            wait_readable(stream, until)?;
-            match self.reader.read(stream, |_, _| Ok(())) {
-                Ok(Some(Inbound::Frame(frame))) if frame.header.request_id == meta.request_id => {
-                    self.traffic.received(frame.header.wire_bytes());
-                    if frame.header.status.is_error() {
-                        let failure = RemoteException::read(&mut Input::new(&frame.message))
-                            .ok()
-                            .flatten()
-                            .unwrap_or_default();
-                        return Err(classify(failure));
-                    }
-                    return Ok(frame);
-                }
-                Ok(Some(Inbound::Ping | Inbound::Frame(_))) => {}
-                Ok(Some(Inbound::Dropped { error, .. })) => return Err(dropped(&error)),
-                Ok(None) => return Err(CallError::Io(io::ErrorKind::UnexpectedEof)),
-                Err(ChannelError::Io(e)) => return Err(io_error(e)),
-                Err(ChannelError::Wire(_)) => {
-                    return Err(CallError::Io(io::ErrorKind::InvalidData));
-                }
-            }
-        }
     }
 }

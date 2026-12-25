@@ -28,6 +28,7 @@ mod raw;
 mod read;
 mod reader;
 mod redelivery;
+mod secure;
 mod silent_peer;
 mod stale_socket;
 mod stock_recording;

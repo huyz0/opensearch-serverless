@@ -17,6 +17,7 @@ pub mod exception_fields;
 pub mod frame;
 pub mod handshake;
 pub mod node;
+pub mod secure;
 pub mod server;
 pub mod stream;
 pub mod traffic;

@@ -27,6 +27,7 @@ use crate::exception::RemoteException;
 use crate::frame::VariableHeader;
 use crate::handshake::{TRANSPORT_HANDSHAKE_ACTION, TransportHandshakeResponse};
 use crate::node::DiscoveryNode;
+use crate::secure::ChannelWriter;
 use crate::stream::Output;
 use crate::traffic::Traffic;
 use crate::version::WireVersion;
@@ -133,6 +134,9 @@ pub struct ServerConfig {
     /// The most answers handlers hold to send later at once
     /// ([`MAX_DEFERRED`] by default).
     pub max_deferred: usize,
+    /// What wraps each accepted socket and checks its requests; none for
+    /// plain TCP.
+    pub security: Option<crate::secure::Security>,
 }
 
 impl ServerConfig {
@@ -161,6 +165,7 @@ impl ServerConfig {
             write_timeout: Duration::from_secs(30),
             traffic: Arc::new(Traffic::default()),
             max_deferred: MAX_DEFERRED,
+            security: None,
         }
     }
 }
@@ -204,7 +209,7 @@ impl Handler for Handshake {
 /// One unit of work for a worker.
 struct Job {
     frame: HeldFrame,
-    writer: Arc<Mutex<TcpStream>>,
+    writer: Arc<Mutex<ChannelWriter>>,
     /// When the channel took it off the wire, before any queue.
     taken: std::time::Instant,
 }

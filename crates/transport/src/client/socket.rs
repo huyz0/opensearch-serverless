@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use super::{CallError, Connection};
 use crate::channel::{ChannelError, FrameReader, HeldFrame, Inbound};
 use crate::exception::{ExceptionKind, RemoteException, ids};
+use crate::secure::ChannelReader;
 use crate::traffic::Traffic;
 
 pub(super) fn send_and_wait(
@@ -30,7 +31,7 @@ pub(super) fn send_and_wait(
             .set_write_timeout(Some(remaining(deadline)?))
             .map_err(io_error)?;
         if let Err(e) = writer.write_all(frame).and_then(|()| writer.flush()) {
-            let _ = writer.shutdown(std::net::Shutdown::Both);
+            let _ = writer.shutdown();
             return Err(io_error(e));
         }
         traffic.sent(frame.len());
@@ -96,7 +97,7 @@ pub const GIVE_UP_EVERY: Duration = Duration::from_millis(250);
 
 /// Routes a socket's answers to their waiters until it closes.
 pub(super) fn route(
-    mut stream: TcpStream,
+    mut stream: ChannelReader,
     reader: &FrameReader,
     connection: &Connection,
     traffic: &Traffic,

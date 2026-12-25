@@ -80,3 +80,5 @@ src/traffic.rs	new		frame and byte counters the server and client write once per
 src/server/later.rs	new		answers a handler sends after it returned (long polls); stock answers through TcpTransportChannel from any thread
 src/auth/guarded.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TransportAuthenticator.java@429b4cbc	the guarded handler, split out of auth.rs: verify, then answer now or hand the answer on to defer
 src/auth/nonces.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/TransportAuthenticator.java@429b4cbc	the replay cache, split out of auth.rs: each nonce once within the window, full refuses; refusals for a full cache counted and logged once a window
+src/client/open.rs	new		opening a socket: connect, the channel security's handshake, then the TCP and transport handshakes; split from client/mod.rs for its size
+src/secure.rs	new		the channel seam a transport security wraps every socket with (TLS for stock clusters running the security plugin, in oss-stock-tls); plain TCP when none is set

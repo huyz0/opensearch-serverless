@@ -2,7 +2,6 @@
 //! node's `RemoteTransportException`, and the workers that run handlers.
 
 use std::io::{self, Write};
-use std::net::TcpStream;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -17,11 +16,12 @@ use crate::error::WireError;
 use crate::exception::RemoteException;
 use crate::frame::{self, FrameMeta, Status, VariableHeader};
 use crate::handshake::{TcpHandshakeRequest, TcpHandshakeResponse};
+use crate::secure::ChannelWriter;
 use crate::stream::{Input, Output};
 use crate::version::WireVersion;
 
 pub(super) fn answer_tcp_handshake(
-    writer: &Arc<Mutex<TcpStream>>,
+    writer: &Arc<Mutex<ChannelWriter>>,
     shared: &Shared,
     frame: &HeldFrame,
 ) -> Result<(), WireError> {
@@ -65,7 +65,7 @@ pub(super) type MessageWriter<'a> = &'a dyn Fn(&mut Output<'_>) -> Result<(), Wi
 /// Writes a response frame for `request_id`: the message, or the failure
 /// wrapped as the node's `RemoteTransportException`.
 pub(super) fn respond(
-    writer: &Arc<Mutex<TcpStream>>,
+    writer: &Arc<Mutex<ChannelWriter>>,
     shared: &Shared,
     request_id: i64,
     action: &str,
@@ -127,7 +127,7 @@ pub(super) fn respond(
 
 /// Writes a frame, and counts it once it is out.
 pub(super) fn write_frame(
-    writer: &Arc<Mutex<TcpStream>>,
+    writer: &Arc<Mutex<ChannelWriter>>,
     shared: &Shared,
     bytes: &[u8],
 ) -> io::Result<()> {
@@ -136,7 +136,7 @@ pub(super) fn write_frame(
     Ok(())
 }
 
-pub(super) fn write_all(writer: &Arc<Mutex<TcpStream>>, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_all(writer: &Arc<Mutex<ChannelWriter>>, bytes: &[u8]) -> io::Result<()> {
     let mut stream = writer.lock().unwrap_or_else(PoisonError::into_inner);
     stream.write_all(bytes)?;
     stream.flush()
@@ -259,7 +259,7 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
         if sent.is_err() {
             // The peer is gone or stuck; its reader notices and ends the channel.
             let stream = job.writer.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            let _ = stream.shutdown();
         }
     }
 }
