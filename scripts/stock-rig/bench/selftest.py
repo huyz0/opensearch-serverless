@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Offline checks of the bench harness: the corpus is the same on every run,
+percentiles are nearest-rank, answers compare on totals and buckets only, the
+table names every skipped row, the SigV4 signing key matches AWS's published
+example, and a RustFS zip of another hash is refused before it is extracted.
+
+  selftest.py      exits 1 naming the first failed check
+"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import corpus  # noqa: E402
+import dist  # noqa: E402
+import report  # noqa: E402
+import rustfs  # noqa: E402
+
+FAILED = []
+
+
+def check(what, ok):
+    if not ok:
+        FAILED.append(what)
+
+
+def corpus_checks():
+    a = list(corpus.Corpus(2_500, seed=3).bulk_bodies("i", 1_000))
+    b = list(corpus.Corpus(2_500, seed=3).bulk_bodies("i", 1_000))
+    c = list(corpus.Corpus(2_500, seed=4).bulk_bodies("i", 1_000))
+    check("same seed gives the same bulk bodies", a == b)
+    check("another seed gives other bodies", a != c)
+    check("bulks of at most the batch, every document once", [n for n, _ in a] == [1_000, 1_000, 500])
+    lines = "".join(body for _, body in a).splitlines()
+    ids = [json.loads(l)["index"]["_id"] for l in lines[0::2]]
+    check("ids d0..dN-1 in order", ids == [f"d{i}" for i in range(2_500)])
+    doc = json.loads(lines[1])
+    check("documents carry every mapped field", set(doc) == set(corpus.MAPPING["properties"]))
+    check("bodies end with a newline", all(body.endswith("\n") for _, body in a))
+    q1, q2 = corpus.queries(30), corpus.queries(30)
+    check("same queries on every run", q1 == q2)
+    check("every template used", {t for t, _ in q1} == set(corpus.TEMPLATES))
+    check("totals tracked exactly", all(body["track_total_hits"] is True for _, body in q1))
+    try:
+        corpus.query("nope", None, [])
+        check("an unknown template is refused", False)
+    except ValueError:
+        pass
+
+
+def answer_checks():
+    base = {
+        "took": 3,
+        "hits": {"total": {"value": 7, "relation": "eq"}, "hits": [{"_id": "a", "_score": 1.0}]},
+        "aggregations": {"x": {"buckets": [{"key": "k", "doc_count": 7}]}},
+    }
+    other = json.loads(json.dumps(base))
+    other["took"] = 99
+    other["hits"]["hits"] = [{"_id": "b", "_score": 2.0}]
+    check("timings and tied hits do not matter", corpus.answer_key(base) == corpus.answer_key(other))
+    other["aggregations"]["x"]["buckets"][0]["doc_count"] = 6
+    check("a bucket count matters", corpus.answer_key(base) != corpus.answer_key(other))
+    other = json.loads(json.dumps(base))
+    other["hits"]["total"]["value"] = 8
+    check("the total matters", corpus.answer_key(base) != corpus.answer_key(other))
+    check("an error is no answer", corpus.answer_key({"error": "x"})[0] == "error")
+
+
+def report_checks():
+    check("p50 of 1..100 is 50", report.percentile(list(range(1, 101)), 50) == 50)
+    check("p99 of 1..100 is 99", report.percentile(list(range(1, 101)), 99) == 99)
+    check("p99 of 10 samples is the largest", report.percentile(list(range(10)), 99) == 9)
+    check("p100 is the max", report.percentile([5, 1, 3], 100) == 5)
+    check("p50 of one sample is it", report.percentile([4.5], 50) == 4.5)
+    for bad in ([], 0, 101):
+        try:
+            report.percentile([] if bad == [] else [1], 50 if bad == [] else bad)
+            check(f"percentile refuses {bad!r}", False)
+        except ValueError:
+            pass
+    done = report.Row("stock", "java")
+    done.docs, done.docs_per_s, done.p50_ms, done.p99_ms, done.qps, done.answers = 50_000, 12345.6, 1.24, 9.87, 400.2, "reference"
+    skipped = report.Row("hybrid", "rust").skip("no Rust REST (M2-E)")
+    out = report.table([done, skipped], ["header"])
+    lines = out.splitlines()
+    check("header first", lines[0] == "header")
+    check("measured numbers printed", "12,346" in out and "9.9" in out and "50,000" in out)
+    check("skipped row has dashes and a reason", "hybrid via rust: not run: no Rust REST (M2-E)" in out)
+    check("columns aligned", lines[1].index("via") == lines[3].index("java") and lines[1].index("qps") == lines[3].index("400"))
+
+
+def sigv4_checks():
+    # AWS's published SigV4 signing-key derivation example (secret, 20120215,
+    # us-east-1, iam). RustFS accepting the bucket create checks the rest live.
+    key = rustfs.signing_key("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "20120215", "us-east-1", "iam")
+    check(
+        "the signing key equals AWS's example",
+        key.hex() == "f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d",
+    )
+    auth = rustfs.authorization(
+        "PUT", "/b", "", [("X-Amz-Date", "20260101T000000Z"), ("Host", "h")], "p", "AK", "SK", "20260101T000000Z"
+    )
+    check(
+        "headers signed by lowercase name, in order, under the date's scope",
+        auth.startswith("AWS4-HMAC-SHA256 Credential=AK/20260101/us-east-1/s3/aws4_request, ")
+        and "SignedHeaders=host;x-amz-date, Signature=" in auth
+        and len(auth.rsplit("=", 1)[1]) == 64,
+    )
+
+
+def rustfs_hash_checks():
+    with tempfile.TemporaryDirectory() as tmp:
+        planted = Path(tmp) / rustfs.URL.rsplit("/", 1)[1]
+        planted.write_bytes(b"not the vendor zip")
+        try:
+            rustfs.install(tmp)
+            check("a RustFS zip of another hash is refused", False)
+        except dist.HashMismatch as e:
+            check("the refusal names the expected hash", rustfs.SHA256 in str(e))
+        except Exception as e:  # noqa: BLE001 - any other outcome is a failed check
+            check(f"a RustFS zip of another hash is refused by its hash, not by {type(e).__name__}", False)
+        check("nothing extracted from a refused zip", not (Path(tmp) / "rustfs-1.0.6").exists())
+
+
+def main():
+    corpus_checks()
+    answer_checks()
+    report_checks()
+    sigv4_checks()
+    rustfs_hash_checks()
+    if FAILED:
+        for what in FAILED:
+            print(f"bench selftest: FAILED: {what}")
+        return 1
+    print("bench selftest: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
