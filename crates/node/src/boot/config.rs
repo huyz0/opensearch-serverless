@@ -32,7 +32,7 @@ pub(super) mod sql;
 mod store;
 mod store_debug;
 mod tenant;
-pub(super) mod write_limit;
+pub(crate) mod write_limit;
 
 pub use store::StoreChoice;
 

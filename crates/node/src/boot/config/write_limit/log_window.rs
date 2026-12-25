@@ -29,9 +29,7 @@ pub struct LogWindow {
 }
 
 /// The committer's configuration with this node's window and budget.
-pub(in crate::boot) fn committer(
-    config: &super::super::NodeConfig,
-) -> oss_writer::log::CommitterConfig {
+pub(crate) fn committer(config: &super::super::NodeConfig) -> oss_writer::log::CommitterConfig {
     let w = config.log_window;
     oss_writer::log::CommitterConfig {
         window: std::time::Duration::from_millis(w.millis),

@@ -216,6 +216,8 @@ fn the_node_keys_reach_the_members_description() {
         "discovery.seed_hosts=java-1",
         "serverless.node.stock_storage=hybrid",
         "serverless.node.attributes=zone:a",
+        "serverless.node.store=fs",
+        "serverless.node.fs_root=/tmp/member",
     ]
     .iter()
     .map(|a| format!("-E{a}"))

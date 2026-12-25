@@ -5,10 +5,18 @@ use super::MemberConfig;
 /// The member's configuration from `-E` arguments, as `opensearch.yml`
 /// keys a stock node would read.
 fn read(args: &[&str]) -> Result<MemberConfig, String> {
+    read_with(args, &[])
+}
+
+/// As [`read`], with `env` as the process's variables.
+fn read_with(args: &[&str], env: &[(&str, &str)]) -> Result<MemberConfig, String> {
     let args: Vec<String> = args.iter().map(|a| format!("-E{a}")).collect();
     let settings = NodeSettings::load(&Inputs {
         args: &args,
-        env: Vec::new(),
+        env: env
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
         file: None,
         is_persisted: &|_| false,
         is_node_local: &|_| false,
@@ -63,4 +71,45 @@ fn no_seed_or_a_seed_that_is_no_address_is_refused() {
     ])
     .unwrap_err();
     assert!(bad.contains("java-1:x"), "{bad}");
+}
+
+#[test]
+fn a_member_serving_a_mode_reads_its_object_store_under_its_own_id() {
+    let base = [
+        "discovery.seed_hosts=java-1",
+        "serverless.node.stock_storage=hybrid",
+    ];
+    let refused = read(&base).unwrap_err();
+    assert!(refused.contains("writes to an object store"), "{refused}");
+    assert!(refused.contains("OSS_STORE"), "{refused}");
+    let config = read(&[
+        base[0],
+        base[1],
+        "serverless.node.store=fs",
+        "serverless.node.fs_root=/tmp/member",
+        "node.name=rust-1",
+    ])
+    .unwrap();
+    let data = config.data.as_ref().unwrap();
+    assert_eq!(data.node_id, config.id);
+    assert_ne!(data.node_id, config.name);
+    // A member serving nothing reads no store.
+    assert!(read(&[base[0]]).unwrap().data.is_none());
+}
+
+#[test]
+fn what_a_member_does_not_run_is_refused_by_name() {
+    let args = [
+        "discovery.seed_hosts=java-1",
+        "serverless.node.stock_storage=hybrid",
+        "serverless.node.store=fs",
+        "serverless.node.fs_root=/tmp/member",
+    ];
+    for (env, named) in [
+        (("OSS_BRANCH", "b1"), "on a branch"),
+        (("OSS_BUCKETS_ENABLED", "true"), "shared buckets"),
+    ] {
+        let refused = read_with(&args, &[env]).unwrap_err();
+        assert!(refused.contains(named), "{refused}");
+    }
 }

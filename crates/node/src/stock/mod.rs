@@ -66,6 +66,9 @@ pub(crate) struct Member;
 pub(crate) struct Running {
     server: Server,
     _data_plane: data_plane::DataPlane,
+    /// The lease renewal, and the bucket it fences, of a member serving a
+    /// storage mode.
+    _bucket: Option<(data_plane::Fence, data_plane::Bucket)>,
     driver: driver::Driver,
     committed: Arc<committed::Committed>,
 }
@@ -146,6 +149,10 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     server_config.idle_timeout = std::time::Duration::ZERO;
     let server = Server::bind(config.bind, server_config, budget, handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
+    let bucket = match &config.data {
+        Some(data) => Some(open_bucket(config, data, &server, &committed)?),
+        None => None,
+    };
     let local = config.local(server.address());
     let mut follower = Follower::new(
         local,
@@ -175,9 +182,36 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     Ok(Running {
         server,
         _data_plane: data_plane,
+        _bucket: bucket,
         driver,
         committed: shared,
     })
+}
+
+/// Opens the bucket of a member serving a storage mode and starts renewing
+/// its lease while the member is held: the lease names the stock ephemeral
+/// id and the address the transport listens on.
+fn open_bucket(
+    config: &MemberConfig,
+    data: &Arc<crate::boot::NodeConfig>,
+    server: &Server,
+    committed: &Arc<committed::Committed>,
+) -> Result<(data_plane::Fence, data_plane::Bucket), String> {
+    let advertise = server.address().to_string();
+    let bucket = data_plane::Bucket::open(Arc::clone(data), (&config.ephemeral, &advertise))
+        .map_err(|e| format!("the bucket: {e}"))?;
+    let lease = bucket.lease(Box::new(|why| {
+        oss_obs::info!("stock member holds no shard to let go", why = why.why());
+    }));
+    let tick = lease.tick();
+    let fence = data_plane::Fence::start(
+        config.id.clone(),
+        Arc::clone(committed),
+        Arc::new(lease),
+        tick,
+    )
+    .map_err(|e| format!("the lease thread: {e}"))?;
+    Ok((fence, bucket))
 }
 
 impl Profile for Member {

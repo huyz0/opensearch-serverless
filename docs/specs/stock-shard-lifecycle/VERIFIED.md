@@ -25,3 +25,10 @@
 - AC-11: `a_marked_index_is_served_as_its_descriptor` and `split_settings_are_left_out_and_ebs_is_its_own_format` pass over the recorded single-node 3.10.0 state with the logs index marked; the second was seen red with the split filter removed.
 - AC-12: `a_generation_moves_only_with_the_descriptor_and_is_never_reused`, `every_write_is_refused_as_denied`, `an_index_whose_record_failed_is_left_out_by_name` and `a_listing_pages_through_the_projected_names` pass; the generation test was seen red with the unchanged-source skip removed.
 - AC-13: `a_routed_index_carries_the_routing_shards_stock_routes_by`, `a_closed_index_is_served_closed_and_reopened_open`, `every_descriptor_change_is_recorded_in_its_change_stripe`, `a_stripe_keeps_only_the_last_changes` and `a_later_projection_never_reuses_an_earlier_ones_generation` pass; each of the first four was seen red with its fix removed (routing keys, closed flag, stripe writes, stripe trimming).
+
+## Part 2b-2
+
+2026-12-25, on the branch of its PR, with `cargo test -p oss-node --all-features --lib stock::` (156 pass) and clippy with `-D warnings` clean.
+
+- AC-14: `a_member_serving_a_mode_reads_its_object_store_under_its_own_id`, `what_a_member_does_not_run_is_refused_by_name`, `a_bucket_enrols_the_members_lease_and_writes_nothing_else`, `an_earlier_processs_epochs_are_kept_and_the_next_one_taken` and `the_lease_renews_when_due_and_lets_go_through_its_releaser` pass, the bucket tests over the in-process S3 emulator.
+- AC-15: `only_a_listed_member_following_the_states_manager_holds`, `the_lease_is_renewed_only_while_held_and_let_go_once_when_not`, `a_revoked_lease_lets_go_of_the_shards` and `a_member_serving_a_mode_enrols_its_lease_and_renews_only_once_held` pass; the fence tests were seen red with a renewal while not held, with no release on leaving, and with the listed check removed.

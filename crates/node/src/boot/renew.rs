@@ -11,7 +11,7 @@ const MAX_TICK: Duration = Duration::from_secs(5);
 /// When the lease thread renews the node's lease (a PUT) and when it reads
 /// the fleet's leases again (GETs): each on its own period, the thread
 /// ticking as often as the shorter.
-pub(super) struct Cadence {
+pub(crate) struct Cadence {
     renew_every: Duration,
     refresh_every: Duration,
     /// The last renewal due by its period: the phase renewals keep.
@@ -23,7 +23,7 @@ pub(super) struct Cadence {
 
 impl Cadence {
     /// A cadence starting at `now`.
-    pub(super) fn new(renew_every: Duration, refresh_every: Duration, now: Instant) -> Self {
+    pub(crate) fn new(renew_every: Duration, refresh_every: Duration, now: Instant) -> Self {
         Self {
             renew_every,
             refresh_every,
@@ -36,7 +36,7 @@ impl Cadence {
     /// How often the thread ticks: as often as the shorter period, and at
     /// least every [`MAX_TICK`], so a renewal asked for waits no longer. A
     /// tick that finds nothing due makes no request.
-    pub(super) fn tick_every(&self) -> Duration {
+    pub(crate) fn tick_every(&self) -> Duration {
         self.renew_every.min(self.refresh_every).min(MAX_TICK)
     }
 
@@ -165,7 +165,7 @@ impl Drop for Renewal {
 /// the next renewal stamps after the last (the anchor's, when it is in
 /// force), at once when a renewal was asked for, or sooner after one that
 /// did not land (spec `docs/specs/renewal-retry`).
-pub(super) fn due(
+pub(crate) fn due(
     cadence: &mut Cadence,
     now: Instant,
     membership: &oss_cluster::lease::Membership,
@@ -181,7 +181,7 @@ pub(super) fn due(
 /// Says why a renewal failed. A node whose lease is written but not listed
 /// (the members index is full) fails here every time, and nothing else
 /// shows it.
-pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
+pub(crate) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
     if let Err(e) = renewed {
         oss_obs::error!("lease renewal failed", why = &e.to_string());
     }

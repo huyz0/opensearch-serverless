@@ -1545,3 +1545,7 @@ src/stock/rest/state/shard.rs	port	server/src/main/java/org/opensearch/cluster/r
 src/stock/rest/state/tests.rs	new		the local state against Java's rendering of recorded 3.10.0 states
 src/stock/no_manager.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	the state applied on becoming a candidate (clusterStateWithNoClusterManagerBlock) with the block NoClusterManagerBlockService names
 src/stock/rest/view.rs	new		the applied state as the HTTP front reads it: without the manager while the member follows none
+src/stock/data_plane/bucket.rs	new		a stock member's object store, node write log and bucket node lease, built from the serverless boot builders with the catalog in the projection; the Java serverless shell's node keeps its lease through its own membership
+src/stock/data_plane/bucket_tests.rs	new		tests of the member's bucket: the lease enrolled under the stock ids, inherited epochs, renewal when due
+src/stock/data_plane/fence.rs	new		when a stock member renews its bucket node lease: only while it follows a manager whose applied state lists it; lets go of its shards otherwise
+src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only while listed and following, let go once, revoked leases

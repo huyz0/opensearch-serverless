@@ -25,7 +25,7 @@ const RETRY_PAUSE: Duration = Duration::from_millis(200);
 
 /// The membership over the deployment's leases, a fleet of at most
 /// `max_members`, in the home `registers` keep them in. Makes no request.
-pub(super) fn membership(
+pub(crate) fn membership(
     (config, registers): (&NodeConfig, &MetaRegisters),
     store: &Arc<dyn BlobStore>,
     clock: &Arc<dyn LeaseClock>,
@@ -52,7 +52,7 @@ pub(super) fn membership(
 /// # Errors
 ///
 /// The last failure, once `patience` has passed.
-pub(super) fn epochs(
+pub(crate) fn epochs(
     config: &NodeConfig,
     membership: &Membership,
     patience: Duration,
@@ -86,7 +86,7 @@ pub(super) fn epochs(
 /// # Errors
 ///
 /// As [`Membership::renew`].
-pub(super) fn enrol(
+pub(crate) fn enrol(
     membership: &Membership,
     lease: &NodeLease,
     patience: Duration,

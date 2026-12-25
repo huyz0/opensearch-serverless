@@ -2,7 +2,10 @@
 //! `cluster.name`, `node.name`, `discovery.seed_hosts` as a stock node
 //! reads them, and the transport address the serverless node binds
 //! (`serverless.node.transport_addr`). Discovery and fault detection keep
-//! the Java's defaults.
+//! the Java's defaults. A member that serves a storage mode also reads the
+//! serverless node configuration its writers commit with: the object store
+//! (`serverless.node.store` and its keys) and the lease timing, with the
+//! member's node id.
 
 use std::net::SocketAddr;
 
@@ -10,6 +13,9 @@ use oss_stock_coordination::CoordinationSettings;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::version::WireVersion;
 
+use std::sync::Arc;
+
+use crate::boot::NodeConfig;
 use crate::boot::persisted::node_settings::NodeSettings;
 
 /// Stock's default `cluster.name`.
@@ -37,6 +43,9 @@ pub(crate) struct MemberConfig {
     pub(crate) coordination: CoordinationSettings,
     /// The storage modes served and the attributes announced.
     pub(crate) placement: super::placement::Placement,
+    /// The serverless node configuration its writers commit with, when the
+    /// member serves a storage mode.
+    pub(crate) data: Option<Arc<NodeConfig>>,
 }
 
 impl MemberConfig {
@@ -70,6 +79,12 @@ impl MemberConfig {
         }
         let id = random_id()?;
         let ephemeral = random_id()?;
+        let placement = super::placement::Placement::read(settings)?;
+        let data = if placement.serves() {
+            Some(Arc::new(data(settings, &id)?))
+        } else {
+            None
+        };
         Ok(Self {
             cluster: get("OSS_CLUSTER").unwrap_or_else(|| DEFAULT_CLUSTER.to_owned()),
             name: get("OSS_NODE_ID").unwrap_or_else(|| id.clone()),
@@ -78,7 +93,8 @@ impl MemberConfig {
             bind,
             seeds,
             coordination: CoordinationSettings::default(),
-            placement: super::placement::Placement::read(settings)?,
+            placement,
+            data,
         })
     }
 
@@ -106,6 +122,40 @@ impl MemberConfig {
         self.placement.announce(&mut node);
         node
     }
+}
+
+/// The serverless node configuration of a member serving a storage mode,
+/// with the member's node id: the lease and the write log are keyed by it.
+/// What a stock member does not run is refused by name.
+fn data(settings: &NodeSettings, id: &str) -> Result<NodeConfig, String> {
+    let config = NodeConfig::from_lookup(|key| {
+        if key == "OSS_NODE_ID" {
+            // ALLOC: the id, once a start.
+            Some(id.to_owned())
+        } else {
+            settings.get(key)
+        }
+    })
+    .map_err(|e| format!("a member serving a storage mode writes to an object store: {e}"))?;
+    let refused = |what: &str| {
+        Err(format!(
+            "a stock member serving a storage mode does not run {what}"
+        ))
+    };
+    if config.branch.is_some() || config.branch_catalog.is_some() {
+        return refused("on a branch");
+    }
+    let role = &config.state_role;
+    if role.group.is_some() || role.metadata || role.members || role.shards {
+        return refused("the state group");
+    }
+    if config.quorum_log.is_some() {
+        return refused("the quorum log (ebs indices open in a later step)");
+    }
+    if config.buckets_enabled {
+        return refused("shared buckets");
+    }
+    Ok(config)
 }
 
 /// A random id, 22 characters as the Java's `UUIDs.randomBase64UUID`
