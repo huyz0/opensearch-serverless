@@ -23,7 +23,7 @@ use oss_stock_wire::gateway::{
     StoreFilesMetadata, actions as gateway_actions,
 };
 use oss_stock_wire::shard::{Index, ShardId};
-use oss_transport::node::{DiscoveryNode, TransportAddress};
+use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
 use oss_transport::stream::{Input, Output, TaskId};
 use oss_transport::version::WireVersion;
 
@@ -88,6 +88,8 @@ fn round_trip(kind: &str, bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The recorder's node, built here: a data node with the hybrid storage
+/// attribute.
 fn node() -> DiscoveryNode {
     DiscoveryNode {
         name: "rust-1".into(),
@@ -102,17 +104,9 @@ fn node() -> DiscoveryNode {
         },
         stream_address: None,
         attributes: vec![("oss_storage_hybrid".into(), "true".into())],
-        roles: Vec::new(),
+        roles: vec![NodeRole::data()],
         version: WireVersion::SHELL,
     }
-}
-
-/// The recorder's node, with the data role as the recording decoded it.
-fn recorded_node() -> DiscoveryNode {
-    let bytes = row("started_response", "none");
-    NodeGatewayStartedShards::read(&mut Input::new(&bytes))
-        .unwrap()
-        .node
 }
 
 fn shard(id: i32) -> ShardId {
@@ -148,7 +142,7 @@ fn every_recorded_row_decodes_and_re_encodes() {
         round_trip(kind, &bytes).unwrap_or_else(|e| panic!("{kind} {desc}: {e}"));
         count += 1;
     }
-    assert_eq!(count, 18, "every row the recorder writes");
+    assert_eq!(count, 19, "every row the recorder writes");
 }
 
 #[test]
@@ -174,6 +168,16 @@ fn the_reports_a_rust_node_sends_are_what_java_writes() {
     assert_eq!(
         written(|out| wide.write(out)),
         row("started_entry", "parent")
+    );
+    // A primary term past 2^31, where a vint would write other bytes.
+    let large = StartedShardEntry {
+        primary_term: 5_000_000_000,
+        message: "after peer recovery".into(),
+        ..started
+    };
+    assert_eq!(
+        written(|out| large.write(out)),
+        row("started_entry", "large_term")
     );
     let failed = FailedShardEntry {
         parent: TaskId::EMPTY,
@@ -235,8 +239,7 @@ fn gateway_requests_read_their_shards() {
 
 #[test]
 fn started_shard_answers_a_rust_node_writes_are_what_java_writes() {
-    let node = recorded_node();
-    assert_eq!(node.attributes, node_attributes());
+    let node = node();
     let answer = |desc: &str, shard_answer: GatewayStartedShard| {
         let response = NodeGatewayStartedShards {
             node: node.clone(),
@@ -257,18 +260,8 @@ fn started_shard_answers_a_rust_node_writes_are_what_java_writes() {
             ..GatewayStartedShard::default()
         },
     );
-    // The checkpoint's files are a Java hash map: take its order as read.
-    let recorded =
-        NodeGatewayStartedShards::read(&mut Input::new(&row("started_response", "checkpoint")))
-            .unwrap();
-    let checkpoint = recorded.shard.checkpoint.unwrap();
-    let mut names: Vec<_> = checkpoint
-        .metadata
-        .iter()
-        .map(|(n, _)| n.as_str())
-        .collect();
-    names.sort_unstable();
-    assert_eq!(names, ["_0.cfs", "segments_3"]);
+    // The checkpoint's files are a Java hash map, built here in the order
+    // it iterated them.
     let expected = ReplicationCheckpoint {
         shard: shard(0),
         primary_term: 2,
@@ -276,10 +269,25 @@ fn started_shard_answers_a_rust_node_writes_are_what_java_writes() {
         segment_infos_version: 17,
         length: 4408,
         codec: "Lucene101".into(),
-        metadata: checkpoint.metadata.clone(),
+        metadata: vec![
+            (
+                "_0.cfs".into(),
+                StoreFileMetadata {
+                    name: "_0.cfs".into(),
+                    length: 4096,
+                    checksum: "1x2y3z".into(),
+                    written_by: "10.0.0".into(),
+                    hash: Vec::new(),
+                },
+            ),
+            ("segments_3".into(), segments_file()),
+        ],
         created_timestamp: 1_766_620_800_000,
     };
-    assert_eq!(checkpoint, expected);
+    let recorded =
+        NodeGatewayStartedShards::read(&mut Input::new(&row("started_response", "checkpoint")))
+            .unwrap();
+    assert_eq!(recorded.shard.checkpoint.as_ref(), Some(&expected));
     answer(
         "checkpoint",
         GatewayStartedShard {
@@ -289,10 +297,6 @@ fn started_shard_answers_a_rust_node_writes_are_what_java_writes() {
             checkpoint: Some(expected),
         },
     );
-}
-
-fn node_attributes() -> Vec<(String, String)> {
-    node().attributes
 }
 
 #[test]
@@ -315,11 +319,12 @@ fn a_batch_answer_carries_a_null_per_shard() {
             (shard(1), None),
         ]
     );
-    // Built in Rust in the recorded order, it writes the same bytes.
+    // Built here in the recorded order, it writes the same bytes.
     let rebuilt = NodeGatewayStartedShardsBatch {
-        node: recorded_node(),
-        shards: batch.shards,
+        node: node(),
+        shards: shards.clone(),
     };
+    assert_eq!(batch.shards, shards, "recorded in shard order");
     assert_eq!(written(|out| rebuilt.write(out)), bytes);
 }
 
@@ -331,7 +336,7 @@ fn store_answers_a_rust_node_writes_are_what_java_writes() {
         leases: Vec::new(),
     };
     let response = NodeStoreFilesMetadata {
-        node: recorded_node(),
+        node: node(),
         store: empty.clone(),
     };
     assert_eq!(
@@ -342,7 +347,14 @@ fn store_answers_a_rust_node_writes_are_what_java_writes() {
     let full = NodeStoreFilesMetadata::read(&mut Input::new(&row("store_response", "full")))
         .unwrap()
         .store;
-    assert_eq!(full.snapshot.files, [segments_file()]);
+    let large = StoreFileMetadata {
+        name: "_1.cfs".into(),
+        length: 3_000_000_000,
+        checksum: "4d5e".into(),
+        written_by: "10.0.0".into(),
+        hash: Vec::new(),
+    };
+    assert_eq!(full.snapshot.files, [large, segments_file()]);
     assert_eq!(full.snapshot.num_docs, 42);
     let mut user = full.snapshot.commit_user_data.clone();
     user.sort();

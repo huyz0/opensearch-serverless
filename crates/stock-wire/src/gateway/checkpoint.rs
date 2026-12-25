@@ -48,7 +48,7 @@ impl ReplicationCheckpoint {
         let segment_infos_version = input.long(Self::WHAT)?;
         let length = input.long(Self::WHAT)?;
         let codec = input.string(Self::WHAT)?;
-        // A key and a file are at least six bytes.
+        // A key (1 byte) and a file (5 bytes) are at least six bytes.
         let count = input.count(6, Self::WHAT)?;
         let mut metadata = preallocated(count);
         for _ in 0..count {

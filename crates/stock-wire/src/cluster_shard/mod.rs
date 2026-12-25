@@ -162,7 +162,9 @@ pub fn failure(message: &str) -> WireException {
 /// # Errors
 ///
 /// As [`WireException::read`].
-pub fn read_optional_exception(input: &mut Input<'_>) -> Result<Option<WireException>, Error> {
+pub(crate) fn read_optional_exception(
+    input: &mut Input<'_>,
+) -> Result<Option<WireException>, Error> {
     if input.rest().first() == Some(&0) {
         input.bool("an optional exception")?;
         return Ok(None);
@@ -175,7 +177,7 @@ pub fn read_optional_exception(input: &mut Input<'_>) -> Result<Option<WireExcep
 /// # Errors
 ///
 /// As [`WireException::write`].
-pub fn write_optional_exception(
+pub(crate) fn write_optional_exception(
     exception: Option<&WireException>,
     out: &mut Output<'_>,
 ) -> Result<(), Error> {

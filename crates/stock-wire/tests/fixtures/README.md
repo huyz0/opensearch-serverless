@@ -28,4 +28,4 @@ javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/Shard
 java -cp "$CP:out" org.opensearch.cluster.action.shard.ShardLifecycleRecordings > crates/stock-wire/tests/fixtures/shard-lifecycle.txt
 ```
 
-`crates/stock-wire/tests/shard_lifecycle.rs` checks every row, and the shard started reports and replica store listing in the three-node recording.
+`crates/stock-wire/tests/shard_lifecycle/main.rs` checks every row; `tests/shard_lifecycle/live.rs` checks the shard started reports and the replica store listing in the three-node recording.

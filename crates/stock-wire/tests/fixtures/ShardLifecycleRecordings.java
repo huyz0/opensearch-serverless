@@ -136,6 +136,9 @@ public final class ShardLifecycleRecordings {
         row("started_entry", "parent",
             parent(new ShardStateAction.StartedShardEntry(shard(300), "YWxsb2MtMDAwMg", 70000, "master {x} marked shard as initializing")),
             started);
+        // A primary term past 2^31, where a vlong and a vint differ.
+        row("started_entry", "large_term",
+            new ShardStateAction.StartedShardEntry(shard(0), "YWxsb2MtMDAwMQ", 5_000_000_000L, "after peer recovery"), started);
 
         Reader<ShardStateAction.FailedShardEntry> failed = streamReader(ShardStateAction.FailedShardEntry.class);
         row("failed_entry", "no_failure",
@@ -210,6 +213,8 @@ public final class ShardLifecycleRecordings {
     static StoreFilesMetadata fullStore(int id) {
         Map<String, StoreFileMetadata> files = new HashMap<>();
         files.put("segments_3", file("segments_3", 312, "9abc", new byte[] { 1, 2, 3 }));
+        // A file past 2^31 bytes, where a vlong and a vint differ.
+        files.put("_1.cfs", file("_1.cfs", 3_000_000_000L, "4d5e", new byte[0]));
         Map<String, String> user = new HashMap<>();
         user.put("history_uuid", "aGlzdG9yeQ");
         user.put("max_seq_no", "41");

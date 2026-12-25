@@ -93,11 +93,11 @@ impl MetadataSnapshot {
     ///
     /// As the stream reads.
     pub fn read(input: &mut Input<'_>) -> Result<Self, Error> {
-        // A file is four strings, a vlong and a length: 6 bytes at least.
-        let count = input.count(6, WHAT)?;
+        // A file is three strings, a vlong and a length: 5 bytes at least.
+        let count = input.count(5, WHAT)?;
         let mut files = preallocated(count);
         for _ in 0..count {
-            // ALLOC: one file per 6 bytes left at most, checked by `count`.
+            // ALLOC: one file per 5 bytes left at most, checked by `count`.
             files.push(StoreFileMetadata::read(input)?);
         }
         let count = input.count(2, WHAT)?;
