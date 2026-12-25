@@ -47,4 +47,5 @@ The `stock` Cargo feature (off by default); nothing changes for a serverless nod
 - The record setting can be rewritten by a user like the marker; a changed id reads the new record, a removed one leaves the index with its mode only (not guarded).
 - Marker values stock's filter decider also matches (`t*`, `true,x`, a list) are refused here, though Java places the shards on Rust nodes: M2-C must fail such a shard by name rather than open it.
 - A Rust node restarted after a marker was removed sees a stock index: the guard holds only across states it applied.
+- Dynamic mappings: the catalog's mapping is the applied state's, re-parsed when the mapping version moves (no request). A field the serverless writer maps dynamically reaches it, and `GET _mapping` through a Java node, only if the writer puts it through the manager first, as a Java primary does (`MappingUpdatedAction`, `indices:admin/mapping/auto_put`, acknowledged before the bulk is). That is the shard-actions writer's job (M2-D, with M2-C), not the catalog's; until it is done, readers on other nodes use the older mapping.
 - Stock mappings with a type other than `_doc` are refused (3.x writes only `_doc`).
