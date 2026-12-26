@@ -161,65 +161,51 @@ pub(crate) fn writable(e: &RemoteException) -> RemoteException {
     })
 }
 
-/// `e` as a Java exception set on `shard` (`setShard`) writes it: its
-/// metadata names the index, the shard and the index's uuid, which a Java
-/// coordinator's REST answer shows as `index`, `shard` and `index_uuid`.
-/// Only an exception of no own fields and no cause is so written; another
-/// is left as it is.
-pub(crate) fn on_shard(e: RemoteException, shard: &ShardId) -> WireException {
-    let Some(ExceptionKind::OpenSearch(id)) = e.kind else {
-        return WireException::new(e);
-    };
-    if e.cause.is_some() || !e.complete || !ids::NO_OWN_FIELDS.contains(&id) {
-        return WireException::new(e);
-    }
+/// The writer's version conflict `why` on `shard`, written as a Java
+/// engine writes its `VersionConflictEngineException`: the writer's words,
+/// which start `[id]: version conflict, ` as Java's do, and the shard set
+/// on it (`setShard`), whose metadata a Java coordinator's REST answer
+/// shows as `index`, `shard` and `index_uuid`.
+pub(crate) fn conflict_on(shard: &ShardId, why: &str) -> WireException {
+    // ALLOC: one message per failed item.
+    let e = conflict(why.to_owned());
     // ALLOC: one exception's bytes a failed item, about its message's length.
     let mut raw = Vec::new();
-    let mut out = Output::new(&mut raw, usize::MAX);
-    let written = (|| -> Result<(), oss_transport::WireError> {
-        out.bool(true)?;
-        out.vint(0)?;
-        out.vint(id)?;
-        out.optional_string(e.message.as_deref())?;
-        // No cause, stack frames, suppressed exceptions or headers.
-        out.bool(false)?;
-        out.count(0)?;
-        out.count(0)?;
-        out.count(0)?;
-        // ALLOC: the shard's number as text, once a failed item.
-        let number = shard.id.to_string();
-        let metadata = [
-            ("opensearch.index", shard.index.name.as_str()),
-            ("opensearch.shard", number.as_str()),
-            ("opensearch.index_uuid", shard.index.uuid.as_str()),
-        ];
-        out.count(metadata.len())?;
-        for (key, value) in metadata {
-            out.string(key)?;
-            out.count(1)?;
-            out.string(value)?;
-        }
-        Ok(())
-    })();
-    match written {
+    match conflict_bytes(&mut Output::new(&mut raw, usize::MAX), why, shard) {
         Ok(()) => WireException { exception: e, raw },
         Err(_) => WireException::new(e),
     }
 }
 
-/// The conflict the writer gave for document `id` of `shard`, with Java's
-/// words (`[id]: version conflict, ...`, which the writer's already are)
-/// and set on its shard as a Java engine's is.
-pub(crate) fn conflict_on(shard: &ShardId, id: &str, why: &str) -> WireException {
-    let prefixed = why
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_prefix(id))
-        .is_some_and(|rest| rest.starts_with("]: "));
-    // ALLOC: one message per failed item.
-    let words = if prefixed {
-        why.to_owned()
-    } else {
-        format!("[{id}]: version conflict, {why}")
-    };
-    on_shard(conflict(words), shard)
+fn conflict_bytes(
+    out: &mut Output<'_>,
+    why: &str,
+    shard: &ShardId,
+) -> Result<(), oss_transport::WireError> {
+    out.bool(true)?;
+    out.vint(0)?;
+    out.vint(VERSION_CONFLICT)?;
+    out.optional_string(Some(why))?;
+    // No cause, stack frames (the Java exception fills none), suppressed
+    // exceptions or headers.
+    out.bool(false)?;
+    out.count(0)?;
+    out.count(0)?;
+    out.count(0)?;
+    // ALLOC: the shard's number as text, once a failed item.
+    let number = shard.id.to_string();
+    // In the order Java's HashMap gives these three keys, as Java 3.10.0
+    // wrote them.
+    let metadata = [
+        ("opensearch.index", shard.index.name.as_str()),
+        ("opensearch.shard", number.as_str()),
+        ("opensearch.index_uuid", shard.index.uuid.as_str()),
+    ];
+    out.count(metadata.len())?;
+    for (key, value) in metadata {
+        out.string(key)?;
+        out.count(1)?;
+        out.string(value)?;
+    }
+    Ok(())
 }

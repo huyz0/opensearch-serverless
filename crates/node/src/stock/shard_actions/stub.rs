@@ -207,7 +207,11 @@ impl Shards for Stub {
             if lost {
                 outcomes.push(BulkOutcome {
                     id: op.id.clone(),
-                    failure: Some("document already exists or seq_no differs".to_owned()),
+                    // The writer's words start as Java's.
+                    failure: Some(format!(
+                        "[{}]: version conflict, document already exists or seq_no differs",
+                        op.id
+                    )),
                     conflict: true,
                     deletion: op.deletion,
                     seq_no: UNASSIGNED_SEQ_NO,

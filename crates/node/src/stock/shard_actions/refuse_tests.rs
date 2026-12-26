@@ -81,28 +81,9 @@ fn a_conflict_is_written_as_java_writes_one_set_on_its_shard() {
     // cause, then the index, shard and uuid as metadata.
     let java = "01003401635b365d3a2076657273696f6e20636f6e666c6963742c2076657273696f6e20636f6e666c6963742c2063757272656e742076657273696f6e205b335d20697320646966666572656e74207468616e20746865206f6e652070726f7669646564205b325d0000000003106f70656e7365617263682e696e64657801046c6f6773106f70656e7365617263682e7368617264010132156f70656e7365617263682e696e6465785f757569640109757569642d6c6f6773";
     let words = "[6]: version conflict, version conflict, current version [3] is different than the one provided [2]";
-    let ours = conflict_on(&logs_shard_2(), "6", words);
+    let ours = conflict_on(&logs_shard_2(), words);
     let mut bytes = Vec::new();
     ours.write(&mut Output::new(&mut bytes, 1 << 16)).unwrap();
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(hex, java);
-}
-
-#[test]
-fn a_conflict_s_words_are_prefixed_with_its_id_once() {
-    let bare = conflict_on(
-        &logs_shard_2(),
-        "7",
-        "document already exists (current version [1])",
-    );
-    assert_eq!(
-        bare.exception.message.as_deref(),
-        Some("[7]: version conflict, document already exists (current version [1])")
-    );
-    let prefixed = conflict_on(
-        &logs_shard_2(),
-        "7",
-        "[7]: version conflict, document already exists (current version [1])",
-    );
-    assert_eq!(prefixed.exception.message, bare.exception.message);
 }

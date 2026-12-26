@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes, reads and searches through a Java coordinator on a hybrid index
 held by a Rust member, compared with the same requests on a stock index
-(docs/specs/stock-shard-actions AC-14).
+(docs/specs/stock-shard-actions).
 
   rig_compare.py [--binary target/debug/oss-node] [--docs 400]
 
@@ -9,12 +9,13 @@ Needs a rig of 3 nodes that is up (`scripts/stock-rig/rig.py up --nodes 3`)
 and the node binary built with the `stock` feature. One member joins; a
 `hybrid` index (2 shards, both on the member) and a stock index (2 shards on
 the Java nodes) take the same `_bulk` through a Java node, and every request
-below is sent through a Java node to both. Answers are compared after
-dropping what differs by design: `_shards.total` and `_shards.successful`
-of a write (the hybrid index has no replica phase), the index name and
-uuid, `took`, and `_seq_no` and `_primary_term`, in answers and in the
-words of a conflict (the writer's own). Scores are compared
-to six significant digits. The member is stopped at the end; `rig.py down`
+below is sent through a Java node to both. Statuses and answers are
+compared after masking what differs by design: `_shards.total` and
+`_shards.successful` of a write or a refresh (the hybrid index has no
+replica phase), the index name and uuid (each must be there on both
+sides), `took`, and `_seq_no` and `_primary_term`, in answers and in the
+words of a conflict (the writer's own). Scores are compared to six
+significant digits. The member is stopped at the end; `rig.py down`
 stops the rest.
 """
 import argparse
@@ -70,7 +71,8 @@ SEARCHES = {
 
 # Refused by name on the hybrid index, answered by the stock one.
 REFUSED = {
-    "sort by a field": ({"query": {"match_all": {}}, "sort": [{"n": "asc"}]}, "not served yet"),
+    "sort by a field": ({"query": {"match_all": {}}, "sort": [{"n": "asc"}]},
+                        "sorting by a field or ascending score"),
 }
 
 
@@ -99,7 +101,10 @@ def strip(value):
     if isinstance(value, dict):
         out = {}
         for key, v in value.items():
-            if key in ("_index", "took", "_seq_no", "_primary_term", "index", "index_uuid"):
+            if key in ("took", "_seq_no", "_primary_term"):
+                continue
+            if key in ("_index", "index", "index_uuid"):
+                out[key] = "*"
                 continue
             if key == "_shards" and isinstance(v, dict) and "failed" in v and "skipped" not in v:
                 out[key] = {"failed": v["failed"]}
@@ -109,10 +114,11 @@ def strip(value):
                 continue
             out[key] = strip(v)
         return out
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [strip(v) for v in value]
     if isinstance(value, str):
-        return re.sub(r"(seqNo|primary term) \[\d+\]", r"\1 [*]", value)
+        return re.sub(r"current document has seqNo \[\d+\] and primary term \[\d+\]",
+                      "current document has seqNo [*] and primary term [*]", value)
     return value
 
 
@@ -124,8 +130,9 @@ def same(what, hybrid, stock):
 
 
 def both(method, path, body=None):
-    """The answers of `path` on each index, `{}` standing for the index."""
-    return [call(method, path.format(i), body, ok=(200, 201, 404)) for i in (HYBRID, STOCK)]
+    """The statuses and answers of `path` on each index, `{}` standing for
+    the index."""
+    return [cluster.http(method, path.format(i), body, port=JAVA[0]) for i in (HYBRID, STOCK)]
 
 
 def bulk(lines_of):
@@ -137,7 +144,8 @@ def bulk(lines_of):
             lines.append(json.dumps({op: {**meta, "_index": index}}))
             if body is not None:
                 lines.append(json.dumps(body))
-        answers.append(call("POST", "/_bulk?refresh=wait_for", "\n".join(lines) + "\n"))
+        answers.append(cluster.http("POST", "/_bulk?refresh=wait_for", "\n".join(lines) + "\n",
+                                    port=JAVA[0]))
     return answers
 
 
@@ -168,7 +176,7 @@ def run(binary, docs, logs):
         ({"create": {"_id": "fresh"}}, doc(9999)),
         ({"delete": {"_id": "3"}}, None),
         ({"delete": {"_id": "absent"}}, None),
-        ({"index": {"_id": "4", "if_seq_no": 0, "if_primary_term": 1}}, doc(4)),
+        ({"index": {"_id": "4", "if_seq_no": 100000, "if_primary_term": 1}}, doc(4)),
     ])
     same("a bulk of overwrite, create conflicts and deletes", *second)
     step("_bulk with an overwrite, create conflicts, deletes, a seq-no conflict: equal answers")
@@ -182,10 +190,10 @@ def run(binary, docs, logs):
     same("_count", *both("GET", "/{}/_count"))
     for name, body in SEARCHES.items():
         hybrid, stock = both("POST", "/{}/_search", body)
-        if hybrid.get("_shards", {}).get("failed"):
-            fail(f"{name} on {HYBRID}: {json.dumps(hybrid)[:800]}")
+        if hybrid[1].get("_shards", {}).get("failed"):
+            fail(f"{name} on {HYBRID}: {json.dumps(hybrid[1])[:800]}")
         same(f"search {name}", hybrid, stock)
-        step(f"search {name}: equal ({stock['hits']['total']['value']} hits)")
+        step(f"search {name}: equal ({stock[1]['hits']['total']['value']} hits)")
     for name, (body, words) in REFUSED.items():
         status, answer = cluster.http("POST", f"/{HYBRID}/_search", body, port=JAVA[0])
         if status != 400 or words not in json.dumps(answer):
