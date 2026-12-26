@@ -160,14 +160,20 @@ async fn revoked(permit: &dyn crate::OutputPermit, notify: &tokio::sync::Notify)
 }
 
 /// A TLS client that did not offer `h2`: after the preface, its HTTP/1.1 bytes go to the server
-/// as they are.
+/// as they are. It holds a stream while it is open, unless the server serves no one but this
+/// edge: then the server's own connection bound refuses one past it, with its 503.
 async fn passthrough<IO: AsyncRead + AsyncWrite + Unpin>(
     mut io: IO,
     shared: Arc<Shared>,
     client: &Client,
 ) {
-    let Ok(_stream) = Arc::clone(&shared.streams).try_acquire_owned() else {
-        return;
+    let _stream = if shared.config.sole_client {
+        None
+    } else {
+        let Ok(stream) = Arc::clone(&shared.streams).try_acquire_owned() else {
+            return;
+        };
+        Some(stream)
     };
     let Ok(mut upstream) = preface::connect(&shared, Some(client), Transport::Passthrough).await
     else {

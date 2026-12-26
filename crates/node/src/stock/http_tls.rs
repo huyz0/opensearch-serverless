@@ -8,9 +8,10 @@
 //! certificate: the plugin takes a client certificate as the request's
 //! user, and the member's is a node's. A setting that would change how the
 //! member must talk to the nodes and that it does not implement is refused
-//! by name; `pemcert_filepath` and `pemkey_filepath`, the nodes' own server
-//! side, are not used here.
+//! by name. With `pemcert_filepath` and `pemkey_filepath` too, the member's
+//! own listener serves HTTPS with them, as a Java node's does.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustls::ClientConfig;
@@ -43,14 +44,23 @@ const REFUSED: &[(&str, &str)] = &[
     ("crl.validation_date", "certificate revocation"),
 ];
 
-/// The client side of the member's HTTPS to the Java nodes, or none when
-/// they serve plain HTTP.
+/// The member's HTTPS, when the Java nodes serve it.
+pub(crate) struct Https {
+    /// The client side, to the Java nodes.
+    pub(crate) client: Arc<ClientConfig>,
+    /// The member listener's own certificate chain and key files, when both
+    /// are set.
+    pub(crate) server: Option<(PathBuf, PathBuf)>,
+}
+
+/// The member's HTTPS, or none when the Java nodes serve plain HTTP.
 ///
 /// # Errors
 ///
 /// A refused setting, `clientauth_mode: REQUIRE`, a missing or unreadable
-/// CA file, or CAs that do not read, each named.
-pub(crate) fn read(settings: &NodeSettings) -> Result<Option<Arc<ClientConfig>>, String> {
+/// CA file, CAs that do not read, or a certificate without its key (or a
+/// key without its certificate), each named.
+pub(crate) fn read(settings: &NodeSettings) -> Result<Option<Https>, String> {
     let get = |key: &str| settings.get(key).filter(|v| !v.trim().is_empty());
     for (suffix, what) in REFUSED {
         // ALLOC: one key name, once at start.
@@ -77,9 +87,31 @@ pub(crate) fn read(settings: &NodeSettings) -> Result<Option<Arc<ClientConfig>>,
     let path = get(key).ok_or_else(|| {
         format!("[{key}] is not set: a stock member checks the Java nodes' HTTPS certificates against it")
     })?;
-    let path = resolve(&config_dir(settings), &path);
+    let conf = config_dir(settings);
+    let path = resolve(&conf, &path);
     let cas = read_bounded(&path).map_err(|e| format!("[{key}] {}: {e}", path.display()))?;
-    oss_stock_tls::http_client(&cas, verify_hostname(settings)?).map(Some)
+    let client = oss_stock_tls::http_client(&cas, verify_hostname(settings)?)?;
+    let cert = get("plugins.security.ssl.http.pemcert_filepath");
+    let key = get("plugins.security.ssl.http.pemkey_filepath");
+    let server = match (cert, key) {
+        (Some(cert), Some(key)) => Some((resolve(&conf, &cert), resolve(&conf, &key))),
+        (None, None) => None,
+        (Some(_), None) => {
+            return Err(
+                "[plugins.security.ssl.http.pemcert_filepath] is set without \
+                        [plugins.security.ssl.http.pemkey_filepath]"
+                    .to_owned(),
+            );
+        }
+        (None, Some(_)) => {
+            return Err(
+                "[plugins.security.ssl.http.pemkey_filepath] is set without \
+                        [plugins.security.ssl.http.pemcert_filepath]"
+                    .to_owned(),
+            );
+        }
+    };
+    Ok(Some(Https { client, server }))
 }
 
 #[cfg(test)]

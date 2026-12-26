@@ -19,7 +19,8 @@ use crate::boot::persisted::node_settings::NodeSettings;
 
 /// The bytes of request bodies held at once: the local reads read none,
 /// and a forwarded body streams through these buffers a chunk at a time,
-/// so this bounds what a client can make the member hold.
+/// so this bounds what a client can make the member hold over plain HTTP;
+/// an HTTPS front holds its own beside it.
 const BODY_BYTES: usize = 16 << 20;
 
 /// HTTP worker threads. A forwarded request holds one for its whole Java
@@ -35,12 +36,22 @@ const CREATES: usize = 1;
 /// Requests forwarded at once. With [`WAITERS`] and [`CREATES`] it leaves
 /// two workers that neither kind holds.
 const FORWARDS: usize = WORKERS - WAITERS - CREATES - 2;
+/// Connections the HTTP server holds open; one past them gets its 503.
+const CONNECTIONS: usize = 256;
+/// HTTP/2 streams in flight through the HTTPS front: every worker but two.
+const HTTPS_STREAMS: usize = WORKERS - 2;
+/// Connections the HTTPS front holds: the server's bound and some more, so
+/// a client past that bound gets the server's 503 over TLS rather than a
+/// close before the handshake.
+const HTTPS_CONNECTIONS: usize = CONNECTIONS + 32;
 /// Requests reading a body at once: one a worker.
 const BODY_BUFFERS: usize = WORKERS;
 
 /// A running listener; dropping it stops it. The thread learning the
 /// upstreams ends when the applied-state slot closes.
 pub(crate) struct Listening {
+    /// The HTTPS front, first so it stops before the server it passes to.
+    edge: Option<oss_edge::Edge>,
     server: Server,
     max_content_length: u64,
     _upstreams: std::thread::JoinHandle<()>,
@@ -49,6 +60,16 @@ pub(crate) struct Listening {
 impl Listening {
     /// The address it listens on.
     pub(crate) fn address(&self) -> SocketAddr {
+        self.edge
+            .as_ref()
+            .and_then(oss_edge::Edge::tls_addr)
+            .unwrap_or_else(|| self.server.local_addr())
+    }
+
+    /// The address its HTTP server listens on: behind an HTTPS front, a
+    /// loopback one.
+    #[cfg(test)]
+    pub(crate) fn inner_address(&self) -> SocketAddr {
         self.server.local_addr()
     }
 
@@ -81,16 +102,18 @@ pub(crate) fn serve(
         .parse()
         .map_err(|e| format!("http address [{text}]: {e}"))?;
     let tls = super::super::http_tls::read(settings)?;
-    if tls.is_some() && !address.ip().is_loopback() {
+    let serve_tls = tls.as_ref().and_then(|t| t.server.clone());
+    if tls.is_some() && serve_tls.is_none() && !address.ip().is_loopback() {
         return Err(format!(
-            "http address [{text}] is off loopback and the Java nodes serve HTTPS: the member's \
-             listener serves plain HTTP, so it binds only loopback (put a TLS proxy in front)"
+            "http address [{text}] is off loopback and the Java nodes serve HTTPS: give the \
+             member [plugins.security.ssl.http.pemcert_filepath] and [pemkey_filepath] to serve \
+             HTTPS too, or bind loopback with a TLS proxy in front"
         ));
     }
     let (upstreams, relay) = match tls {
         Some(tls) => {
             let upstreams = Arc::new(Upstreams::over_https());
-            let relay = Relay::over_tls(Arc::clone(&upstreams), FORWARDS, tls);
+            let relay = Relay::over_tls(Arc::clone(&upstreams), FORWARDS, tls.client);
             (upstreams, relay)
         }
         None => {
@@ -113,23 +136,64 @@ pub(crate) fn serve(
         .map_err(|e| format!("memory: {e}"))?;
     let config = ServerConfig {
         workers: WORKERS,
-        max_connections: 256,
+        max_connections: CONNECTIONS,
         body_buffers: BODY_BUFFERS,
         ..ServerConfig::default()
     };
     let max_content_length = config.max_content_length;
-    let listener = TcpListener::bind(address).map_err(|e| format!("http bind {address}: {e}"))?;
+    // Serving HTTPS, the HTTP server listens on loopback behind the front.
+    let inner = if serve_tls.is_some() {
+        SocketAddr::from(([127, 0, 0, 1], 0))
+    } else {
+        address
+    };
+    let listener = TcpListener::bind(inner).map_err(|e| format!("http bind {inner}: {e}"))?;
     let routes = router(&front).map_err(|e| format!("http routes: {e:?}"))?;
     let server = Server::start(listener, config, routes, &MemoryBudget::new(&budget))
         .map_err(|e| format!("http server: {e:?}"))?;
+    let edge = match serve_tls {
+        Some((cert, key)) => Some(https_front(server.local_addr(), address, cert, key)?),
+        None => None,
+    };
     // ALLOC: the node id, once.
     let watcher = upstreams::watch(committed, me.to_owned(), ask, upstreams)
         .map_err(|e| format!("the upstreams thread: {e}"))?;
     Ok(Some(Listening {
+        edge,
         server,
         max_content_length,
         _upstreams: watcher,
     }))
+}
+
+/// The HTTPS front on `address` with the member's certificate and key,
+/// passing each connection to the HTTP server on `upstream`. It asks no
+/// client certificate: the member cannot forward one to the Java nodes.
+/// The server serves no one else (`sole_client`): an HTTP/1.1 connection
+/// passes through holding no stream, so the server's own bound of
+/// [`CONNECTIONS`] limits them as it does plain HTTP, and its 503 reaches a
+/// client past it over TLS. An HTTP/2 stream holds one of every worker but
+/// two. It holds its own memory, beside [`BODY_BYTES`]: two stream buffers
+/// a stream and an overhead a connection, about 44 MiB.
+fn https_front(
+    upstream: SocketAddr,
+    address: SocketAddr,
+    cert: std::path::PathBuf,
+    key: std::path::PathBuf,
+) -> Result<oss_edge::Edge, String> {
+    let mut edge = oss_edge::EdgeConfig::new(upstream, WORKERS);
+    edge.sole_client = true;
+    edge.max_streams = HTTPS_STREAMS;
+    edge.max_connections = HTTPS_CONNECTIONS;
+    edge.tls = Some(address);
+    edge.cert = Some(cert);
+    edge.key = Some(key);
+    let charge = edge.charge();
+    let budget = BudgetConfig::new(charge)
+        .with_pool(Pool::RequestBodies, charge)
+        .map_err(|e| format!("https memory: {e}"))?;
+    oss_edge::Edge::start(edge, &MemoryBudget::new(&budget))
+        .map_err(|e| format!("https listener on {address}: {e:?}"))
 }
 
 #[cfg(test)]

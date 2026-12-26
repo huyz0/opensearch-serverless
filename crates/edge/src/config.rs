@@ -102,8 +102,14 @@ pub struct EdgeConfig {
     pub output_gate: Option<std::sync::Arc<dyn OutputGate>>,
     /// The node's own HTTP/1.1 listener every stream is bridged to.
     pub upstream: SocketAddr,
-    /// The HTTP/1.1 server's worker count; `max_streams` is held under a quarter of it.
+    /// The HTTP/1.1 server's worker count; `max_streams` is held under a quarter of it, so the
+    /// rest serve the server's own HTTP/1.1 clients.
     pub workers: usize,
+    /// Whether the upstream serves no client but this edge (it listens on loopback behind it):
+    /// `max_streams` may then reach `workers`, as no one else needs them, and an HTTP/1.1
+    /// connection holds no stream: the upstream's own connection bound limits those, and its 503
+    /// reaches a client past it. `max_connections` should then sit above that bound.
+    pub sole_client: bool,
     /// Streams in flight across all listeners.
     pub max_streams: usize,
     /// Open edge connections across all listeners.
@@ -145,6 +151,7 @@ impl EdgeConfig {
             output_gate: None,
             upstream,
             workers,
+            sole_client: false,
             max_streams: (workers / 4).max(1),
             max_connections: 256,
             handshake_timeout: Duration::from_secs(10),
@@ -204,7 +211,14 @@ impl EdgeConfig {
         if self.max_streams == 0 {
             return Err("edge max_streams must be at least 1".into());
         }
-        if self.max_streams > (self.workers / 4).max(1) {
+        if self.sole_client && self.max_streams > self.workers.max(1) {
+            // ALLOC: error text at start, once.
+            return Err(format!(
+                "edge max_streams {} is above the {} HTTP workers",
+                self.max_streams, self.workers
+            ));
+        }
+        if !self.sole_client && self.max_streams > (self.workers / 4).max(1) {
             // ALLOC: error text at start, once.
             return Err(format!(
                 "edge max_streams {} is above a quarter of the {} HTTP workers",
@@ -309,5 +323,16 @@ mod tests {
         assert!(c.validate().is_err(), "no certificate");
         c.cert = Some("cert.pem".into());
         assert!(c.validate().is_ok(), "both");
+    }
+
+    #[test]
+    fn only_a_sole_client_edge_may_hold_every_worker() {
+        let mut c = base();
+        c.max_streams = c.workers;
+        assert!(c.validate().is_err(), "a quarter for a shared server");
+        c.sole_client = true;
+        assert!(c.validate().is_ok(), "every worker for its only client");
+        c.max_streams = c.workers + 1;
+        assert!(c.validate().is_err(), "never past the workers");
     }
 }

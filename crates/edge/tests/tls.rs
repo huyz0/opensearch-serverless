@@ -337,3 +337,50 @@ async fn an_output_deadline_closes_the_connection_unwoken() {
     assert!(started.elapsed() < Duration::from_secs(4));
     assert!(gate.wakers.lock().unwrap().len() == 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sole_client_edge_passes_http1_past_its_streams_to_the_servers_own_bound() {
+    let state = Arc::new(State::default());
+    let (server, budget, upstream) = start(&state);
+    let p = pair("sole");
+    let mut c = config(upstream, &p);
+    c.sole_client = true;
+    // The support server holds 64 connections; the edge holds more.
+    c.max_connections = 80;
+    let edge = Edge::start(c, &budget).expect("starts");
+    let addr = edge.tls_addr().expect("bound");
+    let name = ServerName::try_from("localhost").expect("name");
+    let client = connector(&p, &[b"http/1.1"]);
+
+    let mut held = Vec::new();
+    for _ in 0..64 {
+        let tcp = tokio::net::TcpStream::connect(addr).await.expect("tcp");
+        let mut tls = client.connect(name.clone(), tcp).await.expect("tls");
+        tls.write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n")
+            .await
+            .expect("write");
+        let mut head = [0u8; 12];
+        tls.read_exact(&mut head)
+            .await
+            .expect("an answer past the edge's streams");
+        assert_eq!(&head, b"HTTP/1.1 200", "{}", String::from_utf8_lossy(&head));
+        held.push(tls);
+    }
+    let tcp = tokio::net::TcpStream::connect(addr).await.expect("tcp");
+    let mut past = client.connect(name, tcp).await.expect("tls");
+    past.write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut raw = Vec::new();
+    let _ = past.read_to_end(&mut raw).await;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    // The server either frees an idle connection for it or refuses it with
+    // its 503; the edge never closes it unanswered.
+    assert!(
+        text.starts_with("HTTP/1.1 200 ") || text.starts_with("HTTP/1.1 503 "),
+        "{text}"
+    );
+    drop(held);
+    edge.shutdown();
+    server.shutdown();
+}

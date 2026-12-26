@@ -22,7 +22,8 @@ Java authorize a create before it writes the index's settings record:
 
 On a rig up with `--https` every Java node serves HTTPS and the member
 forwards to them over it, trusting the rig's CA and presenting no
-certificate. On a rig up with `--no-detailed-errors` (`http.detailed_errors.enabled:
+certificate, and the member serves HTTPS with its own certificate. On a
+rig up with `--no-detailed-errors` (`http.detailed_errors.enabled:
 false`) every check holds the same way: Java's summary of the probe key's
 refusal lets the create go on when the elected manager gave it, and the
 check also shows that another node sums up the transport hop instead.
@@ -96,7 +97,7 @@ def run(binary, log_dir):
         return status == 200 and all(n in [r["name"] for r in rows] for n in rc.MEMBERS)
     rc.wait("both members in _cat/nodes", joined, 90)
     rc.wait("the member's HTTP", lambda: rc.http("GET", "/_cluster/health", port=rc.MEMBER_HTTP)[0] == 200, 60)
-    rc.step(f"members joined over transport TLS, the member serves HTTP; Java nodes serve {'HTTPS' if https else 'HTTP'}")
+    rc.step(f"members joined over transport TLS; the member and the Java nodes serve {'HTTPS' if https else 'HTTP'}")
 
     # What Java answers a probe of a user allowed to create: the refusal the member reads as authorized,
     # from the elected manager; with detailed errors off, any other node's answer differs.

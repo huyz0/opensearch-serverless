@@ -192,6 +192,7 @@ fn client_from_settings(cas: &str, extra: &str) -> Arc<rustls::ClientConfig> {
     super::super::super::http_tls::read(&settings)
         .unwrap()
         .expect("https")
+        .client
 }
 
 #[test]
@@ -258,4 +259,107 @@ impl super::super::upstreams::AskInfo for Silent {
     ) -> Result<oss_stock_wire::nodes::PeerInfo, String> {
         Err("silent".to_owned())
     }
+}
+
+/// A CA, and a member certificate and key for 127.0.0.1 it signed, PEM.
+fn member_pems() -> (String, String, String) {
+    let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_key = KeyPair::generate().unwrap();
+    let ca_cert = ca.self_signed(&ca_key).unwrap();
+    let mut leaf = CertificateParams::new(Vec::<String>::new()).unwrap();
+    leaf.subject_alt_names = vec![SanType::IpAddress([127, 0, 0, 1].into())];
+    let key = KeyPair::generate().unwrap();
+    let leaf = leaf.signed_by(&key, &ca_cert, &ca_key).unwrap();
+    (ca_cert.pem(), leaf.pem(), key.serialize_pem())
+}
+
+#[test]
+fn with_its_own_certificate_the_member_serves_https_off_loopback_too() {
+    use super::super::super::committed::Committed;
+    use crate::boot::persisted::node_settings::{Inputs, NodeSettings, transport_tls_key};
+    let (cas, cert, key) = member_pems();
+    let dir = oss_testkit::TempDir::new("stock-https-serve");
+    std::fs::write(dir.path().join("root-ca.pem"), &cas).unwrap();
+    std::fs::write(dir.path().join("member.pem"), cert).unwrap();
+    std::fs::write(dir.path().join("member-key.pem"), key).unwrap();
+    let serve = |address: &str, yml: &str| {
+        let settings = NodeSettings::load(&Inputs {
+            args: &[format!("-Eserverless.node.http_addr={address}")],
+            env: vec![(
+                "OPENSEARCH_PATH_CONF".to_owned(),
+                dir.path().display().to_string(),
+            )],
+            file: Some(("opensearch.yml".to_owned(), yml.to_owned())),
+            is_persisted: &|_| false,
+            is_node_local: &transport_tls_key,
+        })
+        .unwrap();
+        super::super::listen::serve(
+            &settings,
+            Arc::new(Committed::default()),
+            "me",
+            Arc::new(Silent),
+            None,
+        )
+    };
+    let yml = "plugins.security.ssl.http.enabled: true\n\
+               plugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n\
+               plugins.security.ssl.http.pemcert_filepath: member.pem\n\
+               plugins.security.ssl.http.pemkey_filepath: member-key.pem\n";
+    let listening = serve("0.0.0.0:0", yml).unwrap().expect("listening");
+    let port = listening.address().port();
+    assert_ne!(port, 0);
+    assert!(listening.address().ip().is_unspecified());
+    assert!(listening.inner_address().ip().is_loopback());
+    let agent = crate::plugin_proxy::relay::agent_over(
+        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(10),
+        super::super::https::Tls(oss_stock_tls::http_client(cas.as_bytes(), true).unwrap()),
+    );
+    let mut answer = agent
+        .get(format!(
+            "https://127.0.0.1:{port}/_cluster/health?local=true"
+        ))
+        .call()
+        .expect("an answer over HTTPS");
+    // Off loopback by its public address, though its server is on loopback:
+    // until the Java nodes said they run no security plugin, a local read is
+    // refused, served over TLS.
+    assert_eq!(answer.status().as_u16(), 503);
+    let body = answer.body_mut().read_to_string().unwrap();
+    assert!(body.contains("security plugin"), "{body}");
+    // Plain HTTP to it is no answer.
+    let plain = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    plain
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut plain = plain;
+    plain
+        .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
+        .unwrap();
+    let mut buf = [0u8; 64];
+    let got = plain
+        .read(&mut buf)
+        .expect("an end or an alert, not a wait");
+    // The connection ends, or a TLS alert record comes back.
+    assert!(got == 0 || buf[0] == 0x15, "{:?}", &buf[..got]);
+    // A certificate without its key is refused by name.
+    let half = "plugins.security.ssl.http.enabled: true\n\
+                plugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n\
+                plugins.security.ssl.http.pemcert_filepath: member.pem\n";
+    let error = serve("127.0.0.1:0", half).err().expect("refused");
+    assert!(
+        error.contains("without [plugins.security.ssl.http.pemkey_filepath]"),
+        "{error}"
+    );
+    let other = half.replace(
+        "pemcert_filepath: member.pem",
+        "pemkey_filepath: member-key.pem",
+    );
+    let error = serve("127.0.0.1:0", &other).err().expect("refused");
+    assert!(
+        error.contains("without [plugins.security.ssl.http.pemcert_filepath]"),
+        "{error}"
+    );
 }
