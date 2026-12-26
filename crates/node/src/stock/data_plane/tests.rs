@@ -384,6 +384,23 @@ fn the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop() {
 }
 
 #[test]
+fn a_state_whose_steps_a_stop_cut_short_is_not_settled() {
+    let (plane, _, _) = plane();
+    let state = test_state(20, "rust-1", &[(0, true, state::INITIALIZING, "a0")]);
+    plane
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+    assert!(!plane.apply(&state));
+    plane.mark_settled(&state);
+    assert_eq!(plane.settled.version(), -1);
+    plane
+        .stopping
+        .store(false, std::sync::atomic::Ordering::Release);
+    plane.mark_settled(&state);
+    assert_eq!(plane.settled.version(), 20);
+}
+
+#[test]
 fn peer_recovery_is_refused_by_name() {
     let mut handlers = oss_transport::server::Handlers::new();
     let engine: Arc<dyn Engine> = Arc::new(NoBucket);

@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use oss_stock_cluster_state::ClusterState;
+use oss_stock_wire::shard::ShardId;
 use oss_writer::bulk::IndexInfo;
 
 use crate::writer::{HeadOpener, OpenRefused, ShardOpener, WriterRole};
@@ -47,4 +49,15 @@ impl ShardOpener for Gated {
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the member named `name` is a node of `state`: a head's holder is
+/// named by its member's `node.name`.
+pub(super) fn listed(state: &ClusterState, name: &str) -> bool {
+    state.nodes.nodes.iter().any(|(_, node)| node.name == name)
+}
+
+/// The shard number of `shard`.
+pub(super) fn shard_number(shard: &ShardId) -> Result<u32, String> {
+    u32::try_from(shard.id).map_err(|_| format!("shard number {} is negative", shard.id))
 }

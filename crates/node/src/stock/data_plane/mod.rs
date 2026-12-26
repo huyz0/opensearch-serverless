@@ -155,13 +155,21 @@ impl Plane {
                     if state.nodes.cluster_manager.as_deref() == Some(leader.as_str()) =>
                 {
                     let sent = self.apply(state);
-                    self.settled.set(state.version);
+                    self.mark_settled(state);
                     !sent
                 }
                 _ => false,
             };
         }
         self.close_all();
+    }
+
+    /// Records `state` settled once its steps are done; a stop cuts them
+    /// short, and then it never settled.
+    pub(crate) fn mark_settled(&self, state: &ClusterState) {
+        if !self.stopped() {
+            self.settled.set(state.version);
+        }
     }
 
     /// Plans `state` and does each step: whether every report owed was

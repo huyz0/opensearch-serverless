@@ -39,13 +39,13 @@ fn config(id: &str) -> Arc<NodeConfig> {
 }
 
 /// A member's writers over `store`, held by the fence.
-struct Member {
-    writers: Writers,
+pub(super) struct Member {
+    pub(super) writers: Writers,
     holding: Arc<AtomicBool>,
     _bucket: Bucket,
 }
 
-fn member(store: &Arc<Emulator>, id: &str) -> Member {
+pub(super) fn member(store: &Arc<Emulator>, id: &str) -> Member {
     let bucket = Bucket::over(
         config(id),
         Arc::clone(store) as Arc<dyn BlobStore>,
@@ -80,7 +80,7 @@ fn hybrid_on(local: &str) -> ClusterState {
 }
 
 /// As [`hybrid_on`], listing `member-1`.
-fn hybrid() -> ClusterState {
+pub(super) fn hybrid() -> ClusterState {
     hybrid_on("member-1")
 }
 
@@ -96,7 +96,7 @@ fn uuid(state: &ClusterState) -> String {
         .to_owned()
 }
 
-fn copy(state: &ClusterState, primary: bool) -> Assigned {
+pub(super) fn copy(state: &ClusterState, primary: bool) -> Assigned {
     Assigned {
         shard: ShardId {
             index: Index {
@@ -116,7 +116,7 @@ fn copy(state: &ClusterState, primary: bool) -> Assigned {
     }
 }
 
-fn write(writers: &Writers, id: &str) -> BulkOutcome {
+pub(super) fn write(writers: &Writers, id: &str) -> BulkOutcome {
     let mut answer = writers
         .bulk(BulkRequest {
             index: INDEX.into(),
@@ -150,7 +150,7 @@ fn found(writers: &Writers, id: &str) -> bool {
     get(writers, id).unwrap()
 }
 
-fn held(writers: &Writers, state: &ClusterState) -> bool {
+pub(super) fn held(writers: &Writers, state: &ClusterState) -> bool {
     writers.role.held(&uuid(state), 0)
 }
 
@@ -309,7 +309,7 @@ fn ask<'a>(
 }
 
 /// The ids a search of `writers` finds, sorted, with its total.
-fn searched(writers: &Writers, shard: &ShardId) -> (u64, Vec<String>) {
+pub(super) fn searched(writers: &Writers, shard: &ShardId) -> (u64, Vec<String>) {
     let source = match_all();
     let answer = writers.search(&ask(shard, &source)).unwrap();
     let top = answer.top();
