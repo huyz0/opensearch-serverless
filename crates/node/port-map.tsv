@@ -1581,6 +1581,7 @@ src/stock/data_plane/search.rs	new		search on a stock member's hybrid and ebs co
 src/stock/data_plane/settled.rs	new		the last state a stock member's data plane has acted on, for shard requests routed by a newer state; Java's IndicesClusterStateService applies a state before its appliers report it applied
 src/stock/data_plane/stats.rs	new		a stock member's statistics of one hybrid or ebs copy from the commit it holds; Java's IndexShard counts its own Lucene reader and store directory
 src/stock/data_plane/restore.rs	new		copies a snapshot-recovering hybrid primary's files from the stock repository into the bucket off the data plane's thread before it opens; the Java's RestoreService recovery reads them into a local store instead
+src/stock/data_plane/delta_head.rs	new		the shard head a stock delta landing takes for its term and gives back; Java has no bucket head
 src/stock/data_plane/restore_tests.rs	new		tests of the member's snapshot copy: files landed before the open, a landed manifest not copied again, refusals by name, only snapshot-recovering primaries
 src/stock/data_plane/writers.rs	new		the serverless writers behind a stock member's hybrid and ebs copies, built from boot's writer builders over the member's bucket; the Java manager's IndicesClusterStateService opens a stock engine instead
 src/stock/data_plane/writers_tests.rs	new		tests of the member's writers: open, write, close and promote across two members over one bucket, the fence's standing, owed closes

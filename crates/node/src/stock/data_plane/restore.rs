@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use oss_blob::{BlobError, SourceRoots};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_meta::{
-    CopyBuffers, Landed, MAX_BLOB_BYTES, RestoreError, SnapshotRestorer, StockReadError, StockRepo,
-    StockShardCopy, StockSource,
+    CopyBuffers, Landed, MAX_BLOB_BYTES, RestoreError, SnapshotRestorer, StockLanding,
+    StockReadError, StockRepo, StockShardCopy, StockSource,
 };
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::customs::repositories::Repositories;
@@ -41,6 +41,8 @@ use oss_stock_wire::stats::{CommonStats, CommonStatsFlags};
 use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
+
+use super::delta_head::{DeltaHeads, Taken};
 
 use super::super::shard_actions::{CloseAsk, SearchAsk, Searched};
 use super::engine::{Engine, Prepared};
@@ -55,10 +57,11 @@ pub(crate) const MAX_RUNNING: usize = 2;
 /// Each copy's read and write buffer.
 const COPY_BYTES: usize = 1 << 20;
 
-/// What one copy holds at most: its two buffers, the shard snapshot blob
-/// and the JSON it inflates to (`oss_meta::MAX_BLOB_BYTES`, 64 MiB), and
+/// What one copy holds at most: its two buffers, and twice (this
+/// snapshot's and, for a delta, the earlier one's) a shard snapshot blob
+/// and the JSON it inflates to (`oss_meta::MAX_BLOB_BYTES`, 64 MiB) and
 /// the file list parsed from it, no longer than that JSON.
-const COPY_RESERVED: usize = (2 * COPY_BYTES) + MAX_BLOB_BYTES + (2 * (64 << 20));
+const COPY_RESERVED: usize = (2 * COPY_BYTES) + 2 * (MAX_BLOB_BYTES + (2 * (64 << 20)));
 
 /// How many times a copy that failed on a store error that may pass is
 /// tried, and the wait before the second; each later wait doubles. A
@@ -100,7 +103,7 @@ impl Restoring {
         inner: Arc<dyn Engine>,
         restorer: SnapshotRestorer,
         sources: Sources,
-        still_there: StillThere,
+        (still_there, heads): (StillThere, Arc<dyn DeltaHeads>),
     ) -> Self {
         let bytes = MAX_RUNNING * COPY_RESERVED;
         let config = BudgetConfig::new(bytes);
@@ -114,6 +117,7 @@ impl Restoring {
                 restorer,
                 sources,
                 still_there,
+                heads,
                 budget: MemoryBudget::new(&config),
                 first_wait: FIRST_WAIT,
                 jobs: Mutex::default(),
@@ -173,6 +177,7 @@ impl From<RestoreError> for CopyError {
     fn from(e: RestoreError) -> Self {
         match &e {
             RestoreError::Blob(b) if blob_passes(b) => Self::Passing(e.to_string()),
+            RestoreError::NoDelta { .. } => Self::Final(e.to_string()),
             RestoreError::Conflict { .. } => Self::Final(format!(
                 "{e}: a hybrid shard's manifest of another commit is already there, as when a \
                  snapshot is restored into an existing closed index"
@@ -186,6 +191,7 @@ struct Copier {
     restorer: SnapshotRestorer,
     sources: Sources,
     still_there: StillThere,
+    heads: Arc<dyn DeltaHeads>,
     /// What the running copies hold, [`COPY_RESERVED`] each.
     budget: MemoryBudget,
     first_wait: Duration,
@@ -275,6 +281,11 @@ impl Copier {
                 index = order.shard.index.name.as_str(),
                 shard = order.shard.id,
                 copied = *landed == Landed::Copied,
+                delta = matches!(landed, Landed::Delta { .. }),
+                kept = match landed {
+                    Landed::Delta { kept, .. } => *kept,
+                    _ => 0,
+                },
                 ms = ms
             ),
             Err(why) => oss_obs::warn!(
@@ -314,8 +325,9 @@ impl Copier {
         // ALLOC: two buffers, COPY_BYTES each, within COPY_RESERVED.
         let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
         let uuid = &order.shard.index.uuid;
+        let head = Taken::new(&*self.heads, &order.shard.index.name, uuid);
         let keep_going = || (self.still_there)(uuid);
-        Ok(self.restorer.land_stock_shard(
+        let landed = self.restorer.land_stock_shard(
             &StockSource {
                 store: &store,
                 prefix: &prefix,
@@ -326,12 +338,18 @@ impl Copier {
                 files: &snapshot.files,
             },
             (&order.shard.index.name, uuid),
+            StockLanding {
+                snapshot_uuid: &order.snapshot_uuid,
+                term: &head,
+            },
             &mut CopyBuffers {
                 read: &mut read,
                 write: &mut write,
             },
             &keep_going,
-        )?)
+        );
+        head.give_back();
+        Ok(landed?)
     }
 
     /// Drops outcomes no copy asked for within [`KEEP_DONE`].

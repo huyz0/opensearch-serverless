@@ -10,12 +10,14 @@
 
 use oss_blob::{BlobError, BlobResult, BlobStore, ByteRange, ChunkSource, SwapOutcome};
 use oss_format::{
-    FileLocation, FormatError, ManifestEntry, RestoreIndex, ShardRef, StockFile, StockFileCheck,
-    encode_manifest, is_blob_name,
+    FileLocation, FormatError, ManifestEntry, RestoreIndex,
+    STOCK_MAX_LANDING_BYTES as MAX_RECORD_BYTES, ShardRef, StockFile, StockFileCheck,
+    StockLandingRecord as Record, StockLandingState as State, encode_manifest, is_blob_name,
 };
 
 use crate::descriptors::DescriptorStore;
 use crate::snapshot_restore::{CopyBuffers, FIRST_TERM_DIR, RestoreError, SnapshotRestorer};
+use crate::stock_delta::{StockLanding, holds_exactly};
 
 /// The repository files are read from: a store the node only reads, and
 /// the key prefix of the repository in it (empty, or ending in `/`).
@@ -43,7 +45,19 @@ pub enum Landed {
     Copied,
     /// The manifest was already there.
     Already,
+    /// The shard held an earlier landing of the same stock shard: only the
+    /// files it did not hold were copied.
+    Delta {
+        /// Files kept from the earlier landing.
+        kept: usize,
+        /// Files copied.
+        copied: usize,
+    },
 }
+
+/// Passes of [`SnapshotRestorer::land_stock_shard`] before a shard whose
+/// registers keep moving is refused.
+const PASSES: usize = 4;
 
 fn refused(why: &'static str) -> RestoreError {
     RestoreError::Format(FormatError::Corrupt {
@@ -97,29 +111,34 @@ impl SnapshotRestorer {
 
     /// Copies `shard` from `from` into the shard of index `target` with
     /// `uuid`, created elsewhere (by a stock cluster's restore, the index's
-    /// descriptor not this restorer's), then lands its manifest. A shard
-    /// whose manifest is already there is not copied again when that
-    /// manifest is the one this copy lands, byte for byte: an earlier copy
-    /// of the same snapshot landed it. Any other manifest (a closed index a
-    /// stock restore reuses keeps its uuid, or a writer published since) is
-    /// [`RestoreError::Conflict`], never taken for the snapshot's.
-    /// `keep_going` is asked before each file and before the manifest: a
-    /// copy told to stop lands no manifest.
+    /// descriptor not this restorer's), then lands its manifest and the
+    /// shard's landing record (crate::stock_delta). A shard whose manifest
+    /// is already this snapshot's, by its bytes or by the record, is not
+    /// copied again. A shard holding an earlier landing of the same stock
+    /// shard, untouched since, takes this snapshot as a delta: only the
+    /// files the earlier snapshot did not hold are copied. Any other
+    /// manifest (a writer published since, no record) is
+    /// [`RestoreError::Conflict`] or [`RestoreError::NoDelta`], never taken
+    /// for the snapshot's. `keep_going` is asked before each file and before
+    /// the manifest: a copy told to stop lands no manifest.
     ///
-    /// Cost: one register read, then as [`Self::restore_stock_index`] for
-    /// one shard when it copies. No LIST.
+    /// Cost: a manifest and a record read, then as
+    /// [`Self::restore_stock_index`] for one shard and a record create when
+    /// it copies whole, or as `land_delta` for a delta. No LIST.
     ///
     /// # Errors
     ///
     /// As [`Self::restore_stock_index`]; [`RestoreError::Conflict`] for a
-    /// manifest that is not this snapshot's, also one longer than
-    /// `buffers.read`; [`RestoreError::Cancelled`] when `keep_going` said
-    /// no.
+    /// manifest that is not this snapshot's and no landing, also one longer
+    /// than `buffers.read`; [`RestoreError::NoDelta`] for a landing that
+    /// cannot take this snapshot as a delta; [`RestoreError::Cancelled`]
+    /// when `keep_going` said no.
     pub fn land_stock_shard(
         &self,
         from: &StockSource<'_>,
         shard: &StockShardCopy<'_>,
         (target, uuid): (&str, &str),
+        landing: StockLanding<'_>,
         buffers: &mut CopyBuffers<'_>,
         keep_going: &dyn Fn() -> bool,
     ) -> Result<Landed, RestoreError> {
@@ -128,53 +147,122 @@ impl SnapshotRestorer {
             uuid,
             shard: shard.shard,
         };
+        let number = shard.shard;
         let key = to.manifest_key(&self.base)?;
+        let record_key = self.record_key(&to)?;
         let entries = entries_of(shard)?;
         let manifest = encode_manifest(1, None, &entries, -1, -1)?;
-        if self.landed(&key, &manifest, shard.shard, buffers.read)? {
-            return Ok(Landed::Already);
-        }
-        let whole = FileLocation::Whole {
-            term_dir: FIRST_TERM_DIR,
-        };
-        for file in shard.files {
-            if !keep_going() {
-                return Err(RestoreError::Cancelled);
+        let mine = |snapshot: &str| snapshot == landing.snapshot_uuid;
+        // Each pass reads both registers; a write lost to another writer
+        // reads again. A few passes settle any race of members landing the
+        // same snapshot.
+        for _ in 0..PASSES {
+            let held = self.read_register(&key, buffers.read, number)?;
+            let record = self.read_register(&record_key, &mut [0u8; MAX_RECORD_BYTES], number)?;
+            let parsed = record.as_ref().and_then(|r| Record::parse(&r.value));
+            let record_at = record.as_ref().map(|r| r.generation);
+            let Some(held) = held else {
+                let Some(generation) =
+                    self.land_whole(from, shard, &to, &key, &manifest, buffers, keep_going)?
+                else {
+                    continue;
+                };
+                self.settle_record(&record_key, record_at, shard, landing, generation)?;
+                return Ok(Landed::Copied);
+            };
+            // This snapshot landed, by this attempt or another: a record of
+            // it landed, or pending with the manifest moved off its base (a
+            // swap whose record was not settled). A pending one whose
+            // manifest is still at its base never swapped.
+            let landed_mine = |r: &Record| {
+                mine(&r.snapshot)
+                    && match &r.state {
+                        State::Landed { .. } => true,
+                        State::Pending { base, .. } => *base != held.generation,
+                    }
+            };
+            // Byte for byte this snapshot's first landing, with its record
+            // or none yet (a crash between the create and the record).
+            let first = held.value == manifest && parsed.as_ref().is_none_or(&landed_mine);
+            // Its files, whoever published them since (a writer that opened
+            // publishes them again, unchanged).
+            let same = parsed.as_ref().is_some_and(|r| {
+                r.index_id == shard.index_id
+                    && landed_mine(r)
+                    && holds_exactly(&held.value, shard.files)
+            });
+            if first || same {
+                if !matches!(&parsed, Some(r) if mine(&r.snapshot)
+                    && r.state == State::Landed { generation: held.generation })
+                {
+                    self.settle_record(&record_key, record_at, shard, landing, held.generation)?;
+                }
+                return Ok(Landed::Already);
             }
-            let (dest, _) = to.blob_key(&self.base, &file.physical_name, &whole)?;
-            let mut body = StockFileSource::new(from, shard, file, &mut *buffers.read)?;
-            self.store.put(&dest, &mut body, &mut *buffers.write)?;
-        }
-        if !keep_going() {
-            return Err(RestoreError::Cancelled);
-        }
-        match self.state.create(&key, &manifest)? {
-            SwapOutcome::Applied(_) => Ok(Landed::Copied),
-            SwapOutcome::Conflict(_)
-                if self.landed(&key, &manifest, shard.shard, buffers.read)? =>
-            {
-                Ok(Landed::Already)
+            let Some(record) = parsed else {
+                return Err(RestoreError::NoDelta {
+                    shard: number,
+                    why: "the shard holds a manifest no landing recorded",
+                });
+            };
+            if record.index_id != shard.index_id {
+                return Err(RestoreError::NoDelta {
+                    shard: number,
+                    why: "the shard holds a landing of another stock index",
+                });
             }
-            SwapOutcome::Conflict(_) => Err(RestoreError::Conflict { shard: shard.shard }),
+            // The snapshot the manifest was landed from; a pending record's
+            // swap never applied, so it is still its `from`.
+            let from_snapshot = match &record.state {
+                State::Landed { .. } => record.snapshot.clone(),
+                State::Pending { from, .. } => from.clone(),
+            };
+            // Checked before anything is written: a refused delta changes
+            // nothing.
+            let earlier = self.earlier_listing(from, shard, &from_snapshot)?;
+            let old_term = oss_format::CommitManifest::parse(&held.value)?.term;
+            let term = landing.term.take(number)?;
+            if term <= old_term {
+                return Err(RestoreError::NoDelta {
+                    shard: number,
+                    why: "the manifest's term is not below the term taken for the delta",
+                });
+            }
+            // ALLOC: the record's ids, one record a landing, under MAX_LANDING_BYTES.
+            let pending = Record {
+                index_id: shard.index_id.to_owned(),
+                snapshot: landing.snapshot_uuid.to_owned(),
+                state: State::Pending {
+                    base: held.generation,
+                    from: from_snapshot,
+                },
+            };
+            let at = if record == pending {
+                record_at
+            } else {
+                self.put_record(&record_key, record_at, &pending)?
+            };
+            let Some(at) = at else {
+                continue;
+            };
+            if let Some((kept, copied)) = self.land_delta(
+                from,
+                shard,
+                &to,
+                (landing.snapshot_uuid, term),
+                &earlier.files,
+                &held,
+                (&record_key, at),
+                buffers,
+                keep_going,
+            )? {
+                return Ok(Landed::Delta { kept, copied });
+            }
         }
-    }
-
-    /// Whether the register at `key` holds `manifest`: false when there is
-    /// none, [`RestoreError::Conflict`] when it holds anything else.
-    fn landed(
-        &self,
-        key: &str,
-        manifest: &[u8],
-        shard: u32,
-        buf: &mut [u8],
-    ) -> Result<bool, RestoreError> {
-        match self.state.read(key, buf) {
-            Ok(None) => Ok(false),
-            Ok(Some(read)) if buf.get(..read.len) == Some(manifest) => Ok(true),
-            Ok(Some(_)) => Err(RestoreError::Conflict { shard }),
-            Err(e) if e.is_short_buffer() => Err(RestoreError::Conflict { shard }),
-            Err(e) => Err(e.into()),
-        }
+        Err(RestoreError::NoDelta {
+            shard: number,
+            why: "the shard's registers kept moving under the landing",
+        })
     }
 
     fn restore_stock_shard(
@@ -237,7 +325,7 @@ fn entries_of<'s>(shard: &StockShardCopy<'s>) -> Result<Vec<ManifestEntry<'s>>, 
 
 /// One stock file as a PUT's body: its chunks one after the other, or its
 /// inline bytes, each byte fed to the check.
-struct StockFileSource<'a> {
+pub(crate) struct StockFileSource<'a> {
     from: &'a StockSource<'a>,
     dir: String,
     file: &'a StockFile,
@@ -249,7 +337,7 @@ struct StockFileSource<'a> {
 }
 
 impl<'a> StockFileSource<'a> {
-    fn new(
+    pub(crate) fn new(
         from: &'a StockSource<'a>,
         shard: &StockShardCopy<'_>,
         file: &'a StockFile,

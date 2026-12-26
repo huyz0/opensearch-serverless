@@ -322,13 +322,18 @@ fn open_bucket(
                 .any(|(_, index)| index.settings.get("index.uuid") == Some(uuid))
         })
     });
+    let heads: Arc<dyn data_plane::DeltaHeads> = Arc::new(data_plane::MemberHeads {
+        heads: Arc::clone(&bucket.heads),
+        node: bucket.config.node_id.clone(),
+        ephemeral: bucket.ephemeral.clone(),
+    });
     let applied = Arc::clone(committed);
     let closing = data_plane::Closing::over(writers, Arc::new(move || applied.get()));
     later.set(Arc::new(data_plane::Restoring::new(
         Arc::new(closing),
         restorer,
         sources,
-        still_there,
+        (still_there, heads),
     )));
     let listed = Arc::clone(committed);
     let lease = lease.watching(Box::new(move || {

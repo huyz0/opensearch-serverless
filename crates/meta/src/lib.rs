@@ -83,6 +83,7 @@ mod stock_export_fence;
 mod stock_export_take;
 mod stock_fan;
 pub use stock_fan::fan_out;
+mod stock_delta;
 mod stock_plan;
 mod stock_read;
 mod stock_restore;
@@ -145,6 +146,7 @@ pub use snapshots::{
     MAX_REPOSITORIES, MAX_SNAPSHOT_STATUS_CANDIDATES, RestoreRead, SnapshotRead, SnapshotReadError,
     SnapshotReader, SnapshotStatusRecord,
 };
+pub use stock_delta::{DeltaTerm, StockLanding};
 pub use stock_export::{ExportError, ExportTarget, ExportedFile};
 pub use stock_export_take::{
     ExportBase, ExportIndex, ExportShard, ExportSnapshot, MAX_ATTEMPTS, Published,

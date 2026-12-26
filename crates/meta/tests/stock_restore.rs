@@ -7,8 +7,8 @@ use std::sync::Arc;
 use oss_blob::{BlobStore, ByteRange, Emulator};
 use oss_format::{FileLocation, ManifestEntry, RestoreIndex, ShardRef, StockFile, encode_manifest};
 use oss_meta::{
-    CopyBuffers, DeleteMode, DescriptorStore, Landed, RestoreError, SnapshotRestorer,
-    StockShardCopy, StockSource,
+    CopyBuffers, DeleteMode, DeltaTerm, DescriptorStore, Landed, RestoreError, SnapshotRestorer,
+    StockLanding, StockShardCopy, StockSource,
 };
 
 const SOURCE: &str = "src/";
@@ -245,6 +245,15 @@ fn land_with(
     files: &[StockFile],
     keep_going: &dyn Fn() -> bool,
 ) -> Result<Landed, RestoreError> {
+    land_as(w, files, "S1", keep_going)
+}
+
+fn land_as(
+    w: &World,
+    files: &[StockFile],
+    snapshot_uuid: &str,
+    keep_going: &dyn Fn() -> bool,
+) -> Result<Landed, RestoreError> {
     let from = StockSource {
         store: &*w.src,
         prefix: SOURCE,
@@ -259,12 +268,25 @@ fn land_with(
         &from,
         &copy,
         ("logs2", "NEW"),
+        StockLanding {
+            snapshot_uuid,
+            term: &Term(2),
+        },
         &mut CopyBuffers {
             read: &mut r,
             write: &mut wr,
         },
         keep_going,
     )
+}
+
+/// A delta's term, taken at once.
+struct Term(u64);
+
+impl DeltaTerm for Term {
+    fn take(&self, _: u32) -> Result<u64, RestoreError> {
+        Ok(self.0)
+    }
 }
 
 fn land(w: &World, files: &[StockFile]) -> Result<Landed, RestoreError> {
@@ -298,15 +320,15 @@ fn a_shard_lands_once_without_a_descriptor_and_a_second_landing_copies_nothing()
 }
 
 #[test]
-fn a_manifest_that_is_not_this_snapshots_is_a_conflict_and_nothing_is_copied() {
+fn a_manifest_of_another_snapshot_that_cannot_be_a_delta_is_refused_and_nothing_is_copied() {
     let w = world();
-    // Another commit of the same uuid and shard: a closed index a stock
-    // restore reuses, or a writer that published since.
+    // Another snapshot landed on the same uuid and shard, whose listing the
+    // repository no longer has: no delta can be told from it.
     assert_eq!(land(&w, &w.files[1..]).unwrap(), Landed::Copied);
     let before = read(&*w.dst, &manifest_key());
     assert!(matches!(
-        land(&w, &w.files),
-        Err(RestoreError::Conflict { shard: 0 })
+        land_as(&w, &w.files, "S2", &|| true),
+        Err(RestoreError::NoDelta { shard: 0, .. })
     ));
     assert_eq!(
         read(&*w.dst, &manifest_key()),

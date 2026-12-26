@@ -5,7 +5,7 @@ docs/specs/stock-switch). plan.py holds the decisions, this file the calls.
 
   switch.py --url http://java-node:9200 SOURCE [--target NAME]
             [--via reindex|snapshot] [--dynamic strict|false]
-            [--replace-source] [--snapshot-repo REPO] [--warm]
+            [--replace-source] [--snapshot-repo REPO] [--warm | --delta]
             [--stop-before-flip] [--resume] [--rollback] [--sample 200]
             [--open-timeout 120]
 
@@ -41,7 +41,10 @@ repository: it sits under their `serverless.snapshots.stock.fs_roots` or
 `s3_roots`. With `--warm`, a first snapshot is taken before the block, so
 the one taken under it is incremental and the block lasts for the files
 written since plus the restore; the first is deleted after the flip, or
-by `--rollback`.
+by `--rollback`. With `--delta` (delta.py) the warm snapshot is also
+restored as the target before the block, and under it the target is
+closed and the blocked snapshot restored into it: members copy only the
+files written since, and a refused delta is restored whole.
 
 Writes through the alias are refused (403, `cluster_block_exception`) from
 step 3 until step 6; a run that stops in between says so. The source is
@@ -69,6 +72,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plan import (AFTER_COPY, META, REINDEX, Refused, alias_actions, differences, marked_mapping,  # noqa: E402
                   plan_refusals, refusals, restore_body, snapshot_name, target_body, templates_matching,
                   warm_snapshot_name)
+from delta import DeltaRefused, land_delta, warm_target  # noqa: E402
 
 
 class Api:
@@ -146,7 +150,7 @@ class Switch:
         a = self.args
         why = refusals(self.src, src, state, plugins, members, a.dynamic)
         why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip, a.via,
-                             a.warm)
+                             a.warm or a.delta)
         templates = [] if a.via == "snapshot" else templates_matching(
             self.target, self.api.get("/_index_template", ok=(200, 404)), self.api.get("/_template", ok=(200, 404)))
         if templates:
@@ -352,6 +356,13 @@ class Switch:
         records it as this tool's: the `--via snapshot` copy."""
         uuid = src["settings"]["index.uuid"]
         name = snapshot_name(self.src, uuid)
+        if self.unrecorded(name, src) and self.taken(name) is None:
+            # A `--delta` warm target an earlier run did not record: only
+            # the warm snapshot is there, so it holds none of the block's.
+            if not self.args.resume:
+                raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
+            self.api.call("DELETE", f"/{q(self.target)}")
+            step(f"unrecorded warm target {self.target} of an earlier run deleted")
         if self.unrecorded(name, src):
             if not self.args.resume:
                 raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
@@ -371,9 +382,16 @@ class Switch:
             step(f"restore of {name} into {self.target} started"
                  + (f", leaving out {', '.join(body['ignore_index_settings'])}"
                     if body["ignore_index_settings"] else ""))
+        self.record_restored(src, was_blocked)
+
+    def record_restored(self, src, was_blocked, watch=None):
+        """Waits for the restore into the target (`restored`, given `watch`)
+        and records the target as this tool's; on a refusal the target,
+        not recorded yet, is deleted."""
+        uuid = src["settings"]["index.uuid"]
         self.ours_made = True
         try:
-            self.restored()
+            self.restored(watch)
             mapping = marked_mapping(src, self.src, uuid, self.args.dynamic, was_blocked)
             self.api.call("PUT", f"/{q(self.target)}/_mapping", mapping)
         except Refused:
@@ -384,10 +402,12 @@ class Switch:
             raise
         step(f"{self.target} restored on a member and recorded")
 
-    def restored(self):
+    def restored(self, watch=None):
         """Waits while the target's copies start; refused once a shard has
         been unassigned and none initializing for --open-timeout seconds,
-        as when the restore failed. A copy that takes long is waited for."""
+        as when the restore failed. A copy that takes long is waited for.
+        `watch`, asked while a shard is unassigned, names a failure that
+        refuses at once (`DeltaRefused`)."""
         idle = time.monotonic()
         while True:
             health = self.api.get(f"/_cluster/health/{q(self.target)}?timeout=5s", ok=(200, 408))
@@ -395,6 +415,8 @@ class Switch:
                 idle = time.monotonic()
             elif health.get("status") in ("green", "yellow") and not health.get("unassigned_shards"):
                 return
+            elif watch and health.get("unassigned_shards") and (why := watch()):
+                raise DeltaRefused(why[:400])
             elif time.monotonic() - idle > self.args.open_timeout:
                 why = self.api.call("GET", "/_cluster/allocation/explain",
                                     {"index": self.target, "shard": 0, "primary": True}, ok=(200, 400))[1]
@@ -414,7 +436,11 @@ class Switch:
             return False
         provided = found.get("settings", {}).get("index.provided_name")
         theirs = src["settings"].get("index.provided_name", self.src)
-        return provided == theirs and self.taken(name) is not None
+        if provided != theirs:
+            return False
+        # Or a `--delta` warm restore not recorded yet: only its snapshot.
+        warm = warm_snapshot_name(self.src, src["settings"]["index.uuid"])
+        return self.taken(name) is not None or self.taken(warm) is not None
 
     def flip(self):
         aliases = self.read_source()[0].get("aliases", {})
@@ -494,10 +520,18 @@ class Switch:
         """`--via snapshot`: block, snapshot, restore, verify, flip."""
         self.fresh_start(src)
         was_blocked = blocked(src["settings"])
-        self.warm(src)
+        if self.args.delta:
+            if not was_blocked:
+                # fresh_start has dropped any target of an earlier run.
+                warm_target(self, src, step)
+        else:
+            self.warm(src)
         self.block()
         try:
-            self.restore(src, was_blocked)
+            if self.args.delta:
+                land_delta(self, src, was_blocked, step)
+            else:
+                self.restore(src, was_blocked)
             self.check_filters(src.get("aliases", {}))
             self.verify()
             if self.args.stop_before_flip:
@@ -523,8 +557,11 @@ def main():
     p.add_argument("--replace-source", action="store_true", help="delete the source in the flip, its name an alias")
     p.add_argument("--snapshot-repo", help="the repository a snapshot of the source goes to: before --replace-source"
                    " deletes it, and the copy itself with --via snapshot")
-    p.add_argument("--warm", action="store_true", help="with --via snapshot, snapshot once before the block so the"
-                   " snapshot under it is incremental")
+    exclusive = p.add_mutually_exclusive_group()
+    exclusive.add_argument("--warm", action="store_true", help="with --via snapshot, snapshot once before the block so the"
+                           " snapshot under it is incremental")
+    exclusive.add_argument("--delta", action="store_true", help="with --via snapshot, restore a warm snapshot as the target"
+                           " before the block, so under it only the files written since are copied")
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--rollback", action="store_true")
