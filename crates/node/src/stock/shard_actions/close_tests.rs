@@ -213,3 +213,15 @@ fn a_close_with_bytes_past_its_end_or_naming_no_shard_is_refused_unread() {
     assert!(message(&refused).contains("names no shard"), "{refused:?}");
     assert!(holds.asked.lock().unwrap().is_empty());
 }
+
+#[test]
+fn a_close_runs_on_its_own_lane_never_on_the_shared_workers() {
+    let lanes = super::lanes();
+    let serving: Vec<_> = lanes
+        .iter()
+        .filter(|lane| lane.actions.iter().any(|a| a == CLOSE_SHARD))
+        .collect();
+    assert_eq!(serving.len(), 1);
+    assert_eq!(serving[0].actions, vec![CLOSE_SHARD.to_owned()]);
+    assert_eq!(serving[0].workers, super::CLOSE_WORKERS);
+}

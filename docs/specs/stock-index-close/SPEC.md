@@ -69,6 +69,7 @@ None. This adds behaviour where a close used to fail outright, with no downside.
 ## Risks and not in this change
 
 - The block check reads the member's applied state with no wait for the request's routed version. Java's manager sends `close[s]` only once every node has applied the state that holds the block, and the member sets its applied state before it acknowledges that state.
-- The verify pass holds a shared transport worker for up to 30 s while writes drain. Writes run on their own lane, so the wait cannot hold up the writes it waits for.
+- The verify pass waits up to 30 s for writes to drain, on a close lane of its own (2 threads). The shared workers carry publications and follower checks, and a write in flight may wait on those, so they are never held by the wait.
+- If this member still holds the block after the coordinator dropped it (a failed close whose block was removed before the member applied that state), the coordinator retries the refused write until the request times out, then fails it with `node_closed_exception`. This is rare and lasts only while the member lags.
 - No `[s][r]` to replicas: a hybrid replica holds no writes of its own.
 - A closed copy answers the gateway allocator as held (from the in-sync ids), with `primary` false because no writer holds it. Java allocates a closed index's primary from any in-sync copy.

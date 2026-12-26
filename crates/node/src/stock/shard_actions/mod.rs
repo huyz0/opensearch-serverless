@@ -318,9 +318,28 @@ pub(crate) fn write_lane(workers: usize, queue: usize) -> Lane {
     }
 }
 
-/// The lanes the shard actions run on: the write lane.
+/// The close lane's threads: a close's verify pass may wait for an
+/// index's writes in flight, so it runs apart from the shared workers,
+/// which carry the publications and follower checks a write in flight may
+/// wait on. The first verify of an index waits for its writes; the others
+/// then find none.
+pub(crate) const CLOSE_WORKERS: usize = 2;
+
+/// The lane `close[s]` runs on, `CLOSE_WORKERS` threads and `queue`
+/// waiting.
+pub(crate) fn close_lane(queue: usize) -> Lane {
+    Lane {
+        // ALLOC: one action name, once a member.
+        actions: vec![close::CLOSE_SHARD.to_owned()],
+        workers: CLOSE_WORKERS,
+        queue,
+        header: None,
+    }
+}
+
+/// The lanes the shard actions run on: the write lane and the close lane.
 pub(crate) fn lanes() -> Vec<Lane> {
-    vec![write_lane(WRITE_WORKERS, WRITE_QUEUE)]
+    vec![write_lane(WRITE_WORKERS, WRITE_QUEUE), close_lane(WRITE_QUEUE)]
 }
 
 /// Adds the shard-level actions' handlers, answering from `shards`, a

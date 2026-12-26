@@ -251,6 +251,7 @@ fn a_copy_of_a_closed_index_opens_nothing_and_opens_again_once_the_index_does() 
 struct Held {
     go: Mutex<bool>,
     let_go: std::sync::Condvar,
+    entered: std::sync::mpsc::SyncSender<()>,
 }
 
 impl Engine for Held {
@@ -265,6 +266,7 @@ impl Engine for Held {
     fn close(&self, _: &ShardId) {}
 
     fn bulk(&self, _: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        let _ = self.entered.try_send(());
         let mut go = self.go.lock().unwrap();
         while !*go {
             go = self.let_go.wait(go).unwrap();
@@ -292,9 +294,11 @@ impl Engine for Held {
 #[test]
 fn the_verify_pass_publishes_only_once_the_writes_in_flight_are_answered() {
     let state = hybrid();
+    let (entered, has_entered) = std::sync::mpsc::sync_channel(1);
     let inner = Arc::new(Held {
         go: Mutex::new(false),
         let_go: std::sync::Condvar::new(),
+        entered,
     });
     let applied: Arc<Mutex<Option<Arc<ClusterState>>>> =
         Arc::new(Mutex::new(Some(Arc::new(state.clone()))));
@@ -317,7 +321,7 @@ fn the_verify_pass_publishes_only_once_the_writes_in_flight_are_answered() {
         let engine = Arc::clone(&engine);
         std::thread::spawn(move || bulk(&engine, "a"))
     };
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    has_entered.recv().unwrap();
     *applied.lock().unwrap() = Some(Arc::new(blocked(&state, "this close")));
     // A write arriving now is refused at once.
     assert!(bulk(&engine, "b").unwrap_err().contains("blocked by [4]"));

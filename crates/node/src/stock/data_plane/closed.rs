@@ -45,9 +45,8 @@ use super::plan::Assigned;
 /// a close puts on an index, before it closes and after.
 pub(crate) const INDEX_CLOSED_BLOCK_ID: i32 = 4;
 
-/// How long the verify pass waits for the writes in flight: Java's
-/// `ReplicationRequest` default timeout is a minute, and the pass holds a
-/// shared transport worker while it waits.
+/// How long the verify pass waits for the writes in flight, on the close
+/// lane's thread: Java's `ReplicationRequest` default timeout is a minute.
 const DRAIN: Duration = Duration::from_secs(30);
 
 /// The state this member applied last, if any.
