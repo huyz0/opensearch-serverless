@@ -46,10 +46,15 @@ pub(super) struct Member {
 }
 
 pub(super) fn member(store: &Arc<Emulator>, id: &str) -> Member {
+    member_as(store, id, &format!("{id}-ephemeral"))
+}
+
+/// As [`member`], its process named `ephemeral`.
+pub(super) fn member_as(store: &Arc<Emulator>, id: &str, ephemeral: &str) -> Member {
     let bucket = Bucket::over(
         config(id),
         Arc::clone(store) as Arc<dyn BlobStore>,
-        (&format!("{id}-ephemeral"), "127.0.0.1:9300"),
+        (ephemeral, "127.0.0.1:9300"),
     )
     .unwrap();
     let holding = Arc::new(AtomicBool::new(true));
@@ -146,7 +151,7 @@ fn get(writers: &Writers, id: &str) -> Result<bool, String> {
         .map_err(|e| format!("{e:?}"))
 }
 
-fn found(writers: &Writers, id: &str) -> bool {
+pub(super) fn found(writers: &Writers, id: &str) -> bool {
     get(writers, id).unwrap()
 }
 

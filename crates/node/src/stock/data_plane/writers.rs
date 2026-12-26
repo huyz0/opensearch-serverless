@@ -492,3 +492,7 @@ mod tests;
 #[cfg(test)]
 #[path = "writers_refresh_tests.rs"]
 mod refresh_tests;
+
+#[cfg(test)]
+#[path = "writers_restart_tests.rs"]
+mod restart_tests;
