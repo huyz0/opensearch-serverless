@@ -72,6 +72,7 @@ pub(crate) struct Running {
     _bucket: Option<(data_plane::Fence, data_plane::Bucket)>,
     driver: driver::Driver,
     committed: Arc<committed::Committed>,
+    client: Arc<Client>,
 }
 
 impl Running {
@@ -92,6 +93,11 @@ impl Running {
             view.applied_version,
             view.applied_uuid.clone(),
         )
+    }
+
+    /// The transport client, for the HTTP front's questions to Java nodes.
+    pub(crate) fn client(&self) -> Arc<Client> {
+        Arc::clone(&self.client)
     }
 
     /// The applied state, for the HTTP front.
@@ -173,6 +179,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     follower.set_state_limit(STATE_LIMIT);
     // ALLOC: the seed hosts, at most MAX_SEEDS, once.
     let seeds: Arc<[String]> = config.seeds.clone().into();
+    let http_client = Arc::clone(&client);
     let driver = driver::Driver::start(
         follower,
         client,
@@ -198,6 +205,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         _bucket: bucket,
         driver,
         committed: shared,
+        client: http_client,
     })
 }
 
@@ -246,7 +254,12 @@ impl Profile for Member {
                 return ExitCode::FAILURE;
             }
         };
-        let http = match rest::serve(settings, running.committed()) {
+        let http = match rest::serve(
+            settings,
+            running.committed(),
+            &config.id,
+            Arc::new(rest::OverTransport(running.client())),
+        ) {
             Ok(http) => http,
             // HTTP is an extra on a member: one that cannot listen still
             // follows its cluster, as it did before it served any.

@@ -219,6 +219,7 @@ src/security_route.rs	new		the security configuration API over five document set
 src/security_setting.rs	new		serverless.security.enabled
 src/writer/tenancy.rs	new		the billing settings of an index in its descriptor: bucket group, cost tier and cost budget, read when a writer opens a shard of it
 src/plugin_proxy.rs	new		the proxy of requests for plugins not ported to a Java node (ADR 0046); the Java shell runs those plugins itself
+src/plugin_proxy/relay.rs	new		the HTTP relay of a request to a Java node and its answer back, shared by the plugin proxy and the stock member's forwarding
 src/boot/retire.rs	new		retiring a node on a stop signal: the shell leaves its lease to lapse
 src/writer/retire.rs	new		publishing and giving back every held shard when the node stops
 src/search_slots.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/search/SearchAdmission.java@feature/serverlessshell	a bounded gate of search permits: a fair share while full, a bounded wait for a tenant over it, a level-2 lane, overflow runners instead of refusals
@@ -1575,3 +1576,7 @@ src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only whi
 src/stock/data_plane/gateway.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShardsBatch.java@3.10.0	the gateway allocator's started shards and shard store questions, one-shard and batch, answered from the applied state's in-sync ids and the writer's held shards; a bucket copy lists no files, where the Java reads its local shard state and store
 src/stock/data_plane/gateway_tests.rs	new		tests of the gateway answers: in-sync ids, primary where the writer holds, held nowhere, each shard once, empty listings
 src/stock/data_plane/refresh.rs	new		how often a stock member's copy whose writer is elsewhere reads its commit again, from index.refresh_interval
+src/stock/rest/forward.rs	new		the member forwards what it does not answer to a Java node over the shared relay; the Java has no such node
+src/stock/rest/upstreams.rs	new		where the member forwards: each Java node's HTTP publish address and plugins, asked over transport on a change of nodes
+src/stock/rest/upstreams_tests.rs	new		tests of learning the upstreams and the watcher
+src/stock/rest/forward_tests.rs	new		tests of the relay to a Java node: passthrough, refusals, bounds, no replay

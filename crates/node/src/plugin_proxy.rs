@@ -7,13 +7,13 @@
 //! through one small buffer, makes no object-store request, and is off unless
 //! an upstream is set.
 
-use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use oss_rest::{Exception, Length, Request, Response, RestError, Router};
-use ureq::http;
+use oss_rest::{Exception, Request, Response, RestError, Router};
+
+pub(crate) mod relay;
 
 /// The prefixes of the plugins whose endpoints live only in the Java shell.
 pub const PLUGIN_PREFIXES: [&str; 4] = [
@@ -25,48 +25,6 @@ pub const PLUGIN_PREFIXES: [&str; 4] = [
 
 /// How long an upstream that refused a connect is skipped.
 const SKIP_MILLIS: i64 = 5_000;
-/// The bytes copied from an upstream's answer at a time.
-const CHUNK: usize = 16 << 10;
-/// Headers never forwarded, in either direction.
-const HOP_BY_HOP: [&str; 8] = [
-    "connection",
-    "keep-alive",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "host",
-    "content-length",
-];
-
-/// Headers naming the client's address that a Java node may trust from a
-/// listed internal proxy (`xff.remoteIpHeader`), plus this node's own
-/// `X-Forwarded-Host` and `X-Forwarded-Proto`, which are set after the
-/// client's are dropped.
-const ADDRESS_HEADERS: [&str; 9] = [
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-    "x-real-ip",
-    "forwarded",
-    "true-client-ip",
-    "x-client-ip",
-    "x-cluster-client-ip",
-    "cf-connecting-ip",
-];
-
-/// Whether a client header could tell a Java node something this node cannot
-/// vouch for: a client address, or a proxy identity under the documented
-/// `x-proxy-` names. Stock trusts a proxy identity only once the address
-/// header from a listed internal proxy is present, so dropping the address
-/// headers is what disables it; the `x-proxy-` rule is defence in depth for
-/// the default names.
-fn forgeable(lower: &str) -> bool {
-    lower.starts_with("x-proxy-")
-        || lower.starts_with("x-original-forwarded")
-        || ADDRESS_HEADERS.contains(&lower)
-}
-
 /// What the proxy is set with.
 #[derive(Debug, Clone)]
 pub struct ProxySettings {
@@ -113,18 +71,7 @@ impl PluginProxy {
                 down_until: AtomicI64::new(0),
             });
         }
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_idle_connections(0)
-            .user_agent(ureq::config::AutoHeaderValue::None)
-            .accept(ureq::config::AutoHeaderValue::None)
-            .accept_encoding(ureq::config::AutoHeaderValue::None)
-            .timeout_connect(Some(settings.timeout))
-            .timeout_recv_response(Some(settings.timeout))
-            .timeout_per_read(Some(settings.timeout))
-            .build()
-            .into();
+        let agent = relay::agent(settings.timeout, settings.timeout);
         Ok(Self {
             agent,
             upstreams,
@@ -183,205 +130,43 @@ impl PluginProxy {
             return Err(RestError::too_large());
         }
         // ALLOC: one chunk buffer a proxied request, CHUNK bytes, reserved first.
-        req.body().reserve(CHUNK)?;
-        let mut chunk = vec![0u8; CHUNK];
+        req.body().reserve(relay::CHUNK)?;
+        let mut chunk = vec![0u8; relay::CHUNK];
         let mut last = None;
         for i in self.order() {
             let upstream = &self.upstreams[i];
-            match self.call(upstream, req, declared) {
-                Ok(answer) => return relay(answer, resp, &mut chunk),
-                Err(Failed::Connect(e)) if req.body().bytes_read() == 0 => {
+            match relay::send(
+                &self.agent,
+                &upstream.base,
+                req,
+                declared,
+                self.max_request_bytes,
+            ) {
+                Ok(answer) => return relay::relay(answer, resp, &mut chunk),
+                Err(relay::Failed::Connect(e)) if req.body().bytes_read() == 0 => {
                     upstream.down_until.store(
                         self.now_millis().saturating_add(SKIP_MILLIS),
                         Ordering::Relaxed,
                     );
                     last = Some(e);
                 }
-                Err(Failed::Connect(e) | Failed::Other(e)) => return Err(bad_gateway(&e)),
-                Err(Failed::TooLarge) => return Err(RestError::too_large()),
-                Err(Failed::Timeout) => return Err(timed_out()),
+                Err(relay::Failed::Connect(e) | relay::Failed::Other(e)) => {
+                    return Err(bad_gateway(&e));
+                }
+                Err(relay::Failed::TooLarge) => return Err(RestError::too_large()),
+                Err(relay::Failed::Target(e)) => {
+                    return Err(RestError::exception(
+                        400,
+                        Exception::new("illegal_argument_exception", e),
+                    ));
+                }
+                Err(relay::Failed::Timeout) => return Err(timed_out()),
             }
         }
         Err(bad_gateway(
             &last.unwrap_or_else(|| "no upstream".to_owned()),
         ))
     }
-
-    fn call(
-        &self,
-        upstream: &Upstream,
-        req: &mut Request<'_>,
-        declared: Option<u64>,
-    ) -> Result<http::Response<ureq::Body>, Failed> {
-        let query = req.raw_query();
-        let target = if query.is_empty() {
-            format!("{}{}", upstream.base, req.raw_path())
-        } else {
-            format!("{}{}?{query}", upstream.base, req.raw_path())
-        };
-        let mut builder = http::Request::builder()
-            .method(req.method().as_str())
-            .uri(target);
-        let mut connection_named: Vec<String> = Vec::new();
-        for (name, value) in req.headers() {
-            if name.eq_ignore_ascii_case("connection") {
-                connection_named.extend(value.split(',').map(|t| t.trim().to_ascii_lowercase()));
-            }
-        }
-        for (name, value) in req.headers() {
-            let lower = name.to_ascii_lowercase();
-            if HOP_BY_HOP.contains(&lower.as_str())
-                || lower.starts_with("proxy-")
-                || connection_named.contains(&lower)
-                || forgeable(&lower)
-            {
-                continue;
-            }
-            builder = builder.header(name, value);
-        }
-        if let Some(host) = req.header("host") {
-            builder = builder.header("x-forwarded-host", host);
-        }
-        builder = builder.header("x-forwarded-proto", "http");
-        if let Some(n) = declared {
-            builder = builder.header("content-length", n);
-        }
-        let mut reader = BodyReader {
-            body: req.body(),
-            left: self.max_request_bytes,
-            over: false,
-            carry: Vec::new(),
-        };
-        let request = builder
-            .body(ureq::SendBody::from_reader(&mut reader))
-            .map_err(|e| Failed::Other(e.to_string()))?;
-        match self.agent.run(request) {
-            Ok(answer) => Ok(answer),
-            Err(_) if reader.over => Err(Failed::TooLarge),
-            Err(e) => Err(classify(&e)),
-        }
-    }
-}
-
-enum Failed {
-    /// Nothing was sent: the next upstream may be tried.
-    Connect(String),
-    Timeout,
-    TooLarge,
-    Other(String),
-}
-
-fn classify(e: &ureq::Error) -> Failed {
-    use io::ErrorKind::{AddrNotAvailable, ConnectionRefused, NotFound};
-    use ureq::Timeout::{Connect, Resolve};
-    match e {
-        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => Failed::Connect(e.to_string()),
-        ureq::Error::Timeout(Connect | Resolve) => Failed::Connect(e.to_string()),
-        ureq::Error::Timeout(_) => Failed::Timeout,
-        ureq::Error::Io(io)
-            if matches!(io.kind(), ConnectionRefused | NotFound | AddrNotAvailable) =>
-        {
-            Failed::Connect(e.to_string())
-        }
-        other => Failed::Other(other.to_string()),
-    }
-}
-
-/// A request body as a reader, refusing a body past its limit.
-struct BodyReader<'b, 'a> {
-    body: &'b mut oss_rest::Body<'a>,
-    left: u64,
-    over: bool,
-    /// What of the last chunk the caller's buffer had no room for.
-    carry: Vec<u8>,
-}
-
-impl Read for BodyReader<'_, '_> {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if self.carry.is_empty() {
-            let chunk = self
-                .body
-                .next_chunk()
-                .map_err(|e| io::Error::other(format!("{e:?}")))?;
-            let Some(chunk) = chunk else { return Ok(0) };
-            let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
-            if len > self.left {
-                self.over = true;
-                return Err(io::Error::other("the request body is over the limit"));
-            }
-            self.left = self.left.saturating_sub(len);
-            // ALLOC: at most one body chunk, the body buffer's size.
-            self.carry.extend_from_slice(chunk);
-        }
-        let n = self.carry.len().min(out.len());
-        out[..n].copy_from_slice(&self.carry[..n]);
-        self.carry.drain(..n);
-        Ok(n)
-    }
-}
-
-/// Writes the upstream's answer to the client: its status and headers, then
-/// its body a chunk at a time.
-fn relay(
-    answer: http::Response<ureq::Body>,
-    resp: &mut Response<'_>,
-    chunk: &mut [u8],
-) -> Result<(), RestError> {
-    let (parts, mut body) = answer.into_parts();
-    let mut content_type = None;
-    // ALLOC: one entry a header of the answer, bounded by the upstream's head limit.
-    let mut headers: Vec<(String, String)> = Vec::new();
-    let named: Vec<String> = parts
-        .headers
-        .get_all("connection")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(|t| t.trim().to_ascii_lowercase())
-        .collect();
-    for (name, value) in &parts.headers {
-        let lower = name.as_str();
-        let Ok(value) = value.to_str() else { continue };
-        if HOP_BY_HOP.contains(&lower)
-            || lower.starts_with("proxy-")
-            || named.iter().any(|n| n == lower)
-        {
-            continue;
-        }
-        if value.contains(['\r', '\n']) {
-            continue;
-        }
-        if lower == "content-type" {
-            content_type = Some(value.to_owned());
-        } else {
-            headers.push((lower.to_owned(), value.to_owned()));
-        }
-    }
-    let length = parts
-        .headers
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or(Length::Chunked, Length::Known);
-    let slice: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .collect();
-    let mut out = resp.start(
-        parts.status.as_u16(),
-        content_type.as_deref(),
-        length,
-        &slice,
-    )?;
-    let mut reader = body.as_reader();
-    loop {
-        let n = reader.read(chunk).map_err(RestError::from)?;
-        if n == 0 {
-            break;
-        }
-        out.write_all(&chunk[..n]).map_err(RestError::from)?;
-    }
-    out.finish()
 }
 
 /// `raw` as an origin: `http(s)://host[:port]`, nothing after, no userinfo.

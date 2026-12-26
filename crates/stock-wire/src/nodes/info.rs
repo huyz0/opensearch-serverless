@@ -35,6 +35,23 @@ pub struct Build {
 }
 
 impl Build {
+    /// `readBuild`.
+    ///
+    /// # Errors
+    ///
+    /// As the stream reads.
+    pub fn read(input: &mut oss_transport::stream::Input<'_>) -> Result<Self, Error> {
+        const WHAT: &str = "a build";
+        Ok(Self {
+            distribution: input.string(WHAT)?,
+            kind: input.string(WHAT)?,
+            hash: input.string(WHAT)?,
+            date: input.string(WHAT)?,
+            snapshot: input.bool(WHAT)?,
+            version: input.string(WHAT)?,
+        })
+    }
+
     /// `writeBuild`.
     ///
     /// # Errors

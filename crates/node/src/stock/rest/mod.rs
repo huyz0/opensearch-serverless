@@ -4,6 +4,7 @@
 //! forwards every other request to a Java node, so a client sees the
 //! cluster's own answers through it.
 
+mod forward;
 pub(crate) mod health;
 mod java_order;
 mod json;
@@ -11,6 +12,7 @@ mod listen;
 mod params;
 mod resolve;
 mod state;
+mod upstreams;
 mod view;
 
 use std::sync::Arc;
@@ -22,6 +24,7 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 use super::committed::Committed;
 
 pub(crate) use listen::serve;
+pub(crate) use upstreams::OverTransport;
 
 /// The `Content-Type` of a JSON answer, as Java sends it.
 const JSON: &str = "application/json; charset=UTF-8";
@@ -49,14 +52,21 @@ pub(crate) struct Front {
     pub(crate) committed: Arc<Committed>,
     pub(crate) forward: Arc<dyn Forward>,
     pub(crate) waiters: Waiters,
+    /// What the Java nodes said about themselves.
+    pub(crate) upstreams: Arc<upstreams::Upstreams>,
+    /// Whether the listener is on a loopback address.
+    pub(crate) loopback: bool,
 }
 
-/// The local reads that may wait at once. A wait holds an HTTP worker for
-/// its timeout, so they are bounded below the worker count: past the bound
-/// a waiting read is refused with 429 rather than starving every request.
+/// The requests of one kind that may hold an HTTP worker at once: local
+/// reads that wait, or forwarded requests (which wait on a Java node). Each
+/// holds its worker until it answers, so each kind is bounded below the
+/// worker count: past the bound one is refused with 429 rather than
+/// starving every request.
 pub(crate) struct Waiters {
     held: AtomicUsize,
     max: usize,
+    what: &'static str,
 }
 
 /// One held wait, given back on drop.
@@ -69,11 +79,17 @@ impl Drop for Permit<'_> {
 }
 
 impl Waiters {
-    /// At most `max` waits at once.
+    /// At most `max` waiting local reads at once.
     pub(crate) fn new(max: usize) -> Self {
+        Self::named(max, "waiting local reads")
+    }
+
+    /// At most `max` of `what` at once.
+    pub(crate) fn named(max: usize, what: &'static str) -> Self {
         Self {
             held: AtomicUsize::new(0),
             max,
+            what,
         }
     }
 
@@ -95,8 +111,8 @@ impl Waiters {
                 oss_rest::Exception::new(
                     "rejected_execution_exception",
                     format!(
-                        "this node already holds {} waiting local reads; retry, or wait with a shorter timeout",
-                        self.max
+                        "this node already holds {} {}; retry, or wait with a shorter timeout",
+                        self.max, self.what
                     ),
                 ),
             )),
@@ -105,8 +121,27 @@ impl Waiters {
 }
 
 impl Front {
+    /// Whether a local read is answered here rather than forwarded: not
+    /// when the cluster runs the security plugin, which must judge every
+    /// request; and, until the Java nodes have said whether it does, only
+    /// on a loopback listener.
+    ///
+    /// # Errors
+    ///
+    /// A named 503 off loopback while that is not known.
+    fn native(&self) -> Result<bool, RestError> {
+        match self.upstreams.known() {
+            Some(known) if known.security => Ok(false),
+            Some(known) if known.checked => Ok(true),
+            _ if self.loopback => Ok(true),
+            _ => Err(forward::unavailable(
+                "this node does not know yet whether the cluster runs the security plugin; retry shortly",
+            )),
+        }
+    }
+
     fn health(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        if !params::local(req)? {
+        if !self.native()? || !params::local(req)? {
             return self.forward.forward(req, resp);
         }
         let ask = health::Ask::read(req)?;
@@ -115,7 +150,7 @@ impl Front {
     }
 
     fn state(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        if !params::local(req)? {
+        if !self.native()? || !params::local(req)? {
             return self.forward.forward(req, resp);
         }
         let ask = state::Ask::read(req)?;
@@ -124,8 +159,9 @@ impl Front {
     }
 }
 
-/// The member's routes. Each native route takes its parameters only once
-/// it knows it answers; a forwarded request is checked by the Java node.
+/// The member's routes: the local reads, and every other request forwarded.
+/// Each native route takes its parameters only once it knows it answers; a
+/// forwarded request is checked by the Java node.
 ///
 /// # Errors
 ///
@@ -154,7 +190,12 @@ pub(crate) fn router(front: &Arc<Front>) -> Result<Router, RouteError> {
             move |req: &mut Request<'_>, resp: &mut Response<'_>| front.state(req, resp),
         )?;
     }
-    Ok(router)
+    let front = Arc::clone(front);
+    Ok(
+        router.with_fallback(move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+            front.forward.forward(req, resp)
+        }),
+    )
 }
 
 #[cfg(test)]

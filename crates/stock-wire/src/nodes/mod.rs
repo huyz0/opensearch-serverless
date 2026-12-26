@@ -5,18 +5,21 @@
 //! cluster info service's disk poll out to every node as one per-node
 //! request each (`cluster:monitor/nodes/info[n]` and so on). The requests
 //! are read and written; the responses are only written, since this node
-//! answers them and never asks. A response carries what this node can say
+//! answers them, except a Java node's `http` and `plugins` info, which a
+//! member asks for to find where to forward HTTP requests (`peer`). A response carries what this node can say
 //! truthfully and leaves the rest absent, as stock leaves out a metric it
 //! was not asked for.
 
 pub mod indices;
 pub mod info;
+pub mod peer;
 pub mod request;
 pub mod stats;
 pub mod usage;
 
 pub use indices::{Level, NodeIndicesStats, StatusCounters};
 pub use info::{Build, NodeInfo, OsInfo, ProcessInfo, TransportInfo};
+pub use peer::{HttpInfo, PeerInfo, PluginInfo, PluginsAndModules};
 pub use request::{
     HotThreadsRequest, NodesHeader, NodesInfoRequest, NodesStatsRequest, NodesUsageRequest,
 };

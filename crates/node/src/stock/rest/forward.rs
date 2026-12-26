@@ -1,0 +1,179 @@
+//! Forwarding a request the member does not answer to a Java node over
+//! HTTP, through the relay the plugin proxy uses, and the Java node's answer
+//! back unchanged: the cluster's own REST layer, plugins and security
+//! included, sees the request as a client sent it.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use oss_rest::{Exception, Request, Response, RestError};
+
+use super::upstreams::Upstreams;
+use super::{Forward, Waiters};
+use crate::plugin_proxy::relay::{self, Failed};
+
+/// The wait for the answer's head and for each read after. A Java request
+/// that waits (`wait_for_*`, a long `timeout`) holds its answer back this
+/// long at most.
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(300);
+/// The wait for a connect: a node that does not take one this soon is
+/// passed over, and skipped for [`SKIP`].
+const CONNECT: Duration = Duration::from_secs(3);
+/// How long a node that did not take a connect is tried only after the
+/// others.
+const SKIP: Duration = Duration::from_secs(5);
+
+/// Forwards to the Java nodes [`Upstreams`] knows.
+pub(crate) struct Relay {
+    upstreams: Arc<Upstreams>,
+    agent: ureq::Agent,
+    in_flight: Waiters,
+    /// Until when each node that refused a connect is tried last.
+    down: Mutex<BTreeMap<String, Instant>>,
+}
+
+impl Relay {
+    /// A relay over `upstreams`, forwarding at most `max_in_flight`
+    /// requests at once.
+    pub(crate) fn new(upstreams: Arc<Upstreams>, max_in_flight: usize) -> Self {
+        Self {
+            upstreams,
+            agent: relay::agent(CONNECT, TIMEOUT),
+            in_flight: Waiters::named(max_in_flight, "forwarded requests"),
+            down: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// As [`Relay::new`], waiting `timeout` for an answer.
+    #[cfg(test)]
+    pub(crate) fn waiting(
+        upstreams: Arc<Upstreams>,
+        max_in_flight: usize,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            agent: relay::agent(CONNECT, timeout),
+            ..Self::new(upstreams, max_in_flight)
+        }
+    }
+
+    /// The bases in the order to try: the next in turn first, those that
+    /// recently refused a connect last.
+    fn order<'k>(&self, bases: &'k [String]) -> Vec<&'k str> {
+        let n = bases.len();
+        let first = self.upstreams.turn().checked_rem(n).unwrap_or(0);
+        let now = Instant::now();
+        let mut down = self.down.lock().unwrap_or_else(PoisonError::into_inner);
+        down.retain(|_, until| *until > now);
+        // ALLOC: one entry a Java node serving HTTP, a forwarded request.
+        let (mut up, late): (Vec<&str>, Vec<&str>) = (0..n)
+            .map(|i| bases[first.saturating_add(i).checked_rem(n).unwrap_or(0)].as_str())
+            .partition(|base| !down.contains_key(*base));
+        up.extend(late);
+        up
+    }
+
+    fn passed_over(&self, base: &str) {
+        let until = super::deadline(SKIP);
+        // ALLOC: one entry a node that refused a connect, pruned once past.
+        self.down
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(base.to_owned(), until);
+    }
+}
+
+impl Forward for Relay {
+    fn forward(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let known = self.upstreams.known().ok_or_else(|| {
+            unavailable("no Java node has said where it serves HTTP yet; retry shortly")
+        })?;
+        if known.bases.is_empty() {
+            return Err(unavailable("no Java node of the cluster serves HTTP"));
+        }
+        check_target(req.raw_path(), req.raw_query())?;
+        let _permit = self.in_flight.hold()?;
+        let declared = req.body().declared_length();
+        if declared.is_some_and(|n| n > known.max_body) {
+            return Err(RestError::too_large());
+        }
+        // ALLOC: one chunk buffer a forwarded request, CHUNK bytes, reserved first.
+        req.body().reserve(relay::CHUNK)?;
+        let mut chunk = vec![0u8; relay::CHUNK];
+        let mut last = String::new();
+        for base in self.order(&known.bases) {
+            match relay::send(&self.agent, base, req, declared, known.max_body) {
+                Ok(answer) => return relay::relay(answer, resp, &mut chunk),
+                // Nothing was sent: the next node may take it.
+                Err(Failed::Connect(e)) if req.body().bytes_read() == 0 => {
+                    self.passed_over(base);
+                    last = e;
+                }
+                Err(Failed::Connect(e) | Failed::Other(e)) => {
+                    return Err(bad_gateway(&e));
+                }
+                Err(Failed::Target(e)) => {
+                    return Err(RestError::exception(
+                        400,
+                        Exception::new("illegal_argument_exception", e),
+                    ));
+                }
+                Err(Failed::TooLarge) => return Err(RestError::too_large()),
+                Err(Failed::Timeout) => {
+                    return Err(RestError::exception(
+                        504,
+                        Exception::new(
+                            "stock_forward_timeout_exception",
+                            "the Java node did not answer in time",
+                        ),
+                    ));
+                }
+            }
+        }
+        Err(unavailable(&format!(
+            "no Java node took the request: {last}"
+        )))
+    }
+}
+
+/// Refuses a path or query with control characters, which could split the
+/// request sent on. Every other target goes to the Java node as sent: it
+/// is the cluster's own REST layer, and judges the path itself.
+fn check_target(path: &str, query: &str) -> Result<(), RestError> {
+    let control = |s: &str| s.bytes().any(|b| b < 0x20 || b == 0x7f);
+    if control(path) || control(query) {
+        return Err(RestError::exception(
+            400,
+            Exception::new(
+                "illegal_argument_exception",
+                "the request target holds control characters",
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The named 503 for a request no Java node can take now.
+pub(crate) fn unavailable(why: &str) -> RestError {
+    // ALLOC: error path; one message.
+    RestError::exception(
+        503,
+        Exception::new("stock_forward_unavailable_exception", why.to_owned()),
+    )
+}
+
+fn bad_gateway(why: &str) -> RestError {
+    // ALLOC: error path; one message.
+    RestError::exception(
+        502,
+        Exception::new(
+            "stock_forward_failed_exception",
+            format!("forwarding to the Java node failed: {why}"),
+        ),
+    )
+}
+
+#[cfg(test)]
+#[path = "forward_tests.rs"]
+mod tests;
