@@ -322,7 +322,9 @@ fn spread(
     let mut sink = Spread {
         dir,
         members,
-        at: first,
+        // A whole-blob GET streams from the blob's first byte, whatever
+        // offset the first file starts at.
+        at: if range == ByteRange::Full { 0 } else { first },
         next: 0,
         out: None,
         failed: None,
@@ -404,7 +406,13 @@ impl ChunkSink for Spread<'_> {
                 continue;
             }
             if self.out.is_none() {
-                match self.dir.create_output(&m.name) {
+                // A file of known length is created at that length: a memory
+                // directory then holds it once, never a grown buffer and a copy.
+                let created = match m.length {
+                    Some(len) => self.dir.create_output_sized(&m.name, len),
+                    None => self.dir.create_output(&m.name),
+                };
+                match created {
                     Ok(out) => self.out = Some(out),
                     Err(e) => {
                         // ALLOC: error path; one message.

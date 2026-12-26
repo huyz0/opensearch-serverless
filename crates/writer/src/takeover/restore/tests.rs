@@ -189,3 +189,61 @@ fn reading_by_runs_refuses_a_file_of_unknown_length_before_any_read() {
     );
     assert_eq!(st.meter().total(), before, "nothing read");
 }
+
+/// A memory directory that remembers the length each sized file was
+/// created with.
+#[derive(Default)]
+struct Sizes {
+    dir: ByteBuffersDirectory,
+    // ALLOC: test data, one entry a file.
+    sized: std::sync::Mutex<Vec<(String, u64)>>,
+}
+
+impl Directory for Sizes {
+    fn list_all(&self) -> lucene_store::Result<Vec<String>> {
+        self.dir.list_all()
+    }
+    fn open(&self, name: &str) -> lucene_store::Result<lucene_store::Input> {
+        self.dir.open(name)
+    }
+    fn create_output(&self, name: &str) -> lucene_store::Result<FsIndexOutput> {
+        self.dir.create_output(name)
+    }
+    fn create_output_sized(&self, name: &str, len: u64) -> lucene_store::Result<FsIndexOutput> {
+        if let Ok(mut sized) = self.sized.lock() {
+            // ALLOC: test data, one name.
+            sized.push((name.to_owned(), len));
+        }
+        self.dir.create_output_sized(name, len)
+    }
+    fn sync(&self, names: &[String]) -> lucene_store::Result<()> {
+        self.dir.sync(names)
+    }
+    fn rename(&self, source: &str, dest: &str) -> lucene_store::Result<()> {
+        self.dir.rename(source, dest)
+    }
+    fn delete_file(&self, name: &str) -> lucene_store::Result<()> {
+        self.dir.delete_file(name)
+    }
+    fn sync_meta_data(&self) -> lucene_store::Result<()> {
+        self.dir.sync_meta_data()
+    }
+    fn obtain_lock(&self, name: &str) -> lucene_store::Result<Box<dyn lucene_store::Lock>> {
+        self.dir.obtain_lock(name)
+    }
+}
+
+#[test]
+fn a_file_of_known_length_is_created_at_that_length() {
+    // A memory directory then holds each file once, not a grown buffer and
+    // its copy.
+    let st = store_with("blob", &pattern(20));
+    let dir = Sizes::default();
+    let members = [member("a", 2, Some(4)), member("b", 8, None)];
+    spread(&st, "blob", &members, &dir, &mut [0u8; 3]).expect("spread");
+    // ALLOC: test data, one name.
+    let expected = [("a".to_owned(), 4)];
+    assert_eq!(*dir.sized.lock().expect("sizes"), expected);
+    assert_eq!(file(&dir.dir, "a"), [2, 3, 4, 5]);
+    assert_eq!(file(&dir.dir, "b"), pattern(20).get(8..).expect("tail"));
+}
