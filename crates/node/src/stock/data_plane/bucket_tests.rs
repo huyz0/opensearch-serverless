@@ -251,3 +251,36 @@ fn a_members_lease_tick_reads_the_fleet_once_a_period() {
     assert_eq!(store.meter().total(), asked);
     std::fs::remove_dir_all(dir).ok();
 }
+
+// docs/specs/stock-ebs AC-7
+#[test]
+fn each_renewal_reports_whether_the_replica_takes_appends() {
+    let store = emulator();
+    let dir = copy_dir("flag");
+    let bucket = over(&store, member_config(ID, Some(dir.as_path())), EPHEMERAL);
+    let replica = Arc::new(
+        oss_quorum_log::QuorumReplica::open(Box::new(
+            oss_quorum_log::FsDisk::new(dir.join("journal")).unwrap(),
+        ))
+        .unwrap(),
+    );
+    let slot = crate::quorum_replica::ReplicaSlot::serving(replica);
+    let lease = bucket
+        .lease(
+            Box::new(|_| {}),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+        .advertising(Arc::clone(&slot));
+    let (enrolled, _) = stored(&bucket);
+    assert!(!enrolled.quorum, "enrolled before the replica opened");
+    let mut now = Instant::now();
+    let mut renew = || {
+        now += bucket.config.renew_every() * 2;
+        lease.renew_if_due(now);
+        stored(&bucket).0.quorum
+    };
+    assert!(renew(), "open: peers may pick it");
+    slot.leave();
+    assert!(!renew(), "leaving: no writer picks it again");
+    std::fs::remove_dir_all(dir).ok();
+}

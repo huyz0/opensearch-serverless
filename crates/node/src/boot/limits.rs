@@ -17,7 +17,7 @@ pub(crate) const INCARNATION_WINDOW: Duration = Duration::from_secs(600);
 /// how long its nonce is remembered. At least the copy confirm deadline cap,
 /// so a copy ask waiting in a holder's queue within its own deadline is not
 /// refused as too old under a short lease.
-pub(super) fn auth_window_millis(lease_ttl_millis: i64) -> i64 {
+pub(crate) fn auth_window_millis(lease_ttl_millis: i64) -> i64 {
     lease_ttl_millis.max(crate::copies_setting::MAX_CONFIRM_TIMEOUT_MILLIS)
 }
 

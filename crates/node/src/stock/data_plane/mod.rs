@@ -26,6 +26,8 @@ mod restore;
 pub(crate) use restore::{Restoring, Sources, StillThere};
 mod search;
 mod settled;
+mod signed;
+pub(crate) use signed::Signed;
 mod stats;
 pub(crate) use settled::Settled;
 mod writers;

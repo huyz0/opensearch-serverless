@@ -1478,6 +1478,7 @@ src/boot/config/local_copy/state_role/tests.rs	new		tests of the state role node
 src/cluster_owner/send.rs	new		the call a forward makes to a shard owner and the transport's, split from cluster_owner.rs
 src/profile/mod.rs	new		the coordination seam: which coordination a node runs, chosen once at start (ADR 0218)
 src/profile/tests.rs	new		tests of the coordination seam
+src/stock/ebs_member_tests.rs	new		tests of a member serving ebs started whole: its quorum log replica answers signed writers on its transport and reopens after a stop
 src/stock/mod.rs	new		the stock member profile: binds the transport with the coordination actions and starts the follower's thread; the Java's Node.start for a node with no role
 src/stock/config.rs	new		the member's configuration from node settings; the Java reads cluster.name, node.name, transport.port and discovery.seed_hosts from opensearch.yml
 src/stock/driver.rs	new		the thread owning the sans-IO Zen2 follower: transport calls, connects and the clock; the Java runs Coordinator on its generic threadpool
@@ -1579,6 +1580,8 @@ src/stock/data_plane/writers_stats_tests.rs	new		tests of a stock member's copy 
 src/stock/data_plane/writers_open_tests.rs	new		tests of the copies a stock member's engine refuses to open, by name
 src/stock/data_plane/zones.rs	new		why an ebs copy does not open on a stock member: fewer than three zones serving ebs, or no quorum log; Java has no ebs mode
 src/stock/data_plane/zones_tests.rs	new		tests of the ebs zone check: zones counted, attribute from awareness, Java nodes left out
+src/stock/data_plane/signed.rs	new		the signed serverless actions a stock member serving ebs answers (its quorum log replica, on its own lane); Java has no ebs mode
+src/stock/data_plane/signed_tests.rs	new		tests of the member's replica over its stock transport: signed writers answered, another secret refused
 src/stock/data_plane/fence.rs	new		when a stock member renews its bucket node lease: only while it follows a manager whose applied state lists it; lets go of its shards otherwise
 src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only while listed and following, let go once, revoked leases
 src/stock/data_plane/gateway.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShardsBatch.java@3.10.0	the gateway allocator's started shards and shard store questions, one-shard and batch, answered from the applied state's in-sync ids and the writer's held shards; a bucket copy lists no files, where the Java reads its local shard state and store
