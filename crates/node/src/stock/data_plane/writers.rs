@@ -160,6 +160,7 @@ impl Writers {
         stand(&role, bucket, holding);
         let searcher = Searcher::build(&node, &bucket.registers, store, &budget)?;
         let _ = role.set_commit_sink(searcher.sink());
+        searcher.open_empty_for(&role);
         let publish = PublishTimer::spawn(Arc::clone(&role), node.publish_every);
         let records: Arc<dyn BlobStore> = Arc::clone(store);
         Ok(Self {

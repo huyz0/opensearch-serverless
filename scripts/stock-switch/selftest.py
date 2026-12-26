@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Offline checks of switch.py's plan: refusals, the target's body, the
+alias flip and the sample comparison (docs/specs/stock-switch)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plan as switch  # noqa: E402,N813
+
+
+def check(what, got, want):
+    if got != want:
+        sys.exit(f"selftest: {what}: got {got!r}, want {want!r}")
+
+
+def source(settings=None, mappings=None):
+    base = {"index.number_of_shards": "2", "index.uuid": "u1", "index.number_of_replicas": "1"}
+    base.update(settings or {})
+    return {"settings": base, "mappings": mappings or {"dynamic": "strict", "properties": {"k": {"type": "keyword"}}}}
+
+
+OPEN = {"state": "open", "routing_num_shards": 8}
+
+
+def why(src, name="logs", state=OPEN, plugins=(), members=("rust-1",), dynamic=None):
+    return switch.refusals(name, src, state, set(plugins), list(members), dynamic)
+
+
+def refusals():
+    check("plain", why(source()), [])
+    check("closed", why(source(), state={"state": "close"}), ["the index is closed"])
+    check("data stream", len(why(source(), name=".ds-logs-000001")), 2)
+    check("hidden", why(source({"index.hidden": "true"})), ["a hidden or system index"])
+    check("moved", why(source({switch.MARKER: "true"})), ["already a serverless index"])
+    off = why(source(mappings={"dynamic": "strict", "_source": {"enabled": False}}))
+    check("source off", off, ["_source is disabled, so there is nothing to copy from"])
+    some = why(source(mappings={"dynamic": "strict", "_source": {"excludes": ["x"]}}))
+    check("source filtered", some, ["_source keeps only some fields, so a copy would lose the others"])
+    dyn = why(source(mappings={"properties": {"o": {"properties": {"a": {"type": "long"}}}}}))
+    check("dynamic root", dyn[0].startswith("dynamic mapping at <root>"), True)
+    inner = {"dynamic": "false", "properties": {"o": {"dynamic": True, "properties": {}}}}
+    check("dynamic inner", why(source(mappings=inner))[0].startswith("dynamic mapping at o "), True)
+    check("dynamic chosen", why(source(mappings=inner), dynamic="strict"), [])
+    check("partition", why(source({"index.routing_partition_size": "2"})), ["index.routing_partition_size above 1"])
+    check("sort", why(source({"index.sort.field": "k", "index.sort.order": "asc"})),
+          [switch.REFUSED["index.sort."]])
+    check("ism", why(source({"index.plugins.index_state_management.policy_id": "p"})),
+          [switch.REFUSED["index.plugins.index_state_management."]])
+    check("file", why(source({"index.analysis.filter.syn.synonyms_path": "s.txt"})),
+          ["index.analysis.filter.syn.synonyms_path: an analysis file on the Java nodes' disk"])
+    for key, prefix in (("index.similarity.s.type", "index.similarity."),
+                        ("index.plugins.replication.follower", "index.plugins.replication."),
+                        ("index.remote_store.enabled", "index.remote_store."),
+                        ("index.opendistro.index_state_management.policy_id",
+                         "index.opendistro.index_state_management.")):
+        check(key, why(source({key: "x"})), [switch.REFUSED[prefix]])
+    check("system", why(source(), name=".kibana_1"), ["a hidden or system index"])
+    check("read block", why(source({"index.blocks.read": "true"}))[0].startswith("index.blocks.read "), True)
+    check("write block kept", why(source({"index.blocks.write": "true"})), [])
+    check("security", len(why(source(), plugins=["opensearch-security"])), 1)
+    check("no member", len(why(source(), members=())), 1)
+
+
+def plan_refusals():
+    aliased = source()
+    aliased["aliases"] = {"a": {}}
+    check("plain", switch.plan_refusals(aliased, None, False, None, False), [])
+    check("no alias", len(switch.plan_refusals(source(), None, False, None, False)), 1)
+    check("no alias, stopped", switch.plan_refusals(source(), None, False, None, True), [])
+    check("replace needs a snapshot", len(switch.plan_refusals(source(), None, True, None, False)), 1)
+    check("replace", switch.plan_refusals(source(), None, True, "repo", False), [])
+    off = source(mappings={"properties": {"o": {"dynamic": "false", "properties": {}}}})
+    off["aliases"] = {"a": {}}
+    check("strict over false", len(switch.plan_refusals(off, "strict", False, None, False)), 1)
+    check("false over false", switch.plan_refusals(off, "false", False, None, False), [])
+
+
+def templates():
+    composable = {"index_templates": [{"name": "logs", "index_template": {"index_patterns": ["logs-*"]}},
+                                      {"name": "other", "index_template": {"index_patterns": ["x*"]}}]}
+    legacy = {"old": {"index_patterns": ["*-hybrid"]}}
+    check("matching", switch.templates_matching("logs-hybrid", composable, legacy), ["logs", "old"])
+    check("none", switch.templates_matching("orders", composable, legacy), [])
+    check("absent", switch.templates_matching("orders", {}, {}), [])
+
+
+def body():
+    src = source({"index.analysis.analyzer.a.type": "standard", "index.refresh_interval": "5s",
+                  "index.codec": "best_compression", "index.creation_date": "1",
+                  "index.default_pipeline": "p"},
+                 {"dynamic": "true", "_meta": {"team": "x"},
+                  "properties": {"o": {"dynamic": "true", "properties": {"a": {"type": "long"}}}}})
+    made, dropped = switch.target_body(src, OPEN, "logs", "u1", "strict", True)
+    s = made["settings"]
+    check("shards", (s["index.number_of_shards"], s["index.number_of_routing_shards"]), (2, 8))
+    check("marked", (s[switch.MARKER], s["index.auto_expand_replicas"]), ("true", "0-all"))
+    check("copied", (s["index.analysis.analyzer.a.type"], s["index.refresh_interval"]), ("standard", "5s"))
+    check("not replicas", "index.number_of_replicas" in s, False)
+    check("dropped", dropped, ["index.codec"])
+    check("pipeline after the copy", "index.default_pipeline" in s, False)
+    m = made["mappings"]
+    check("dynamic", (m["dynamic"], "dynamic" in m["properties"]["o"]), ("strict", False))
+    check("meta kept", m["_meta"]["team"], "x")
+    check("record", m["_meta"][switch.META], {"from": "logs", "from_uuid": "u1", "source_was_blocked": True})
+    check("source untouched", src["mappings"]["dynamic"], "true")
+    unsplit, _ = switch.target_body(source(), {"state": "open"}, "logs", "u1", None, False)
+    check("routing default", unsplit["settings"]["index.number_of_routing_shards"], 2)
+
+
+def flip():
+    aliases = {"w": {"is_write_index": True}, "f": {"filter": {"term": {"k": "a"}}, "index_routing": "1",
+                                                     "search_routing": "1,2"}}
+    got = switch.alias_actions("logs", "logs-hybrid", aliases, False)["actions"]
+    check("flip", got, [
+        {"remove": {"index": "logs", "alias": "f"}},
+        {"add": {"index": "logs-hybrid", "alias": "f", "filter": {"term": {"k": "a"}},
+                 "index_routing": "1", "search_routing": "1,2"}},
+        {"remove": {"index": "logs", "alias": "w"}},
+        {"add": {"index": "logs-hybrid", "alias": "w", "is_write_index": True}},
+    ])
+    named = switch.alias_actions("logs", "logs-hybrid", {}, True)["actions"]
+    check("replace", named, [{"remove_index": {"index": "logs"}}, {"add": {"index": "logs-hybrid", "alias": "logs"}}])
+
+
+def compare():
+    hits = [{"_id": "1", "_source": {"a": 1, "b": [1, 2]}}, {"_id": "2", "_source": {"a": 2}},
+            {"_id": "3", "_source": {"a": 3}}]
+    docs = [{"_id": "1", "found": True, "_source": {"b": [1, 2], "a": 1}},
+            {"_id": "2", "found": True, "_source": {"a": 3}}, {"_id": "3", "found": False}]
+    check("differences", switch.differences(hits, docs), ["2", "3"])
+
+
+def main():
+    refusals()
+    plan_refusals()
+    templates()
+    body()
+    flip()
+    compare()
+    print("selftest: ok")
+
+
+if __name__ == "__main__":
+    main()
