@@ -26,7 +26,7 @@ pub(crate) const AWARENESS: &str = "cluster.routing.allocation.awareness.attribu
 const AUTO_EXPAND: &str = "index.auto_expand_replicas";
 
 /// The prefix of the storage attributes.
-const STORAGE_PREFIX: &str = "oss_storage_";
+pub(crate) const STORAGE_PREFIX: &str = "oss_storage_";
 
 /// The command that sets the awareness list and the excludes.
 pub(crate) const INSTALL: &str = "scripts/stock-placement/install.py --url <a node's HTTP address>";
@@ -275,7 +275,7 @@ pub(crate) fn is_marked(settings: &Settings) -> bool {
 }
 
 /// The comma-separated or list value of `key`, trimmed, when it is set.
-fn value(settings: &Settings, key: &str) -> Option<Vec<String>> {
+pub(crate) fn value(settings: &Settings, key: &str) -> Option<Vec<String>> {
     let (_, found) = settings.0.iter().find(|(k, _)| k == key)?;
     // ALLOC: the list's items, a handful, once a committed state.
     let items: Vec<String> = match found {

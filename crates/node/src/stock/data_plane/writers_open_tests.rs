@@ -34,6 +34,12 @@ fn an_ebs_copy_with_rust_nodes_in_fewer_than_three_zones_fails_saying_so() {
     let requests = store.meter().total();
     let refused = one.writers.open(&state, &copy(&state, true)).unwrap_err();
     assert!(refused.contains("at least 3 zones"), "{refused}");
+    for refused in [
+        one.writers.open(&state, &copy(&state, false)),
+        one.writers.promote(&state, &copy(&state, true)),
+    ] {
+        assert!(refused.unwrap_err().contains("at least 3 zones"));
+    }
     assert_eq!(
         store.meter().total(),
         requests,
