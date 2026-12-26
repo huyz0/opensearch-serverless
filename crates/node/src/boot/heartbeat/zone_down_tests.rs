@@ -396,3 +396,6 @@ fn a_refused_zone_slot_revokes_nothing() {
     assert!(judge.act(&heard, &me, &suspects, true, false).is_empty());
     assert!(suspects.iter().all(|s| !world.revoked(s)));
 }
+
+#[path = "zone_mates_tests.rs"]
+mod zone_mates;
