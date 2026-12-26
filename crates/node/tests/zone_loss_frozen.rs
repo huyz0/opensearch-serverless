@@ -3,9 +3,10 @@
 //! with SIGSTOP, so their sockets stay open and every call to them waits out
 //! its timeout: nothing is refused, and early revoke never fires. Six
 //! in-process survivors in two other zones keep taking writes for a shard the
-//! stopped zone owned, and the owner's lease is revoked by a zone verdict
-//! before it would run out. The run with each heartbeat mode is measured by
-//! an ignored test; its numbers are in the spec's RESULTS.md.
+//! stopped zone owned, the owner's lease is revoked by a verdict before it
+//! would run out, and a zone verdict takes the stopped zone's one slot. The
+//! run with each heartbeat mode is measured by an ignored test; its numbers
+//! are in the spec's RESULTS.md.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator", unix))]
 
@@ -60,8 +61,11 @@ struct Seen {
     revoked: Option<u64>,
     /// When a write through a survivor was first acknowledged.
     resumed: u64,
-    /// Whether the verdict register named the stopped zone.
-    zone_slot: bool,
+    /// When the verdict register first named the stopped zone, if it did.
+    zone_slot: Option<u64>,
+    /// The latest of the stopped zone-mates' run-outs (as `runs_out`), 0
+    /// when only the owner stopped.
+    zone_runs_out: u64,
     /// Verdicts the survivors' node stats count (`serverless_cost.heartbeat`).
     counted_verdicts: u64,
     /// Writes refused while the zone was stopped.
@@ -150,25 +154,57 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
     let lease = cluster.register_text(lease_key).expect("the owner's lease");
     let expires = number(&lease, "expires_at_millis").expect("an expiry");
     let runs_out = expires.saturating_sub(SKEW_MS).saturating_sub(stopped);
+    let zone_runs_out = ["p2", "p3"]
+        .iter()
+        .filter(|_| whole_zone)
+        .map(|id| {
+            let lease = cluster
+                .register_text(&format!("cluster/members/lease-{id}"))
+                .expect("a zone-mate's lease");
+            let expires = number(&lease, "expires_at_millis").expect("an expiry");
+            expires.saturating_sub(SKEW_MS).saturating_sub(stopped)
+        })
+        .max()
+        .unwrap_or(0);
+    // The zone slot is waited for only where a zone verdict is expected.
+    let wants_zone = zone && whole_zone;
+    let verdicts_key = "cluster/members/members-verdicts";
 
     let (mut resumed, mut refused) = (None, 0u32);
     let mut sent = acked.len();
     let started = Instant::now();
     let done = AtomicBool::new(false);
-    let revoked = std::thread::scope(|scope| {
-        // The lease is watched on a thread of its own: a write to the
-        // stopped owner can wait out the forward's timeout.
+    let (revoked, zone_slot) = std::thread::scope(|scope| {
+        // The lease and the verdict register are watched on a thread of
+        // their own: a write to the stopped owner can wait out the
+        // forward's timeout. The owner and the zone slot are judged by
+        // different watchers, each on its own round, so neither waits for
+        // the other.
         let watcher = scope.spawn(|| {
+            let (mut revoked, mut zone_at) = (None, None);
             while !done.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(150) {
-                if cluster
-                    .register_text(lease_key)
-                    .is_some_and(|l| l.contains("\"revoked\":true"))
+                let at = now_millis().saturating_sub(stopped);
+                if revoked.is_none()
+                    && cluster
+                        .register_text(lease_key)
+                        .is_some_and(|l| l.contains("\"revoked\":true"))
                 {
-                    return Some(now_millis().saturating_sub(stopped));
+                    revoked = Some(at);
+                }
+                if wants_zone
+                    && zone_at.is_none()
+                    && cluster
+                        .register_text(verdicts_key)
+                        .is_some_and(|v| v.contains("zone#c"))
+                {
+                    zone_at = Some(at);
+                }
+                if revoked.is_some() && (zone_at.is_some() || !wants_zone) {
+                    break;
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            None
+            (revoked, zone_at)
         });
         while resumed.is_none() {
             assert!(
@@ -201,9 +237,7 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
         done.store(true, Ordering::Release);
         seen
     });
-    let verdicts = cluster
-        .register_text("cluster/members/members-verdicts")
-        .unwrap_or_default();
+    let verdicts = cluster.register_text(verdicts_key).unwrap_or_default();
     let counted_verdicts = survivors
         .iter()
         .map(|&s| {
@@ -256,7 +290,8 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
         runs_out,
         revoked,
         resumed: resumed.expect("resumed"),
-        zone_slot: verdicts.contains("zone#c"),
+        zone_slot: zone_slot.or_else(|| verdicts.contains("zone#c").then_some(u64::MAX)),
+        zone_runs_out,
         counted_verdicts,
         refused,
     }
@@ -272,9 +307,18 @@ fn a_stopped_zone_is_revoked_by_its_verdict_before_its_lease_runs_out() {
         "revoked {revoked} ms after the stop, its lease ran out at {} ms",
         seen.runs_out
     );
-    // The ring over these fixed ids puts two of the owner's zone-mates in
-    // the sample outside its watchers, so its zone is judged as lost.
-    assert!(seen.zone_slot, "the verdict took the zone's slot");
+    // The ring over these fixed ids makes p3 one of the owner's watchers,
+    // so the owner's watchers sample only one silent zone-mate and judge it
+    // a node at a time (its own slot). p3's watchers sample both p1 and
+    // p2, judge zone c lost and take its one slot, on their own round:
+    // before the zone's leases run out, but not always before the owner's
+    // revoke.
+    let zone_at = seen.zone_slot.expect("the verdict took the zone's slot");
+    assert!(
+        zone_at < seen.zone_runs_out,
+        "the zone's slot was taken {zone_at} ms after the stop, its leases ran out by {} ms",
+        seen.zone_runs_out
+    );
     assert!(
         seen.counted_verdicts >= 1,
         "the survivor that took it counts it in its node stats"
@@ -315,7 +359,7 @@ fn measure_one_stopped_host_by_heartbeat_mode() {
             if mode == "verdict" {
                 let revoked = seen.revoked.expect("the owner's lease is revoked");
                 assert!(revoked < seen.runs_out, "{seen:?}");
-                assert!(!seen.zone_slot, "one host takes no zone slot");
+                assert!(seen.zone_slot.is_none(), "one host takes no zone slot");
             }
         }
     }
