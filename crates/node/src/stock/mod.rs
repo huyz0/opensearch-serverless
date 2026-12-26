@@ -329,12 +329,12 @@ fn open_bucket(
     });
     let applied = Arc::clone(committed);
     let closing = data_plane::Closing::over(writers, Arc::new(move || applied.get()));
-    later.set(Arc::new(data_plane::Restoring::new(
-        Arc::new(closing),
-        restorer,
-        sources,
-        (still_there, heads),
-    )));
+    let restoring =
+        data_plane::Restoring::new(Arc::new(closing), restorer, sources, (still_there, heads));
+    let applied = Arc::clone(committed);
+    let applied = Arc::new(move || applied.get());
+    let engine = data_plane::reclaiming(Arc::new(restoring), &bucket, &config.id, applied)?;
+    later.set(Arc::new(engine));
     let listed = Arc::clone(committed);
     let lease = lease.watching(Box::new(move || {
         listed.get().map_or_else(Vec::new, |state| {

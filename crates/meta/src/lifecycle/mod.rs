@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use oss_format::{IndexRecord, ReclaimIntent, ShardRef};
 
 pub use queue::{DEFAULT_RECLAIM_DELAY_MILLIS, ReclaimQueue};
-pub use shards::{HeadAt, Purged, ShardHeads, ShardPins};
+pub use shards::{HeadAt, Purged, ShardHeads, ShardPins, purge as purge_shards};
 
 use crate::alias_mutations::AliasMutations;
 use crate::descriptors::{DeleteMode, DescriptorStore, Target};

@@ -1618,6 +1618,10 @@ src/stock/data_plane/writers_hold.rs	new		how a stock member opens a copy: the a
 src/stock/data_plane/closed.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	a stock close's two passes on a held hybrid primary (the close's block checked in the applied state, the shard published in full with its writes held back), writes refused under the block, and a closed index's copies opening nothing as Java's NoOpEngine
 src/stock/data_plane/deleted.rs	new		whether a stock state deleted an index: its uuid gone from the metadata and tombstoned in the graveyard, so a member drops its copies without publishing
 src/stock/data_plane/deleted_tests.rs	new		tests: deleted only when gone and tombstoned; a held copy of a deleted index dropped, of an absent one closed
+src/stock/data_plane/reclaim.rs	new		the designated member files a deleted hybrid index's reclaim intent and purges its shards, heads and unreferenced settings records once due, listing only when one falls due
+src/stock/data_plane/reclaim_engine.rs	new		the engine wrapper that runs a member's reclaim beside the data plane's engine
+src/stock/data_plane/reclaim_intent.rs	new		a stock reclaim intent's key (due time, uuid) and body (name, shards, record ids)
+src/stock/data_plane/reclaim_tests.rs	new		tests: who files, the delay, the purge, what is left, no request at idle
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	the close[s] hop: ShardRequest read (replication fields, ClusterBlock, phase1), the primary checked, one copy answered
 src/stock/shard_actions/close_tests.rs	new		tests of the close[s] hop's reading, refusals and answer
