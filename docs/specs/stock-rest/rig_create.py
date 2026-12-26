@@ -69,7 +69,7 @@ def wait(what, check, deadline_s):
         time.sleep(0.5)
 
 
-def member(binary, name, port, root, log_dir, http_port=None):
+def member(binary, name, port, root, log_dir, http_port=None, args=()):
     # A member serving ebs keeps its copies on its own disk.
     copies = tempfile.mkdtemp(prefix=f"stock-copies-{name}-")
     atexit.register(shutil.rmtree, copies, True)
@@ -91,7 +91,7 @@ def member(binary, name, port, root, log_dir, http_port=None):
     if http_port:
         env["OSS_HTTP_ADDR"] = f"127.0.0.1:{http_port}"
     log = open(Path(log_dir) / f"{name}.log", "w")
-    proc = subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL, stderr=log)
+    proc = subprocess.Popen([binary, *args], env=env, stdout=subprocess.DEVNULL, stderr=log)
 
     def stop():
         if proc.poll() is None:

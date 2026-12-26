@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """A stock OpenSearch 3.10.0 cluster on loopback, and a recorder of its transport.
 
-  rig.py up [--nodes 3] [--dist min|bundle] [--record DIR] [--security]
+  rig.py up [--nodes 3] [--dist min|bundle] [--record DIR] [--security [--placement]]
                                                              start, wait for green; --security
                                                              (bundle only) turns on the security
-                                                             plugin's transport TLS (security.py)
+                                                             plugin's transport TLS (security.py);
+                                                             --placement then installs stock placement
+                                                             with the admin certificate over HTTPS on
+                                                             the last node, which restarts on plain HTTP
   rig.py status                                              health and nodes
   rig.py down                                                stop nodes and recorder
   rig.py record --out DIR [--nodes 3] [--dist min]           up --record, scenario, down
@@ -88,7 +91,7 @@ def start_recorder(state, run_root, out, nodes):
         time.sleep(0.2)
 
 
-def up(nodes, dist_name, record, secure=False):
+def up(nodes, dist_name, record, secure=False, placement=False):
     if load_state():
         sys.exit("stock-rig: a rig is already up; run `rig.py down` first")
     if not 1 <= nodes <= 3:
@@ -109,7 +112,8 @@ def up(nodes, dist_name, record, secure=False):
     certs = None
     if secure:
         import security
-        certs = security.make_certs(run_root / "certs", [cluster.node_name(i) for i in range(nodes)] + security.MEMBERS)
+        certs = security.make_certs(run_root / "certs", [cluster.node_name(i) for i in range(nodes)]
+                                    + security.MEMBERS + [security.ADMIN])
     state = {"nodes": nodes, "dist": dist_name, "run": str(run_root), "pids": [], "recorder": None,
              "certs": str(certs) if certs else None}
     save_state(state)
@@ -117,14 +121,34 @@ def up(nodes, dist_name, record, secure=False):
         if out:
             start_recorder(state, run_root, out, nodes)
         try:
-            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"], certs)
+            https = (nodes - 1,) if placement else ()
+            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"], certs, https)
         finally:
             save_state(state)
         health = cluster.wait_green(nodes)
+        if placement:
+            install_placement(os_home, run_root, nodes, state, certs)
+            health = cluster.wait_green(nodes)
     except BaseException:
         down(keep=False)
         raise
     print(f"stock-rig: {health['number_of_nodes']} nodes up, {health['status']}; HTTP 127.0.0.1:{cluster.HTTP_BASE}")
+
+
+def install_placement(os_home, run_root, nodes, state, certs):
+    """Stock placement (scripts/stock-placement/install.py), the security index's settings
+    included, which only the admin certificate may change and only over HTTPS; then the HTTPS
+    node serves plain HTTP again, so a Rust member can forward to every node."""
+    last = nodes - 1
+    install = HERE.parent / "stock-placement" / "install.py"
+    out = subprocess.run([sys.executable, str(install), "--url", f"https://127.0.0.1:{cluster.HTTP_BASE + last}",
+                          "--cert", str(certs / "admin.pem"), "--key", str(certs / "admin-key.pem"),
+                          "--cacert", str(certs / "root-ca.pem")], capture_output=True, text=True, check=False)
+    if out.returncode != 0:
+        raise RuntimeError(f"install.py: {out.stdout} {out.stderr}")
+    print(out.stdout.strip())
+    cluster.restart_plain(os_home, run_root, last, nodes, state["pids"], certs)
+    save_state(state)
 
 
 def status():
@@ -185,6 +209,7 @@ def main():
     u.add_argument("--dist", choices=sorted(dist.DISTS), default="min")
     u.add_argument("--record")
     u.add_argument("--security", action="store_true")
+    u.add_argument("--placement", action="store_true")
     sub.add_parser("status")
     sub.add_parser("down")
     r = sub.add_parser("record")
@@ -194,7 +219,9 @@ def main():
     sub.add_parser("selftest")
     a = p.parse_args()
     if a.cmd == "up":
-        up(a.nodes, a.dist, a.record, a.security)
+        if a.placement and not a.security:
+            sys.exit("stock-rig: --placement needs --security (without it, run install.py over plain HTTP)")
+        up(a.nodes, a.dist, a.record, a.security, a.placement)
     elif a.cmd == "status":
         return status()
     elif a.cmd == "down":

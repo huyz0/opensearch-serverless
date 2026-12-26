@@ -35,7 +35,7 @@ def publish_port(i, recording):
     return (RECORD_BASE if recording else TRANSPORT_BASE) + i
 
 
-def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None):
+def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None, https=False):
     seeds = ", ".join(f'"127.0.0.1:{publish_port(j, recording)}"' for j in range(nodes))
     managers = ", ".join(f'"{node_name(j)}"' for j in range(nodes))
     lines = [
@@ -55,7 +55,7 @@ def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None):
     ]
     if certs:
         import security
-        lines += security.node_yml(node_name(i))
+        lines += security.node_yml(node_name(i), https)
     elif bundle:
         # Transport TLS would make the recorded frames unreadable.
         lines.append("plugins.security.disabled: true")
@@ -75,7 +75,7 @@ def jvm_options(home, node_dir):
     return "\n".join(out) + "\n"
 
 
-def write_node(home, root, i, nodes, recording, bundle, certs=None):
+def write_node(home, root, i, nodes, recording, bundle, certs=None, https=False):
     node_dir = root / node_name(i)
     if node_dir.exists():
         shutil.rmtree(node_dir)
@@ -85,10 +85,10 @@ def write_node(home, root, i, nodes, recording, bundle, certs=None):
     (node_dir / "data").mkdir()
     (node_dir / "logs").mkdir()
     (node_dir / "tmp").mkdir()
-    (conf / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, recording, bundle, certs))
+    (conf / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, recording, bundle, certs, https))
     if certs:
         import security
-        security.configure_node(certs, conf, node_name(i))
+        security.configure_node(certs, conf, node_name(i), home)
     (conf / "jvm.options").write_text(jvm_options(home, node_dir))
     return node_dir
 
@@ -116,24 +116,37 @@ def busy_ports(nodes):
     return [p for p in ports(nodes) if listening(p)]
 
 
-def start(home, root, nodes, recording, bundle, pids, certs=None):
+def start(home, root, nodes, recording, bundle, pids, certs=None, https=()):
     """Writes every node's directory and starts each node in a session of its
     own, appending each pid to `pids` as soon as it runs: `bin/opensearch`
-    execs the JVM, so the pid is the node's, known before it writes a pid file."""
-    as_root = os.geteuid() == 0
+    execs the JVM, so the pid is the node's, known before it writes a pid file.
+    The nodes in `https` serve HTTPS (security only)."""
     for i in range(nodes):
-        node_dir = write_node(home, root, i, nodes, recording, bundle, certs)
-        env = dict(os.environ)
-        env["OPENSEARCH_PATH_CONF"] = str(node_dir / "config")
-        env["OPENSEARCH_TMPDIR"] = str(node_dir / "tmp")
-        cmd = [str(home / "bin" / "opensearch")]
-        if as_root:
-            chown_tree(node_dir, 65534, 65534)
-            cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", *cmd]
-        with open(node_dir / "start.log", "wb") as log:
-            proc = subprocess.Popen(cmd, cwd=node_dir, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
-        pids.append(proc.pid)
+        node_dir = write_node(home, root, i, nodes, recording, bundle, certs, i in https)
+        pids.append(launch(home, node_dir))
+
+
+def launch(home, node_dir):
+    """Starts the node written in `node_dir`; returns its pid."""
+    env = dict(os.environ)
+    env["OPENSEARCH_PATH_CONF"] = str(node_dir / "config")
+    env["OPENSEARCH_TMPDIR"] = str(node_dir / "tmp")
+    cmd = [str(home / "bin" / "opensearch")]
+    if os.geteuid() == 0:
+        chown_tree(node_dir, 65534, 65534)
+        cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", *cmd]
+    with open(node_dir / "start.log", "ab") as log:
+        proc = subprocess.Popen(cmd, cwd=node_dir, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+    return proc.pid
+
+
+def restart_plain(home, root, i, nodes, pids, certs):
+    """Stops node `i`, rewrites its opensearch.yml to serve plain HTTP, its data kept, and starts it again."""
+    node_dir = root / node_name(i)
+    stop_pid(pids[i], str(node_dir))
+    (node_dir / "config" / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, False, True, certs))
+    pids[i] = launch(home, node_dir)
 
 
 def http(method, path, body=None, port=HTTP_BASE, timeout=30):

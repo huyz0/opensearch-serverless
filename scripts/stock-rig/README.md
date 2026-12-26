@@ -11,6 +11,7 @@ python3 scripts/stock-rig/rig.py record --out fixtures/stock-3.10.0/three-nodes 
 python3 scripts/stock-rig/selftest.py                  # offline; a tree check
 python3 scripts/stock-rig/member.py                    # a Rust stock member against the rig that is up
 python3 scripts/stock-rig/rig.py up --dist bundle --security   # the security plugin's transport TLS on
+python3 scripts/stock-rig/rig.py up --dist bundle --security --placement   # and stock placement installed by the plugin's admin
 python3 scripts/stock-rig/member.py --intruder         # with --security: a member outside nodes_dn stays out
 ```
 
@@ -38,6 +39,6 @@ Rust tests read a recording with `oss_testkit::stock_fixtures::FixtureSet` (`Fix
 - `cluster.py`: per-node config, start, health wait, stop.
 - `recorder.py`, `frames.py`: the recording proxy and the frame splitter.
 - `scenario.py`: the REST calls `record` drives.
-- `security.py`: `--security` for a bundle rig (docs/specs/stock-transport-tls): a CA and certificates under the rig root for each Java node, `rust-1` and `intruder`, the plugin's transport TLS with hostname verification and `nodes_dn` listing `CN=stock-*` and `CN=rust-*`; HTTP stays plain and anonymous requests get every permission, so the rig's REST calls work unchanged. A test rig, never a template.
+- `security.py`: `--security` for a bundle rig (docs/specs/stock-transport-tls): a CA and certificates under the rig root for each Java node, `rust-1` and `intruder`, the plugin's transport TLS with hostname verification and `nodes_dn` listing `CN=stock-*` and `CN=rust-*`; HTTP stays plain and anonymous requests get every permission, so the rig's REST calls work unchanged. Users `creator` (every index action on `sec-*`) and `reader` (reads on `sec-*`) with basic auth let a check see the plugin refuse; their bcrypt hashes come from the plugin's own `tools/hash.sh`. `--placement` also makes an `admin` certificate (`plugins.security.authcz.admin_dn`), starts the last node on HTTPS, runs `scripts/stock-placement/install.py` there with that certificate (only the admin may change the security index's settings, and only over HTTPS), then restarts that node on plain HTTP, its data kept, so a Rust member can forward to every node. A test rig, never a template.
 - `member.py`: a Rust stock member against the rig (docs/specs/stock-member AC-6): it joins, follows 1,000 publications and a manager failover, holds no shard, applies the manager's last state, and leaves within 15 s of its stop.
 - `selftest.py`: the wrong-tarball refusal and the frame split, offline.

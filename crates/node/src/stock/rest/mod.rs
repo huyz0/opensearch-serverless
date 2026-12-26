@@ -79,10 +79,42 @@ pub(crate) trait Forward: Send + Sync {
         most: usize,
         make: Make<'_>,
     ) -> Result<(), RestError>;
+
+    /// As [`Forward::forward_made`], for a request Java must first judge
+    /// with nothing written: `prepare` (run as `make` would be) gives a
+    /// probe sent to a Java node, its query and media type fixed, and its
+    /// answer read here. An answer `passed` takes makes the request's own
+    /// body with `then`, sent to the same node, its answer relayed; any
+    /// other answer is relayed as Java gave it, and `then` never runs.
+    ///
+    /// # Errors
+    ///
+    /// As [`Forward::forward_made`], or what `prepare` or `then` refuses.
+    fn forward_probed(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        most: usize,
+        prepare: Prepare<'_>,
+    ) -> Result<(), RestError>;
 }
 
 /// The body a request is sent on with, made once it can go.
 pub(crate) type Make<'a> = Box<dyn FnOnce() -> Result<Vec<u8>, RestError> + 'a>;
+
+/// A request judged by a probe first, made once it can go.
+pub(crate) type Prepare<'a> = Box<dyn FnOnce() -> Result<Probed<'a>, RestError> + 'a>;
+
+/// A probe, how its answer is judged, and the request it stands for.
+pub(crate) struct Probed<'a> {
+    /// The probe's body.
+    pub(crate) probe: Vec<u8>,
+    /// Whether the probe's answer, its status and whole body, lets the
+    /// request go on.
+    pub(crate) passed: fn(u16, &[u8]) -> bool,
+    /// The request's own body, made once the probe passed.
+    pub(crate) then: Make<'a>,
+}
 
 /// What the routes read.
 pub(crate) struct Front {
@@ -234,29 +266,14 @@ impl Front {
         drop(creating);
         let most = len.saturating_add(create::REWRITE_EXTRA);
         self.forward
-            .forward_made(req, resp, most, Box::new(move || self.create(&name, asked)))
+            .forward_probed(req, resp, most, Box::new(move || self.create(&name, asked)))
     }
 
-    /// The body that creates `name` as `asked`, once its settings record
-    /// is written: run only once a Java node may take the create.
-    fn create(&self, name: &str, asked: create::Create) -> Result<Vec<u8>, RestError> {
+    /// The probe that has Java authorize the create of `name` as `asked`,
+    /// and the create itself, its settings record written only once Java
+    /// has authorized it: run only once a Java node may take the create.
+    fn create<'a>(&'a self, name: &str, asked: create::Create) -> Result<Probed<'a>, RestError> {
         let mode = marker::mode_key();
-        match self.upstreams.known() {
-            Some(known) if known.security => {
-                return Err(create::refused(format!(
-                    "[{mode}] cannot be set through a Rust node of a cluster running the \
-                     security plugin yet; create the index through a Rust node of a cluster \
-                     without it"
-                )));
-            }
-            Some(known) if known.checked => {}
-            _ => {
-                return Err(forward::unavailable(
-                    "this node does not know yet whether the cluster runs the security plugin; \
-                     retry shortly",
-                ));
-            }
-        }
         let Some(records) = &self.records else {
             return Err(create::refused(format!(
                 "this node serves no storage mode, so it cannot create an index with \
@@ -269,6 +286,13 @@ impl Front {
                 "this node has applied no cluster state yet",
             ));
         };
+        if name.starts_with('.') {
+            // The security plugin may rename a create of a dashboards
+            // index to a tenant's, so the name judged here is not Java's.
+            return Err(create::refused(format!(
+                "[{mode}] cannot be set on an index whose name starts with '.'"
+            )));
+        }
         if state.metadata.indices.get(name).is_some() {
             return Err(RestError::exception(
                 400,
@@ -304,21 +328,30 @@ impl Front {
         {
             return Err(create::refused(why));
         }
-        if let Err(why) = records.write(&id, &record) {
-            oss_obs::warn!(
-                "stock create: settings record not written",
-                index = name,
-                why = why.as_str()
-            );
-            return Err(RestError::exception(
-                503,
-                oss_rest::Exception::new(
-                    "stock_create_failed_exception",
-                    "the index's settings record could not be written; retry",
-                ),
-            ));
-        }
-        asked.rewritten(storage, &id)
+        let probe = asked.body(storage, &id, true)?;
+        let index = name.to_owned();
+        let then = move || {
+            if let Err(why) = records.write(&id, &record) {
+                oss_obs::warn!(
+                    "stock create: settings record not written",
+                    index = index.as_str(),
+                    why = why.as_str()
+                );
+                return Err(RestError::exception(
+                    503,
+                    oss_rest::Exception::new(
+                        "stock_create_failed_exception",
+                        "the index's settings record could not be written; retry",
+                    ),
+                ));
+            }
+            asked.body(storage, &id, false)
+        };
+        Ok(Probed {
+            probe,
+            passed: create::authorized,
+            then: Box::new(then),
+        })
     }
 
     fn state(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {

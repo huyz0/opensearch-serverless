@@ -12,9 +12,18 @@ use super::upstreams::Upstreams;
 use super::{Forward, Front, Waiters, router};
 
 /// A forward that answers `forwarded`, counts its calls and keeps each
-/// body it was given in place of the request's.
+/// body it was given in place of the request's, and each probe; a probe is
+/// answered as `.3` says, Java's refusal of the probe key when unset.
 #[derive(Default)]
-pub(super) struct Counting(pub(super) AtomicUsize, pub(super) Mutex<Vec<Vec<u8>>>);
+pub(super) struct Counting(
+    pub(super) AtomicUsize,
+    pub(super) Mutex<Vec<Vec<u8>>>,
+    pub(super) Mutex<Vec<Vec<u8>>>,
+    pub(super) Mutex<Option<(u16, String)>>,
+);
+
+/// Java 3.10.0's answer to a probe it authorized, as the rig recorded it.
+pub(super) const PROBE_REFUSED: &str = r#"{"error":{"root_cause":[{"type":"settings_exception","reason":"unknown setting [index.serverless.authorize_only] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"}],"type":"settings_exception","reason":"unknown setting [index.serverless.authorize_only] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"},"status":400}"#;
 
 impl Forward for Counting {
     fn forward(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -42,6 +51,31 @@ impl Forward for Counting {
         make: super::Make<'_>,
     ) -> Result<(), RestError> {
         let body = make()?;
+        self.1.lock().expect("bodies").push(body);
+        self.forward(req, resp)
+    }
+
+    fn forward_probed(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        _: usize,
+        prepare: super::Prepare<'_>,
+    ) -> Result<(), RestError> {
+        let probed = prepare()?;
+        self.2.lock().expect("probes").push(probed.probe.clone());
+        let (status, text) = self
+            .3
+            .lock()
+            .expect("answer")
+            .clone()
+            .unwrap_or_else(|| (400, PROBE_REFUSED.to_owned()));
+        if !(probed.passed)(status, text.as_bytes()) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            while req.body().next_chunk()?.is_some() {}
+            return resp.send(status, "application/json", text.as_bytes());
+        }
+        let body = (probed.then)()?;
         self.1.lock().expect("bodies").push(body);
         self.forward(req, resp)
     }

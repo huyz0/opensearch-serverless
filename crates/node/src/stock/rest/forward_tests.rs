@@ -19,7 +19,7 @@ fn a_target_with_control_characters_is_refused() {
 }
 
 /// Reads one request head, and its body when it has a `content-length`.
-fn read_request(socket: &mut TcpStream) -> Vec<u8> {
+pub(super) fn read_request(socket: &mut TcpStream) -> Vec<u8> {
     let mut got = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
@@ -84,7 +84,7 @@ fn slow(socket: &mut TcpStream) {
     ok(socket);
 }
 
-fn known(bases: Vec<String>, max_body: u64) -> Known {
+pub(super) fn known(bases: Vec<String>, max_body: u64) -> Known {
     Known {
         bases,
         max_body,
@@ -99,9 +99,9 @@ fn serve(relay: Relay) -> oss_rest::Server {
     })
 }
 
-type Handle = fn(&Relay, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
+pub(super) type Handle = fn(&Relay, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
 
-fn serve_with(relay: Relay, handle: Handle) -> oss_rest::Server {
+pub(super) fn serve_with(relay: Relay, handle: Handle) -> oss_rest::Server {
     let relay = Arc::new(relay);
     let router = oss_rest::Router::new().with_fallback(
         move |req: &mut Request<'_>, resp: &mut Response<'_>| -> Result<(), RestError> {
@@ -129,7 +129,7 @@ fn serve_with(relay: Relay, handle: Handle) -> oss_rest::Server {
 }
 
 /// Sends `raw` as written and reads the status line and body.
-fn raw(server: &oss_rest::Server, raw: &[u8]) -> (u16, String) {
+pub(super) fn raw(server: &oss_rest::Server, raw: &[u8]) -> (u16, String) {
     let mut socket = TcpStream::connect(server.local_addr()).expect("connect");
     socket
         .set_read_timeout(Some(Duration::from_secs(30)))
@@ -289,7 +289,7 @@ fn with_no_java_node_serving_http_the_answer_is_named() {
 }
 
 /// Reads the whole body, as a create does before it forwards.
-fn drained(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
+pub(super) fn drained(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
     let mut body = Vec::new();
     while let Some(chunk) = req.body().next_chunk()? {
         body.extend_from_slice(chunk);
