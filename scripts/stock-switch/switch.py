@@ -268,16 +268,28 @@ class Switch:
             self.api.call("PUT", f"/{q(self.target)}/_settings", kept)
             step(f"set on the target after the copy: {', '.join(sorted(kept))}")
 
-    def snapshot(self, name=None):
+    def taken(self, name):
+        """The snapshot `name` in the repository, or None."""
+        found = self.api.get(f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}", ok=(200, 404))
+        return (found.get("snapshots") or [None])[0]
+
+    def snapshot(self, name=None, was_blocked=None):
+        """Takes a snapshot of the source; a named one a run of this source
+        incarnation took whole is reused. `was_blocked` is kept in its
+        metadata, for a run that stops before it records the target."""
         name = name or f"switch-{self.src}-{int(time.time())}".lower()
         repo = q(self.args.snapshot_repo)
-        found = self.api.get(f"/_snapshot/{repo}/{q(name)}", ok=(200, 404)).get("snapshots", [])
-        if found and found[0].get("state") == "SUCCESS":
+        found = self.taken(name)
+        if found and found.get("state") == "SUCCESS":
             step(f"{self.src} snapshot {self.args.snapshot_repo}/{name} of an earlier run reused")
             return name
+        if found and found.get("state") == "IN_PROGRESS":
+            raise Refused(f"snapshot {name} is still being taken (another run?): wait for it, then rerun")
         if found:
             self.api.call("DELETE", f"/_snapshot/{repo}/{q(name)}")
         body = {"indices": self.src, "include_global_state": False}
+        if was_blocked is not None:
+            body["metadata"] = {META: {"source_was_blocked": was_blocked}}
         answer = self.api.call("PUT", f"/_snapshot/{repo}/{q(name)}?wait_for_completion=true",
                                body, timeout=3600)[1].get("snapshot", {})
         if answer.get("state") != "SUCCESS" or self.src not in answer.get("indices", []):
@@ -285,23 +297,48 @@ class Switch:
         step(f"{self.src} snapshot {self.args.snapshot_repo}/{name} taken")
         return name
 
-    def restore(self, src):
+    def was_blocked(self, name, default):
+        """Whether the source was blocked before the run that took `name`."""
+        found = self.taken(name) or {}
+        return bool(found.get("metadata", {}).get(META, {}).get("source_was_blocked", default))
+
+    def fresh_start(self, src):
+        """A writable source may have taken writes since an earlier run:
+        its snapshot and target are dropped, and the copy starts again."""
+        if blocked(src["settings"]):
+            return
+        name = snapshot_name(self.src, src["settings"]["index.uuid"])
+        if self.unrecorded(name, src) or self.ours(src) is not None:
+            if not self.args.resume:
+                raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
+            self.api.call("DELETE", f"/{q(self.target)}")
+            step(f"target {self.target} of an earlier run deleted: {self.src} was writable since")
+        found = self.taken(name)
+        if found and found.get("state") == "IN_PROGRESS":
+            raise Refused(f"snapshot {name} is still being taken (another run?): wait for it, then rerun")
+        if found:
+            self.api.call("DELETE", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}")
+            step(f"snapshot {name} of an earlier run deleted: {self.src} was writable since")
+
+    def restore(self, src, was_blocked):
         """Makes the target from a snapshot of the blocked source, then
         records it as this tool's: the `--via snapshot` copy."""
         uuid = src["settings"]["index.uuid"]
         name = snapshot_name(self.src, uuid)
-        if self.unrecorded(name):
+        if self.unrecorded(name, src):
             if not self.args.resume:
                 raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
+            was_blocked = self.was_blocked(name, was_blocked)
             step(f"target {self.target} restored by an earlier run, not recorded yet")
         elif self.ours(src) is not None:
             if not self.args.resume:
                 raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
-            self.opened()
+            self.restored()
             step(f"target {self.target} exists, reused")
             return
         else:
-            self.snapshot(name)
+            self.snapshot(name, was_blocked)
+            was_blocked = self.was_blocked(name, was_blocked)
             body = restore_body(src, self.src, self.target)
             self.api.call("POST", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}/_restore", body)
             step(f"restore of {name} into {self.target} started"
@@ -309,26 +346,48 @@ class Switch:
                     if body["ignore_index_settings"] else ""))
         self.ours_made = True
         try:
-            self.opened()
-            mapping = marked_mapping(src, self.src, uuid, self.args.dynamic, blocked(src["settings"]))
+            self.restored()
+            mapping = marked_mapping(src, self.src, uuid, self.args.dynamic, was_blocked)
             self.api.call("PUT", f"/{q(self.target)}/_mapping", mapping)
         except Refused:
             # Not recorded yet, so no later run could tell it is this tool's.
+            # Nothing copies: `restored` gives up only once no shard does.
             self.api.call("DELETE", f"/{q(self.target)}", ok=(200, 404))
             step(f"{self.target} deleted")
             raise
         step(f"{self.target} restored on a member and recorded")
 
-    def unrecorded(self, name):
+    def restored(self):
+        """Waits while the target's copies start; refused once a shard has
+        been unassigned and none initializing for --open-timeout seconds,
+        as when the restore failed. A copy that takes long is waited for."""
+        idle = time.monotonic()
+        while True:
+            health = self.api.get(f"/_cluster/health/{q(self.target)}?timeout=5s", ok=(200, 408))
+            if health.get("initializing_shards"):
+                idle = time.monotonic()
+            elif health.get("status") in ("green", "yellow") and not health.get("unassigned_shards"):
+                return
+            elif time.monotonic() - idle > self.args.open_timeout:
+                why = self.api.call("GET", "/_cluster/allocation/explain",
+                                    {"index": self.target, "shard": 0, "primary": True}, ok=(200, 400))[1]
+                raise Refused(f"{self.target} has unassigned shards and none restoring for "
+                              f"{self.args.open_timeout} s: "
+                              + json.dumps(why.get("unassigned_info") or why.get("allocate_explanation")
+                                           or why)[:600])
+            time.sleep(1)
+
+    def unrecorded(self, name, src):
         """True when the target is a restore of this source an earlier run
-        started and did not record: restored from `name`, this source
-        incarnation's snapshot, and named after the source."""
+        started and did not record: this source incarnation's snapshot
+        `name` is in the repository, and the target was named as the source
+        was (a restore keeps the source's `index.provided_name`)."""
         found = self.api.get(f"/{q(self.target)}?flat_settings=true", ok=(200, 404)).get(self.target)
         if not found or found.get("mappings", {}).get("_meta", {}).get(META):
             return False
         provided = found.get("settings", {}).get("index.provided_name")
-        taken = self.api.get(f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}", ok=(200, 404)).get("snapshots")
-        return provided == self.src and bool(taken)
+        theirs = src["settings"].get("index.provided_name", self.src)
+        return provided == theirs and self.taken(name) is not None
 
     def flip(self):
         aliases = self.read_source()[0].get("aliases", {})
@@ -348,10 +407,10 @@ class Switch:
     def rollback(self):
         src, _ = self.read_source()
         name = snapshot_name(self.src, src["settings"]["index.uuid"])
-        if self.args.via == "snapshot" and self.args.snapshot_repo and self.unrecorded(name):
-            # The run stopped before it recorded whether the source was
-            # blocked; this tool blocks only a writable source.
-            record = {"source_was_blocked": False}
+        if self.args.snapshot_repo and self.unrecorded(name, src):
+            # The run stopped before it recorded the target: the snapshot
+            # it took says whether the source was blocked before it.
+            record = {"source_was_blocked": self.was_blocked(name, False)}
         else:
             record = self.ours(src)
         if record is None:
@@ -404,9 +463,11 @@ class Switch:
 
     def run_snapshot(self, src):
         """`--via snapshot`: block, snapshot, restore, verify, flip."""
+        self.fresh_start(src)
+        was_blocked = blocked(src["settings"])
         self.block()
         try:
-            self.restore(src)
+            self.restore(src, was_blocked)
             self.check_filters(src.get("aliases", {}))
             self.verify()
             if self.args.stop_before_flip:

@@ -98,38 +98,82 @@ impl SnapshotRestorer {
     /// Copies `shard` from `from` into the shard of index `target` with
     /// `uuid`, created elsewhere (by a stock cluster's restore, the index's
     /// descriptor not this restorer's), then lands its manifest. A shard
-    /// whose manifest is already there is not copied again: an earlier copy
-    /// of the same restore landed it, as the uuid is the restore's own.
+    /// whose manifest is already there is not copied again when that
+    /// manifest is the one this copy lands, byte for byte: an earlier copy
+    /// of the same snapshot landed it. Any other manifest (a closed index a
+    /// stock restore reuses keeps its uuid, or a writer published since) is
+    /// [`RestoreError::Conflict`], never taken for the snapshot's.
+    /// `keep_going` is asked before each file and before the manifest: a
+    /// copy told to stop lands no manifest.
     ///
     /// Cost: one register read, then as [`Self::restore_stock_index`] for
     /// one shard when it copies. No LIST.
     ///
     /// # Errors
     ///
-    /// As [`Self::restore_stock_index`], but a manifest created by another
-    /// copy between the read and the create is [`Landed::Already`].
+    /// As [`Self::restore_stock_index`]; [`RestoreError::Conflict`] for a
+    /// manifest that is not this snapshot's, also one longer than
+    /// `buffers.read`; [`RestoreError::Cancelled`] when `keep_going` said
+    /// no.
     pub fn land_stock_shard(
         &self,
         from: &StockSource<'_>,
         shard: &StockShardCopy<'_>,
         (target, uuid): (&str, &str),
         buffers: &mut CopyBuffers<'_>,
+        keep_going: &dyn Fn() -> bool,
     ) -> Result<Landed, RestoreError> {
         let to = ShardRef {
             index: target,
             uuid,
             shard: shard.shard,
         };
-        match self.state.read(&to.manifest_key(&self.base)?, buffers.read) {
-            Ok(Some(_)) => return Ok(Landed::Already),
-            Err(e) if e.is_short_buffer() => return Ok(Landed::Already),
-            Ok(None) => {}
-            Err(e) => return Err(e.into()),
+        let key = to.manifest_key(&self.base)?;
+        let entries = entries_of(shard)?;
+        let manifest = encode_manifest(1, None, &entries, -1, -1)?;
+        if self.landed(&key, &manifest, shard.shard, buffers.read)? {
+            return Ok(Landed::Already);
         }
-        match self.restore_stock_shard(from, shard, target, uuid, buffers) {
-            Ok(()) => Ok(Landed::Copied),
-            Err(RestoreError::Conflict { .. }) => Ok(Landed::Already),
-            Err(e) => Err(e),
+        let whole = FileLocation::Whole {
+            term_dir: FIRST_TERM_DIR,
+        };
+        for file in shard.files {
+            if !keep_going() {
+                return Err(RestoreError::Cancelled);
+            }
+            let (dest, _) = to.blob_key(&self.base, &file.physical_name, &whole)?;
+            let mut body = StockFileSource::new(from, shard, file, &mut *buffers.read)?;
+            self.store.put(&dest, &mut body, &mut *buffers.write)?;
+        }
+        if !keep_going() {
+            return Err(RestoreError::Cancelled);
+        }
+        match self.state.create(&key, &manifest)? {
+            SwapOutcome::Applied(_) => Ok(Landed::Copied),
+            SwapOutcome::Conflict(_)
+                if self.landed(&key, &manifest, shard.shard, buffers.read)? =>
+            {
+                Ok(Landed::Already)
+            }
+            SwapOutcome::Conflict(_) => Err(RestoreError::Conflict { shard: shard.shard }),
+        }
+    }
+
+    /// Whether the register at `key` holds `manifest`: false when there is
+    /// none, [`RestoreError::Conflict`] when it holds anything else.
+    fn landed(
+        &self,
+        key: &str,
+        manifest: &[u8],
+        shard: u32,
+        buf: &mut [u8],
+    ) -> Result<bool, RestoreError> {
+        match self.state.read(key, buf) {
+            Ok(None) => Ok(false),
+            Ok(Some(read)) if buf.get(..read.len) == Some(manifest) => Ok(true),
+            Ok(Some(_)) => Err(RestoreError::Conflict { shard }),
+            Err(e) if e.is_short_buffer() => Err(RestoreError::Conflict { shard }),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -141,9 +185,6 @@ impl SnapshotRestorer {
         uuid: &str,
         buffers: &mut CopyBuffers<'_>,
     ) -> Result<(), RestoreError> {
-        if !is_blob_name(shard.index_id) {
-            return Err(refused("an index id that is not a blob name"));
-        }
         let to = ShardRef {
             index: target,
             uuid,
@@ -152,20 +193,11 @@ impl SnapshotRestorer {
         let whole = FileLocation::Whole {
             term_dir: FIRST_TERM_DIR,
         };
-        // ALLOC: one entry a file, at most the shard snapshot's file bound.
-        let mut entries = Vec::with_capacity(shard.files.len());
+        let entries = entries_of(shard)?;
         for file in shard.files {
-            if !is_blob_name(&file.physical_name) || !is_blob_name(&file.name) {
-                return Err(refused("a file name that is not a blob name"));
-            }
             let (dest, _) = to.blob_key(&self.base, &file.physical_name, &whole)?;
             let mut body = StockFileSource::new(from, shard, file, &mut *buffers.read)?;
             self.store.put(&dest, &mut body, &mut *buffers.write)?;
-            entries.push(ManifestEntry {
-                name: &file.physical_name,
-                location: whole.encode(),
-                length: file.length,
-            });
         }
         let manifest = encode_manifest(1, None, &entries, -1, -1)?;
         match self
@@ -176,6 +208,31 @@ impl SnapshotRestorer {
             SwapOutcome::Conflict(_) => Err(RestoreError::Conflict { shard: shard.shard }),
         }
     }
+}
+
+/// The manifest entries of `shard`'s files, each whole in the first-term
+/// directory, its names checked before any read.
+fn entries_of<'s>(shard: &StockShardCopy<'s>) -> Result<Vec<ManifestEntry<'s>>, RestoreError> {
+    if !is_blob_name(shard.index_id) {
+        return Err(refused("an index id that is not a blob name"));
+    }
+    let location = FileLocation::Whole {
+        term_dir: FIRST_TERM_DIR,
+    }
+    .encode();
+    // ALLOC: one entry a file, at most the shard snapshot's file bound.
+    let mut entries = Vec::with_capacity(shard.files.len());
+    for file in shard.files {
+        if !is_blob_name(&file.physical_name) || !is_blob_name(&file.name) {
+            return Err(refused("a file name that is not a blob name"));
+        }
+        entries.push(ManifestEntry {
+            name: &file.physical_name,
+            location: location.clone(),
+            length: file.length,
+        });
+    }
+    Ok(entries)
 }
 
 /// One stock file as a PUT's body: its chunks one after the other, or its

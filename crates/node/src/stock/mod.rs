@@ -255,10 +255,21 @@ fn open_bucket(
     let restorer = bucket
         .registers
         .snapshot_restorer(Arc::clone(&bucket.store), &data.base);
+    let applied = Arc::clone(committed);
+    let still_there: data_plane::StillThere = Arc::new(move |uuid: &str| {
+        applied.get().is_none_or(|state| {
+            state
+                .metadata
+                .indices
+                .iter()
+                .any(|(_, index)| index.settings.get("index.uuid") == Some(uuid))
+        })
+    });
     later.set(Arc::new(data_plane::Restoring::new(
         Arc::new(writers),
         restorer,
         sources,
+        still_there,
     )));
     let tick = lease.tick();
     let fence = data_plane::Fence::start(

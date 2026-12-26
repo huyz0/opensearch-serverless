@@ -23,7 +23,7 @@ mod projection;
 mod refresh;
 mod report;
 mod restore;
-pub(crate) use restore::{Restoring, Sources};
+pub(crate) use restore::{Restoring, Sources, StillThere};
 mod search;
 mod settled;
 mod stats;

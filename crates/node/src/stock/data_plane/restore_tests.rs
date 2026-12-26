@@ -16,7 +16,7 @@ use oss_stock_cluster_state::{ClusterState, Map, SettingValue, Settings};
 use super::super::engine::{Engine, Prepared};
 use super::super::plan::{Assigned, Ledger};
 use super::super::support::{INDEX, Scripted, test_state};
-use super::{Restoring, Sources};
+use super::{COPY_RESERVED, CopyError, Job, MAX_RUNNING, Restoring, Sources, StillThere};
 
 const LOCAL: &str = "rust-1";
 const INDEX_ID: &str = "M3IuI3tpQ7mcpIwUIA1kfQ";
@@ -68,7 +68,11 @@ fn repository(name: &str, location: &Path) -> Repository {
 /// The recorded state with shard 0 of `logs` an initializing primary here,
 /// recovering from `recovery`, and the repository `repo` registered.
 fn restoring_state(recovery: RecoverySource, repo: Repository) -> ClusterState {
-    let mut s = test_state(3, LOCAL, &[(0, true, state::INITIALIZING, "a0")]);
+    restoring_state_of("a0", recovery, repo)
+}
+
+fn restoring_state_of(id: &str, recovery: RecoverySource, repo: Repository) -> ClusterState {
+    let mut s = test_state(3, LOCAL, &[(0, true, state::INITIALIZING, id)]);
     let mut index = s.routing_table.indices.get(INDEX).unwrap().clone();
     let mut shard = index.shards.get(&0).unwrap().clone();
     shard.shards[0].recovery_source = Some(recovery);
@@ -101,17 +105,35 @@ struct World {
     engine: Restoring,
 }
 
-fn world(roots: &Path) -> World {
-    let bucket: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
-    let inner = Arc::new(Scripted::default());
-    let engine = Restoring::new(
-        Arc::clone(&inner) as Arc<dyn Engine>,
-        SnapshotRestorer::new(Arc::clone(&bucket), ""),
+fn engine_over(
+    bucket: &Arc<dyn BlobStore>,
+    inner: &Arc<Scripted>,
+    roots: &Path,
+    still: StillThere,
+) -> Restoring {
+    Restoring::new(
+        Arc::clone(inner) as Arc<dyn Engine>,
+        SnapshotRestorer::new(Arc::clone(bucket), ""),
         Sources {
             roots: SourceRoots::parse(&roots.display().to_string(), ""),
             s3: None,
         },
-    );
+        still,
+    )
+}
+
+fn always() -> StillThere {
+    Arc::new(|_: &str| true)
+}
+
+fn world(roots: &Path) -> World {
+    world_with(roots, always())
+}
+
+fn world_with(roots: &Path, still: StillThere) -> World {
+    let bucket: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+    let inner = Arc::new(Scripted::default());
+    let engine = engine_over(&bucket, &inner, roots, still);
     World {
         bucket,
         inner,
@@ -150,10 +172,31 @@ fn manifest(w: &World, s: &ClusterState) -> bool {
         && seen
 }
 
+/// A copy of the recorded repository under a fresh root: (root, repo).
+fn repo_copy() -> (oss_testkit::TempDir, PathBuf) {
+    let root = oss_testkit::TempDir::new("stock-restore-repo");
+    let repo = root.path().canonicalize().unwrap().join("repo");
+    copy_tree(&fixtures().join("repo"), &repo);
+    (root, repo)
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &dest);
+        } else {
+            std::fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_snapshot_recovering_primary_opens_only_once_its_files_landed() {
-    let repo = fixtures().join("repo");
-    let w = world(&fixtures());
+    let (root, repo) = repo_copy();
+    let w = world(root.path());
     let s = restoring_state(
         RecoverySource::Snapshot(Box::new(source("stock"))),
         repository("stock", &repo),
@@ -167,16 +210,16 @@ fn a_snapshot_recovering_primary_opens_only_once_its_files_landed() {
     assert_eq!(settle(&w.engine, &s, &a), Prepared::Ready);
     assert!(manifest(&w, &s), "the shard's manifest landed");
     // Asked again, as a member that restarted mid-restore is: the manifest
-    // is there, so the copy lands at once without reading the repository.
-    let moved = world(Path::new("/nonexistent-root"));
-    let again = Restoring::new(
-        Arc::clone(&moved.inner) as Arc<dyn Engine>,
-        SnapshotRestorer::new(Arc::clone(&w.bucket), ""),
-        Sources {
-            roots: SourceRoots::parse(&fixtures().display().to_string(), ""),
-            s3: None,
-        },
-    );
+    // is this snapshot's, so nothing is copied again; with the shard's data
+    // files gone from the repository, a copy would fail.
+    let shard = repo.join(format!("indices/{INDEX_ID}/0"));
+    for file in std::fs::read_dir(&shard).unwrap() {
+        let file = file.unwrap();
+        if file.file_name().to_string_lossy().starts_with("__") {
+            std::fs::remove_file(file.path()).unwrap();
+        }
+    }
+    let again = engine_over(&w.bucket, &w.inner, root.path(), always());
     assert_eq!(settle(&again, &s, &a), Prepared::Ready);
     assert!(
         w.inner.calls.lock().unwrap().is_empty(),
@@ -285,4 +328,131 @@ fn the_placement_guard_readies_only_copies_of_marked_indices() {
         Prepared::Pending,
         "the inner engine's"
     );
+}
+
+fn snapshot_state() -> ClusterState {
+    restoring_state(
+        RecoverySource::Snapshot(Box::new(source("stock"))),
+        repository("stock", &fixtures().join("repo")),
+    )
+}
+
+/// Waits until the copy of shard 0 recorded an outcome.
+fn finished(engine: &Restoring) {
+    let until = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
+    while !engine
+        .copier
+        .jobs()
+        .values()
+        .any(|job| matches!(job, Job::Done(..)))
+    {
+        assert!(Instant::now() < until, "the copy did not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn an_outcome_is_answered_once_and_only_to_the_allocation_it_was_for() {
+    let w = world(Path::new("/nonexistent-root"));
+    let s = snapshot_state();
+    let a = assigned(&s);
+    assert_eq!(w.engine.prepare(&s, &a), Prepared::Pending);
+    finished(&w.engine);
+    // A new allocation of the shard is not given the old one's failure: it
+    // copies for itself.
+    let moved = restoring_state_of(
+        "b0",
+        RecoverySource::Snapshot(Box::new(source("stock"))),
+        repository("stock", &fixtures().join("repo")),
+    );
+    let b = assigned(&moved);
+    assert_eq!(b.copy.allocation_id, "b0");
+    assert_eq!(w.engine.prepare(&moved, &b), Prepared::Pending);
+    assert!(matches!(settle(&w.engine, &moved, &b), Prepared::Failed(_)));
+    // Answered once: asked again, it copies again.
+    assert_eq!(w.engine.prepare(&moved, &b), Prepared::Pending);
+}
+
+#[test]
+fn no_copy_starts_past_the_memory_the_running_ones_hold() {
+    let w = world(&fixtures());
+    let held: Vec<_> = (0..MAX_RUNNING)
+        .map(|_| {
+            w.engine
+                .copier
+                .budget
+                .try_reserve(oss_mem::Pool::WriteBuffers, COPY_RESERVED)
+                .unwrap()
+        })
+        .collect();
+    let s = snapshot_state();
+    let a = assigned(&s);
+    assert_eq!(w.engine.prepare(&s, &a), Prepared::Pending);
+    assert!(w.engine.copier.jobs().is_empty(), "nothing started");
+    drop(held);
+    assert_eq!(settle(&w.engine, &s, &a), Prepared::Ready);
+}
+
+#[test]
+fn a_copy_of_a_deleted_index_stops_and_lands_nothing() {
+    let w = world_with(&fixtures(), Arc::new(|_: &str| false));
+    let s = snapshot_state();
+    let a = assigned(&s);
+    let Prepared::Failed(why) = settle(&w.engine, &s, &a) else {
+        panic!("the copy stops");
+    };
+    assert!(why.contains("cancel") || why.contains("give up"), "{why}");
+    assert!(!manifest(&w, &s));
+}
+
+#[test]
+fn a_panicking_copy_is_a_failure_not_a_copy_pending_for_ever() {
+    let w = world_with(&fixtures(), Arc::new(|_: &str| panic!("planted")));
+    let s = snapshot_state();
+    let a = assigned(&s);
+    assert_eq!(
+        settle(&w.engine, &s, &a),
+        Prepared::Failed("the copy panicked".to_owned())
+    );
+}
+
+#[test]
+fn only_a_store_error_that_may_pass_is_tried_again() {
+    use oss_blob::BlobError;
+    use oss_meta::RestoreError;
+    let passing = |e: RestoreError| matches!(CopyError::from(e), CopyError::Passing(_));
+    for e in [
+        BlobError::Throttled,
+        BlobError::Unavailable,
+        BlobError::Busy,
+        BlobError::Unexpected(503),
+    ] {
+        assert!(passing(RestoreError::Blob(e)));
+    }
+    for e in [
+        BlobError::NotFound,
+        BlobError::Unexpected(403),
+        BlobError::Denied,
+    ] {
+        assert!(!passing(RestoreError::Blob(e)));
+    }
+    assert!(!passing(RestoreError::Conflict { shard: 0 }));
+    assert!(!passing(RestoreError::Cancelled));
+}
+
+#[test]
+fn a_relocation_target_or_another_copy_of_the_shard_is_never_copied() {
+    let w = world(&fixtures());
+    let s = snapshot_state();
+    let a = assigned(&s);
+    let mut moving = a.clone();
+    moving.relocation_target = true;
+    assert_eq!(w.engine.prepare(&s, &moving), Prepared::Ready);
+    let mut other = a.clone();
+    other.copy.allocation_id = "not-in-the-table".to_owned();
+    assert_eq!(w.engine.prepare(&s, &other), Prepared::Ready);
+    let mut started = a;
+    started.initializing = false;
+    assert_eq!(w.engine.prepare(&s, &started), Prepared::Ready);
+    assert!(w.engine.copier.jobs().is_empty());
 }
