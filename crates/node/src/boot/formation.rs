@@ -91,7 +91,8 @@ pub(crate) struct Homes<'a> {
     pub shards_on_group: bool,
     /// Whether the bucket holds a commit register.
     pub bucket_shards: &'a dyn Fn() -> Result<bool, String>,
-    /// Whether this node is a stock cluster's member (ADR 0218 D5): its
+    /// Whether this node is a stock cluster's member (ADR 0218 section 3,
+    /// principle 5): its
     /// record carries `+stock`, and a bucket recorded otherwise is not its
     /// cluster's.
     pub stock: bool,

@@ -13,8 +13,11 @@
 //! copy holders); the base is the stock members' own, recorded as a stock
 //! cluster's. No heartbeat, placement, hand-off or dead-log pass runs: the
 //! Java manager places copies, and the lease is renewed only as
-//! [`super::fence`] allows. A member serving `ebs` also reads the fleet's
-//! leases each refresh period, for its quorum log peers and copy holders.
+//! [`super::fence`] allows. While it holds, the member reads the fleet's
+//! leases each refresh period, as a serverless node does: an `ebs` shard's
+//! quorum log peers and copy holders are picked from them, and the lowest
+//! live member writes the lease digest the others read, so every member
+//! takes part (one index read and a digest a member a period).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -178,14 +181,13 @@ impl Bucket {
                 self.config.refresh_every(),
                 Instant::now(),
             )),
-            reads_fleet: self.config.quorum_log.is_some(),
             release,
             holding,
         }
     }
 }
 
-/// Records the bucket as a stock cluster's (ADR 0218 D5), or checks that
+/// Records the bucket as a stock cluster's (ADR 0218 section 3, principle 5), or checks that
 /// it is one: one read of the cluster register at each start, and one
 /// write in the bucket's life. A serverless node refuses a bucket so
 /// recorded, and a member refuses one a serverless node formed.
@@ -222,10 +224,6 @@ pub(crate) struct Lease {
     keeper: Arc<LeaseKeeper>,
     committer: Arc<NodeLogCommitter>,
     cadence: Mutex<Cadence>,
-    /// Whether the fleet's leases are read again each refresh period: on a
-    /// member serving ebs, whose quorum log peers and copy holders are
-    /// picked from them. A hybrid member reads none.
-    reads_fleet: bool,
     release: Releaser,
     holding: Arc<AtomicBool>,
 }
@@ -244,6 +242,7 @@ impl Lease {
     /// Reads the fleet's leases when the refresh period is up, a peer asked
     /// for it, or this member's digest is due: an index read and a digest
     /// each period, as a serverless node's (`oss_cluster` lease refresh).
+    /// A failed read is not noted, so the next tick tries again.
     fn refresh_fleet(&self, now: Instant) {
         let due = self
             .cadence
@@ -278,9 +277,7 @@ impl Fenced for Lease {
         if due {
             renew::report(self.keeper.renew(&self.committer));
         }
-        if self.reads_fleet {
-            self.refresh_fleet(now);
-        }
+        self.refresh_fleet(now);
     }
 
     fn take_revoked(&self) -> bool {

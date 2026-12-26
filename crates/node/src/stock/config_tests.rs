@@ -158,11 +158,12 @@ fn a_member_serving_ebs_with_a_copy_directory_runs_the_quorum_log_and_holds_copi
         data.publish_after_copies.is_none(),
         "hybrid shards keep no gate"
     );
-    // Without a directory it holds nothing and writes no quorum log.
-    let bare = read(&args[..6]).unwrap();
-    let bare = bare.data.as_ref().unwrap();
-    assert!(bare.quorum_log.is_none() && bare.local_copy.is_none());
-    assert_eq!(bare.zone.as_deref(), Some("az1"));
+    // Without a directory it is refused: Java would place ebs copies on it.
+    let refused = read(&args[..6]).unwrap_err();
+    assert!(
+        refused.contains("serverless.node.local_copy_dir"),
+        "{refused}"
+    );
     // A hybrid-only member keeps no copies.
     let mut hybrid = args.to_vec();
     hybrid[1] = "serverless.node.stock_storage=hybrid";
@@ -179,4 +180,24 @@ fn a_member_serving_ebs_with_a_copy_directory_runs_the_quorum_log_and_holds_copi
         refused.contains("serverless.node.attributes") && refused.contains("az2"),
         "{refused}"
     );
+    // One that agrees, padded, is fine; a hybrid member with only stock's
+    // keeps it as its zone, as before.
+    let mut same = args.to_vec();
+    same.push("node.attr.zone= az1 ");
+    assert_eq!(
+        read(&same).unwrap().data.unwrap().zone.as_deref(),
+        Some("az1")
+    );
+    let hybrid = read(&[
+        "discovery.seed_hosts=java-1",
+        "serverless.node.stock_storage=hybrid",
+        "serverless.node.store=fs",
+        "serverless.node.fs_root=/tmp/member",
+        "node.name=rust-1",
+        "node.attr.zone=az3",
+    ])
+    .unwrap();
+    let hybrid = hybrid.data.unwrap();
+    assert_eq!(hybrid.zone.as_deref(), Some("az3"));
+    assert!(hybrid.quorum_log.is_none() && hybrid.local_copy.is_none());
 }
