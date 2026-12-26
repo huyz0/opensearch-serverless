@@ -84,7 +84,6 @@ fn round_trip(name: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
 /// The rows a Rust node refuses, each with what it names.
 fn refusal(name: &str) -> Option<Error> {
     match name {
-        "query_request_match" => Some(Error::unsupported("a query", "match")),
         "query_request_script_sort" => {
             Some(Error::unsupported("a search source part", "sort [_script]"))
         }

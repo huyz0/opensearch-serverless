@@ -10,6 +10,7 @@
 
 mod answer_value;
 pub(crate) mod convert;
+mod convert_text;
 mod histogram;
 mod local;
 mod multi;
@@ -330,5 +331,7 @@ pub fn handler<S: oss_blob::BlobStore + 'static>(
 mod convert_geo_tests;
 #[cfg(test)]
 mod convert_tests;
+#[cfg(test)]
+mod convert_text_tests;
 #[cfg(test)]
 mod tests;

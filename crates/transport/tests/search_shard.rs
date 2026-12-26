@@ -198,7 +198,18 @@ fn the_first_unsupported_item_is_named_and_nothing_after_it_is_read() {
 
 #[test]
 fn a_query_this_node_does_not_run_is_refused_by_its_name() {
-    assert_eq!(read("match"), Err(Refusal::UnsupportedQuery(s("match"))));
+    // The recorded `match` renamed `fuzzy`, which this node does not read.
+    let mut wire = bytes("request.match");
+    let at = wire
+        .windows(6)
+        .position(|w| w == b"\x05match")
+        .expect("the query name");
+    wire[at + 1..at + 6].copy_from_slice(b"fuzzy");
+    assert_eq!(
+        Request::read(&wire, &Bounds::DEFAULT),
+        Err(Refusal::UnsupportedQuery(s("fuzzy")))
+    );
+    assert!(read("match").is_ok());
 }
 
 #[test]
