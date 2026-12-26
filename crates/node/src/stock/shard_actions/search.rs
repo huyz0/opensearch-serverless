@@ -8,10 +8,15 @@
 //! a single-session reader context is freed after its fetch. A search that
 //! reaches one shard is answered query and fetch at once, keeping nothing.
 //!
-//! What the engines do not serve yet is refused by name: sorting by a
-//! field, highlighting, stored and docvalue fields, an index boost, and
-//! scroll, point-in-time and DFS searches. Aggregations are those the
-//! source reader reads, answered by [`aggs`].
+//! A search sorted by fields answers its top as stock's `TopFieldDocs`:
+//! each key reduced to the plain sort field the coordinator merges by, the
+//! keys' formats, and each hit's values typed as the key's comparator holds
+//! them.
+//!
+//! What the engines do not serve yet is refused by name: highlighting,
+//! stored and docvalue fields, an index boost, and scroll, point-in-time and
+//! DFS searches. Aggregations are those the source reader reads, answered by
+//! [`aggs`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,8 +24,8 @@ use std::time::{Duration, Instant};
 use oss_stock_wire::search::actions::{CAN_MATCH, FETCH_ID, FREE_CONTEXT, QUERY};
 use oss_stock_wire::search::{
     CanMatchResponse, ContextId, FetchSearchResult, FreeContextRequest, FreeContextResponse,
-    QueryFetchSearchResult, QueryResult, QuerySearchResult, ScoreDoc, SearchHit, SearchHits,
-    ShardFetchSearchRequest, ShardSearchRequest, TopDocs, TopHits, TotalHits,
+    QueryFetchSearchResult, QueryResult, QuerySearchResult, SearchHit, SearchHits,
+    ShardFetchSearchRequest, ShardSearchRequest,
 };
 use oss_stock_wire::shard::ShardId;
 use oss_stock_wire::{DocumentField, GenericValue};
@@ -31,7 +36,8 @@ use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::contexts::{Contexts, Limits};
-use super::{SearchAsk, Searched, Shards, Top, refuse};
+use super::search_top::{check_top, top_docs, total};
+use super::{SearchAsk, Searched, Shards, refuse};
 use super::{aggs, aggs_tree};
 
 /// `search.default_keep_alive`'s default: how long a query phase's result
@@ -43,9 +49,6 @@ const DEFAULT_SIZE: i32 = 10;
 
 /// `index.max_result_window`'s default: the most `from + size` may reach.
 const MAX_RESULT_WINDOW: i32 = 10_000;
-
-/// `track_total_hits: true`, as the source carries it.
-const TRACK_ALL: i32 = i32::MAX;
 
 /// Adds the search phases' handlers, answering from `shards`.
 pub(super) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
@@ -92,8 +95,10 @@ fn held(shards: &dyn Shards, shard: &ShardId) -> Result<(), RemoteException> {
 
 /// What the engines are asked, and the window the coordinator asked for.
 #[derive(Debug)]
-struct Plan {
-    source: Source,
+pub(super) struct Plan {
+    pub(super) source: Source,
+    /// The sort; empty for a search by score.
+    pub(super) sort: Vec<Sort>,
     from: i32,
     size: i32,
 }
@@ -122,15 +127,18 @@ fn not_served(what: &str) -> RemoteException {
     ))
 }
 
-/// Refuses the hit-shaping parts the engines do not serve: anything but the
-/// default order by score.
-fn check_options(options: &HitOptions) -> Result<(), RemoteException> {
-    // Only a lone `_score` descending is no sort to `SortBuilder.buildSort`.
-    if let Some(sort) = &options.sort
-        && !matches!(sort.as_slice(), [] | [Sort::Score(SortOrder::Desc)])
-    {
-        return Err(not_served("sorting by a field or ascending score"));
+/// The sort the engines run: none for a lone `_score` descending, which is
+/// no sort to `SortBuilder.buildSort`.
+fn sort_of(options: &HitOptions) -> Vec<Sort> {
+    match options.sort.as_deref() {
+        None | Some([] | [Sort::Score(SortOrder::Desc)]) => Vec::new(),
+        // ALLOC: the sort keys, once a query phase, as many as the request's.
+        Some(keys) => keys.to_vec(),
     }
+}
+
+/// Refuses the hit-shaping parts the engines do not serve.
+fn check_options(options: &HitOptions) -> Result<(), RemoteException> {
     if options.highlight.is_some() {
         return Err(not_served("highlighting"));
     }
@@ -174,14 +182,14 @@ fn plan(asked: &ShardSearchRequest) -> Result<Plan, RemoteException> {
     if asked.index_boost.to_bits() != 1.0f32.to_bits() {
         return Err(not_served("an index boost"));
     }
-    let mut source = match &asked.source {
+    let (mut source, sort) = match &asked.source {
         Some(s) => {
             check_options(s.options())?;
             // ALLOC: one source a query phase, bounded as the stock reader
             // bounded the bytes it came from.
-            s.source().clone()
+            (s.source().clone(), sort_of(s.options()))
         }
-        None => default_source(),
+        None => (default_source(), Vec::new()),
     };
     let from = source.from.max(0);
     let size = if source.size < 0 {
@@ -205,28 +213,11 @@ fn plan(asked: &ShardSearchRequest) -> Result<Plan, RemoteException> {
         // ALLOC: the alias filter's query, once a filtered query phase.
         source.query = Some(filtered(source.query.take(), filter.query().clone()));
     }
-    Ok(Plan { source, from, size })
-}
-
-fn total(top: &Top) -> TotalHits {
-    TotalHits {
-        value: i64::try_from(top.total).unwrap_or(i64::MAX),
-        lower_bound: !top.exact,
-    }
-}
-
-fn top_docs(top: &Top) -> Result<TopDocs, RemoteException> {
-    // ALLOC: one doc a hit, at most the window the source reader bounds.
-    let mut docs = Vec::with_capacity(top.scores.len());
-    for (at, score) in top.scores.iter().enumerate() {
-        let doc = i32::try_from(at)
-            .map_err(|_| refuse::illegal_state("a top past an int of hits".to_owned()))?;
-        docs.push(ScoreDoc { doc, score: *score });
-    }
-    Ok(TopDocs {
-        total: total(top),
-        max_score: top.max_score.unwrap_or(f32::NAN),
-        hits: TopHits::Scores(docs),
+    Ok(Plan {
+        source,
+        sort,
+        from,
+        size,
     })
 }
 
@@ -277,47 +268,6 @@ fn written(result: Result<(), oss_stock_wire::Error>) -> Result<(), RemoteExcept
     result.map_err(|e| refuse::illegal_state(format!("the answer was not written: {e}")))
 }
 
-/// Refuses a top the coordinator would merge wrong: more hits than the
-/// window, scores out of order or not numbers, a best score that is not
-/// the first, a total short of its hits, or a lower bound where an exact
-/// total was asked; and a timed-out search where partial results are not
-/// accepted, as `QueryPhase` throws "Time exceeded".
-fn check_top(top: &Top, plan: &Plan, partial: bool) -> Result<(), RemoteException> {
-    let window = usize::try_from(plan.source.size).unwrap_or(0);
-    let bad = |what: String| Err(refuse::illegal_state(what));
-    if top.scores.len() > window {
-        // ALLOC: one message per failed query phase.
-        return bad(format!(
-            "the reader answered {} hits for a window of {window}",
-            top.scores.len()
-        ));
-    }
-    let ordered = top.scores.iter().all(|s| !s.is_nan())
-        && top.scores.windows(2).all(|w| matches!(w, [a, b] if a >= b));
-    let best = match (top.scores.first(), top.max_score) {
-        (Some(first), Some(max)) => first.to_bits() == max.to_bits(),
-        (None, _) => true,
-        (Some(_), None) => false,
-    };
-    if !ordered || !best {
-        // ALLOC: one message per failed query phase.
-        return bad("the reader answered hits out of score order".to_owned());
-    }
-    if top.total < top.scores.len() as u64 {
-        // ALLOC: one message per failed query phase.
-        return bad("the reader answered a total short of its hits".to_owned());
-    }
-    if plan.source.track_total_hits_up_to == Some(TRACK_ALL) && !top.exact {
-        // ALLOC: one message per failed query phase.
-        return bad("the reader answered a lower bound for an exact total".to_owned());
-    }
-    if top.timed_out && !partial {
-        // ALLOC: one message per failed query phase.
-        return bad("Time exceeded".to_owned());
-    }
-    Ok(())
-}
-
 /// `indices:data/read/search[phase/query]`.
 struct QueryPhase {
     shards: Arc<dyn Shards>,
@@ -334,6 +284,7 @@ impl Handler for QueryPhase {
             shard: &asked.shard,
             source: &plan.source,
             now_millis: asked.now_millis,
+            sort: &plan.sort,
         })?;
         let top = searched.top();
         check_top(top, &plan, asked.allow_partial_search_results)?;
@@ -355,6 +306,8 @@ impl Handler for QueryPhase {
         result.timed_out = top.timed_out;
         result.terminated_early = top.terminated_early;
         result.aggregations = aggregations;
+        // ALLOC: one format a sort key, once a sorted query phase.
+        result.sort_value_formats = top.sorted.as_ref().map(|s| s.formats.clone());
         // A Java coordinator reads the request back from the result, as
         // `SearchService` sets it, to stamp its network times on it.
         result.request = Some(asked);

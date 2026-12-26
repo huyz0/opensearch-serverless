@@ -37,6 +37,7 @@ mod restore;
 pub(crate) use delta_head::{DeltaHeads, MemberHeads};
 pub(crate) use restore::{Restoring, Sources, StillThere};
 mod search;
+mod search_sort;
 mod settled;
 mod signed;
 pub(crate) use signed::Signed;
