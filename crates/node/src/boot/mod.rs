@@ -27,7 +27,7 @@ pub(crate) mod leases;
 pub(crate) mod limits;
 mod loops;
 mod node_impl;
-mod pack_collect;
+pub(crate) mod pack_collect;
 pub mod persisted;
 mod placement;
 mod provider;

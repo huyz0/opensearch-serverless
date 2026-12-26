@@ -35,7 +35,7 @@ crates/meta/src/snapshot_on_disks.rs	source	a snapshot take of a shard on node d
 crates/meta/src/snapshot_on_disks/export.rs	source	a stock export of a shard on node disks: reads its commit with OnDisks locations as recorded and the holders it names; such shards never node-pack
 crates/meta/src/snapshot_on_disks/layout.rs	source	a snapshot record of a shard on node disks: OnDisks files named as Packed ranges of compact blobs the snapshot owns; such shards never node-pack
 crates/meta/src/snapshot_restore.rs	source	
-crates/meta/src/stock_export.rs	source	
+crates/meta/src/stock_export.rs	source	a stock snapshot's export: reads a shard's commit files where recorded, node packs included; a member's collector holds the indices of every stock snapshot in progress (crates/node/src/stock/data_plane/packs.rs)
 crates/meta/src/stock_delta.rs	source	a stock delta landing: keeps a file of the old manifest only at a Whole location, copies the rest whole, and names no node pack
 crates/meta/src/stock_restore.rs	source	
 crates/reader/src/commit_push/mod.rs	source	

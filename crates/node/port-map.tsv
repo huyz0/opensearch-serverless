@@ -1624,6 +1624,8 @@ src/stock/data_plane/reclaim_intent.rs	new		a stock reclaim intent's key (due ti
 src/stock/data_plane/reclaim_when.rs	new		who reclaims a deleted hybrid index (lowest member id) and when (follower lag, publish timeout, lease lifetime and a margin after the tombstone)
 src/stock/data_plane/reclaim_missed.rs	new		deletes no member saw: a watermark register of the newest tombstone handled, a walk of newer tombstones probing shard 0's commit register
 src/stock/data_plane/reclaim_missed_tests.rs	new		tests of the missed-delete walk: probes, request counts, the watermark never passing an unfiled delete
+src/stock/data_plane/packs.rs	new		the node pack collector on a member: references from the commit registers alone, a pass only while the fence holds, stock snapshots in progress hold their indices
+src/stock/data_plane/packs_tests.rs	new		tests: a stock snapshot in progress holds its indices
 src/stock/data_plane/reclaim_tests.rs	new		tests: who files, the delay, the purge, what is left, no request at idle
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	the close[s] hop: ShardRequest read (replication fields, ClusterBlock, phase1), the primary checked, one copy answered

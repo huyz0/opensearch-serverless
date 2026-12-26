@@ -51,6 +51,9 @@ pub struct CommitReferences {
     buf: Mutex<Vec<u8>>,
     base: String,
     holds: Arc<dyn IndexHolds>,
+    /// Whether every shard's commit is its own register, read with no
+    /// descriptor: see [`Self::by_shard_registers`].
+    shard_registers_only: bool,
 }
 
 impl CommitReferences {
@@ -76,7 +79,20 @@ impl CommitReferences {
             // ALLOC: the base path, once a source.
             base: base.to_owned(),
             holds,
+            shard_registers_only: false,
         })
+    }
+
+    /// This source, reading each shard's commit register straight from its
+    /// key, which names the incarnation, with no descriptor: for nodes
+    /// whose descriptors are not in a shared catalog (a stock member's are
+    /// its own projection of the applied state, which can lag or skip an
+    /// index) and whose shards are never in a bucket. A shard is then
+    /// named by its commit until the register is removed.
+    #[must_use]
+    pub fn by_shard_registers(mut self) -> Self {
+        self.shard_registers_only = true;
+        self
     }
 
     /// This source, reading registers in `state` instead of the object
@@ -146,6 +162,9 @@ impl CommitReferences {
 
     /// The latest commit of one shard, `None` when there is none.
     fn commit(&self, name: &str, uuid: &str, shard: u32) -> Result<Option<Vec<u8>>, PackError> {
+        if self.shard_registers_only {
+            return self.shard_commit(name, uuid, shard);
+        }
         let Some(blob) = self.register(&*self.catalog, &descriptor_key(&self.base, name)?)? else {
             return Ok(None);
         };
@@ -162,6 +181,16 @@ impl CommitReferences {
             let entry = parse_bucket_member(&manifest, uuid)?;
             return Ok(entry.member.and_then(|m| m.commit));
         }
+        self.shard_commit(name, uuid, shard)
+    }
+
+    /// The commit register of one shard, `None` when there is none.
+    fn shard_commit(
+        &self,
+        name: &str,
+        uuid: &str,
+        shard: u32,
+    ) -> Result<Option<Vec<u8>>, PackError> {
         let key = ShardRef {
             index: name,
             uuid,

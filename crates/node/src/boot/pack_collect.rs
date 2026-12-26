@@ -10,7 +10,7 @@ use oss_writer::pack::Collected;
 
 use super::renew::Renewal;
 use crate::pack_holds::HoldLimits;
-use crate::pack_pass::{PackPass, PackPassParts};
+use crate::pack_pass::{PackPass, PackPassParts, StockPass};
 
 /// How often the thread asks whether this node is elected for the window:
 /// the judge's sighting gap, so a second sighting is never late by more.
@@ -39,7 +39,30 @@ pub(super) fn collect_packs(
     clock: &Arc<dyn LeaseClock>,
     budget: &MemoryBudget,
 ) -> Option<Renewal> {
-    if !node.node_packs.as_ref().is_some_and(|p| p.collect) {
+    let collect = node.node_packs.as_ref().is_some_and(|p| p.collect);
+    let registers = node.registers.clone();
+    collect_packs_as(
+        (collect, registers),
+        boot,
+        (store, membership, clock, budget),
+        None,
+    )
+}
+
+/// [`collect_packs`] when `collect`, over the commit registers' homes
+/// `registers`, with what a stock member adds to each pass.
+pub(crate) fn collect_packs_as(
+    (collect, registers): (bool, crate::meta_registers::MetaRegisters),
+    boot: &super::NodeConfig,
+    (store, membership, clock, budget): (
+        &Arc<dyn BlobStore>,
+        &Arc<Membership>,
+        &Arc<dyn LeaseClock>,
+        &MemoryBudget,
+    ),
+    stock: Option<StockPass>,
+) -> Option<Renewal> {
+    if !collect {
         return None;
     }
     let (cap, held) = reserve_tracking(budget);
@@ -54,9 +77,10 @@ pub(super) fn collect_packs(
     spawn(
         Parts {
             store: Arc::clone(store),
-            registers: node.registers.clone(),
+            registers,
             base: boot.base.clone(),
             node_id: boot.node_id.clone(),
+            stock,
         },
         EVERY,
         Box::new(move || {
@@ -106,6 +130,7 @@ struct Parts {
     registers: crate::meta_registers::MetaRegisters,
     base: String,
     node_id: String,
+    stock: Option<StockPass>,
 }
 
 /// The pass on a thread of its own, every `every`.
@@ -136,6 +161,7 @@ fn spawn(
         max_tracked: cap,
         members,
         now: Box::new(move || now()),
+        stock: parts.stock,
     });
     Renewal::spawn_named("pack-collect", every, move || {
         // The pool bytes stay held while the thread runs.

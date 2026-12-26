@@ -1,0 +1,82 @@
+//! The node pack collector on a member (`docs/specs/stock-pack-collect`).
+//! A member writes its shards' bytes into node packs, and the serverless
+//! collector ([ADR 0025](../../../../../docs/adr/0025-node-pack-collection.md))
+//! deletes a pack once nothing names it. On a member three things differ:
+//!
+//! - **References are the commit registers alone.** A member's index
+//!   descriptors are its own projection of the applied state, which can lag
+//!   or leave an index out, so a pass reads each shard's commit register
+//!   straight from its key, which names the incarnation. A deleted index's
+//!   packs go once the reclaim removes its registers.
+//! - **A pass runs only while the member follows the manager** (its fence
+//!   holds) and has applied a state.
+//! - **A stock snapshot in progress holds its indices' packs:** the export
+//!   reads files where the commit put them, and a merge meanwhile could
+//!   leave a pack it reads unnamed.
+//!
+//! The election and costs are the serverless collector's: one member a
+//! ten-minute window, chosen over the bucket leases.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use oss_mem::MemoryBudget;
+use oss_stock_cluster_state::customs::snapshots::Snapshots;
+use oss_stock_cluster_state::customs::value::Value;
+use oss_writer::pack::{IndexHolds, PackError};
+
+use super::bucket::Bucket;
+use super::closed::Applied;
+use crate::boot::pack_collect::collect_packs_as;
+use crate::boot::renew::Renewal;
+use crate::pack_pass::StockPass;
+
+/// Starts the member's collector thread when its node packs collect; `None`
+/// otherwise. `holding` is the fence's.
+pub(crate) fn collect_packs(
+    bucket: &Bucket,
+    budget: &MemoryBudget,
+    holding: Arc<AtomicBool>,
+    applied: Applied,
+) -> Option<Renewal> {
+    let collect = bucket.config.node_packs.as_ref().is_some_and(|p| p.collect);
+    let gate_state = Arc::clone(&applied);
+    let stock = StockPass {
+        gate: Box::new(move || holding.load(Ordering::Acquire) && gate_state().is_some()),
+        // ALLOC: one source, once a member.
+        holds: Arc::new(SnapshotHolds(applied)),
+    };
+    collect_packs_as(
+        (collect, bucket.registers.clone()),
+        &bucket.config,
+        (&bucket.store, &bucket.membership, &bucket.clock, budget),
+        Some(stock),
+    )
+}
+
+/// The indices of the stock snapshots in progress in the applied state.
+struct SnapshotHolds(Applied);
+
+impl IndexHolds for SnapshotHolds {
+    fn holds(&self, index: &str, _uuid: &str) -> Result<bool, PackError> {
+        let state = (self.0)().ok_or(PackError::Unreadable("no applied state"))?;
+        Ok(snapshotting(&state, index))
+    }
+}
+
+/// Whether a snapshot or clone in progress in `state` covers `index`.
+pub(crate) fn snapshotting(state: &oss_stock_cluster_state::ClusterState, index: &str) -> bool {
+    state
+        .customs
+        .get(Snapshots::NAME)
+        .and_then(|c| c.as_any().downcast_ref::<Snapshots>())
+        .is_some_and(|s| {
+            s.entries
+                .iter()
+                .any(|e| e.indices.iter().any(|i| i.name == index))
+        })
+}
+
+#[cfg(test)]
+#[path = "packs_tests.rs"]
+mod tests;

@@ -297,6 +297,11 @@ fn open_bucket(
     let gate = shard_actions::cluster_growth::gate(committed);
     let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)), signing)
         .map_err(|e| format!("the writers: {e}"))?;
+    let applied = Arc::clone(committed);
+    let applied: data_plane::Applied = Arc::new(move || applied.get());
+    let collector =
+        data_plane::collect_packs(&bucket, writers.budget(), Arc::clone(&holding), applied);
+    collector.map(|c| bucket.collector.set(c));
     let mut lease = bucket.lease(writers.releaser(), holding);
     if let Some((signed, _)) = signing {
         let committer = writers.quorum_committer();

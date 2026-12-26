@@ -1,0 +1,31 @@
+# Collecting node packs on Rust stock members
+
+## Serves
+
+Milestone M3 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md). A Rust stock member hosting `hybrid` writes its shards' bytes into node packs ([ADR 0024](../../adr/0024-node-packs-in-the-writer.md)). The commit register under a shard's prefix only names those bytes. Serverless nodes run the pack collector ([ADR 0025](../../adr/0025-node-pack-collection.md)) from their boot, but stock members do not boot that way, so nothing deleted a member's packs. That covered packs left by merges, by copies dropped on a delete, and by indices the [stock delete reclaim](../stock-index-delete/SPEC.md) had purged.
+
+## Decision
+
+The options brief is `/mnt/project-files/stock-mode/m3-stock-pack-collect-options.md` in the project files. Two independent reviews agreed on option A: start the same collector thread on every member with a bucket, elected over the bucket leases, under these conditions.
+
+- **References come from the commit registers alone.** A member's index descriptors are its own in-memory projection of the applied state, which can lag behind it or leave an index out (a failed settings record). In serverless, a missing descriptor means the index holds nothing. Here, a member's pass reads each shard's commit register straight from its key, which names the incarnation (`CommitReferences::by_shard_registers`). Members never use buckets.
+- **A pass runs only while the member follows the manager** (its fence holds) and after it has applied a state. A member that stopped following keeps a frozen view of the leases and could still elect itself.
+- **A stock snapshot in progress holds the packs of its indices.** The export reads files where the commit recorded them, node packs included, and a merge during the export could leave a pack it is reading unnamed.
+- **No new setting.** The existing node setting `serverless.segments.node_pack.collect` (on by default) governs collection, as on serverless nodes.
+
+## Acceptance criteria
+
+- AC-1: a stock member's pass reads a shard's commit register with no descriptor. A register names its pack whatever the member's projection holds, and a removed register names nothing.
+- AC-2: a member whose gate is shut (its fence does not hold, or it has applied no state) runs no pass and sends no request.
+- AC-3: a pack that nothing names is kept while a stock snapshot or clone in progress covers its index, and deleted otherwise.
+- AC-4: in the stock rig, the node packs of a hybrid index deleted through Java are collected after its commit registers are reclaimed.
+
+## Costs
+
+These are the serverless collector's costs, and they scale with nodes, not indices. A member that is not elected sends nothing. The elected member sends 16 index-register GETs a ten-minute window, plus a ledger GET for each node the index registers list: about 2,300 + 144 × members GETs a day per cluster. With live packs it also sends a sidecar GET per node per pass, and a HEAD plus header and register reads for each pack that falls due. A LIST of points in time is sent only when a pack is due. The first pass of a cluster seeds once with a LIST of `packs/`.
+
+## Not in this slice
+
+- The election uses the bucket leases, as on serverless nodes, not the stock cluster state. Two members briefly electing themselves is safe, because each reads the registers in the bucket.
+- Packs of members that left the cluster are retired as on serverless nodes, once their leases lapse.
+- A member's pass also lists points in time when a pack is due; stock members serve none, so that list is empty.

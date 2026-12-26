@@ -47,6 +47,7 @@ fn the_thread_runs_the_pass_each_tick() {
             registers: crate::meta_registers::MetaRegisters::default(),
             base: String::new(),
             node_id: "me".to_owned(),
+            stock: None,
         },
         Duration::from_millis(10),
         Box::new(|| vec!["me".to_owned()]),

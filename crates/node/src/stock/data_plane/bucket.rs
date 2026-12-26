@@ -77,6 +77,8 @@ pub(crate) struct Bucket {
     pub(crate) readiness: Arc<crate::lifecycle::Readiness>,
     /// What the lease reports of this process.
     load: Arc<LoadReport>,
+    /// The node pack collector's thread, once started.
+    pub(crate) collector: std::sync::OnceLock<crate::boot::renew::Renewal>,
     /// This process's first write-log epoch.
     pub(crate) first_epoch: u64,
 }
@@ -175,6 +177,7 @@ impl Bucket {
             log,
             readiness,
             load,
+            collector: std::sync::OnceLock::new(),
             first_epoch,
         })
     }

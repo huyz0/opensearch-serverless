@@ -214,6 +214,11 @@ impl Writers {
         self.ebs.as_ref().map(|ebs| Arc::clone(&ebs.committer))
     }
 
+    /// The member's memory budget.
+    pub(crate) fn budget(&self) -> &MemoryBudget {
+        &self.budget
+    }
+
     /// What lets go of every shard when the fence says so: off the fence's
     /// thread, so a slot held through a slow append does not hold up the
     /// renewal. Stopping lets go of nothing: the data plane closes every
