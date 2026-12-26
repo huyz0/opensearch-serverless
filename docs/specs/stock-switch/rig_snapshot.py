@@ -10,9 +10,10 @@ which gives every Java node the shared `path.repo` run/repo) and the node
 binary built with the `stock` feature. The member reads only run/repo/main.
 It checks, printing each step:
 
-- a run killed once its restore started is rolled back (no target, source
-  writable); a run stopped before the flip whose source then takes a write
-  is resumed from a new snapshot that holds the write;
+- with --warm, a run killed once its restore started is rolled back (no
+  target or warm snapshot, source writable); a run stopped before the flip
+  keeps its warm snapshot, and once its source takes a write is resumed
+  from a new snapshot that holds the write, reusing then dropping it;
 - while a client writes through the write alias the whole time, the switch
   with --warm (a snapshot before the block) is killed once the restore
   started and resumed; then every acknowledged write is found through the
@@ -106,24 +107,34 @@ def early_runs():
     call("POST", "/early/_bulk?refresh=true", "".join(
         json.dumps({"index": {"_id": f"e-{i}"}}) + "\n" + json.dumps({"n": i, "k": "e", "t": "e"}) + "\n"
         for i in range(1000)))
-    args = ("early", "--via", "snapshot", "--snapshot-repo", "rig")
+    args = ("early", "--via", "snapshot", "--snapshot-repo", "rig", "--warm")
+
+    def warm_left():
+        return [s["snapshot"] for s in call("GET", "/_snapshot/rig/_all")["snapshots"]
+                if s["snapshot"].startswith("switch-early-") and s["snapshot"].endswith("-warm")]
     code, out = switch(*args, kill_on="restore of")
     if "restore of" not in out:
         fail(f"early: the run did not reach the restore: {code} {out[-400:]}")
     code, out = switch(*args, "--rollback")
     if code != 0 or call("GET", "/early-hybrid", ok=(200, 404)).get("early-hybrid"):
         fail(f"early: rollback of an unrecorded target: {code} {out[-400:]}")
+    if warm_left():
+        fail(f"early: the rollback left the warm snapshot: {warm_left()}")
     call("PUT", "/early-w/_doc/after-rollback?refresh=true", {"n": -1, "k": "e", "t": "e"})
-    step("a run killed once its restore started was rolled back: no target, the source writable")
+    step("a run killed once its restore started was rolled back: no target or warm snapshot, the source writable")
 
     code, out = switch(*args, "--stop-before-flip")
     if code != 0 or "stopped before the flip" not in out:
         fail(f"early: stop before the flip: {code} {out[-400:]}")
+    if not warm_left():
+        fail("early: a run stopped before the flip dropped its warm snapshot")
     call("PUT", "/early/_settings", {"index.blocks.write": None})
     call("PUT", "/early/_doc/late?refresh=true", {"n": -2, "k": "e", "t": "late"})
     code, out = switch(*args, "--resume")
     if code != 0 or "was writable since" not in out or "aliases moved" not in out:
         fail(f"early: resume after the source took a write: {code} {out[-600:]}")
+    if "-warm of an earlier run reused" not in out or warm_left():
+        fail(f"early: the resume did not reuse, then drop, the warm snapshot: {warm_left()} {out[-600:]}")
     if not call("GET", "/early-hybrid/_doc/late", ok=(200, 404)).get("found"):
         fail("early: the write made after the first snapshot is not in the target")
     step("a run stopped before the flip, then a write to the unblocked source: the resume took a new "
