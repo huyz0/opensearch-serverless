@@ -5,7 +5,7 @@ docs/specs/stock-switch). plan.py holds the decisions, this file the calls.
 
   switch.py --url http://java-node:9200 SOURCE [--target NAME]
             [--via reindex|snapshot] [--dynamic strict|false]
-            [--replace-source] [--snapshot-repo REPO]
+            [--replace-source] [--snapshot-repo REPO] [--warm]
             [--stop-before-flip] [--resume] [--rollback] [--sample 200]
             [--open-timeout 120]
 
@@ -38,7 +38,10 @@ is kept but its blocks and allocation filters, and the mapping is the
 source's, `_meta.serverless_switch` and `--dynamic` added once it opens.
 Index templates do not apply to a restore. The members must read the
 repository: it sits under their `serverless.snapshots.stock.fs_roots` or
-`s3_roots`.
+`s3_roots`. With `--warm`, a first snapshot is taken before the block, so
+the one taken under it is incremental and the block lasts for the files
+written since plus the restore; the first is deleted after the flip, or
+by `--rollback`.
 
 Writes through the alias are refused (403, `cluster_block_exception`) from
 step 3 until step 6; a run that stops in between says so. The source is
@@ -64,7 +67,8 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plan import (AFTER_COPY, META, REINDEX, Refused, alias_actions, differences, marked_mapping,  # noqa: E402
-                  plan_refusals, refusals, restore_body, snapshot_name, target_body, templates_matching)
+                  plan_refusals, refusals, restore_body, snapshot_name, target_body, templates_matching,
+                  warm_snapshot_name)
 
 
 class Api:
@@ -141,7 +145,8 @@ class Switch:
         members = [a["node"] for a in attrs if a["attr"] == "oss_storage_hybrid" and a["value"] == "true"]
         a = self.args
         why = refusals(self.src, src, state, plugins, members, a.dynamic)
-        why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip, a.via)
+        why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip, a.via,
+                             a.warm)
         templates = [] if a.via == "snapshot" else templates_matching(
             self.target, self.api.get("/_index_template", ok=(200, 404)), self.api.get("/_template", ok=(200, 404)))
         if templates:
@@ -297,6 +302,28 @@ class Switch:
         step(f"{self.src} snapshot {self.args.snapshot_repo}/{name} taken")
         return name
 
+    def warm(self, src):
+        """`--warm`: snapshots the still writable source, so the snapshot
+        taken under the block copies only what was written since. One an
+        earlier run took is reused: it only seeds the second."""
+        if not self.args.warm or blocked(src["settings"]):
+            return
+        # fresh_start has dropped any target of an earlier run by now.
+        self.snapshot(warm_snapshot_name(self.src, src["settings"]["index.uuid"]))
+
+    def drop_warm(self, uuid):
+        """Deletes the `--warm` snapshot of this source incarnation, if any:
+        the blobs the later snapshot reuses stay. A failure only warns: the
+        snapshot is left for the next run or by hand."""
+        name = warm_snapshot_name(self.src, uuid)
+        try:
+            if self.taken(name) is not None:
+                self.api.call("DELETE", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}", ok=(200, 404),
+                              timeout=600)
+                step(f"warm snapshot {name} deleted")
+        except Refused as e:
+            step(f"warm snapshot {name} not deleted, delete it by hand: {e}")
+
     def was_blocked(self, name, default):
         """Whether the source was blocked before the run that took `name`."""
         found = self.taken(name) or {}
@@ -413,6 +440,8 @@ class Switch:
             record = {"source_was_blocked": self.was_blocked(name, False)}
         else:
             record = self.ours(src)
+        if self.args.snapshot_repo:
+            self.drop_warm(src["settings"]["index.uuid"])
         if record is None:
             raise Refused(f"{self.target} does not exist: nothing to roll back")
         task = self.running_task()
@@ -465,6 +494,7 @@ class Switch:
         """`--via snapshot`: block, snapshot, restore, verify, flip."""
         self.fresh_start(src)
         was_blocked = blocked(src["settings"])
+        self.warm(src)
         self.block()
         try:
             self.restore(src, was_blocked)
@@ -476,6 +506,7 @@ class Switch:
             self.flip()
         except Refused as e:
             raise Refused(f"{e}\nwrites to {self.src} are blocked: rerun with --resume, or --rollback") from e
+        self.drop_warm(src["settings"]["index.uuid"])
         step(f"done: clients of the aliases now use {self.target}"
              + ("" if self.args.replace_source else f"; {self.src} is kept read-only"))
 
@@ -492,6 +523,8 @@ def main():
     p.add_argument("--replace-source", action="store_true", help="delete the source in the flip, its name an alias")
     p.add_argument("--snapshot-repo", help="the repository a snapshot of the source goes to: before --replace-source"
                    " deletes it, and the copy itself with --via snapshot")
+    p.add_argument("--warm", action="store_true", help="with --via snapshot, snapshot once before the block so the"
+                   " snapshot under it is incremental")
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--rollback", action="store_true")
