@@ -188,7 +188,9 @@ impl HeadOpener {
     /// standby's generation and adds at most [`WARM_FETCH_MAX_BYTES`];
     /// otherwise the whole commit is restored. With `local` (a shard on node
     /// disks, its commit kept there first) every file is read from those
-    /// local copies alone, one read a run of touching files.
+    /// local copies alone, one read a run of touching files; without it from
+    /// the bucket, large files in ranged parts several at once, as the
+    /// node's `serverless.writer.restore.read_fanout` allows.
     ///
     /// # Errors
     ///

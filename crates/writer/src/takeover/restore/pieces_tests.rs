@@ -322,6 +322,26 @@ fn files_named_by_a_hand_over_are_read_as_before_at_a_fanout_of_one() {
         &ReadFanout::serial(),
     )
     .expect("restored");
+    assert_eq!(read(&dir, "_0.si"), one.get(..10).expect("head"));
     assert_eq!(read(&dir, "_0.fdt"), one.get(10..10 + BIG).expect("big"));
+    assert_eq!(read(&dir, "_0.fdx"), one.get(10 + BIG..).expect("tail"));
     assert_eq!(st.meter().count(S3Op::GetRange), 1, "one span a blob");
+}
+
+#[test]
+fn a_hand_over_file_past_its_blob_fails_the_restore_by_that_file() {
+    let (st, _, _, _) = world();
+    let mut files = fetch_list();
+    if let Some(tail) = files.iter_mut().find(|f| f.name == "_0.fdx") {
+        tail.length = 100;
+    }
+    let dir = ByteBuffersDirectory::new();
+    let fanout = ReadFanout::new(4);
+    let err =
+        restore_files_fanned(&st, &files, &dir, &mut [0u8; 1 << 16], &fanout).expect_err("short");
+    assert!(
+        matches!(err, RestoreError::Short(ref name) if name == "_0.fdx"),
+        "{err}"
+    );
+    assert_eq!(fanout.out(), 0);
 }
