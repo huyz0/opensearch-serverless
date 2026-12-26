@@ -64,9 +64,9 @@ struct Schedule {
     next: Next,
     /// The earliest due time filed since the running drain started.
     filed: Option<i64>,
-    /// Bumped each time the member is not designated: a drain that started
-    /// before leaves `Next::Unknown`, so the member lists again once it is
-    /// designated again.
+    /// Bumped when the member is not designated, a filing fails or a
+    /// tombstone is unexplained: a drain that started before leaves
+    /// `Next::Unknown`, so the next pass walks and lists again.
     epoch: u64,
     /// Drains in a row that failed.
     failures: u32,

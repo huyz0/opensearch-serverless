@@ -10,8 +10,9 @@
 //! watermark up to the state's newest tombstone, one PUT when it moved, so
 //! the next member to take over probes only what came since. The
 //! watermark never passes a delete not yet filed: it moves only to the
-//! newest tombstone this member filed every delete up to, and a failed
-//! filing holds it until a walk files the delete again. Tombstone times come
+//! newest tombstone this member filed every delete up to. A failed
+//! filing, a tombstone of an index the previous applied state did not hold,
+//! and another member's write each hold it until a walk. Tombstone times come
 //! from whichever node managed the cluster, so a walk looks back
 //! [`SKEW_MILLIS`] before the watermark for a manager whose clock was
 //! behind; those tombstones cost a HEAD each again. Java keeps the

@@ -216,3 +216,43 @@ fn another_members_watermark_write_makes_the_next_pass_walk() {
         "an epoch passed"
     );
 }
+
+#[test]
+fn a_conflict_after_a_drain_leaves_the_member_to_walk_again() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let live = hybrid();
+    let gone = without_logs(live.clone(), 21, true);
+    let clock = Arc::new(Clock(AtomicI64::new(5_000)));
+    let one = reclaim(&store, "rust-1", &clock, gone.clone());
+    one.saw(&gone);
+    tidy(&one);
+    assert!(one.schedule.lock().unwrap().walked);
+    let key = format!("{BASE}{WATERMARK}");
+    let mut buf = [0u8; 64];
+    let read = store.read_register(&key, &mut buf).unwrap().unwrap();
+    store.swap_register(&key, read.generation, b"0").unwrap();
+    let epoch = {
+        let mut schedule = one.schedule.lock().unwrap();
+        schedule.covered = Some(9);
+        schedule.epoch
+    };
+    let (drained, walked) = one.pass(&gone, (false, epoch), 5_000);
+    one.settle(epoch, drained, walked);
+    assert!(!one.schedule.lock().unwrap().walked, "walks again");
+}
+
+#[test]
+fn a_walk_whose_epoch_passed_sets_nothing() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let live = hybrid();
+    let gone = without_logs(live.clone(), 21, true);
+    let clock = Arc::new(Clock(AtomicI64::new(5_000)));
+    let one = reclaim(&store, "rust-1", &clock, gone.clone());
+    one.saw(&gone);
+    let epoch = one.schedule.lock().unwrap().epoch;
+    assert_eq!(one.walk(&gone, epoch.wrapping_add(1)), Ok(false));
+    assert_eq!(one.schedule.lock().unwrap().covered, None);
+    let mut buf = [0u8; 64];
+    let mark = store.read_register(&format!("{BASE}{WATERMARK}"), &mut buf);
+    assert!(mark.unwrap().is_none(), "no watermark written");
+}
