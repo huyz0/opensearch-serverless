@@ -68,7 +68,8 @@ pub(crate) struct Member;
 /// being closed is refused as not held. Then the transport stops, so
 /// answers still owed fail without a socket write, then the follower.
 pub(crate) struct Running {
-    _data_plane: data_plane::DataPlane,
+    /// Taken first when the member drops, whatever the fields' order.
+    data_plane: Option<data_plane::DataPlane>,
     server: Server,
     /// The signed serverless actions of a member serving `ebs`: its quorum
     /// log replica, closed once the transport stops.
@@ -80,6 +81,14 @@ pub(crate) struct Running {
     committed: Arc<committed::Committed>,
     client: Arc<Client>,
     local: Arc<nodes::Local>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // The copies close while the transport, the replica and the lease
+        // still serve them; the other parts then drop in field order.
+        drop(self.data_plane.take());
+    }
 }
 
 impl Running {
@@ -246,7 +255,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         .start()
         .map_err(|e| format!("the placement thread: {e}"))?;
     Ok(Running {
-        _data_plane: data_plane,
+        data_plane: Some(data_plane),
         server,
         _signed: signed,
         _bucket: bucket,

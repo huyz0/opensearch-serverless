@@ -297,48 +297,66 @@ impl Lease {
         self
     }
 
-    /// Whether the applied state lists members the view does not know
-    /// that it did not ask about already: one read a member started, and
-    /// none while the same members stay unknown.
-    fn members_unseen(&self) -> bool {
-        let Some((members, asked)) = &self.members else {
-            return false;
-        };
+    /// The members the applied state lists that the view does not know,
+    /// when one of them was not asked about already: one read a member
+    /// started or started again, and none while the same members stay
+    /// unknown. A view knowing them all forgets what it asked.
+    fn members_unseen(&self) -> Option<Vec<Member>> {
+        let (members, asked) = self.members.as_ref()?;
         let missing = unseen(members(), &self.membership.current());
         let mut asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
-        if missing.is_empty() || *asked == missing {
-            *asked = missing;
-            return false;
+        if missing.is_empty() {
+            asked.clear();
+            return None;
         }
-        *asked = missing;
-        true
+        missing
+            .iter()
+            .any(|m| !asked.contains(m))
+            .then_some(missing)
     }
 
     /// Reads the fleet's leases when the refresh period is up, a peer asked
     /// for it, this member's digest is due, or the applied state lists a
     /// member the view does not know: an index read and a digest each
     /// period, as a serverless node's (`oss_cluster` lease refresh), and
-    /// one a member started. A failed read is not noted, so the next tick
-    /// tries again.
+    /// one a member started. A member started again is read whatever copy
+    /// of its earlier process the view holds. A failed read is not noted,
+    /// so the next tick tries again.
     fn refresh_fleet(&self, now: Instant) {
         let due = self
             .cadence
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .refresh_due(now);
+        let unseen = self.members_unseen();
         if !(due
+            || unseen.is_some()
             || self.membership.take_refresh_request()
-            || self.membership.digest_due()
-            || self.members_unseen())
+            || self.membership.digest_due())
         {
             return;
         }
+        if let Some(missing) = &unseen {
+            // The copy held of an earlier process of a member listed now
+            // would be kept unread for most of its lifetime.
+            for lease in self.membership.current().iter() {
+                if missing.iter().any(|(name, ephemeral)| {
+                    *name == lease.node_id && *ephemeral != lease.ephemeral_id
+                }) {
+                    self.membership.forget_held_copy(&lease.ephemeral_id);
+                }
+            }
+        }
         match self.membership.refresh() {
-            Ok(_) => self
-                .cadence
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .refreshed(now),
+            Ok(_) => {
+                self.cadence
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .refreshed(now);
+                if let (Some(missing), Some((_, asked))) = (unseen, &self.members) {
+                    *asked.lock().unwrap_or_else(PoisonError::into_inner) = missing;
+                }
+            }
             Err(e) => oss_obs::warn!(
                 "stock member fleet read failed",
                 why = e.to_string().as_str()

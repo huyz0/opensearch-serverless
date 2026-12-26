@@ -283,6 +283,19 @@ fn a_members_lease_tick_reads_the_fleet_once_the_state_lists_a_member_it_does_no
             .any(|l| l.node_id == "member-2" && l.ephemeral_id == "e2"),
         "read once the state lists it"
     );
+    // member-2 starts again within its earlier lease's lifetime, which the
+    // view holds a live copy of: the new process is read all the same.
+    let _again = over(&store, member_config("member-2", None), "e2-again");
+    listed.lock().unwrap()[1] = ("member-2".to_owned(), "e2-again".to_owned());
+    lease.renew_if_due(now);
+    assert!(
+        bucket
+            .membership
+            .current()
+            .iter()
+            .any(|l| l.node_id == "member-2" && l.ephemeral_id == "e2-again"),
+        "a member started again is read"
+    );
     // A member listed whose lease is never found is asked about once.
     listed
         .lock()
