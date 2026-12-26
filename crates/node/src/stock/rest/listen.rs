@@ -79,6 +79,52 @@ impl Listening {
     }
 }
 
+/// Checks what the listener cannot serve, so the member refuses to start
+/// before it joins rather than run without HTTP: the HTTPS settings, the
+/// certificate and key it would serve, and an address off loopback while
+/// the Java nodes serve HTTPS and the member has no certificate. An address
+/// that does not parse, or a bind that fails, is left to [`serve`]: the
+/// member then follows its cluster without HTTP.
+///
+/// # Errors
+///
+/// What the member cannot serve, named.
+pub(crate) fn check(settings: &NodeSettings) -> Result<(), String> {
+    let Some(text) = settings
+        .get("OSS_HTTP_ADDR")
+        .filter(|v| !v.trim().is_empty())
+    else {
+        return Ok(());
+    };
+    let Ok(address) = text.trim().parse::<SocketAddr>() else {
+        return Ok(());
+    };
+    let tls = super::super::http_tls::read(settings)?;
+    https_on_loopback(tls.as_ref(), address, &text)?;
+    if let Some((cert, key)) = tls.as_ref().and_then(|t| t.server.as_ref()) {
+        oss_edge::check_certificate(cert, key)
+            .map_err(|why| format!("the member's https certificate: {why}"))?;
+    }
+    Ok(())
+}
+
+/// Refuses an address off loopback while the Java nodes serve HTTPS and the
+/// member has no certificate of its own to serve it.
+fn https_on_loopback(
+    tls: Option<&super::super::http_tls::Https>,
+    address: SocketAddr,
+    text: &str,
+) -> Result<(), String> {
+    if tls.is_some_and(|t| t.server.is_none()) && !address.ip().is_loopback() {
+        return Err(format!(
+            "http address [{text}] is off loopback and the Java nodes serve HTTPS: give the \
+             member [plugins.security.ssl.http.pemcert_filepath] and [pemkey_filepath] to serve \
+             HTTPS too, or bind loopback with a TLS proxy in front"
+        ));
+    }
+    Ok(())
+}
+
 /// Starts the listener when `serverless.node.http_addr` is set.
 ///
 /// # Errors
@@ -102,14 +148,8 @@ pub(crate) fn serve(
         .parse()
         .map_err(|e| format!("http address [{text}]: {e}"))?;
     let tls = super::super::http_tls::read(settings)?;
+    https_on_loopback(tls.as_ref(), address, &text)?;
     let serve_tls = tls.as_ref().and_then(|t| t.server.clone());
-    if tls.is_some() && serve_tls.is_none() && !address.ip().is_loopback() {
-        return Err(format!(
-            "http address [{text}] is off loopback and the Java nodes serve HTTPS: give the \
-             member [plugins.security.ssl.http.pemcert_filepath] and [pemkey_filepath] to serve \
-             HTTPS too, or bind loopback with a TLS proxy in front"
-        ));
-    }
     let (upstreams, relay) = match tls {
         Some(tls) => {
             let upstreams = Arc::new(Upstreams::over_https());
