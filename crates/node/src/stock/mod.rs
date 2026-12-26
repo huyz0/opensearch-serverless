@@ -66,6 +66,9 @@ pub(crate) struct Member;
 /// the follower.
 pub(crate) struct Running {
     server: Server,
+    /// The signed serverless actions of a member serving `ebs`: its quorum
+    /// log replica, closed once the transport stops.
+    _signed: Option<data_plane::Signed>,
     _data_plane: data_plane::DataPlane,
     /// The lease renewal, and the bucket it fences, of a member serving a
     /// storage mode.
@@ -181,11 +184,33 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     server_config.handshake_timeout = std::time::Duration::ZERO;
     server_config.idle_timeout = std::time::Duration::ZERO;
     server_config.security = config.tls.clone();
+    // A member serving a mode opens its object store once, for the signed
+    // actions' secret and for the bucket.
+    let store = match &config.data {
+        Some(data) => Some(
+            crate::boot::support::store_of(&data.store)
+                .map_err(|e| format!("the object store: {e}"))?,
+        ),
+        None => None,
+    };
+    let signed = match (&config.data, &store) {
+        (Some(data), Some(store)) => data_plane::Signed::add(
+            (&mut handlers, &mut server_config),
+            data,
+            (store, &config.ephemeral),
+        )?,
+        _ => None,
+    };
     let server = Server::bind(config.bind, server_config, budget, handlers)
         .map_err(|e| format!("transport bind {}: {e}", config.bind))?;
-    let bucket = match &config.data {
-        Some(data) => Some(open_bucket(config, data, &server, (&committed, &later))?),
-        None => None,
+    let bucket = match (&config.data, store) {
+        (Some(data), Some(store)) => Some(open_bucket(
+            config,
+            (data, store),
+            (&server, signed.as_ref()),
+            (&committed, &later),
+        )?),
+        _ => None,
     };
     let mut follower = Follower::new(
         config.local(server.address()),
@@ -219,6 +244,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         .map_err(|e| format!("the placement thread: {e}"))?;
     Ok(Running {
         server,
+        _signed: signed,
         _data_plane: data_plane,
         _bucket: bucket,
         driver,
@@ -234,18 +260,22 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
 /// address the transport listens on.
 fn open_bucket(
     config: &MemberConfig,
-    data: &Arc<crate::boot::NodeConfig>,
-    server: &Server,
+    (data, store): (&Arc<crate::boot::NodeConfig>, Arc<dyn oss_blob::BlobStore>),
+    (server, signed): (&Server, Option<&data_plane::Signed>),
     (committed, later): (&Arc<committed::Committed>, &data_plane::Later),
 ) -> Result<(data_plane::Fence, data_plane::Bucket), String> {
     let advertise = server.address().to_string();
-    let bucket = data_plane::Bucket::open(Arc::clone(data), (&config.ephemeral, &advertise))
+    let bucket = data_plane::Bucket::over(Arc::clone(data), store, (&config.ephemeral, &advertise))
         .map_err(|e| format!("the bucket: {e}"))?;
     let holding = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let gate = shard_actions::cluster_growth::gate(committed);
     let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)))
         .map_err(|e| format!("the writers: {e}"))?;
-    let lease = bucket.lease(writers.releaser(), holding);
+    let mut lease = bucket.lease(writers.releaser(), holding);
+    if let Some(signed) = signed {
+        signed.keep(data, (&bucket.registers, &bucket.store))?;
+        lease = lease.advertising(Arc::clone(&signed.replica));
+    }
     let snapshots = &data.snapshots;
     let sources = data_plane::Sources {
         roots: oss_blob::SourceRoots::parse(&snapshots.stock_fs_roots, &snapshots.stock_s3_roots),

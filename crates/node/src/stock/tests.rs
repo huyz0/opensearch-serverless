@@ -471,3 +471,6 @@ fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
     assert_eq!(lease.address, running.address().to_string());
     running.stop();
 }
+
+#[path = "ebs_member_tests.rs"]
+mod ebs_member;

@@ -35,6 +35,7 @@ use crate::boot::config::write_limit::log_window;
 use crate::boot::renew::{self, Cadence};
 use crate::boot::{NodeConfig, leases, support};
 use crate::meta_registers::MetaRegisters;
+use crate::quorum_replica::ReplicaSlot;
 use crate::writer::{HeadAdmission, LoadReport, ShardNames};
 
 /// The most members whose leases the bucket holds: a stock cluster's Rust
@@ -69,24 +70,13 @@ pub(crate) struct Bucket {
     pub(crate) keeper: Arc<LeaseKeeper>,
     /// The stock ephemeral id, the lease's.
     pub(crate) ephemeral: String,
+    /// What the lease reports of this process.
+    load: Arc<LoadReport>,
     /// This process's first write-log epoch.
     pub(crate) first_epoch: u64,
 }
 
 impl Bucket {
-    /// Opens the store `config` names and enrols the lease: one write.
-    ///
-    /// # Errors
-    ///
-    /// A store that cannot be built, or as [`Bucket::over`].
-    pub(crate) fn open(
-        config: Arc<NodeConfig>,
-        (ephemeral, advertise): (&str, &str),
-    ) -> Result<Self, String> {
-        let store = support::store_of(&config.store).map_err(|e| e.to_string())?;
-        Self::over(config, store, (ephemeral, advertise))
-    }
-
     /// The bucket over `store`: reads the epochs an earlier process of the
     /// node left in its lease (one read), then enrols the lease (one write).
     ///
@@ -164,6 +154,7 @@ impl Bucket {
             keeper,
             // ALLOC: the id, once a member.
             ephemeral: ephemeral.to_owned(),
+            load,
             first_epoch,
         })
     }
@@ -183,6 +174,8 @@ impl Bucket {
             )),
             release,
             holding,
+            load: Arc::clone(&self.load),
+            replica: None,
         }
     }
 }
@@ -226,6 +219,9 @@ pub(crate) struct Lease {
     cadence: Mutex<Cadence>,
     release: Releaser,
     holding: Arc<AtomicBool>,
+    load: Arc<LoadReport>,
+    /// The quorum log replica whose state each renewal reports.
+    replica: Option<Arc<ReplicaSlot>>,
 }
 
 impl Lease {
@@ -239,6 +235,13 @@ impl Lease {
 }
 
 impl Lease {
+    /// This lease, reporting at each renewal whether `replica` takes other
+    /// writers' appends: peers are picked only while it does.
+    pub(crate) fn advertising(mut self, replica: Arc<ReplicaSlot>) -> Self {
+        self.replica = Some(replica);
+        self
+    }
+
     /// Reads the fleet's leases when the refresh period is up, a peer asked
     /// for it, or this member's digest is due: an index read and a digest
     /// each period, as a serverless node's (`oss_cluster` lease refresh).
@@ -275,6 +278,9 @@ impl Fenced for Lease {
             renew::due(&mut cadence, now, &self.membership)
         };
         if due {
+            if let Some(replica) = &self.replica {
+                self.load.set_quorum(replica.advertises());
+            }
             renew::report(self.keeper.renew(&self.committer));
         }
         self.refresh_fleet(now);

@@ -26,7 +26,7 @@ pub(crate) const DIR: &str = "quorum-log";
 
 /// Registers the actions over a slot: `Starting` and opening on a thread of
 /// its own when the node runs a replica, else `Off`.
-pub(super) fn register(
+pub(crate) fn register(
     registry: &mut crate::handlers::Registry,
     config: &NodeConfig,
     budget: &MemoryBudget,
@@ -96,7 +96,7 @@ fn fit_warning(total: Option<u64>, copies: u64, journal: u64) -> Option<String> 
 
 /// A guard that closes the replica when the node stops, so a node started
 /// again in this process opens the journal: `None` for a node with none.
-pub(super) fn closer(slot: &Arc<ReplicaSlot>) -> Result<Option<Renewal>, BootError> {
+pub(crate) fn closer(slot: &Arc<ReplicaSlot>) -> Result<Option<Renewal>, BootError> {
     if !slot.runs() {
         return Ok(None);
     }
@@ -114,7 +114,7 @@ pub(super) fn closer(slot: &Arc<ReplicaSlot>) -> Result<Option<Renewal>, BootErr
 /// The replica's upkeep thread (docs/specs/ebs-quorum-upkeep U1, U2),
 /// with the node's quorum log upkeep when it writes one: `None` for a node
 /// running no replica.
-pub(super) fn upkeep(
+pub(crate) fn upkeep(
     slot: &Arc<ReplicaSlot>,
     (config, state): (&NodeConfig, &Arc<dyn oss_blob::StateStore>),
     committer: Option<Arc<oss_writer::log::NodeLogCommitter>>,
@@ -138,16 +138,20 @@ pub(super) fn upkeep(
 
 /// `transport` with the replica's lane, when the node runs one.
 pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> ServerConfig {
-    if let Some(quorum) = config.quorum_log.filter(|_| config.local_copy.is_some()) {
-        transport.lanes.push(Lane {
-            // ALLOC: five action names, once a node.
-            actions: ACTIONS.iter().map(|a| (*a).to_owned()).collect(),
-            workers: quorum.workers,
-            queue: quorum.queue,
-            header: None,
-        });
-    }
+    transport.lanes.extend(lane(config));
     transport
+}
+
+/// The replica's lane, when the node runs one.
+pub(crate) fn lane(config: &NodeConfig) -> Option<Lane> {
+    let quorum = config.quorum_log.filter(|_| config.local_copy.is_some())?;
+    Some(Lane {
+        // ALLOC: five action names, once a node.
+        actions: ACTIONS.iter().map(|a| (*a).to_owned()).collect(),
+        workers: quorum.workers,
+        queue: quorum.queue,
+        header: None,
+    })
 }
 
 /// What a drain reads of other writers' quorum logs on a node that runs a

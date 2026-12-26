@@ -29,7 +29,7 @@ mod ebs_shed;
 mod gc_tick;
 mod lanes;
 mod peer_reads;
-mod quorum_log;
+pub(crate) mod quorum_log;
 mod quorum_writer;
 mod released;
 mod scrub;
