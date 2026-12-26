@@ -140,10 +140,6 @@ pub(crate) fn grower(
 
 /// The gate a member's writer takes a write's new fields through, over its
 /// committed state.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the member's writers set it on their role")
-)]
 pub(crate) fn gate(committed: &Arc<Committed>) -> Arc<dyn GrowthGate> {
     Arc::new(Gate(Arc::new(InState::new(Arc::clone(committed)))))
 }

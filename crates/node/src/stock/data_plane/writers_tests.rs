@@ -58,7 +58,7 @@ pub(super) fn member_as(store: &Arc<Emulator>, id: &str, ephemeral: &str) -> Mem
     )
     .unwrap();
     let holding = Arc::new(AtomicBool::new(true));
-    let mut writers = Writers::over(&bucket, Arc::clone(&holding)).unwrap();
+    let mut writers = Writers::over(&bucket, (Arc::clone(&holding), None)).unwrap();
     writers.hold_tries = 2;
     Member {
         writers,

@@ -242,7 +242,8 @@ fn open_bucket(
     let bucket = data_plane::Bucket::open(Arc::clone(data), (&config.ephemeral, &advertise))
         .map_err(|e| format!("the bucket: {e}"))?;
     let holding = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let writers = data_plane::Writers::over(&bucket, Arc::clone(&holding))
+    let gate = shard_actions::cluster_growth::gate(committed);
+    let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)))
         .map_err(|e| format!("the writers: {e}"))?;
     let lease = bucket.lease(writers.releaser(), holding);
     later.set(Arc::new(writers));

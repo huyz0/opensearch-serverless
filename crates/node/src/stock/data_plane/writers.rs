@@ -13,7 +13,6 @@
 //! write.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,7 +36,9 @@ use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::bucket::Bucket;
 use super::engine::Engine;
 use super::fence::Release;
-use super::gate::{Gated, Primaries, later, listed, lock, revoke_departed, shard_number, stand};
+use super::gate::{
+    Gated, Grown, Primaries, gate_growth, later, listed, lock, revoke_departed, shard_number, stand,
+};
 use super::plan::Assigned;
 use super::projection::Projection;
 use super::refresh::refresh_every;
@@ -96,7 +97,7 @@ impl Writers {
     ///
     /// The node's memory split not fitting, or the descriptor store not
     /// built.
-    pub(crate) fn over(bucket: &Bucket, holding: Arc<AtomicBool>) -> Result<Self, String> {
+    pub(crate) fn over(bucket: &Bucket, (holding, growth): Grown) -> Result<Self, String> {
         let config = &bucket.config;
         let store = &bucket.store;
         let descriptors = || {
@@ -160,6 +161,7 @@ impl Writers {
         stand(&role, bucket, holding);
         let searcher = Searcher::build(&node, &bucket.registers, store, &budget)?;
         let _ = role.set_commit_sink(searcher.sink());
+        gate_growth(&role, growth)?;
         searcher.open_empty_for(&role);
         let publish = PublishTimer::spawn(Arc::clone(&role), node.publish_every);
         let records: Arc<dyn BlobStore> = Arc::clone(store);
@@ -427,8 +429,7 @@ impl Engine for Writers {
         if described.as_deref() != Some(uuid) {
             return Err(refuse::not_held(shard));
         }
-        // A primary held here counts only what it published: what this
-        // node read as a replica before a promotion is older.
+        // A primary counts only what it published, never its replica-era read.
         let counted = if self.role.held(uuid, number) {
             self.role
                 .newest_commit(uuid, number)
