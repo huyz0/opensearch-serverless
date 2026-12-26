@@ -9,6 +9,8 @@ use oss_transport::actions::search_shard::{
 };
 use serde_json::{Map, Number, Value as Json, json};
 
+use super::convert_text::{match_body, text_body};
+
 /// Why a decoded source could not become a search source.
 #[derive(Debug)]
 pub enum ConvertError {
@@ -27,13 +29,13 @@ impl std::fmt::Display for ConvertError {
     }
 }
 
-fn number(value: f64, what: &'static str) -> Result<Json, ConvertError> {
+pub(super) fn number(value: f64, what: &'static str) -> Result<Json, ConvertError> {
     Number::from_f64(value)
         .map(Json::Number)
         .ok_or(ConvertError::Number(what))
 }
 
-fn value(v: &Value) -> Result<Json, ConvertError> {
+pub(super) fn value(v: &Value) -> Result<Json, ConvertError> {
     Ok(match v {
         Value::Null => Json::Null,
         Value::Str(s) => Json::String(s.clone()), // ALLOC: one string, at most the request's bytes
@@ -159,10 +161,15 @@ fn node(n: &Node) -> Result<Json, ConvertError> {
             body.insert("field".to_owned(), json!(field));
             ("exists", body)
         }
+        Query::Match(m) => ("match", match_body(m)?),
+        Query::Text(t) => (t.kind, text_body(t)?),
     };
     // `boost` and `_name` sit beside the field of a field query, in the
     // field's object, and in the body of any other.
-    let carries_field = matches!(n.query, Query::Term { .. } | Query::Range { .. });
+    let carries_field = matches!(
+        n.query,
+        Query::Term { .. } | Query::Range { .. } | Query::Match(_)
+    ) || matches!(&n.query, Query::Text(t) if t.field.is_some());
     let holder = if carries_field {
         body.values_mut().next().and_then(Json::as_object_mut)
     } else {

@@ -26,6 +26,7 @@ pub mod aggs_rare;
 pub mod aggs_terms;
 pub mod hit_options;
 mod query;
+mod query_text;
 mod response;
 mod write;
 
@@ -39,7 +40,8 @@ pub use aggs_range::{RangeAnswer, RangeAsk, RangeBucketAnswer, RangesRequest};
 pub use aggs_rare::{FILTER_THRESHOLD, RareAnswer, RareKeys, RareRequest};
 pub use aggs_terms::{Keys, Order, OrderSpec, SubAnswer, TermsAnswer, TermsRequest};
 pub use hit_options::HitOptions;
-pub use query::{Limits, Node, Query, Value};
+pub use query::{Limits, Match, Node, Query, Value};
+pub use query_text::{Param, TextQuery};
 pub use response::{Hit, MAX_BYTES, Response};
 
 use crate::error::WireError;

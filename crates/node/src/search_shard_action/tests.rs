@@ -227,8 +227,17 @@ fn a_search_that_outlasts_the_lease_answers_nothing() {
 fn an_older_peer_an_unknown_index_and_an_unsupported_query_are_refused_by_name() {
     let h = handler(Fake::held(), &fresh(), 10_000);
     assert!(ask(&h, &fixture("request.match_all"), WireVersion::MIN_COMPAT).is_err());
-    let e = ask(&h, &fixture("request.match"), WireVersion::SHELL).unwrap_err();
-    assert!(format!("{e:?}").contains("not supported"));
+    // The recorded `match` renamed `fuzzy`, a query this node does not read.
+    let mut fuzzy = fixture("request.match");
+    let at = fuzzy
+        .windows(6)
+        .position(|w| w == b"\x05match")
+        .expect("the query name");
+    fuzzy[at + 1..at + 6].copy_from_slice(b"fuzzy");
+    let e = ask(&h, &fuzzy, WireVersion::SHELL).unwrap_err();
+    assert!(format!("{e:?}").contains("not supported"), "{e:?}");
+    // `match` itself is read.
+    assert!(ask(&h, &fixture("request.match"), WireVersion::SHELL).is_ok());
     assert!(ask(&h, &[1, 2, 3], WireVersion::SHELL).is_err());
 }
 

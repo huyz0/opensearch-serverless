@@ -100,6 +100,39 @@ pub enum Query {
     Ids(Vec<String>),
     /// `exists`.
     Exists(String),
+    /// `match`, of type boolean.
+    Match(Box<Match>),
+    /// `match_phrase`, `multi_match`, `query_string`, `simple_query_string`,
+    /// `prefix` or `wildcard`.
+    Text(Box<super::query_text::TextQuery>),
+}
+
+/// A `match` query's options that a Rust node runs; the others are refused
+/// while it is read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Match {
+    /// The field.
+    pub field: String,
+    /// The text (or other value) to match.
+    pub query: Value,
+    /// Whether every term must match (`operator: and`), else any.
+    pub and: bool,
+    /// `prefix_length` of a fuzzy match.
+    pub prefix_length: i32,
+    /// `max_expansions` of a fuzzy match.
+    pub max_expansions: i32,
+    /// `fuzzy_transpositions`.
+    pub fuzzy_transpositions: bool,
+    /// `lenient`.
+    pub lenient: bool,
+    /// `zero_terms_query: all`, else none.
+    pub zero_terms_all: bool,
+    /// `analyzer`.
+    pub analyzer: Option<String>,
+    /// `minimum_should_match`.
+    pub minimum_should_match: Option<String>,
+    /// `fuzziness`, as Java writes it (`AUTO`, `1`, ...).
+    pub fuzziness: Option<String>,
 }
 
 /// What a query may cost to read: the nesting and the number of queries.
@@ -211,6 +244,63 @@ fn clauses(input: &mut Input<'_>, budget: &mut Budget) -> Result<Vec<Node>, Refu
     Ok(out)
 }
 
+/// `MatchQueryBuilder(StreamInput)` after the boost and name: the options a
+/// Rust node runs, and a refusal by name of the rest.
+fn match_query(input: &mut Input<'_>) -> Result<Match, Refusal> {
+    let field = input.string("a field")?;
+    let query = value(input)?;
+    let and = match input.vint("operator")? {
+        0 => false,
+        1 => true,
+        _ => return Err(Refusal::Unsupported("an operator other than or and and")),
+    };
+    let prefix_length = input.vint("prefix_length")?;
+    let max_expansions = input.vint("max_expansions")?;
+    let fuzzy_transpositions = input.bool("fuzzy_transpositions")?;
+    let lenient = input.bool("lenient")?;
+    let zero_terms_all = match input.vint("zero_terms_query")? {
+        0 => false,
+        1 => true,
+        _ => return Err(Refusal::Unsupported("match zero_terms_query null")),
+    };
+    let analyzer = input.optional_string("analyzer")?;
+    let minimum_should_match = input.optional_string("minimum_should_match")?;
+    if input.optional_string("fuzzy_rewrite")?.is_some() {
+        return Err(Refusal::Unsupported("match fuzzy_rewrite"));
+    }
+    let fuzziness = if input.bool("fuzziness")? {
+        let text = input.string("fuzziness")?;
+        // Low and high distances of a custom `AUTO:low,high`.
+        if input.bool("fuzziness bounds")? {
+            return Err(Refusal::Unsupported("match fuzziness AUTO with distances"));
+        }
+        Some(text)
+    } else {
+        None
+    };
+    if input.bool("cutoff_frequency")? {
+        return Err(Refusal::Unsupported("match cutoff_frequency"));
+    }
+    if !input.bool("auto_generate_synonyms_phrase_query")? {
+        return Err(Refusal::Unsupported(
+            "match auto_generate_synonyms_phrase_query false",
+        ));
+    }
+    Ok(Match {
+        field,
+        query,
+        and,
+        prefix_length,
+        max_expansions,
+        fuzzy_transpositions,
+        lenient,
+        zero_terms_all,
+        analyzer,
+        minimum_should_match,
+        fuzziness,
+    })
+}
+
 /// `readNamedWriteable` of one query: its name, then its body.
 pub(super) fn node(input: &mut Input<'_>, budget: &mut Budget) -> Result<Node, Refusal> {
     if budget.depth == 0 {
@@ -284,7 +374,13 @@ pub(super) fn node(input: &mut Input<'_>, budget: &mut Budget) -> Result<Node, R
         }
         "ids" => Query::Ids(input.string_array("ids")?),
         "exists" => Query::Exists(input.string("a field")?),
-        _ => return Err(Refusal::UnsupportedQuery(name)),
+        // ALLOC: one box a match query, bounded by the query clauses.
+        "match" => Query::Match(Box::new(match_query(input)?)),
+        other => match super::query_text::read(other, input) {
+            // ALLOC: one box a query, bounded by the query clauses.
+            Some(text) => Query::Text(Box::new(text?)),
+            None => return Err(Refusal::UnsupportedQuery(name)),
+        },
     };
     budget.depth = budget.depth.saturating_add(1);
     Ok(Node {
