@@ -2,8 +2,10 @@
 //! data node throws in the same case, so the coordinator retries, fails the
 //! item or reports the shard as it would for a Java copy.
 
+use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::{ExceptionKind, RemoteException, ids};
+use oss_transport::stream::Output;
 
 /// `ShardNotFoundException`'s registry id.
 const SHARD_NOT_FOUND: i32 = 11;
@@ -157,4 +159,67 @@ pub(crate) fn writable(e: &RemoteException) -> RemoteException {
         Some(ExceptionKind::Jdk(key)) => format!("JDK exception {key}: {message}"),
         None => format!("an exception: {message}"),
     })
+}
+
+/// `e` as a Java exception set on `shard` (`setShard`) writes it: its
+/// metadata names the index, the shard and the index's uuid, which a Java
+/// coordinator's REST answer shows as `index`, `shard` and `index_uuid`.
+/// Only an exception of no own fields and no cause is so written; another
+/// is left as it is.
+pub(crate) fn on_shard(e: RemoteException, shard: &ShardId) -> WireException {
+    let Some(ExceptionKind::OpenSearch(id)) = e.kind else {
+        return WireException::new(e);
+    };
+    if e.cause.is_some() || !e.complete || !ids::NO_OWN_FIELDS.contains(&id) {
+        return WireException::new(e);
+    }
+    // ALLOC: one exception's bytes a failed item, about its message's length.
+    let mut raw = Vec::new();
+    let mut out = Output::new(&mut raw, usize::MAX);
+    let written = (|| -> Result<(), oss_transport::WireError> {
+        out.bool(true)?;
+        out.vint(0)?;
+        out.vint(id)?;
+        out.optional_string(e.message.as_deref())?;
+        // No cause, stack frames, suppressed exceptions or headers.
+        out.bool(false)?;
+        out.count(0)?;
+        out.count(0)?;
+        out.count(0)?;
+        // ALLOC: the shard's number as text, once a failed item.
+        let number = shard.id.to_string();
+        let metadata = [
+            ("opensearch.index", shard.index.name.as_str()),
+            ("opensearch.shard", number.as_str()),
+            ("opensearch.index_uuid", shard.index.uuid.as_str()),
+        ];
+        out.count(metadata.len())?;
+        for (key, value) in metadata {
+            out.string(key)?;
+            out.count(1)?;
+            out.string(value)?;
+        }
+        Ok(())
+    })();
+    match written {
+        Ok(()) => WireException { exception: e, raw },
+        Err(_) => WireException::new(e),
+    }
+}
+
+/// The conflict the writer gave for document `id` of `shard`, with Java's
+/// words (`[id]: version conflict, ...`, which the writer's already are)
+/// and set on its shard as a Java engine's is.
+pub(crate) fn conflict_on(shard: &ShardId, id: &str, why: &str) -> WireException {
+    let prefixed = why
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_prefix(id))
+        .is_some_and(|rest| rest.starts_with("]: "));
+    // ALLOC: one message per failed item.
+    let words = if prefixed {
+        why.to_owned()
+    } else {
+        format!("[{id}]: version conflict, {why}")
+    };
+    on_shard(conflict(words), shard)
 }

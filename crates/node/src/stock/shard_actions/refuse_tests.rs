@@ -1,9 +1,12 @@
-//! Another node's exception is passed on in a form this node can write.
+//! Another node's exception is passed on in a form this node can write,
+//! and a conflict is written as a Java engine writes one.
 
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::stream::Output;
 
-use super::refuse::writable;
+use oss_stock_wire::shard::{Index, ShardId};
+
+use super::refuse::{conflict_on, writable};
 
 fn of(kind: ExceptionKind, message: &str, cause: Option<RemoteException>) -> RemoteException {
     RemoteException {
@@ -59,4 +62,47 @@ fn an_exception_with_fields_of_its_own_is_told_as_an_illegal_state() {
     let passed = writable(&own);
     assert_eq!(passed.kind, Some(ExceptionKind::Jdk(14)));
     assert!(writes(&passed));
+}
+
+fn logs_shard_2() -> ShardId {
+    ShardId {
+        index: Index {
+            name: "logs".to_owned(),
+            uuid: "uuid-logs".to_owned(),
+        },
+        id: 2,
+    }
+}
+
+#[test]
+fn a_conflict_is_written_as_java_writes_one_set_on_its_shard() {
+    // The item failure of crates/stock-wire/tests/fixtures/bulk-get.txt's
+    // `bulk_shard_response` row, as Java 3.10.0 wrote it: the message, no
+    // cause, then the index, shard and uuid as metadata.
+    let java = "01003401635b365d3a2076657273696f6e20636f6e666c6963742c2076657273696f6e20636f6e666c6963742c2063757272656e742076657273696f6e205b335d20697320646966666572656e74207468616e20746865206f6e652070726f7669646564205b325d0000000003106f70656e7365617263682e696e64657801046c6f6773106f70656e7365617263682e7368617264010132156f70656e7365617263682e696e6465785f757569640109757569642d6c6f6773";
+    let words = "[6]: version conflict, version conflict, current version [3] is different than the one provided [2]";
+    let ours = conflict_on(&logs_shard_2(), "6", words);
+    let mut bytes = Vec::new();
+    ours.write(&mut Output::new(&mut bytes, 1 << 16)).unwrap();
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, java);
+}
+
+#[test]
+fn a_conflict_s_words_are_prefixed_with_its_id_once() {
+    let bare = conflict_on(
+        &logs_shard_2(),
+        "7",
+        "document already exists (current version [1])",
+    );
+    assert_eq!(
+        bare.exception.message.as_deref(),
+        Some("[7]: version conflict, document already exists (current version [1])")
+    );
+    let prefixed = conflict_on(
+        &logs_shard_2(),
+        "7",
+        "[7]: version conflict, document already exists (current version [1])",
+    );
+    assert_eq!(prefixed.exception.message, bare.exception.message);
 }
