@@ -26,7 +26,7 @@ const DEFAULT_REFRESH: Duration = Duration::from_secs(1);
 
 /// A stock time value of milliseconds, seconds or minutes (`500ms`, `1s`,
 /// `2m`); `None` for any other.
-fn time_value(text: &str) -> Option<Duration> {
+pub(super) fn time_value(text: &str) -> Option<Duration> {
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
     let n: u64 = number.parse().ok()?;
     match unit {

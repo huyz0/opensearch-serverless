@@ -98,7 +98,7 @@ pub struct Purged {
 /// # Errors
 ///
 /// [`MetaError`] when the pins cannot be read, before anything is removed.
-pub(crate) fn purge(
+pub fn purge(
     (store, registers): (&dyn BlobStore, Option<&dyn StateStore>),
     base: &str,
     pins: &dyn ShardPins,

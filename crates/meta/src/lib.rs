@@ -112,7 +112,7 @@ pub use error::MetaError;
 pub use grow_buf::{Grow, GrowBuf};
 pub use lifecycle::{
     DEFAULT_RECLAIM_DELAY_MILLIS, Deleted, HeadAt, IndexLifecycle, Purged, ReclaimQueue,
-    ShardHeads, ShardPins,
+    ShardHeads, ShardPins, purge_shards,
 };
 pub use monitors::{MonitorDeleted, MonitorPut, Monitors, PutGuard, PutOutcome, PutRefusal};
 pub use names::{MAX_NAME_BYTES, NameError, NameRule, validate_index_or_alias, validate_prefix};

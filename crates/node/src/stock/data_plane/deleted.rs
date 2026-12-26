@@ -20,12 +20,18 @@ pub(crate) fn deleted(state: &ClusterState, uuid: &str) -> bool {
 
 /// Whether `state`'s graveyard has a tombstone for `uuid`.
 fn tombstoned(state: &ClusterState, uuid: &str) -> bool {
+    tombstone_millis(state, uuid).is_some()
+}
+
+/// When `state`'s graveyard says `uuid` was deleted, epoch milliseconds.
+pub(crate) fn tombstone_millis(state: &ClusterState, uuid: &str) -> Option<i64> {
     state
         .metadata
         .customs
         .get(Graveyard::NAME)
         .and_then(|c| c.as_any().downcast_ref::<Graveyard>())
-        .is_some_and(|g| g.tombstones.iter().any(|t| t.index.uuid == uuid))
+        .and_then(|g| g.tombstones.iter().find(|t| t.index.uuid == uuid))
+        .map(|t| t.delete_date_millis)
 }
 
 #[cfg(test)]

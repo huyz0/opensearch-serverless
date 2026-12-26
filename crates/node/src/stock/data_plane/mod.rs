@@ -26,6 +26,10 @@ mod gateway;
 mod opens;
 mod plan;
 mod projection;
+mod reclaim;
+mod reclaim_engine;
+mod reclaim_intent;
+mod reclaim_when;
 mod refresh;
 mod report;
 mod restore;
@@ -40,6 +44,7 @@ mod stop;
 pub(crate) use settled::Settled;
 mod writers;
 mod zones;
+pub(crate) use reclaim_engine::reclaiming;
 pub(crate) use writers::Writers;
 pub(crate) use zones::zone_shortfall;
 
