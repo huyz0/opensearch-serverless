@@ -44,6 +44,8 @@ class Row:
         self.qps = None
         self.answers = None
         self.errors = None
+        self.s3_index = None
+        self.s3_search = None
 
     def skip(self, why):
         self.skipped = why

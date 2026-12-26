@@ -27,6 +27,7 @@ import datetime
 import http.client
 import json
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -41,6 +42,7 @@ import report  # noqa: E402
 import rig  # noqa: E402
 import rust_node  # noqa: E402
 import rustfs  # noqa: E402
+import s3count  # noqa: E402
 
 BUCKET = "oss-stock-bench"
 HYBRID_MARKER = "index.routing.allocation.require.oss_storage_hybrid"
@@ -251,7 +253,7 @@ def compare(keys, reference, is_reference):
     return "equal" if not differ else f"{len(differ)} differ"
 
 
-def measure(row, addr, java, args, bodies, warmup, reference):
+def measure(row, addr, java, args, bodies, warmup, reference, counter=None):
     """Fills `row` from one fresh index; (row, answer keys or None). Any
     failure of the row skips it with the reason; the other rows still run."""
     name = f"bench-{row.index}"
@@ -263,8 +265,14 @@ def measure(row, addr, java, args, bodies, warmup, reference):
             if row.index == "hybrid":
                 why += "; needs a Rust node that holds hybrid shards (M2-A data role, M2-C shard lifecycle)"
             return row.skip(why), None
+        snap = counter.counts.snapshot if counter and row.index == "hybrid" else None
+        before = snap() if snap else None
         row.docs_per_s, row.docs = index_phase(addr, name, args.docs, args.batch, args.clients)
+        loaded = snap() if snap else None
         latencies, keys, seconds = search_phase(addr, name, bodies, warmup, args.clients)
+        if snap:
+            row.s3_index = s3count.delta(loaded, before)
+            row.s3_search = s3count.delta(snap(), loaded)
         row.errors = sum(1 for k in keys if corpus.is_error(k))
         if is_reference:
             refused = refuse_reference(keys)
@@ -288,6 +296,19 @@ def measure(row, addr, java, args, bodies, warmup, reference):
                 print(f"bench: could not delete {name}: {e}", flush=True)
 
 
+def only_templates(pairs, templates):
+    """The (template, body) pairs of the named templates; all when None. The
+    bodies stay those of the full seeded list, so a filtered run sends the
+    same bodies of a template as a full one."""
+    if not templates:
+        return pairs
+    wanted = set(templates.split(","))
+    unknown = wanted - set(corpus.TEMPLATES)
+    if unknown:
+        sys.exit(f"bench: unknown templates {sorted(unknown)}; known {list(corpus.TEMPLATES)}")
+    return [(t, b) for t, b in pairs if t in wanted]
+
+
 def java_node(state):
     for i, pid in enumerate(state["pids"]):
         if cluster.alive(pid):
@@ -307,26 +328,47 @@ def joined(java, node_id, deadline_s):
     return False
 
 
+def install_placement(java):
+    """Runs the placement installer (docs/specs/stock-placement) once: a Rust
+    data node refuses to join a cluster without it."""
+    out = subprocess.run(
+        [sys.executable, str(rig.REPO / "scripts" / "stock-placement" / "install.py"), "--url", f"http://{java}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if out.returncode != 0:
+        raise RuntimeError(f"stock-placement install.py: {out.stdout} {out.stderr}")
+
+
 def start_rust(args, java, nodes, home, stops):
-    """(Rust HTTP address or None, why not). Each process it starts goes
-    onto `stops` as it starts, so the caller stops it whatever fails later."""
+    """(Rust HTTP address or None, why not, the S3 counting proxy or None).
+    Each process it starts goes onto `stops` as it starts, so the caller
+    stops it whatever fails later."""
     binary = Path(args.binary)
     if not binary.is_file():
-        return None, f"no node binary at {binary}; cargo build --release -p oss-node --all-features --bin oss-node"
+        return None, f"no node binary at {binary}; cargo build --release -p oss-node --all-features --bin oss-node", None
     store = rustfs.RustFs(rustfs.install(home / "rustfs-dist", home / "bench"), home / "bench" / "rustfs-data")
     stops.insert(0, store.stop)
     store.create_bucket(BUCKET)
-    env = rust_node.environment(store.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes)
-    node = rust_node.RustNode(binary, env)
-    stops.insert(0, node.stop)
-    if not joined(java, rust_node.NODE_ID, 60):
-        state = "exited" if not node.running() else "runs"
-        tail = node.problems()[-3:] or node.lines[-3:]
-        return None, f"the Rust node did not join in 60 s ({state}): {tail}"
+    counter = s3count.Proxy(store.host, rustfs.PORT + 1)
+    stops.insert(0, counter.stop)
+    install_placement(java)
+    members = []
+    for m in range(args.members):
+        env = rust_node.environment(counter.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes, m)
+        node = rust_node.RustNode(binary, env)
+        stops.insert(0, node.stop)
+        members.append(node)
+    for m, node in enumerate(members):
+        if not joined(java, rust_node.node_id(m), 60):
+            state = "exited" if not node.running() else "runs"
+            tail = node.problems()[-3:] or node.lines[-3:]
+            return None, f"{rust_node.node_id(m)} did not join in 60 s ({state}): {tail}", counter
     addr = f"127.0.0.1:{rust_node.HTTP_PORT}"
     if not answers_http(addr):
-        return None, f"the Rust node joined but {addr} does not answer HTTP (REST coordinator, M2-E)"
-    return addr, None
+        return None, f"the Rust node joined but {addr} does not answer HTTP (REST coordinator, M2-E)", counter
+    return addr, None, counter
 
 
 def main():
@@ -339,9 +381,14 @@ def main():
     parser.add_argument("--shards", type=int, default=3)
     parser.add_argument("--stock-replicas", type=int, default=1)
     parser.add_argument("--ready-timeout", type=int, default=60)
+    parser.add_argument("--members", type=int, default=1, help="Rust members the bench starts (hybrid copies)")
     parser.add_argument("--rust", default="start", help="start | none | HOST:PORT of a running Rust node")
     parser.add_argument("--binary", default=str(rig.REPO / "target" / "release" / "oss-node"))
     parser.add_argument("--only", choices=["stock", "hybrid"], help="run the rows of one index only")
+    parser.add_argument(
+        "--templates",
+        help=f"comma-separated query templates to run, of {','.join(corpus.TEMPLATES)} (default all)",
+    )
     parser.add_argument("--keep", action="store_true", help="keep the bench indices")
     args = parser.parse_args()
     # A SIGTERM ends the run through `finally`, so RustFS and the Rust node stop.
@@ -353,21 +400,25 @@ def main():
     java = java_node(state)
     nodes = len(state["pids"])
     stops = []
-    rust_addr, rust_why = None, "--rust none"
+    rust_addr, rust_why, counter = None, "--rust none", None
     rust_desc = "none (--rust none)"
     try:
         if args.rust == "start":
             try:
-                rust_addr, rust_why = start_rust(args, java, nodes, rig.rig_home(), stops)
+                rust_addr, rust_why, counter = start_rust(args, java, nodes, rig.rig_home(), stops)
             except Exception as e:  # noqa: BLE001 - the Rust rows say why
                 rust_addr, rust_why = None, f"starting RustFS or the Rust node failed: {type(e).__name__}: {e}"
-            rust_desc = f"{rust_node.NODE_ID} at {rust_addr}" if rust_addr else f"{rust_node.NODE_ID}: {rust_why}"
+            rust_desc = (
+                f"{args.members} member(s), {rust_node.NODE_ID} at {rust_addr}"
+                if rust_addr
+                else f"{rust_node.NODE_ID}: {rust_why}"
+            )
         elif args.rust != "none":
             rust_addr = args.rust if answers_http(args.rust) else None
             rust_why = None if rust_addr else f"{args.rust} does not answer HTTP"
             rust_desc = args.rust
-        bodies = corpus.queries(args.queries)
-        warmup = corpus.queries(args.warmup, seed=corpus.WARMUP_SEED)
+        bodies = only_templates(corpus.queries(args.queries), args.templates)
+        warmup = only_templates(corpus.queries(args.warmup, seed=corpus.WARMUP_SEED), args.templates)
         rows = []
         reference = None
         for index in ("stock", "hybrid"):
@@ -381,12 +432,15 @@ def main():
                     row.skip(rust_why)
                     continue
                 print(f"bench: {index} via {via}", flush=True)
-                _, keys = measure(row, java if via == "java" else rust_addr, java, args, bodies, warmup, reference)
+                _, keys = measure(
+                    row, java if via == "java" else rust_addr, java, args, bodies, warmup, reference, counter
+                )
                 if index == "stock" and via == "java" and keys is not None:
                     reference = keys
         header = [
             f"stock M2 bench, {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M}Z, provisional (one sandbox machine)",
-            f"corpus {args.docs:,} docs in bulks of {args.batch:,}, {args.queries} queries after {args.warmup} warm-up, "
+            f"corpus {args.docs:,} docs in bulks of {args.batch:,}, {len(bodies)} queries"
+            f" ({args.templates or 'all templates'}) after {len(warmup)} warm-up, "
             f"{args.clients} clients; {args.shards} shards; stock {args.stock_replicas} replica(s), "
             f"hybrid auto_expand_replicas 0-all{' on RustFS 1.0.6 (loopback)' if args.rust == 'start' else ''}; "
             "request and query caches off; p50/p99/qps over answered queries",
@@ -394,6 +448,10 @@ def main():
             "",
         ]
         print(report.table(rows, header))
+        for row in rows:
+            if row.s3_index is not None:
+                print(f"{row.index} via {row.via}: S3 requests while loading {s3count.describe(row.s3_index)}")
+                print(f"{row.index} via {row.via}: S3 requests while searching {s3count.describe(row.s3_search)}")
     finally:
         for stop in stops:
             stop()
