@@ -13,7 +13,8 @@ step:
 - a `hybrid` index created through a Java node (one shard, `0-all`,
   `delayed_timeout: 0`) goes green with both copies on the members;
 - writes acknowledged through a Java node are all found through a Java node,
-  by get and by a search count;
+  by get and by a search count; a write bringing a new field puts it in the
+  cluster's mapping through the manager first;
 - the member holding the primary is killed (SIGKILL): the other takes the
   primary and every acknowledged write is still found;
 - an `ebs` index created through a Java node with one member left opens
@@ -220,6 +221,12 @@ def run(binary, docs, log_dir):
     count = wait("the count", lambda: counted(len(acked)), 30)
     step(f"{len(acked)} writes acknowledged through a Java node, all found by get; count {count}")
 
+    grown = call("POST", f"/{HYBRID}/_doc/grown?refresh=true", {"n": -1, "brand_new": "field"})
+    mapping = call("GET", f"/{HYBRID}/_mapping")[HYBRID]["mappings"]["properties"]
+    if grown.get("result") != "created" or "brand_new" not in mapping or found(["grown"]):
+        fail(f"a write with a new field: {grown}, mapping {sorted(mapping)}")
+    acked.append("grown")
+    step(f"a write with a new field went through the manager's mapping: {sorted(mapping)}")
     primary = next(r["node"] for r in shards(HYBRID) if r["prirep"] == "p")
     other = next(n for n in MEMBERS if n != primary)
     more, failed = write(docs, docs // 2)
