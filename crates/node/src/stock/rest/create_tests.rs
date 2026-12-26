@@ -12,8 +12,8 @@ use super::{AUTO_EXPAND, Create, DELAYED, MAX_BODY};
 
 /// Records kept in memory; refuses every write when `failing`.
 #[derive(Default)]
-struct Kept {
-    written: Mutex<Vec<(String, ServerlessSettings)>>,
+pub(super) struct Kept {
+    pub(super) written: Mutex<Vec<(String, ServerlessSettings)>>,
     failing: AtomicBool,
 }
 
@@ -40,7 +40,7 @@ impl RecordStore for Kept {
     }
 }
 
-fn body(value: &Value) -> Vec<u8> {
+pub(super) fn body(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("json")
 }
 
@@ -150,10 +150,11 @@ fn known(rig: &Rig, security: bool, checked: bool) {
         max_body: 100 << 20,
         security,
         checked,
+        ..Known::default()
     });
 }
 
-fn put(rig: &Rig, path: &str, sent: &[u8]) -> (u16, String) {
+pub(super) fn put(rig: &Rig, path: &str, sent: &[u8]) -> (u16, String) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .build()
@@ -167,14 +168,14 @@ fn put(rig: &Rig, path: &str, sent: &[u8]) -> (u16, String) {
     (status, answer.body_mut().read_to_string().expect("body"))
 }
 
-fn member(records: Option<Arc<Kept>>) -> Rig {
+pub(super) fn member(records: Option<Arc<Kept>>) -> Rig {
     let rig = rig_with(true, records.map(|r| r as Arc<dyn RecordStore>));
     super::super::view::publish(&rig.committed, recorded(16));
     known(&rig, false, true);
     rig
 }
 
-const HYBRID: &str =
+pub(super) const HYBRID: &str =
     r#"{"settings":{"index.serverless.storage.mode":"hybrid","number_of_shards":1}}"#;
 
 #[test]
@@ -326,38 +327,6 @@ fn a_create_is_authorized_by_java_before_its_record_is_written() {
         assert_eq!(create["settings"][RECORD_KEY], json!(written[0].0));
         assert!(create["settings"].get(super::PROBE_KEY).is_none());
     }
-}
-
-#[test]
-fn only_javas_refusal_of_the_probe_key_alone_passes() {
-    use super::super::tests::PROBE_REFUSED;
-    assert!(super::authorized(400, PROBE_REFUSED.as_bytes()));
-    assert!(!super::authorized(403, PROBE_REFUSED.as_bytes()));
-    let mut other: Value = serde_json::from_str(PROBE_REFUSED).expect("json");
-    other["error"]["suppressed"] = json!([{"type": "illegal_argument_exception"}]);
-    assert!(!super::authorized(400, &body(&other)));
-    for (key, value) in [
-        (
-            "reason",
-            json!("unknown setting [index.sort.x] please check"),
-        ),
-        ("type", json!("illegal_argument_exception")),
-    ] {
-        let mut other: Value = serde_json::from_str(PROBE_REFUSED).expect("json");
-        other["error"][key] = value;
-        assert!(!super::authorized(400, &body(&other)), "{key}");
-    }
-    let mut two: Value = serde_json::from_str(PROBE_REFUSED).expect("json");
-    let cause = two["error"]["root_cause"][0].clone();
-    two["error"]["root_cause"] = json!([cause.clone(), cause]);
-    assert!(!super::authorized(400, &body(&two)));
-    assert!(!super::authorized(400, b"Bad Request"));
-    // Java suggests a near key: still the probe key alone.
-    let near = PROBE_REFUSED.replace(
-        "please check that any required plugins are installed, or check the breaking changes documentation for removed settings",
-        "did you mean [index.x]?",
-    );
-    assert!(super::authorized(400, near.as_bytes()));
 }
 
 #[test]

@@ -20,10 +20,11 @@ pub(super) struct Counting(
     pub(super) Mutex<Vec<Vec<u8>>>,
     pub(super) Mutex<Vec<Vec<u8>>>,
     pub(super) Mutex<Option<(u16, String)>>,
+    pub(super) Mutex<Vec<Option<String>>>,
 );
 
 /// Java 3.10.0's answer to a probe it authorized, as the rig recorded it.
-pub(super) const PROBE_REFUSED: &str = r#"{"error":{"root_cause":[{"type":"settings_exception","reason":"unknown setting [index.serverless.authorize_only] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"}],"type":"settings_exception","reason":"unknown setting [index.serverless.authorize_only] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"},"status":400}"#;
+pub(super) const PROBE_REFUSED: &str = r#"{"error":{"root_cause":[{"type":"settings_exception","reason":"unknown setting [index.~serverless.authorize_only] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"}],"type":"settings_exception","reason":"unknown setting [index.~serverless.authorize_only] please check that any required plugins are installed, or check the breaking changes documentation for removed settings"},"status":400}"#;
 
 impl Forward for Counting {
     fn forward(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
@@ -64,6 +65,7 @@ impl Forward for Counting {
     ) -> Result<(), RestError> {
         let probed = prepare()?;
         self.2.lock().expect("probes").push(probed.probe.clone());
+        self.4.lock().expect("firsts").push(probed.first.clone());
         let (status, text) = self
             .3
             .lock()

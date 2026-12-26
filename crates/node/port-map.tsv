@@ -1594,6 +1594,7 @@ src/stock/rest/upstreams.rs	new		where the member forwards: each Java node's HTT
 src/stock/rest/upstreams_tests.rs	new		tests of learning the upstreams and the watcher
 src/stock/rest/forward_tests.rs	new		tests of the relay to a Java node: passthrough, refusals, bounds, no replay
 src/stock/rest/probe_tests.rs	new		tests of a request Java judges by a probe first: what reaches the node, what the client gets
+src/stock/rest/authorize_tests.rs	new		tests of what lets a serverless create past Java's probe: the matcher, keys sorting after the probe key, the manager asked first
 src/stock/rest/create.rs	new		a create naming a storage mode becomes a stock create with the marker, the settings record and the copies' layout; the Java has no such create
 src/stock/rest/create_tests.rs	new		tests of the create: what is read, the rewrite, the refusals, the record written first
 src/stock/rest/routing_tests.rs	new		tests of which requests are answered here and which are forwarded

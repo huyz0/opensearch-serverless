@@ -12,6 +12,7 @@ python3 scripts/stock-rig/selftest.py                  # offline; a tree check
 python3 scripts/stock-rig/member.py                    # a Rust stock member against the rig that is up
 python3 scripts/stock-rig/rig.py up --dist bundle --security   # the security plugin's transport TLS on
 python3 scripts/stock-rig/rig.py up --dist bundle --security --placement   # and stock placement installed by the plugin's admin
+python3 scripts/stock-rig/rig.py up --dist bundle --security --placement --no-detailed-errors   # and every node answering errors as a summary only
 python3 scripts/stock-rig/member.py --intruder         # with --security: a member outside nodes_dn stays out
 ```
 

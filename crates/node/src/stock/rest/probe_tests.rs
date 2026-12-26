@@ -69,7 +69,14 @@ fn answer(status: &str, headers: &str, body: &str) -> String {
 }
 
 /// The bodies made, one count a test, as tests run at once.
-static MADE: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+static MADE: [AtomicUsize; 3] = [
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+];
+
+/// The node a probe of test 2 names to try first.
+static AHEAD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 fn passed(status: u16, body: &[u8]) -> bool {
     status == 400 && body.starts_with(br#"{"error":{"root_cause":[{"type":"settings_exception""#)
@@ -86,6 +93,11 @@ fn probed<const T: usize>(
         let probe = [sent.as_slice(), b"-probe"].concat();
         Ok(Probed {
             probe,
+            first: if T == 2 {
+                AHEAD.lock().expect("ahead").clone()
+            } else {
+                None
+            },
             passed,
             then: Box::new(move || {
                 MADE[T].fetch_add(1, Ordering::SeqCst);
@@ -186,4 +198,46 @@ fn any_other_answer_to_the_probe_is_relayed_whole_and_nothing_is_made() {
         assert_eq!(handle.join().expect("java").len(), 1);
     }
     assert_eq!(MADE[1].load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_node_asked_first_goes_ahead_only_while_it_takes_connects() {
+    let bases: Vec<String> = (1..=3).map(|i| format!("http://127.0.0.1:{i}")).collect();
+    let upstreams = Arc::new(Upstreams::default());
+    upstreams.set(known(bases.clone(), 100 << 20));
+    let relay = Relay::new(upstreams, 2);
+    let order = relay.order(&bases, Some(bases[2].as_str()));
+    assert_eq!(order[0], bases[2]);
+    assert_eq!(order.len(), 3);
+    // Not a node of the list: the turn order alone, a rotation of the list.
+    let order = relay.order(&bases, Some("http://elsewhere"));
+    let start = bases.iter().position(|b| *b == order[0]).expect("a base");
+    let mut rotated = bases.clone();
+    rotated.rotate_left(start);
+    assert_eq!(order, rotated);
+    relay.passed_over(&bases[2]);
+    let order = relay.order(&bases, Some(bases[2].as_str()));
+    assert_eq!(
+        order[2], bases[2],
+        "a node that refused a connect stays last"
+    );
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, bases);
+}
+
+#[test]
+fn the_node_named_first_judges_every_probe_and_takes_every_create() {
+    let (one, from_one) = judging();
+    let (two, from_two) = judging();
+    *AHEAD.lock().expect("ahead") = Some(two.clone());
+    let server = relay_to::<2>(vec![one, two]);
+    // Two creates: the turn alone would send one of them to the other node.
+    for _ in 0..2 {
+        let (status, body) = raw(&server, CREATE);
+        assert_eq!((status, body.as_str()), (200, "acknowledged: true\n"));
+    }
+    assert_eq!(from_one.join().expect("java").len(), 0);
+    assert_eq!(from_two.join().expect("java").len(), 4);
+    assert_eq!(MADE[2].load(Ordering::SeqCst), 2);
 }

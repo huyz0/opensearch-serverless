@@ -165,6 +165,14 @@ impl Create {
     /// The first such setting, named.
     pub(crate) fn narrow(&self) -> Result<(), RestError> {
         for leaf in &self.leaves {
+            if *java_key(&leaf.given) >= *PROBE_KEY {
+                return Err(refused(format!(
+                    "[{}] sorts after [{PROBE_KEY}], which Java must judge last; it cannot be \
+                     set when an index is created with [{}]",
+                    leaf.given,
+                    marker::mode_key()
+                )));
+            }
             if leaf.key.starts_with(SERVERLESS_PREFIX) && leaf.key != marker::mode_key() {
                 return Err(refused(format!(
                     "[{}] cannot be set when an index is created on a stock cluster; \
@@ -367,13 +375,35 @@ pub(crate) fn valid_name(name: &str) -> Result<(), RestError> {
 /// authorized the create (`TransportAction.execute` runs the security
 /// filter; `MetadataCreateIndexService.normalizeRequestSetting` validates
 /// the settings before any cluster-state task).
-pub(crate) const PROBE_KEY: &str = "index.serverless.authorize_only";
+///
+/// It sorts after every key a serverless create may set ([`Create::narrow`]
+/// refuses the others): Java validates the keys in order, reports the first
+/// that fails and the rest only as `suppressed`, so a refusal naming the
+/// probe key first means no other key failed, even where the answer shows
+/// no suppressed list (`http.detailed_errors.enabled: false`).
+pub(crate) const PROBE_KEY: &str = "index.~serverless.authorize_only";
+
+/// A setting's key as Java's create normalizes it: `index.` added, except
+/// to an archived key and one ending in `*`.
+fn java_key(given: &str) -> std::borrow::Cow<'_, str> {
+    if given.starts_with("index.") || given.ends_with('*') || given.starts_with("archived.") {
+        std::borrow::Cow::Borrowed(given)
+    } else {
+        std::borrow::Cow::Owned(format!("index.{given}"))
+    }
+}
 
 /// Whether Java's answer to a probe says it authorized the create: a 400
 /// `settings_exception` whose reason is the probe key's unknown setting,
 /// and no other refusal (Java reports every failing key, the others as
 /// `suppressed`). Any other answer, a 401 or 403 above all, is Java's
 /// answer to the create.
+///
+/// With `http.detailed_errors.enabled: false` Java answers only a summary,
+/// `{"error":"SettingsException[unknown setting [<key>] ...]","status":400}`:
+/// taken too, as the probe key sorts last. A node other than the manager
+/// sums up the transport exception that carried the refusal instead, so the
+/// probe goes to the manager first.
 pub(crate) fn authorized(status: u16, body: &[u8]) -> bool {
     if status != 400 {
         return false;
@@ -383,6 +413,12 @@ pub(crate) fn authorized(status: u16, body: &[u8]) -> bool {
         return false;
     };
     let unknown = format!("unknown setting [{PROBE_KEY}]");
+    if let Some(summary) = answer["error"].as_str() {
+        return answer["status"] == 400
+            && summary
+                .strip_prefix("SettingsException[")
+                .is_some_and(|rest| rest.starts_with(&unknown));
+    }
     let only = |e: &Value| {
         e["type"] == "settings_exception"
             && e["reason"]
@@ -439,3 +475,7 @@ pub(crate) fn split(create: &Create, record: &str) -> Result<marker::CreateSetti
 #[cfg(test)]
 #[path = "create_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "authorize_tests.rs"]
+mod authorize_tests;

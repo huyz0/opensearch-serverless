@@ -90,6 +90,7 @@ pub(super) fn known(bases: Vec<String>, max_body: u64) -> Known {
         max_body,
         security: false,
         checked: true,
+        ..Known::default()
     }
 }
 

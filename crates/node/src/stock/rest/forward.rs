@@ -58,9 +58,9 @@ impl Relay {
         }
     }
 
-    /// The bases in the order to try: the next in turn first, those that
-    /// recently refused a connect last.
-    fn order<'k>(&self, bases: &'k [String]) -> Vec<&'k str> {
+    /// The nodes to try, in turn from a rotating start, those that refused
+    /// a connect lately last; `ahead`, when up, before the others.
+    fn order<'k>(&self, bases: &'k [String], ahead: Option<&str>) -> Vec<&'k str> {
         let n = bases.len();
         let first = self.upstreams.turn().checked_rem(n).unwrap_or(0);
         let now = Instant::now();
@@ -70,6 +70,9 @@ impl Relay {
         let (mut up, late): (Vec<&str>, Vec<&str>) = (0..n)
             .map(|i| bases[first.saturating_add(i).checked_rem(n).unwrap_or(0)].as_str())
             .partition(|base| !down.contains_key(*base));
+        if let Some(at) = ahead.and_then(|f| up.iter().position(|b| *b == f)) {
+            up[..=at].rotate_right(1);
+        }
         up.extend(late);
         up
     }
@@ -164,6 +167,7 @@ impl Forward for Relay {
             probe,
             passed,
             then,
+            first,
         } = prepare()?;
         if over(probe.len()) {
             return Err(RestError::too_large());
@@ -174,7 +178,7 @@ impl Forward for Relay {
         let mut chunk = vec![0u8; relay::CHUNK];
         let query = probe_query(req.raw_query());
         let mut last = String::new();
-        for base in self.order(&known.bases) {
+        for base in self.order(&known.bases, first.as_deref()) {
             let answer = match relay::send_for_reading(&self.agent, base, req, &query, &probe) {
                 Ok(answer) => answer,
                 Err(Failed::Connect(e)) => {
@@ -270,7 +274,7 @@ impl Relay {
         // ALLOC: one chunk buffer a forwarded request, CHUNK bytes, reserved by the caller.
         let mut chunk = vec![0u8; relay::CHUNK];
         let mut last = String::new();
-        for base in self.order(bases) {
+        for base in self.order(bases, None) {
             match send(base) {
                 (Ok(answer), _) => return relay::relay(answer, resp, &mut chunk),
                 (Err(Failed::Connect(e)), true) => {

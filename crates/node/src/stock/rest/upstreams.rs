@@ -55,6 +55,8 @@ pub(crate) struct Known {
     /// Whether every other node has answered, so `security: false` means
     /// no node runs the plugin rather than that some did not say.
     pub(crate) checked: bool,
+    /// Each node's base, by node id.
+    pub(crate) by_node: BTreeMap<String, String>,
 }
 
 /// The upstreams, unknown until the first answer.
@@ -136,6 +138,8 @@ impl AskInfo for OverTransport {
 /// What one node said that matters here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Said {
+    /// The node's id.
+    node: String,
     /// `http://ip:port`, for a Java node serving HTTP.
     base: Option<String>,
     /// Its `http.max_content_length`, when it serves HTTP.
@@ -154,6 +158,7 @@ impl Said {
             .starts_with(crate::read_forward::BUILD_PREFIX);
         let http = info.http.as_ref().filter(|_| !rust);
         Self {
+            node: info.node.id.clone(),
             base: http.map(|http| {
                 let ip = http.publish.ip;
                 if ip.is_ipv6() {
@@ -188,8 +193,9 @@ pub(crate) fn known<'a>(said: impl Iterator<Item = Option<&'a Said>>, security: 
             continue;
         };
         if let Some(base) = &said.base {
-            // ALLOC: one base a Java node serving HTTP.
+            // ALLOC: one base a Java node serving HTTP, twice.
             known.bases.push(base.clone());
+            known.by_node.insert(said.node.clone(), base.clone());
         }
         if let Some(n) = said.max_body {
             max_body = Some(max_body.map_or(n, |m| m.min(n)));
