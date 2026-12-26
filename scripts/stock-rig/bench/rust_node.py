@@ -23,18 +23,26 @@ TRANSPORT_PORT = 19310
 HTTP_PORT = 19210
 
 
-def environment(rustfs_endpoint, bucket, access, secret, region, nodes):
-    """The member's environment: stock coordination, the rig's seeds, the bucket."""
+def node_id(member):
+    """The node name of member `member`: `rust-bench-1` first."""
+    return NODE_ID if member == 0 else f"rust-bench-{member + 1}"
+
+
+def environment(rustfs_endpoint, bucket, access, secret, region, nodes, member=0):
+    """The environment of member `member` (0 first): stock coordination, the
+    rig's seeds, the bucket, and the hybrid storage mode it holds shards of.
+    Member i listens on the base ports plus i."""
     return {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "OSS_NODE_COORDINATION": "stock",
         "OSS_CLUSTER": cluster.CLUSTER,
-        "OSS_NODE_ID": NODE_ID,
-        "OSS_TRANSPORT_ADDR": f"127.0.0.1:{TRANSPORT_PORT}",
-        "OSS_HTTP_ADDR": f"127.0.0.1:{HTTP_PORT}",
+        "OSS_NODE_ID": node_id(member),
+        "OSS_TRANSPORT_ADDR": f"127.0.0.1:{TRANSPORT_PORT + member}",
+        "OSS_HTTP_ADDR": f"127.0.0.1:{HTTP_PORT + member}",
         "OSS_DISCOVERY_SEED_HOSTS": ",".join(
             f"127.0.0.1:{cluster.TRANSPORT_BASE + i}" for i in range(nodes)
         ),
+        "OSS_NODE_STOCK_STORAGE": "hybrid",
         "OSS_STORE": "s3",
         "OSS_S3_ENDPOINT": rustfs_endpoint,
         "OSS_S3_BUCKET": bucket,

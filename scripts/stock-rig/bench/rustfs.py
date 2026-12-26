@@ -45,7 +45,9 @@ def fetch(cache_dir, url=URL, sha=SHA256):
     if not path.exists():
         partial = path.with_suffix(".part")
         print(f"bench: downloading {url} ({SIZE / 1e6:.0f} MB)", flush=True)
-        with urllib.request.urlopen(url, timeout=60) as resp, open(partial, "wb") as out:
+        # The vendor's CDN refuses urllib's default User-Agent with a 403.
+        req = urllib.request.Request(url, headers={"User-Agent": "oss-stock-bench"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(partial, "wb") as out:
             shutil.copyfileobj(resp, out, dist.CHUNK)
         dist.verify(partial, sha)
         os.replace(partial, path)

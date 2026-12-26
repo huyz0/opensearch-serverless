@@ -3,7 +3,8 @@
 percentiles are nearest-rank, answers compare on totals, sort values and
 buckets only, a failing bulk, search or count skips its row and nothing else, the
 table names every skipped row, the SigV4 signing key matches AWS's published
-example, and a RustFS zip of another hash is refused before it is extracted.
+example, the S3 counting proxy counts each kind and relays
+unchanged, and a RustFS zip of another hash is refused before it is extracted.
 
   selftest.py      exits 1 naming the first failed check
 """
@@ -24,6 +25,7 @@ import corpus  # noqa: E402
 import dist  # noqa: E402
 import report  # noqa: E402
 import rustfs  # noqa: E402
+import s3count  # noqa: E402
 
 FAILED = []
 
@@ -267,6 +269,63 @@ def rustfs_hash_checks():
         check("nothing extracted from a refused zip", not (Path(tmp) / "run").exists())
 
 
+def s3count_checks():
+    k = s3count.kind
+    check("a bucket GET is a list", k("GET", "/b?list-type=2&prefix=x", {}) == "list")
+    check("a key GET is a get", k("GET", "/b/seg/1", {}) == "get")
+    check("a ranged GET is a get_range", k("GET", "/b/seg/1", {"Range": "bytes=0-9"}) == "get_range")
+    check("a conditional PUT is a put_if", k("PUT", "/b/log/1", {"If-None-Match": "*"}) == "put_if")
+    check("a plain PUT is a put", k("PUT", "/b/seg/1", {}) == "put")
+    check("a HEAD is a head", k("HEAD", "/b/seg/1", {}) == "head")
+    check("a batch delete is a delete", k("POST", "/b?delete", {}) == "delete")
+    seen = []
+
+    class Upstream(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def _answer(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            seen.append((self.command, self.path, self.headers.get("Host"), self.rfile.read(n)))
+            body = b"0123456789"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        do_GET = do_PUT = do_HEAD = _answer
+
+    up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    proxy = s3count.Proxy(f"127.0.0.1:{up.server_address[1]}", port)
+    try:
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        before = proxy.counts.snapshot()
+        conn.request("PUT", "/b/log/1", body=b"abc", headers={"Host": "signed.example:9000", "If-None-Match": "*"})
+        r = conn.getresponse()
+        check("the proxy relays the answer body", r.read() == b"0123456789")
+        conn.request("HEAD", "/b/log/1", headers={"Host": "signed.example:9000"})
+        r = conn.getresponse()
+        r.read()
+        check("a HEAD answer keeps the upstream length", r.getheader("Content-Length") == "10")
+        d = s3count.delta(proxy.counts.snapshot(), before)
+        check("one put_if and one head are counted", d["put_if"] == 1 and d["head"] == 1 and sum(d[x] for x in s3count.KINDS) == 2)
+        check("bytes up and down are counted", d["bytes_in"] == 3 and d["bytes_out"] == 10)
+        check("the Host header and body reach the bucket unchanged", seen[0][2:] == ("signed.example:9000", b"abc"))
+        check("describe names the total and kinds", s3count.describe(d).startswith("2 (head 1, put_if 1;"))
+    finally:
+        proxy.stop()
+        up.shutdown()
+        up.server_close()
+
+
 def main():
     corpus_checks()
     answer_checks()
@@ -275,6 +334,7 @@ def main():
     report_checks()
     sigv4_checks()
     rustfs_hash_checks()
+    s3count_checks()
     if FAILED:
         for what in FAILED:
             print(f"bench selftest: FAILED: {what}")
