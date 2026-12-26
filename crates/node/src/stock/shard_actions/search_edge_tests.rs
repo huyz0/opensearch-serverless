@@ -36,6 +36,7 @@ fn top(scores: &[f32], max_score: Option<f32>) -> Top {
         timed_out: false,
         terminated_early: None,
         aggregations: Vec::new(),
+        sorted: None,
     }
 }
 
@@ -154,7 +155,7 @@ fn a_window_past_ten_thousand_with_the_default_size_is_refused() {
 
 #[test]
 fn only_a_lone_score_sort_is_no_sort() {
-    let (_stub, handlers, asked) = setup(1);
+    let (stub, handlers, asked) = setup(1);
     let twice = HitOptions {
         sort: Some(vec![
             Sort::Score(SortOrder::Desc),
@@ -162,8 +163,9 @@ fn only_a_lone_score_sort_is_no_sort() {
         ]),
         ..HitOptions::default()
     };
-    let e = query(&handlers, &with_source(&asked, &twice, |_| {})).expect_err("two");
-    assert!(message(&e).starts_with("sorting"), "{e:?}");
+    let result = query(&handlers, &with_source(&asked, &twice, |_| {})).expect("sorted");
+    assert!(matches!(result.top_docs.hits, TopHits::Fields { .. }));
+    assert_eq!(stub.sorts().pop().map(|s| s.len()), Some(2));
 }
 
 #[test]

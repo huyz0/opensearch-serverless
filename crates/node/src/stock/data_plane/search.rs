@@ -207,7 +207,7 @@ impl Searcher {
         shard: u32,
         ask: &SearchAsk<'_>,
     ) -> Result<Arc<dyn Searched>, RemoteException> {
-        let mut source = convert::search_source(ask.source)
+        let mut source = convert::search_source_sorted(ask.source, ask.sort)
             .map_err(|e| refuse::unsupported(format!("a search source that cannot run: {e}")))?;
         source.set_now(ask.now_millis);
         let full = || RemoteException::rejected("the query pool is full");
@@ -224,34 +224,66 @@ impl Searcher {
             held.try_grow(bytes)
                 .map_err(|_| io::Error::other("the query pool is full"))
         };
-        let found = crate::search_shard_action::run(&self.service, index, shard, &source, &grow)
-            .map_err(|e| failed(&e, ask))?;
-        // What the query read into beyond its rows is let go of; the rows
-        // are held until the context is freed, and only they. The query's
-        // own reservation shrinks to them, so they are never uncounted.
+        let mut found =
+            crate::search_shard_action::run(&self.service, index, shard, &source, &grow)
+                .map_err(|e| failed(&e, ask))?;
+        let sorted = match found.shapes.take() {
+            Some(shapes) => Some(super::search_sort::sorted(
+                &shapes,
+                std::mem::take(&mut found.sort),
+            )?),
+            None => None,
+        };
+        // What the query read into beyond its rows and sort values is let go
+        // of; they are held until the context is freed, and only they. The
+        // query's own reservation shrinks to them, so they are never
+        // uncounted.
         let mut held = held.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let kept = found.rows.iter().map(row_bytes).sum::<usize>();
+        let values = sorted.as_ref().map_or(0, |s| {
+            s.values
+                .iter()
+                .map(|v| super::search_sort::value_bytes(v))
+                .fold(0usize, usize::saturating_add)
+        });
+        let kept = found
+            .rows
+            .iter()
+            .map(row_bytes)
+            .fold(values, usize::saturating_add);
+        if kept > MAX_BYTES {
+            return Err(refuse::illegal_state(
+                "the answer would pass its limit".to_owned(),
+            ));
+        }
         match held.bytes().checked_sub(kept) {
             Some(spare) => held.shrink(spare),
             None => held
                 .try_grow(kept.saturating_sub(held.bytes()))
                 .map_err(|_| full())?,
         }
+        let max_score = match &sorted {
+            Some(sorted) => super::search_sort::max_score(sorted),
+            None => found.max_score,
+        };
         Ok(Arc::new(Answer {
             top: Top {
                 total: found.total,
                 exact: found.exact,
-                max_score: found.max_score,
-                // A hit sorted by fields has no score: the source reader
-                // refuses sorts, so every hit here was scored.
+                max_score,
+                // A hit sorted by fields carries no score, as
+                // `TopFieldCollector` fills none without `track_scores`.
                 scores: found
                     .rows
                     .iter()
-                    .map(|row| row.score.unwrap_or(f32::NAN))
+                    .map(|row| match &sorted {
+                        Some(_) => f32::NAN,
+                        None => row.score.unwrap_or(f32::NAN),
+                    })
                     .collect(),
                 timed_out: false,
                 terminated_early: found.terminated_early,
                 aggregations: found.aggregations,
+                sorted,
             },
             rows: found.rows,
             held,

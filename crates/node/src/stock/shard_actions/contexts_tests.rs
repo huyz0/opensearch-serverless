@@ -36,6 +36,7 @@ fn held(bytes: usize) -> Arc<dyn Searched> {
             timed_out: false,
             terminated_early: None,
             aggregations: Vec::new(),
+            sorted: None,
         },
     ))
 }

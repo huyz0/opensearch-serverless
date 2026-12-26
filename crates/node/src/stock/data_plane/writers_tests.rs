@@ -301,6 +301,7 @@ fn ask<'a>(
         shard,
         source,
         now_millis: 0,
+        sort: &[],
     }
 }
 
@@ -403,6 +404,7 @@ fn a_replica_searches_what_its_primary_published() {
         shard: &shard,
         source: &source,
         now_millis: 0,
+        sort: &[],
     };
     for searcher in [&one.writers, &two.writers] {
         let answer = searcher.search(&ask).unwrap();
@@ -425,6 +427,7 @@ fn a_replica_searches_what_its_primary_published() {
         shard: &other,
         source: &source,
         now_millis: 0,
+        sort: &[],
     };
     assert!(two.writers.search(&ask).is_err());
 }

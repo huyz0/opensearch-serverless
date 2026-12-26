@@ -290,20 +290,9 @@ fn what_the_engines_do_not_serve_is_refused_by_name_before_the_reader() {
     let (stub, handlers, basic) = setup(1);
     let mut boosted = basic.clone();
     boosted.index_boost = 2.0;
-    let mut ascending = basic.clone();
-    let mut source = ascending.source.clone().unwrap().source().clone();
-    source.query = None;
-    let options = HitOptions {
-        sort: Some(vec![Sort::Score(SortOrder::Asc)]),
-        ..HitOptions::default()
-    };
-    ascending.source = Some(SearchSource::new(&source, &options).unwrap());
     let cases = [
         (request("query_request_full"), "a scroll search"),
-        (request("query_request_sort"), "sorting by a field"),
-        (request("query_request_hit_options"), "sorting by a field"),
         (boosted, "an index boost"),
-        (ascending, "sorting by a field or ascending score"),
     ];
     for (asked, named) in cases {
         let e = query(&handlers, &asked).expect_err(named);
@@ -315,7 +304,6 @@ fn what_the_engines_do_not_serve_is_refused_by_name_before_the_reader() {
     let shaped = request("query_request_hit_options");
     let source = shaped.source.as_ref().unwrap();
     let mut options = source.options().clone();
-    options.sort = None;
     let mut peeled = Vec::new();
     for named in ["highlighting", "docvalue_fields", "stored_fields"] {
         let mut asked = shaped.clone();

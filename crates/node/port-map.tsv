@@ -1590,3 +1590,8 @@ src/stock/rest/probe_tests.rs	new		tests of a request Java judges by a probe fir
 src/stock/rest/create.rs	new		a create naming a storage mode becomes a stock create with the marker, the settings record and the copies' layout; the Java has no such create
 src/stock/rest/create_tests.rs	new		tests of the create: what is read, the rewrite, the refusals, the record written first
 src/stock/rest/routing_tests.rs	new		tests of which requests are answered here and which are forwarded
+src/search_shard_action/convert_sort_tests.rs	new		tests of a stock shard search's sort as the body's sort keys
+src/stock/data_plane/search_sort.rs	port	server/src/main/java/org/opensearch/common/lucene/Lucene.java@3.10.0	writeSortField and the sort values a sorted shard answers: the reader's key shapes as plain sort fields, formats and typed values
+src/stock/data_plane/search_sort_tests.rs	new		tests of the sorted top's keys and typed values
+src/stock/shard_actions/search_sort_tests.rs	new		tests of sorted query phases over Java-recorded sorted requests
+src/stock/shard_actions/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the top a query phase answers (TopDocs, TopFieldDocs for a sort) and the checks that refuse a top the coordinator would merge wrong; split out of search.rs
