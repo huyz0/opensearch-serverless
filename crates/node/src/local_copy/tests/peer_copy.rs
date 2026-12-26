@@ -364,3 +364,82 @@ fn an_expired_copy_keeps_what_it_pinned_for_the_next_ask() {
         "asked again"
     );
 }
+
+// docs/specs/stock-ebs AC-20: a successor's keep of the published commit
+// at its own claim key is not held up by a set the deposed writer left
+// over the same generation with a file only that writer had.
+#[test]
+fn a_takes_claim_set_needs_only_the_commit_beside_a_deposed_writers_unfinished_set() {
+    let bucket = s3();
+    let dir = TempDir::new("peer-copy-deposed");
+    let copies = start(&dir, &bucket, 1 << 20, 100);
+    let writer = holding_both();
+    assert!(copies.set_hold_dial(dial(vec![("w", Arc::clone(&writer))])));
+    let commit = &files()[..1];
+    let at = |term, generation| CommitKey { term, generation };
+    // The published commit, kept as a holder over 4.
+    copies
+        .copy_peers(
+            ("i/0", Some("logs")),
+            (at(2, 4), Files::Whole),
+            commit,
+            (&names(&["w"]), false, None),
+        )
+        .unwrap();
+    // The deposed writer's close asks over 5 for a file only it had, and
+    // nobody named can serve it: the ask fails, its set stays pinned.
+    let lost = CopyFile {
+        key: "seg/lost".to_owned(),
+        offset: 0,
+        len: 500,
+    };
+    let close = [commit[0].clone(), lost];
+    assert!(
+        copies
+            .copy_peers(
+                ("i/0", Some("logs")),
+                (at(2, 5), Files::Whole),
+                &close,
+                (&names(&["w"]), false, None),
+            )
+            .is_err()
+    );
+    // Kept at the deposed writer's key, the commit would need its lost
+    // file too.
+    assert!(
+        copies
+            .copy_peers(
+                ("i/0", Some("logs")),
+                (at(2, 5), Files::Whole),
+                commit,
+                (&names(&["w"]), false, None),
+            )
+            .is_err(),
+        "joined with the unfinished set"
+    );
+    let before = writer.calls.load(Ordering::Relaxed);
+    // The successor at term 3 keeps the register's commit as its claim set
+    // over 5: everything is on disk, nothing is read.
+    copies
+        .copy_peers(
+            ("i/0", Some("logs")),
+            (at(3, 5), Files::Claim(None)),
+            commit,
+            (&names(&["w"]), false, None),
+        )
+        .unwrap();
+    assert_eq!(writer.calls.load(Ordering::Relaxed), before, "no copy");
+    // Its take's claim over that set, as its own copy, adds nothing and
+    // reads nothing (the source here is the bucket, which it never reads).
+    let requests = bucket.meter().total();
+    copies
+        .copy_from(
+            ("i/0", Some("logs")),
+            at(3, 5),
+            Files::Claim(Some(at(3, 5))),
+            &[],
+            &*bucket,
+        )
+        .unwrap();
+    assert_eq!(bucket.meter().total(), requests, "nothing read");
+}

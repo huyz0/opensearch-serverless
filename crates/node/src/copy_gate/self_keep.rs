@@ -210,8 +210,8 @@ impl ShardGate {
         source: &dyn RangeSource,
     ) -> Option<bool> {
         // A successor's first keep builds on the set it opened from.
-        // A take's key holds the published commit (a retake's take may
-        // join an own set at it): never dropped as a retaken set.
+        // A take's key holds the published commit: never dropped as a
+        // retaken set.
         if let Some(taken) = self.gates.own.seeds.key_of(&self.uuid, self.shard) {
             self.state().taken = Some(taken);
         }

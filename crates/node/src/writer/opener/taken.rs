@@ -47,16 +47,16 @@ impl HeadOpener {
 
     /// Keeps the commit `register` names (its bytes and version) for shard
     /// `at` from holders, the previous owner `taken` first, before the
-    /// shard opens here; a shard woken here (`woke`) has its sets kept
-    /// already, and nothing is kept with no commit. Returns the store over
-    /// this node's local copies the commit is restored from, and the seed
-    /// its gate takes once the shard opens.
+    /// shard opens here under `term`, the head's; a shard woken here
+    /// (`woke`) has its sets kept already, and nothing is kept with no
+    /// commit. Returns the store over this node's local copies the commit
+    /// is restored from, and the seed its gate takes once the shard opens.
     pub(super) fn keep_taken(
         &self,
         role: &WriterRole,
         at: &ShardRef<'_>,
         register: Option<&(Vec<u8>, u64)>,
-        (woke, taken): (bool, Option<&str>),
+        (term, woke, taken): (i64, bool, Option<&str>),
     ) -> Result<Kept, OpenRefused> {
         let Some((value, generation)) = register else {
             return Ok((None, None));
@@ -77,8 +77,11 @@ impl HeadOpener {
         if woke {
             return Ok((Some(local), None));
         }
+        // Kept at the key the take's claim uses, which refuses a term below
+        // zero the same way.
+        let term = u64::try_from(term).map_err(|_| refused(format!("its head's term {term}")))?;
         let seed = gates
-            .keep_taken(at, (value, *generation), taken)
+            .keep_taken(at, (value, *generation), (term, taken))
             // ALLOC: error path; one message.
             .map_err(|why| refused(format!("{why:?}")))?;
         Ok((Some(local), Some(seed)))

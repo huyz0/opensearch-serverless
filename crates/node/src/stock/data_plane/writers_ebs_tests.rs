@@ -339,3 +339,61 @@ fn an_ebs_write_with_too_few_zones_up_is_refused_as_unavailable() {
         "{why}"
     );
 }
+
+// docs/specs/stock-ebs AC-20
+#[test]
+fn a_writer_lost_after_a_publish_its_holders_could_not_read_leaves_the_next_one_every_write() {
+    let store = Arc::new(Emulator::new(1 << 30, 13));
+    let one = member(&store, "member-1", "az1");
+    let mut two = member(&store, "member-2", "az2");
+    let three = member(&store, "member-3", "az3");
+    let four = member(&store, "member-4", "az3");
+    let five = member(&store, "member-5", "az2");
+    // Two members left in az2 once member-2 is gone: a writer in az3
+    // writes on, degraded, over both.
+    let six = member(&store, "member-6", "az2");
+    announce(&[&one, &two, &three, &four, &five, &six]);
+    let all = [
+        "member-1", "member-2", "member-3", "member-4", "member-5", "member-6",
+    ];
+    let state = ebs_on(&all);
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    for m in [&two, &three, &four, &five, &six] {
+        m.writers.open(&state, &copy(&state, false)).unwrap();
+    }
+    assert!(write(&one.writers, "a").failure.is_none());
+    refreshed(&one.writers, &state);
+    assert!(write(&one.writers, "b").failure.is_none());
+    drop(one);
+    let after = ebs_on(&all[1..]);
+    two.writers.promote(&after, &copy(&after, true)).unwrap();
+    assert!(write(&two.writers, "c").failure.is_none());
+    refreshed(&two.writers, &after);
+    assert!(write(&two.writers, "d").failure.is_none());
+    // member-2's transport stops first, as in a partition: its close asks
+    // holders to keep a commit they cannot read from it, which fails and
+    // leaves their sets over that generation unfinished. Then it is lost.
+    drop(two.server.take());
+    two.writers.close(&copy(&after, true).shard);
+    drop(two);
+    let last = ebs_on(&all[2..]);
+    three.writers.promote(&last, &copy(&last, true)).unwrap();
+    for id in ["a", "b", "c", "d"] {
+        assert!(found(&three.writers, id), "{id} is read after the loss");
+    }
+    // The new writer publishes and writes on, and the next one promoted
+    // after it reads everything too.
+    let e = write(&three.writers, "e");
+    assert!(e.failure.is_none(), "{e:?}");
+    refreshed(&three.writers, &last);
+    assert!(write(&three.writers, "f").failure.is_none());
+    let next = ebs_on(&all[3..]);
+    drop(three);
+    four.writers.promote(&next, &copy(&next, true)).unwrap();
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        assert!(
+            found(&four.writers, id),
+            "{id} is read after the second loss"
+        );
+    }
+}

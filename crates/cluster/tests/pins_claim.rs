@@ -149,3 +149,25 @@ fn ac51_a_claim_leaves_the_writers_their_four_sets() {
         Some(PinRefusal::TooManyTerms)
     );
 }
+
+// docs/specs/stock-ebs AC-20
+#[test]
+fn a_successors_claim_set_holds_only_the_commit_beside_a_deposed_writers_unfinished_set() {
+    let mut pins = ShardPins::new();
+    // The published commit, files 1 and 2, kept as a holder over 4.
+    ok(&mut pins, key(2, 4), Files::Whole, &[1, 2]);
+    // The deposed writer at term 2 asked over 5 for files 1, 2 and 3, and
+    // file 3 never came: its set stays, as a retry would find it.
+    ok(&mut pins, key(2, 5), Files::Whole, &[1, 2, 3]);
+    // The successor at term 3 keeps the commit the register holds at 5 as
+    // its claim set: its own slot, the deposed writer's file not in it.
+    ok(&mut pins, key(3, 5), Files::Claim(None), &[1, 2]);
+    assert_eq!(pins.set(key(3, 5)), Some(&set(&[1, 2])));
+    // The take's claim over that set adds nothing it does not hold.
+    ok(&mut pins, key(3, 5), Files::Claim(Some(key(3, 5))), &[]);
+    assert_eq!(pins.set(key(3, 5)), Some(&set(&[1, 2])));
+    assert_eq!(pins.claim_at(5), Some(key(3, 5)));
+    // The deposed writer's retry lands in its own set, never the claim's.
+    ok(&mut pins, key(2, 5), Files::Whole, &[3]);
+    assert_eq!(pins.set(key(3, 5)), Some(&set(&[1, 2])));
+}
