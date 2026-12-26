@@ -6,7 +6,7 @@ use oss_stock_cluster_state::routing::shard::state;
 
 use super::super::report::{FAILURE, STARTED};
 use super::super::support::{INDEX, test_state};
-use super::{calls, failed, plane};
+use super::{calls, failed, plane, started as started_entry};
 
 /// `state` with a restore named `name` of `INDEX`, its shard 0
 /// initializing here under the held copy's allocation id `a0` with another
@@ -48,4 +48,5 @@ fn a_failure_is_kept_for_its_own_shard_never_for_another_index_sharing_its_alloc
     assert_eq!(calls(&engine), vec!["open 0 true a0"]);
     let sent = reporter.take();
     assert_eq!((sent.len(), sent[0].1), (1, STARTED));
+    assert_eq!(started_entry(&sent[0].2).shard.index.name, "bad");
 }

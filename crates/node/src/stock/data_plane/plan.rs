@@ -147,8 +147,8 @@ impl Ledger {
     }
 
     /// The steps `state` asks of the node `local`. Forgets failures whose
-    /// allocation id the table no longer assigns here, and takes each held
-    /// copy's primary term and initializing flag from the table. Reports
+    /// copy (shard and allocation id) the table no longer assigns here, and
+    /// takes each held copy's primary term and initializing flag from the table. Reports
     /// go to the state's manager: with none, none is owed.
     pub(crate) fn plan(&mut self, state: &ClusterState, local: &str) -> Vec<Step> {
         let manager = state.nodes.cluster_manager.is_some();
