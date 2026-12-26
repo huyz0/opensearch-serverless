@@ -160,8 +160,12 @@ impl Forward for Relay {
         if over(most) {
             return Err(RestError::too_large());
         }
-        let probed = prepare()?;
-        if over(probed.probe.len()) {
+        let super::Probed {
+            probe,
+            passed,
+            then,
+        } = prepare()?;
+        if over(probe.len()) {
             return Err(RestError::too_large());
         }
         // ALLOC: one chunk buffer and the probe's answer read here, reserved first.
@@ -171,23 +175,23 @@ impl Forward for Relay {
         let query = probe_query(req.raw_query());
         let mut last = String::new();
         for base in self.order(&known.bases) {
-            let answer =
-                match relay::send_for_reading(&self.agent, base, req, &query, &probed.probe) {
-                    Ok(answer) => answer,
-                    Err(Failed::Connect(e)) => {
-                        self.passed_over(base);
-                        last = e;
-                        continue;
-                    }
-                    Err(e) => return Err(failed(e)),
-                };
+            let answer = match relay::send_for_reading(&self.agent, base, req, &query, &probe) {
+                Ok(answer) => answer,
+                Err(Failed::Connect(e)) => {
+                    self.passed_over(base);
+                    last = e;
+                    continue;
+                }
+                Err(e) => return Err(failed(e)),
+            };
             let peeked = relay::peek(answer, PROBE_ANSWER)?;
-            if !(peeked.whole && (probed.passed)(peeked.parts.status.as_u16(), &peeked.read)) {
+            if !(peeked.whole && passed(peeked.parts.status.as_u16(), &peeked.read)) {
                 // Java's own refusal (401, 403, a bad setting...), as it gave it.
                 return relay::relay_peeked(peeked, resp, &mut chunk);
             }
-            drop(peeked);
-            let body = (probed.then)()?;
+            // Neither the probe nor its answer is held while the body is made.
+            drop((peeked, probe));
+            let body = then()?;
             if over(body.len()) {
                 return Err(RestError::too_large());
             }

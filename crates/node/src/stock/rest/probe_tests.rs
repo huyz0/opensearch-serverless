@@ -32,6 +32,35 @@ fn java(answers: Vec<String>) -> (String, JoinHandle<Vec<Vec<u8>>>) {
     (base, handle)
 }
 
+/// A Java node stand-in answering a probe Java's refusal of the probe key,
+/// then a create, as many of each as come within a few seconds; returns
+/// what it was sent.
+fn judging() -> (String, JoinHandle<Vec<Vec<u8>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let handle = std::thread::spawn(move || {
+        let mut got = Vec::new();
+        let end = super::super::deadline(std::time::Duration::from_secs(4));
+        while std::time::Instant::now() < end {
+            let Ok((mut socket, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                continue;
+            };
+            socket.set_nonblocking(false).expect("blocking");
+            got.push(read_request(&mut socket));
+            let reply = if got.len() % 2 == 1 {
+                answer("400 Bad Request", "", PROBE_REFUSED)
+            } else {
+                answer("200 OK", "", "acknowledged: true\n")
+            };
+            socket.write_all(reply.as_bytes()).expect("write");
+        }
+        got
+    });
+    (base, handle)
+}
+
 fn answer(status: &str, headers: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\ncontent-type: application/json; charset=UTF-8\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -77,17 +106,19 @@ const CREATE: &[u8] = b"PUT /x?filter_path=acknowledged&pretty&cluster_manager_t
 
 #[test]
 fn a_passed_probe_sends_the_request_itself_to_the_same_node() {
-    let (base, handle) = java(vec![
-        answer("400 Bad Request", "", PROBE_REFUSED),
-        answer("200 OK", "", "acknowledged: true\n"),
-    ]);
-    // A node refusing the connect first: passed over for the probe, and
-    // the create goes to the node that judged it.
-    let server = relay_to::<0>(vec!["http://127.0.0.1:1".to_owned(), base]);
+    // A node refusing the connect, then two that take requests: the probe
+    // goes to one of these, and the create to that one only.
+    let (first, one) = judging();
+    let (second, two) = judging();
+    let server = relay_to::<0>(vec!["http://127.0.0.1:1".to_owned(), first, second]);
     let (status, body) = raw(&server, CREATE);
     assert_eq!((status, body.as_str()), (200, "acknowledged: true\n"));
     assert_eq!(MADE[0].load(Ordering::SeqCst), 1);
-    let got = handle.join().expect("java");
+    let (one, two) = (one.join().expect("java"), two.join().expect("java"));
+    let mut lens = [one.len(), two.len()];
+    lens.sort_unstable();
+    assert_eq!(lens, [0, 2], "one node takes the probe and the create");
+    let got = if one.is_empty() { two } else { one };
     let probe = String::from_utf8_lossy(&got[0]).to_ascii_lowercase();
     // The probe's answer is read here: only the manager wait of the query,
     // plain JSON, the client's credentials.

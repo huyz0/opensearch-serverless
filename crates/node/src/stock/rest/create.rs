@@ -5,7 +5,7 @@
 //! a zero `delayed_timeout`, so the index's copies live on the Rust nodes
 //! serving its mode. Every other create goes on as sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oss_rest::{Exception, Method, Request, RestError, decode_component};
 use serde_json::{Map, Value};
@@ -213,36 +213,49 @@ impl Create {
         record: &str,
         probe: bool,
     ) -> Result<Vec<u8>, RestError> {
-        let mut settings = Map::new();
+        let extra = [
+            (storage.marker(), Value::String("true".to_owned())),
+            (RECORD_KEY, Value::String(record.to_owned())),
+            (AUTO_EXPAND.0, Value::String(AUTO_EXPAND.1.to_owned())),
+            (DELAYED.0, Value::String(DELAYED.1.to_owned())),
+            (PROBE_KEY, Value::Bool(true)),
+        ];
+        let extra = if probe { &extra[..] } else { &extra[..4] };
+        // Borrowed, so neither the body's other keys nor its settings are
+        // copied: what a create holds stays its bytes, one parse and the
+        // body sent on, as HELD_PER_BYTE counts.
+        // ALLOC: one entry a setting, once a probe and once a create.
+        let mut settings: BTreeMap<&str, &Value> = BTreeMap::new();
         for leaf in &self.leaves {
             if !leaf.key.starts_with(SERVERLESS_PREFIX)
                 && leaf.key != AUTO_EXPAND.0
                 && leaf.key != DELAYED.0
             {
-                settings.insert(leaf.given.clone(), leaf.value.clone());
+                settings.insert(&leaf.given, &leaf.value);
             }
         }
-        if probe {
-            settings.insert(PROBE_KEY.to_owned(), Value::Bool(true));
+        for (key, value) in extra {
+            settings.insert(key, value);
         }
-        for (key, value) in [
-            (storage.marker(), "true"),
-            (RECORD_KEY, record),
-            AUTO_EXPAND,
-            DELAYED,
-        ] {
-            settings.insert(key.to_owned(), Value::String(value.to_owned()));
-        }
-        // ALLOC: the body's other keys, once a probe and once a create.
-        let mut doc = self.doc.clone();
-        doc.insert("settings".to_owned(), Value::Object(settings));
-        // ALLOC: the body sent on, about the size of the one read.
-        serde_json::to_vec(&Value::Object(doc)).map_err(|e| {
+        let failed = |e: serde_json::Error| {
             RestError::exception(
                 500,
                 Exception::new("stock_create_failed_exception", e.to_string()),
             )
-        })
+        };
+        // ALLOC: the body sent on, about the size of the one read.
+        let mut out = Vec::new();
+        out.push(b'{');
+        for (key, value) in &self.doc {
+            serde_json::to_writer(&mut out, key).map_err(failed)?;
+            out.push(b':');
+            serde_json::to_writer(&mut out, value).map_err(failed)?;
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\"settings\":");
+        serde_json::to_writer(&mut out, &settings).map_err(failed)?;
+        out.push(b'}');
+        Ok(out)
     }
 }
 
