@@ -31,7 +31,7 @@ pub(super) fn message(set: &FixtureSet, entry: &Entry) -> Vec<u8> {
 }
 
 /// The shard a recorded replication request names.
-fn shard_named(message: &[u8]) -> ShardId {
+pub(super) fn shard_named(message: &[u8]) -> ShardId {
     let header = ReplicationHeader::read(&mut Input::new(message), false).unwrap();
     let Target::Full {
         shard: Some(shard), ..

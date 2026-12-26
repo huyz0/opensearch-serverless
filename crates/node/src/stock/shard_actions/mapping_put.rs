@@ -22,7 +22,7 @@
 //! (its `timeout`), as Java's cluster state observer does.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_transport::client::CallError;
@@ -32,6 +32,7 @@ use oss_transport::stream::Output;
 use oss_writer::mapping::Mapping;
 
 use super::super::data_plane::Settled;
+use super::settled_wait::Seen;
 
 /// The action a primary sends its new fields to the manager as.
 pub(crate) const AUTO_PUT: &str = "indices:admin/mapping/auto_put";
@@ -195,27 +196,6 @@ fn exception(kind: ExceptionKind, message: &str) -> RemoteException {
         message: Some(message.to_owned()),
         complete: true,
         ..RemoteException::default()
-    }
-}
-
-/// The last settled version, and a wake for each newer one.
-#[derive(Default)]
-struct Seen {
-    version: Mutex<i64>,
-    newer: Condvar,
-}
-
-impl Seen {
-    fn lock(&self) -> MutexGuard<'_, i64> {
-        self.version.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn note(&self, version: i64) {
-        let mut seen = self.lock();
-        if version > *seen {
-            *seen = version;
-            self.newer.notify_all();
-        }
     }
 }
 

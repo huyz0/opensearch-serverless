@@ -17,7 +17,7 @@ use oss_writer::mapping::Mapping;
 use super::grow::Grow;
 use super::mapping_put::GrowError;
 use super::tests::{call, index_item, items_of, message, primary_bulk, recorded_primary};
-use super::{Copy, SearchAsk, Searched, Shards, add};
+use super::{Copy, Member, SearchAsk, Searched, Shards, add};
 
 /// How a scripted grower answers.
 enum Then {
@@ -181,8 +181,11 @@ impl Grow for Gated {
 
 fn handlers(gated: &Arc<Gated>, grow: bool) -> Handlers {
     let mut handlers = Handlers::new();
-    let grow = grow.then(|| Arc::clone(gated) as Arc<dyn Grow>);
-    add(&mut handlers, Arc::clone(gated) as Arc<dyn Shards>, grow);
+    let member = Member {
+        grow: grow.then(|| Arc::clone(gated) as Arc<dyn Grow>),
+        hop: None,
+    };
+    add(&mut handlers, Arc::clone(gated) as Arc<dyn Shards>, member);
     handlers
 }
 
