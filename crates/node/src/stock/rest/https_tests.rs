@@ -120,16 +120,36 @@ fn a_node_whose_certificate_does_not_check_out_is_never_sent_the_request() {
     let (other_cas, _) = node(SanType::IpAddress([127, 0, 0, 1].into()));
     let (base, handle) = java(config);
     let server = relay_to(base, &other_cas);
+    // Passed over as a node refusing the connect would be, and named.
     let (status, body) = raw(&server, GET);
-    assert_eq!(status, 502, "{body}");
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("invalid peer certificate"), "{body}");
     assert!(handle.join().unwrap().is_none());
     // Naming another address, with hostname verification on.
     let (cas, config) = node(SanType::IpAddress([10, 0, 0, 1].into()));
     let (base, handle) = java(config);
     let server = relay_to(base, &cas);
     let (status, body) = raw(&server, GET);
-    assert_eq!(status, 502, "{body}");
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("not valid for name"), "{body}");
     assert!(handle.join().unwrap().is_none());
+}
+
+#[test]
+fn a_node_failing_the_handshake_is_passed_over_for_the_next() {
+    let (_, bad) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let (cas, good) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let (first, from_first) = java(bad);
+    let (second, from_second) = java(good);
+    let upstreams = Arc::new(Upstreams::over_https());
+    upstreams.set(known(vec![first, second], 100 << 20));
+    let client = oss_stock_tls::http_client(cas.as_bytes(), true).unwrap();
+    let server = serve_with(Relay::over_tls(Arc::clone(&upstreams), 2, client), forward);
+    // Whichever node the turn starts at, the request ends at the good one.
+    assert_eq!(raw(&server, GET).0, 200);
+    let (bad_got, good_got) = (from_first.join().unwrap(), from_second.join().unwrap());
+    assert!(bad_got.is_none());
+    assert!(good_got.is_some());
 }
 
 #[test]
@@ -150,18 +170,61 @@ fn plain_http_still_goes_over_tcp_alone() {
     handle.join().unwrap();
 }
 
+/// The member's HTTPS client as its settings give it: the rig CA in a
+/// config directory, and `extra` settings lines.
+fn client_from_settings(cas: &str, extra: &str) -> Arc<rustls::ClientConfig> {
+    use crate::boot::persisted::node_settings::{Inputs, NodeSettings, transport_tls_key};
+    let dir = oss_testkit::TempDir::new("stock-https-client");
+    std::fs::write(dir.path().join("root-ca.pem"), cas).unwrap();
+    let settings = NodeSettings::load(&Inputs {
+        args: &[],
+        env: vec![("OPENSEARCH_PATH_CONF".to_owned(), dir.path().display().to_string())],
+        file: Some((
+            "opensearch.yml".to_owned(),
+            format!(
+                "plugins.security.ssl.http.enabled: true\nplugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n{extra}"
+            ),
+        )),
+        is_persisted: &|_| false,
+        is_node_local: &transport_tls_key,
+    })
+    .unwrap();
+    super::super::super::http_tls::read(&settings)
+        .unwrap()
+        .expect("https")
+}
+
+#[test]
+fn the_transports_hostname_flag_off_lets_a_certificate_naming_another_address_in() {
+    for (extra, reaches) in [
+        ("", false),
+        ("transport.ssl.enforce_hostname_verification: false\n", true),
+    ] {
+        let (cas, config) = node(SanType::IpAddress([10, 0, 0, 1].into()));
+        let (base, handle) = java(config);
+        let upstreams = Arc::new(Upstreams::over_https());
+        upstreams.set(known(vec![base], 100 << 20));
+        let server = serve_with(
+            Relay::over_tls(upstreams, 2, client_from_settings(&cas, extra)),
+            forward,
+        );
+        let (status, body) = raw(&server, GET);
+        assert_eq!(status, if reaches { 200 } else { 503 }, "{extra}: {body}");
+        assert_eq!(handle.join().unwrap().is_some(), reaches, "{extra}");
+    }
+}
+
 #[test]
 fn with_https_nodes_the_listener_binds_loopback_only() {
     use super::super::super::committed::Committed;
     use crate::boot::persisted::node_settings::{Inputs, NodeSettings, transport_tls_key};
     let (cas, _) = node(SanType::IpAddress([127, 0, 0, 1].into()));
-    let dir = std::env::temp_dir().join(format!("oss-stock-https-listen-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("root-ca.pem"), cas).unwrap();
+    let dir = oss_testkit::TempDir::new("stock-https-listen");
+    std::fs::write(dir.path().join("root-ca.pem"), cas).unwrap();
     let serve = |address: &str| {
         let settings = NodeSettings::load(&Inputs {
             args: &[format!("-Eserverless.node.http_addr={address}")],
-            env: vec![("OPENSEARCH_PATH_CONF".to_owned(), dir.display().to_string())],
+            env: vec![("OPENSEARCH_PATH_CONF".to_owned(), dir.path().display().to_string())],
             file: Some((
                 "opensearch.yml".to_owned(),
                 "plugins.security.ssl.http.enabled: true\nplugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n"

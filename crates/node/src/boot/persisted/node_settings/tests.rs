@@ -287,7 +287,8 @@ fn a_node_that_does_not_read_the_transport_tls_keys_starts_and_names_them_unread
             "opensearch.yml".to_owned(),
             "plugins.security.ssl.transport.pemcert_filepath: node.pem\n\
              plugins.security.nodes_dn: [\"CN=a,O=b\", \"CN=c\"]\n\
-             plugins.security.ssl.http.enabled: false\n"
+             plugins.security.ssl.http.enabled: false\n\
+             plugins.security.audit.type: internal_opensearch\n"
                 .to_owned(),
         )),
         is_persisted: &none,
@@ -299,11 +300,12 @@ fn a_node_that_does_not_read_the_transport_tls_keys_starts_and_names_them_unread
         s.unread(),
         [
             "plugins.security.nodes_dn",
+            "plugins.security.ssl.http.enabled",
             "plugins.security.ssl.transport.pemcert_filepath"
         ]
     );
     assert_eq!(
         s.warnings(),
-        ["[plugins.security.ssl.http.enabled] is ignored: this node does not use it"]
+        ["[plugins.security.audit.type] is ignored: this node does not use it"]
     );
 }

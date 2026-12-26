@@ -1,6 +1,6 @@
 //! Tests; compiled only under `#[cfg(test)]` from the parent module.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::boot::persisted::node_settings::{Inputs, NodeSettings, transport_tls_key};
 
@@ -23,14 +23,17 @@ fn read(yml: &str, conf: &Path) -> Result<bool, String> {
 }
 
 /// A config directory holding a CA.
-fn conf_dir(tag: &str) -> PathBuf {
+fn conf_dir(tag: &str) -> oss_testkit::TempDir {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
-    let dir = std::env::temp_dir().join(format!("oss-stock-https-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = oss_testkit::TempDir::new(&format!("stock-https-{tag}"));
     let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let key = KeyPair::generate().unwrap();
-    std::fs::write(dir.join("root-ca.pem"), ca.self_signed(&key).unwrap().pem()).unwrap();
+    std::fs::write(
+        dir.path().join("root-ca.pem"),
+        ca.self_signed(&key).unwrap().pem(),
+    )
+    .unwrap();
     dir
 }
 
@@ -38,17 +41,18 @@ const ON: &str = "plugins.security.ssl.http.enabled: true\nplugins.security.ssl.
 
 #[test]
 fn https_is_read_only_when_the_plugin_serves_it() {
-    let conf = conf_dir("on");
-    assert!(read(ON, &conf).unwrap());
+    let dir = conf_dir("on");
+    let conf = dir.path();
+    assert!(read(ON, conf).unwrap());
     // Relative to the configuration directory, as stock resolves it.
-    assert!(read("", &conf).is_ok_and(|on| !on));
-    assert!(!read("plugins.security.ssl.http.enabled: false\n", &conf).unwrap());
-    assert!(!read(&format!("{ON}plugins.security.disabled: true\n"), &conf).unwrap());
+    assert!(read("", conf).is_ok_and(|on| !on));
+    assert!(!read("plugins.security.ssl.http.enabled: false\n", conf).unwrap());
+    assert!(!read(&format!("{ON}plugins.security.disabled: true\n"), conf).unwrap());
     // Optional client auth is what the plugin defaults to: the member sends no certificate.
     assert!(
         read(
             &format!("{ON}plugins.security.ssl.http.clientauth_mode: OPTIONAL\n"),
-            &conf
+            conf
         )
         .unwrap()
     );
@@ -56,7 +60,8 @@ fn https_is_read_only_when_the_plugin_serves_it() {
 
 #[test]
 fn what_the_member_cannot_do_is_refused_by_name() {
-    let conf = conf_dir("refused");
+    let dir = conf_dir("refused");
+    let conf = dir.path();
     for (line, says) in [
         (
             "plugins.security.ssl.http.clientauth_mode: REQUIRE",
@@ -79,25 +84,25 @@ fn what_the_member_cannot_do_is_refused_by_name() {
             "crl.validate] is set",
         ),
     ] {
-        let error = read(&format!("{ON}{line}\n"), &conf).unwrap_err();
+        let error = read(&format!("{ON}{line}\n"), conf).unwrap_err();
         assert!(error.contains(says), "{line}: {error}");
     }
-    let error = read("plugins.security.ssl.http.enabled: yes\n", &conf).unwrap_err();
+    let error = read("plugins.security.ssl.http.enabled: yes\n", conf).unwrap_err();
     assert!(error.contains("is [yes], not true or false"), "{error}");
-    let error = read("plugins.security.ssl.http.enabled: true\n", &conf).unwrap_err();
+    let error = read("plugins.security.ssl.http.enabled: true\n", conf).unwrap_err();
     assert!(
         error.contains("pemtrustedcas_filepath] is not set"),
         "{error}"
     );
     let error = read(
         "plugins.security.ssl.http.enabled: true\nplugins.security.ssl.http.pemtrustedcas_filepath: none.pem\n",
-        &conf,
+        conf,
     )
     .unwrap_err();
     assert!(error.contains("none.pem"), "{error}");
     let error = read(
         &format!("{ON}transport.ssl.enforce_hostname_verification: maybe\n"),
-        &conf,
+        conf,
     )
     .unwrap_err();
     assert!(error.contains("not true or false"), "{error}");

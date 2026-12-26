@@ -6,8 +6,10 @@
 //! `pemtrustedcas_filepath`, and its address against it unless the
 //! transport's hostname verification is off. The member never presents a
 //! certificate: the plugin takes a client certificate as the request's
-//! user, and the member's is a node's. A setting the member does not
-//! implement is refused by name, never ignored.
+//! user, and the member's is a node's. A setting that would change how the
+//! member must talk to the nodes and that it does not implement is refused
+//! by name; `pemcert_filepath` and `pemkey_filepath`, the nodes' own server
+//! side, are not used here.
 
 use std::sync::Arc;
 

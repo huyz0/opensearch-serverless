@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
+use ureq::unversioned::transport::time::{Duration, Instant};
 use ureq::unversioned::transport::{
     Buffers, ConnectionDetails, Connector, Either, LazyBuffers, NextTimeout, Transport,
     TransportAdapter,
@@ -51,8 +52,38 @@ impl<In: Transport> Connector<In> for Tls {
             .map_err(|_| ureq::Error::Tls("an https host that is no name or address"))?;
         let mut conn = ClientConnection::new(Arc::clone(&self.0), name)?;
         let mut sock = TransportAdapter::new(transport.boxed(), Arc::clone(&details.current_time));
-        sock.set_timeout(details.timeout);
-        conn.complete_io(&mut sock)?;
+        // The TCP connect and the handshake share one connect budget.
+        let mut budget = details.timeout;
+        if let (Duration::Exact(left), Instant::Exact(now), Instant::Exact(start)) =
+            (budget.after, (details.current_time)(), details.now)
+        {
+            budget.after =
+                Duration::Exact(left.saturating_sub(now.saturating_duration_since(start)));
+        }
+        sock.set_timeout(budget);
+        if let Err(e) = conn.complete_io(&mut sock) {
+            if e.kind() == std::io::ErrorKind::TimedOut {
+                return Err(e.into());
+            }
+            // Nothing was sent: a node whose certificate does not check
+            // out, or that dropped the handshake, is passed over like one
+            // that refused the connect, and named.
+            oss_obs::warn!(
+                "java node https handshake failed",
+                host = bare,
+                why = e.to_string().as_str()
+            );
+            return Err(ureq::Error::Rustls(
+                match e
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+                {
+                    Some(tls) => tls.clone(),
+                    // ALLOC: error path; one message.
+                    None => rustls::Error::General(format!("the handshake ended: {e}")),
+                },
+            ));
+        }
         // ALLOC: ureq's buffers for one connection, of its configured sizes.
         let buffers = LazyBuffers::new(
             details.config.input_buffer_size(),
