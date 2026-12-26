@@ -239,11 +239,30 @@ fn a_file_of_known_length_is_created_at_that_length() {
     // its copy.
     let st = store_with("blob", &pattern(20));
     let dir = Sizes::default();
-    let members = [member("a", 2, Some(4)), member("b", 8, None)];
-    spread(&st, "blob", &members, &dir, &mut [0u8; 3]).expect("spread");
+    let members = [
+        member("a", 0, Some(4)),
+        member("huge", 4, Some(SIZED_MOST + 1)),
+    ];
+    // The huge file is created growing, then found short of its length.
+    assert!(matches!(
+        spread(&st, "blob", &members, &dir, &mut [0u8; 3]),
+        Err(RestoreError::Short(_))
+    ));
     // ALLOC: test data, one name.
     let expected = [("a".to_owned(), 4)];
     assert_eq!(*dir.sized.lock().expect("sizes"), expected);
-    assert_eq!(file(&dir.dir, "a"), [2, 3, 4, 5]);
-    assert_eq!(file(&dir.dir, "b"), pattern(20).get(8..).expect("tail"));
+    assert_eq!(file(&dir.dir, "a"), [0, 1, 2, 3]);
+}
+
+#[test]
+fn a_whole_blob_read_cuts_files_from_the_blob_s_first_byte() {
+    // A last file of unknown length makes the read a whole-blob GET, which
+    // streams from byte 0 even when the first file starts later.
+    let st = store_with("blob", &pattern(20));
+    let dir = ByteBuffersDirectory::new();
+    let members = [member("a", 2, Some(4)), member("b", 8, None)];
+    spread(&st, "blob", &members, &dir, &mut [0u8; 3]).expect("spread");
+    assert_eq!(file(&dir, "a"), [2, 3, 4, 5]);
+    assert_eq!(file(&dir, "b"), pattern(20).get(8..).expect("tail"));
+    assert_eq!(st.meter().count(oss_blob::S3Op::Get), 1);
 }

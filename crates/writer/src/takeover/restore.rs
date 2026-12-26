@@ -174,6 +174,10 @@ pub fn restore_value_as(
     })
 }
 
+/// The largest file a restore allocates whole before reading it: past any
+/// segment file Lucene's merge policy writes (5 GiB merged segments).
+const SIZED_MOST: u64 = 16 << 30;
+
 /// One file to restore: its name and where it is, a blob key, the offset
 /// in it and its length.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -408,9 +412,14 @@ impl ChunkSink for Spread<'_> {
             if self.out.is_none() {
                 // A file of known length is created at that length: a memory
                 // directory then holds it once, never a grown buffer and a copy.
+                // Its whole length is allocated before a byte arrives, so a
+                // length past `SIZED_MOST` (no real segment file's) grows as
+                // its bytes arrive instead.
                 let created = match m.length {
-                    Some(len) => self.dir.create_output_sized(&m.name, len),
-                    None => self.dir.create_output(&m.name),
+                    // ALLOC: the file's length, at most SIZED_MOST, inside the
+                    // commit bytes the open reserved.
+                    Some(len) if len <= SIZED_MOST => self.dir.create_output_sized(&m.name, len),
+                    _ => self.dir.create_output(&m.name),
                 };
                 match created {
                     Ok(out) => self.out = Some(out),
