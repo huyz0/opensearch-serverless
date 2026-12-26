@@ -15,6 +15,7 @@ mod bucket;
 pub(crate) use bucket::Bucket;
 pub(crate) use fence::Fence;
 mod closed;
+mod deleted;
 mod delta_head;
 mod ebs;
 pub(crate) use closed::Closing;
@@ -201,6 +202,7 @@ impl Plane {
     /// Plans `state` and does each step: whether every report owed was
     /// sent.
     pub(crate) fn apply(&self, state: &ClusterState) -> bool {
+        self.engine.forget_deleted(state);
         let steps = self.ledger().plan(state, &self.local);
         let mut sent = true;
         // ALLOC: the copies a state opens here, once a state.
@@ -215,6 +217,16 @@ impl Plane {
                     self.engine.close(&shard);
                     oss_obs::info!(
                         "stock shard copy closed",
+                        index = shard.index.name.as_str(),
+                        shard = shard.id
+                    );
+                    true
+                }
+                Step::Drop(shard) => {
+                    self.ledger().closed(&shard);
+                    self.engine.drop_deleted(&shard);
+                    oss_obs::info!(
+                        "stock shard copy dropped, its index deleted",
                         index = shard.index.name.as_str(),
                         shard = shard.id
                     );

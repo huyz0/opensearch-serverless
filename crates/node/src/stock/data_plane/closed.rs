@@ -190,6 +190,14 @@ impl Engine for Closing {
         self.inner.close(shard);
     }
 
+    fn drop_deleted(&self, shard: &ShardId) {
+        self.inner.drop_deleted(shard);
+    }
+
+    fn forget_deleted(&self, state: &ClusterState) {
+        self.inner.forget_deleted(state);
+    }
+
     fn tidy(&self) {
         self.inner.tidy();
     }

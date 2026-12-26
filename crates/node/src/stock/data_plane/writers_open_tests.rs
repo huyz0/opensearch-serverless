@@ -206,3 +206,72 @@ fn a_member_whose_shards_fill_their_pool_takes_only_deletes_answering_the_rest_4
     drop(filled);
     assert!(write(&one.writers, "b").failure.is_none(), "writes resume");
 }
+
+#[test]
+fn a_copy_of_a_deleted_index_is_let_go_of_publishing_nothing_and_owing_no_close() {
+    use oss_blob::S3Op;
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    assert!(write(&one.writers, "a").failure.is_none());
+    let shard = copy(&state, true).shard;
+    // A close that cannot publish is owed and tried again later.
+    store.fail_next(S3Op::Put, 1_000);
+    one.writers.close(&shard);
+    assert_eq!(super::super::lock(&one.writers.closing).len(), 1, "owed");
+    store.fail_next(S3Op::Put, 0);
+    let puts = store.meter().count(S3Op::Put);
+    one.writers.drop_deleted(&shard);
+    assert!(
+        super::super::lock(&one.writers.closing).is_empty(),
+        "no close owed"
+    );
+    assert!(!super::held(&one.writers, &state), "let go of");
+    one.writers
+        .tidy_at(std::time::Instant::now() + std::time::Duration::from_secs(120));
+    assert_eq!(store.meter().count(S3Op::Put), puts, "nothing published");
+}
+
+#[test]
+fn a_close_owed_from_an_earlier_state_is_forgotten_once_its_index_is_deleted() {
+    use oss_blob::S3Op;
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    assert!(write(&one.writers, "a").failure.is_none());
+    // The copy moved away: its close cannot publish and is owed, and the
+    // ledger no longer holds it, so no drop is planned for it.
+    store.fail_next(S3Op::Put, 1_000);
+    one.writers.close(&copy(&state, true).shard);
+    assert_eq!(super::super::lock(&one.writers.closing).len(), 1, "owed");
+    store.fail_next(S3Op::Put, 0);
+    // A state that merely lacks the index keeps the close owed.
+    one.writers
+        .forget_deleted(&super::super::super::support::without_logs(
+            state.clone(),
+            30,
+            false,
+        ));
+    assert_eq!(
+        super::super::lock(&one.writers.closing).len(),
+        1,
+        "still owed"
+    );
+    let puts = store.meter().count(S3Op::Put);
+    one.writers
+        .forget_deleted(&super::super::super::support::without_logs(
+            state.clone(),
+            31,
+            true,
+        ));
+    assert!(
+        super::super::lock(&one.writers.closing).is_empty(),
+        "forgotten"
+    );
+    assert!(!super::held(&one.writers, &state), "let go of");
+    one.writers
+        .tidy_at(std::time::Instant::now() + std::time::Duration::from_secs(120));
+    assert_eq!(store.meter().count(S3Op::Put), puts, "nothing published");
+}

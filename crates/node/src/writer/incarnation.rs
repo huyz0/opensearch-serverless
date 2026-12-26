@@ -131,19 +131,27 @@ impl super::WriterRole {
             fence.invalidate(uuid);
         }
         for shard in 0..shards {
-            if let Some(slot) = self.slot(uuid, shard) {
-                let mut held = super::lock(&slot);
-                let pipe = held.pipeline();
-                pipe.fail();
-                if !pipe.busy() {
-                    held.release();
-                    drop(held);
-                    self.release(uuid, shard, &slot);
-                }
-            }
-            self.take_asleep(uuid, shard);
-            self.forget_prepared(uuid, shard);
+            self.deleted_shard(uuid, shard);
         }
+    }
+
+    /// Lets go of shard `shard` of the deleted index `uuid` without
+    /// publishing it: its pipeline fails, its slot is released once idle,
+    /// and nothing of it is kept asleep or prepared. A stock member calls
+    /// it for each copy of an index the cluster state deleted.
+    pub(crate) fn deleted_shard(&self, uuid: &str, shard: u32) {
+        if let Some(slot) = self.slot(uuid, shard) {
+            let mut held = super::lock(&slot);
+            let pipe = held.pipeline();
+            pipe.fail();
+            if !pipe.busy() {
+                held.release();
+                drop(held);
+                self.release(uuid, shard, &slot);
+            }
+        }
+        self.take_asleep(uuid, shard);
+        self.forget_prepared(uuid, shard);
     }
 }
 

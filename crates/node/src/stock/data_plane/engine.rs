@@ -42,6 +42,17 @@ pub(crate) trait Engine: Send + Sync {
     /// Closes the copy held of `shard`.
     fn close(&self, shard: &ShardId);
 
+    /// Lets go of the copy held of `shard`, whose index the state deleted:
+    /// nothing is published, since nothing of it is read again and a late
+    /// publish would write into storage being reclaimed. No default: a
+    /// wrapping engine that fell back to a close would publish.
+    fn drop_deleted(&self, shard: &ShardId);
+
+    /// Forgets whatever is owed for an index `state` deleted, such as a
+    /// close kept from an earlier state: called with each state before its
+    /// steps. No default, for the same reason.
+    fn forget_deleted(&self, state: &ClusterState);
+
     /// Retries what an earlier step left owed, such as a close that kept
     /// its shard held; called each time the data plane wakes.
     fn tidy(&self) {}
@@ -155,6 +166,10 @@ impl Engine for NoBucket {
 
     fn close(&self, _: &ShardId) {}
 
+    fn drop_deleted(&self, _: &ShardId) {}
+
+    fn forget_deleted(&self, _: &ClusterState) {}
+
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         Err(refuse::not_held_named(&request.index, request.shard))
     }
@@ -209,6 +224,14 @@ impl Engine for Later {
 
     fn close(&self, shard: &ShardId) {
         self.engine().close(shard);
+    }
+
+    fn drop_deleted(&self, shard: &ShardId) {
+        self.engine().drop_deleted(shard);
+    }
+
+    fn forget_deleted(&self, state: &ClusterState) {
+        self.engine().forget_deleted(state);
     }
 
     fn tidy(&self) {

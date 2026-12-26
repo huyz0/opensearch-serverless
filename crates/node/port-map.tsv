@@ -1616,6 +1616,8 @@ src/stock/data_plane/ebs.rs	new		what a stock member serving ebs runs beside its
 src/stock/data_plane/writers_ebs_tests.rs	new		tests of an ebs index on members in three zones: quorum log acks, copies on member disks, a promoted member reads every write
 src/stock/data_plane/writers_hold.rs	new		how a stock member opens a copy: the applied index projected, and a primary held, its head taken from a departed member
 src/stock/data_plane/closed.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	a stock close's two passes on a held hybrid primary (the close's block checked in the applied state, the shard published in full with its writes held back), writes refused under the block, and a closed index's copies opening nothing as Java's NoOpEngine
+src/stock/data_plane/deleted.rs	new		whether a stock state deleted an index: its uuid gone from the metadata and tombstoned in the graveyard, so a member drops its copies without publishing
+src/stock/data_plane/deleted_tests.rs	new		tests: deleted only when gone and tombstoned; a held copy of a deleted index dropped, of an absent one closed
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	the close[s] hop: ShardRequest read (replication fields, ClusterBlock, phase1), the primary checked, one copy answered
 src/stock/shard_actions/close_tests.rs	new		tests of the close[s] hop's reading, refusals and answer
