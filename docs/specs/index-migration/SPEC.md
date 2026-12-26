@@ -1,0 +1,52 @@
+# Index migration, slice 1: copy a hybrid index, or a subset of it, into another online
+
+## Serves
+
+[ADR 0220](../../adr/0220-an-index-moves-into-another-online-whole-or-by-query.md) items 1 to 10, `mode: copy` only, sources on the S3 write log. `move` cleanup (item 9), a segment-level copy, stock sources and cross-cluster replication are later slices.
+
+## Change
+
+New: `crates/node/src/migration/` (route, record, runner, per-shard worker, subset matcher, cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`. Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
+
+Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/stock/rest/`, `scripts/stock-switch/`.
+
+## Acceptance criteria
+
+- AC-1: `POST /_serverless/migrations/{id}` with an existing `hybrid` source and target creates the record and answers `{"accepted":true}`; a missing index, a quorum-log or `ebs` source, a source equal to the target, `mode: move`, and a `query` outside term/terms/range/exists/bool over keyword, numeric, date or boolean fields (or using `now`) are each 400 naming the reason, and write nothing.
+- AC-2: a whole-index copy of a 3-shard source under continuous writes, updates and deletes ends with the target holding exactly the source's live documents (ids and `_source`) at the fence, checked by a ledger of acknowledged writes.
+- AC-3: a subset copy (`term: {tenant: a}`) under writes in which documents enter and leave the subset ends with the target holding exactly the source's live documents matching the query at the fence, and none that left it.
+- AC-4: writes held during the fence are acknowledged once released, none is refused, each lands where the subset rule sends it, and the hold is at most `hold_millis` plus one tail round; a hold that passes `hold_millis` (forced by a stalled tail) abandons the cutover with every held write applied to the source and the record back in `catching_up`.
+- AC-5: after cutover the alias names the target only (a filtered alias loses its filter), and a write through the source that matches the query within the guard window is refused retryable (or forwarded), never silently applied to the source alone.
+- AC-6: a target bulk carrying a migration generation the target's descriptor has sealed is refused, so a delete sent by a runner paused across cutover does not remove a document written after it.
+- AC-7: a takeover of a source shard mid-copy (the pin lapses) restarts that shard from the new writer's commit and the run still meets AC-2; a pin past `max_pinned_bytes` bridges to a newer commit or fails the migration naming the bound, never grows past it.
+- AC-8: `_cancel` before cutover leaves the source untouched and readable, the target kept, the record `cancelled`; `wait_for_signal` holds the run before the fence until `_signal/{name}` arrives.
+- AC-9: the validation compares the subset count with the target's and fails the migration before the alias moves when they differ (forced by deleting a target document behind the runner).
+- AC-10: the request counts are within the budget below, counted by the emulator's meter, and the run lists nothing.
+- AC-11: each `serverless.migration.*` setting is a dynamic persisted cluster setting with the stated default and bounds, refused out of bounds, and read with no environment variable.
+
+## Test plan
+
+- AC-1, AC-11: HTTP tests through the real routes in `crates/node/tests/migration/route.rs`, red first because the route is absent.
+- AC-2 to AC-9: `crates/node/tests/migration/run.rs`, real nodes over the emulated S3 front end with the ledger writer the split mover's tests use; AC-7's takeover by the frozen-node freezer. Each red first against a runner without that step (no tail, release-not-forward, no guard, no seal, no restart).
+- AC-10: the meter, rows `migration.copy.*` in docs/request-budgets.md.
+
+## S3 request budget
+
+| Operation | Requests |
+|---|---|
+| start | catalog reads of source and target descriptors, 1 conditional create of the record |
+| per shard copy | about `s`+3 GETs to restore C, target writes as any bulk |
+| tail | the split mover's tail row: 1 header GET per log blob holding the shard's records, 1 slice GET when it holds records past the checkpoint |
+| record | 1 conditional PUT per phase change and per `checkpoint_bytes` copied |
+| cutover | alias change as `_aliases`, 1 descriptor CAS (seal) on the target |
+| measured, a quiet 200-document 1-shard copy | `migration.copy.gets`, `.puts`, `.lists` (0, exact) |
+
+## Switch
+
+None: the route does nothing until called ([ADR 0220](../../adr/0220-an-index-moves-into-another-online-whole-or-by-query.md) item 12).
+
+## Risks
+
+- The pin keeps the whole node's log: a long copy on a busy node stores more; `max_pinned_bytes` bounds it and AC-7 checks the bound.
+- The one-document matcher could disagree with Lucene on an edge (dates, keyword normalizers): AC-3 runs both on the same documents; normalizers are refused in slice 1 if they disagree.
+- A client writing through a stale alias after the guard window lands in the source: stated in docs/compatibility.md as a limit, with the window a setting.
