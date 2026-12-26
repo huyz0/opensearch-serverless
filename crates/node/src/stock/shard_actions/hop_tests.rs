@@ -119,6 +119,8 @@ fn a_hop_routed_with_a_newer_state_waits_for_it_then_is_applied() {
         stub: Arc::clone(&stub),
         open: AtomicBool::new(false),
     });
+    // Taken before the opener starts, so its 200 ms bound the wait.
+    let started = Instant::now();
     let settled = Arc::clone(&rig.settled);
     let opened = Arc::clone(&opening);
     let later = thread::spawn(move || {
@@ -128,7 +130,6 @@ fn a_hop_routed_with_a_newer_state_waits_for_it_then_is_applied() {
         opened.open.store(true, Ordering::SeqCst);
         settled.set(routed);
     });
-    let started = Instant::now();
     call(&handlers(opening, &rig.hop), BULK_SHARD, &bytes).expect("applied");
     assert!(started.elapsed() >= Duration::from_millis(200), "waited");
     later.join().unwrap();
