@@ -137,9 +137,6 @@ pub enum RouteError {
 /// The most segments a pattern may have.
 pub const MAX_SEGMENTS: usize = 16;
 
-/// The pattern the fallback route reports, for logs and the authorizer.
-pub const FALLBACK_PATTERN: &str = "/*";
-
 /// The route table, built once at startup and shared by every worker.
 #[derive(Default)]
 pub struct Router {
@@ -148,8 +145,8 @@ pub struct Router {
     trie: Vec<Node>,
     /// Prefix routes, tried only when no ordinary route has the path and method.
     prefixes: Vec<Route>,
-    /// The route for what no other route takes, if one is set.
-    fallback: Option<Route>,
+    /// The routes for what no other route takes, and for what a divert claims.
+    fallback: router_fallback::Fallbacks,
     pub(crate) request_gate: Option<Arc<dyn crate::RequestGate>>,
     pub(crate) serving: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     guard: Option<Arc<dyn Guard>>,
@@ -428,7 +425,7 @@ impl Router {
         }
         if best.is_none()
             && method.is_some()
-            && let Some(route) = self.fallback.as_ref().filter(|r| r.live())
+            && let Some(route) = self.fallback.last.as_ref().filter(|r| r.live())
         {
             return Resolved::Found(route);
         }
@@ -485,6 +482,7 @@ impl Router {
 mod access;
 #[path = "router_fallback.rs"]
 mod router_fallback;
+pub use router_fallback::{Divert, Diverting, FALLBACK_PATTERN};
 #[path = "router_legacy.rs"]
 mod router_legacy;
 #[path = "router_list.rs"]

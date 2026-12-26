@@ -69,7 +69,8 @@ pub use query::decode_component;
 pub use request::Request;
 pub use response::{BodyWriter, JSON, Length, Response};
 pub use router::{
-    FALLBACK_PATTERN, GatedRoute, Handler, MAX_SEGMENTS, RouteError, RouteRegistration, Router,
+    Divert, Diverting, FALLBACK_PATTERN, GatedRoute, Handler, MAX_SEGMENTS, RouteError,
+    RouteRegistration, Router,
 };
 pub use server::{Counters, Server, StartError};
 pub use tenant::{MAX_TENANT_BYTES, RequestedTenant};
