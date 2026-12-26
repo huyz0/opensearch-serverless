@@ -238,6 +238,7 @@ fn info(full: bool) -> NodeInfo {
         process: full.then(process_info),
         thread_pools: full,
         transport: full.then(transport_info),
+        http: None,
         plugins: full,
     }
 }

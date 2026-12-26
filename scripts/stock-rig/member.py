@@ -9,7 +9,8 @@ ISM) and the node binary built with the `stock` feature:
 `cargo build -p oss-node --all-features --bin oss-node`. It starts the member
 on transport port 19310, and checks, printing each step:
 
-- the Java nodes' `_cat/nodes` lists the member once it joined;
+- the Java nodes' `_cat/nodes` lists the member once it joined, and their
+  `_nodes/<member>/http` names its HTTP listener (127.0.0.1:19210);
 - the manager publishes at least `--publications` states while it is a member
   (one persistent cluster setting flipped per publication, then removed);
 - the manager is stopped, another is elected, and the member follows it;
@@ -43,6 +44,7 @@ import rig  # noqa: E402
 
 MEMBER = "rust-1"
 MEMBER_PORT = 19310
+MEMBER_HTTP_PORT = 19210
 SETTING = "cluster.routing.allocation.cluster_concurrent_rebalance"
 INDEX = "member-run"
 LEAVE_BOUND_S = 15
@@ -122,6 +124,7 @@ class Member:
             "OSS_CLUSTER": cluster.CLUSTER,
             "OSS_NODE_ID": name,
             "OSS_TRANSPORT_ADDR": f"127.0.0.1:{MEMBER_PORT}",
+            "OSS_HTTP_ADDR": f"127.0.0.1:{MEMBER_HTTP_PORT}",
             "OSS_DISCOVERY_SEED_HOSTS": ",".join(
                 f"127.0.0.1:{cluster.TRANSPORT_BASE + i}" for i in range(3)
             ),
@@ -190,6 +193,14 @@ def run(publications, binary):
         started = time.monotonic()
         wait("the member in _cat/nodes", lambda: MEMBER in node_names(ports), 60)
         step(f"joined: listed by _cat/nodes after {time.monotonic() - started:.1f} s")
+        want = f"127.0.0.1:{MEMBER_HTTP_PORT}"
+
+        def http_published():
+            nodes = get(f"/_nodes/{MEMBER}/http", ports).get("nodes", {})
+            return any(n.get("http", {}).get("publish_address") == want for n in nodes.values())
+
+        wait("the member's http address in _nodes/http", http_published, 30)
+        step(f"http: _nodes/{MEMBER}/http on a Java node publishes {want}")
 
         cluster.http("DELETE", f"/{INDEX}", port=ports[0])
         status, body = cluster.http(

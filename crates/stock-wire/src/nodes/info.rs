@@ -5,9 +5,10 @@
 //! `transport/TransportInfo.java`, `threadpool/ThreadPoolInfo.java`,
 //! `action/admin/cluster/node/info/PluginsAndModules.java`,
 //! `common/settings/Settings.java` (`writeSettingsToStream`) and
-//! `StreamOutput.writeBuild`, at 3.10.0. JVM, HTTP, ingest, aggregation and
+//! `StreamOutput.writeBuild`, at 3.10.0. JVM, ingest, aggregation and
 //! search pipeline info are written absent: a caller that asks for them
-//! learns this node has none of them to report.
+//! learns this node has none of them to report. HTTP info is written when
+//! the node serves HTTP.
 
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::stream::Output;
@@ -178,6 +179,8 @@ pub struct NodeInfo {
     pub thread_pools: bool,
     /// When `transport` is asked for.
     pub transport: Option<TransportInfo>,
+    /// When `http` is asked for and the node serves HTTP.
+    pub http: Option<super::HttpInfo>,
     /// When `plugins` is asked for: empty lists, as this node loads no
     /// stock plugin or module.
     pub plugins: bool,
@@ -219,8 +222,7 @@ impl NodeInfo {
             Ok(out.count(0)?)
         })?;
         optional(out, self.transport.as_ref(), TransportInfo::write)?;
-        // No HTTP.
-        out.bool(false)?;
+        optional(out, self.http.as_ref(), super::HttpInfo::write)?;
         // Plugins and modules: two empty lists.
         optional(out, self.plugins.then_some(&()), |(), out| {
             out.count(0)?;
