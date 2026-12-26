@@ -1,0 +1,215 @@
+//! The write lane over a real transport server: a shard bulk waiting on
+//! its lane thread holds no shared worker, answers and failures reach the
+//! caller, and a full lane rejects as a full Java `write` queue does.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+use oss_transport::client::{Call, CallError, Client, ClientConfig, PeerId};
+use oss_transport::exception::RemoteException;
+use oss_transport::node::{DiscoveryNode, TransportAddress};
+use oss_transport::server::{Handler, Handlers, Request, Server, ServerConfig};
+use oss_transport::stream::Output;
+use oss_transport::version::WireVersion;
+
+use super::{BULK_SHARD, BULK_SHARD_PRIMARY, write_lane};
+
+const WAIT: Duration = Duration::from_secs(30);
+
+fn budget() -> MemoryBudget {
+    let bytes = 64 << 20;
+    MemoryBudget::new(
+        &BudgetConfig::new(bytes)
+            .with_pool(Pool::Transport, bytes)
+            .unwrap(),
+    )
+}
+
+fn node() -> DiscoveryNode {
+    DiscoveryNode {
+        name: "member".into(),
+        id: "member".into(),
+        ephemeral_id: "eph".into(),
+        host_name: "127.0.0.1".into(),
+        host_address: "127.0.0.1".into(),
+        address: TransportAddress {
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            host: "127.0.0.1".into(),
+            port: 9300,
+        },
+        stream_address: None,
+        attributes: Vec::new(),
+        roles: Vec::new(),
+        version: WireVersion::SHELL,
+    }
+}
+
+/// Answers once the test lets it, saying it started first.
+struct Gate {
+    started: SyncSender<()>,
+    go: Mutex<Receiver<Result<(), String>>>,
+}
+
+impl Handler for Gate {
+    fn handle(&self, _: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        self.started.send(()).unwrap();
+        let next = self.go.lock().unwrap().recv().unwrap();
+        match next {
+            Ok(()) => out
+                .string("written")
+                .map_err(|_| RemoteException::status("too big", "INTERNAL_SERVER_ERROR")),
+            Err(message) => Err(RemoteException::status(&message, "BAD_REQUEST")),
+        }
+    }
+}
+
+/// Answers at once.
+struct Now;
+
+impl Handler for Now {
+    fn handle(&self, _: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        out.bool(true)
+            .map_err(|_| RemoteException::status("too big", "INTERNAL_SERVER_ERROR"))
+    }
+}
+
+struct Rig {
+    server: Server,
+    client: Arc<Client>,
+    started: Receiver<()>,
+    go: SyncSender<Result<(), String>>,
+}
+
+/// A server of one shared worker, the shard bulks on a write lane of
+/// `workers` threads and `queue` waiting.
+fn rig(workers: usize, queue: usize) -> Rig {
+    let (started, started_rx) = sync_channel(64);
+    let (go, go_rx) = sync_channel(64);
+    let gate: Arc<dyn Handler> = Arc::new(Gate {
+        started,
+        go: Mutex::new(go_rx),
+    });
+    let mut handlers = Handlers::new();
+    handlers.insert(BULK_SHARD.to_owned(), Arc::clone(&gate));
+    handlers.insert(BULK_SHARD_PRIMARY.to_owned(), gate);
+    handlers.insert("test:now".to_owned(), Arc::new(Now));
+    let mut config = ServerConfig::new(node(), "cluster", 4);
+    config.workers = 1;
+    config.queue = 4;
+    config.lanes = vec![write_lane(workers, queue)];
+    let server = Server::bind("127.0.0.1:0".parse().unwrap(), config, budget(), handlers).unwrap();
+    Rig {
+        server,
+        client: Arc::new(Client::new(ClientConfig::default(), budget())),
+        started: started_rx,
+        go,
+    }
+}
+
+impl Rig {
+    fn peer(&self) -> PeerId {
+        PeerId {
+            address: self.server.address(),
+            ephemeral_id: Some("eph".into()),
+            zone: None,
+        }
+    }
+
+    fn send(&self, action: &'static str, body: &[u8]) -> Result<Vec<u8>, CallError> {
+        let call = Call {
+            action,
+            headers: &[],
+            compress: false,
+            deadline: later(),
+        };
+        self.client
+            .call(&self.peer(), call, |out| out.bytes(body))
+            .map(|answer| answer.message().to_vec())
+    }
+
+    fn spawn(
+        &self,
+        action: &'static str,
+        body: usize,
+    ) -> thread::JoinHandle<Result<Vec<u8>, CallError>> {
+        let client = Arc::clone(&self.client);
+        let peer = self.peer();
+        thread::spawn(move || {
+            let call = Call {
+                action,
+                headers: &[],
+                compress: false,
+                deadline: later(),
+            };
+            client
+                .call(&peer, call, |out| out.bytes(&vec![7; body]))
+                .map(|answer| answer.message().to_vec())
+        })
+    }
+}
+
+fn status(result: Result<Vec<u8>, CallError>) -> u16 {
+    match result {
+        Err(CallError::Remote(e)) => e.http_status(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_waiting_write_holds_no_shared_worker_and_its_answer_reaches_the_caller() {
+    let rig = rig(2, 8);
+    let first = rig.spawn(BULK_SHARD, 16);
+    let second = rig.spawn(BULK_SHARD_PRIMARY, 16);
+    rig.started.recv_timeout(WAIT).unwrap();
+    rig.started.recv_timeout(WAIT).unwrap();
+    // Both writes wait on lane threads; the one shared worker still answers.
+    for _ in 0..3 {
+        assert_eq!(rig.send("test:now", b"").unwrap(), [1]);
+    }
+    rig.go.send(Ok(())).unwrap();
+    rig.go.send(Err("the write is refused".to_owned())).unwrap();
+    let answers = [first.join().unwrap(), second.join().unwrap()];
+    let written = answers.iter().filter(|a| a.is_ok()).count();
+    assert_eq!(written, 1, "{answers:?}");
+    let ok = answers.iter().find_map(|a| a.as_ref().ok()).unwrap();
+    assert_eq!(ok.as_slice(), b"\x07written");
+    let failed = answers.into_iter().find(Result::is_err).unwrap();
+    match failed {
+        Err(CallError::Remote(e)) => {
+            assert_eq!(e.http_status(), 400);
+            assert_eq!(e.root().message.as_deref(), Some("the write is refused"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn writes_past_the_lane_queue_are_rejected_as_a_full_write_queue() {
+    // One thread, one write waiting: a third is rejected.
+    let rig = rig(1, 1);
+    let running = rig.spawn(BULK_SHARD_PRIMARY, 16);
+    rig.started.recv_timeout(WAIT).unwrap();
+    let queued = rig.spawn(BULK_SHARD, 16);
+    let deadline = later();
+    while rig.server.in_flight() < 2 {
+        assert!(Instant::now() < deadline, "the second write never queued");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status(rig.send(BULK_SHARD_PRIMARY, &[1; 16])), 429);
+    // The shared worker is not the lane's overflow.
+    assert_eq!(rig.send("test:now", b"").unwrap(), [1]);
+    rig.go.send(Ok(())).unwrap();
+    rig.started.recv_timeout(WAIT).unwrap();
+    rig.go.send(Ok(())).unwrap();
+    running.join().unwrap().unwrap();
+    queued.join().unwrap().unwrap();
+}
+
+/// The time a call or a wait may take from now.
+fn later() -> Instant {
+    Instant::now().checked_add(WAIT).unwrap()
+}

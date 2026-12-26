@@ -150,6 +150,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
+    server_config.lanes = shard_actions::lanes();
     // A Java node opens a dozen channels to each peer and may never use
     // most of them; one closed drops the connection, and the node with it.
     server_config.handshake_timeout = std::time::Duration::ZERO;

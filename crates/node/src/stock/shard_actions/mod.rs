@@ -10,6 +10,8 @@
 //! the serverless writer or reader serves, and writes that engine's answer
 //! back as the stock response. What the engines cannot answer is refused by
 //! name, an item at a time where stock fails an item, never answered wrong.
+//! The shard bulks run on a transport lane of their own ([`lanes`]), off
+//! the shared workers, as a Java node runs them on its `write` pool.
 //!
 //! The engines are reached through [`Shards`], so the handlers neither open
 //! nor find a shard themselves: the node's data plane implements it.
@@ -37,7 +39,7 @@ use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::search_shard::Source;
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
-use oss_transport::server::{Handler, Handlers};
+use oss_transport::server::{Handler, Handlers, Lane};
 
 /// The copy of a shard this node holds, as the applied routing table
 /// assigns it.
@@ -255,6 +257,36 @@ pub(crate) const ACTIONS: [&str; 12] = [
     stats::STATS_NODE,
 ];
 
+/// The write lane's threads waiting, at most: Java's `write` pool queues
+/// up to 10,000, but each waiting frame here is held whole in the
+/// transport budget, so fewer wait and the rest are rejected sooner.
+pub(crate) const WRITE_QUEUE: usize = 1_024;
+
+/// The shard bulks' transport lane: `workers` threads and `queue` waiting,
+/// apart from the shared workers. A write may wait on the cluster manager
+/// (a dynamic mapping update is acknowledged by the manager, then seen in
+/// a newer state, before its writes are logged), and the manager's
+/// publications reach the member through the shared workers: a write
+/// waiting there could hold back the state it waits for. A full lane
+/// rejects a write (`EsRejectedExecutionException`, 429), as a full Java
+/// `write` queue does.
+pub(crate) fn write_lane(workers: usize, queue: usize) -> Lane {
+    Lane {
+        // ALLOC: two action names, once a member.
+        actions: vec![BULK_SHARD.to_owned(), BULK_SHARD_PRIMARY.to_owned()],
+        workers,
+        queue,
+        header: None,
+    }
+}
+
+/// The lanes the shard actions run on: the write lane, one thread a core,
+/// as Java sizes its `write` pool.
+pub(crate) fn lanes() -> Vec<Lane> {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    vec![write_lane(cores, WRITE_QUEUE)]
+}
+
 /// Adds the shard-level actions' handlers, answering from `shards`.
 pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
     let primary: Arc<dyn Handler> = Arc::new(write::Primary::new(Arc::clone(&shards)));
@@ -287,6 +319,8 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
     search::add(handlers, shards);
 }
 
+#[cfg(test)]
+mod lane_tests;
 #[cfg(test)]
 #[path = "stub.rs"]
 mod stub;
