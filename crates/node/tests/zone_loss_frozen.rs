@@ -63,6 +63,9 @@ struct Seen {
     resumed: u64,
     /// When the verdict register first named the stopped zone, if it did.
     zone_slot: Option<u64>,
+    /// Whether the verdict register named the stopped zone once the writes
+    /// resumed (a slot taken after the watcher stopped looking).
+    zone_named_at_end: bool,
     /// The latest of the stopped zone-mates' run-outs (as `runs_out`), 0
     /// when only the owner stopped.
     zone_runs_out: u64,
@@ -290,7 +293,8 @@ fn run(mode: &str, zone: bool, whole_zone: bool) -> Seen {
         runs_out,
         revoked,
         resumed: resumed.expect("resumed"),
-        zone_slot: zone_slot.or_else(|| verdicts.contains("zone#c").then_some(u64::MAX)),
+        zone_slot,
+        zone_named_at_end: verdicts.contains("zone#c"),
         zone_runs_out,
         counted_verdicts,
         refused,
@@ -307,13 +311,15 @@ fn a_stopped_zone_is_revoked_by_its_verdict_before_its_lease_runs_out() {
         "revoked {revoked} ms after the stop, its lease ran out at {} ms",
         seen.runs_out
     );
-    // The ring over these fixed ids makes p3 one of the owner's watchers,
-    // so the owner's watchers sample only one silent zone-mate and judge it
-    // a node at a time (its own slot). p3's watchers sample both p1 and
-    // p2, judge zone c lost and take its one slot, on their own round:
-    // before the zone's leases run out, but not always before the owner's
-    // revoke.
-    let zone_at = seen.zone_slot.expect("the verdict took the zone's slot");
+    // The ring over these fixed ids makes p3 one of the owner's watchers:
+    // the owner's sample holds one silent zone-mate, and p3, pinged as
+    // evidence of its zone, makes the second, so the owner's own verdict
+    // can judge zone c lost. p3's watchers may take the slot first, on
+    // their own round; either way it is taken before the zone's leases run
+    // out, and the register is watched for it rather than read once.
+    let zone_at = seen
+        .zone_slot
+        .unwrap_or_else(|| panic!("the verdict took the zone's slot: {seen:?}"));
     assert!(
         zone_at < seen.zone_runs_out,
         "the zone's slot was taken {zone_at} ms after the stop, its leases ran out by {} ms",
@@ -359,7 +365,10 @@ fn measure_one_stopped_host_by_heartbeat_mode() {
             if mode == "verdict" {
                 let revoked = seen.revoked.expect("the owner's lease is revoked");
                 assert!(revoked < seen.runs_out, "{seen:?}");
-                assert!(seen.zone_slot.is_none(), "one host takes no zone slot");
+                assert!(
+                    seen.zone_slot.is_none() && !seen.zone_named_at_end,
+                    "one host takes no zone slot"
+                );
             }
         }
     }

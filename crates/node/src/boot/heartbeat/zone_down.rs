@@ -49,17 +49,36 @@ pub fn standing(
         .iter()
         .filter_map(|id| live.iter().find(|l| &l.node_id == id))
         .collect();
-    let failed: Vec<bool> = std::thread::scope(|scope| {
-        // ALLOC: one thread and one answer a sampled peer, at most SAMPLE.
-        let handles: Vec<_> = sample
+    // The suspect's zone-mates among its watchers are left out of the
+    // sample, but are evidence of its zone: with the zone verdict on they
+    // are pinged too and count toward a lost zone, not the stand-down
+    // share. Two of the three watchers come from other zones, so this is
+    // at most one ping more a judgement.
+    // ALLOC: at most WATCHERS leases.
+    let mates: Vec<&NodeLease> = if zones && suspect.zone().is_some() {
+        exclude
+            .iter()
+            .filter(|id| id.as_str() != me && **id != suspect.node_id)
+            .filter_map(|id| live.iter().find(|l| &l.node_id == id))
+            .filter(|l| l.zone() == suspect.zone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // ALLOC: the sample and the zone-mates, at most SAMPLE + WATCHERS leases.
+    let asked: Vec<&NodeLease> = sample.iter().chain(&mates).copied().collect();
+    let answers: Vec<bool> = std::thread::scope(|scope| {
+        // ALLOC: one thread and one answer a peer asked, at most SAMPLE + WATCHERS.
+        let handles: Vec<_> = asked
             .iter()
             .map(|peer| scope.spawn(|| ping.ping(peer).is_none()))
-            .collect(); // ALLOC: one handle a sampled peer.
+            .collect(); // ALLOC: one handle a peer asked.
         handles
             .into_iter()
             .map(|h| h.join().unwrap_or(true))
-            .collect() // ALLOC: one answer a sampled peer.
+            .collect() // ALLOC: one answer a peer asked.
     });
+    let failed = answers.get(..sample.len()).unwrap_or_default();
     let unanswered = failed.iter().filter(|f| **f).count();
     let my_zone = live
         .iter()
@@ -70,8 +89,8 @@ pub fn standing(
     // zone's suspects then share one slot instead of spending the cap a
     // node at a time while the share hovers about the threshold.
     if zones
-        && unanswered > 0
-        && let Some(zone) = lost_zone(live, my_zone, suspect.zone(), &sample, &failed)
+        && answers.iter().any(|f| *f)
+        && let Some(zone) = lost_zone(live, my_zone, suspect.zone(), &asked, &answers)
     {
         return Standing::ZoneDown(zone.to_owned());
     }
