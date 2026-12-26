@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use oss_rest::{Exception, Request, Response, RestError};
 
 use super::upstreams::Upstreams;
-use super::{Forward, Waiters};
+use super::{Forward, Make, Waiters};
 use crate::plugin_proxy::relay::{self, Failed};
 
 /// The wait for the answer's head and for each read after. A Java request
@@ -86,13 +86,7 @@ impl Relay {
 
 impl Forward for Relay {
     fn forward(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let known = self.upstreams.known().ok_or_else(|| {
-            unavailable("no Java node has said where it serves HTTP yet; retry shortly")
-        })?;
-        if known.bases.is_empty() {
-            return Err(unavailable("no Java node of the cluster serves HTTP"));
-        }
-        check_target(req.raw_path(), req.raw_query())?;
+        let known = self.ready(req)?;
         let _permit = self.in_flight.hold()?;
         let declared = req.body().declared_length();
         if declared.is_some_and(|n| n > known.max_body) {
@@ -100,27 +94,103 @@ impl Forward for Relay {
         }
         // ALLOC: one chunk buffer a forwarded request, CHUNK bytes, reserved first.
         req.body().reserve(relay::CHUNK)?;
+        self.each(&known.bases, resp, |base| {
+            let sent = relay::send(&self.agent, base, req, declared, known.max_body);
+            // Nothing was sent: the next node may take it.
+            (sent, req.body().bytes_read() == 0)
+        })
+    }
+
+    fn forward_after(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        read: Vec<u8>,
+    ) -> Result<(), RestError> {
+        let known = self.ready(req)?;
+        let _permit = self.in_flight.hold()?;
+        // ALLOC: one chunk buffer, and one copy of what was read a node tried, reserved first.
+        req.body()
+            .reserve(relay::CHUNK.saturating_add(read.len()))?;
+        let start = req.body().bytes_read();
+        self.each(&known.bases, resp, |base| {
+            // ALLOC: the bytes read, at most create::MAX_BODY, reserved above; one copy at a time.
+            let again = (read.clone(), None);
+            let sent = relay::send_after(&self.agent, base, req, again, known.max_body);
+            // Nothing more of the body was read: the next node may take it.
+            (sent, req.body().bytes_read() == start)
+        })
+    }
+
+    fn forward_made(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        most: usize,
+        make: Make<'_>,
+    ) -> Result<(), RestError> {
+        let known = self.ready(req)?;
+        let _permit = self.in_flight.hold()?;
+        let over = |n: usize| u64::try_from(n).unwrap_or(u64::MAX) > known.max_body;
+        if over(most) {
+            return Err(RestError::too_large());
+        }
+        let body = make()?;
+        if over(body.len()) {
+            return Err(RestError::too_large());
+        }
+        // ALLOC: one chunk buffer a forwarded request, CHUNK bytes, reserved first.
+        req.body().reserve(relay::CHUNK)?;
+        self.each(&known.bases, resp, |base| {
+            // A failed connect sent nothing.
+            (relay::send_bytes(&self.agent, base, req, &body), true)
+        })
+    }
+}
+
+impl Relay {
+    /// What is known of the Java nodes, once a request may go to one.
+    fn ready(&self, req: &Request<'_>) -> Result<Arc<super::upstreams::Known>, RestError> {
+        let known = self.upstreams.known().ok_or_else(|| {
+            unavailable("no Java node has said where it serves HTTP yet; retry shortly")
+        })?;
+        if known.bases.is_empty() {
+            return Err(unavailable("no Java node of the cluster serves HTTP"));
+        }
+        check_target(req.raw_path(), req.raw_query())?;
+        Ok(known)
+    }
+
+    /// Tries each node in turn with `send`, which says whether a failed
+    /// connect left the request for the next node, and relays the first
+    /// answer.
+    fn each(
+        &self,
+        bases: &[String],
+        resp: &mut Response<'_>,
+        mut send: impl FnMut(&str) -> (Result<relay::Answer, Failed>, bool),
+    ) -> Result<(), RestError> {
+        // ALLOC: one chunk buffer a forwarded request, CHUNK bytes, reserved by the caller.
         let mut chunk = vec![0u8; relay::CHUNK];
         let mut last = String::new();
-        for base in self.order(&known.bases) {
-            match relay::send(&self.agent, base, req, declared, known.max_body) {
-                Ok(answer) => return relay::relay(answer, resp, &mut chunk),
-                // Nothing was sent: the next node may take it.
-                Err(Failed::Connect(e)) if req.body().bytes_read() == 0 => {
+        for base in self.order(bases) {
+            match send(base) {
+                (Ok(answer), _) => return relay::relay(answer, resp, &mut chunk),
+                (Err(Failed::Connect(e)), true) => {
                     self.passed_over(base);
                     last = e;
                 }
-                Err(Failed::Connect(e) | Failed::Other(e)) => {
+                (Err(Failed::Connect(e) | Failed::Other(e)), _) => {
                     return Err(bad_gateway(&e));
                 }
-                Err(Failed::Target(e)) => {
+                (Err(Failed::Target(e)), _) => {
                     return Err(RestError::exception(
                         400,
                         Exception::new("illegal_argument_exception", e),
                     ));
                 }
-                Err(Failed::TooLarge) => return Err(RestError::too_large()),
-                Err(Failed::Timeout) => {
+                (Err(Failed::TooLarge), _) => return Err(RestError::too_large()),
+                (Err(Failed::Timeout), _) => {
                     return Err(RestError::exception(
                         504,
                         Exception::new(

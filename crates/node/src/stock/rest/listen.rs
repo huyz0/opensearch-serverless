@@ -10,6 +10,7 @@ use std::sync::Arc;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_rest::{Server, ServerConfig};
 
+use super::super::catalog::settings::RecordStore;
 use super::super::committed::Committed;
 use super::forward::Relay;
 use super::upstreams::{self, AskInfo, Upstreams};
@@ -25,9 +26,11 @@ const BODY_BYTES: usize = 16 << 20;
 const WORKERS: usize = 16;
 /// Local reads that may wait at once.
 const WAITERS: usize = 4;
-/// Requests forwarded at once. With [`WAITERS`] it leaves two workers that
-/// neither kind can hold, so a quick local read is always answered.
-const FORWARDS: usize = WORKERS - WAITERS - 2;
+/// Creates read and checked here at once (each then forwarded too).
+const CREATES: usize = 1;
+/// Requests forwarded at once. With [`WAITERS`] and [`CREATES`] it leaves
+/// two workers that neither kind holds.
+const FORWARDS: usize = WORKERS - WAITERS - CREATES - 2;
 
 /// A running listener; dropping it stops it. The thread learning the
 /// upstreams ends when the applied-state slot closes.
@@ -53,6 +56,7 @@ pub(crate) fn serve(
     committed: Arc<Committed>,
     me: &str,
     ask: Arc<dyn AskInfo>,
+    records: Option<Arc<dyn RecordStore>>,
 ) -> Result<Option<Listening>, String> {
     let Some(text) = settings
         .get("OSS_HTTP_ADDR")
@@ -71,6 +75,8 @@ pub(crate) fn serve(
         waiters: Waiters::new(WAITERS),
         upstreams: Arc::clone(&upstreams),
         loopback: address.ip().is_loopback(),
+        records,
+        creates: Waiters::named(CREATES, "index creates"),
     });
     let budget = BudgetConfig::new(BODY_BYTES)
         .with_pool(Pool::RequestBodies, BODY_BYTES)
@@ -136,6 +142,7 @@ mod tests {
             Arc::new(Committed::default()),
             "me",
             Arc::new(Silent),
+            None,
         )
     }
 

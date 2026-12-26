@@ -94,10 +94,18 @@ fn known(bases: Vec<String>, max_body: u64) -> Known {
 }
 
 fn serve(relay: Relay) -> oss_rest::Server {
+    serve_with(relay, |relay, req, resp| {
+        super::Forward::forward(relay, req, resp)
+    })
+}
+
+type Handle = fn(&Relay, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
+
+fn serve_with(relay: Relay, handle: Handle) -> oss_rest::Server {
     let relay = Arc::new(relay);
     let router = oss_rest::Router::new().with_fallback(
         move |req: &mut Request<'_>, resp: &mut Response<'_>| -> Result<(), RestError> {
-            super::Forward::forward(relay.as_ref(), req, resp)
+            handle(relay.as_ref(), req, resp)
         },
     );
     let budget = oss_mem::MemoryBudget::new(
@@ -278,4 +286,139 @@ fn with_no_java_node_serving_http_the_answer_is_named() {
         body.contains("no Java node of the cluster serves HTTP"),
         "{body}"
     );
+}
+
+/// Reads the whole body, as a create does before it forwards.
+fn drained(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = req.body().next_chunk()? {
+        body.extend_from_slice(chunk);
+    }
+    Ok(body)
+}
+
+static MADE: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn a_made_body_is_made_only_once_a_node_can_take_it_and_sent_whole() {
+    fn made(
+        relay: &Relay,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let sent = drained(req)?;
+        let most = sent.len().saturating_add(5);
+        let make = Box::new(move || {
+            MADE.fetch_add(1, Ordering::SeqCst);
+            Ok([sent.as_slice(), b"-made"].concat())
+        });
+        super::Forward::forward_made(relay, req, resp, most, make)
+    }
+    // No node known: the body is never made.
+    let server = serve_with(Relay::new(Arc::new(Upstreams::default()), 1), made);
+    let request =
+        b"PUT /x HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\nconnection: close\r\n\r\nbody";
+    assert_eq!(raw(&server, request).0, 503);
+    assert_eq!(MADE.load(Ordering::SeqCst), 0);
+
+    // A body that could be over the Java nodes' bound: never made.
+    let upstreams = Arc::new(Upstreams::default());
+    upstreams.set(known(vec!["http://127.0.0.1:1".to_owned()], 8));
+    let server = serve_with(Relay::new(upstreams, 1), made);
+    assert_eq!(raw(&server, request).0, 413);
+    assert_eq!(MADE.load(Ordering::SeqCst), 0);
+
+    let (base, count, handle) = java(ok);
+    let upstreams = Arc::new(Upstreams::default());
+    upstreams.set(known(vec![base], 100 << 20));
+    let server = serve_with(Relay::new(upstreams, 1), made);
+    assert_eq!(raw(&server, request).0, 201);
+    assert_eq!(MADE.load(Ordering::SeqCst), 1);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let got = handle.join().expect("java").remove(0);
+    let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+    assert!(text.ends_with("\r\n\r\nbody-made"), "{text}");
+    assert_eq!(text.matches("content-length: 9").count(), 1, "{text}");
+    assert!(!text.contains("transfer-encoding"), "{text}");
+}
+
+#[test]
+fn bytes_read_first_go_first_and_a_refusing_node_is_passed_over() {
+    fn after(
+        relay: &Relay,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let read = drained(req)?;
+        super::Forward::forward_after(relay, req, resp, read)
+    }
+    let (base, count, handle) = java(ok);
+    let refusing = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let closed = format!("http://{}", refusing.local_addr().expect("addr"));
+    drop(refusing);
+    let upstreams = Arc::new(Upstreams::default());
+    upstreams.set(known(vec![closed.clone(), base.clone()], 100 << 20));
+    let server = serve_with(Relay::new(upstreams, 1), after);
+    let request = b"PUT /x HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+    assert_eq!(raw(&server, request).0, 201);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let got = handle.join().expect("java").remove(0);
+    let text = String::from_utf8_lossy(&got);
+    assert!(text.contains("hello world"), "{text}");
+}
+
+#[test]
+fn bytes_read_first_go_first_and_the_rest_follows_as_it_streams() {
+    fn first_chunk(
+        relay: &Relay,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let read = req
+            .body()
+            .next_chunk()?
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default();
+        assert!(!read.is_empty());
+        super::Forward::forward_after(relay, req, resp, read)
+    }
+    let (base, _, handle) = java(ok);
+    let upstreams = Arc::new(Upstreams::default());
+    upstreams.set(known(vec![base], 100 << 20));
+    let server = serve_with(Relay::new(upstreams, 1), first_chunk);
+    let body: Vec<u8> = (0..300_000u32)
+        .map(|i| b'a' + u8::try_from(i % 26).unwrap_or(0))
+        .collect();
+    let mut request = format!(
+        "PUT /x HTTP/1.1\r\nhost: a\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(&body);
+    assert_eq!(raw(&server, &request).0, 201);
+    let got = handle.join().expect("java").remove(0);
+    let end = got.windows(4).position(|w| w == b"\r\n\r\n").expect("head");
+    let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+    // The whole length is not known once part is read: it goes chunked.
+    assert!(head.contains("transfer-encoding: chunked"), "{head}");
+    assert_eq!(dechunk(&got[end.saturating_add(4)..]), body);
+}
+
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let line = rest
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .expect("size line");
+        let size = usize::from_str_radix(std::str::from_utf8(&rest[..line]).expect("size"), 16)
+            .expect("hex");
+        if size == 0 {
+            return out;
+        }
+        let start = line.saturating_add(2);
+        let stop = start.saturating_add(size);
+        out.extend_from_slice(&rest[start..stop]);
+        rest = &rest[stop.saturating_add(2)..];
+    }
 }
