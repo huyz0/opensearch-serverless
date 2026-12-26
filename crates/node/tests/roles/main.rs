@@ -36,6 +36,7 @@ mod writer_ebs_reopen;
 mod writer_ebs_roll;
 mod writer_ebs_takeover;
 mod writer_first;
+mod writer_growth_gate;
 mod writer_heads;
 mod writer_janitor;
 mod writer_logged;

@@ -21,7 +21,7 @@ mod digest;
 mod digest_geo;
 mod flush;
 mod get;
-mod growth;
+pub(super) mod growth;
 mod knn_mode;
 mod merge;
 mod partition;
@@ -118,7 +118,7 @@ pub struct Shard<'d> {
     index_knn: bool,
     fast: FastIngest,
     mapping: Arc<Mapping>,
-    growth: Option<Mapping>,
+    growth: growth::Held,
     versions: VersionMap,
     gc_deletes_millis: Option<u64>,
     reader: Option<DirectoryReader>,
@@ -172,7 +172,7 @@ impl<'d> Shard<'d> {
             index_knn: true,
             fast: FastIngest::new(),
             mapping: mapping.into(),
-            growth: None,
+            growth: growth::Held::default(),
             versions: VersionMap::default(),
             gc_deletes_millis: Some(GC_DELETES_MILLIS),
             reader: None,
@@ -339,6 +339,7 @@ impl<'d> Shard<'d> {
         };
         // The plan reads the source when it can; whatever it declines, and every error, is the
         // complete path's. An empty id has no key, and takes the complete path's error order.
+        self.growth.waiting()?;
         let key = uid(id);
         let fast = key
             .as_ref()
@@ -353,6 +354,7 @@ impl<'d> Shard<'d> {
         let key = key.map_err(Refused::Mapping)?;
         // The Java publishes a document's mapping update before the engine
         // plans it, so the update holds even when the write conflicts.
+        let parsed = self.admitted(parsed, (id, routing, source))?;
         if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
             self.enable_native_flush(merge::native_bytes_per_doc(grown.root()) != 0)
                 .map_err(|e| Self::engine(&e))?;
@@ -437,6 +439,7 @@ impl<'d> Shard<'d> {
     ///
     /// A version conflict, which takes no sequence number.
     pub fn delete(&mut self, id: &str, expect: &Expect) -> Result<Written, Refused> {
+        self.growth.waiting()?;
         let key = uid(id).map_err(Refused::Mapping)?;
         let current = self.current(id, &key)?;
         let p = plan(id, current, expect).map_err(Refused::Conflict)?;

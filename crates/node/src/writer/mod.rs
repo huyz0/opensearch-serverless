@@ -97,6 +97,7 @@ pub use dead_log_pass::{
     DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, OwnCover, REAPERS,
 };
 pub use dead_logs::{StoreCommits, StoreNodeLogs};
+pub use growth::GrowthGate;
 pub use hand_back::{
     ACTIVE_MILLIS as HAND_BACK_ACTIVE_MILLIS, HAND_BACK_ENABLED, PER_PASS as HAND_BACK_PER_PASS,
     SETTINGS as HAND_BACK_SETTINGS,
@@ -179,7 +180,7 @@ pub struct WriterRole {
     publishing: Option<Publishing>,
     tail: OnceLock<Arc<dyn TailSink>>,
     /// Holds in the descriptor what a write added to an index's mapping.
-    growth: OnceLock<oss_writer::mapping_growth::MappingGrowth>,
+    growth: OnceLock<growth::Growth>,
     /// Told the bucket group of each index a shard of is opened.
     tenant: tenant_hooks::TenantHooks,
     commits: OnceLock<Arc<dyn CommitSink>>,

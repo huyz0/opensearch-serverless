@@ -86,9 +86,9 @@ impl Cluster for Scripted {
         self.0.lock().unwrap().manager.clone()
     }
 
-    fn mapping(&self, index: &str, uuid: &str) -> Option<Mapping> {
+    fn mapping(&self, index: &str, uuid: &str) -> Option<Arc<Mapping>> {
         assert_eq!((index, uuid), ("logs", "u1"));
-        self.0.lock().unwrap().mapping.clone()
+        self.0.lock().unwrap().mapping.clone().map(Arc::new)
     }
 }
 
@@ -197,7 +197,10 @@ fn rigged(held: &str, elected: bool, steps: Vec<Step>, wait: Duration) -> Rig {
         cluster,
         Arc::clone(&manager) as Arc<dyn Put>,
         &settled,
-        Arc::clone(&stopping),
+        {
+            let stopping = Arc::clone(&stopping);
+            Arc::new(move || stopping.load(Ordering::SeqCst))
+        },
     ));
     Rig {
         manager,

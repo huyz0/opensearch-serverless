@@ -23,6 +23,7 @@ pub(super) fn apply_group<'g>(slot: &mut ShardSlot, group: &'g [Planned<'g>]) ->
     let mut outcomes: Vec<Result<Written, Failure>> = Vec::with_capacity(group.len());
     let mut records: Vec<WalRecord<'_>> = Vec::with_capacity(group.len());
     let mut staged: Vec<usize> = Vec::with_capacity(group.len());
+    slot.begin_group();
     for item in group {
         let a = &item.op.action;
         let source = match std::str::from_utf8(&item.op.source) {

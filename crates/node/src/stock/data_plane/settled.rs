@@ -53,7 +53,6 @@ impl Settled {
     /// Tells `listener` of each version settled from now on, and answers
     /// the version settled as it was subscribed: a waiter that checks
     /// this answer misses no version.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the shard actions wait on it"))]
     pub(crate) fn subscribe(&self, listener: Listener) -> i64 {
         let mut inner = self.lock();
         // ALLOC: one entry a subscriber, a few for the process's life.

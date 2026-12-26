@@ -14,22 +14,14 @@
 //! [`DYNAMIC_TIMEOUT`] before one takes the update.
 //!
 //! The settled mapping holds the update once it names every field the
-//! write added, whatever the type it gives one: the writer then parses the
-//! write again against that mapping, as Java re-executes it, rather than
-//! the grower judging a type the manager chose, which another write may
-//! have set first. The wait ends at the deadline the shard request gives
+//! write added, whatever the type it gives one: the write is then sent to
+//! the writer again, whose shard takes it only once the cluster maps each
+//! field with the type it parsed ([`super::grow`]), rather than the grower
+//! judging a type the manager chose, which another write may have set
+//! first. The wait ends at the deadline the shard request gives
 //! (its `timeout`), as Java's cluster state observer does.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the member's writer grows its mappings through it"
-    )
-)]
-
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -115,7 +107,7 @@ pub(crate) trait Cluster: Send + Sync {
 
     /// The mapping the last settled state gives the index `index` of uuid
     /// `uuid`; `None` when no such index is in it.
-    fn mapping(&self, index: &str, uuid: &str) -> Option<Mapping>;
+    fn mapping(&self, index: &str, uuid: &str) -> Option<Arc<Mapping>>;
 }
 
 /// Sends a mapping update to a manager.
@@ -134,6 +126,9 @@ pub(crate) trait Put: Send + Sync {
         give_up: &dyn Fn() -> bool,
     ) -> Result<(), CallError>;
 }
+
+/// Whether the node is stopping.
+pub(crate) type Stopping = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Why a write's new fields are not in the cluster's mapping.
 #[derive(Debug)]
@@ -171,6 +166,26 @@ impl GrowError {
             ),
         }
     }
+}
+
+/// Whether `held` names every field, multi-field and object of
+/// `addition`, whatever their types.
+pub(crate) fn names_all(held: &Mapping, addition: &Mapping) -> bool {
+    let names = |m: &Mapping| {
+        // ALLOC: the names of a mapping's fields and objects, bounded by the field limit.
+        let mut out: HashSet<String> = m.leaves().into_iter().map(|(name, _)| name).collect();
+        m.root().walk("", &mut |name, _| {
+            out.insert(name.to_owned());
+        });
+        out
+    };
+    names(addition).is_subset(&names(held))
+}
+
+/// A `MapperException` with `message`, as a Java primary fails a write
+/// whose fields the cluster maps otherwise.
+pub(crate) fn mapper(message: &str) -> RemoteException {
+    exception(ExceptionKind::OpenSearch(MAPPER), message)
 }
 
 fn exception(kind: ExceptionKind, message: &str) -> RemoteException {
@@ -217,17 +232,17 @@ pub(crate) struct AutoPut {
     put: Arc<dyn Put>,
     seen: Arc<Seen>,
     turns: Turns,
-    stopping: Arc<AtomicBool>,
+    stopping: Stopping,
 }
 
 impl AutoPut {
     /// A grower told of each state `settled` settles, stopping once
-    /// `stopping` is set. It subscribes once, for the node's life.
+    /// `stopping` says the node is. It subscribes once, for the node's life.
     pub(crate) fn new(
         cluster: Arc<dyn Cluster>,
         put: Arc<dyn Put>,
         settled: &Settled,
-        stopping: Arc<AtomicBool>,
+        stopping: Stopping,
     ) -> Self {
         let seen = Arc::new(Seen::default());
         let told = Arc::clone(&seen);
@@ -311,12 +326,7 @@ impl AutoPut {
                 &format!("no such index [{index}]"),
             )));
         };
-        // ALLOC: the names of the held fields, bounded by the field limit.
-        let named: HashSet<String> = held.leaves().into_iter().map(|(name, _)| name).collect();
-        Ok(addition
-            .leaves()
-            .iter()
-            .all(|(name, _)| named.contains(name)))
+        Ok(names_all(&held, addition))
     }
 
     /// Asks `manager` for the update, in turn with the others in flight.
@@ -340,7 +350,7 @@ impl AutoPut {
         let _turn = self.take_turn(deadline)?;
         let now = Instant::now();
         let call_until = now.checked_add(DYNAMIC_TIMEOUT).unwrap_or(now);
-        let stopping = || self.stopping.load(Ordering::Acquire);
+        let stopping = || (self.stopping)();
         match self.put.put(manager, &body, call_until, &stopping) {
             Ok(()) => Ok(Asked::Taken),
             Err(CallError::Remote(e)) if !retried(&e) => Err(GrowError::Refused(e)),
@@ -393,7 +403,7 @@ impl AutoPut {
 
     /// The time left before `deadline`.
     fn left(&self, deadline: Instant) -> Result<Duration, GrowError> {
-        if self.stopping.load(Ordering::Acquire) {
+        if (self.stopping)() {
             return Err(GrowError::Closing);
         }
         let left = deadline.saturating_duration_since(Instant::now());
