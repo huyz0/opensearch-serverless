@@ -277,6 +277,7 @@ pub fn assemble(
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
     let router = crate::usage_metrics::trace_route::routes(router).map_err(AssembleError::Route)?;
     let router = crate::resolve_route::mount(router, &store, config)?;
+    let router = crate::plugin_proxy::divert::assembled(router, &store, config)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
     #[cfg(all(feature = "reader", feature = "writer"))]
     let (router, state_admin_slot) =

@@ -221,6 +221,13 @@ src/writer/tenancy.rs	new		the billing settings of an index in its descriptor: b
 src/plugin_proxy.rs	new		the proxy of requests for plugins not ported to a Java node (ADR 0046); the Java shell runs those plugins itself
 src/plugin_proxy/relay.rs	new		the HTTP relay of a request to a Java node and its answer back, shared by the plugin proxy and the stock member's forwarding
 src/plugin_proxy/relay_agent.rs	new		the HTTP agent a relay sends with, over plain TCP or a TLS connector of the caller's
+src/plugin_proxy/divert/mod.rs	new		a route node's divert of reads of names its catalog does not hold to the stock cluster (ADR 0218 section 9); the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/misses.rs	new		names the catalog holds or not, kept and confirmed by the change stripes as the index cache confirms indices
+src/plugin_proxy/divert/misses_tests.rs	new		tests of the kept absent names
+src/plugin_proxy/divert/names.rs	new		which requests name concrete indices a route node may send to the stock cluster
+src/plugin_proxy/divert/names_tests.rs	new		tests of the candidate requests
+src/plugin_proxy/divert/setting.rs	new		the stock upstream, forward bound and catalog read bound cluster settings
+src/plugin_proxy/divert/tests.rs	new		tests of the divert through a real server and a stand-in stock node
 src/boot/retire.rs	new		retiring a node on a stop signal: the shell leaves its lease to lapse
 src/writer/retire.rs	new		publishing and giving back every held shard when the node stops
 src/search_slots.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/search/SearchAdmission.java@feature/serverlessshell	a bounded gate of search permits: a fair share while full, a bounded wait for a tenant over it, a level-2 lane, overflow runners instead of refusals

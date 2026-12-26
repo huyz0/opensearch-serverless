@@ -65,6 +65,9 @@ pub struct PluginGates {
     pub auto_create: Arc<crate::doc_route::auto_create::AutoCreate>,
     /// The `plugins.security.*` settings the security routes follow.
     pub security: Arc<crate::security_runtime::SecurityRuntime>,
+    /// `serverless.stock.*`: where reads of names this cluster does not hold go.
+    #[cfg(feature = "writer")]
+    pub stock_upstream: Arc<crate::plugin_proxy::divert::Upstream>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -165,6 +168,8 @@ impl PluginGates {
         }
         #[cfg(feature = "writer")]
         self.split.apply(held);
+        #[cfg(feature = "writer")]
+        self.stock_upstream.apply(held);
     }
 
     /// Sets each flag from a node's start configuration, before the register

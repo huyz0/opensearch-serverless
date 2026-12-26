@@ -101,6 +101,8 @@ pub struct DescriptorStore {
     pub(crate) base: String,
     pub(crate) deletes: DeleteMode,
     stripes: Option<ChangeStripes>,
+    /// While set, a create is recorded in its stripe too.
+    create_bumps: Option<Arc<std::sync::atomic::AtomicBool>>,
     on_changed: Option<Listener>,
 }
 
@@ -133,6 +135,7 @@ impl DescriptorStore {
             base: base.to_owned(),
             deletes,
             stripes: None,
+            create_bumps: None,
             on_changed: None,
         })
     }
@@ -202,6 +205,7 @@ impl DescriptorStore {
     ) -> Result<u64, MetaError> {
         let key = self.key(&record.name)?;
         let len = record.write(buf)?;
+        self.about_to_create(&record.name)?;
         let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
         self.applied(&record.name);
         Ok(generation)
@@ -224,6 +228,7 @@ impl DescriptorStore {
     ) -> Result<u64, MetaError> {
         let key = self.key(&record.name)?;
         let len = record.write(buf)?;
+        self.about_to_create(&record.name)?;
         let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
         self.applied(&record.name);
         Ok(generation)

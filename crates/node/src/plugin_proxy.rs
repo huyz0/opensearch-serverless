@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use oss_rest::{Exception, Request, Response, RestError, Router};
 
+/// Route nodes of an unlisted-index cluster: reads of names held elsewhere go to the stock cluster.
+pub mod divert;
 pub(crate) mod relay;
 
 /// The prefixes of the plugins whose endpoints live only in the Java shell.
