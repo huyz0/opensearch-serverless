@@ -101,11 +101,13 @@ def refusals(name, src, state, plugins, members, dynamic):
     return why
 
 
-def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip, via="reindex"):
+def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip, via="reindex", warm=False):
     """Why the run as asked cannot be done: refusals of the options, not of the index."""
     why = []
     if via == "snapshot" and not snapshot_repo:
         why.append("--via snapshot restores from a snapshot: pass --snapshot-repo")
+    if warm and via != "snapshot":
+        why.append("--warm takes a snapshot before the block: it needs --via snapshot")
     if dynamic == "strict" and any(dynamic_objects(src.get("mappings", {}), off=True)):
         why.append("--dynamic strict with objects mapped dynamic: false (their unmapped fields would fail the copy:"
                    " pass --dynamic false)")
@@ -158,6 +160,12 @@ def snapshot_name(src_name, src_uuid):
     """The snapshot a `--via snapshot` run restores from: one a source
     incarnation, so a resumed run finds it."""
     return f"switch-{src_name}-{src_uuid}".lower()
+
+
+def warm_snapshot_name(src_name, src_uuid):
+    """The snapshot `--warm` takes before the block, so the one taken
+    under it copies only the files written since."""
+    return f"{snapshot_name(src_name, src_uuid)}-warm"
 
 
 def restore_body(src, src_name, target):

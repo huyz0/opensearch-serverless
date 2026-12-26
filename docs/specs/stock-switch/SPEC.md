@@ -57,6 +57,7 @@ On the member (`crates/node/src/stock/data_plane/restore.rs`): `Engine::prepare`
 - AC-10: in the rig, a source of 20,000 documents (as AC-4's) is moved with `--via snapshot` while a client writes through the write alias the whole time; the switch is killed once the restore started and resumed. AC-4's ledger holds, both shards were copied by the member, then documents restored from the snapshot are updated and deleted through the alias, and AC-5's checks hold.
 - AC-11: in the rig, with two members, the member the restored primary lands on is killed as soon as it is placed, and the restore finishes whole on the other; a restore from a repository outside the members' roots, and one whose snapshot has a flipped byte in a data file, fail the copy naming why, and no copy of either starts.
 - AC-12: in the rig, a `--via snapshot` run killed once its restore started is rolled back (no target, the source writable), and a run stopped before the flip whose source then takes a write is resumed from a new snapshot holding that write.
+- AC-13: `--warm` (with `--via snapshot` only, refused otherwise by `selftest.py`) snapshots the writable source before the block, so the snapshot under it is incremental; the warm snapshot is reused by a resumed run and deleted once the target is restored, also on rollback. In the rig, AC-10's run with `--warm` keeps AC-10's ledger and leaves no warm snapshot. The block is measured with and without it on a 5 GiB source (provisional).
 
 ## Not in slice 2a
 

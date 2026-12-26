@@ -14,9 +14,10 @@ It checks, printing each step:
   writable); a run stopped before the flip whose source then takes a write
   is resumed from a new snapshot that holds the write;
 - while a client writes through the write alias the whole time, the switch
-  is killed once the restore started and resumed; then every acknowledged
-  write is found through the alias, every refused one was refused by the
-  write block, and writes after the flip land in the target;
+  with --warm (a snapshot before the block) is killed once the restore
+  started and resumed; then every acknowledged write is found through the
+  alias, every refused one was refused by the write block, writes after the
+  flip land in the target, and no warm snapshot is left;
 - documents restored from the snapshot are updated and deleted through the
   alias; the filtered alias counts what it counted before, a routed
   document is found through the routing alias, the target keeps the
@@ -143,13 +144,19 @@ def switched(member_log, docs):
     writer = Writer()
     writer.start()
     time.sleep(1)
-    code, out = switch(SRC, "--via", "snapshot", "--snapshot-repo", "rig", kill_on="restore of")
+    code, out = switch(SRC, "--via", "snapshot", "--snapshot-repo", "rig", "--warm", kill_on="restore of")
     if "restore of" not in out:
         fail(f"the first run did not reach the restore: {code} {out[-400:]}")
-    step("switch killed once the restore started")
-    code, out = switch(SRC, "--via", "snapshot", "--snapshot-repo", "rig", "--resume")
-    if code != 0 or "aliases moved" not in out:
+    warm, block = out.find("-warm taken"), out.find("blocked, refreshed")
+    if warm < 0 or block < warm:
+        fail(f"--warm did not snapshot before the block: {out[-600:]}")
+    step("switch --warm snapshotted before the block, killed once the restore started")
+    code, out = switch(SRC, "--via", "snapshot", "--snapshot-repo", "rig", "--warm", "--resume")
+    if code != 0 or "aliases moved" not in out or "warm snapshot" not in out:
         fail(f"resumed switch: {code} {out[-600:]}")
+    left = [s["snapshot"] for s in call("GET", "/_snapshot/rig/_all")["snapshots"] if s["snapshot"].endswith("-warm")]
+    if left:
+        fail(f"warm snapshots left after the switch: {left}")
     time.sleep(3)
     writer.stop = True
     writer.join()

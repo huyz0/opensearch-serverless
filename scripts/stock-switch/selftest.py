@@ -124,6 +124,10 @@ def restore():
     check("no aliases or global state", (body["include_aliases"], body["include_global_state"]), (False, False))
     check("dollar escaped", switch.restore_body(src, "a", "b$1")["rename_replacement"], "b\\$1")
     check("one snapshot a source", switch.snapshot_name("Logs", "AbC"), "switch-logs-abc")
+    check("one warm snapshot a source", switch.warm_snapshot_name("Logs", "AbC"), "switch-logs-abc-warm")
+    check("warm needs a snapshot run",
+          len(switch.plan_refusals(source(), None, True, "repo", False, "reindex", True)), 1)
+    check("warm", switch.plan_refusals(source(), None, True, "repo", False, "snapshot", True), [])
     mapping = {"_meta": {"team": "x"}, "properties": {"o": {"dynamic": "true", "properties": {
         "p": {"dynamic": "runtime", "properties": {}}}}, "k": {"type": "keyword"}}}
     marked = switch.marked_mapping({"mappings": mapping}, "logs", "u1", "false", True)
