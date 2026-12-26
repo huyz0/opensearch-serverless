@@ -18,6 +18,8 @@ malformed at every stage. The HTTP edge rejects invalid UTF-8 and illegal HTTP
 control bytes with 400 before admission; the raw tenant parser also retains its
 invalid-encoding check. The accessor allocates nothing.
 
+`Router::with_fallback` takes what no route takes, and `Router::with_divert` takes, ahead of every route, what a `Divert` claims by method, path and headers. Both pass the request through as sent (any media type, `filter_path` left alone, body unread). A diverted request also skips the guard, authorizer, request gate and cost scope, because the node it is relayed to judges it ([unlisted-indices](../../docs/specs/unlisted-indices/SPEC.md)).
+
 Routes that choose query parameters based on decoded body content can register deferred validation. They call `Request::check_query_params` before performing the operation, while the edge still parses and bounds the query string.
 
 `Response::send_head` sends a HEAD response with an unknown representation length. It omits the framing headers.
