@@ -23,6 +23,25 @@ fn start_with(blob: &Arc<Emulator>, homes: (bool, bool, bool)) -> Result<(), Str
     settled(blob, &r, read, homes, &mut buf)
 }
 
+/// A start of a stock cluster's member: the catalog, leases and shards'
+/// registers in the bucket.
+fn start_stock(blob: &Arc<Emulator>) -> Result<(), String> {
+    let r = register(blob);
+    let mut buf = vec![0u8; 1 << 16];
+    let read = r.read(&mut buf).unwrap();
+    let no = || Ok(false);
+    let homes = Homes {
+        catalog_on_group: false,
+        members_on_group: false,
+        bucket_catalog: &no,
+        bucket_members: &no,
+        shards_on_group: false,
+        bucket_shards: &no,
+        stock: true,
+    };
+    settle(&r, read, &homes, &mut buf)
+}
+
 /// `settle` for `blob`, the bucket asked through the real probes.
 fn settled(
     blob: &Arc<Emulator>,
@@ -41,6 +60,7 @@ fn settled(
         bucket_members: &has_members,
         shards_on_group: shards,
         bucket_shards: &has_shards,
+        stock: false,
     };
     settle(r, read, &homes, buf)
 }
@@ -439,5 +459,28 @@ fn the_switches_an_all_ebs_cluster_needs_read_true_until_the_register_sets_them(
     assert!(
         super::EBS_ONLY_SWITCHES
             .contains(&crate::quorum_log_setting::REPLICA_ENABLED.setting().key)
+    );
+}
+
+// docs/specs/stock-ebs AC-1
+#[test]
+fn a_stock_members_bucket_is_recorded_and_refused_to_serverless_nodes_and_back() {
+    let blob = Arc::new(Emulator::new(1 << 20, 3));
+    start_stock(&blob).expect("the first member records");
+    start_stock(&blob).expect("a second member starts");
+    let held = register(&blob).read(&mut vec![0u8; 1 << 16]).unwrap();
+    assert_eq!(held.settings.get(FORMED), value("blob+stock").as_ref());
+    let refused = start(&blob, false).unwrap_err();
+    assert!(
+        refused.contains("stock cluster") && refused.contains("serverless.node.coordination"),
+        "{refused}"
+    );
+    // A bucket a serverless node formed is not a member's.
+    let serverless = Arc::new(Emulator::new(1 << 20, 3));
+    start(&serverless, false).expect("a serverless node records");
+    let refused = start_stock(&serverless).unwrap_err();
+    assert!(
+        refused.contains("serverless cluster") && refused.contains("serverless.node.coordination"),
+        "{refused}"
     );
 }

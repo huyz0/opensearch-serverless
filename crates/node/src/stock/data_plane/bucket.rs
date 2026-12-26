@@ -9,10 +9,12 @@
 //! `node.name`, so a restarted member takes up the epochs its last process
 //! left, and its ephemeral id the stock ephemeral id, so a successor
 //! revokes exactly the process that left the cluster. The lease names no
-//! serverless role: the base is the stock members' own. No
-//! heartbeat, placement, hand-off, fleet refresh or dead-log pass runs:
-//! the Java manager places copies, and the lease is renewed only as
-//! [`super::fence`] allows.
+//! serverless role unless it holds copies (`search`, for an `ebs` index's
+//! copy holders); the base is the stock members' own, recorded as a stock
+//! cluster's. No heartbeat, placement, hand-off or dead-log pass runs: the
+//! Java manager places copies, and the lease is renewed only as
+//! [`super::fence`] allows. A member serving `ebs` also reads the fleet's
+//! leases each refresh period, for its quorum log peers and copy holders.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -97,15 +99,22 @@ impl Bucket {
         let text = |e: crate::boot::BootError| e.to_string();
         let projection = Arc::new(Projection::new(&config.base));
         let registers = MetaRegisters::catalog_in(Arc::clone(&projection) as Arc<dyn StateStore>);
+        formed(&registers, &store, &config.base)?;
         let clock: Arc<dyn LeaseClock> = Arc::new(SystemClock);
         let membership =
             leases::membership((&config, &registers), &store, &clock, MAX_MEMBERS).map_err(text)?;
         let inherited = leases::epochs(&config, &membership, Duration::ZERO).map_err(text)?;
         let first_epoch = support::next_epoch(&inherited);
         let mut lease = support::own_lease(&config, ephemeral, advertise, &inherited);
-        // No serverless role: the Java manager routes to the member, and no
-        // serverless node may route to it or count it as a peer.
-        lease.set_roles(std::iter::empty());
+        // The Java manager routes to the member, and no serverless node
+        // shares its bucket (`formed`). A member that holds copies names
+        // `search`, as the copy gate, peer reads and repair pick holders by
+        // it; else it names no role.
+        let holds = config
+            .local_copy
+            .as_ref()
+            .is_some_and(|c| c.confirm.is_some());
+        lease.set_roles(holds.then_some(oss_cluster::placement::ROLE_SEARCH.to_owned()));
         let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
         let heads = support::head_store((&config, &registers), &store, &clock, &oracle, None)
             .map_err(text)?;
@@ -113,6 +122,9 @@ impl Bucket {
         let log = NodeLogStore::new(Arc::clone(&store), &config.base, &config.node_id)
             .map_err(|e| format!("the node write log: {e}"))?;
         let load = Arc::new(LoadReport::default());
+        // Announced before the lease is first written, so no peer picks a
+        // process that would refuse its epochs.
+        load.set_quorum_log(config.quorum_log.is_some_and(|q| q.writes));
         // Ready from the start: a member warms no page cache before serving.
         let readiness = Arc::new(crate::lifecycle::Readiness::new());
         let mut first = lease.clone();
@@ -161,12 +173,47 @@ impl Bucket {
             membership: Arc::clone(&self.membership),
             keeper: Arc::clone(&self.keeper),
             committer: Arc::clone(&self.committer),
-            // No fleet refresh runs: the refresh period is never asked about.
-            cadence: Mutex::new(Cadence::new(every, every, Instant::now())),
+            cadence: Mutex::new(Cadence::new(
+                every,
+                self.config.refresh_every(),
+                Instant::now(),
+            )),
+            reads_fleet: self.config.quorum_log.is_some(),
             release,
             holding,
         }
     }
+}
+
+/// Records the bucket as a stock cluster's (ADR 0218 D5), or checks that
+/// it is one: one read of the cluster register at each start, and one
+/// write in the bucket's life. A serverless node refuses a bucket so
+/// recorded, and a member refuses one a serverless node formed.
+///
+/// # Errors
+///
+/// The register not readable or written, or recorded by a serverless node.
+fn formed(registers: &MetaRegisters, store: &Arc<dyn BlobStore>, base: &str) -> Result<(), String> {
+    let register = registers
+        .cluster_config(Arc::clone(store), base)
+        .map_err(|e| format!("the cluster register: {e}"))?;
+    // ALLOC: one buffer at start; written, a control character takes six bytes.
+    let mut buf = vec![0u8; 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    let read = register
+        .read(&mut buf)
+        .map_err(|e| format!("the cluster register: {e}"))?;
+    // A stock member keeps every family in the bucket, so nothing asks it.
+    let no = || Ok(false);
+    let homes = crate::boot::formation::Homes {
+        catalog_on_group: false,
+        members_on_group: false,
+        bucket_catalog: &no,
+        bucket_members: &no,
+        shards_on_group: false,
+        bucket_shards: &no,
+        stock: true,
+    };
+    crate::boot::formation::settle(&register, read, &homes, &mut buf)
 }
 
 /// The bucket node lease, renewed at its own pace while the fence holds.
@@ -175,6 +222,10 @@ pub(crate) struct Lease {
     keeper: Arc<LeaseKeeper>,
     committer: Arc<NodeLogCommitter>,
     cadence: Mutex<Cadence>,
+    /// Whether the fleet's leases are read again each refresh period: on a
+    /// member serving ebs, whose quorum log peers and copy holders are
+    /// picked from them. A hybrid member reads none.
+    reads_fleet: bool,
     release: Releaser,
     holding: Arc<AtomicBool>,
 }
@@ -189,6 +240,33 @@ impl Lease {
     }
 }
 
+impl Lease {
+    /// Reads the fleet's leases when the refresh period is up, a peer asked
+    /// for it, or this member's digest is due: an index read and a digest
+    /// each period, as a serverless node's (`oss_cluster` lease refresh).
+    fn refresh_fleet(&self, now: Instant) {
+        let due = self
+            .cadence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refresh_due(now);
+        if !(due || self.membership.take_refresh_request() || self.membership.digest_due()) {
+            return;
+        }
+        match self.membership.refresh() {
+            Ok(_) => self
+                .cadence
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .refreshed(now),
+            Err(e) => oss_obs::warn!(
+                "stock member fleet read failed",
+                why = e.to_string().as_str()
+            ),
+        }
+    }
+}
+
 impl Fenced for Lease {
     fn renew_if_due(&self, now: Instant) {
         // Called only while the fence holds.
@@ -199,6 +277,9 @@ impl Fenced for Lease {
         };
         if due {
             renew::report(self.keeper.renew(&self.committer));
+        }
+        if self.reads_fleet {
+            self.refresh_fleet(now);
         }
     }
 

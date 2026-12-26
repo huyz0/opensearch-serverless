@@ -91,6 +91,10 @@ pub(crate) struct Homes<'a> {
     pub shards_on_group: bool,
     /// Whether the bucket holds a commit register.
     pub bucket_shards: &'a dyn Fn() -> Result<bool, String>,
+    /// Whether this node is a stock cluster's member (ADR 0218 D5): its
+    /// record carries `+stock`, and a bucket recorded otherwise is not its
+    /// cluster's.
+    pub stock: bool,
 }
 
 /// The value of the catalog's record for this node: its backend, then
@@ -105,7 +109,15 @@ fn catalog_record(homes: &Homes<'_>) -> String {
     if homes.shards_on_group {
         value.push_str("+shards");
     }
+    if homes.stock {
+        value.push_str("+stock");
+    }
     value
+}
+
+/// Whether `record` was written by a stock cluster's member.
+fn stock_record(record: &str) -> bool {
+    record.split('+').any(|family| family == "stock")
 }
 
 /// Records this node's backends in `register` when it holds none, from
@@ -175,6 +187,18 @@ pub(crate) fn settle(
         return Err("the cluster's metadata backend record is incomplete".to_owned());
     };
     let formed_catalog = formed_record.split('+').next().unwrap_or_default();
+    if stock_record(formed_record) != homes.stock {
+        let (bucket, node) = if homes.stock {
+            ("a serverless cluster", "stock")
+        } else {
+            ("a stock cluster's Rust members", "serverless")
+        };
+        return Err(format!(
+            "this object store holds {bucket}'s indices (record [{formed_record}]), and this \
+             node has serverless.node.coordination [{node}]: a bucket serves one kind of \
+             cluster, so give this node its own (serverless.node.base or the store)"
+        ));
+    }
     if formed_shards != shards {
         return Err(format!(
             "this cluster keeps its shards' heads and commits on [{formed_shards}], but this \

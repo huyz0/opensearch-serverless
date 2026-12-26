@@ -68,9 +68,11 @@ fn a_bucket_enrols_the_members_lease_and_writes_nothing_else() {
     assert!(lease.roles().is_empty(), "no serverless role");
     assert_eq!(bucket.first_epoch, 1);
     // The catalog is the projection: nothing of it is in the store, which
-    // holds the lease and the members index that lists it.
+    // holds the lease and the members index that lists it,
     assert!(bucket.registers.catalog_elsewhere().is_some());
-    assert_eq!(store.object_count(), 2);
+    // docs/specs/stock-ebs AC-1: and the cluster register's record that the
+    // bucket is a stock cluster's.
+    assert_eq!(store.object_count(), 3);
     let index = oss_format::members_index_key(&bucket.config.base).unwrap();
     let mut buf = vec![0u8; 1 << 16];
     let state = bucket.registers.lease_state(&bucket.store);
@@ -132,4 +134,94 @@ fn the_lease_renews_when_due_and_lets_go_through_its_releaser() {
     lease.release(Release::NotListed);
     assert_eq!(*released.lock().unwrap(), vec![Release::NotListed]);
     assert!(!held(), "a release stops the writers' standing");
+}
+
+/// A fresh directory for a member's copies.
+fn copy_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "stock-bucket-{name}-{}-{:?}",
+        std::process::id(),
+        Instant::now()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A member named `id`, serving ebs with a copy directory when `dir` is
+/// given, as `stock::config` builds it.
+fn member_config(id: &str, dir: Option<&std::path::Path>) -> Arc<NodeConfig> {
+    let dir = dir.map(|d| d.to_string_lossy().into_owned());
+    Arc::new(
+        NodeConfig::from_lookup(|key| match key {
+            "OSS_STORE" => Some("fs".into()),
+            "OSS_FS_ROOT" => Some(".".into()),
+            "OSS_NODE_ID" => Some(id.into()),
+            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".into()),
+            "OSS_LOCAL_COPY_DIR" => dir.clone(),
+            "OSS_LOCAL_COPY_BYTES" => Some("16777216".into()),
+            "OSS_NODE_ATTR_ZONE" => Some("az1".into()),
+            "OSS_EBS_COPY_CONFIRM"
+            | "serverless.wal.node_log.quorum.replica.enabled"
+            | "serverless.wal.node_log.quorum.enabled" => dir.as_ref().map(|_| "true".into()),
+            _ => None,
+        })
+        .unwrap(),
+    )
+}
+
+fn over(store: &Arc<Emulator>, config: Arc<NodeConfig>, ephemeral: &str) -> Bucket {
+    Bucket::over(
+        config,
+        Arc::clone(store) as Arc<dyn BlobStore>,
+        (ephemeral, ADVERTISE),
+    )
+    .unwrap()
+}
+
+// docs/specs/stock-ebs AC-3
+#[test]
+fn an_ebs_members_lease_names_its_zone_search_and_the_quorum_writer() {
+    let store = emulator();
+    let dir = copy_dir("lease");
+    let bucket = over(&store, member_config(ID, Some(&dir)), EPHEMERAL);
+    let (lease, _) = stored(&bucket);
+    assert_eq!(lease.roles(), ["search"], "a holder of copies");
+    assert_eq!(lease.zone(), Some("az1"));
+    assert_eq!(lease.caps, oss_format::Caps::THIS_BUILD);
+    assert!(
+        lease.quorum_log,
+        "its writer logs ebs shards to the quorum log"
+    );
+    // A hybrid member names no role and writes no quorum log.
+    let plain = open(&emulator());
+    let (lease, _) = stored(&plain);
+    assert!(lease.roles().is_empty() && !lease.quorum_log);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+// docs/specs/stock-ebs AC-4
+#[test]
+fn an_ebs_members_lease_tick_reads_the_fleet_and_a_hybrid_ones_does_not() {
+    for ebs in [true, false] {
+        let store = emulator();
+        let dir = copy_dir("tick");
+        let bucket = over(
+            &store,
+            member_config(ID, ebs.then_some(dir.as_path())),
+            EPHEMERAL,
+        );
+        // Another member enrols after this one.
+        let _other = over(&store, member_config("member-2", None), "e2");
+        let holding = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lease = bucket.lease(Box::new(|_| {}), holding);
+        let later = Instant::now() + bucket.config.refresh_every() * 2;
+        lease.renew_if_due(later);
+        let seen = bucket
+            .membership
+            .current()
+            .iter()
+            .any(|l| l.node_id == "member-2");
+        assert_eq!(seen, ebs, "only an ebs member reads the fleet");
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

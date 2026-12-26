@@ -132,3 +132,51 @@ fn what_a_member_does_not_run_is_refused_by_name() {
     let refused = read(&copies).unwrap_err();
     assert!(refused.contains("local copies"), "{refused}");
 }
+
+// docs/specs/stock-ebs AC-2
+#[test]
+fn a_member_serving_ebs_with_a_copy_directory_runs_the_quorum_log_and_holds_copies() {
+    let args = [
+        "discovery.seed_hosts=java-1",
+        "serverless.node.stock_storage=hybrid,ebs",
+        "serverless.node.store=fs",
+        "serverless.node.fs_root=/tmp/member",
+        "node.name=rust-1",
+        "serverless.node.attributes=zone:az1",
+        "serverless.node.local_copy_dir=/tmp/copies",
+        "serverless.node.local_copy_bytes=1073741824",
+    ];
+    let config = read(&args).unwrap();
+    let data = config.data.as_ref().unwrap();
+    let quorum = data.quorum_log.expect("the replica runs");
+    assert!(quorum.writes, "the writer logs ebs shards to it");
+    let copies = data.local_copy.as_ref().expect("copies are kept");
+    assert!(copies.confirm.is_some(), "it holds copies writers ask for");
+    assert!(data.peer_reads.is_some(), "it serves peer reads");
+    assert_eq!(data.zone.as_deref(), Some("az1"), "the zone it announces");
+    assert!(
+        data.publish_after_copies.is_none(),
+        "hybrid shards keep no gate"
+    );
+    // Without a directory it holds nothing and writes no quorum log.
+    let bare = read(&args[..6]).unwrap();
+    let bare = bare.data.as_ref().unwrap();
+    assert!(bare.quorum_log.is_none() && bare.local_copy.is_none());
+    assert_eq!(bare.zone.as_deref(), Some("az1"));
+    // A hybrid-only member keeps no copies.
+    let mut hybrid = args.to_vec();
+    hybrid[1] = "serverless.node.stock_storage=hybrid";
+    let refused = read(&hybrid).unwrap_err();
+    assert!(
+        refused.contains("local copies") && refused.contains("ebs"),
+        "{refused}"
+    );
+    // A stock zone attribute that differs from the announced one is refused.
+    let mut two = args.to_vec();
+    two.push("node.attr.zone=az2");
+    let refused = read(&two).unwrap_err();
+    assert!(
+        refused.contains("serverless.node.attributes") && refused.contains("az2"),
+        "{refused}"
+    );
+}

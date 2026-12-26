@@ -127,6 +127,14 @@ impl Placement {
         !self.modes.is_empty()
     }
 
+    /// The value of the attribute named `key` this member announces.
+    pub(crate) fn attribute(&self, key: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
     /// Whether this member serves the storage mode named `mode`.
     pub(crate) fn serves_mode(&self, mode: &str) -> bool {
         self.modes.contains(&mode)
