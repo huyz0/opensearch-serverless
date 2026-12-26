@@ -22,6 +22,7 @@ mod aggs;
 mod aggs_tree;
 mod broadcast;
 mod contexts;
+mod mapping_put;
 mod read;
 pub(crate) mod refuse;
 mod search;
@@ -321,6 +322,8 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
 
 #[cfg(test)]
 mod lane_tests;
+#[cfg(test)]
+mod mapping_put_tests;
 #[cfg(test)]
 #[path = "stub.rs"]
 mod stub;
