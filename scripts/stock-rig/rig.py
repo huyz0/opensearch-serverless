@@ -91,7 +91,7 @@ def start_recorder(state, run_root, out, nodes):
         time.sleep(0.2)
 
 
-def up(nodes, dist_name, record, secure=False, placement=False):
+def up(nodes, dist_name, record, secure=False, placement=False, terse=False):
     if load_state():
         sys.exit("stock-rig: a rig is already up; run `rig.py down` first")
     if not 1 <= nodes <= 3:
@@ -114,15 +114,17 @@ def up(nodes, dist_name, record, secure=False, placement=False):
         import security
         certs = security.make_certs(run_root / "certs", [cluster.node_name(i) for i in range(nodes)]
                                     + security.MEMBERS + [security.ADMIN])
+    extra = ["http.detailed_errors.enabled: false"] if terse else []
     state = {"nodes": nodes, "dist": dist_name, "run": str(run_root), "pids": [], "recorder": None,
-             "certs": str(certs) if certs else None}
+             "certs": str(certs) if certs else None, "extra": extra}
     save_state(state)
     try:
         if out:
             start_recorder(state, run_root, out, nodes)
         try:
             https = (nodes - 1,) if placement else ()
-            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"], certs, https)
+            cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"], certs, https,
+                          extra)
         finally:
             save_state(state)
         health = cluster.wait_green(nodes)
@@ -147,7 +149,7 @@ def install_placement(os_home, run_root, nodes, state, certs):
     if out.returncode != 0:
         raise RuntimeError(f"install.py: {out.stdout} {out.stderr}")
     print(out.stdout.strip())
-    cluster.restart_plain(os_home, run_root, last, nodes, state["pids"], certs)
+    cluster.restart_plain(os_home, run_root, last, nodes, state["pids"], certs, state.get("extra", ()))
     save_state(state)
 
 
@@ -210,6 +212,8 @@ def main():
     u.add_argument("--record")
     u.add_argument("--security", action="store_true")
     u.add_argument("--placement", action="store_true")
+    u.add_argument("--no-detailed-errors", action="store_true",
+                   help="http.detailed_errors.enabled: false on every node")
     sub.add_parser("status")
     sub.add_parser("down")
     r = sub.add_parser("record")
@@ -221,7 +225,7 @@ def main():
     if a.cmd == "up":
         if a.placement and not a.security:
             sys.exit("stock-rig: --placement needs --security (without it, run install.py over plain HTTP)")
-        up(a.nodes, a.dist, a.record, a.security, a.placement)
+        up(a.nodes, a.dist, a.record, a.security, a.placement, a.no_detailed_errors)
     elif a.cmd == "status":
         return status()
     elif a.cmd == "down":

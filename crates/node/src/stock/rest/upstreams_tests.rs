@@ -123,6 +123,11 @@ fn the_java_nodes_say_where_they_serve_http() {
             // The security plugin as a module does not count.
             security: false,
             checked: true,
+            by_node: [
+                (nodes[0].id.clone(), "http://127.0.0.1:19200".to_owned()),
+                (nodes[1].id.clone(), "http://[::1]:19201".to_owned()),
+            ]
+            .into(),
         }
     );
 }

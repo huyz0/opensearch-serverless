@@ -13,12 +13,17 @@ Java authorize a create before it writes the index's settings record:
 - a wrong password, a user who may only read, and a user who may create only
   other names each get through the member the status and
   body Java answers the same user for that create, and no record is written;
-- a bad setting value, sorting before the probe key or after it, gets Java's
-  400 and no record;
+- a bad setting value gets Java's 400 and no record; a key Java would judge
+  after the probe key is refused by the member, and no record;
 - the user allowed to create gets the create acknowledged, with `filter_path`
   and a YAML answer asked, exactly one record is written and the index names
   it; it goes green on the members and documents written through the member
   by that user are found.
+
+On a rig up with `--no-detailed-errors` (`http.detailed_errors.enabled:
+false`) every check holds the same way: Java's summary of the probe key's
+refusal lets the create go on when the elected manager gave it, and the
+check also shows that another node sums up the transport hop instead.
 
 Members are stopped at the end; `rig.py down` stops the rest.
 """
@@ -41,7 +46,7 @@ sys.path.insert(0, str(rc.ROOT / "scripts" / "stock-rig"))
 import rig  # noqa: E402
 import security  # noqa: E402
 
-PROBE_KEY = "index.serverless.authorize_only"
+PROBE_KEY = "index.~serverless.authorize_only"
 
 
 def call(method, path, body=None, port=rc.JAVA, user=None, password=None, headers=None):
@@ -90,13 +95,28 @@ def run(binary, log_dir):
     rc.wait("the member's HTTP", lambda: rc.http("GET", "/_cluster/health", port=rc.MEMBER_HTTP)[0] == 200, 60)
     rc.step("members joined over transport TLS, the member serves HTTP")
 
-    # What Java answers a probe of a user allowed to create: the refusal the member reads as authorized.
-    status, text, _ = call("PUT", "/sec-probe", {"settings": {PROBE_KEY: True}}, **as_user("creator"))
-    answer = json.loads(text)
-    if status != 400 or answer["error"]["type"] != "settings_exception" \
-            or not answer["error"]["reason"].startswith(f"unknown setting [{PROBE_KEY}]"):
-        rc.fail(f"Java's answer to a probe: {status} {text}")
-    rc.step(f"Java refuses the probe key after authorizing: {text}")
+    # What Java answers a probe of a user allowed to create: the refusal the member reads as authorized,
+    # from the elected manager; with detailed errors off, any other node's answer differs.
+    status, state = rc.http("GET", "/_cluster/state/cluster_manager_node,nodes")
+    manager = state["nodes"][state["cluster_manager_node"]]["name"]
+    java_nodes = sorted(n["name"] for n in state["nodes"].values() if n["name"].startswith("stock-"))
+    terse = None
+    for name in java_nodes:
+        port = rc.JAVA + int(name.rsplit("-", 1)[1])
+        status, text, _ = call("PUT", "/sec-probe", {"settings": {PROBE_KEY: True}}, port=port,
+                               **as_user("creator"))
+        error = json.loads(text)["error"]
+        terse = isinstance(error, str)
+        unknown = f"unknown setting [{PROBE_KEY}]"
+        if terse:
+            ok = error.startswith(f"SettingsException[{unknown}") if name == manager \
+                else error.startswith("RemoteTransportException[")
+        else:
+            ok = error["type"] == "settings_exception" and error["reason"].startswith(unknown)
+        if status != 400 or not ok:
+            rc.fail(f"Java's answer to a probe on {name} (manager {manager}): {status} {text}")
+        rc.step(f"{name}{' (manager)' if name == manager else ''} refuses the probe key after authorizing: {text[:200]}")
+    rc.step(f"detailed errors {'off' if terse else 'on'}")
 
     hybrid = {"index.serverless.storage.mode": "hybrid", "number_of_shards": 1, "refresh_interval": "1s"}
     stock = {"number_of_shards": 1}
@@ -113,11 +133,12 @@ def run(binary, log_dir):
         if got[0] == 401 and "WWW-Authenticate" not in got[2] and "www-authenticate" not in got[2]:
             rc.fail(f"{what}: no challenge relayed: {got[2]}")
         rc.step(f"{what}: {got[0]} as Java answers it: {got[1][:120]}")
-    for what, setting in [("a bad value sorting before the probe key", {"number_of_replicas": "x"}),
-                          ("a bad value sorting after it", {"index.translog.durability": "bogus"})]:
+    for what, setting, says in [("a bad value", {"number_of_replicas": "x"}, ""),
+                                ("another bad value", {"index.translog.durability": "bogus"}, ""),
+                                ("a key judged after the probe key", {"index.~x": "1"}, "must judge last")]:
         got = call("PUT", "/sec-bad", {"settings": {**hybrid, **setting}}, port=rc.MEMBER_HTTP,
                    **as_user("creator"))
-        if got[0] != 400:
+        if got[0] != 400 or says not in got[1]:
             rc.fail(f"{what}: {got[0]} {got[1]}")
         rc.step(f"{what}: 400 {got[1][:160]}")
     for index in ("sec-denied", "other-denied", "sec-bad"):

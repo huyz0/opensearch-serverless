@@ -30,6 +30,7 @@ fn with_the_security_plugin_local_reads_are_forwarded_too() {
         max_body: 100 << 20,
         security: true,
         checked: true,
+        ..Known::default()
     });
     for path in [
         "/_cluster/health?local=true",
@@ -42,6 +43,7 @@ fn with_the_security_plugin_local_reads_are_forwarded_too() {
         max_body: 100 << 20,
         security: false,
         checked: true,
+        ..Known::default()
     });
     assert_ne!(get(&rig, "/_cluster/health?local=true").1, "forwarded");
     assert_eq!(rig.forwarded.0.load(Ordering::SeqCst), 2);
@@ -62,6 +64,7 @@ fn off_loopback_a_local_read_waits_until_every_node_has_answered() {
         max_body: 1,
         security: false,
         checked: false,
+        ..Known::default()
     });
     assert!(unknown(&rig), "a silent node");
     rig.upstreams.set(Known {
@@ -69,6 +72,7 @@ fn off_loopback_a_local_read_waits_until_every_node_has_answered() {
         max_body: 1,
         security: false,
         checked: true,
+        ..Known::default()
     });
     assert_eq!(get(&rig, "/_cluster/health?local=true").0, 200);
     assert_eq!(rig.forwarded.0.load(Ordering::SeqCst), 0);
@@ -78,6 +82,7 @@ fn off_loopback_a_local_read_waits_until_every_node_has_answered() {
         max_body: 1,
         security: true,
         checked: false,
+        ..Known::default()
     });
     assert_eq!(get(&rig, "/_cluster/health?local=maybe").1, "forwarded");
 }

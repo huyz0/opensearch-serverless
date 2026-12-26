@@ -35,7 +35,7 @@ def publish_port(i, recording):
     return (RECORD_BASE if recording else TRANSPORT_BASE) + i
 
 
-def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None, https=False):
+def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None, https=False, extra=()):
     seeds = ", ".join(f'"127.0.0.1:{publish_port(j, recording)}"' for j in range(nodes))
     managers = ", ".join(f'"{node_name(j)}"' for j in range(nodes))
     lines = [
@@ -62,6 +62,7 @@ def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None, https=Fals
     elif bundle:
         # Transport TLS would make the recorded frames unreadable.
         lines.append("plugins.security.disabled: true")
+    lines += extra
     return "\n".join(lines) + "\n"
 
 
@@ -78,7 +79,7 @@ def jvm_options(home, node_dir):
     return "\n".join(out) + "\n"
 
 
-def write_node(home, root, i, nodes, recording, bundle, certs=None, https=False):
+def write_node(home, root, i, nodes, recording, bundle, certs=None, https=False, extra=()):
     node_dir = root / node_name(i)
     if node_dir.exists():
         shutil.rmtree(node_dir)
@@ -88,7 +89,7 @@ def write_node(home, root, i, nodes, recording, bundle, certs=None, https=False)
     (node_dir / "data").mkdir()
     (node_dir / "logs").mkdir()
     (node_dir / "tmp").mkdir()
-    (conf / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, recording, bundle, certs, https))
+    (conf / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, recording, bundle, certs, https, extra))
     if certs:
         import security
         security.configure_node(certs, conf, node_name(i), home)
@@ -119,17 +120,18 @@ def busy_ports(nodes):
     return [p for p in ports(nodes) if listening(p)]
 
 
-def start(home, root, nodes, recording, bundle, pids, certs=None, https=()):
+def start(home, root, nodes, recording, bundle, pids, certs=None, https=(), extra=()):
     """Writes every node's directory and starts each node in a session of its
     own, appending each pid to `pids` as soon as it runs: `bin/opensearch`
     execs the JVM, so the pid is the node's, known before it writes a pid file.
-    The nodes in `https` serve HTTPS (security only)."""
+    The nodes in `https` serve HTTPS (security only); `extra` lines end every
+    node's opensearch.yml."""
     repo = root / "repo"
     repo.mkdir(exist_ok=True)
     if os.geteuid() == 0:
         os.chown(repo, 65534, 65534)
     for i in range(nodes):
-        node_dir = write_node(home, root, i, nodes, recording, bundle, certs, i in https)
+        node_dir = write_node(home, root, i, nodes, recording, bundle, certs, i in https, extra)
         pids.append(launch(home, node_dir))
 
 
@@ -148,12 +150,23 @@ def launch(home, node_dir):
     return proc.pid
 
 
-def restart_plain(home, root, i, nodes, pids, certs):
+def restart_plain(home, root, i, nodes, pids, certs, extra=()):
     """Stops node `i`, rewrites its opensearch.yml to serve plain HTTP, its data kept, and starts it again."""
     node_dir = root / node_name(i)
     stop_pid(pids[i], str(node_dir))
-    (node_dir / "config" / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, False, True, certs))
+    (node_dir / "config" / "opensearch.yml").write_text(opensearch_yml(i, nodes, node_dir, False, True, certs, extra=extra))
     pids[i] = launch(home, node_dir)
+    # The manager may still count the stopped node, so a health wait alone can pass before it
+    # is back: wait for the node itself to answer first.
+    end = time.monotonic() + 240
+    while time.monotonic() < end:
+        try:
+            if http("GET", "/_cluster/health?local=true", port=HTTP_BASE + i, timeout=5)[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(2)
+    raise TimeoutError(f"{node_name(i)} did not answer over plain HTTP after its restart")
 
 
 def http(method, path, body=None, port=HTTP_BASE, timeout=30):

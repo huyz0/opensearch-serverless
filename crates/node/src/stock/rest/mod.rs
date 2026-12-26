@@ -114,6 +114,8 @@ pub(crate) struct Probed<'a> {
     pub(crate) passed: fn(u16, &[u8]) -> bool,
     /// The request's own body, made once the probe passed.
     pub(crate) then: Make<'a>,
+    /// The node tried first, when it serves HTTP.
+    pub(crate) first: Option<String>,
 }
 
 /// What the routes read.
@@ -347,10 +349,18 @@ impl Front {
             }
             asked.body(storage, &id, false)
         };
+        // The manager answers a probe it refused itself; another node sums
+        // up the transport hop with detailed errors off.
+        let first = state.nodes.cluster_manager.as_ref().and_then(|id| {
+            self.upstreams
+                .known()
+                .and_then(|known| known.by_node.get(id).cloned())
+        });
         Ok(Probed {
             probe,
             passed: create::authorized,
             then: Box::new(then),
+            first,
         })
     }
 
