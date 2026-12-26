@@ -1,12 +1,14 @@
 //! Applying one admitted group to a shard's engine and building the log
 //! records of what it took.
 
+use std::sync::Arc;
+
 use oss_format::WalRecord;
 use oss_writer::bulk::{Kind, Planned};
 use oss_writer::index::Written;
 
 use super::Failure;
-use super::migrate::guard::Route;
+use super::migrate::guard::{Guard, Route};
 use super::slot::ShardSlot;
 
 /// What a group's apply left: an outcome an item, and a record for each the
@@ -18,14 +20,18 @@ pub(super) struct Applied<'g> {
     pub(super) staged: Vec<usize>,
 }
 
-/// Applies `group` to `slot`'s engine, item by item.
-pub(super) fn apply_group<'g>(slot: &mut ShardSlot, group: &'g [Planned<'g>]) -> Applied<'g> {
+/// Applies `group` to `slot`'s engine, item by item, but for the items a
+/// migration's source `guard` sends elsewhere.
+pub(super) fn apply_group<'g>(
+    slot: &mut ShardSlot,
+    group: &'g [Planned<'g>],
+    guard: Option<Arc<Guard>>,
+) -> Applied<'g> {
     // ALLOC: one outcome and one record an item of the group.
     let mut outcomes: Vec<Result<Written, Failure>> = Vec::with_capacity(group.len());
     let mut records: Vec<WalRecord<'_>> = Vec::with_capacity(group.len());
     let mut staged: Vec<usize> = Vec::with_capacity(group.len());
     slot.begin_group();
-    let guard = slot.diverted();
     for item in group {
         let a = &item.op.action;
         match guard.as_ref().map(|g| g.route(a, &item.op.source)) {

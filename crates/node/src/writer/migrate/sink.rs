@@ -24,14 +24,23 @@ fn described(e: &oss_rest::RestError) -> String {
     }
 }
 
+/// The error of a write that would wait past the sink's deadline.
+pub const PAST_DEADLINE: &str = "the target write would pass the fence's deadline";
+
 /// Where a migration's operations go.
 pub trait Sink {
     /// Writes `ops`, in order.
     ///
     /// # Errors
     ///
-    /// An item the target refused for good: the migration stops.
+    /// An item the target refused for good: the migration stops. While a
+    /// deadline is set, [`PAST_DEADLINE`] when waiting to retry would pass it.
     fn write(&mut self, ops: &[Op]) -> Result<(), String>;
+
+    /// Bounds the waits of later writes by `deadline`; none lifts the bound.
+    fn set_deadline(&mut self, deadline: Option<std::time::Instant>) {
+        let _ = deadline;
+    }
 }
 
 /// What a [`RoleSink`] wrote.
@@ -49,6 +58,7 @@ pub struct Written {
 pub struct RoleSink<'a> {
     role: &'a WriterRole,
     ids: &'a mut IdGenerator,
+    deadline: Option<std::time::Instant>,
     /// What was written so far.
     pub written: Written,
 }
@@ -60,19 +70,25 @@ impl<'a> RoleSink<'a> {
         Self {
             role,
             ids,
+            deadline: None,
             written: Written::default(),
         }
     }
 }
 
 impl Sink for RoleSink<'_> {
+    fn set_deadline(&mut self, deadline: Option<std::time::Instant>) {
+        self.deadline = deadline;
+    }
+
     fn write(&mut self, ops: &[Op]) -> Result<(), String> {
         // ALLOC: one index an operation still to send, at most a bulk.
         let mut pending: Vec<usize> = (0..ops.len()).collect();
         let mut tries = 0u32;
         let mut wait = FIRST_WAIT_MILLIS;
         while !pending.is_empty() {
-            // ALLOC: one copy an operation still pending, bounded by bulk_bytes.
+            // ALLOC: one copy an operation still pending: with the caller's, at
+            // most twice bulk_bytes.
             let sending: Vec<Op> = pending
                 .iter()
                 .filter_map(|n| ops.get(*n).cloned())
@@ -112,8 +128,16 @@ impl Sink for RoleSink<'_> {
                     again.len()
                 ));
             }
+            let pause = std::time::Duration::from_millis(wait);
+            if self.deadline.is_some_and(|d| {
+                std::time::Instant::now()
+                    .checked_add(pause)
+                    .is_none_or(|t| t >= d)
+            }) {
+                return Err(PAST_DEADLINE.to_owned());
+            }
             self.written.retries = self.written.retries.saturating_add(1);
-            std::thread::sleep(std::time::Duration::from_millis(wait));
+            std::thread::sleep(pause);
             wait = wait.saturating_mul(2).min(MAX_WAIT_MILLIS);
             pending = again;
         }

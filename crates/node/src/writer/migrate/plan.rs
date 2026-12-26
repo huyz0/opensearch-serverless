@@ -77,7 +77,8 @@ pub fn plan(
             if_seq_no: oss_writer::index::UNASSIGNED_SEQ_NO,
             if_primary_term: 0,
         },
-        pipeline: None,
+        // The source's pipelines ran on it already.
+        pipeline: Some("_none".to_owned()), // ALLOC: as the id.
         require_alias: false,
     };
     Ok(Op {

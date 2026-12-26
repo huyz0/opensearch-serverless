@@ -190,7 +190,7 @@ impl WriterRole {
     }
 
     /// Whether the shards of the index `uuid` stands for are pinned here, or
-    /// guarded by a migration that cut over.
+    /// migrating, or guarded by a migration that cut over.
     pub(super) fn pinned(&self, uuid: &str) -> bool {
         if self.splits.guards.holds(uuid) {
             return true;

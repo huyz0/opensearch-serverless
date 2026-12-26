@@ -244,7 +244,7 @@ impl WriterRole {
             match self.slot_or_open(index, shard) {
                 Ok(slot) => {
                     let outcomes = self.group_on(slot, index, shard, group);
-                    return items_of(outcomes, index, shard);
+                    return self.answer(index, shard, group, outcomes);
                 }
                 Err(OpenRefused {
                     holder: Some(holder),
@@ -336,10 +336,7 @@ impl WriterRole {
                 Err(refused) => unavailable(group.len(), || refused.reason.clone()),
             }
         };
-        if let Some(guard) = self.splits.guards.get(&index.uuid) {
-            return self.divert(&guard, index, shard, group, outcomes);
-        }
-        items_of(outcomes, index, shard)
+        self.answer(index, shard, group, outcomes)
     }
 }
 

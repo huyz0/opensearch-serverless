@@ -466,7 +466,7 @@ impl WriterRole {
             mut outcomes,
             records,
             staged,
-        } = apply_group(&mut slot, group);
+        } = apply_group(&mut slot, group, self.splits.guards.get(&index.uuid));
         let appended_at = self.limiter_now();
         let committed = self.commit_group(&mut slot, index, &records);
         if !records.is_empty() {

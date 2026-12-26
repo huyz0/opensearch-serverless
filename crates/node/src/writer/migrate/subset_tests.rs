@@ -98,6 +98,10 @@ fn bool_follows_the_index_rules_for_should() {
     let min = r#"{"bool":{"should":[{"term":{"tenant":"a"}},{"term":{"n":1}}],"minimum_should_match":2}}"#;
     assert!(!hit(min, r#"{"tenant":"a","n":2}"#));
     assert!(hit(min, r#"{"tenant":"a","n":1}"#));
+    // With only must_not besides, one should clause must still match.
+    let negated = r#"{"bool":{"must_not":{"term":{"n":3}},"should":{"term":{"tenant":"a"}}}}"#;
+    assert!(hit(negated, r#"{"tenant":"a","n":4}"#));
+    assert!(!hit(negated, r#"{"tenant":"b","n":4}"#));
 }
 
 #[test]
@@ -141,4 +145,23 @@ fn fields_lists_every_named_field() {
     let mut out = Vec::new();
     s.fields(&mut out);
     assert_eq!(out, ["tenant", "n", "on"]);
+}
+
+#[test]
+fn integral_values_compare_exactly_past_float_precision() {
+    let q = r#"{"term":{"n":9007199254740993}}"#;
+    assert!(hit(q, r#"{"n":9007199254740993}"#));
+    assert!(!hit(q, r#"{"n":9007199254740992}"#));
+}
+
+#[test]
+fn only_date_math_is_refused_and_keywords_compare_booleans() {
+    assert!(q(r#"{"term":{"tenant":"unknown"}}"#).is_ok());
+    assert!(q(r#"{"term":{"tenant":"nowhere"}}"#).is_ok());
+    for refused in ["now", "now/d", "now+1h", "2020-01-01||+1d"] {
+        let text = format!(r#"{{"range":{{"at":{{"gte":"{refused}"}}}}}}"#);
+        assert!(q(&text).is_err(), "{refused}");
+    }
+    assert!(hit(r#"{"term":{"tenant":true}}"#, r#"{"tenant":true}"#));
+    assert!(hit(r#"{"term":{"tenant":"true"}}"#, r#"{"tenant":true}"#));
 }

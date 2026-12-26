@@ -189,6 +189,15 @@ fn after_cutover_the_source_guard_sends_writes_where_the_subset_rule_says() {
         HashMap::from([("tenant".to_owned(), Kind::Keyword)]),
         Duration::from_secs(600),
     ));
+    // Written after the copy: the fence's last tail round carries them.
+    let statuses = bulk(
+        &role,
+        &[op(OpKind::Index, "a5", A), op(OpKind::Index, "a6", B)],
+    );
+    assert_eq!(statuses, [201, 201]);
+    // A write sent while the fence holds the shard waits for the cutover,
+    // then goes where the guard sends it.
+    let mut held = None;
     let fenced = role
         .migrate_fence(
             &job,
@@ -196,12 +205,26 @@ fn after_cutover_the_source_guard_sends_writes_where_the_subset_rule_says() {
             &mut converged,
             Duration::from_secs(30),
             &guard,
-            &mut || Ok(()),
+            &mut || {
+                let writer = Arc::clone(&role);
+                held = Some(std::thread::spawn(move || {
+                    bulk(&writer, &[op(OpKind::Index, "a7", A)])
+                }));
+                std::thread::sleep(Duration::from_millis(200));
+                assert!(tenant(&role, "src", "a7").is_none(), "held");
+                Ok(())
+            },
         )
         .expect("fences");
     assert!(matches!(fenced, Fenced::CutOver { .. }), "{fenced:?}");
+    let held = held.expect("sent").join().expect("joins");
+    assert_eq!(held, [201], "acknowledged once let go, not refused");
+    assert_eq!(tenant(&role, "dst", "a7").as_deref(), Some(A));
+    assert_eq!(tenant(&role, "src", "a7"), None);
     role.migrate_unpin(&converged);
     assert!(tenant(&role, "dst", "a1").is_some() && tenant(&role, "dst", "b1").is_none());
+    assert_eq!(tenant(&role, "dst", "a5").as_deref(), Some(A));
+    assert_eq!(tenant(&role, "dst", "a6"), None, "out of the subset");
 
     let statuses = bulk(
         &role,
@@ -217,9 +240,15 @@ fn after_cutover_the_source_guard_sends_writes_where_the_subset_rule_says() {
             // Conditional on the source's sequence numbers, as a resolved
             // update is: refused, retryable.
             conditional(op(OpKind::Index, "a4", A)),
+            conditional(op(OpKind::Delete, "b2", "")),
+            // Rewritten into the subset: the target's from now, gone from the
+            // source.
+            op(OpKind::Index, "b1", A),
         ],
     );
-    assert_eq!(statuses, [201, 201, 200, 200, 429]);
+    assert_eq!(statuses, [201, 201, 200, 200, 429, 429, 201]);
+    assert_eq!(tenant(&role, "dst", "b1").as_deref(), Some(A));
+    assert_eq!(tenant(&role, "src", "b1"), None);
     assert_eq!(
         tenant(&role, "dst", "a3").as_deref(),
         Some(r#"{"tenant":"a"}"#)

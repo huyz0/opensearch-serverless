@@ -103,10 +103,19 @@ fn one_member(v: &Json) -> Result<(&str, &Json), String> {
 
 fn scalar(v: &Json) -> Result<Json, String> {
     match v {
-        Json::Str(s) if s.contains("now") => Err(bad("may not use [now]")),
+        Json::Str(s) if is_date_math(s) => Err(bad("may not use [now] or date math")),
         Json::Str(_) | Json::Num(_) | Json::Bool(_) => Ok(v.clone()),
         _ => Err(bad("value must be a string, number or boolean")),
     }
+}
+
+/// Whether `s` is date math: `now`, `now` and a rounding or an offset, or
+/// an anchor with `||`.
+fn is_date_math(s: &str) -> bool {
+    let s = s.trim();
+    s.contains("||")
+        || s.strip_prefix("now")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['+', '-', '/']))
 }
 
 impl Subset {
@@ -223,9 +232,9 @@ impl Subset {
                 item => into.push(Self::parse_in(item, budget)?),
             }
         }
-        let min_any = min.unwrap_or(usize::from(
-            all.is_empty() && none.is_empty() && !any.is_empty(),
-        ));
+        // With no required clause, at least one optional one must match,
+        // as Lucene's boolean query decides.
+        let min_any = min.unwrap_or(usize::from(all.is_empty() && !any.is_empty()));
         Ok(Subset::Bool {
             all,
             none,
@@ -359,16 +368,20 @@ fn cmp(kind: &Kind, v: &Json, w: &Json) -> Option<std::cmp::Ordering> {
             (Json::Str(a) | Json::Num(a), Json::Str(b) | Json::Num(b)) => {
                 Some(a.as_str().cmp(b.as_str()))
             }
-            (Json::Bool(a), Json::Str(b)) | (Json::Str(b), Json::Bool(a)) => {
+            (Json::Bool(a), Json::Str(b)) => {
                 Some(if *a { "true" } else { "false" }.cmp(b.as_str()))
             }
+            (Json::Str(a), Json::Bool(b)) => {
+                Some(a.as_str().cmp(if *b { "true" } else { "false" }))
+            }
+            (Json::Bool(a), Json::Bool(b)) => Some(a.cmp(b)),
             _ => None,
         },
-        Kind::Integral => {
-            let a = number(v)?.trunc();
-            let b = number(w)?;
-            a.partial_cmp(&b)
-        }
+        Kind::Integral => match (integer(v), integer(w)) {
+            // Exact past 2^53, where a float would round both alike.
+            (Some(a), Some(b)) => Some(a.cmp(&b)),
+            _ => number(v)?.trunc().partial_cmp(&number(w)?),
+        },
         Kind::Floating => number(v)?.partial_cmp(&number(w)?),
         Kind::Date(formats) => {
             let a = millis(formats, v)?;
@@ -380,6 +393,13 @@ fn cmp(kind: &Kind, v: &Json, w: &Json) -> Option<std::cmp::Ordering> {
 }
 
 fn number(v: &Json) -> Option<f64> {
+    match v {
+        Json::Num(s) | Json::Str(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn integer(v: &Json) -> Option<i128> {
     match v {
         Json::Num(s) | Json::Str(s) => s.trim().parse().ok(),
         _ => None,

@@ -146,6 +146,7 @@ fn scan_segment(
         segment
             .visit_source_document(doc, fields)
             .map_err(|e| fail(&e))?;
+        // ALLOC: one id a live document, dropped before the next.
         let id = decode_id(&fields.id)
             // ALLOC: error path; one message.
             .ok_or_else(|| format!("document {doc} has no readable _id"))?;

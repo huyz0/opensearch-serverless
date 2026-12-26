@@ -20,9 +20,9 @@ use oss_writer::split::read_shard_tail;
 
 use super::super::slot::ShardSlot;
 use super::super::{WriterRole, lock};
-use super::guard::Guard;
+use super::guard::{Guard, Migrating};
 use super::plan::{Change, plan};
-use super::sink::Sink;
+use super::sink::{PAST_DEADLINE, Sink};
 use super::subset::{Kind, Subset};
 
 /// What one shard's copy is asked to do.
@@ -50,6 +50,8 @@ pub struct ShardJob<'a> {
 
 /// A shard that converged: still pinned until [`WriterRole::migrate_unpin`].
 pub struct Converged {
+    /// Keeps the source's shards open here until the migration drops it.
+    _migrating: Migrating,
     /// The shard's slot here.
     pub(in crate::writer) slot: Arc<Mutex<ShardSlot>>,
     /// The shard's key in the node log.
@@ -117,6 +119,10 @@ impl WriterRole {
                 job.index.name, job.shard
             ));
         }
+        self.still_held(job)?;
+        // Counted before the open: the shard stays open, unmoved, until the
+        // migration lets go of it.
+        let migrating = self.splits.guards.migrating(&job.index.uuid);
         let slot = self
             .slot_or_open(job.index, job.shard)
             .map_err(|e| e.reason)?;
@@ -144,6 +150,7 @@ impl WriterRole {
             })?;
         match self.copy_and_converge(job, sink, &slot, &log_key) {
             Ok((through, end, copied, tail, rounds)) => Ok(Converged {
+                _migrating: migrating,
                 slot,
                 log_key,
                 pin,
@@ -235,7 +242,7 @@ impl WriterRole {
             )?;
             // A document outside the subset is not written by the copy: the
             // target never held it. Only the tail turns one leaving into a delete.
-            if job.subset.is_some() && op.source.is_empty() {
+            if job.subset.is_some() && op.action.kind == oss_writer::bulk::Kind::Delete {
                 return Ok(());
             }
             batch.push(op)
@@ -347,26 +354,62 @@ impl WriterRole {
         let slot = Arc::clone(&converged.slot);
         let (held, quiet) = super::super::pipelined::quiet_slot(&slot);
         let holding = std::time::Instant::now();
-        if held.released() || held.failed() || held.asleep() || held.moved_to().is_some() {
+        let term = held.term();
+        self.still_mine(job, &held, term)?;
+        // The slot's lock is let go so the tail read and the target's writes
+        // (perhaps to a shard on this node) can run; the pipeline stays quiet.
+        drop(held);
+        sink.set_deadline(holding.checked_add(hold));
+        let last = self.migrate_tail_round(job, sink, converged);
+        sink.set_deadline(None);
+        let last = match last {
+            Err(e) if e == PAST_DEADLINE => None,
+            other => Some(other?),
+        };
+        let Some(last) = last.filter(|_| holding.elapsed() < hold) else {
+            drop(quiet);
+            return Ok(Fenced::TooLong);
+        };
+        // Taken by no one while it was quiet: a takeover or a lapsed lease
+        // would leave records this node's log never saw.
+        self.still_mine(job, &lock(&slot), term)?;
+        cutover()?;
+        self.splits.guards.add(&job.index.uuid, Arc::clone(guard));
+        let held_millis = u64::try_from(holding.elapsed().as_millis()).unwrap_or(u64::MAX);
+        drop(quiet);
+        Ok(Fenced::CutOver { last, held_millis })
+    }
+}
+
+impl WriterRole {
+    /// Refuses a migration step while this node's lease is not standing.
+    fn still_held(&self, job: &ShardJob<'_>) -> Result<(), String> {
+        if self.lease_standing() {
+            return Ok(());
+        }
+        // ALLOC: error path; one message.
+        Err(format!(
+            "[{}][{}]: this node's lease ran out while it was migrated",
+            job.index.name, job.shard
+        ))
+    }
+
+    /// Refuses the fence unless `held` is still this node's open slot of the
+    /// shard, at `term`, under a standing lease.
+    fn still_mine(&self, job: &ShardJob<'_>, held: &ShardSlot, term: i64) -> Result<(), String> {
+        self.still_held(job)?;
+        if held.released()
+            || held.failed()
+            || held.asleep()
+            || held.moved_to().is_some()
+            || held.term() != term
+        {
             // ALLOC: error path; one message.
             return Err(format!(
                 "[{}][{}] was let go while it was migrated",
                 job.index.name, job.shard
             ));
         }
-        // The slot's lock is let go so the tail read and the target's writes
-        // (perhaps to a shard on this node) can run; the pipeline stays quiet.
-        drop(held);
-        let last = self.migrate_tail_round(job, sink, converged)?;
-        if holding.elapsed() >= hold {
-            drop(quiet);
-            return Ok(Fenced::TooLong);
-        }
-        cutover()?;
-        lock(&slot).divert(Arc::clone(guard));
-        self.splits.guards.add(&job.index.uuid, Arc::clone(guard));
-        let held_millis = u64::try_from(holding.elapsed().as_millis()).unwrap_or(u64::MAX);
-        drop(quiet);
-        Ok(Fenced::CutOver { last, held_millis })
+        Ok(())
     }
 }

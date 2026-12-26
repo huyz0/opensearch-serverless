@@ -1,6 +1,7 @@
 //! The target's half of the source guard: the writes a cut-over
 //! migration's guard claimed are sent to its target, and the deletes the
-//! subset rule asks for after a write the source kept.
+//! subset rule asks for: in the target after a write the source kept, in
+//! the source after a subset write the target took.
 
 use oss_rest::Exception;
 use oss_writer::bulk::{
@@ -48,9 +49,25 @@ fn failed(n: usize, reason: &str) -> Vec<ItemResult> {
 
 impl WriterRole {
     /// Answers `group`'s items of `index` shard `shard` from `outcomes`,
-    /// first sending those `guard` claimed to its target, and the deletes
-    /// the subset rule asks for after the writes the source kept.
-    pub(in crate::writer) fn divert(
+    /// through the index's migration guard when it has one.
+    pub(in crate::writer) fn answer(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+        outcomes: Vec<Result<Written, Failure>>,
+    ) -> Vec<ItemResult> {
+        match self.splits.guards.get(&index.uuid) {
+            Some(guard) => self.divert(&guard, index, shard, group, outcomes),
+            None => items_of(outcomes, index, shard),
+        }
+    }
+
+    /// Answers `group`'s items from `outcomes`, first sending those `guard`
+    /// claimed to its target, and the deletes the subset rule asks for.
+    /// The rule is read without the window: an item `apply_group` routed
+    /// while it was open is followed up as it was routed.
+    fn divert(
         &self,
         guard: &Guard,
         index: &IndexInfo,
@@ -62,13 +79,12 @@ impl WriterRole {
         let mut ops: Vec<Op> = Vec::new();
         let mut places: Vec<(usize, bool)> = Vec::new();
         for (n, (item, outcome)) in group.iter().zip(&outcomes).enumerate() {
-            let a = &item.op.action;
             match outcome {
                 Err(Failure::Diverted) => {
                     ops.push(retargeted(item, guard.target()));
                     places.push((n, false));
                 }
-                Ok(_) if guard.route(a, &item.op.source) == Route::SourceAndDelete => {
+                Ok(_) if guard.rule(&item.op.action, &item.op.source) == Route::SourceAndDelete => {
                     ops.push(delete_in(item, guard.target()));
                     places.push((n, true));
                 }
@@ -84,6 +100,14 @@ impl WriterRole {
             let (Some(answer), Some(item)) = (answers.get_mut(n), group.get(n)) else {
                 continue;
             };
+            if !follow_up && status < 300 && guard.is_subset() {
+                // The id may have been the source's, out of the subset
+                // until this write: it is the target's now.
+                if let Some(failed) = self.delete_in_source(index, shard, item) {
+                    *answer = failed;
+                    continue;
+                }
+            }
             let take = !follow_up
                 // A delete the target found is the document's real answer.
                 || (item.op.action.kind == OpKind::Delete && status == 200)
@@ -94,6 +118,26 @@ impl WriterRole {
             }
         }
         answers
+    }
+
+    /// Deletes `item`'s id in the source shard; the answer when that failed.
+    fn delete_in_source(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        item: &Planned<'_>,
+    ) -> Option<ItemResult> {
+        let op = delete_in(item, &index.name);
+        let planned = Planned {
+            position: item.position,
+            op: &op,
+            id: item.id,
+        };
+        let outcomes = self.group(index, shard, std::slice::from_ref(&planned));
+        match outcomes.into_iter().next() {
+            Some(Ok(_)) => None,
+            other => items_of(other.into_iter().collect(), index, shard).pop(),
+        }
     }
 
     /// Writes `ops` through the node's bulk path: one answer an operation,
