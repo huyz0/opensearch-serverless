@@ -155,5 +155,5 @@ pub use stock_plan::{
     StockPlanError, StockRules, load as stock_load, plan as stock_plan,
 };
 pub use stock_read::{MAX_BLOB_BYTES, MAX_INDEX_N_BYTES, StockReadError, StockRepo};
-pub use stock_restore::{StockShardCopy, StockSource};
+pub use stock_restore::{Landed, StockShardCopy, StockSource};
 pub use sweep::{MARKERS_PREFIX, Sweep, Swept};

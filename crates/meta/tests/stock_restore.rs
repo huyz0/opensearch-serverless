@@ -7,8 +7,8 @@ use std::sync::Arc;
 use oss_blob::{BlobStore, ByteRange, Emulator};
 use oss_format::{FileLocation, ManifestEntry, RestoreIndex, ShardRef, StockFile, encode_manifest};
 use oss_meta::{
-    CopyBuffers, DeleteMode, DescriptorStore, RestoreError, SnapshotRestorer, StockShardCopy,
-    StockSource,
+    CopyBuffers, DeleteMode, DescriptorStore, Landed, RestoreError, SnapshotRestorer,
+    StockShardCopy, StockSource,
 };
 
 const SOURCE: &str = "src/";
@@ -238,4 +238,135 @@ fn a_name_that_is_not_a_blob_name_is_refused_before_any_read() {
     let mut bad = w.files.clone();
     bad[1].physical_name = "a/b".into();
     assert!(restore(&w, &bad, 16).is_err());
+}
+
+fn land_with(
+    w: &World,
+    files: &[StockFile],
+    keep_going: &dyn Fn() -> bool,
+) -> Result<Landed, RestoreError> {
+    let from = StockSource {
+        store: &*w.src,
+        prefix: SOURCE,
+    };
+    let copy = StockShardCopy {
+        index_id: "IDX",
+        shard: 0,
+        files,
+    };
+    let (mut r, mut wr) = (vec![0u8; 4096], vec![0u8; 4096]);
+    SnapshotRestorer::new(Arc::clone(&w.dst), "").land_stock_shard(
+        &from,
+        &copy,
+        ("logs2", "NEW"),
+        &mut CopyBuffers {
+            read: &mut r,
+            write: &mut wr,
+        },
+        keep_going,
+    )
+}
+
+fn land(w: &World, files: &[StockFile]) -> Result<Landed, RestoreError> {
+    land_with(w, files, &|| true)
+}
+
+fn manifest_key() -> String {
+    ShardRef {
+        index: "logs2",
+        uuid: "NEW",
+        shard: 0,
+    }
+    .manifest_key("")
+    .unwrap()
+}
+
+#[test]
+fn a_shard_lands_once_without_a_descriptor_and_a_second_landing_copies_nothing() {
+    let w = world();
+    assert_eq!(land(&w, &w.files).unwrap(), Landed::Copied);
+    assert_eq!(read(&*w.dst, &key_of("_0.cfs")), w.big);
+    assert!(
+        !read(&*w.dst, &manifest_key()).is_empty(),
+        "the manifest landed"
+    );
+    // The second landing reads the manifest and nothing else: with the
+    // source's chunks gone, a copy would fail.
+    let key = format!("{SOURCE}indices/IDX/0/__big.part0");
+    w.src.delete(&key).unwrap();
+    assert_eq!(land(&w, &w.files).unwrap(), Landed::Already);
+}
+
+#[test]
+fn a_manifest_that_is_not_this_snapshots_is_a_conflict_and_nothing_is_copied() {
+    let w = world();
+    // Another commit of the same uuid and shard: a closed index a stock
+    // restore reuses, or a writer that published since.
+    assert_eq!(land(&w, &w.files[1..]).unwrap(), Landed::Copied);
+    let before = read(&*w.dst, &manifest_key());
+    assert!(matches!(
+        land(&w, &w.files),
+        Err(RestoreError::Conflict { shard: 0 })
+    ));
+    assert_eq!(
+        read(&*w.dst, &manifest_key()),
+        before,
+        "the manifest is kept"
+    );
+    assert!(
+        w.dst
+            .get(
+                &key_of("_0.cfs"),
+                ByteRange::Full,
+                &mut [0u8; 64],
+                &mut |_: &[u8]| Ok(())
+            )
+            .is_err(),
+        "no file was copied"
+    );
+}
+
+#[test]
+fn a_landing_whose_file_fails_its_check_lands_no_manifest() {
+    let w = world();
+    let mut sum = w.files.clone();
+    sum[1].checksum = "zzzzzz".into();
+    assert!(land(&w, &sum).is_err());
+    // Nothing landed, so a good copy afterwards copies.
+    assert_eq!(land(&w, &w.files).unwrap(), Landed::Copied);
+}
+
+#[test]
+fn a_landing_told_to_stop_lands_no_manifest() {
+    let w = world();
+    let asked = std::cell::Cell::new(0);
+    let stop_after_two = || {
+        asked.set(asked.get() + 1);
+        asked.get() <= 2
+    };
+    assert!(matches!(
+        land_with(&w, &w.files, &stop_after_two),
+        Err(RestoreError::Cancelled)
+    ));
+    assert_eq!(asked.get(), 3, "asked before each file");
+    assert!(
+        w.dst
+            .get(
+                &manifest_key(),
+                ByteRange::Full,
+                &mut [0u8; 64],
+                &mut |_: &[u8]| Ok(())
+            )
+            .is_err(),
+        "no manifest landed"
+    );
+    // Stopped before the manifest, after every file.
+    let w = world();
+    let asked = std::cell::Cell::new(0);
+    let stop_at_the_manifest = || {
+        asked.set(asked.get() + 1);
+        asked.get() <= 3
+    };
+    assert!(land_with(&w, &w.files, &stop_at_the_manifest).is_err());
+    assert_eq!(land(&w, &w.files).unwrap(), Landed::Copied);
 }

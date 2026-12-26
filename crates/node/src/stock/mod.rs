@@ -246,7 +246,31 @@ fn open_bucket(
     let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)))
         .map_err(|e| format!("the writers: {e}"))?;
     let lease = bucket.lease(writers.releaser(), holding);
-    later.set(Arc::new(writers));
+    let snapshots = &data.snapshots;
+    let sources = data_plane::Sources {
+        roots: oss_blob::SourceRoots::parse(&snapshots.stock_fs_roots, &snapshots.stock_s3_roots),
+        s3: crate::boot::config::snapshots::source_s3(&data.store)
+            .map(|s3| (s3, data.base.clone())),
+    };
+    let restorer = bucket
+        .registers
+        .snapshot_restorer(Arc::clone(&bucket.store), &data.base);
+    let applied = Arc::clone(committed);
+    let still_there: data_plane::StillThere = Arc::new(move |uuid: &str| {
+        applied.get().is_none_or(|state| {
+            state
+                .metadata
+                .indices
+                .iter()
+                .any(|(_, index)| index.settings.get("index.uuid") == Some(uuid))
+        })
+    });
+    later.set(Arc::new(data_plane::Restoring::new(
+        Arc::new(writers),
+        restorer,
+        sources,
+        still_there,
+    )));
     let tick = lease.tick();
     let fence = data_plane::Fence::start(
         config.id.clone(),

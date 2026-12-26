@@ -24,6 +24,14 @@ pub(crate) trait Engine: Send + Sync {
     /// Why the copy cannot be opened, the reason its failure report names.
     fn open(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String>;
 
+    /// Readies `assigned` before it opens, as copying a snapshot's files
+    /// into the bucket does: asked before each [`Engine::open`], on the
+    /// data plane's thread, so it never blocks. Ready by default; a
+    /// wrapping engine forwards it.
+    fn prepare(&self, _: &ClusterState, _: &Assigned) -> Prepared {
+        Prepared::Ready
+    }
+
     /// Makes the replica held of `assigned`'s shard its primary.
     ///
     /// # Errors
@@ -89,6 +97,17 @@ pub(crate) trait Engine: Send + Sync {
     ) -> Result<CommonStats, RemoteException>;
 }
 
+/// Whether a copy assigned here may open now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Prepared {
+    /// It may.
+    Ready,
+    /// Not yet: the copy is planned again later, and nothing is reported.
+    Pending,
+    /// Never: the reason its failure report names.
+    Failed(String),
+}
+
 /// The engine of a member that opens no object store: every copy assigned
 /// here fails by name. A member advertises no data role, so the manager
 /// places no copy on it; this is the safety net if one is placed anyway.
@@ -151,6 +170,10 @@ impl Later {
 impl Engine for Later {
     fn open(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
         self.engine().open(state, assigned)
+    }
+
+    fn prepare(&self, state: &ClusterState, assigned: &Assigned) -> Prepared {
+        self.engine().prepare(state, assigned)
     }
 
     fn promote(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {

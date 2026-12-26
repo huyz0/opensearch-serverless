@@ -43,6 +43,9 @@ def opensearch_yml(i, nodes, node_dir, recording, bundle, certs=None, https=Fals
         f"node.name: {node_name(i)}",
         f"path.data: {node_dir / 'data'}",
         f"path.logs: {node_dir / 'logs'}",
+        # One shared snapshot directory, so a snapshot taken on any node
+        # restores on any other, Rust members included.
+        f"path.repo: [\"{node_dir.parent / 'repo'}\"]",
         "network.host: 127.0.0.1",
         f"http.port: {HTTP_BASE + i}",
         f"transport.port: {TRANSPORT_BASE + i}",
@@ -121,6 +124,10 @@ def start(home, root, nodes, recording, bundle, pids, certs=None, https=()):
     own, appending each pid to `pids` as soon as it runs: `bin/opensearch`
     execs the JVM, so the pid is the node's, known before it writes a pid file.
     The nodes in `https` serve HTTPS (security only)."""
+    repo = root / "repo"
+    repo.mkdir(exist_ok=True)
+    if os.geteuid() == 0:
+        os.chown(repo, 65534, 65534)
     for i in range(nodes):
         node_dir = write_node(home, root, i, nodes, recording, bundle, certs, i in https)
         pids.append(launch(home, node_dir))

@@ -77,7 +77,7 @@ def wait(what, check, deadline_s):
 
 
 class Member:
-    def __init__(self, binary, name, port, root, log_dir):
+    def __init__(self, binary, name, port, root, log_dir, extra=None):
         # A member serving ebs keeps its copies on its own disk.
         copies = tempfile.mkdtemp(prefix=f"stock-copies-{name}-")
         atexit.register(shutil.rmtree, copies, True)
@@ -95,9 +95,10 @@ class Member:
             "OSS_FS_ROOT": root,
             "OSS_LOCAL_COPY_DIR": copies,
             "OSS_LOCAL_COPY_BYTES": str(1 << 30),
+            **(extra or {}),
         }
         self.name = name
-        self.log = open(Path(log_dir) / f"{name}.log", "w")
+        self.log = open(Path(log_dir) / f"{name}.log", "a")
         self.proc = subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL, stderr=self.log)
 
     def kill(self):

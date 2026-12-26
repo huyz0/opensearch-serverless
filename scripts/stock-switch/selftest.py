@@ -107,6 +107,35 @@ def body():
     check("routing default", unsplit["settings"]["index.number_of_routing_shards"], 2)
 
 
+def restore():
+    check("via snapshot needs a repository",
+          len(switch.plan_refusals(source(), None, True, None, False, "snapshot")), 2)
+    check("via snapshot", switch.plan_refusals(source(), None, True, "repo", False, "snapshot"), [])
+    src = source({"index.blocks.write": "true", "index.routing.allocation.include._name": "n1",
+                  switch.MARKER: "true", "index.refresh_interval": "5s"})
+    body = switch.restore_body(src, "logs", "logs-hybrid")
+    check("renamed", (body["indices"], body["rename_pattern"], body["rename_replacement"]),
+          ("logs", "(.+)", "logs-hybrid"))
+    check("ignored", body["ignore_index_settings"],
+          ["index.blocks.write", "index.routing.allocation.include._name"])
+    check("marked", body["index_settings"][switch.MARKER], "true")
+    check("the switch's own block, read before it was set",
+          switch.restore_body(source(), "logs", "t")["ignore_index_settings"], ["index.blocks.write"])
+    check("no aliases or global state", (body["include_aliases"], body["include_global_state"]), (False, False))
+    check("dollar escaped", switch.restore_body(src, "a", "b$1")["rename_replacement"], "b\\$1")
+    check("one snapshot a source", switch.snapshot_name("Logs", "AbC"), "switch-logs-abc")
+    mapping = {"_meta": {"team": "x"}, "properties": {"o": {"dynamic": "true", "properties": {
+        "p": {"dynamic": "runtime", "properties": {}}}}, "k": {"type": "keyword"}}}
+    marked = switch.marked_mapping({"mappings": mapping}, "logs", "u1", "false", True)
+    check("meta kept and recorded", marked["_meta"],
+          {"team": "x", switch.META: {"from": "logs", "from_uuid": "u1", "source_was_blocked": True}})
+    check("dynamic set", (marked["dynamic"], marked["properties"]["o"]["dynamic"],
+                          marked["properties"]["o"]["properties"]["p"]["dynamic"]), ("false", "false", "false"))
+    check("source mapping untouched", mapping["properties"]["o"]["dynamic"], "true")
+    plain = switch.marked_mapping({"mappings": {"properties": {"k": {"type": "keyword"}}}}, "l", "u", None, False)
+    check("no dynamic asked", sorted(plain), ["_meta"])
+
+
 def flip():
     aliases = {"w": {"is_write_index": True}, "f": {"filter": {"term": {"k": "a"}}, "index_routing": "1",
                                                      "search_routing": "1,2"}}
@@ -133,6 +162,7 @@ def compare():
 def main():
     refusals()
     plan_refusals()
+    restore()
     templates()
     body()
     flip()

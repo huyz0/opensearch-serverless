@@ -1,6 +1,7 @@
 """What switch.py decides without asking the cluster: which sources it
-refuses, the target's create body, the alias flip and the sample
-comparison (docs/specs/stock-switch). Tested offline by selftest.py."""
+refuses, the target's create or restore body, the alias flip and the
+sample comparison (docs/specs/stock-switch). Tested offline by
+selftest.py."""
 import fnmatch
 import json
 
@@ -21,6 +22,12 @@ OWN = ("index.creation_date", "index.uuid", "index.version.", "index.provided_na
        "index.routing.allocation.", "index.blocks.write", "index.replication.type",
        "index.number_of_routing_shards", "index.unassigned.node_left.delayed_timeout",
        "index.history.uuid", "index.resize.", "index.shrink.", "index.split.")
+# Source settings a restore into the target leaves out: a write block the
+# switch set, and allocation filters that would keep it off the members.
+RESTORE_IGNORED = ("index.blocks.", "index.routing.allocation.", "index.replication.type")
+# The settings that make a restored index a hybrid one on the members.
+HYBRID = {MARKER: "true", "index.auto_expand_replicas": "0-all",
+          "index.unassigned.node_left.delayed_timeout": "0"}
 # Settings whose meaning the target would lose: the source is refused.
 REFUSED = {
     "index.sort.": "an index sort (the hybrid writer does not sort segments)",
@@ -94,9 +101,11 @@ def refusals(name, src, state, plugins, members, dynamic):
     return why
 
 
-def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip):
+def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip, via="reindex"):
     """Why the run as asked cannot be done: refusals of the options, not of the index."""
     why = []
+    if via == "snapshot" and not snapshot_repo:
+        why.append("--via snapshot restores from a snapshot: pass --snapshot-repo")
     if dynamic == "strict" and any(dynamic_objects(src.get("mappings", {}), off=True)):
         why.append("--dynamic strict with objects mapped dynamic: false (their unmapped fields would fail the copy:"
                    " pass --dynamic false)")
@@ -129,17 +138,68 @@ def target_body(src, state, src_name, src_uuid, dynamic, blocked):
     kept.update({
         "index.number_of_shards": shards,
         "index.number_of_routing_shards": int(state.get("routing_num_shards", shards)),
-        "index.auto_expand_replicas": "0-all",
-        "index.unassigned.node_left.delayed_timeout": "0",
-        MARKER: "true",
+        **HYBRID,
     })
     mapping = json.loads(json.dumps(src.get("mappings", {})))
     if dynamic is not None:
         mapping["dynamic"] = dynamic
         strip_dynamic(mapping.get("properties") or {})
     meta = mapping.setdefault("_meta", {})
-    meta[META] = {"from": src_name, "from_uuid": src_uuid, "source_was_blocked": blocked}
+    meta[META] = record(src_name, src_uuid, blocked)
     return {"settings": kept, "mappings": mapping}, dropped
+
+
+def record(src_name, src_uuid, blocked):
+    """What the target's `_meta.serverless_switch` holds."""
+    return {"from": src_name, "from_uuid": src_uuid, "source_was_blocked": blocked}
+
+
+def snapshot_name(src_name, src_uuid):
+    """The snapshot a `--via snapshot` run restores from: one a source
+    incarnation, so a resumed run finds it."""
+    return f"switch-{src_name}-{src_uuid}".lower()
+
+
+def restore_body(src, src_name, target):
+    """The `_restore` body making `target` from the snapshot of `src_name`."""
+    settings = src.get("settings", {})
+    return {
+        "indices": src_name,
+        "rename_pattern": "(.+)",
+        "rename_replacement": target.replace("$", "\\$"),
+        "include_aliases": False,
+        "include_global_state": False,
+        "index_settings": dict(HYBRID),
+        # The snapshot is taken after the block, which `src` may predate.
+        "ignore_index_settings": sorted({k for k in settings if starts(k, RESTORE_IGNORED) and k not in HYBRID}
+                                        | {"index.blocks.write"}),
+    }
+
+
+def marked_mapping(src, src_name, src_uuid, dynamic, blocked):
+    """The `_mapping` update recording a restored target as this tool's, with
+    the `--dynamic` choice applied as the create body applies it."""
+    mapping = src.get("mappings", {})
+    meta = json.loads(json.dumps(mapping.get("_meta", {})))
+    meta[META] = record(src_name, src_uuid, blocked)
+    body = {"_meta": meta}
+    if dynamic is not None:
+        body["dynamic"] = dynamic
+        properties = json.loads(json.dumps(mapping.get("properties") or {}))
+        if set_dynamic(properties, dynamic):
+            body["properties"] = properties
+    return body
+
+
+def set_dynamic(properties, value):
+    """Sets `value` on every object mapped dynamic true or runtime: whether any was."""
+    changed = False
+    for field in properties.values():
+        if str(field.get("dynamic", "")).lower() in ("true", "runtime"):
+            field["dynamic"] = value
+            changed = True
+        changed |= set_dynamic(field.get("properties") or {}, value)
+    return changed
 
 
 def strip_dynamic(properties):

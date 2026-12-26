@@ -12,7 +12,7 @@ use oss_transport::version::WireVersion;
 
 use super::super::committed::Committed;
 use super::super::shard_actions::Shards;
-use super::engine::{Engine, Held, NO_BUCKET, NoBucket};
+use super::engine::{Engine, Held, NO_BUCKET, NoBucket, Prepared};
 use super::plan::{DEMOTED, Ledger, MISSING, OPEN_FAILED, RELOCATION, UPDATE_FAILED};
 use super::report::{FAILURE, Reporter, STARTED};
 use super::support::{INDEX, Recorder, Scripted, routing, test_state};
@@ -63,6 +63,40 @@ fn with_copies(mut state: ClusterState, copies: Vec<ShardRouting>) -> ClusterSta
     );
     state.routing_table.indices.insert(INDEX.to_owned(), index);
     state
+}
+
+#[test]
+fn a_copy_still_preparing_is_neither_opened_nor_reported_until_it_is_ready_or_failed() {
+    let (plane, engine, reporter) = plane();
+    let state = test_state(20, "rust-1", &[(0, true, state::INITIALIZING, "a0")]);
+    *engine.prepared.lock().unwrap() = Some(Prepared::Pending);
+    assert!(!plane.apply(&state), "a pending copy is planned again");
+    assert!(calls(&engine).is_empty());
+    assert!(reporter.take().is_empty());
+    assert!(held(&plane).copy(&plane_shard(&state)).is_none());
+    *engine.prepared.lock().unwrap() = None;
+    assert!(plane.apply(&state));
+    assert_eq!(calls(&engine), vec!["open 0 true a0"]);
+    assert_eq!(reporter.take()[0].1, STARTED);
+    let (plane, engine, reporter) = super::tests::plane();
+    *engine.prepared.lock().unwrap() = Some(Prepared::Failed("no files".to_owned()));
+    assert!(plane.apply(&state));
+    assert!(calls(&engine).is_empty(), "a failed copy is never opened");
+    let sent = reporter.take();
+    assert_eq!(sent[0].1, FAILURE);
+    let entry = failed(&sent[0].2);
+    assert_eq!(entry.message, OPEN_FAILED);
+}
+
+fn plane_shard(state: &ClusterState) -> oss_stock_wire::shard::ShardId {
+    Ledger::default()
+        .plan(state, "rust-1")
+        .into_iter()
+        .find_map(|s| match s {
+            super::plan::Step::Open(a) => Some(a.shard),
+            _ => None,
+        })
+        .unwrap()
 }
 
 #[test]

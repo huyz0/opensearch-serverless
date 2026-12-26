@@ -15,7 +15,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::node::DiscoveryNode;
 use oss_transport::version::WireVersion;
 
-use super::engine::Engine;
+use super::engine::{Engine, Prepared};
 use super::plan::Assigned;
 use super::report::Reporter;
 
@@ -100,6 +100,8 @@ pub(crate) struct Scripted {
     pub(crate) calls: Mutex<Vec<String>>,
     /// What [`Engine::writes`] answers.
     pub(crate) writes: Mutex<Option<bool>>,
+    /// What [`Engine::prepare`] answers; ready when unset.
+    pub(crate) prepared: Mutex<Option<Prepared>>,
 }
 
 impl Scripted {
@@ -109,6 +111,14 @@ impl Scripted {
 }
 
 impl Engine for Scripted {
+    fn prepare(&self, _: &ClusterState, _: &Assigned) -> Prepared {
+        self.prepared
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(Prepared::Ready)
+    }
+
     fn open(&self, _: &ClusterState, a: &Assigned) -> Result<(), String> {
         self.log(format!(
             "open {} {} {}",
