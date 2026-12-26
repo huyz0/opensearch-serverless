@@ -1582,7 +1582,7 @@ src/stock/data_plane/writers_stats_tests.rs	new		tests of a stock member's copy 
 src/stock/data_plane/writers_open_tests.rs	new		tests of the copies a stock member's engine refuses to open, by name
 src/stock/data_plane/zones.rs	new		why an ebs copy does not open on a stock member: fewer than three zones serving ebs, or no quorum log; Java has no ebs mode
 src/stock/data_plane/zones_tests.rs	new		tests of the ebs zone check: zones counted, attribute from awareness, Java nodes left out
-src/stock/data_plane/signed.rs	new		the signed serverless actions a stock member serving ebs answers (its quorum log replica, on its own lane); Java has no ebs mode
+src/stock/data_plane/signed.rs	new		the signed serverless actions a stock member serving ebs answers (its quorum log replica, copy confirmations and peer reads, on their own lanes); Java has no ebs mode
 src/stock/data_plane/signed_tests.rs	new		tests of the member's replica over its stock transport: signed writers answered, another secret refused
 src/stock/data_plane/fence.rs	new		when a stock member renews its bucket node lease: only while it follows a manager whose applied state lists it; lets go of its shards otherwise
 src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only while listed and following, let go once, revoked leases
@@ -1600,3 +1600,6 @@ src/stock/rest/create_tests.rs	new		tests of the create: what is read, the rewri
 src/stock/rest/routing_tests.rs	new		tests of which requests are answered here and which are forwarded
 src/search_shard_action/convert_text.rs	new		a forwarded match and the other full-text and pattern queries as the JSON the reader parses
 src/search_shard_action/convert_text_tests.rs	new		tests of the recorded full-text and pattern queries as the reader runs them
+src/stock/data_plane/ebs.rs	new		what a stock member serving ebs runs beside its writers: quorum log writer and takeover reader, copy gates, holder and holdings, peer reads, GC; Java has no ebs mode
+src/stock/data_plane/writers_ebs_tests.rs	new		tests of an ebs index on members in three zones: quorum log acks, copies on member disks, a promoted member reads every write
+src/stock/data_plane/writers_hold.rs	new		how a stock member opens a copy: the applied index projected, and a primary held, its head taken from a departed member

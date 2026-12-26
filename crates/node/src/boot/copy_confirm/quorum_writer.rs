@@ -33,7 +33,7 @@ const PEER_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// What the quorum committer shares with the S3 one, taken where the S3
 /// one is built: the node's log names, the shard admission over heads,
 /// and how windows form.
-pub(in crate::boot) struct WriterParts {
+pub(crate) struct WriterParts {
     log: NodeLogStore,
     admission: HeadAdmission,
     config: CommitterConfig,
@@ -43,7 +43,7 @@ pub(in crate::boot) struct WriterParts {
 
 impl WriterParts {
     /// The parts, on a node whose configuration writes the quorum log.
-    pub(in crate::boot) fn of(
+    pub(crate) fn of(
         config: &NodeConfig,
         log: &NodeLogStore,
         (heads, names, ephemeral): (&Arc<ShardHeadStore>, &Arc<ShardNames>, &str),
@@ -65,7 +65,7 @@ impl WriterParts {
     }
 
     /// These parts, giving the takeover's `predecessors` a quorum reader.
-    pub(in crate::boot) fn reading(mut self, predecessors: Arc<Predecessors>) -> Self {
+    pub(crate) fn reading(mut self, predecessors: Arc<Predecessors>) -> Self {
         self.predecessors = Some(predecessors);
         self
     }
@@ -73,10 +73,10 @@ impl WriterParts {
 
 /// Where the closer of a gone node's epochs goes, on a node with the route.
 #[cfg(all(feature = "reader", feature = "writer"))]
-pub(super) type ForceSlot = crate::quorum_peer::force::ForceSlot;
+pub(crate) type ForceSlot = crate::quorum_peer::force::ForceSlot;
 /// No route on a node without both roles.
 #[cfg(not(all(feature = "reader", feature = "writer")))]
-pub(super) type ForceSlot = ();
+pub(crate) type ForceSlot = ();
 
 /// The node's replica, once its slot opened.
 struct Own(Arc<ReplicaSlot>);
@@ -89,7 +89,7 @@ impl OwnCopy for Own {
 
 /// Gives `role` its quorum log committer, from `parts`; the committer,
 /// for the node's upkeep thread.
-pub(super) fn install(
+pub(crate) fn install(
     parts: WriterParts,
     slot: &Arc<ReplicaSlot>,
     (role, budget): (&crate::writer::WriterRole, &oss_mem::MemoryBudget),

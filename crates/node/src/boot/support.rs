@@ -122,7 +122,7 @@ pub(super) fn tombstone_pass(
 
 /// The leases this node holds, for the forwarder.
 #[derive(Clone)]
-pub(super) struct Held(pub(super) Arc<Membership>);
+pub(crate) struct Held(pub(crate) Arc<Membership>);
 
 impl Leases for Held {
     fn current(&self) -> Arc<[NodeLease]> {
@@ -438,6 +438,13 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
         crate::lifecycle::Readiness::new()
     };
     let readiness = readiness.stamping_ramp(config.reader_ramp.max > 0);
+    mark_disk(&readiness, config);
+    readiness
+}
+
+/// Watches the node's local-copy disk through a mark beside its copies,
+/// when it keeps any, so `readiness` sees the disk lost.
+pub(crate) fn mark_disk(readiness: &crate::lifecycle::Readiness, config: &NodeConfig) {
     if let Some(copies) = &config.local_copy {
         match crate::lifecycle::disk_mark::DiskMark::claim(&copies.dir) {
             Ok(mark) => {
@@ -450,7 +457,6 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
             ),
         }
     }
-    readiness
 }
 
 pub(crate) use super::limits::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};

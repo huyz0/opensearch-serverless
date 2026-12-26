@@ -207,7 +207,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         (Some(data), Some(store)) => Some(open_bucket(
             config,
             (data, store),
-            (&server, signed.as_ref()),
+            (&server, signed.as_ref().map(|signed| (signed, &client))),
             (&committed, &later),
         )?),
         _ => None,
@@ -261,7 +261,10 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
 fn open_bucket(
     config: &MemberConfig,
     (data, store): (&Arc<crate::boot::NodeConfig>, Arc<dyn oss_blob::BlobStore>),
-    (server, signed): (&Server, Option<&data_plane::Signed>),
+    (server, signing): (
+        &Server,
+        Option<(&data_plane::Signed, &Arc<oss_transport::client::Client>)>,
+    ),
     (committed, later): (&Arc<committed::Committed>, &data_plane::Later),
 ) -> Result<(data_plane::Fence, data_plane::Bucket), String> {
     let advertise = server.address().to_string();
@@ -269,11 +272,12 @@ fn open_bucket(
         .map_err(|e| format!("the bucket: {e}"))?;
     let holding = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let gate = shard_actions::cluster_growth::gate(committed);
-    let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)))
+    let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)), signing)
         .map_err(|e| format!("the writers: {e}"))?;
     let mut lease = bucket.lease(writers.releaser(), holding);
-    if let Some(signed) = signed {
-        signed.keep(data, (&bucket.registers, &bucket.store))?;
+    if let Some((signed, _)) = signing {
+        let committer = writers.quorum_committer();
+        signed.keep(data, (&bucket.registers, &bucket.store), committer)?;
         lease = lease.advertising(Arc::clone(&signed.replica));
     }
     let snapshots = &data.snapshots;

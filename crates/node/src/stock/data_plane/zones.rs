@@ -1,8 +1,9 @@
 //! Whether an `ebs` copy may open on a stock member. An ebs index keeps its
 //! writes on a quorum log whose epochs span three zones; with two it runs
 //! permanently degraded, so a stock member asks for Rust nodes serving
-//! `ebs` in three zones, read from the applied state's nodes. A stock
-//! member runs no quorum log yet, so every ebs copy is refused for now.
+//! `ebs` in three zones, read from the applied state's nodes, when an ebs
+//! index is created. A member that runs no quorum log refuses every ebs
+//! copy.
 
 use std::collections::BTreeSet;
 
@@ -73,9 +74,23 @@ pub(crate) fn zone_shortfall(state: &ClusterState) -> Option<String> {
     ))
 }
 
-/// Why an ebs copy does not open under `state`.
+/// Why an ebs copy does not open under `state` on a member that runs the
+/// quorum log, if it does not: the zones its epochs span are the members'
+/// leases' `zone`, so the cluster's awareness must name that attribute.
+pub(crate) fn attribute_refusal(state: &ClusterState) -> Option<String> {
+    let attribute = zone_attribute(state);
+    (attribute != DEFAULT_ATTRIBUTE).then(|| {
+        format!(
+            "an ebs index's copies span the zones Rust members name in node attribute \
+             [{DEFAULT_ATTRIBUTE}], but the cluster's awareness names [{attribute}]"
+        )
+    })
+}
+
+/// Why an ebs copy does not open under `state` on a member that runs no
+/// quorum log.
 pub(crate) fn ebs_refusal(state: &ClusterState) -> String {
-    const NO_LOG: &str = "ebs copies do not open on a stock member yet: it runs no quorum log";
+    const NO_LOG: &str = "ebs copies do not open on this stock member: it runs no quorum log";
     match zone_shortfall(state) {
         Some(short) => format!("{short}; and {NO_LOG}"),
         None => NO_LOG.to_owned(),

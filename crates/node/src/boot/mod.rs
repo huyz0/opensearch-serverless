@@ -31,7 +31,7 @@ mod pack_collect;
 pub mod persisted;
 mod placement;
 mod provider;
-mod push_wiring;
+pub(crate) mod push_wiring;
 mod reaping;
 pub(crate) mod renew;
 mod retire;

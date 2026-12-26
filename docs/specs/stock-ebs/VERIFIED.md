@@ -18,3 +18,14 @@
 - AC-7: `each_renewal_reports_whether_the_replica_takes_appends` (crates/node/src/stock/data_plane/bucket_tests.rs) passes; seen red with the renewal not reporting the replica.
 - AC-8: `an_ebs_members_replica_answers_on_its_transport_and_reopens_after_a_stop` (crates/node/src/stock/ebs_member_tests.rs) passes; seen red with the member dropping its replica at start.
 - AC-5 (slice 2): `scripts/tree-checks.sh` passes; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` is clean; `cargo test -p oss-node --all-features --lib -- stock boot::` passes (703 before the review fixes; `-- stock:: boot::` 671 after).
+
+## Slice 3
+
+2026-12-26, on the branch of its PR, with `cargo test -p oss-node --all-features --lib` filtered to the named tests, and `cargo test -p oss-cluster --test leases`.
+
+- AC-9: `an_ebs_primary_acknowledges_on_the_quorum_log_and_a_promoted_member_reads_every_write` (crates/node/src/stock/data_plane/writers_ebs_tests.rs) passes; seen red with the holder not started (the open is refused: no keeper), and, before the head store's change, with the promotion refused (`is owned by node [member-1]`) for the claim's lifetime.
+- AC-10: `a_member_running_the_quorum_log_refuses_ebs_only_when_awareness_names_another_attribute` (crates/node/src/stock/data_plane/zones_tests.rs) passes; seen red with the check inverted.
+- AC-11: `a_member_whose_copy_disk_is_lost_names_no_search_role_at_its_next_renewal` (crates/node/src/stock/data_plane/bucket_tests.rs) passes; seen red with the renewal not looking at the disk mark.
+- AC-12: `an_unnamed_take_declines_a_revoked_owners_head_for_the_named_take` (crates/cluster/tests/leases/unnamed_heads.rs) passes; seen red before the change. The other 248 tests of that binary pass.
+- Serverless ebs takeover suites after the head-store change: `cargo test -p oss-node --all-features --test ebs_takeover_boot --test ebs_quorum_writer_boot --test ebs_zone_loss_boot --test ebs_quorum_roll_boot --test takeover_budgets` pass (3, 4, 4, 1, 1).
+- AC-6 (slice 3): `a_members_replica_answers_signed_writers_and_refuses_others` checks the peer reads' and confirmations' lanes and handlers too.
