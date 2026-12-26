@@ -127,6 +127,11 @@ impl Placement {
         !self.modes.is_empty()
     }
 
+    /// Whether this member serves the storage mode named `mode`.
+    pub(crate) fn serves_mode(&self, mode: &str) -> bool {
+        self.modes.contains(&mode)
+    }
+
     /// Describes this member as it joins: with no mode, no role and no
     /// attribute; else the `data` role, its attributes and the storage
     /// attributes.

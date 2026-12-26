@@ -18,6 +18,7 @@ use oss_transport::version::WireVersion;
 
 use super::super::super::catalog::marker::Storage;
 use super::super::super::committed::Committed;
+use super::super::super::placement::Placement;
 use super::super::engine::Engine;
 use super::super::support::{INDEX, Scripted, test_state};
 
@@ -77,8 +78,14 @@ fn shard(state: &ClusterState, id: i32) -> ShardId {
     }
 }
 
-/// The gateway handlers over `state` and an engine that answers `writes`.
+/// The gateway handlers of a hybrid member over `state` and an engine
+/// that answers `writes`.
 fn handlers(state: Option<ClusterState>, writes: Option<bool>) -> Handlers {
+    serving("hybrid", state, writes)
+}
+
+/// As [`handlers`], for a member serving `modes`.
+fn serving(modes: &str, state: Option<ClusterState>, writes: Option<bool>) -> Handlers {
     let committed = Arc::new(Committed::default());
     if let Some(state) = state {
         committed.applied(Arc::new(state));
@@ -87,7 +94,13 @@ fn handlers(state: Option<ClusterState>, writes: Option<bool>) -> Handlers {
     *engine.writes.lock().unwrap() = writes;
     let engine: Arc<dyn Engine> = Arc::new(engine);
     let mut handlers = Handlers::new();
-    super::add(&mut handlers, &local("rust-1"), &committed, &engine);
+    let placement = Placement::parse(modes, "").unwrap();
+    super::add(
+        &mut handlers,
+        (&local("rust-1"), &placement),
+        &committed,
+        &engine,
+    );
     handlers
 }
 
@@ -166,6 +179,31 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
         std::slice::from_ref(&s0),
     );
     assert_eq!(answer.shards, vec![(s0.clone(), Some(holds("x9", false)))]);
+    // While the manager recovers the state no copy is routed, and a
+    // shard unassigned has none here: the first in-sync id is answered.
+    let mut recovering = marked(&["x9", "a0"]);
+    recovering.routing_table.indices.remove(INDEX);
+    let answer = started(
+        &handlers(Some(recovering), Some(true)),
+        std::slice::from_ref(&s0),
+    );
+    assert_eq!(answer.shards, vec![(s0.clone(), Some(holds("x9", true)))]);
+    let mut unassigned = marked(&["x9", "a0"]);
+    let mut table = unassigned.routing_table.indices.remove(INDEX).unwrap();
+    let mut copies = table.shards.get(&0).unwrap().clone();
+    for copy in &mut copies.shards {
+        copy.current_node_id = None;
+    }
+    table.shards.insert(0, copies);
+    unassigned
+        .routing_table
+        .indices
+        .insert(INDEX.to_owned(), table);
+    let answer = started(
+        &handlers(Some(unassigned), Some(false)),
+        std::slice::from_ref(&s0),
+    );
+    assert_eq!(answer.shards, vec![(s0.clone(), Some(holds("x9", false)))]);
     // The one-shard form answers the same.
     let state = marked(&["x9", "a0"]);
     let bytes = ask(
@@ -183,10 +221,10 @@ fn what_the_member_cannot_open_is_answered_as_held_nowhere() {
     let nothing = Some(GatewayStartedShard::default());
     let state = marked(&["a0"]);
     let s0 = shard(&state, 0);
-    // An engine that opens no copy; no applied state.
+    // An engine that opens no copy; a member serving ebs only.
     for handlers in [
         handlers(Some(state.clone()), None),
-        handlers(None, Some(true)),
+        serving("ebs", Some(state.clone()), Some(true)),
     ] {
         assert_eq!(
             started(&handlers, std::slice::from_ref(&s0)).shards,
@@ -246,6 +284,33 @@ fn each_shard_is_answered_once_and_every_store_listing_is_empty() {
     let listing = NodeStoreFilesMetadata::read(&mut Input::new(&bytes)).unwrap();
     assert_eq!(listing.store.shard, s0);
     assert!(listing.store.snapshot.files.is_empty());
+}
+
+#[test]
+fn a_member_whose_state_may_be_behind_refuses_so_it_is_asked_again() {
+    let state = marked(&["a0"]);
+    let s0 = shard(&state, 0);
+    let mut without = state.clone();
+    without.metadata.indices.remove(INDEX);
+    for (state, why) in [
+        (None, "applied no cluster state"),
+        (Some(without), "metadata of [logs]"),
+    ] {
+        let handlers = handlers(state, Some(true));
+        let refused = ask(
+            &handlers,
+            actions::STARTED_SHARDS_BATCH,
+            &batch(std::slice::from_ref(&s0)),
+        )
+        .unwrap_err();
+        assert!(
+            refused.message.as_deref().unwrap().contains(why),
+            "{refused:?}"
+        );
+        assert!(ask(&handlers, actions::STARTED_SHARDS, &one(&s0)).is_err());
+        // The store listing needs no state.
+        assert!(ask(&handlers, actions::SHARD_STORE, &one(&s0)).is_ok());
+    }
 }
 
 #[test]

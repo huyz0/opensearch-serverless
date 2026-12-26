@@ -1,18 +1,20 @@
 //! The gateway allocator's questions to a member: which copy of a shard it
-//! holds, and what files (spec `docs/specs/stock-shard-lifecycle`, part
-//! 2b-4).
+//! holds, and what files (spec `docs/specs/stock-shard-lifecycle`).
 //!
 //! A `hybrid` or `ebs` copy lives in the bucket, not on a member's disk, so
-//! a member whose engine opens copies holds every in-sync copy alike: for a
-//! marked index it answers the in-sync allocation id routed to it, else
-//! the first in-sync id of the applied state, primary when its writer
-//! holds the shard now, so the manager puts a primary back where its head
-//! already is. A member that opens no copy, an index the state does not
-//! mark, another incarnation of the name, or a shard with no in-sync copy
-//! answers that it holds nothing. The store listing is always empty: no
-//! member's files match a copy better than another's, so the replica
-//! allocator places by its deciders alone. No answer makes a request, and
-//! each shard asked is answered once.
+//! a member whose engine opens copies of a mode holds every in-sync copy
+//! of that mode alike. For an index its applied metadata marks with a mode
+//! it serves, of the asked uuid, it answers the in-sync allocation id
+//! routed to it, else the first in-sync id, primary when its writer holds
+//! the shard now. The routing table is not needed: the manager asks while
+//! it recovers the state, before any routing is published. An index the
+//! state does not mark, a mode not served here, another incarnation of
+//! the name, a shard with no in-sync copy and an engine that opens no copy
+//! are held nowhere. A state not yet applied, or one without the index,
+//! may be behind the manager's, and the manager keeps an answer until the
+//! shard starts: that request is refused instead, so the manager asks
+//! again on its next round. The store listing is always empty. No answer
+//! makes a request.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -30,7 +32,9 @@ use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::super::catalog::marker;
+use super::super::catalog::view::UUID_KEY;
 use super::super::committed::Committed;
+use super::super::placement::Placement;
 use super::super::shard_actions::refuse;
 use super::engine::Engine;
 
@@ -47,15 +51,17 @@ enum Action {
 struct Gateway {
     action: Action,
     local: DiscoveryNode,
+    placement: Placement,
     committed: Arc<Committed>,
     engine: Arc<dyn Engine>,
 }
 
-/// Adds the four gateway actions, answered for `local` from the applied
-/// state `committed` holds and what `engine` writes.
+/// Adds the four gateway actions, answered for `local`, serving the modes
+/// `placement` names, from the applied state `committed` holds and what
+/// `engine` writes.
 pub(crate) fn add(
     handlers: &mut Handlers,
-    local: &DiscoveryNode,
+    (local, placement): (&DiscoveryNode, &Placement),
     committed: &Arc<Committed>,
     engine: &Arc<dyn Engine>,
 ) {
@@ -70,6 +76,7 @@ pub(crate) fn add(
             Arc::new(Gateway {
                 action,
                 local: local.clone(),
+                placement: placement.clone(),
                 committed: Arc::clone(committed),
                 engine: Arc::clone(engine),
             }),
@@ -86,7 +93,7 @@ impl Handler for Gateway {
             Action::Started => {
                 let asked = ShardRequest::read(input).map_err(bad)?;
                 let state = self.committed.get();
-                let shard = self.started(state.as_deref(), &asked.shard);
+                let shard = self.started(state.as_deref(), &asked.shard)?;
                 NodeGatewayStartedShards { node, shard }.write(out)
             }
             Action::StartedBatch => {
@@ -94,10 +101,10 @@ impl Handler for Gateway {
                 let state = self.committed.get();
                 let shards = unique(asked)
                     .map(|shard| {
-                        let answer = self.started(state.as_deref(), &shard);
-                        (shard, Some(answer))
+                        let answer = self.started(state.as_deref(), &shard)?;
+                        Ok((shard, Some(answer)))
                     })
-                    .collect();
+                    .collect::<Result<_, RemoteException>>()?;
                 NodeGatewayStartedShardsBatch { node, shards }.write(out)
             }
             Action::Store => {
@@ -120,62 +127,76 @@ impl Handler for Gateway {
                 NodeStoreFilesMetadataBatch { node, shards }.write(out)
             }
         };
-        written.map_err(bad)
+        written.map_err(|e| refuse::illegal_state(format!("the gateway answer: {e}")))
     }
 }
 
 impl Gateway {
     /// What the member holds of `shard` by `state`.
-    fn started(&self, state: Option<&ClusterState>, shard: &ShardId) -> GatewayStartedShard {
-        let nothing = GatewayStartedShard::default();
+    ///
+    /// # Errors
+    ///
+    /// No state applied, or one without the index: it may be behind the
+    /// manager's.
+    fn started(
+        &self,
+        state: Option<&ClusterState>,
+        shard: &ShardId,
+    ) -> Result<GatewayStartedShard, RemoteException> {
+        let name = shard.index.name.as_str();
         let Some(state) = state else {
-            return nothing;
+            return Err(refuse::illegal_state(format!(
+                "[{}] has applied no cluster state yet: ask again for [{name}][{}]",
+                self.local.name, shard.id
+            )));
         };
-        let Some(allocation_id) = in_sync(state, shard, &self.local.id) else {
-            return nothing;
+        let Some(metadata) = state.metadata.indices.get(name) else {
+            return Err(refuse::illegal_state(format!(
+                "[{}] has not applied the metadata of [{name}] yet (state version {})",
+                self.local.name, state.version
+            )));
+        };
+        let nothing = GatewayStartedShard::default();
+        let served = match marker::marked(&metadata.settings) {
+            Ok(Some(storage)) => self.placement.serves_mode(storage.name()),
+            _ => false,
+        };
+        if !served || metadata.settings.get(UUID_KEY) != Some(shard.index.uuid.as_str()) {
+            return Ok(nothing);
+        }
+        let Some(ids) = metadata.in_sync_allocation_ids.get(&shard.id) else {
+            return Ok(nothing);
         };
         let Some(primary) = self.engine.writes(shard) else {
-            return nothing;
+            return Ok(nothing);
         };
-        GatewayStartedShard {
+        let routed = state
+            .routing_table
+            .indices
+            .get(name)
+            .and_then(|table| table.shards.get(&shard.id))
+            .into_iter()
+            .flat_map(|copies| copies.shards.iter())
+            .filter(|copy| copy.current_node_id.as_deref() == Some(self.local.id.as_str()))
+            .filter_map(|copy| copy.allocation_id.as_ref())
+            .map(|allocation| &allocation.id)
+            .find(|id| ids.contains(id));
+        // ALLOC: one allocation id a shard asked.
+        let Some(allocation_id) = routed.or_else(|| ids.as_slice().first()).cloned() else {
+            return Ok(nothing);
+        };
+        Ok(GatewayStartedShard {
             allocation_id: Some(allocation_id),
             primary,
             store_exception: None,
             checkpoint: None,
-        }
+        })
     }
 }
 
-/// The in-sync allocation id the member `local` answers for `shard` by
-/// `state`: the copy routed to it when that one is in sync, else the
-/// first; `None` for an index the state does not mark, another
-/// incarnation of the name, or a shard with no in-sync copy.
-fn in_sync(state: &ClusterState, shard: &ShardId, local: &str) -> Option<String> {
-    let name = shard.index.name.as_str();
-    let metadata = state.metadata.indices.get(name)?;
-    if !matches!(marker::marked(&metadata.settings), Ok(Some(_))) {
-        return None;
-    }
-    let table = state.routing_table.indices.get(name)?;
-    if table.index.uuid != shard.index.uuid {
-        return None;
-    }
-    let ids = metadata.in_sync_allocation_ids.get(&shard.id)?;
-    let routed = table
-        .shards
-        .get(&shard.id)
-        .into_iter()
-        .flat_map(|copies| copies.shards.iter())
-        .filter(|copy| copy.current_node_id.as_deref() == Some(local))
-        .filter_map(|copy| copy.allocation_id.as_ref())
-        .map(|allocation| &allocation.id)
-        .find(|id| ids.contains(id));
-    // ALLOC: one allocation id a shard asked.
-    routed.or_else(|| ids.as_slice().first()).cloned()
-}
-
-/// The shards `asked` names, each once, in its order: the Java reads the
-/// answer into a map, so a shard named twice must be answered once.
+/// The shards `asked` names, each once: the Java asks from a map, so a
+/// shard is never named twice, and a request that did would still get
+/// one answer a shard.
 fn unique(asked: BatchRequest) -> impl Iterator<Item = ShardId> {
     // ALLOC: one id a shard asked, bounded by the request's bytes.
     let mut seen = HashSet::with_capacity(asked.shards.len());
