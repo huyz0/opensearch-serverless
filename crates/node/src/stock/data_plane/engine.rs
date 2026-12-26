@@ -37,6 +37,12 @@ pub(crate) trait Engine: Send + Sync {
     /// its shard held; called each time the data plane wakes.
     fn tidy(&self) {}
 
+    /// Whether this member's writer holds `shard` now, as the gateway
+    /// allocator asks it; `None` where the engine opens no copy.
+    fn writes(&self, _: &ShardId) -> Option<bool> {
+        None
+    }
+
     /// Applies `request` on the shard's writer.
     ///
     /// # Errors
@@ -125,6 +131,10 @@ impl Engine for Later {
 
     fn tidy(&self) {
         self.engine().tidy();
+    }
+
+    fn writes(&self, shard: &ShardId) -> Option<bool> {
+        self.engine().writes(shard)
     }
 
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {

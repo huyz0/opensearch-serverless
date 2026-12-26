@@ -41,7 +41,6 @@ pub(crate) struct Seen {
 
 impl Committed {
     /// The last state applied, if any.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the REST front reads it"))]
     pub(crate) fn get(&self) -> Option<Arc<ClusterState>> {
         self.lock().state.clone()
     }

@@ -164,6 +164,8 @@ fn a_primary_opens_writes_and_closes_and_the_promoted_copy_reads_every_write() {
     two.writers.open(&state, &copy(&state, false)).unwrap();
     assert!(write(&one.writers, "a").failure.is_none());
     assert!(found(&one.writers, "a"));
+    let writes = |shard| [&one, &two].map(|m| m.writers.writes(&shard));
+    assert_eq!(writes(copy(&state, true).shard), [Some(true), Some(false)]);
     // A listed member holds the head: a promotion now is refused, named.
     let refused = two
         .writers
@@ -194,6 +196,7 @@ fn a_primary_opens_writes_and_closes_and_the_promoted_copy_reads_every_write() {
         "the acknowledged write survives the move"
     );
     assert!(write(&two.writers, "b").failure.is_none());
+    assert_eq!(writes(copy(&state, true).shard), [Some(false), Some(true)]);
     assert_eq!(store.meter().count(S3Op::List), lists, "no LIST");
 }
 
@@ -377,15 +380,6 @@ fn every_copy_sees_each_refresh_not_only_the_first() {
     assert_eq!(pool() - before, answer.bytes());
     drop(answer);
     assert_eq!(pool(), before);
-}
-
-#[test]
-fn a_refresh_interval_is_read_as_stock_writes_it() {
-    assert_eq!(super::time_value("500ms"), Some(Duration::from_millis(500)));
-    assert_eq!(super::time_value("1s"), Some(Duration::from_secs(1)));
-    assert_eq!(super::time_value("2m"), Some(Duration::from_secs(120)));
-    assert_eq!(super::time_value("1h"), None);
-    assert_eq!(super::time_value("s"), None);
 }
 
 #[test]

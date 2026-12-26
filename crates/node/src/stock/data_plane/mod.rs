@@ -17,8 +17,10 @@ pub(crate) use fence::Fence;
 mod engine;
 mod fence;
 mod gate;
+mod gateway;
 mod plan;
 mod projection;
+mod refresh;
 mod report;
 mod search;
 mod writers;
@@ -30,6 +32,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use oss_stock_cluster_state::ClusterState;
+use oss_transport::node::DiscoveryNode;
 use oss_transport::server::Handlers;
 
 #[cfg(test)]
@@ -39,13 +42,22 @@ pub(crate) use plan::{Assigned, Ledger};
 pub(crate) use report::{OverTransport, Reporter};
 
 use super::committed::Committed;
+use super::placement::Placement;
 use plan::{Failure, OPEN_FAILED, Step, UPDATE_FAILED};
 
 /// How long a state is kept before its unsent reports are tried again.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// Adds the actions the data plane refuses by name.
-pub(crate) fn add_handlers(handlers: &mut Handlers) {
+/// Adds the gateway allocator's actions, answered for `local` serving the
+/// modes `placement` names, from the state `committed` holds and what
+/// `engine` writes, and the actions the data plane refuses by name.
+pub(crate) fn add_handlers(
+    handlers: &mut Handlers,
+    member: (&DiscoveryNode, &Placement),
+    committed: &Arc<Committed>,
+    engine: &Arc<dyn Engine>,
+) {
+    gateway::add(handlers, member, committed, engine);
     handlers.insert(
         engine::START_RECOVERY.to_owned(),
         Arc::new(engine::RefuseRecovery),

@@ -145,7 +145,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
             engine: Arc::clone(&engine),
         }),
     );
-    data_plane::add_handlers(&mut handlers);
+    data_plane::add_handlers(&mut handlers, (&me, &config.placement), &committed, &engine);
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;

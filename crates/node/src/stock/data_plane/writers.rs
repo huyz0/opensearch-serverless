@@ -38,6 +38,7 @@ use super::fence::Release;
 use super::gate::{Gated, Primaries, lock};
 use super::plan::Assigned;
 use super::projection::Projection;
+use super::refresh::refresh_every;
 use super::search::Searcher;
 use crate::assemble_writer::{Writer, role};
 use crate::boot::support::{INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER};
@@ -357,21 +358,6 @@ impl Writers {
         }
     }
 
-    /// How often a copy of index `uuid` whose writer is elsewhere reads the
-    /// shard's commit again: the index's `index.refresh_interval`, one
-    /// second when unset or unreadable; never at `-1`, as stock.
-    fn refresh_every(&self, uuid: &str) -> Option<Duration> {
-        let views = self.catalog.views();
-        let set = views
-            .by_uuid(uuid)
-            .and_then(|view| view.settings.get(REFRESH_INTERVAL).map(str::to_owned));
-        match set.as_deref() {
-            Some("-1") => None,
-            Some(text) => Some(time_value(text).unwrap_or(DEFAULT_REFRESH)),
-            None => Some(DEFAULT_REFRESH),
-        }
-    }
-
     /// Whether `shard` of the index named `index` is a primary assigned
     /// here: a write or read of any other is refused before it reaches the
     /// writer.
@@ -385,23 +371,6 @@ impl Writers {
 /// named by its member's `node.name`.
 fn listed(state: &ClusterState, name: &str) -> bool {
     state.nodes.nodes.iter().any(|(_, node)| node.name == name)
-}
-
-/// Stock's refresh interval setting, and its default.
-const REFRESH_INTERVAL: &str = "index.refresh_interval";
-const DEFAULT_REFRESH: Duration = Duration::from_secs(1);
-
-/// A stock time value of milliseconds, seconds or minutes (`500ms`, `1s`,
-/// `2m`); `None` for any other.
-fn time_value(text: &str) -> Option<Duration> {
-    let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
-    let n: u64 = number.parse().ok()?;
-    match unit {
-        "ms" => Some(Duration::from_millis(n)),
-        "s" => Some(Duration::from_secs(n)),
-        "m" => n.checked_mul(60).map(Duration::from_secs),
-        _ => None,
-    }
 }
 
 /// The shard number of `shard`.
@@ -457,6 +426,11 @@ impl Engine for Writers {
         self.tidy_at(Instant::now());
     }
 
+    fn writes(&self, shard: &ShardId) -> Option<bool> {
+        let number = u32::try_from(shard.id).ok()?;
+        Some(self.role.held(&shard.index.uuid, number))
+    }
+
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         if !self.assigned(&request.index, request.shard) {
             return Err(refuse::not_held_named(&request.index, request.shard));
@@ -485,7 +459,7 @@ impl Engine for Writers {
         // A copy whose writer is elsewhere reads the register at most once
         // a refresh interval; the writer's own member takes each commit.
         if !self.role.held(&ask.shard.index.uuid, shard) {
-            let every = self.refresh_every(&ask.shard.index.uuid);
+            let every = refresh_every(&self.catalog, &ask.shard.index.uuid);
             if let Some(every) = every {
                 self.searcher
                     .freshen((index, &ask.shard.index.uuid), shard, every);
