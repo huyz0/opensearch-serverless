@@ -19,9 +19,21 @@ The work ships in three slices: a (writers), b (intents, drain, purge), c (water
 ## Acceptance criteria
 
 - AC-1: (slice a) a member holding a copy of an index the applied state deleted lets the copy go without publishing it. This holds whether the copy is a writer, a replica's open shard or a close still owed. A close owed for any shard of that index, even one kept from an earlier state whose copy the member no longer holds, is forgotten with the state that deleted it and never retried; nothing more is PUT for it. A copy of an index that is merely absent from the state, with no tombstone, is closed as before, publishing what it holds. A restore copy of a deleted index already stops and lands nothing (stock switch slice 2a).
-- AC-2: (slice b) once a deleted hybrid index's intent falls due, its shard prefixes, heads and unreferenced settings records are gone from the bucket. Only one member files the intent. A member with no deletes makes no reclaim requests at idle.
+- AC-2: (slice b) once a deleted hybrid index's intent falls due, its shard prefixes and shard heads are gone from the bucket, and a later index under the same name keeps its own. Only one member files the intent. A member with no deletes makes no reclaim requests at idle, and a drain that fails waits longer each time, at most six hours.
 - AC-3: (slice c) a hybrid index deleted while no member was up is reclaimed after a member next applies a state, at the cost of one watermark read plus one probe per tombstone newer than the watermark.
 
 ## Not in slice a
 
 What the drop leaves is AC-2's: the storage itself. A writer whose pipeline is busy at the drop is released when its last group leaves, as a serverless delete releases it. A member that stops before it finishes applying the deleting state closes the copies its ledger still holds, publishing them (a narrow window; slice b's delay, longer than a state's publication, covers it). A publish pass already past its failed-slot check when the drop arrives finishes its PUTs: slice b's intent falls due well after the tombstone. The dropped shard's head is not given back; slice b's purge removes it, and until then a dead-log collector sees it held and retries.
+
+## Not in slice b
+
+Settings records stay. Both code reviews found that a snapshot taken before the delete still names the record, and a restore of it would lose the index's `index.serverless.*` settings if the record were gone; records are small and one is written per create. The intent keeps the record ids for a later sweep that can tell. Records a settings update replaced are not named at all.
+
+Bytes in node-level packs and the node write log that the deleted shards referenced are left to the pack collector and log trimming, which members do not run yet (an open gap of stock members, not of deletes alone). The rig shows them: a few KiB a shard.
+
+The designated member is the lowest node id among nodes announcing an `oss_storage_*` attribute. Stock node ids are new each start, so designation moves on restarts; the new holder lists the intents once. A member of an older build that is designated files nothing, and its deletes fall to slice c, as do deletes no member saw and an intent whose filing PUT failed.
+
+An intent that cannot be read (corrupt, past its 4 KiB bound, a name or shard count out of bounds) is left with a warning, never retried as a failure. The retry wait (60 s doubled per failure, at most 6 h) and the 60 s margin on the delay are constants, not settings: neither changes what is kept.
+
+A writer partitioned from the cluster that keeps writing past the delay is cut off by the heads going first; segments it PUTs after the purge stay until slice c's walk finds the uuid again.

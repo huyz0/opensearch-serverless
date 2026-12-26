@@ -6,13 +6,14 @@
 //! tombstone's delete time, the same on every member, so two members that
 //! file the same delete write the same key, and the create is conditional.
 
-use super::super::catalog::settings::RECORDS_PREFIX;
-
 /// The intents' prefix under the base.
 pub(crate) const PREFIX: &str = "stock-reclaim/";
 
 /// The longest body read: a name, a count and a few record ids.
 pub(crate) const MAX_BODY: usize = 4096;
+
+/// The most shards an intent names: Java's own bound on an index.
+const MAX_SHARDS: u32 = 1024;
 
 /// A deleted index's storage to reclaim.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +26,8 @@ pub(crate) struct Intent {
     pub(crate) name: String,
     /// Its shard count.
     pub(crate) shards: u32,
-    /// The settings records it named.
+    /// The settings records it named, kept for a later sweep: a snapshot
+    /// taken before the delete still names them.
     pub(crate) records: Vec<String>,
 }
 
@@ -54,8 +56,12 @@ impl Intent {
     pub(crate) fn parse(base: &str, key: &str, body: &str) -> Option<Self> {
         let (due, uuid) = due_of(base, key)?;
         let mut lines = body.lines();
-        let name = lines.next().filter(|n| !n.is_empty())?;
-        let shards = lines.next()?.parse().ok()?;
+        let name = lines.next().filter(|n| valid_name(n))?;
+        let shards = lines
+            .next()?
+            .parse()
+            .ok()
+            .filter(|n| (1..=MAX_SHARDS).contains(n))?;
         Some(Self {
             due,
             // ALLOC: the intent read, once a reclaim.
@@ -80,6 +86,17 @@ pub(crate) fn due_of<'a>(base: &str, key: &'a str) -> Option<(i64, &'a str)> {
     Some((due.parse().ok()?, uuid))
 }
 
+/// An index name as Java allows one, so a corrupt body never names a
+/// path outside the index's own: no separator, not `.` or `..`, at most
+/// 255 bytes.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '#'])
+}
+
 /// A settings record id a member wrote: one path segment of safe
 /// characters, so a corrupt body never names a key outside the records.
 pub(crate) fn valid_record(id: &str) -> bool {
@@ -88,10 +105,4 @@ pub(crate) fn valid_record(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-/// The key of settings record `id` under `base`.
-pub(crate) fn record_key(base: &str, id: &str) -> String {
-    // ALLOC: one key, once a record deleted.
-    format!("{base}{RECORDS_PREFIX}{id}")
 }

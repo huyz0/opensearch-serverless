@@ -1,21 +1,24 @@
 //! A member's reclaim over the in-process store: who files, when it falls
-//! due, what the purge removes and keeps, and that a cluster with no
-//! deletes makes no reclaim request.
+//! due, what the purge removes and keeps, what a drain costs, how a failed
+//! one waits, and that a cluster with no deletes makes no reclaim request.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator, S3Op, SliceSource};
-use oss_cluster::LeaseClock;
-use oss_cluster::heads::HeadRegisters;
+use oss_cluster::heads::{HeadRegisters, ShardHeadStore, shard_head_key};
+use oss_cluster::{LeaseClock, LeaseConfig, LivenessOracle, Membership};
 use oss_format::ShardRef;
 use oss_stock_cluster_state::{ClusterState, SettingValue};
 
 use super::super::super::catalog::marker::{RECORD_KEY, Storage};
-use super::super::reclaim_intent::{Intent, PREFIX, record_key};
+use super::super::reclaim_intent::{Intent, MAX_BODY, PREFIX};
 use super::super::support::{INDEX, test_state, without_logs};
-use super::{Reclaim, Stores, delay_millis, designated};
+use super::{
+    Drained, Next, RETRY_MILLIS, RETRY_MOST_MILLIS, Reclaim, Stores, delay_millis, designated,
+    retry_millis,
+};
 
 const BASE: &str = "c/";
 const TTL: i64 = 60_000;
@@ -64,6 +67,56 @@ fn put(store: &Emulator, key: &str) {
 
 fn exists(store: &Emulator, key: &str) -> bool {
     store.head(key).unwrap().is_some()
+}
+
+fn record_key(id: &str) -> String {
+    format!("{BASE}stock-index-settings/{id}")
+}
+
+/// Takes shard `shard`'s head of `index` naming `uuid`, as a writer does.
+fn take_head(store: &Arc<Emulator>, clock: &Arc<Clock>, shard: u32, uuid: &str) {
+    let blob: Arc<dyn BlobStore> = store.clone();
+    let clock: Arc<dyn LeaseClock> = clock.clone();
+    let config = LeaseConfig {
+        ttl_millis: TTL,
+        max_members: 4,
+        conditional_deletes: false,
+    };
+    let members = Membership::new(Arc::clone(&blob), BASE, Arc::clone(&clock), config).unwrap();
+    let oracle = Arc::new(LivenessOracle::new(Arc::new(members)));
+    ShardHeadStore::new(blob, BASE, clock, TTL, oracle)
+        .unwrap()
+        .acquire(INDEX, shard, "n1", "en1", Some(uuid))
+        .unwrap();
+}
+
+fn head_exists(store: &Emulator, shard: u32) -> bool {
+    let mut buf = [0u8; 4096];
+    store
+        .read_register(&shard_head_key(BASE, INDEX, shard), &mut buf)
+        .unwrap()
+        .is_some()
+}
+
+fn shards(state: &ClusterState) -> u32 {
+    let index = state.metadata.indices.get(INDEX).unwrap();
+    index
+        .settings
+        .get("index.number_of_shards")
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn intents_left(store: &Emulator) -> Vec<String> {
+    let mut keys = Vec::new();
+    // LIST: a test's look at the intents left, once.
+    store
+        .list_prefix(&format!("{BASE}{PREFIX}"), None, 10, &mut |k, _| {
+            keys.push(k.to_owned());
+        })
+        .unwrap();
+    keys
 }
 
 fn reclaim(
@@ -134,6 +187,65 @@ fn an_intent_reads_back_and_a_corrupt_one_names_no_key_outside_its_place() {
     assert_eq!(bad.records, vec!["ok_1".to_owned()], "a path is no record");
     assert!(Intent::parse(BASE, &key, "logs\nmany\n").is_none());
     assert!(Intent::parse(BASE, "c/stock-reclaim/12/u1", "logs\n1\n").is_none());
+    for name in ["../x", "a/b", "..", "a#b"] {
+        assert!(
+            Intent::parse(BASE, &key, &format!("{name}\n1\n")).is_none(),
+            "{name}"
+        );
+    }
+    for shards in ["0", "1025", "4294967295"] {
+        let body = format!("logs\n{shards}\n");
+        assert!(
+            Intent::parse(BASE, &key, &body).is_none(),
+            "{shards} shards"
+        );
+    }
+    assert!(Intent::parse(BASE, &key, "logs\n1024\n").is_some());
+}
+
+#[test]
+fn a_failed_drain_waits_longer_each_time_up_to_a_ceiling() {
+    assert_eq!(retry_millis(0), RETRY_MILLIS);
+    assert_eq!(retry_millis(1), 2 * RETRY_MILLIS);
+    assert_eq!(retry_millis(30), RETRY_MOST_MILLIS);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let clock = Arc::new(Clock(AtomicI64::new(1_000)));
+    let one = reclaim(&store, "rust-1", &clock, hybrid());
+    for wait in [RETRY_MILLIS, 2 * RETRY_MILLIS, 4 * RETRY_MILLIS] {
+        one.settle(0, Drained::Failed(None));
+        assert_eq!(one.schedule.lock().unwrap().next, Next::At(1_000 + wait));
+    }
+    // An intent due sooner than the wait is not put off.
+    one.settle(0, Drained::Failed(Some(2_000)));
+    assert_eq!(one.schedule.lock().unwrap().next, Next::At(2_000));
+    one.settle(0, Drained::Next(Next::Nothing));
+    one.settle(0, Drained::Failed(None));
+    assert_eq!(
+        one.schedule.lock().unwrap().next,
+        Next::At(1_000 + RETRY_MILLIS),
+        "a clean drain starts the waits over"
+    );
+}
+
+#[test]
+fn a_drain_ending_keeps_what_was_filed_and_a_lost_designation_meanwhile() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let clock = Arc::new(Clock(AtomicI64::new(1_000)));
+    let live = hybrid();
+    let one = reclaim(&store, "rust-1", &clock, live.clone());
+    // Filed while a drain ran: the drain's own answer does not hide it.
+    one.schedule.lock().unwrap().next = Next::Nothing;
+    one.saw(&live);
+    one.saw(&without_logs(live.clone(), 21, true));
+    one.settle(0, Drained::Next(Next::Nothing));
+    let filed = 1 + delay_millis(&live, TTL);
+    assert_eq!(one.schedule.lock().unwrap().next, Next::At(filed));
+    // Not designated while a drain ran: it lists again once designated.
+    let mut elsewhere = live.clone();
+    elsewhere.nodes.nodes.remove("rust-1");
+    one.saw(&elsewhere);
+    one.settle(0, Drained::Next(Next::Nothing));
+    assert_eq!(one.schedule.lock().unwrap().next, Next::Unknown);
 }
 
 #[test]
@@ -150,8 +262,18 @@ fn a_deleted_hybrid_index_is_reclaimed_once_due_and_only_by_the_designated_membe
     let segment = format!("{}_0.cfs", shard.base_path(BASE).unwrap());
     put(&store, &segment);
     put(&store, &shard.manifest_key(BASE).unwrap());
-    put(&store, &record_key(BASE, "rec1"));
+    put(&store, &record_key("rec1"));
+    // A later index under the same name keeps its own storage.
+    let later = ShardRef {
+        index: INDEX,
+        uuid: "later",
+        shard: 0,
+    };
+    let later_segment = format!("{}_0.cfs", later.base_path(BASE).unwrap());
+    put(&store, &later_segment);
     let clock = Arc::new(Clock(AtomicI64::new(5_000)));
+    take_head(&store, &clock, 0, &id);
+    take_head(&store, &clock, 1, "later");
     // The other member sees the same delete and files nothing.
     let other = reclaim(&store, "rust-2", &clock, deleted.clone());
     other.saw(&live);
@@ -166,7 +288,9 @@ fn a_deleted_hybrid_index_is_reclaimed_once_due_and_only_by_the_designated_membe
     let intent = format!("{BASE}{PREFIX}{due:013}/{id}");
     assert!(exists(&store, &intent));
     // Before it is due: one look when the member takes over, then nothing.
+    let lists = store.meter().count(S3Op::List);
     tidy(&one);
+    assert_eq!(store.meter().count(S3Op::List), lists + 1, "one look");
     let lists = store.meter().count(S3Op::List);
     let total = store.meter().total();
     tidy(&one);
@@ -176,53 +300,67 @@ fn a_deleted_hybrid_index_is_reclaimed_once_due_and_only_by_the_designated_membe
     tidy(&other);
     assert_eq!(store.meter().count(S3Op::List), lists, "not designated");
     tidy(&one);
-    for key in [
-        &segment,
-        &shard.manifest_key(BASE).unwrap(),
-        &record_key(BASE, "rec1"),
-        &intent,
-    ] {
+    // One LIST of the intents and one of each shard's prefix.
+    let n = shards(&live);
+    assert_eq!(
+        store.meter().count(S3Op::List),
+        lists + 1 + u64::from(n),
+        "a drain's LISTs"
+    );
+    for key in [&segment, &shard.manifest_key(BASE).unwrap(), &intent] {
         assert!(!exists(&store, key), "{key} reclaimed");
     }
+    assert!(!head_exists(&store, 0), "the deleted index's head");
+    assert!(n < 2 || head_exists(&store, 1), "a later index's head");
+    assert!(exists(&store, &later_segment), "a later index's segment");
+    assert!(
+        exists(&store, &record_key("rec1")),
+        "a snapshot may name the record"
+    );
     let total = store.meter().total();
     tidy(&one);
     assert_eq!(store.meter().total(), total, "nothing left: no request");
 }
 
 #[test]
-fn an_index_merely_absent_or_a_record_still_named_is_left() {
+fn an_index_merely_absent_is_left_and_an_intent_naming_a_live_index_is_dropped() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let live = hybrid();
+    let id = uuid(&live);
     let clock = Arc::new(Clock(AtomicI64::new(5_000)));
     let one = reclaim(&store, "rust-1", &clock, live.clone());
     one.saw(&live);
     let before = store.meter().total();
     one.saw(&without_logs(live.clone(), 21, false));
     assert_eq!(store.meter().total(), before, "absent, not tombstoned");
-    // A delete whose record a live index (a restored copy) still names.
-    let mut restored = without_logs(live.clone(), 22, true);
-    let mut copy = live.metadata.indices.get(INDEX).unwrap().clone();
-    copy.settings.0.insert(
-        "index.uuid".to_owned(),
-        SettingValue::String("another".into()),
-    );
-    restored
-        .metadata
-        .indices
-        .insert("logs-restored".to_owned(), copy);
-    put(&store, &record_key(BASE, "rec1"));
-    let one = reclaim(&store, "rust-1", &clock, restored.clone());
-    one.saw(&live);
-    one.saw(&restored);
-    clock.0.store(i64::MAX / 2, Ordering::SeqCst);
-    tidy(&one);
-    assert!(exists(&store, &record_key(BASE, "rec1")), "still named");
-    let mut keys = Vec::new();
-    // LIST: a test's look at the intents left, once.
+    // An intent whose index the applied state holds again (restored under
+    // its uuid) is dropped, and nothing of the index goes.
+    let shard = ShardRef {
+        index: INDEX,
+        uuid: &id,
+        shard: 0,
+    };
+    let segment = format!("{}_0.cfs", shard.base_path(BASE).unwrap());
+    put(&store, &segment);
+    let intent = format!("{BASE}{PREFIX}{:013}/{id}", 10);
     store
-        .list_prefix(&format!("{BASE}{PREFIX}"), None, 10, &mut |k, _| {
-            keys.push(k.to_owned());
-        })
+        .put(&intent, &mut SliceSource::new(b"logs\n1\n"), &mut [0u8; 16])
         .unwrap();
-    assert!(keys.is_empty(), "the intent is done: {keys:?}");
+    let too_big = format!("{BASE}{PREFIX}{:013}/big", 11);
+    let body = vec![b'a'; MAX_BODY + 1];
+    store
+        .put(&too_big, &mut SliceSource::new(&body), &mut [0u8; 16])
+        .unwrap();
+    tidy(&one);
+    assert!(exists(&store, &segment), "a live index's storage");
+    assert_eq!(
+        intents_left(&store),
+        vec![too_big],
+        "the oversized one is left"
+    );
+    assert_eq!(
+        one.schedule.lock().unwrap().next,
+        Next::Nothing,
+        "an unreadable intent is no failure to retry"
+    );
 }

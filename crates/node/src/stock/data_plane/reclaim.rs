@@ -7,17 +7,19 @@
 //! next one and tombstoned in its graveyard, due a delay after the
 //! tombstone's time: long enough for a writer that missed the delete to
 //! stop (follower lag, publication and a lease lifetime). When the intent
-//! falls due the member purges each shard's storage (segments, commit
-//! register, landing records), removes the shard heads still naming the
-//! uuid and the settings records no live index names, and deletes the
-//! intent.
+//! falls due the member removes the shard heads still naming the uuid,
+//! purges each shard's storage (segments, commit register, landing
+//! records) and deletes the intent. Settings records stay: a snapshot taken
+//! before the delete still names its record, and a restore of it reads the
+//! record back.
 //!
 //! Requests: a filed delete is one conditional PUT. Nothing is listed on
 //! a timer: the designated member lists the intents once when it becomes
 //! designated, and again only when one it knows of falls due, so a cluster
 //! with no deletes makes no reclaim request. A purge's LISTs scale with the
-//! bytes removed. The drain runs on a thread of its own, never on the data
-//! plane's.
+//! bytes removed. A drain that fails waits longer each time, up to
+//! [`RETRY_MOST_MILLIS`]. The drain runs on a thread of its own, never on
+//! the data plane's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,20 +33,16 @@ use oss_meta::{MetaError, ShardPins, purge_shards};
 use oss_stock_cluster_state::ClusterState;
 
 use super::super::catalog::marker::{RECORD_KEY, Storage, marked};
-use super::super::placement::STORAGE_PREFIX;
 use super::closed::Applied;
 use super::deleted::{deleted, tombstone_millis};
-use super::reclaim_intent::{Intent, MAX_BODY, PREFIX, record_key, valid_record};
+use super::reclaim_intent::{Intent, MAX_BODY, PREFIX, valid_record};
+pub(crate) use super::reclaim_when::{delay_millis, designated};
 
-/// A stock follower's lag timeout and the manager's publication timeout,
-/// with Java's defaults: a member that missed the delete stops writing
-/// within their sum.
-const FOLLOWER_LAG: (&str, i64) = ("cluster.follower_lag.timeout", 90_000);
-const PUBLISH: (&str, i64) = ("cluster.publish.timeout", 30_000);
-/// Slack on top, for clocks and a publish pass already under way.
-const MARGIN_MILLIS: i64 = 60_000;
-/// How long a drain that failed waits before it lists again.
+/// How long a drain that failed waits before it lists again, doubled for
+/// each failure in a row up to [`RETRY_MOST_MILLIS`].
 const RETRY_MILLIS: i64 = 60_000;
+/// The longest wait after failed drains: six hours.
+const RETRY_MOST_MILLIS: i64 = 6 * 60 * 60 * 1000;
 
 /// A `hybrid` index as the last state showed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +61,22 @@ enum Next {
     Nothing,
     /// The earliest intent falls due then.
     At(i64),
+}
+
+/// When the designated member drains, kept under one lock so a drain's end,
+/// an intent filed meanwhile and a loss of designation never overwrite each
+/// other.
+#[derive(Debug)]
+struct Schedule {
+    next: Next,
+    /// The earliest due time filed since the running drain started.
+    filed: Option<i64>,
+    /// Bumped each time the member is not designated: a drain that started
+    /// before leaves `Next::Unknown`, so the member lists again once it is
+    /// designated again.
+    epoch: u64,
+    /// Drains in a row that failed.
+    failures: u32,
 }
 
 /// Where a member's reclaim reads and writes.
@@ -85,9 +99,7 @@ pub(crate) struct Reclaim {
     ttl_millis: i64,
     applied: Applied,
     seen: Mutex<HashMap<String, Marked>>,
-    next: Mutex<Next>,
-    /// The earliest due time filed since the running drain started.
-    filed: Mutex<Option<i64>>,
+    schedule: Mutex<Schedule>,
     draining: Arc<AtomicBool>,
 }
 
@@ -108,8 +120,12 @@ impl Reclaim {
             ttl_millis,
             applied,
             seen: Mutex::default(),
-            next: Mutex::new(Next::Unknown),
-            filed: Mutex::default(),
+            schedule: Mutex::new(Schedule {
+                next: Next::Unknown,
+                filed: None,
+                epoch: 0,
+                failures: 0,
+            }),
             draining: Arc::default(),
         }
     }
@@ -120,15 +136,18 @@ impl Reclaim {
         let now = marked_indices(state);
         let before = std::mem::replace(&mut *lock(&self.seen), now);
         if !designated(state, &self.local) {
-            *lock(&self.next) = Next::Unknown;
+            let mut schedule = lock(&self.schedule);
+            schedule.next = Next::Unknown;
+            schedule.epoch = schedule.epoch.wrapping_add(1);
             return;
         }
         let delay = delay_millis(state, self.ttl_millis);
         for (uuid, index) in before {
-            if !deleted(state, &uuid) {
-                continue;
-            }
-            let at = tombstone_millis(state, &uuid).unwrap_or_else(|| self.clock.now_millis());
+            // Deleted means tombstoned, so the tombstone's time is there.
+            let at = match tombstone_millis(state, &uuid) {
+                Some(at) if deleted(state, &uuid) => at,
+                _ => continue,
+            };
             let intent = Intent {
                 due: at.saturating_add(delay),
                 uuid,
@@ -159,11 +178,9 @@ impl Reclaim {
                     index_uuid = intent.uuid.as_str(),
                     due_millis = intent.due
                 );
-                let mut filed = lock(&self.filed);
-                *filed = Some(filed.map_or(intent.due, |at| at.min(intent.due)));
-                drop(filed);
-                let mut next = lock(&self.next);
-                *next = match *next {
+                let mut schedule = lock(&self.schedule);
+                schedule.filed = Some(earliest(schedule.filed, intent.due));
+                schedule.next = match schedule.next {
                     Next::At(at) => Next::At(at.min(intent.due)),
                     Next::Nothing => Next::At(intent.due),
                     Next::Unknown => Next::Unknown,
@@ -189,7 +206,8 @@ impl Reclaim {
             return;
         }
         let now = self.clock.now_millis();
-        let due = match *lock(&self.next) {
+        let mut schedule = lock(&self.schedule);
+        let due = match schedule.next {
             Next::Unknown => true,
             Next::Nothing => false,
             Next::At(at) => at <= now,
@@ -197,20 +215,17 @@ impl Reclaim {
         if !due || self.draining.swap(true, Ordering::AcqRel) {
             return;
         }
-        *lock(&self.filed) = None;
+        schedule.filed = None;
+        let epoch = schedule.epoch;
+        drop(schedule);
+        drop(state);
         let me = Arc::clone(self);
         let spawned = std::thread::Builder::new()
             // ALLOC: one thread name, a drain.
             .name("stock-reclaim".to_owned())
             .spawn(move || {
-                let drained = me.drain(&state, me.clock.now_millis());
-                // An intent filed while the drain ran is kept: the earlier wins.
-                let filed = lock(&me.filed).take();
-                *lock(&me.next) = match (filed, drained) {
-                    (Some(a), Next::At(b)) => Next::At(a.min(b)),
-                    (Some(a), _) => Next::At(a),
-                    (None, drained) => drained,
-                };
+                let drained = me.drain(me.clock.now_millis());
+                me.settle(epoch, drained);
                 me.draining.store(false, Ordering::Release);
             });
         if let Err(e) = spawned {
@@ -219,16 +234,44 @@ impl Reclaim {
         }
     }
 
+    /// Sets when the next drain runs from what the drain that started at
+    /// `epoch` found: an intent filed meanwhile is kept, the earlier wins,
+    /// and a member that stopped being designated meanwhile lists again.
+    fn settle(&self, epoch: u64, drained: Drained) {
+        let mut schedule = lock(&self.schedule);
+        let filed = schedule.filed.take();
+        if schedule.epoch != epoch {
+            schedule.next = Next::Unknown;
+            return;
+        }
+        let drained = match drained {
+            Drained::Next(next) => {
+                schedule.failures = 0;
+                next
+            }
+            Drained::Failed(at_least) => {
+                let wait = retry_millis(schedule.failures);
+                schedule.failures = schedule.failures.saturating_add(1);
+                let retry = self.clock.now_millis().saturating_add(wait);
+                Next::At(at_least.map_or(retry, |at| at.min(retry)))
+            }
+        };
+        schedule.next = match (filed, drained) {
+            (Some(a), Next::At(b)) => Next::At(a.min(b)),
+            (Some(a), _) => Next::At(a),
+            (None, drained) => drained,
+        };
+    }
+
     /// Lists the intents, reclaims those due at `now`, and answers when the
-    /// next falls due. A failure waits [`RETRY_MILLIS`].
-    fn drain(&self, state: &ClusterState, now: i64) -> Next {
-        let retry = Next::At(now.saturating_add(RETRY_MILLIS));
+    /// next falls due, or that one failed.
+    fn drain(&self, now: i64) -> Drained {
         // ALLOC: the prefix, once a drain.
         let prefix = format!("{}{PREFIX}", self.stores.base);
         // ALLOC: one page of keys, at most MAX_LIST_KEYS.
         let mut keys: Vec<String> = Vec::with_capacity(MAX_LIST_KEYS);
         let mut after: Option<String> = None;
-        let mut next = Next::Nothing;
+        let mut failed = false;
         loop {
             keys.clear();
             // A drain runs when the designated member takes over and when an
@@ -244,7 +287,7 @@ impl Reclaim {
                 Ok(page) => page,
                 Err(e) => {
                     oss_obs::warn!("stock reclaim list failed", why = &e.to_string());
-                    return retry;
+                    return Drained::Failed(None);
                 }
             };
             for key in &keys {
@@ -253,33 +296,44 @@ impl Reclaim {
                 };
                 if due > now {
                     // Keys sort by due time: the rest are later.
-                    return Next::At(due);
+                    return if failed {
+                        Drained::Failed(Some(due))
+                    } else {
+                        Drained::Next(Next::At(due))
+                    };
                 }
-                if let Err(why) = self.reclaim(state, key) {
+                if let Err(why) = self.reclaim(key) {
                     oss_obs::warn!("stock reclaim failed", key = key.as_str(), why = &why);
-                    next = retry;
+                    failed = true;
                 }
             }
-            if !page.truncated {
-                return next;
-            }
-            after = keys.pop();
+            after = keys.pop().filter(|_| page.truncated);
             if after.is_none() {
-                return next;
+                return if failed {
+                    Drained::Failed(None)
+                } else {
+                    Drained::Next(Next::Nothing)
+                };
             }
         }
     }
 
-    /// Reclaims the intent under `key` and deletes it.
-    fn reclaim(&self, state: &ClusterState, key: &str) -> Result<(), String> {
-        let Some(body) = self.read(key)? else {
+    /// Reclaims the intent under `key` and deletes it. The state is read
+    /// again for each: an index restored meanwhile under the uuid is live.
+    fn reclaim(&self, key: &str) -> Result<(), String> {
+        let Some(read) = self.read(key)? else {
             return Ok(());
         };
-        let Some(intent) = Intent::parse(&self.stores.base, key, &body) else {
+        let intent = read.and_then(|body| Intent::parse(&self.stores.base, key, &body));
+        let Some(intent) = intent else {
+            // Left for an operator: a later build may read it.
             oss_obs::warn!("stock reclaim intent unreadable, left", key = key);
             return Ok(());
         };
-        if live(state, &intent.uuid) {
+        let Some(state) = (self.applied)() else {
+            return Err("no applied state".to_owned());
+        };
+        if live(&state, &intent.uuid) {
             // Never purge an index the state holds: the intent was wrong.
             oss_obs::warn!(
                 "stock reclaim intent names a live index, dropped",
@@ -288,6 +342,13 @@ impl Reclaim {
             return self.stores.store.delete(key).map_err(|e| e.to_string());
         }
         let s = &self.stores;
+        // Heads first: a writer that missed the delete and still holds one
+        // is cut off before its files go. A dropped copy keeps its head, so
+        // finding them is the usual case.
+        let heads = s
+            .heads
+            .delete_all_of(&intent.name, intent.shards, &intent.uuid)
+            .map_err(|e| e.to_string())?;
         let purged = purge_shards(
             (s.store.as_ref(), s.shard_registers.as_deref()),
             &s.base,
@@ -300,39 +361,29 @@ impl Reclaim {
         if purged.failed > 0 {
             return Err(format!("{} shards not cleared", purged.failed));
         }
-        s.heads
-            .delete_all_of(&intent.name, intent.shards, &intent.uuid)
-            .map_err(|e| e.to_string())?;
-        let named = named_records(state);
-        for record in intent
-            .records
-            .iter()
-            .filter(|r| !named.contains(r.as_str()))
-        {
-            s.store
-                .delete(&record_key(&s.base, record))
-                .map_err(|e| e.to_string())?;
-        }
         s.store.delete(key).map_err(|e| e.to_string())?;
         oss_obs::info!(
             "stock reclaim done",
             index = intent.name.as_str(),
             index_uuid = intent.uuid.as_str(),
-            shards = intent.shards
+            shards = intent.shards,
+            heads = heads
         );
         Ok(())
     }
 
-    /// The body under `key`, `None` once gone.
-    fn read(&self, key: &str) -> Result<Option<String>, String> {
+    /// The body under `key`: `None` once gone, `Some(None)` past its bound.
+    fn read(&self, key: &str) -> Result<Option<Option<String>>, String> {
         // ALLOC: one body, at most MAX_BODY.
         let mut body = Vec::with_capacity(MAX_BODY);
         let mut buf = [0u8; 1024];
+        let mut over = false;
         let read = self
             .stores
             .store
             .get(key, ByteRange::Full, &mut buf, &mut |chunk: &[u8]| {
                 if body.len().saturating_add(chunk.len()) > MAX_BODY {
+                    over = true;
                     return Err(oss_blob::BlobError::Stream(
                         "a reclaim intent past its bound",
                     ));
@@ -341,8 +392,9 @@ impl Reclaim {
                 Ok(())
             });
         match read {
-            Ok(_) => Ok(Some(String::from_utf8_lossy(&body).into_owned())),
+            Ok(_) => Ok(Some(Some(String::from_utf8_lossy(&body).into_owned()))),
             Err(oss_blob::BlobError::NotFound) => Ok(None),
+            Err(_) if over => Ok(Some(None)),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -363,8 +415,18 @@ impl ShardPins for Unpinned {
 fn marked_indices(state: &ClusterState) -> HashMap<String, Marked> {
     let mut out = HashMap::new();
     for (name, index) in state.metadata.indices.iter() {
-        if !matches!(marked(&index.settings), Ok(Some(Storage::Hybrid))) {
-            continue;
+        match marked(&index.settings) {
+            Ok(Some(Storage::Hybrid)) => {}
+            Ok(_) => continue,
+            Err(why) => {
+                // Never opened by a member either: nothing to reclaim.
+                oss_obs::warn!(
+                    "stock reclaim skips a bad marker",
+                    index = name.as_str(),
+                    why = &why.to_string()
+                );
+                continue;
+            }
         }
         let (Some(uuid), Some(shards)) = (
             index.settings.get("index.uuid"),
@@ -392,14 +454,24 @@ fn marked_indices(state: &ClusterState) -> HashMap<String, Marked> {
     out
 }
 
-/// The settings records the live indices of `state` name.
-fn named_records(state: &ClusterState) -> std::collections::HashSet<&str> {
-    state
-        .metadata
-        .indices
-        .iter()
-        .filter_map(|(_, index)| index.settings.get(RECORD_KEY))
-        .collect()
+/// What a drain found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drained {
+    /// Every due intent reclaimed; when the next falls due.
+    Next(Next),
+    /// One failed; the next known due time, if any.
+    Failed(Option<i64>),
+}
+
+/// The wait after `failures` drains in a row failed before this one.
+fn retry_millis(failures: u32) -> i64 {
+    RETRY_MILLIS
+        .saturating_mul(1i64 << failures.min(20))
+        .min(RETRY_MOST_MILLIS)
+}
+
+fn earliest(at: Option<i64>, due: i64) -> i64 {
+    at.map_or(due, |at| at.min(due))
 }
 
 /// Whether `state` holds an index with `uuid`.
@@ -409,43 +481,6 @@ fn live(state: &ClusterState, uuid: &str) -> bool {
         .indices
         .iter()
         .any(|(_, index)| index.settings.get("index.uuid") == Some(uuid))
-}
-
-/// Whether member `local` files and drains: the lowest node id among the
-/// state's members (nodes announcing a storage attribute).
-pub(crate) fn designated(state: &ClusterState, local: &str) -> bool {
-    state
-        .nodes
-        .nodes
-        .iter()
-        .map(|(_, n)| n)
-        .filter(|n| {
-            n.attributes
-                .iter()
-                .any(|(key, _)| key.starts_with(STORAGE_PREFIX))
-        })
-        .map(|n| n.id.as_str())
-        .min()
-        == Some(local)
-}
-
-/// How long after a delete its storage is reclaimed: the follower lag and
-/// publication timeouts `state` sets (persistent, then transient), a lease
-/// lifetime and a margin.
-pub(crate) fn delay_millis(state: &ClusterState, ttl_millis: i64) -> i64 {
-    let setting = |(key, default): (&str, i64)| {
-        let meta = &state.metadata;
-        meta.transient_settings
-            .get(key)
-            .or_else(|| meta.persistent_settings.get(key))
-            .and_then(super::refresh::time_value)
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
-            .unwrap_or(default)
-    };
-    setting(FOLLOWER_LAG)
-        .saturating_add(setting(PUBLISH))
-        .saturating_add(ttl_millis.max(0))
-        .saturating_add(MARGIN_MILLIS)
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
