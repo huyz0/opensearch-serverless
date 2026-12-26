@@ -131,6 +131,15 @@ impl Engine for Scripted {
         Ok(())
     }
 
+    fn stats(
+        &self,
+        shard: &ShardId,
+        _: &oss_stock_wire::stats::CommonStatsFlags,
+    ) -> Result<oss_stock_wire::stats::CommonStats, RemoteException> {
+        self.log(format!("stats {}", shard.id));
+        Ok(oss_stock_wire::stats::CommonStats::default())
+    }
+
     fn writes(&self, _: &ShardId) -> Option<bool> {
         *self.writes.lock().unwrap()
     }

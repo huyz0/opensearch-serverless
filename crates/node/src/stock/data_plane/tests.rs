@@ -100,16 +100,11 @@ fn an_assigned_primary_is_opened_and_reported_started_with_each_new_state() {
     // A refresh of it goes to the engine.
     held(&plane).refresh(&entry.shard).unwrap();
     assert_eq!(calls(&engine), vec!["refresh 0"]);
-    // Its statistics are the engine's: one that holds nothing refuses them
-    // as not held, where the shard actions' own default refuses them as
-    // not served.
-    let stats = held(&plane).stats(
-        &entry.shard,
-        &oss_stock_wire::stats::CommonStatsFlags::all(),
-    );
-    assert!(super::super::shard_actions::refuse::shard_not_available(
-        &stats.unwrap_err()
-    ));
+    // Its statistics are the engine's, where the shard actions' own
+    // default refuses them as not served.
+    let flags = oss_stock_wire::stats::CommonStatsFlags::all();
+    held(&plane).stats(&entry.shard, &flags).unwrap();
+    assert_eq!(calls(&engine), vec!["stats 0"]);
     // Started, nothing is owed; a term the table raises is taken.
     let mut started_state = test_state(22, "rust-1", &[(0, true, state::STARTED, "a0")]);
     let mut meta = started_state.metadata.indices.get(INDEX).unwrap().clone();

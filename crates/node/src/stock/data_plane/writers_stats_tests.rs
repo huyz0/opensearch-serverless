@@ -4,14 +4,22 @@
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, Emulator};
-use oss_stock_wire::stats::{CommonStats, CommonStatsFlags, Flag, StoreStats};
+use oss_stock_wire::stats::{CommonStats, CommonStatsFlags, DocsStats, Flag, StoreStats};
 
 use super::super::super::shard_actions::refuse::shard_not_available;
 use super::super::engine::Engine;
 use super::tests::{copy, hybrid, member, searched, write};
+use oss_meta::CommitSegments;
 
 fn docs(stats: &CommonStats) -> Option<i64> {
     stats.docs.as_ref().map(|d| d.count)
+}
+
+fn only(flag: Flag) -> CommonStatsFlags {
+    CommonStatsFlags {
+        bits: 1 << (flag as u32),
+        ..CommonStatsFlags::default()
+    }
 }
 
 #[test]
@@ -31,8 +39,22 @@ fn a_copy_counts_its_commits_documents_and_keeps_no_store() {
     one.writers.refresh(&shard).unwrap();
     let requests = store.meter().total();
     let primary = one.writers.stats(&shard, &all).unwrap();
-    assert_eq!(docs(&primary), Some(2));
-    assert!(primary.docs.as_ref().unwrap().total_size_in_bytes > 0);
+    let newest = one
+        .writers
+        .role
+        .newest_commit(&shard.index.uuid, 0)
+        .unwrap();
+    // The segments' files, as the Java sums them: not `segments_N`.
+    let commit = CommitSegments::of_manifest(&newest).unwrap();
+    let segments: u64 = commit.segments.iter().map(|s| s.bytes.unwrap()).sum();
+    assert!(commit.bytes.unwrap() > segments);
+    assert!(segments > 0);
+    let counted = DocsStats {
+        count: 2,
+        deleted: 0,
+        total_size_in_bytes: i64::try_from(segments).unwrap(),
+    };
+    assert_eq!(primary.docs, Some(counted));
     let kept = StoreStats {
         size_in_bytes: 0,
         reserved_size: -1,
@@ -40,28 +62,54 @@ fn a_copy_counts_its_commits_documents_and_keeps_no_store() {
     assert_eq!(primary.store, Some(kept));
     // Every section it cannot count is absent, not zero.
     let expected = CommonStats {
-        docs: primary.docs,
+        docs: Some(counted),
         store: Some(kept),
         ..CommonStats::default()
     };
     assert_eq!(primary, expected);
     // Only the sections asked.
-    let store_only = CommonStatsFlags {
-        bits: 1 << (Flag::Store as u32),
-        ..CommonStatsFlags::default()
-    };
-    let asked = one.writers.stats(&shard, &store_only).unwrap();
+    let asked = one.writers.stats(&shard, &only(Flag::Store)).unwrap();
     assert!(asked.docs.is_none() && asked.store.is_some());
+    let asked = one.writers.stats(&shard, &only(Flag::Docs)).unwrap();
+    assert!(asked.docs.is_some() && asked.store.is_none());
     // A replica counts the commit it last read, once it has read one.
     assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), None);
     assert_eq!(store.meter().total(), requests, "statistics ask nothing");
     assert_eq!(searched(&two.writers, &shard).0, 2);
-    assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), Some(2));
-    // Another incarnation, or a copy closed here, is not held.
+    let requests = store.meter().total();
+    assert_eq!(two.writers.stats(&shard, &all).unwrap().docs, Some(counted));
+    assert_eq!(store.meter().total(), requests, "statistics ask nothing");
+    // Another incarnation is not held; a copy closed here forgets its count.
     let mut other = shard.clone();
     other.index.uuid = "another-uuid".into();
     let refused = one.writers.stats(&other, &all).unwrap_err();
     assert!(shard_not_available(&refused), "{refused:?}");
     two.writers.close(&shard);
     assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), None);
+}
+
+#[test]
+fn a_promoted_copy_never_counts_what_it_read_as_a_replica() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    let shard = copy(&state, true).shard;
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    let all = CommonStatsFlags::all();
+    assert!(write(&one.writers, "a").failure.is_none());
+    one.writers.refresh(&shard).unwrap();
+    assert_eq!(searched(&two.writers, &shard).0, 1);
+    assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), Some(1));
+    assert!(write(&one.writers, "b").failure.is_none());
+    one.writers.refresh(&shard).unwrap();
+    one.writers.close(&shard);
+    two.writers.promote(&state, &copy(&state, true)).unwrap();
+    // Held now, it counts only what it publishes: nothing until then (a
+    // gap of the spec), never the older commit it read as a replica.
+    assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), None);
+    assert!(write(&two.writers, "c").failure.is_none());
+    two.writers.refresh(&shard).unwrap();
+    assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), Some(3));
 }

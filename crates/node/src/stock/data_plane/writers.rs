@@ -17,10 +17,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::stats::Counted;
 use oss_blob::BlobStore;
 use oss_cluster::Membership;
 use oss_mem::MemoryBudget;
-use oss_meta::CommitSegments;
 use oss_meta::DeleteMode;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_wire::shard::ShardId;
@@ -428,11 +428,16 @@ impl Engine for Writers {
         if described.as_deref() != Some(uuid) {
             return Err(refuse::not_held(shard));
         }
-        let summary = match self.role.newest_commit(uuid, number) {
-            Some(manifest) => CommitSegments::of_manifest(&manifest).ok(),
-            None => self.searcher.counted(uuid, number),
+        // A primary held here counts only what it published: what this
+        // node read as a replica before a promotion is older.
+        let counted = if self.role.held(uuid, number) {
+            self.role
+                .newest_commit(uuid, number)
+                .and_then(|manifest| Counted::of_manifest(&manifest))
+        } else {
+            self.searcher.counted(uuid, number)
         };
-        Ok(super::stats::of_commit(summary.as_ref(), flags))
+        Ok(super::stats::of_commit(counted, flags))
     }
 
     fn writes(&self, shard: &ShardId) -> Option<bool> {
