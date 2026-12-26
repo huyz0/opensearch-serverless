@@ -144,6 +144,9 @@ fn copy_dir(name: &str) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("stock-bucket-{name}-{}-{n}", std::process::id()));
+    // A run killed before its members dropped leaves its directories, and
+    // a later process may get the same id: start from an empty one.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
