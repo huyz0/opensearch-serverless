@@ -6,7 +6,9 @@
 //! suspect's zone, which is not its own, in a fleet of three zones or more,
 //! judges instead (whatever their share), and its verdict then needs the
 //! suspect's lease to have missed a renewal (`Membership::revoke_missed`)
-//! and takes one slot for the whole zone. A minority observer (two
+//! and takes one slot for the whole zone. The suspect's zone-mates among
+//! its watchers, left out of the sample, are pinged too and count toward the
+//! lost zone, never toward the stand-down share. A minority observer (two
 //! zones silent to it), a two-zone fleet and nodes with no zone still stand
 //! down.
 
@@ -49,13 +51,19 @@ pub fn standing(
         .iter()
         .filter_map(|id| live.iter().find(|l| &l.node_id == id))
         .collect();
+    let my_zone = live
+        .iter()
+        .find(|l| l.node_id == me)
+        .and_then(NodeLease::zone);
     // The suspect's zone-mates among its watchers are left out of the
-    // sample, but are evidence of its zone: with the zone verdict on they
-    // are pinged too and count toward a lost zone, not the stand-down
-    // share. Two of the three watchers come from other zones, so this is
-    // at most one ping more a judgement.
+    // sample, but are evidence of its zone: with the zone verdict on, where
+    // the zone could be judged lost (not this node's zone, three zones or
+    // more), they are pinged too and count toward a lost zone, not the
+    // stand-down share. Two of the three watchers then come from other
+    // zones, so this is at most one ping more a judgement.
+    let judgeable = suspect.zone().is_some() && my_zone != suspect.zone() && zones_in(live) >= 3;
     // ALLOC: at most WATCHERS leases.
-    let mates: Vec<&NodeLease> = if zones && suspect.zone().is_some() {
+    let mates: Vec<&NodeLease> = if zones && judgeable {
         exclude
             .iter()
             .filter(|id| id.as_str() != me && **id != suspect.node_id)
@@ -80,10 +88,6 @@ pub fn standing(
     });
     let failed = answers.get(..sample.len()).unwrap_or_default();
     let unanswered = failed.iter().filter(|f| **f).count();
-    let my_zone = live
-        .iter()
-        .find(|l| l.node_id == me)
-        .and_then(NodeLease::zone);
     // A suspect whose zone alone explains the silence is judged as that
     // zone's, whether or not the silence passes the stand-down share: its
     // zone's suspects then share one slot instead of spending the cap a
@@ -101,16 +105,17 @@ pub fn standing(
     }
 }
 
-/// The suspect's zone when it alone explains the unanswered peers: every
-/// one of them is in it, at least two and most of the sampled peers in it
-/// did not answer (one or two dead nodes are not a lost zone, and keep the
-/// per-node cap), it is not `my_zone`, some sampled peer outside it
+/// The suspect's zone when it alone explains the unanswered peers of
+/// `asked` (the sample and the suspect's zone-mates among its watchers):
+/// every one of them is in it, at least two and most of the asked peers in
+/// it did not answer (one or two dead nodes are not a lost zone, and keep
+/// the per-node cap), it is not `my_zone`, some asked peer outside it
 /// answered, and the live fleet spans three zones or more.
 pub fn lost_zone<'a>(
     live: &[NodeLease],
     my_zone: Option<&str>,
     suspect_zone: Option<&'a str>,
-    sample: &[&NodeLease],
+    asked: &[&NodeLease],
     failed: &[bool],
 ) -> Option<&'a str> {
     let zone = suspect_zone?;
@@ -118,7 +123,7 @@ pub fn lost_zone<'a>(
         return None;
     }
     let (mut answered_outside, mut inside, mut silent_inside) = (false, 0_usize, 0_usize);
-    for (peer, failed) in sample.iter().zip(failed) {
+    for (peer, failed) in asked.iter().zip(failed) {
         if peer.zone() != Some(zone) {
             if *failed {
                 return None;

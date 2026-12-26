@@ -397,42 +397,5 @@ fn a_refused_zone_slot_revokes_nothing() {
     assert!(suspects.iter().all(|s| !world.revoked(s)));
 }
 
-// docs/specs/zone-loss-takeover Z1: a suspect whose zone-mate is one of its
-// watchers has one silent zone-mate in the sample; the watcher, pinged as
-// evidence of its zone, makes the second, so the zone is judged lost
-// whichever of its suspects is judged first.
-#[test]
-fn a_zone_mate_among_the_suspects_watchers_counts_toward_a_lost_zone() {
-    let live = fleet(9, &ZONES); // three nodes a zone
-    let (suspect, mate) = live
-        .iter()
-        .find_map(|s| {
-            let ring = watchers(s, &live);
-            ring.iter()
-                .find(|w| {
-                    live.iter()
-                        .any(|l| &l.node_id == *w && l.zone() == s.zone())
-                })
-                .map(|w| (s.clone(), w.clone()))
-        })
-        .expect("a suspect watched by a zone-mate");
-    let zone = suspect.zone().expect("a zone").to_owned();
-    let observer = watchers(&suspect, &live)
-        .into_iter()
-        .find(|w| w != &mate)
-        .expect("a watcher in another zone");
-    let heard = Heard {
-        dead: in_zone(&live, &zone),
-        ..Heard::default()
-    };
-    assert_eq!(
-        standing(&heard, &live, &observer, &suspect, true, 0),
-        Standing::ZoneDown(zone)
-    );
-    // With the zone verdict off the mate is not asked: one silent node in
-    // a sample of five is clear.
-    assert_eq!(
-        standing(&heard, &live, &observer, &suspect, false, 0),
-        Standing::Clear
-    );
-}
+#[path = "zone_mates_tests.rs"]
+mod zone_mates;
