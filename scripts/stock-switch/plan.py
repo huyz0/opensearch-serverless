@@ -1,0 +1,176 @@
+"""What switch.py decides without asking the cluster: which sources it
+refuses, the target's create body, the alias flip and the sample
+comparison (docs/specs/stock-switch). Tested offline by selftest.py."""
+import fnmatch
+import json
+
+META = "serverless_switch"
+MARKER = "index.routing.allocation.require.oss_storage_hybrid"
+REINDEX = "indices:data/write/reindex"
+# Settings the target takes from the source, as flat keys or key prefixes.
+COPIED = ("index.analysis.", "index.refresh_interval", "index.max_result_window",
+          "index.max_inner_result_window", "index.max_ngram_diff", "index.max_shingle_diff",
+          "index.mapping.", "index.query.default_field", "index.max_terms_count",
+          "index.max_regex_length", "index.max_docvalue_fields_search",
+          "index.max_script_fields", "index.highlight.max_analyzed_offset")
+# Settings set on the target only after the copy, so the copy does not run them again.
+AFTER_COPY = ("index.default_pipeline", "index.final_pipeline")
+# Settings that describe the source copy, not its data: not copied, not reported.
+OWN = ("index.creation_date", "index.uuid", "index.version.", "index.provided_name",
+       "index.number_of_shards", "index.number_of_replicas", "index.auto_expand_replicas",
+       "index.routing.allocation.", "index.blocks.write", "index.replication.type",
+       "index.number_of_routing_shards", "index.unassigned.node_left.delayed_timeout",
+       "index.history.uuid", "index.resize.", "index.shrink.", "index.split.")
+# Settings whose meaning the target would lose: the source is refused.
+REFUSED = {
+    "index.sort.": "an index sort (the hybrid writer does not sort segments)",
+    "index.similarity.": "a custom similarity",
+    "index.plugins.index_state_management.": "an ISM policy (move it after the switch)",
+    "index.opendistro.index_state_management.": "an ISM policy (move it after the switch)",
+    "index.plugins.replication.": "cross-cluster replication",
+    "index.remote_store.": "a remote store index",
+}
+
+
+class Refused(Exception):
+    pass
+
+
+def starts(key, prefixes):
+    return any(key == p or (p.endswith(".") and key.startswith(p)) for p in prefixes)
+
+
+def dynamic_objects(mapping, path="", off=False):
+    """The paths of mapping objects where a new field is added to the
+    mapping; with `off`, those where it is kept unmapped (`dynamic: false`)."""
+    found = []
+    want = ("false",) if off else ("true", "runtime")
+    if str(mapping.get("dynamic", "true" if not path else "inherit")).lower() in want:
+        found.append(path or "<root>")
+    for name, field in (mapping.get("properties") or {}).items():
+        if "properties" in field or field.get("type") in (None, "object", "nested"):
+            found += dynamic_objects(field, f"{path}.{name}" if path else name, off)
+    return found
+
+
+def refusals(name, src, state, plugins, members, dynamic):
+    """Why `name` cannot be moved, in the order found; empty when it can.
+    `src` is `GET /<name>?flat_settings=true`'s entry, `state` its cluster
+    state metadata entry, `plugins` every node's plugin names, `members`
+    the nodes announcing `oss_storage_hybrid`."""
+    why = []
+    settings, mapping = src.get("settings", {}), src.get("mappings", {})
+    if state.get("state") != "open":
+        why.append("the index is closed")
+    if name.startswith(".ds-"):
+        why.append("a data stream backing index (move the data stream instead)")
+    if str(settings.get("index.hidden", "false")).lower() == "true" or name.startswith("."):
+        why.append("a hidden or system index")
+    if settings.get(MARKER) or settings.get("index.routing.allocation.require.oss_storage_ebs"):
+        why.append("already a serverless index")
+    source = mapping.get("_source", {})
+    if str(source.get("enabled", "true")).lower() == "false":
+        why.append("_source is disabled, so there is nothing to copy from")
+    if source.get("includes") or source.get("excludes"):
+        why.append("_source keeps only some fields, so a copy would lose the others")
+    if dynamic is None and dynamic_objects(mapping):
+        why.append("dynamic mapping at " + ", ".join(dynamic_objects(mapping))
+                   + " (new fields are not added to a hybrid mapping yet: pass --dynamic strict or false)")
+    for block in ("read", "metadata", "read_only", "read_only_allow_delete"):
+        if str(settings.get(f"index.blocks.{block}", "false")).lower() == "true":
+            why.append(f"index.blocks.{block} (the copy needs to read the source and set its write block)")
+    if int(settings.get("index.routing_partition_size", "1")) > 1:
+        why.append("index.routing_partition_size above 1")
+    for key in sorted(settings):
+        for prefix, what in REFUSED.items():
+            if key.startswith(prefix) and what not in why:
+                why.append(what)
+        if key.startswith("index.analysis.") and key.endswith("_path"):
+            why.append(f"{key}: an analysis file on the Java nodes' disk")
+    if "opensearch-security" in plugins:
+        why.append("the security plugin is installed (not supported by this tool yet)")
+    if not members:
+        why.append("no node announces oss_storage_hybrid (start a member with serverless.node.stock_storage)")
+    return why
+
+
+def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip):
+    """Why the run as asked cannot be done: refusals of the options, not of the index."""
+    why = []
+    if dynamic == "strict" and any(dynamic_objects(src.get("mappings", {}), off=True)):
+        why.append("--dynamic strict with objects mapped dynamic: false (their unmapped fields would fail the copy:"
+                   " pass --dynamic false)")
+    if not src.get("aliases") and not replace_source and not stop_before_flip:
+        why.append("no alias to move, so clients would stay on the blocked source (pass --replace-source)")
+    if replace_source and not snapshot_repo:
+        why.append("--replace-source deletes the source: pass --snapshot-repo so a snapshot of it is taken first")
+    return why
+
+
+def templates_matching(name, composable, legacy):
+    """The index templates whose patterns match `name`: any would merge its
+    settings, mappings or aliases into the target."""
+    found = []
+    for t in composable.get("index_templates", []):
+        if any(fnmatch.fnmatchcase(name, p) for p in t["index_template"].get("index_patterns", [])):
+            found.append(t["name"])
+    for tname, t in sorted(legacy.items()):
+        if any(fnmatch.fnmatchcase(name, p) for p in t.get("index_patterns", [])):
+            found.append(tname)
+    return found
+
+
+def target_body(src, state, src_name, src_uuid, dynamic, blocked):
+    """(the target's create body, the source settings it drops)."""
+    settings = src.get("settings", {})
+    kept = {k: v for k, v in settings.items() if starts(k, COPIED)}
+    dropped = sorted(k for k in settings if not starts(k, COPIED + OWN + AFTER_COPY))
+    shards = int(settings["index.number_of_shards"])
+    kept.update({
+        "index.number_of_shards": shards,
+        "index.number_of_routing_shards": int(state.get("routing_num_shards", shards)),
+        "index.auto_expand_replicas": "0-all",
+        "index.unassigned.node_left.delayed_timeout": "0",
+        MARKER: "true",
+    })
+    mapping = json.loads(json.dumps(src.get("mappings", {})))
+    if dynamic is not None:
+        mapping["dynamic"] = dynamic
+        strip_dynamic(mapping.get("properties") or {})
+    meta = mapping.setdefault("_meta", {})
+    meta[META] = {"from": src_name, "from_uuid": src_uuid, "source_was_blocked": blocked}
+    return {"settings": kept, "mappings": mapping}, dropped
+
+
+def strip_dynamic(properties):
+    for field in properties.values():
+        if str(field.get("dynamic", "")).lower() in ("true", "runtime"):
+            del field["dynamic"]
+        strip_dynamic(field.get("properties") or {})
+
+
+def alias_actions(src, target, aliases, replace_source):
+    """One `_aliases` body moving every alias of `src` to `target`."""
+    actions = []
+    for alias, spec in sorted(aliases.items()):
+        actions.append({"remove": {"index": src, "alias": alias}})
+        add = {"index": target, "alias": alias}
+        for key in ("filter", "index_routing", "search_routing", "is_write_index", "is_hidden"):
+            if key in spec:
+                add[key] = spec[key]
+        actions.append({"add": add})
+    if replace_source:
+        actions.append({"remove_index": {"index": src}})
+        actions.append({"add": {"index": target, "alias": src}})
+    return {"actions": actions}
+
+
+def differences(hits, docs):
+    """Ids whose target copy is missing or differs from the source hit."""
+    by_id = {d["_id"]: d for d in docs}
+    bad = []
+    for hit in hits:
+        doc = by_id.get(hit["_id"])
+        if not doc or not doc.get("found") or doc.get("_source") != hit.get("_source"):
+            bad.append(hit["_id"])
+    return bad

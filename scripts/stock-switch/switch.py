@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Moves a stock index to a `hybrid` index on the Rust members of a stock
+OpenSearch cluster, then points its aliases at it (ADR 0218 section 4,
+docs/specs/stock-switch). plan.py holds the decisions, this file the calls.
+
+  switch.py --url http://java-node:9200 SOURCE [--target NAME]
+            [--dynamic strict|false] [--replace-source --snapshot-repo REPO]
+            [--stop-before-flip] [--resume] [--rollback] [--sample 200]
+            [--open-timeout 120]
+
+Steps, each printed as it ends, through the REST API of one Java node:
+
+1. preflight: what the target cannot keep is refused by name before any
+   write (plan.refusals, plan.plan_refusals), and so is an index template
+   that matches the target's name;
+2. creates the target: the source's mapping, analysis, shard count and
+   routing shards, marked `hybrid` (`auto_expand_replicas: 0-all`), and
+   waits for it to open on a member; checks every alias filter against it;
+3. blocks writes on the source (`_block/write`, which waits for writes in
+   flight), then refreshes and flushes it;
+4. copies with stock `_reindex` as a task (`op_type: create`, `_routing`
+   kept), then sets the source's ingest pipelines on the target;
+5. checks the target holds what the source holds: the counts, and a random
+   sample of documents read back by id and compared as JSON;
+6. moves every alias of the source to the target in one `_aliases` call,
+   filters, routings, `is_write_index` and `is_hidden` kept; with
+   `--replace-source` it first snapshots the source into `--snapshot-repo`,
+   and the same call deletes the source and adds an alias of its name to
+   the target, so clients of the bare name follow too.
+
+Writes through the alias are refused (403, `cluster_block_exception`) from
+step 3 until step 6; a run that stops in between says so. The source is
+left read-only unless replaced; a rollback after step 6 is a reindex the
+other way, which this does not do.
+
+`--resume` reuses a target this tool made from this incarnation of the
+source (its mapping's `_meta.serverless_switch` names it), follows a
+reindex task still running, and skips a copy found whole; a source that
+was writable since is copied again into a new target. `--rollback` before
+step 6 cancels the reindex and waits for it, deletes the target and lifts
+the block if this tool set it.
+"""
+import argparse
+import base64
+import json
+import sys
+from pathlib import Path
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from plan import (AFTER_COPY, META, REINDEX, Refused, alias_actions, differences, plan_refusals,  # noqa: E402
+                  refusals, target_body, templates_matching)
+
+
+class Api:
+    def __init__(self, url, user):
+        self.url = url.rstrip("/")
+        self.headers = {"Content-Type": "application/json"}
+        if user:
+            self.headers["Authorization"] = "Basic " + base64.b64encode(user.encode()).decode()
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def call(self, method, path, body=None, ok=(200, 201), timeout=60):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.url + path, data=data, method=method, headers=self.headers)
+        try:
+            with self.opener.open(req, timeout=timeout) as resp:
+                status, raw = resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            status, raw = e.code, e.read()
+        except OSError as e:
+            raise Refused(f"{method} {path}: {e}") from e
+        try:
+            answer = json.loads(raw) if raw else {}
+        except ValueError as e:
+            raise Refused(f"{method} {path}: {status}, not JSON: {raw[:200]!r}") from e
+        if status not in ok:
+            raise Refused(f"{method} {path}: {status} {json.dumps(answer)[:600]}")
+        return status, answer
+
+    def get(self, path, ok=(200,)):
+        return self.call("GET", path, ok=ok)[1]
+
+
+def step(what):
+    print(f"switch: {what}", flush=True)
+
+
+def q(name):
+    return urllib.parse.quote(name, safe="")
+
+
+def blocked(settings):
+    return str(settings.get("index.blocks.write", "false")).lower() == "true"
+
+
+class Switch:
+    def __init__(self, api, args):
+        self.api, self.args = api, args
+        self.src = args.source
+        self.target = args.target or f"{args.source}-hybrid"
+        self.ours_made = False
+
+    def read_source(self):
+        found = self.api.get(f"/{q(self.src)}?flat_settings=true", ok=(200, 404))
+        if self.src not in found:
+            raise Refused(f"{self.src}: no such index (an alias or pattern is not a source)")
+        meta = self.api.get(f"/_cluster/state/metadata/{q(self.src)}")["metadata"]["indices"][self.src]
+        return found[self.src], meta
+
+    def ours(self, src):
+        """The target's switch record when this tool made it from this
+        incarnation of the source; None when there is no target."""
+        found = self.api.get(f"/{q(self.target)}", ok=(200, 404))
+        if self.target not in found:
+            return None
+        record = found[self.target].get("mappings", {}).get("_meta", {}).get(META)
+        if not record or record.get("from") != self.src or record.get("from_uuid") != src["settings"]["index.uuid"]:
+            raise Refused(f"{self.target} exists and was not made from this {self.src} by this tool")
+        return record
+
+    def preflight(self):
+        src, state = self.read_source()
+        plugins = {p["component"] for p in self.api.get("/_cat/plugins?format=json")}
+        attrs = self.api.get("/_cat/nodeattrs?format=json&h=node,attr,value")
+        members = [a["node"] for a in attrs if a["attr"] == "oss_storage_hybrid" and a["value"] == "true"]
+        a = self.args
+        why = refusals(self.src, src, state, plugins, members, a.dynamic)
+        why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip)
+        templates = templates_matching(self.target, self.api.get("/_index_template", ok=(200, 404)),
+                                       self.api.get("/_template", ok=(200, 404)))
+        if templates:
+            why.append(f"index templates {templates} match {self.target} and would change it (pass --target)")
+        if why:
+            raise Refused(f"{self.src} cannot be moved: " + "; ".join(why))
+        step(f"preflight passed ({len(members)} hybrid member(s): {', '.join(members)})")
+        return src, state
+
+    def create(self, src, state):
+        if self.ours(src) is not None:
+            if not self.args.resume:
+                raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
+            if blocked(src["settings"]):
+                step(f"target {self.target} exists, reused")
+                return
+            # Unblocked: nothing was copied, or writes reached the source
+            # since; either way the copy starts again.
+            self.api.call("DELETE", f"/{q(self.target)}")
+            step(f"target {self.target} of an earlier run deleted: {self.src} was writable since")
+        body, dropped = target_body(src, state, self.src, src["settings"]["index.uuid"], self.args.dynamic,
+                                    blocked(src["settings"]))
+        if dropped:
+            step("source settings not carried: " + ", ".join(dropped))
+        self.api.call("PUT", f"/{q(self.target)}?wait_for_active_shards=0", body)
+        self.ours_made = True
+        if self.flipped():
+            raise Refused(f"{self.target} was created with aliases it was not given")
+        step(f"target {self.target} created")
+
+    def opened(self):
+        deadline = time.monotonic() + self.args.open_timeout
+        while time.monotonic() < deadline:
+            health = self.api.get(f"/_cluster/health/{q(self.target)}?wait_for_status=yellow&timeout=5s",
+                                  ok=(200, 408))
+            if health.get("status") in ("green", "yellow") and not health.get("initializing_shards"):
+                return
+            time.sleep(1)
+        why = self.api.call("GET", "/_cluster/allocation/explain",
+                            {"index": self.target, "shard": 0, "primary": True}, ok=(200, 400))[1]
+        raise Refused(f"{self.target} did not open on a member within {self.args.open_timeout} s: "
+                      + json.dumps(why.get("unassigned_info") or why.get("allocate_explanation") or why)[:600])
+
+    def check_filters(self, aliases):
+        for alias, spec in sorted(aliases.items()):
+            if "filter" in spec:
+                self.api.call("POST", f"/{q(self.target)}/_count?preference=_primary", {"query": spec["filter"]})
+        if any("filter" in s for s in aliases.values()):
+            step("every alias filter runs on the target")
+
+    def block(self):
+        self.api.call("PUT", f"/{q(self.src)}/_block/write")
+        self.api.call("POST", f"/{q(self.src)}/_refresh")
+        self.api.call("POST", f"/{q(self.src)}/_flush")
+        step(f"writes to {self.src} blocked, refreshed, flushed")
+
+    def running_task(self):
+        tasks = self.api.get(f"/_tasks?actions={REINDEX}&detailed=true")
+        want = f"reindex from [{self.src}] to [{self.target}]"
+        for node in tasks.get("nodes", {}).values():
+            for tid, task in node.get("tasks", {}).items():
+                if task.get("description", "").startswith(want) and not task.get("parent_task_id"):
+                    return tid
+        return None
+
+    def copy(self):
+        tid = self.running_task()
+        if tid:
+            step(f"reindex task {tid} still running, followed")
+        else:
+            # `create`: a resumed copy adds what is missing and never
+            # overwrites, and nothing else can create the target.
+            body = {"source": {"index": self.src, "size": 1000}, "conflicts": "proceed",
+                    "dest": {"index": self.target, "op_type": "create"}}
+            tid = self.api.call("POST", "/_reindex?wait_for_completion=false&refresh=true", body)[1]["task"]
+            step(f"reindex task {tid} started")
+        while True:
+            task = self.api.get(f"/_tasks/{tid}")
+            if task.get("completed"):
+                break
+            status = task.get("task", {}).get("status", {})
+            step(f"reindex {status.get('created', 0) + status.get('version_conflicts', 0)}/{status.get('total', '?')}")
+            time.sleep(2)
+        if task.get("error"):
+            raise Refused(f"reindex failed: {json.dumps(task['error'])[:600]}")
+        answer = task.get("response", {})
+        if answer.get("failures"):
+            raise Refused(f"reindex failures: {json.dumps(answer['failures'][:3])[:600]}")
+        step(f"reindex done: {answer.get('created', 0)} created, {answer.get('version_conflicts', 0)} already there")
+
+    def verify(self, quiet=False):
+        self.api.call("POST", f"/{q(self.target)}/_refresh")
+        have = self.api.get(f"/{q(self.src)}/_count")["count"]
+        got = self.api.get(f"/{q(self.target)}/_count?preference=_primary")["count"]
+        if have != got:
+            raise Refused(f"{self.target} holds {got} documents, {self.src} {have}")
+        size = min(self.args.sample, have)
+        if size:
+            hits = self.api.call("POST", f"/{q(self.src)}/_search", {
+                "size": size, "query": {"function_score": {"random_score": {"seed": int(time.time()), "field": "_seq_no"}}},
+            })[1]["hits"]["hits"]
+            ids = [{"_id": h["_id"], **({"routing": h["_routing"]} if "_routing" in h else {})} for h in hits]
+            docs = self.api.call("POST", f"/{q(self.target)}/_mget?preference=_primary", {"docs": ids})[1]["docs"]
+            bad = differences(hits, docs)
+            if bad:
+                raise Refused(f"{len(bad)} sampled documents differ on the target, e.g. {bad[:5]}")
+        if not quiet:
+            step(f"verified: {got} documents, {size} sampled equal")
+
+    def copied(self):
+        """True when a resumed run finds the copy whole already."""
+        if self.running_task() or not self.args.resume:
+            return False
+        try:
+            self.verify(quiet=True)
+        except Refused:
+            return False
+        step("the copy of an earlier run is whole, not copied again")
+        return True
+
+    def after_copy(self, src):
+        kept = {k: v for k, v in src["settings"].items() if k in AFTER_COPY}
+        if kept:
+            self.api.call("PUT", f"/{q(self.target)}/_settings", kept)
+            step(f"set on the target after the copy: {', '.join(sorted(kept))}")
+
+    def snapshot(self):
+        name = f"switch-{self.src}-{int(time.time())}".lower()
+        body = {"indices": self.src, "include_global_state": False}
+        answer = self.api.call("PUT", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}?wait_for_completion=true",
+                               body, timeout=3600)[1].get("snapshot", {})
+        if answer.get("state") != "SUCCESS" or self.src not in answer.get("indices", []):
+            raise Refused(f"snapshot {name} of {self.src}: {json.dumps(answer)[:400]}")
+        step(f"{self.src} snapshot {self.args.snapshot_repo}/{name} taken")
+
+    def flip(self):
+        aliases = self.read_source()[0].get("aliases", {})
+        self.check_filters(aliases)
+        if self.args.replace_source:
+            self.snapshot()
+        self.api.call("POST", "/_aliases", alias_actions(self.src, self.target, aliases, self.args.replace_source))
+        moved = sorted(aliases) + ([self.src] if self.args.replace_source else [])
+        step(f"aliases moved to {self.target}: {', '.join(moved)}")
+
+    def flipped(self):
+        """True once the target has an alias: writes may have reached it, so
+        nothing may copy over it again."""
+        found = self.api.get(f"/{q(self.target)}/_alias", ok=(200, 404))
+        return bool(found.get(self.target, {}).get("aliases"))
+
+    def rollback(self):
+        src, _ = self.read_source()
+        record = self.ours(src)
+        if record is None:
+            raise Refused(f"{self.target} does not exist: nothing to roll back")
+        task = self.running_task()
+        if task:
+            # Waited for, so no bulk of it lands after the delete.
+            self.api.call("POST", f"/_tasks/{task}/_cancel?wait_for_completion=true", timeout=600)
+        self.api.call("DELETE", f"/{q(self.target)}")
+        if self.api.get(f"/{q(self.target)}", ok=(200, 404)).get(self.target):
+            raise Refused(f"{self.target} still exists after its delete")
+        if not record.get("source_was_blocked"):
+            self.api.call("PUT", f"/{q(self.src)}/_settings", {"index.blocks.write": None})
+        step(f"rolled back: {self.target} deleted, {self.src} writable")
+
+    def run(self):
+        if (self.args.resume or self.args.rollback) and self.flipped():
+            raise Refused(f"{self.target} already has aliases: the switch is done"
+                          + (", and a rollback is a reindex the other way" if self.args.rollback else ""))
+        if self.args.rollback:
+            return self.rollback()
+        src, state = self.preflight()
+        self.create(src, state)
+        try:
+            self.opened()
+            step(f"{self.target} open on a member")
+            self.check_filters(src.get("aliases", {}))
+        except Refused:
+            if self.ours_made:
+                self.api.call("DELETE", f"/{q(self.target)}", ok=(200, 404))
+                step(f"{self.target} deleted")
+            raise
+        self.block()
+        try:
+            if not self.copied():
+                self.copy()
+                self.verify()
+            self.after_copy(src)
+            if self.args.stop_before_flip:
+                step("stopped before the flip: rerun with --resume to flip, or --rollback")
+                return
+            self.flip()
+        except Refused as e:
+            raise Refused(f"{e}\nwrites to {self.src} are blocked: rerun with --resume, or --rollback") from e
+        step(f"done: clients of the aliases now use {self.target}"
+             + ("" if self.args.replace_source else f"; {self.src} is kept read-only"))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("source")
+    p.add_argument("--url", required=True, help="a Java node's HTTP address")
+    p.add_argument("--user", help="name:password for basic auth")
+    p.add_argument("--target", help="the hybrid index's name (default SOURCE-hybrid)")
+    p.add_argument("--dynamic", choices=("strict", "false"), help="the target's dynamic mapping")
+    p.add_argument("--replace-source", action="store_true", help="delete the source in the flip, its name an alias")
+    p.add_argument("--snapshot-repo", help="with --replace-source: the repository a snapshot of the source goes to first")
+    p.add_argument("--stop-before-flip", action="store_true")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--rollback", action="store_true")
+    p.add_argument("--sample", type=int, default=200)
+    p.add_argument("--open-timeout", type=int, default=120)
+    args = p.parse_args()
+    try:
+        Switch(Api(args.url, args.user), args).run()
+    except Refused as e:
+        print(f"switch: refused: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

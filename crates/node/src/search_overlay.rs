@@ -33,6 +33,56 @@ impl<S: BlobStore + 'static> SearchService<S> {
         self.overlay.set(source).is_ok()
     }
 
+    /// Opens a shard `never_published` names (this node's writer holds it
+    /// and has published none of it) as its empty commit, with no overlay:
+    /// a reader that serves what a refresh made visible (a stock-cluster
+    /// member) answers it as a shard of no documents, as a stock shard
+    /// answers before its first refresh. A register missing for any other
+    /// shard stays an error. False when set already.
+    pub fn set_empty_unpublished(&self, never_published: super::NeverPublished) -> bool {
+        self.empty_unpublished.set(never_published).is_ok()
+    }
+
+    /// Whether a shard whose register is missing may open as its writer's
+    /// unpublished empty commit.
+    pub(super) fn opens_unpublished(&self) -> bool {
+        self.empty_unpublished.get().is_some()
+            || (self.has_overlay_source() && self.fresh.get().is_some())
+    }
+
+    /// The empty commit of shard `shard` of `index`, which its writer took
+    /// and has not published: with an overlay, whose freshness check reads
+    /// the writer's tail; else only for a shard this node's writer holds
+    /// and never published. `NotFound` otherwise.
+    pub(super) fn open_unpublished(
+        &self,
+        index: &str,
+        shard: u32,
+    ) -> Result<(oss_reader::ShardFiles, oss_reader::IndexMeta, bool), oss_reader::ReaderError>
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let (files, meta) = oss_reader::ShardFiles::open_unpublished_with_meta(
+            &self.store,
+            &self.base,
+            index,
+            shard,
+            now,
+        )?;
+        let tail = self.has_overlay_source() && self.fresh.get().is_some();
+        if tail
+            || self
+                .empty_unpublished
+                .get()
+                .is_some_and(|never| never(&meta.uuid, shard))
+        {
+            Ok((files, meta, true))
+        } else {
+            Err(oss_reader::ReaderError::Blob(oss_blob::BlobError::NotFound))
+        }
+    }
+
     /// Installs the check that a shard may answer only while it holds every
     /// write its writer answered as refreshed. False when one is installed
     /// already.

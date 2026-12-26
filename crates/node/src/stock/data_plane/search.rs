@@ -28,7 +28,7 @@ use crate::assemble_reader_store::{STORE_BUFFERS, reader_store};
 use crate::meta_registers::MetaRegisters;
 use crate::search::SearchService;
 use crate::search_shard_action::convert;
-use crate::writer::CommitSink;
+use crate::writer::{CommitSink, WriterRole};
 
 /// The most bytes a commit register read for a copy's freshness takes.
 const COMMIT_BYTES: usize = 1 << 20;
@@ -95,6 +95,21 @@ impl Searcher {
             read: Mutex::default(),
             _cache: records,
         })
+    }
+
+    /// Opens a shard `role` holds here and never published as its empty
+    /// commit: it answers as a stock shard before its first refresh, not as
+    /// a shard not held here. A copy whose writer is elsewhere, or a held
+    /// shard whose register went missing after a publish, still refuses.
+    pub(crate) fn open_empty_for(&self, role: &Arc<WriterRole>) {
+        let role = Arc::downgrade(role);
+        let _ = self
+            .service
+            .set_empty_unpublished(Arc::new(move |uuid: &str, shard: u32| {
+                role.upgrade().is_some_and(|role| {
+                    role.held(uuid, shard) && role.newest_commit(uuid, shard).is_none()
+                })
+            }));
     }
 
     /// What the writer tells of each commit it publishes: this reader

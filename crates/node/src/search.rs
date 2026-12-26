@@ -62,12 +62,16 @@ pub(crate) struct Held<S: BlobStore + 'static> {
     source: Option<Arc<dyn OverlaySource>>,
     epoch: Instant,
     /// Opened on the empty commit of a shard whose first publish has not
-    /// landed: a search of it is answered only under a tail the writer
-    /// confirmed as complete.
+    /// landed: with an overlay, a search of it is answered only under a
+    /// tail the writer confirmed as complete.
     pub(crate) unpublished: bool,
     /// When, in milliseconds since the service started, the descriptor last allowed a read.
     pub(crate) checked: std::sync::atomic::AtomicU64,
 }
+
+/// Whether this node's writer holds shard `shard` of the index with this
+/// UUID and has never published it.
+pub type NeverPublished = Arc<dyn Fn(&str, u32) -> bool + Send + Sync>;
 
 /// Serves searches of the indexes under one deployment base.
 pub struct SearchService<S: BlobStore + 'static> {
@@ -97,6 +101,10 @@ pub struct SearchService<S: BlobStore + 'static> {
     /// Whether the shard a search serves holds what its writer answered as
     /// refreshed; none, and it is taken to.
     fresh: OnceLock<Arc<crate::tail_fresh::TailFresh>>,
+    /// Which shards (index UUID, number) this node's own writer holds and
+    /// has never published: such a shard opens as its empty commit with no
+    /// overlay. Unset, only with an overlay.
+    empty_unpublished: OnceLock<NeverPublished>,
     /// The layers a setting resolves through above an index's own.
     layers: OnceLock<open_prefetch::Layered>,
     /// Where a search of a point in time reads its view; none, and it is
@@ -167,6 +175,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             newest: OnceLock::new(),
             overlay: OnceLock::new(),
             fresh: OnceLock::new(),
+            empty_unpublished: OnceLock::new(),
             layers: OnceLock::new(),
             pits: OnceLock::new(),
             slots: OnceLock::new(),

@@ -6,9 +6,10 @@ use oss_blob::{BlobStore, Emulator};
 use oss_stock_cluster_state::SettingValue;
 
 use super::super::super::super::catalog::marker::Storage;
+use super::super::super::super::shard_actions::refuse::shard_not_available;
 use super::super::super::engine::Engine;
 use super::super::super::support::{INDEX, test_state};
-use super::{copy, hybrid, member};
+use super::{ask, copy, hybrid, match_all, member, searched, write};
 
 #[test]
 fn a_copy_of_an_index_the_state_does_not_mark_fails_by_name() {
@@ -45,4 +46,59 @@ fn an_ebs_copy_with_rust_nodes_in_fewer_than_three_zones_fails_saying_so() {
         requests,
         "refused before any request"
     );
+}
+
+/// The keys of `store` that end with `suffix`.
+fn keys_ending(store: &Emulator, suffix: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    // LIST: a test's look at the emulator, once.
+    store
+        .list_prefix("", None, 1000, &mut |key, _| {
+            if key.ends_with(suffix) {
+                keys.push(key.to_owned());
+            }
+        })
+        .unwrap();
+    keys
+}
+
+#[test]
+fn a_primary_held_here_and_never_published_answers_empty_and_only_it() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    let two = member(&store, "member-2");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    let shard = copy(&state, true).shard;
+    // As a stock primary before its first refresh: no documents, where a
+    // refusal by every copy failed a Java coordinator's whole search.
+    assert_eq!(searched(&one.writers, &shard), (0, vec![]));
+    assert!(write(&one.writers, "a").failure.is_none());
+    assert_eq!(searched(&one.writers, &shard), (0, vec![]), "not refreshed");
+    // The replica's writer is elsewhere: not held here, the next copy is asked.
+    let source = match_all();
+    let refused = two.writers.search(&ask(&shard, &source)).err().unwrap();
+    assert!(shard_not_available(&refused), "{refused:?}");
+    one.writers.refresh(&shard).unwrap();
+    assert_eq!(searched(&one.writers, &shard).0, 1);
+    assert_eq!(searched(&two.writers, &shard).0, 1);
+}
+
+#[test]
+fn a_held_shard_whose_register_went_missing_after_a_publish_is_not_empty() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    let shard = copy(&state, true).shard;
+    assert!(write(&one.writers, "a").failure.is_none());
+    one.writers.refresh(&shard).unwrap();
+    assert_eq!(searched(&one.writers, &shard).0, 1);
+    let registers = keys_ending(&store, &format!("#{}#0/manifest", shard.index.uuid));
+    assert_eq!(registers.len(), 1, "{registers:?}");
+    store.delete(&registers[0]).unwrap();
+    one.writers.searcher.forget((INDEX, &shard.index.uuid), 0);
+    let source = match_all();
+    assert!(one.writers.search(&ask(&shard, &source)).is_err());
 }
