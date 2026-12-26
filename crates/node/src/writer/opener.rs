@@ -12,6 +12,7 @@ use oss_format::{ShardHead, ShardKey, ShardRef};
 use oss_meta::DescriptorStore;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::mapping::MappingInterner;
+use oss_writer::takeover::fanout::ReadFanout;
 
 use super::prepare::standby::Standby;
 use oss_mem::MemoryBudget;
@@ -59,6 +60,8 @@ pub struct HeadOpener {
     modules: Option<Arc<dyn ModuleLoader>>,
     /// The parsed mappings of the shards this opener opened, shared by text.
     mappings: MappingInterner,
+    /// How many reads a restore has in flight, node-wide.
+    fanout: Arc<ReadFanout>,
 }
 
 impl HeadOpener {
@@ -87,6 +90,7 @@ impl HeadOpener {
             member_commit: None,
             modules: None,
             mappings: MappingInterner::new(),
+            fanout: Arc::new(ReadFanout::serial()),
         }
     }
 

@@ -229,7 +229,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         READ_BUFFER,
     )
     .with_takeover(takeover)
-    .with_open_from_logged(config.commit_logged.opens());
+    .with_open_from_logged(config.commit_logged.opens())
+    .with_read_fanout(config.read_fanout());
     let opener = support::with_member_commits(opener, buckets.as_ref());
     let opener = support::with_extension_modules(opener, config, &store, &budget);
     let index_cache = homes::index_cache(config, &registers, &store)?;
@@ -375,8 +376,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let role = Arc::clone(&assembled.role);
     let fleet = support::FleetTick::new(&role, load, &clock, config)
         .with_ramp(&readiness, ramp_ledger.as_ref());
-    // Disposable test branches must not start scheduled jobs inherited
-    // from production. Membership and reader maintenance remain active.
+    // Test branches start no inherited scheduled jobs; membership and reader upkeep run.
     let mut loops = if mount.child.as_ref().is_some_and(|v| v.managed()) {
         Vec::new()
     } else {

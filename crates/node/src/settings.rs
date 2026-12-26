@@ -113,6 +113,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "writer")]
         oss_writer::log::settings::SETTINGS,
         #[cfg(feature = "writer")]
+        oss_writer::takeover::fanout::SETTINGS,
+        #[cfg(feature = "writer")]
         oss_writer::admission::settings::SETTINGS,
         #[cfg(feature = "writer")]
         oss_cluster::early_revoke::SETTINGS,
