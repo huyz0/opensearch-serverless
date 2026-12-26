@@ -252,7 +252,8 @@ impl Writers {
     /// holds is taken from a member the applied state no longer lists (its
     /// lease revoked first, so it can renew no more and a takeover replays
     /// its log); a listed holder is waited for a few seconds, as it closes
-    /// the copy on this same state.
+    /// the copy on this same state, unless its lease names a later process
+    /// than the head, which the head store takes from at once.
     fn hold(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
         let info = self.index(state, assigned)?;
         let shard = shard_number(&assigned.shard)?;
@@ -492,3 +493,7 @@ mod tests;
 #[cfg(test)]
 #[path = "writers_refresh_tests.rs"]
 mod refresh_tests;
+
+#[cfg(test)]
+#[path = "writers_restart_tests.rs"]
+mod restart_tests;
