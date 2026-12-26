@@ -22,8 +22,12 @@ use crate::boot::persisted::node_settings::NodeSettings;
 /// so this bounds what a client can make the member hold.
 const BODY_BYTES: usize = 16 << 20;
 
-/// HTTP worker threads.
-const WORKERS: usize = 16;
+/// HTTP worker threads. A forwarded request holds one for its whole Java
+/// round trip, and a `_bulk` into hybrid shards waits a log window there,
+/// so the workers are sized for many clients' bulks at once, not for CPU.
+/// Their head, read and write buffers and one body buffer each (about 7.5
+/// MiB at 64) stay within [`BODY_BYTES`].
+const WORKERS: usize = 64;
 /// Local reads that may wait at once.
 const WAITERS: usize = 4;
 /// Creates read and checked here at once (each then forwarded too).
@@ -31,6 +35,8 @@ const CREATES: usize = 1;
 /// Requests forwarded at once. With [`WAITERS`] and [`CREATES`] it leaves
 /// two workers that neither kind holds.
 const FORWARDS: usize = WORKERS - WAITERS - CREATES - 2;
+/// Requests reading a body at once: one a worker.
+const BODY_BUFFERS: usize = WORKERS;
 
 /// A running listener; dropping it stops it. The thread learning the
 /// upstreams ends when the applied-state slot closes.
@@ -90,7 +96,7 @@ pub(crate) fn serve(
     let config = ServerConfig {
         workers: WORKERS,
         max_connections: 256,
-        body_buffers: 16,
+        body_buffers: BODY_BUFFERS,
         ..ServerConfig::default()
     };
     let max_content_length = config.max_content_length;
@@ -166,6 +172,17 @@ mod tests {
             .expect("answer");
         let status = answer.status().as_u16();
         (status, answer.body_mut().read_to_string().expect("body"))
+    }
+
+    #[test]
+    fn as_many_bulks_may_be_forwarded_at_once_as_a_java_node_takes_from_clients() {
+        // A forwarded `_bulk` holds its worker for the whole Java round
+        // trip, a log window or more on hybrid shards: nine at once turned
+        // a sixteenth client away with 429.
+        const { assert!(super::FORWARDS >= 48) };
+        const { assert!(super::BODY_BUFFERS >= super::FORWARDS) };
+        // The buffers of that many workers fit the listener's memory.
+        assert!(start("127.0.0.1:0").expect("serve").is_some());
     }
 
     #[test]

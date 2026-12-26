@@ -268,6 +268,16 @@ pub(crate) const ACTIONS: [&str; 12] = [
 /// transport budget, so fewer wait and the rest are rejected sooner.
 pub(crate) const WRITE_QUEUE: usize = 1_024;
 
+/// The write lane's threads: as many as the REST server's blocking workers.
+/// Java sizes its `write` pool one thread a core because a Java write blocks
+/// only for a translog fsync; a write here holds its thread until its log
+/// window is written (100 ms by default), so one thread a core let only that
+/// many shard bulks of the whole member share a window, and the member sat
+/// idle while bulks queued. A waiting write is already bounded by its frame
+/// in the transport budget, queued or running, so more threads hold no more
+/// memory than the queue already may.
+pub(crate) const WRITE_WORKERS: usize = 128;
+
 /// The shard bulks' transport lane: `workers` threads and `queue` waiting,
 /// apart from the shared workers. A write may wait on the cluster manager
 /// (a dynamic mapping update is acknowledged by the manager, then seen in
@@ -286,11 +296,9 @@ pub(crate) fn write_lane(workers: usize, queue: usize) -> Lane {
     }
 }
 
-/// The lanes the shard actions run on: the write lane, one thread a core,
-/// as Java sizes its `write` pool.
+/// The lanes the shard actions run on: the write lane.
 pub(crate) fn lanes() -> Vec<Lane> {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    vec![write_lane(cores, WRITE_QUEUE)]
+    vec![write_lane(WRITE_WORKERS, WRITE_QUEUE)]
 }
 
 /// Adds the shard-level actions' handlers, answering from `shards`, a
