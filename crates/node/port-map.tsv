@@ -1566,6 +1566,8 @@ src/stock/data_plane/writers_tests.rs	new		tests of the member's writers: open, 
 src/stock/data_plane/writers_refresh_tests.rs	new		tests of the member's refresh: only a primary open here, never by opening or redirecting it, no request with nothing new
 src/stock/data_plane/writers_restart_tests.rs	new		tests of a stock member's takeover after a full restart: a head held by a dead process of a listed member name
 src/stock/data_plane/writers_stats_tests.rs	new		tests of a stock member's copy statistics: documents of the commit held, no store, absent sections, no request
+src/stock/data_plane/writers_open_tests.rs	new		tests of the copies a stock member's engine refuses to open, by name
+src/stock/data_plane/zones.rs	new		why an ebs copy does not open on a stock member: fewer than three zones serving ebs, or no quorum log; Java has no ebs mode
 src/stock/data_plane/fence.rs	new		when a stock member renews its bucket node lease: only while it follows a manager whose applied state lists it; lets go of its shards otherwise
 src/stock/data_plane/fence_tests.rs	new		tests of the lease fence: held only while listed and following, let go once, revoked leases
 src/stock/data_plane/gateway.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShardsBatch.java@3.10.0	the gateway allocator's started shards and shard store questions, one-shard and batch, answered from the applied state's in-sync ids and the writer's held shards; a bucket copy lists no files, where the Java reads its local shard state and store

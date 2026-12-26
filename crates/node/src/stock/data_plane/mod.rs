@@ -27,6 +27,7 @@ mod settled;
 mod stats;
 pub(crate) use settled::Settled;
 mod writers;
+mod zones;
 pub(crate) use writers::Writers;
 
 use std::sync::atomic::{AtomicBool, Ordering};

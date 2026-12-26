@@ -254,15 +254,6 @@ fn a_close_that_keeps_its_shard_is_retried_until_given_back() {
 }
 
 #[test]
-fn a_copy_of_an_index_the_state_does_not_mark_fails_by_name() {
-    let store = Arc::new(Emulator::new(1 << 30, 7));
-    let plain = test_state(20, "rust-1", &[]);
-    let one = member(&store, "member-1");
-    let refused = one.writers.open(&plain, &copy(&plain, true)).unwrap_err();
-    assert!(refused.contains("not a hybrid or ebs index"), "{refused}");
-}
-
-#[test]
 fn a_holder_the_state_no_longer_lists_is_revoked_and_its_writes_replayed() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let one = member(&store, "member-1");
@@ -494,3 +485,7 @@ fn a_copy_reads_its_register_once_an_interval_and_only_where_its_writer_is_not()
     two.writers.close(&shard);
     assert_eq!(two.writers.searcher.open_shards(), 0);
 }
+
+#[cfg(test)]
+#[path = "writers_open_tests.rs"]
+mod open;
