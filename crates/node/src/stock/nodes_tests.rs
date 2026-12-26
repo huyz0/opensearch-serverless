@@ -174,3 +174,42 @@ fn usage_and_hot_threads_answer_empty_and_say_so() {
         "{text}"
     );
 }
+
+// docs/specs/stock-rest AC-12
+#[test]
+fn the_http_listener_is_reported_once_it_is_up_and_only_when_asked() {
+    let member = local();
+    assert!(
+        member.info(&info("all")).unwrap().http.is_none(),
+        "not up yet"
+    );
+    let any = std::net::SocketAddr::from(([0, 0, 0, 0], 19210));
+    member.serving_http(any, 100 << 20);
+    member.serving_http(std::net::SocketAddr::from(([127, 0, 0, 2], 1)), 1);
+    let http = member.info(&info("all")).unwrap().http.expect("asked");
+    assert_eq!(http.bound.len(), 1);
+    assert_eq!(http.bound[0].ip, any.ip());
+    assert_eq!(http.bound[0].port, 19210);
+    assert_eq!(
+        (
+            http.publish.ip,
+            http.publish.host.as_str(),
+            http.publish.port
+        ),
+        (IpAddr::V4(Ipv4Addr::LOCALHOST), "127.0.0.1", 19210),
+        "every address publishes the transport's, with the listener's port"
+    );
+    assert_eq!(http.max_content_length, 100 << 20, "set once");
+    assert!(
+        member.info(&info("cat_nodes")).unwrap().http.is_some(),
+        "_cat/nodes shows it"
+    );
+    let mut without = info("all");
+    without.metrics.retain(|m| m != "http");
+    assert!(member.info(&without).unwrap().http.is_none(), "not asked");
+    let own = local();
+    own.serving_http(std::net::SocketAddr::from(([127, 0, 0, 3], 9)), 7);
+    let http = own.info(&info("all")).unwrap().http.unwrap();
+    assert_eq!(http.publish.ip, IpAddr::V4(Ipv4Addr::new(127, 0, 0, 3)));
+    assert_eq!(http.publish.host, "127.0.0.3");
+}

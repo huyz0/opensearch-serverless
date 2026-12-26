@@ -73,12 +73,19 @@ pub(crate) struct Running {
     driver: driver::Driver,
     committed: Arc<committed::Committed>,
     client: Arc<Client>,
+    local: Arc<nodes::Local>,
 }
 
 impl Running {
     /// The transport address the member listens on.
     pub(crate) fn address(&self) -> std::net::SocketAddr {
         self.server.address()
+    }
+
+    /// Reports the HTTP listener at `address`, taking bodies up to
+    /// `max_content_length` bytes, in the member's node info.
+    pub(crate) fn serving_http(&self, address: std::net::SocketAddr, max_content_length: u64) {
+        self.local.serving_http(address, max_content_length);
     }
 
     /// The manager followed, and the version and UUID of the last state
@@ -168,9 +175,8 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         Some(data) => Some(open_bucket(config, data, &server, (&committed, &later))?),
         None => None,
     };
-    let local = config.local(server.address());
     let mut follower = Follower::new(
-        local,
+        config.local(server.address()),
         config.coordination,
         calls::resolve(&config.seeds, true),
         applier::StateApplier::new(oss_stock_cluster_state::customs::registry())
@@ -206,6 +212,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         driver,
         committed: shared,
         client: http_client,
+        local,
     })
 }
 
@@ -268,6 +275,9 @@ impl Profile for Member {
                 None
             }
         };
+        if let Some(http) = &http {
+            running.serving_http(http.address(), http.max_content_length());
+        }
         oss_obs::info!(
             "stock member listening",
             node = config.name.as_str(),

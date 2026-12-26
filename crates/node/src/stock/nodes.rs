@@ -18,12 +18,12 @@ use std::sync::Arc;
 
 use oss_stock_wire::Error as WireError;
 use oss_stock_wire::nodes::{
-    HotThreadsRequest, NodeHotThreads, NodeIndicesStats, NodeInfo, NodeStats, NodeUsage,
+    HotThreadsRequest, HttpInfo, NodeHotThreads, NodeIndicesStats, NodeInfo, NodeStats, NodeUsage,
     NodesInfoRequest, NodesStatsRequest, NodesUsageRequest, ScriptStats, TransportInfo, actions,
 };
 use oss_stock_wire::stats::Flag;
 use oss_transport::exception::RemoteException;
-use oss_transport::node::DiscoveryNode;
+use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output};
 use oss_transport::traffic::Traffic;
@@ -42,6 +42,8 @@ pub(crate) struct Local {
     /// The node settings reported, sorted by key.
     settings: Vec<(String, String)>,
     host: Host,
+    /// Where the member serves HTTP, once its listener is up.
+    http: std::sync::OnceLock<HttpInfo>,
 }
 
 impl Local {
@@ -56,7 +58,32 @@ impl Local {
             node,
             settings,
             host: Host::new(traffic),
+            http: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Reports the HTTP listener bound at `bound`, taking bodies up to
+    /// `max_content_length` bytes. A listener on every address publishes the
+    /// member's transport address with the listener's port. Set once; a later
+    /// call changes nothing.
+    pub(crate) fn serving_http(&self, bound: std::net::SocketAddr, max_content_length: u64) {
+        let ip = if bound.ip().is_unspecified() {
+            self.node.address.ip
+        } else {
+            bound.ip()
+        };
+        let address = |ip: std::net::IpAddr| TransportAddress {
+            ip,
+            // ALLOC: one address's text, once.
+            host: ip.to_string(),
+            port: i32::from(bound.port()),
+        };
+        let _ = self.http.set(HttpInfo {
+            // ALLOC: one address, once.
+            bound: vec![address(bound.ip())],
+            publish: address(ip),
+            max_content_length: i64::try_from(max_content_length).unwrap_or(i64::MAX),
+        });
     }
 
     /// `NodeService.info` for `request`.
@@ -92,6 +119,10 @@ impl Local {
                 bound: vec![self.node.address.clone()],
                 publish: self.node.address.clone(),
             }),
+            http: request
+                .wants("http")
+                .then(|| self.http.get().cloned())
+                .flatten(),
             plugins: request.wants("plugins"),
         })
     }

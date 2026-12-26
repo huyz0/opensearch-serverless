@@ -8,7 +8,7 @@
 
 use oss_stock_wire::Error;
 use oss_stock_wire::generic::GenericValue;
-use oss_stock_wire::nodes::{HttpInfo, PeerInfo, PluginsAndModules};
+use oss_stock_wire::nodes::{HttpInfo, NodeInfo, PeerInfo, PluginsAndModules};
 use oss_transport::stream::{Input, Output};
 
 const MAX: usize = 1 << 20;
@@ -113,4 +113,44 @@ fn a_cut_or_padded_answer_is_refused() {
     let mut padded = bytes.clone();
     padded.push(0);
     assert!(PeerInfo::read(&mut Input::new(&padded)).is_err());
+}
+
+// docs/specs/stock-rest AC-12
+#[test]
+fn a_member_serving_http_reports_it_as_a_java_node_reads_it() {
+    let bare = row("info_response", "bare");
+    let java = PeerInfo::read(&mut Input::new(&bare)).unwrap();
+    let mut publish = java.node.address.clone();
+    publish.port = 19210;
+    let http = HttpInfo {
+        bound: vec![publish.clone()],
+        publish,
+        max_content_length: 104_857_600,
+    };
+    let member = NodeInfo {
+        node: java.node.clone(),
+        version: java.version,
+        build: java.build.clone(),
+        total_indexing_buffer: None,
+        settings: None,
+        os: None,
+        process: None,
+        thread_pools: false,
+        transport: None,
+        http: Some(http.clone()),
+        plugins: false,
+    };
+    let bytes = written(|o| member.write(o));
+    let read = PeerInfo::read(&mut Input::new(&bytes)).unwrap();
+    assert_eq!(read.http, Some(http.clone()));
+    assert_eq!(read.node, java.node);
+    // The bare answer, whose last five flags are http, plugins, ingest,
+    // aggregations and search pipelines, with http present and its section
+    // as stock writes it.
+    let section = written(|o| http.write(o));
+    let (head, tail) = bytes.split_at(bare.len() - 5);
+    assert_eq!(head, &bare[..bare.len() - 5]);
+    assert_eq!(tail[0], 1, "present");
+    assert_eq!(&tail[1..=section.len()], section.as_slice());
+    assert_eq!(&tail[section.len() + 1..], &bare[bare.len() - 4..]);
 }

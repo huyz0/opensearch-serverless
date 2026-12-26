@@ -33,6 +33,7 @@ const FORWARDS: usize = WORKERS - WAITERS - 2;
 /// upstreams ends when the applied-state slot closes.
 pub(crate) struct Listening {
     server: Server,
+    max_content_length: u64,
     _upstreams: std::thread::JoinHandle<()>,
 }
 
@@ -40,6 +41,11 @@ impl Listening {
     /// The address it listens on.
     pub(crate) fn address(&self) -> SocketAddr {
         self.server.local_addr()
+    }
+
+    /// The largest body it takes, `http.max_content_length`.
+    pub(crate) fn max_content_length(&self) -> u64 {
+        self.max_content_length
     }
 }
 
@@ -81,6 +87,7 @@ pub(crate) fn serve(
         body_buffers: 16,
         ..ServerConfig::default()
     };
+    let max_content_length = config.max_content_length;
     let listener = TcpListener::bind(address).map_err(|e| format!("http bind {address}: {e}"))?;
     let routes = router(&front).map_err(|e| format!("http routes: {e:?}"))?;
     let server = Server::start(listener, config, routes, &MemoryBudget::new(&budget))
@@ -90,6 +97,7 @@ pub(crate) fn serve(
         .map_err(|e| format!("the upstreams thread: {e}"))?;
     Ok(Some(Listening {
         server,
+        max_content_length,
         _upstreams: watcher,
     }))
 }
