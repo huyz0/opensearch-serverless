@@ -42,7 +42,7 @@ pub(super) fn recorded(kind: &str, desc: &str) -> Vec<u8> {
 
 pub(super) fn handlers(shards: Arc<dyn Shards>) -> Handlers {
     let mut handlers = Handlers::new();
-    add(&mut handlers, shards, None);
+    add(&mut handlers, shards, super::Member::default());
     handlers
 }
 

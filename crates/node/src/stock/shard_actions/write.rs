@@ -26,6 +26,7 @@ use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::grow::{self, Answer, Grow};
+use super::{Member, hop};
 use super::{Shards, refuse};
 
 /// `Versions.MATCH_ANY`: no version condition.
@@ -58,8 +59,11 @@ pub(super) struct Primary {
 }
 
 impl Primary {
-    pub(super) fn new(shards: Arc<dyn Shards>, grow: Option<Arc<dyn Grow>>) -> Self {
-        Self { shards, grow }
+    pub(super) fn new(shards: Arc<dyn Shards>, member: &Member) -> Self {
+        Self {
+            shards,
+            grow: member.grow.clone(),
+        }
     }
 }
 
@@ -79,10 +83,12 @@ impl Handler for Primary {
                 copy.primary_term,
             ));
         }
+        let until = deadline(&concrete.request.header.timeout);
         let response = apply(
             (self.shards.as_ref(), self.grow.as_deref()),
             &shard,
             &concrete.request,
+            until,
         )?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
@@ -92,19 +98,20 @@ impl Handler for Primary {
 /// node holding the primary. A Java node takes it into its own reroute
 /// phase: it waits for a cluster state as new as the one the request was
 /// routed with, or sends the hop on to the primary's node, then runs its
-/// primary phase against the copy it holds. This one applies the bulk to
-/// the primary held, with no allocation id or term to check, and does not
-/// wait or send on yet: a copy not held or not primary is refused, and the
-/// coordinator does not retry a refusal on this hop, so the shard's items
-/// fail where a Java node would have waited for the next state.
+/// primary phase against the copy it holds. This one waits, through
+/// `hop`, for its own state to be as new as the one the request was routed
+/// with, then applies the bulk to the primary held, with no allocation id
+/// or term to check. It does not send on: a copy then not held or not
+/// primary is refused with `NodeClosedException`, which the coordinator
+/// retries on its next state, routed wherever that puts the primary.
 pub(super) struct Reroute {
     shards: Arc<dyn Shards>,
-    grow: Option<Arc<dyn Grow>>,
+    member: Member,
 }
 
 impl Reroute {
-    pub(super) fn new(shards: Arc<dyn Shards>, grow: Option<Arc<dyn Grow>>) -> Self {
-        Self { shards, grow }
+    pub(super) fn new(shards: Arc<dyn Shards>, member: Member) -> Self {
+        Self { shards, member }
     }
 }
 
@@ -116,8 +123,16 @@ impl Handler for Reroute {
             .finish("a shard bulk")
             .map_err(|e| refuse::malformed(&e.into()))?;
         let shard = shard_of(&bulk)?;
-        primary(self.shards.as_ref(), &shard)?;
-        let response = apply((self.shards.as_ref(), self.grow.as_deref()), &shard, &bulk)?;
+        let until = deadline(&bulk.header.timeout);
+        if let Err(refused) = primary(self.shards.as_ref(), &shard) {
+            let Some(hop) = &self.member.hop else {
+                return Err(refused);
+            };
+            hop.settled(&shard, bulk.header.routed_version, until)?;
+            primary(self.shards.as_ref(), &shard).map_err(|_| hop::closed(&shard))?;
+        }
+        let grow = self.member.grow.as_deref();
+        let response = apply((self.shards.as_ref(), grow), &shard, &bulk, until)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
 }
@@ -171,12 +186,13 @@ enum Slot {
 }
 
 /// Applies `request` to `shard` through the writer, putting new fields
-/// through `grow`, and builds the stock answer, an item at a time in the
-/// request's order.
+/// through `grow` by `until`, and builds the stock answer, an item at a
+/// time in the request's order.
 pub(super) fn apply(
     (shards, grow): (&dyn Shards, Option<&dyn Grow>),
     shard: &ShardId,
     request: &BulkShardRequest,
+    until: Instant,
 ) -> Result<BulkShardResponse, RemoteException> {
     let index = &shard.index.name;
     // ALLOC: one slot and at most one operation per item of a request the
@@ -205,7 +221,6 @@ pub(super) fn apply(
         }
     }
     let refresh = request.refresh != RefreshPolicy::None;
-    let until = deadline(&request.header.timeout);
     let applied = grow::bulk(shards, grow, shard, &operations, (refresh, until))?;
     let forced = request.refresh == RefreshPolicy::Immediate && applied.refreshed;
     // ALLOC: one response per item.

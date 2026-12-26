@@ -25,17 +25,19 @@ mod close;
 pub(crate) mod cluster_growth;
 mod contexts;
 mod grow;
+mod hop;
 mod mapping_put;
 mod read;
 pub(crate) mod refuse;
 mod search;
+mod settled_wait;
 mod stats;
 mod write;
 
 use std::sync::Arc;
 
 pub(crate) use close::CloseAsk;
-pub(crate) use cluster_growth::grower;
+use cluster_growth::grower;
 pub(crate) use grow::Grow;
 
 use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
@@ -345,15 +347,43 @@ pub(crate) fn lanes() -> Vec<Lane> {
     ]
 }
 
-/// Adds the shard-level actions' handlers, answering from `shards`, a
-/// write's new fields put in the cluster's mapping through `grow`.
-pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, grow: Option<Arc<dyn Grow>>) {
-    let primary: Arc<dyn Handler> =
-        Arc::new(write::Primary::new(Arc::clone(&shards), grow.clone()));
+/// What a member gives the shard bulks beyond the engines: the grower a
+/// write's new fields go through, and the applied state a reroute hop
+/// waits for. Tests give neither.
+#[derive(Default, Clone)]
+pub(crate) struct Member {
+    pub(crate) grow: Option<Arc<dyn Grow>>,
+    pub(crate) hop: Option<Arc<hop::Hop>>,
+}
+
+impl Member {
+    /// A member's, over its committed state, its transport client and the
+    /// states its data plane settles; stopping once its committed state is
+    /// closed.
+    pub(crate) fn over(
+        committed: &Arc<super::committed::Committed>,
+        client: &Arc<oss_transport::client::Client>,
+        settled: &super::data_plane::Settled,
+    ) -> Self {
+        let closed = Arc::clone(committed);
+        Self {
+            grow: Some(grower(committed, client, settled)),
+            hop: Some(Arc::new(hop::Hop::new(
+                settled,
+                Arc::new(move || closed.is_closed()),
+            ))),
+        }
+    }
+}
+
+/// Adds the shard-level actions' handlers, answering from `shards`, with
+/// what `member` gives the shard bulks.
+pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Member) {
+    let primary: Arc<dyn Handler> = Arc::new(write::Primary::new(Arc::clone(&shards), &member));
     handlers.insert(BULK_SHARD_PRIMARY.to_owned(), primary);
     handlers.insert(
         BULK_SHARD.to_owned(),
-        Arc::new(write::Reroute::new(Arc::clone(&shards), grow)),
+        Arc::new(write::Reroute::new(Arc::clone(&shards), member)),
     );
     handlers.insert(
         broadcast::REFRESH_SHARD.to_owned(),
@@ -388,9 +418,13 @@ mod cluster_growth_tests;
 #[cfg(test)]
 mod grow_tests;
 #[cfg(test)]
+mod hop_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod mapping_put_tests;
+#[cfg(test)]
+mod refuse_tests;
 #[cfg(test)]
 #[path = "stub.rs"]
 mod stub;

@@ -1512,11 +1512,14 @@ src/stock/shard_actions/cluster_growth.rs	new		the member's cluster for the grow
 src/stock/shard_actions/cluster_growth_tests.rs	new		tests of the member's cluster and growth gate against a recorded state
 src/stock/shard_actions/grow.rs	port	server/src/main/java/org/opensearch/action/bulk/TransportShardBulkAction.java@3.10.0	a shard bulk stopped at a write whose mapping update the cluster lacks, the update put through the grower and the bulk sent on from that write, as executeBulkItemRequest waits for the mapping and re-executes the item
 src/stock/shard_actions/grow_tests.rs	new		tests of a shard bulk growing the mapping against a gated scripted writer
+src/stock/shard_actions/hop.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the shard bulk hop's wait for a state as new as the one it was routed with, as ReroutePhase waits through its observer: UnavailableShardsException at the request's timeout, NodeClosedException when the node stops or holds no primary once settled
+src/stock/shard_actions/hop_tests.rs	new		tests of the hop wait over a recorded shard bulk
 src/stock/shard_actions/mapping_put.rs	port	server/src/main/java/org/opensearch/cluster/action/index/MappingUpdatedAction.java@3.10.0	the dynamic mapping update a primary sends the manager, waited for until the settled state holds it, asked again as TransportShardBulkAction re-executes
 src/stock/shard_actions/mapping_put_tests.rs	new		tests of the mapping update request and grower against a scripted manager
 src/stock/shard_actions/write.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the reroute hop and the primary phase's checks (allocation id, term, primary) as AsyncPrimaryAction makes them, then the bulk items applied by the serverless writer and answered as TransportShardBulkAction answers them, with no replica phase
 src/stock/shard_actions/read.rs	port	server/src/main/java/org/opensearch/index/get/ShardGetService.java@3.10.0	a document read through the serverless engine, its version checked and source filtered as ShardGetService does; the multi-get per item as TransportShardMultiGetAction
 src/stock/shard_actions/refuse.rs	port	server/src/main/java/org/opensearch/OpenSearchServerException.java@3.10.0	the exceptions a Java data node throws in each refused case, by registry id
+src/stock/shard_actions/refuse_tests.rs	new		tests of another node's exception passed on in a form this node writes
 src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines: one copy, documents in memory
 src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
 src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings
@@ -1525,6 +1528,7 @@ src/stock/shard_actions/search.rs	port	server/src/main/java/org/opensearch/searc
 src/stock/shard_actions/contexts.rs	new		the query phases' results kept for their fetch, bounded by count and bytes, expired at their keep-alive; the Java keeps a reader context instead
 src/stock/shard_actions/search_tests.rs	new		tests of the search phases over Java-recorded search requests
 src/stock/shard_actions/search_edge_tests.rs	new		tests of the search phases' edges: tops merged wrong, timeouts, windows, routed hits
+src/stock/shard_actions/settled_wait.rs	new		the newest settled state version, with a condition variable a waiter parks on until it changes
 src/stock/shard_actions/aggs.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalNumericMetricsAggregation.java@3.10.0	the reader's shard-level metric results written as the Internal* results a Java shard answers; other aggregations through the serverless forwarded answer, read back as stock results
 src/stock/shard_actions/aggs_tree.rs	new		shard-level results read back as stock, held against the request at every depth; empty terms as unmapped; aggregations whose results are not written yet refused
 src/stock/shard_actions/aggs_tests.rs	new		tests of the query phase's aggregations against Java-recorded results
