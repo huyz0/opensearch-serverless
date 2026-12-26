@@ -24,6 +24,7 @@ fn a_written_request_reads_back() {
             geo: None,
             rare: None,
             multi: None,
+            numeric_histogram: None,
             wrap_longitude: true,
             subs: Vec::new(),
         },
@@ -39,6 +40,7 @@ fn a_written_request_reads_back() {
             geo: None,
             rare: None,
             multi: None,
+            numeric_histogram: None,
             wrap_longitude: true,
             subs: Vec::new(),
         },
@@ -72,6 +74,7 @@ fn another_type_and_a_sub_aggregation_are_refused() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
@@ -87,6 +90,7 @@ fn another_type_and_a_sub_aggregation_are_refused() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: vec![inner],
     };
@@ -158,6 +162,7 @@ fn geo(kind: AggKind, wrap_longitude: bool) -> AggRequest {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude,
         subs: Vec::new(),
     }

@@ -30,6 +30,7 @@ fn terms(name: &str, field: &str, t: TermsRequest) -> AggRequest {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }
@@ -114,6 +115,7 @@ fn a_terms_with_a_sub_aggregation_reads_and_writes_as_java_wrote_it() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];

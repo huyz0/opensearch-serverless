@@ -20,8 +20,9 @@ fn writes(kind: AggKind, name: &str) -> bool {
     }
 }
 
-/// Calls `f` with each bucket's sub-aggregations, for the bucket results
-/// the forwarded answer writes; a result without buckets calls it never.
+/// Calls `f` with each bucket's sub-aggregations, and a histogram's
+/// empty-bucket ones, for the bucket results the forwarded answer writes; a
+/// result without buckets calls it never.
 fn each_bucket(
     result: &mut AggResult,
     f: &mut dyn FnMut(&mut InternalAggregations) -> Result<(), RemoteException>,
@@ -39,10 +40,22 @@ fn each_bucket(
             .buckets
             .iter_mut()
             .try_for_each(|b| f(&mut b.aggregations)),
-        AggResult::DateHistogram(h) => h
-            .buckets
-            .iter_mut()
-            .try_for_each(|b| f(&mut b.aggregations)),
+        AggResult::DateHistogram(h) => {
+            if let Some(e) = h.empty_buckets.as_mut() {
+                f(&mut e.aggregations)?;
+            }
+            h.buckets
+                .iter_mut()
+                .try_for_each(|b| f(&mut b.aggregations))
+        }
+        AggResult::Histogram(h) => {
+            if let Some(e) = h.empty_buckets.as_mut() {
+                f(&mut e.aggregations)?;
+            }
+            h.buckets
+                .iter_mut()
+                .try_for_each(|b| f(&mut b.aggregations))
+        }
         AggResult::Range(r) | AggResult::DateRange(r) | AggResult::GeoDistance(r) => r
             .buckets
             .iter_mut()

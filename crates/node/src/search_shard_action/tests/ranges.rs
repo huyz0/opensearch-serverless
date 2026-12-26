@@ -28,6 +28,7 @@ fn request(kind: AggKind) -> AggRequest {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }
@@ -121,6 +122,7 @@ fn a_bucket_carries_its_sub_aggregations() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];

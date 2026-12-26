@@ -81,6 +81,7 @@ pub(super) fn value(
         Part::DateHistogram(r) => {
             AggValue::DateHistogram(histogram::answer(r, request(asked, name)?)?)
         }
+        Part::Histogram(r) => AggValue::Histogram(histogram::numeric(r, request(asked, name)?)?),
         Part::Range(r) => AggValue::Range(range::answer(r, format, request(asked, name)?)?),
         Part::Rare(r) => AggValue::Rare(rare::answer(r)?),
         Part::Multi(r) => AggValue::Multi(multi::answer(r, request(asked, name)?)?),

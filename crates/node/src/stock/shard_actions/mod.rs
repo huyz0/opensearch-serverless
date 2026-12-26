@@ -375,6 +375,9 @@ mod aggs_tests;
 #[path = "aggs_bucket_tests.rs"]
 mod aggs_bucket_tests;
 #[cfg(test)]
+#[path = "aggs_histogram_tests.rs"]
+mod aggs_histogram_tests;
+#[cfg(test)]
 mod broadcast_tests;
 #[cfg(test)]
 mod stats_tests;

@@ -39,6 +39,7 @@ src/actions/search_shard/aggs_tests.rs	new		tests of aggs.rs
 src/actions/search_shard/aggs_terms.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/InternalTerms.java@429b4cbc	TermsAggregationBuilder.innerWriteTo, InternalOrder's writeTo, and InternalTerms.doWriteTo with StringTerms and LongTerms buckets
 src/actions/search_shard/aggs_percentiles.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/AbstractPercentilesAggregationBuilder.java@429b4cbc	the percentiles builders' innerWriteTo
 src/actions/search_shard/aggs_histogram.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/histogram/InternalDateHistogram.java@429b4cbc	DateHistogramAggregationBuilder.innerWriteTo, DateIntervalWrapper.writeTo, and InternalDateHistogram.doWriteTo with EmptyBucketInfo and Rounding.writeTo
+src/actions/search_shard/aggs_num_histogram.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/histogram/InternalHistogram.java@3.10.0	HistogramAggregationBuilder(StreamInput) and innerWriteTo, DoubleBounds.writeTo, and InternalHistogram.doWriteTo with EmptyBucketInfo
 src/actions/search_shard/aggs_geo.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@429b4cbc	innerWriteTo (origin, ranges, keyed, GeoDistance and DistanceUnit ordinals) and the reader that mirrors it
 src/actions/search_shard/aggs_range.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/InternalRange.java@429b4cbc	AbstractRangeBuilder.innerWriteTo, RangeAggregator.Range.writeTo, and InternalRange.doWriteTo with its buckets
 src/actions/search_shard/aggs_kind.rs	new		the aggregation kinds and their writeable names, split from aggs.rs
@@ -50,6 +51,7 @@ src/actions/tasks/bulk_cancel.rs	new		node-local cancellation of matching regist
 src/actions/security_certs.rs	new		this project's own call asking a node for its edge certificates, for the security plugin's certificates API; no Java peer sends or answers it
 src/actions/search_shard/aggs_pipeline.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/DerivativePipelineAggregationBuilder.java@429b4cbc	the pipeline builders doWriteTo (the bucket and derivative ones, cumulative_sum, bucket_sort) and FieldSortBuilder.writeTo
 src/actions/search_shard/aggs_answer.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@429b4cbc	InternalAggregations.writeTo, split out of aggs.rs
+src/actions/search_shard/aggs_value.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregation.java@3.10.0	the shard-level results a forwarded answer writes, split out of aggs.rs
 src/actions/async_search.rs	new		this project's own asynchronous search read and delete, forwarded to the node that runs the search; no Java peer sends or answers it
 src/actions/meta.rs	new		the change hint message; the Java shell has no such action
 src/actions/placement.rs	new		the placement prepare request and answer between Rust nodes; a Java node answers it as an unknown action

@@ -42,6 +42,7 @@ fn request(plane: bool, unit: u8) -> AggRequest {
         }),
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }

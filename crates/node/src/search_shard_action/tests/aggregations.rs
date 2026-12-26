@@ -35,6 +35,7 @@ fn aggregations_asked_for_come_back_as_internal_aggregations() {
             geo: None,
             rare: None,
             multi: None,
+            numeric_histogram: None,
             wrap_longitude: true,
             subs: Vec::new(),
         },
@@ -50,6 +51,7 @@ fn aggregations_asked_for_come_back_as_internal_aggregations() {
             geo: None,
             rare: None,
             multi: None,
+            numeric_histogram: None,
             wrap_longitude: true,
             subs: Vec::new(),
         },
@@ -206,6 +208,7 @@ fn terms_request(
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }
@@ -312,6 +315,7 @@ fn a_numeric_terms_aggregation_is_answered_as_long_terms_and_a_bucket_carries_it
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];
@@ -368,6 +372,7 @@ fn histogram_request(
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }
@@ -418,6 +423,7 @@ fn a_date_histogram_is_answered_with_its_rounding_buckets_and_empty_bucket_sub_a
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];

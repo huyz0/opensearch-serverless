@@ -4,8 +4,8 @@
 
 use oss_reader::dsl::{DslError, MAX_RECORDED_BYTES, Recorder, SearchSource, source};
 use oss_transport::actions::search_shard::{
-    AggKind, AggRequest, DateHistogramRequest, IntervalType, Node, OrderSpec, Query, RangesRequest,
-    Source, Value,
+    AggKind, AggRequest, DateHistogramRequest, HistogramRequest, IntervalType, Node, OrderSpec,
+    Query, RangesRequest, Source, Value,
 };
 use serde_json::{Map, Number, Value as Json, json};
 
@@ -269,6 +269,24 @@ fn range_options(r: &RangesRequest) -> Result<String, ConvertError> {
     Ok(format!(",\"keyed\":{},\"ranges\":{ranges}", r.keyed))
 }
 
+/// A histogram's order as the reader takes it: one criterion. The wire
+/// reads only `_key` and `_count` criteria, and a shard answers its buckets
+/// by key ascending whatever the order (`AbstractHistogramAggregator`), the
+/// coordinator reducing with the order it sent and the answer echoes; so a
+/// compound (which `HistogramAggregationBuilder.order` makes of any order
+/// but a key order, broken by `_key` ascending) is sent as its first.
+fn histogram_order(order: &OrderSpec) -> OrderSpec {
+    match order.items.first() {
+        Some(first) if order.compound => OrderSpec {
+            compound: false,
+            // ALLOC: one order.
+            items: vec![*first],
+        },
+        // ALLOC: at most the request's orders.
+        _ => order.clone(),
+    }
+}
+
 /// A `date_histogram`'s options as the body's keys, each after a comma.
 fn histogram_options(h: &DateHistogramRequest) -> Result<String, ConvertError> {
     let key = match h.interval_type {
@@ -281,7 +299,40 @@ fn histogram_options(h: &DateHistogramRequest) -> Result<String, ConvertError> {
         ",\"{key}\":{interval},\"offset\":{},\"keyed\":{},\"min_doc_count\":{}",
         h.offset, h.keyed, h.min_doc_count
     );
-    text.push_str(&order_json(&h.order)?);
+    text.push_str(&order_json(&histogram_order(&h.order))?);
+    Ok(text)
+}
+
+/// A numeric `histogram`'s options as the body's keys, each after a comma;
+/// a bound object names only the ends given.
+fn numeric_histogram_options(h: &HistogramRequest) -> Result<String, ConvertError> {
+    // ALLOC: at most six keys and two bound objects of two ends, once a
+    // histogram of the request.
+    let mut body = Map::new();
+    body.insert("interval".to_owned(), number(h.interval, "an interval")?);
+    body.insert("offset".to_owned(), number(h.offset, "an offset")?);
+    body.insert("keyed".to_owned(), json!(h.keyed));
+    body.insert("min_doc_count".to_owned(), json!(h.min_doc_count));
+    for (key, bounds) in [
+        ("extended_bounds", h.extended_bounds),
+        ("hard_bounds", h.hard_bounds),
+    ] {
+        let Some((min, max)) = bounds else { continue };
+        let mut ends = Map::new();
+        for (end, v) in [("min", min), ("max", max)] {
+            if let Some(v) = v {
+                ends.insert(end.to_owned(), number(v, "a histogram bound")?);
+            }
+        }
+        body.insert(key.to_owned(), Json::Object(ends));
+    }
+    let body = serde_json::to_string(&body).map_err(|_| ConvertError::Number("a histogram"))?;
+    // `{...}` without its braces, after a comma.
+    let inner = body
+        .get(1..body.len().saturating_sub(1))
+        .unwrap_or_default();
+    let mut text = format!(",{inner}");
+    text.push_str(&order_json(&histogram_order(&h.order))?);
     Ok(text)
 }
 
@@ -360,6 +411,9 @@ fn write_aggs(aggs: &[AggRequest], text: &mut Vec<u8>) -> Result<(), ConvertErro
         }
         if let Some(h) = &a.histogram {
             text.extend_from_slice(histogram_options(h)?.as_bytes());
+        }
+        if let Some(h) = &a.numeric_histogram {
+            text.extend_from_slice(numeric_histogram_options(h)?.as_bytes());
         }
         if let Some(g) = &a.geo {
             let point = |n: f64| {

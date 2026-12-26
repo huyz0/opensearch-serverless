@@ -86,6 +86,7 @@ fn the_aggregations_of_a_request_reach_the_source() {
             geo: None,
             rare: None,
             multi: None,
+            numeric_histogram: None,
             wrap_longitude: true,
             subs: Vec::new(),
         },
@@ -101,6 +102,7 @@ fn the_aggregations_of_a_request_reach_the_source() {
             geo: None,
             rare: None,
             multi: None,
+            numeric_histogram: None,
             wrap_longitude: true,
             subs: Vec::new(),
         },
@@ -130,6 +132,7 @@ fn a_precision_threshold_reaches_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];
@@ -157,6 +160,7 @@ fn percentile_keys_and_options_reach_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
@@ -207,6 +211,7 @@ fn a_terms_aggregations_options_reach_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
@@ -257,6 +262,7 @@ fn the_sub_aggregations_of_a_terms_reach_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
@@ -298,6 +304,7 @@ fn a_date_histograms_options_and_sub_aggregations_reach_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
@@ -349,6 +356,7 @@ fn a_ranges_bounds_keys_and_text_reach_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
@@ -415,6 +423,7 @@ fn a_rare_terms_and_a_multi_terms_reach_the_source() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     };
