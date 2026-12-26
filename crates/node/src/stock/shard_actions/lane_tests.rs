@@ -225,7 +225,10 @@ fn the_lane_holds_enough_writes_waiting_on_the_log_to_fill_a_window() {
     // thread; one thread a core, as Java sizes `write` for a translog fsync,
     // lets only that many shard bulks of the whole member share a window.
     let lanes = super::lanes();
-    let [lane] = lanes.as_slice() else {
+    let Some(lane) = lanes
+        .iter()
+        .find(|lane| lane.actions.iter().any(|a| a == BULK_SHARD))
+    else {
         panic!("{lanes:?}")
     };
     assert_eq!(lane.workers, super::WRITE_WORKERS);

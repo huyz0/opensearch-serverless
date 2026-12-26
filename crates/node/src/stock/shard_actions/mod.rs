@@ -339,7 +339,10 @@ pub(crate) fn close_lane(queue: usize) -> Lane {
 
 /// The lanes the shard actions run on: the write lane and the close lane.
 pub(crate) fn lanes() -> Vec<Lane> {
-    vec![write_lane(WRITE_WORKERS, WRITE_QUEUE), close_lane(WRITE_QUEUE)]
+    vec![
+        write_lane(WRITE_WORKERS, WRITE_QUEUE),
+        close_lane(WRITE_QUEUE),
+    ]
 }
 
 /// Adds the shard-level actions' handlers, answering from `shards`, a
