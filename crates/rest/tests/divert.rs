@@ -8,8 +8,8 @@ mod support;
 use std::sync::Arc;
 
 use oss_rest::{
-    Admission, Denial, Divert, Diverting, Guard, JSON, Method, Request, Response, RestError,
-    Router, Verdict,
+    Admission, Authorization, Authorizer, Denial, Divert, Diverting, Guard, JSON, Method, Request,
+    Response, RestError, Router, Verdict,
 };
 use support::{Client, small, start};
 
@@ -33,18 +33,31 @@ fn local(_: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> 
     resp.send(200, JSON, br#"{"local":true,"b":2}"#)
 }
 
-/// Claims every path under `/stock`, and a `PUT` only with credentials.
+/// Claims every path under `/stock`, a `PUT` only with credentials, and
+/// nothing whose query asks for `local`.
 struct Stock;
 
 impl Divert for Stock {
     fn diverts(&self, req: &Diverting<'_>) -> bool {
         req.path().starts_with("/stock")
             && (req.method() != Method::Put || req.header("authorization").is_some())
+            && !req.query().split('&').any(|p| p == "local")
     }
 }
 
 /// Refuses everything: a diverted request never meets it.
 struct Closed;
+
+impl Authorizer for Closed {
+    fn authorize(&self, _: &Authorization<'_>) -> Option<Denial> {
+        Some(Denial {
+            status: 403,
+            content_type: JSON,
+            body: r#"{"denied":true}"#.to_owned(),
+            challenge: None,
+        })
+    }
+}
 
 impl Guard for Closed {
     fn admit(&self, _: &Admission<'_>) -> Verdict {
@@ -122,6 +135,13 @@ fn a_diverted_request_skips_the_route_and_its_checks() {
     ));
     assert_eq!(r.json()["auth"], "Basic eDp5");
 
+    // The divert sees the query: a claimed path that asks for `local` is
+    // routed here, where the route refuses the parameter it does not take.
+    let mut c = Client::connect(server.local_addr());
+    let r = c.request(b"GET /stock-a/_search?pretty&local HTTP/1.1\r\n\r\n");
+    assert_eq!(r.status, 400, "{:?}", String::from_utf8_lossy(&r.body));
+    assert!(r.json().get("diverted").is_none());
+
     // What the divert does not claim is routed, checked and filtered.
     let mut c = Client::connect(server.local_addr());
     let r = c.request(b"GET /mine/_search?filter_path=local HTTP/1.1\r\n\r\n");
@@ -150,6 +170,21 @@ fn a_diverted_request_never_meets_the_guard() {
     let mut c = Client::connect(server.local_addr());
     let r = c.request(b"GET /mine/_search HTTP/1.1\r\n\r\n");
     assert_eq!(r.status, 401);
+}
+
+#[test]
+fn a_diverted_request_never_meets_the_authorizer() {
+    let router = routes()
+        .with_authorizer(Arc::new(Closed))
+        .with_divert(Arc::new(Stock), echo);
+    let server = start(small(), router);
+    let mut c = Client::connect(server.local_addr());
+    let r = c.request(b"GET /stock-b/_search HTTP/1.1\r\n\r\n");
+    assert_eq!(r.status, 200, "{:?}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["diverted"], "/stock-b/_search");
+    let mut c = Client::connect(server.local_addr());
+    let r = c.request(b"GET /mine/_search HTTP/1.1\r\n\r\n");
+    assert_eq!(r.status, 403);
 }
 
 #[test]
