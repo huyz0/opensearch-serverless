@@ -146,8 +146,8 @@ enum Failure {
     /// Nothing was applied: the shard was handed back to this node, which
     /// takes the write instead.
     Moved(String),
-    /// Nothing was applied: a migration's source guard sends it to the target.
-    Diverted,
+    /// Nothing was applied yet: a migration's source guard routed it so.
+    Diverted(migrate::guard::Route),
 }
 
 /// A group refused before anything was applied because the shard went to `node`.

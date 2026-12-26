@@ -112,10 +112,10 @@ fn scalar(v: &Json) -> Result<Json, String> {
 /// Whether `s` is date math: `now`, `now` and a rounding or an offset, or
 /// an anchor with `||`.
 fn is_date_math(s: &str) -> bool {
+    let math = |rest: &str| rest.is_empty() || rest.starts_with(['+', '-', '/']);
     let s = s.trim();
-    s.contains("||")
-        || s.strip_prefix("now")
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['+', '-', '/']))
+    s.strip_prefix("now").is_some_and(math)
+        || s.split_once("||").is_some_and(|(_, rest)| math(rest))
 }
 
 impl Subset {

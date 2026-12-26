@@ -1,7 +1,8 @@
-//! The target's half of the source guard: the writes a cut-over
-//! migration's guard claimed are sent to its target, and the deletes the
-//! subset rule asks for: in the target after a write the source kept, in
-//! the source after a subset write the target took.
+//! The writes a cut-over migration's guard routed, carried out as routed:
+//! those for the target written there (and, for a subset, their ids deleted
+//! in the source, which may have held them out of the subset), then those
+//! for the source applied there in one group, unguarded, and their ids
+//! deleted in the target. Each step is one bulk or one group.
 
 use oss_rest::Exception;
 use oss_writer::bulk::{
@@ -11,7 +12,7 @@ use oss_writer::index::Written;
 
 use super::super::redirect::items_of;
 use super::super::{Failure, NOT_OWNER, RoleTarget, WriterRole};
-use super::guard::{Guard, Route};
+use super::guard::{Guard, Route, UNGUARDED};
 
 /// `item` as a write to `target`, under the id it was planned with. The
 /// source's pipelines already ran on it, so the target's default one does
@@ -49,7 +50,7 @@ fn failed(n: usize, reason: &str) -> Vec<ItemResult> {
 
 impl WriterRole {
     /// Answers `group`'s items of `index` shard `shard` from `outcomes`,
-    /// through the index's migration guard when it has one.
+    /// carrying out first what the index's migration guard routed.
     pub(in crate::writer) fn answer(
         &self,
         index: &IndexInfo,
@@ -57,16 +58,17 @@ impl WriterRole {
         group: &[Planned<'_>],
         outcomes: Vec<Result<Written, Failure>>,
     ) -> Vec<ItemResult> {
-        match self.splits.guards.get(&index.uuid) {
+        let routed = outcomes
+            .iter()
+            .any(|o| matches!(o, Err(Failure::Diverted(_))));
+        match self.splits.guards.get(&index.uuid).filter(|_| routed) {
             Some(guard) => self.divert(&guard, index, shard, group, outcomes),
+            // Not routed, or the guard gone since: a routed item is answered
+            // retryable, unapplied.
             None => items_of(outcomes, index, shard),
         }
     }
 
-    /// Answers `group`'s items from `outcomes`, first sending those `guard`
-    /// claimed to its target, and the deletes the subset rule asks for.
-    /// The rule is read without the window: an item `apply_group` routed
-    /// while it was open is followed up as it was routed.
     fn divert(
         &self,
         guard: &Guard,
@@ -75,74 +77,104 @@ impl WriterRole {
         group: &[Planned<'_>],
         outcomes: Vec<Result<Written, Failure>>,
     ) -> Vec<ItemResult> {
-        // ALLOC: one operation and one place an item, at most the group.
-        let mut ops: Vec<Op> = Vec::new();
-        let mut places: Vec<(usize, bool)> = Vec::new();
-        for (n, (item, outcome)) in group.iter().zip(&outcomes).enumerate() {
-            match outcome {
-                Err(Failure::Diverted) => {
-                    ops.push(retargeted(item, guard.target()));
-                    places.push((n, false));
-                }
-                Ok(_) if guard.rule(&item.op.action, &item.op.source) == Route::SourceAndDelete => {
-                    ops.push(delete_in(item, guard.target()));
-                    places.push((n, true));
-                }
-                _ => {}
+        let route = |n: usize| match outcomes.get(n) {
+            Some(Err(Failure::Diverted(r))) => Some(*r),
+            _ => None,
+        };
+        // ALLOC: one place an item routed, at most the group.
+        let to_target: Vec<usize> = (0..group.len())
+            .filter(|n| route(*n) == Some(Route::Target))
+            .collect();
+        let kept: Vec<usize> = (0..group.len())
+            .filter(|n| route(*n) == Some(Route::SourceAndDelete))
+            .collect();
+        let mut answers = items_of(outcomes, index, shard);
+        // 1. The target's writes.
+        // ALLOC: one operation an item routed, at most the group.
+        let ops: Vec<Op> = to_target
+            .iter()
+            .filter_map(|n| group.get(*n))
+            .map(|item| retargeted(item, guard.target()))
+            .collect();
+        // 2. The source's: the writes it keeps, and the ids the target took
+        // from a subset.
+        // ALLOC: one operation a source write, at most twice the group.
+        let mut source_ops: Vec<(usize, Op, bool)> = Vec::new();
+        for (n, (status, result)) in to_target.iter().zip(self.write_target(&ops)) {
+            if let Some(answer) = answers.get_mut(*n) {
+                *answer = result;
+            }
+            if let Some(item) = group.get(*n).filter(|_| status < 300 && guard.is_subset()) {
+                source_ops.push((*n, delete_in(item, &index.name), false));
             }
         }
-        let mut answers = items_of(outcomes, index, shard);
-        if ops.is_empty() {
-            return answers;
+        for n in &kept {
+            if let Some(item) = group.get(*n) {
+                source_ops.push((*n, item.op.clone(), true));
+            }
         }
-        let results = self.write_target(&ops);
-        for ((n, follow_up), (status, result)) in places.into_iter().zip(results) {
-            let (Some(answer), Some(item)) = (answers.get_mut(n), group.get(n)) else {
+        // ALLOC: one item a source write.
+        let planned: Vec<Planned<'_>> = source_ops
+            .iter()
+            .filter_map(|(n, op, _)| {
+                group.get(*n).map(|item| Planned {
+                    position: UNGUARDED,
+                    op,
+                    id: item.id,
+                })
+            })
+            .collect();
+        let applied = if planned.is_empty() {
+            Vec::new()
+        } else {
+            self.group(index, shard, &planned)
+        };
+        // ALLOC: one place a write the source kept, at most the group.
+        let mut deletes: Vec<usize> = Vec::new();
+        for ((n, _, is_kept), outcome) in source_ops.iter().zip(applied) {
+            let ok = outcome.is_ok();
+            if *is_kept && ok {
+                deletes.push(*n);
+            }
+            // A write the source kept is answered by the source; an id the
+            // source failed to let go of fails the write, to be tried again.
+            if (*is_kept || !ok)
+                && let (Some(answer), Some(result)) = (
+                    answers.get_mut(*n),
+                    items_of(vec![outcome], index, shard).pop(),
+                )
+            {
+                *answer = result;
+            }
+        }
+        // 3. The target lets go of the ids the source kept.
+        // ALLOC: one operation a delete, at most the group.
+        let ops: Vec<Op> = deletes
+            .iter()
+            .filter_map(|n| group.get(*n))
+            .map(|item| delete_in(item, guard.target()))
+            .collect();
+        for (n, (status, result)) in deletes.iter().zip(self.write_target(&ops)) {
+            let (Some(answer), Some(item)) = (answers.get_mut(*n), group.get(*n)) else {
                 continue;
             };
-            if !follow_up && status < 300 && guard.is_subset() {
-                // The id may have been the source's, out of the subset
-                // until this write: it is the target's now.
-                if let Some(failed) = self.delete_in_source(index, shard, item) {
-                    *answer = failed;
-                    continue;
-                }
-            }
-            let take = !follow_up
-                // A delete the target found is the document's real answer.
-                || (item.op.action.kind == OpKind::Delete && status == 200)
-                // The target kept a copy it must not: the client tries again.
-                || (status >= 300 && status != 404);
-            if take {
+            // A delete the target found is the document's real answer; a
+            // copy the target kept fails the write, to be tried again.
+            if (item.op.action.kind == OpKind::Delete && status == 200)
+                || (status >= 300 && status != 404)
+            {
                 *answer = result;
             }
         }
         answers
     }
 
-    /// Deletes `item`'s id in the source shard; the answer when that failed.
-    fn delete_in_source(
-        &self,
-        index: &IndexInfo,
-        shard: u32,
-        item: &Planned<'_>,
-    ) -> Option<ItemResult> {
-        let op = delete_in(item, &index.name);
-        let planned = Planned {
-            position: item.position,
-            op: &op,
-            id: item.id,
-        };
-        let outcomes = self.group(index, shard, std::slice::from_ref(&planned));
-        match outcomes.into_iter().next() {
-            Some(Ok(_)) => None,
-            other => items_of(other.into_iter().collect(), index, shard).pop(),
-        }
-    }
-
     /// Writes `ops` through the node's bulk path: one answer an operation,
     /// with its document status.
     fn write_target(&self, ops: &[Op]) -> Vec<(u16, ItemResult)> {
+        if ops.is_empty() {
+            return Vec::new();
+        }
         let mut ids = IdGenerator::new(0, [0; 6]);
         let mut target = RoleTarget::new(self);
         let mut run = Bulk::new(&mut target, &mut ids, super::super::now_millis(), false);

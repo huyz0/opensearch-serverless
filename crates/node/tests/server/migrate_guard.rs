@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator};
@@ -152,9 +153,51 @@ fn tenant(role: &WriterRole, index: &str, id: &str) -> Option<String> {
     Some(json)
 }
 
+fn tenant_a() -> Subset {
+    Subset::parse(&parse(br#"{"term":{"tenant":"a"}}"#).expect("json")).expect("subset")
+}
+
+fn keyword(field: &str) -> Option<Kind> {
+    (field == "tenant").then_some(Kind::Keyword)
+}
+
+/// A copy of `src` shard 0 into `dst` by `subset`.
+fn job<'a>(src: &'a IndexInfo, subset: Option<&'a Subset>) -> ShardJob<'a> {
+    ShardJob {
+        index: src,
+        shard: 0,
+        target: "dst",
+        subset,
+        kinds: &keyword,
+        node: "node-1",
+        bulk: (500, 4 << 20),
+        pin: (Duration::from_secs(600), 1 << 20),
+        converge: (0, 10),
+    }
+}
+
+fn guard(subset: Option<Subset>) -> Arc<Guard> {
+    Arc::new(Guard::new(
+        "dst",
+        subset,
+        HashMap::from([("tenant".to_owned(), Kind::Keyword)]),
+        Duration::from_secs(600),
+    ))
+}
+
 #[test]
 fn after_cutover_the_source_guard_sends_writes_where_the_subset_rule_says() {
+    subset_guard_routes(1);
+}
+
+#[test]
+fn the_guard_routes_alike_on_the_pipelined_write_path() {
+    subset_guard_routes(4);
+}
+
+fn subset_guard_routes(depth: usize) {
     let role = role();
+    role.set_pipeline_depth(depth);
     let statuses = bulk(
         &role,
         &[
@@ -165,30 +208,13 @@ fn after_cutover_the_source_guard_sends_writes_where_the_subset_rule_says() {
     );
     assert!(statuses.iter().all(|s| *s == 201), "{statuses:?}");
 
-    let subset =
-        Subset::parse(&parse(br#"{"term":{"tenant":"a"}}"#).expect("json")).expect("subset");
-    let kinds = |f: &str| (f == "tenant").then_some(Kind::Keyword);
+    let subset = tenant_a();
     let src = info("src");
-    let job = ShardJob {
-        index: &src,
-        shard: 0,
-        target: "dst",
-        subset: Some(&subset),
-        kinds: &kinds,
-        node: "node-1",
-        bulk: (500, 4 << 20),
-        pin: (Duration::from_secs(600), 1 << 20),
-        converge: (0, 10),
-    };
+    let job = job(&src, Some(&subset));
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut sink = RoleSink::new(&role, &mut ids);
     let mut converged = role.migrate_converge(&job, &mut sink).expect("converges");
-    let guard = Arc::new(Guard::new(
-        "dst",
-        Some(subset.clone()),
-        HashMap::from([("tenant".to_owned(), Kind::Keyword)]),
-        Duration::from_secs(600),
-    ));
+    let guard = guard(Some(subset.clone()));
     // Written after the copy: the fence's last tail round carries them.
     let statuses = bulk(
         &role,
@@ -267,4 +293,132 @@ fn after_cutover_the_source_guard_sends_writes_where_the_subset_rule_says() {
     assert_eq!(tenant(&role, "dst", "a2"), None);
     assert_eq!(tenant(&role, "dst", "a4"), None);
     assert_eq!(tenant(&role, "src", "a4"), None);
+}
+
+#[test]
+fn a_whole_index_guard_sends_every_write_to_the_target() {
+    let role = role();
+    assert_eq!(bulk(&role, &[op(OpKind::Index, "b1", B)]), [201]);
+    let src = info("src");
+    let job = job(&src, None);
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let mut converged = role.migrate_converge(&job, &mut sink).expect("converges");
+    let fenced = role
+        .migrate_fence(
+            &job,
+            &mut sink,
+            &mut converged,
+            Duration::from_secs(30),
+            &guard(None),
+            &mut || Ok(()),
+        )
+        .expect("fences");
+    assert!(matches!(fenced, Fenced::CutOver { .. }), "{fenced:?}");
+    role.migrate_unpin(&converged);
+    let statuses = bulk(
+        &role,
+        &[op(OpKind::Index, "b2", B), op(OpKind::Delete, "b1", "")],
+    );
+    assert_eq!(statuses, [201, 200]);
+    assert_eq!(tenant(&role, "dst", "b2").as_deref(), Some(B));
+    assert_eq!(tenant(&role, "src", "b2"), None);
+    assert_eq!(tenant(&role, "dst", "b1"), None);
+    assert_eq!(
+        tenant(&role, "src", "b1").as_deref(),
+        Some(B),
+        "the source is left as it was"
+    );
+}
+
+#[test]
+fn a_fence_past_its_hold_cuts_nothing_over() {
+    let role = role();
+    let src = info("src");
+    let subset = tenant_a();
+    let job = job(&src, Some(&subset));
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let mut converged = role.migrate_converge(&job, &mut sink).expect("converges");
+    let mut cut = false;
+    let fenced = role
+        .migrate_fence(
+            &job,
+            &mut sink,
+            &mut converged,
+            Duration::ZERO,
+            &guard(Some(subset.clone())),
+            &mut || {
+                cut = true;
+                Ok(())
+            },
+        )
+        .expect("fences");
+    assert_eq!(fenced, Fenced::TooLong);
+    assert!(!cut, "no cutover past the hold");
+    role.migrate_unpin(&converged);
+    assert_eq!(bulk(&role, &[op(OpKind::Index, "a1", A)]), [201]);
+    assert_eq!(
+        tenant(&role, "src", "a1").as_deref(),
+        Some(A),
+        "no guard set"
+    );
+    assert_eq!(tenant(&role, "dst", "a1"), None);
+}
+
+#[test]
+fn a_fence_refuses_once_the_lease_lapsed() {
+    let role = role();
+    let standing = Arc::new(AtomicBool::new(true));
+    let read = Arc::clone(&standing);
+    assert!(role.set_lease_standing(Arc::new(move || read.load(Ordering::Relaxed))));
+    let src = info("src");
+    let subset = tenant_a();
+    let job = job(&src, Some(&subset));
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let mut converged = role.migrate_converge(&job, &mut sink).expect("converges");
+    standing.store(false, Ordering::Relaxed);
+    let mut cut = false;
+    let refused = role.migrate_fence(
+        &job,
+        &mut sink,
+        &mut converged,
+        Duration::from_secs(30),
+        &guard(Some(subset.clone())),
+        &mut || {
+            cut = true;
+            Ok(())
+        },
+    );
+    assert!(
+        refused.as_ref().is_err_and(|e| e.contains("lease")),
+        "{refused:?}"
+    );
+    assert!(!cut);
+    role.migrate_unpin(&converged);
+    standing.store(true, Ordering::Relaxed);
+    assert!(
+        role.migrate_converge(&job, &mut sink).is_ok(),
+        "the pin was let go"
+    );
+}
+
+#[test]
+fn a_migrating_index_stays_held_until_the_migration_lets_go() {
+    let role = role();
+    let src = info("src");
+    assert!(!role.migration_holds(&src.uuid));
+    let job = job(&src, None);
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let converged = role.migrate_converge(&job, &mut sink).expect("converges");
+    assert!(
+        role.migration_holds(&src.uuid),
+        "kept from sleep, eviction and hand-back"
+    );
+    assert!(!role.migration_holds("dst-uuid"));
+    role.migrate_unpin(&converged);
+    drop(converged);
+    assert!(!role.migration_holds(&src.uuid));
 }

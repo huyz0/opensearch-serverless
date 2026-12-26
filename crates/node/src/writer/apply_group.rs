@@ -8,7 +8,7 @@ use oss_writer::bulk::{Kind, Planned};
 use oss_writer::index::Written;
 
 use super::Failure;
-use super::migrate::guard::{Guard, Route};
+use super::migrate::guard::{Guard, Route, UNGUARDED};
 use super::slot::ShardSlot;
 
 /// What a group's apply left: an outcome an item, and a record for each the
@@ -34,9 +34,13 @@ pub(super) fn apply_group<'g>(
     slot.begin_group();
     for item in group {
         let a = &item.op.action;
-        match guard.as_ref().map(|g| g.route(a, &item.op.source)) {
-            Some(Route::Target) => {
-                outcomes.push(Err(Failure::Diverted));
+        let route = guard
+            .as_ref()
+            .filter(|_| item.position != UNGUARDED)
+            .map(|g| g.route(a, &item.op.source));
+        match route {
+            Some(route @ (Route::Target | Route::SourceAndDelete)) => {
+                outcomes.push(Err(Failure::Diverted(route)));
                 continue;
             }
             Some(Route::Refuse) => {
@@ -46,7 +50,7 @@ pub(super) fn apply_group<'g>(
                 )));
                 continue;
             }
-            Some(Route::Source | Route::SourceAndDelete) | None => {}
+            Some(Route::Source) | None => {}
         }
         let source = match std::str::from_utf8(&item.op.source) {
             Ok(s) => s,

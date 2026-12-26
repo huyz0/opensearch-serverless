@@ -337,6 +337,12 @@ impl WriterRole {
     /// `guard` on the source and lets the writes go, so the held writes, and
     /// later ones, go where the subset rule sends them.
     ///
+    /// The guard covers the whole index on this node: a caller fences every
+    /// source shard together, each one's `cutover` fencing the next and the
+    /// last moving the aliases, so no shard is copied or tailed once the
+    /// guard sends its writes to the target. `CutOver` leaves the pin held
+    /// for [`WriterRole::migrate_unpin`].
+    ///
     /// # Errors
     ///
     /// The shard was let go while held (another node may have written it),
@@ -382,6 +388,12 @@ impl WriterRole {
 }
 
 impl WriterRole {
+    /// Whether index `uuid` is migrating or guarded here: its shards are
+    /// kept from sleep, eviction and hand-back.
+    pub fn migration_holds(&self, uuid: &str) -> bool {
+        self.splits.guards.holds(uuid)
+    }
+
     /// Refuses a migration step while this node's lease is not standing.
     fn still_held(&self, job: &ShardJob<'_>) -> Result<(), String> {
         if self.lease_standing() {

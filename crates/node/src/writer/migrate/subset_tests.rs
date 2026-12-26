@@ -158,6 +158,7 @@ fn integral_values_compare_exactly_past_float_precision() {
 fn only_date_math_is_refused_and_keywords_compare_booleans() {
     assert!(q(r#"{"term":{"tenant":"unknown"}}"#).is_ok());
     assert!(q(r#"{"term":{"tenant":"nowhere"}}"#).is_ok());
+    assert!(q(r#"{"term":{"tenant":"a||b"}}"#).is_ok());
     for refused in ["now", "now/d", "now+1h", "2020-01-01||+1d"] {
         let text = format!(r#"{{"range":{{"at":{{"gte":"{refused}"}}}}}}"#);
         assert!(q(&text).is_err(), "{refused}");

@@ -14,7 +14,8 @@
 //!   document again through the alias, now the target.
 //!
 //! The writes held by the fence take this path too, as the guard is set
-//! before the hold is let go.
+//! before the hold is let go. Each write is routed once, under the shard's
+//! lock, and answered as routed.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +32,10 @@ use super::subset::{Kind, Subset};
 /// How long past its window a guard is still found, so a group the guard
 /// routed still has its follow-up writes sent once the window closed.
 const GRACE: Duration = Duration::from_secs(60);
+
+/// The position of an item the guard already routed, applied to the source
+/// as routed: the guard leaves it be.
+pub(in crate::writer) const UNGUARDED: usize = usize::MAX;
 
 /// Where the guard sends one write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -415,7 +415,7 @@ pub(super) fn items_of(
                     .with_meta("shard", Meta::Str(shard.to_string()))
                     .with_meta("index_uuid", Meta::Str(index.uuid.clone())),
             },
-            Err(Failure::Diverted) => ItemResult::Failed {
+            Err(Failure::Diverted(_)) => ItemResult::Failed {
                 status: 503,
                 // ALLOC: error path; one message.
                 error: Exception::new(
