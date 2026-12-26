@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use oss_rest::{Exception, Request, Response, RestError, Router};
 
 /// Route nodes of an unlisted-index cluster: reads of names held elsewhere go to the stock cluster.
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 pub mod divert;
 pub(crate) mod relay;
 

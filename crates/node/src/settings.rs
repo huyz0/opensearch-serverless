@@ -77,7 +77,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         replicas::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         crate::by_query::reindex_settings::SETTINGS,
-        #[cfg(feature = "writer")]
+        #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
         crate::plugin_proxy::divert::setting::SETTINGS,
         crate::geospatial_setting::SETTINGS,
         crate::page_cache_setting::SETTINGS,

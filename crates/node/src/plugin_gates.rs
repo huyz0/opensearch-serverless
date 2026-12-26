@@ -66,7 +66,7 @@ pub struct PluginGates {
     /// The `plugins.security.*` settings the security routes follow.
     pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// `serverless.stock.*`: where reads of names this cluster does not hold go.
-    #[cfg(feature = "writer")]
+    #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
     pub stock_upstream: Arc<crate::plugin_proxy::divert::Upstream>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
@@ -168,7 +168,7 @@ impl PluginGates {
         }
         #[cfg(feature = "writer")]
         self.split.apply(held);
-        #[cfg(feature = "writer")]
+        #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
         self.stock_upstream.apply(held);
     }
 
