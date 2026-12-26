@@ -174,10 +174,15 @@ def restart_plain(home, root, i, nodes, pids, certs, extra=()):
 HTTPS_CA = None
 
 
+# The HTTP ports the rig scripts give Rust members: on an HTTPS rig they serve HTTPS too.
+MEMBER_HTTP_BASE = 19210
+
+
 def base(port):
-    """The origin of `port`: a Java node's is `https://` on an HTTPS rig, anything else's `http://`."""
-    java = HTTP_BASE <= port < HTTP_BASE + 3
-    return f"{'https' if HTTPS_CA and java else 'http'}://127.0.0.1:{port}"
+    """The origin of `port`: a Java node's or a member's is `https://` on an HTTPS rig, anything
+    else's `http://`."""
+    secured = HTTP_BASE <= port < HTTP_BASE + 3 or MEMBER_HTTP_BASE <= port < MEMBER_HTTP_BASE + 3
+    return f"{'https' if HTTPS_CA and secured else 'http'}://127.0.0.1:{port}"
 
 
 def opener():

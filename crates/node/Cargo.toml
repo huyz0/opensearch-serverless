@@ -87,7 +87,7 @@ plugins-grpc = ["writer", "dep:oss-ext-grpc"]
 # counts, idle and depth with every other feature on and this one off.
 # reader and writer: the profile module, which declares the stock code,
 # is built with both (src/lib.rs).
-stock = ["reader", "writer", "dep:oss-stock-coordination", "dep:oss-stock-cluster-state", "dep:oss-stock-wire", "dep:oss-stock-tls"]
+stock = ["reader", "writer", "edge", "dep:oss-stock-coordination", "dep:oss-stock-cluster-state", "dep:oss-stock-wire", "dep:oss-stock-tls"]
 coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-meta", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring", "dep:serde_json"]
 
 [dependencies]
