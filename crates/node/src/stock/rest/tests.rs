@@ -1,6 +1,6 @@
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
@@ -8,25 +8,50 @@ use oss_rest::{Request, Response, RestError, Server, ServerConfig};
 
 use super::super::committed::Committed;
 use super::health::compute::tests::recorded;
-use super::upstreams::{Known, Upstreams};
+use super::upstreams::Upstreams;
 use super::{Forward, Front, Waiters, router};
 
-/// A forward that answers `forwarded` and counts its calls.
+/// A forward that answers `forwarded`, counts its calls and keeps each
+/// body it was given in place of the request's.
 #[derive(Default)]
-struct Counting(AtomicUsize);
+pub(super) struct Counting(pub(super) AtomicUsize, pub(super) Mutex<Vec<Vec<u8>>>);
 
 impl Forward for Counting {
-    fn forward(&self, _: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    fn forward(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        // As a relay would, it reads what is left of the body.
+        while req.body().next_chunk()?.is_some() {}
         resp.send(200, "text/plain", b"forwarded")
+    }
+
+    fn forward_after(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        read: Vec<u8>,
+    ) -> Result<(), RestError> {
+        self.1.lock().expect("bodies").push(read);
+        self.forward(req, resp)
+    }
+
+    fn forward_made(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        _: usize,
+        make: super::Make<'_>,
+    ) -> Result<(), RestError> {
+        let body = make()?;
+        self.1.lock().expect("bodies").push(body);
+        self.forward(req, resp)
     }
 }
 
-struct Rig {
-    server: Server,
-    committed: Arc<Committed>,
-    forwarded: Arc<Counting>,
-    upstreams: Arc<Upstreams>,
+pub(super) struct Rig {
+    pub(super) server: Server,
+    pub(super) committed: Arc<Committed>,
+    pub(super) forwarded: Arc<Counting>,
+    pub(super) upstreams: Arc<Upstreams>,
 }
 
 fn rig() -> Rig {
@@ -34,6 +59,14 @@ fn rig() -> Rig {
 }
 
 fn rig_on(loopback: bool) -> Rig {
+    rig_with(loopback, None)
+}
+
+/// A front on a loopback or other listener, writing records to `records`.
+pub(super) fn rig_with(
+    loopback: bool,
+    records: Option<Arc<dyn super::super::catalog::settings::RecordStore>>,
+) -> Rig {
     let committed = Arc::new(Committed::default());
     let forwarded = Arc::new(Counting::default());
     let upstreams = Arc::new(Upstreams::default());
@@ -43,6 +76,8 @@ fn rig_on(loopback: bool) -> Rig {
         waiters: Waiters::new(2),
         upstreams: Arc::clone(&upstreams),
         loopback,
+        records,
+        creates: Waiters::named(1, "index creates"),
     });
     let budget = MemoryBudget::new(
         &BudgetConfig::new(64 << 20)
@@ -413,79 +448,5 @@ fn manager_timeouts_are_checked_as_java_checks_them() {
     );
 }
 
-#[test]
-fn what_no_route_takes_is_forwarded() {
-    let rig = rig();
-    for path in [
-        "/rig-a/_search",
-        "/_cat/nodes?v",
-        "/",
-        "/_cluster/state/metadata/x/y/z",
-    ] {
-        assert_eq!(get(&rig, path), (200, "forwarded".to_owned()), "{path}");
-    }
-    assert_eq!(rig.forwarded.0.load(Ordering::SeqCst), 4);
-}
-
-#[test]
-fn with_the_security_plugin_local_reads_are_forwarded_too() {
-    let rig = rig();
-    super::view::publish(&rig.committed, recorded(16));
-    assert_eq!(get(&rig, "/_cluster/health?local=true").0, 200);
-    assert_eq!(rig.forwarded.0.load(Ordering::SeqCst), 0);
-    rig.upstreams.set(Known {
-        bases: vec!["http://127.0.0.1:1".to_owned()],
-        max_body: 100 << 20,
-        security: true,
-        checked: true,
-    });
-    for path in [
-        "/_cluster/health?local=true",
-        "/_cluster/state/version?local=true",
-    ] {
-        assert_eq!(get(&rig, path), (200, "forwarded".to_owned()), "{path}");
-    }
-    rig.upstreams.set(Known {
-        bases: vec!["http://127.0.0.1:1".to_owned()],
-        max_body: 100 << 20,
-        security: false,
-        checked: true,
-    });
-    assert_ne!(get(&rig, "/_cluster/health?local=true").1, "forwarded");
-    assert_eq!(rig.forwarded.0.load(Ordering::SeqCst), 2);
-}
-
-#[test]
-fn off_loopback_a_local_read_waits_until_every_node_has_answered() {
-    let rig = rig_on(false);
-    super::view::publish(&rig.committed, recorded(16));
-    let unknown = |rig: &Rig| {
-        let (status, body) = get(rig, "/_cluster/health?local=true");
-        status == 503 && body.contains("security plugin")
-    };
-    assert!(unknown(&rig), "nothing said yet");
-    // A node has not answered: the plugin's absence is not known.
-    rig.upstreams.set(Known {
-        bases: vec!["http://127.0.0.1:1".to_owned()],
-        max_body: 1,
-        security: false,
-        checked: false,
-    });
-    assert!(unknown(&rig), "a silent node");
-    rig.upstreams.set(Known {
-        bases: vec!["http://127.0.0.1:1".to_owned()],
-        max_body: 1,
-        security: false,
-        checked: true,
-    });
-    assert_eq!(get(&rig, "/_cluster/health?local=true").0, 200);
-    assert_eq!(rig.forwarded.0.load(Ordering::SeqCst), 0);
-    // With the plugin, a malformed local read is the plugin's to refuse.
-    rig.upstreams.set(Known {
-        bases: vec!["http://127.0.0.1:1".to_owned()],
-        max_body: 1,
-        security: true,
-        checked: false,
-    });
-    assert_eq!(get(&rig, "/_cluster/health?local=maybe").1, "forwarded");
-}
+#[path = "routing_tests.rs"]
+mod routing;

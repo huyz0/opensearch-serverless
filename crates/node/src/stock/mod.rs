@@ -107,6 +107,17 @@ impl Running {
         Arc::clone(&self.client)
     }
 
+    /// Where serverless indices' settings records go, on a member serving
+    /// a storage mode.
+    pub(crate) fn records(&self) -> Option<Arc<dyn catalog::settings::RecordStore>> {
+        self._bucket.as_ref().map(|(_, bucket)| {
+            Arc::new(catalog::settings::BucketRecords::new(
+                Arc::clone(&bucket.store),
+                &bucket.config.base,
+            )) as Arc<dyn catalog::settings::RecordStore>
+        })
+    }
+
     /// The applied state, for the HTTP front.
     pub(crate) fn committed(&self) -> Arc<committed::Committed> {
         Arc::clone(&self.committed)
@@ -266,6 +277,7 @@ impl Profile for Member {
             running.committed(),
             &config.id,
             Arc::new(rest::OverTransport(running.client())),
+            running.records(),
         ) {
             Ok(http) => http,
             // HTTP is an extra on a member: one that cannot listen still

@@ -213,6 +213,12 @@ pub(crate) fn create_settings(
     Ok(split)
 }
 
+/// The setting naming an index's storage mode, for a message or a check
+/// outside the catalog.
+pub(crate) const fn mode_key() -> &'static str {
+    STORAGE_MODE_KEY
+}
+
 /// The storage mode setting as a serverless index's settings show it, for
 /// an index whose bucket record does not hold it.
 pub(crate) fn mode_setting(storage: Storage) -> (&'static str, &'static str) {

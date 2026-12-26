@@ -1580,3 +1580,6 @@ src/stock/rest/forward.rs	new		the member forwards what it does not answer to a 
 src/stock/rest/upstreams.rs	new		where the member forwards: each Java node's HTTP publish address and plugins, asked over transport on a change of nodes
 src/stock/rest/upstreams_tests.rs	new		tests of learning the upstreams and the watcher
 src/stock/rest/forward_tests.rs	new		tests of the relay to a Java node: passthrough, refusals, bounds, no replay
+src/stock/rest/create.rs	new		a create naming a storage mode becomes a stock create with the marker, the settings record and the copies' layout; the Java has no such create
+src/stock/rest/create_tests.rs	new		tests of the create: what is read, the rewrite, the refusals, the record written first
+src/stock/rest/routing_tests.rs	new		tests of which requests are answered here and which are forwarded

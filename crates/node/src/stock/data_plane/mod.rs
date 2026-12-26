@@ -29,6 +29,7 @@ pub(crate) use settled::Settled;
 mod writers;
 mod zones;
 pub(crate) use writers::Writers;
+pub(crate) use zones::zone_shortfall;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

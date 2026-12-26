@@ -4,6 +4,7 @@
 //! forwards every other request to a Java node, so a client sees the
 //! cluster's own answers through it.
 
+mod create;
 mod forward;
 pub(crate) mod health;
 mod java_order;
@@ -21,7 +22,10 @@ use std::time::{Duration, Instant};
 
 use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
+use super::catalog::marker;
+use super::catalog::settings::RecordStore;
 use super::committed::Committed;
+use super::data_plane::zone_shortfall;
 
 pub(crate) use listen::serve;
 pub(crate) use upstreams::OverTransport;
@@ -45,7 +49,40 @@ pub(crate) trait Forward: Send + Sync {
     ///
     /// No Java node reachable, named.
     fn forward(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError>;
+
+    /// As [`Forward::forward`], for a request whose body's first bytes,
+    /// `read`, the caller has read: they go first, then the rest.
+    ///
+    /// # Errors
+    ///
+    /// As [`Forward::forward`].
+    fn forward_after(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        read: Vec<u8>,
+    ) -> Result<(), RestError>;
+
+    /// As [`Forward::forward`], sending the body `make` gives in place of
+    /// the request's own, which the caller has read; it is at most `most`
+    /// bytes. `make` runs only once a Java node may take the request, a
+    /// forward slot is held and `most` is within the Java nodes' bound, so
+    /// what it writes is never written for a request that cannot go on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Forward::forward`], or what `make` refuses.
+    fn forward_made(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        most: usize,
+        make: Make<'_>,
+    ) -> Result<(), RestError>;
 }
+
+/// The body a request is sent on with, made once it can go.
+pub(crate) type Make<'a> = Box<dyn FnOnce() -> Result<Vec<u8>, RestError> + 'a>;
 
 /// What the routes read.
 pub(crate) struct Front {
@@ -56,6 +93,11 @@ pub(crate) struct Front {
     pub(crate) upstreams: Arc<upstreams::Upstreams>,
     /// Whether the listener is on a loopback address.
     pub(crate) loopback: bool,
+    /// Where an index's serverless settings records go: `None` on a member
+    /// serving no storage mode, which refuses a serverless create.
+    pub(crate) records: Option<Arc<dyn RecordStore>>,
+    /// Creates read and checked here at once.
+    pub(crate) creates: Waiters,
 }
 
 /// The requests of one kind that may hold an HTTP worker at once: local
@@ -149,6 +191,136 @@ impl Front {
         resp.send(status, JSON, &body)
     }
 
+    /// What no route takes: an index create naming a storage mode is
+    /// rewritten for the Java manager, everything else forwarded.
+    fn other(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let Some(name) = create::target(req) else {
+            return self.forward.forward(req, resp);
+        };
+        // Held while the body is read and checked, not while Java answers.
+        let creating = self.creates.hold()?;
+        let body = match create::read(req)? {
+            create::Read::Start(read) if create::mentions(&read) => {
+                return Err(create::refused(format!(
+                    "a create naming [{}] is read whole on a Rust node, at most {} bytes; \
+                     create the index with its settings, then put its mappings",
+                    marker::mode_key(),
+                    create::MAX_BODY
+                )));
+            }
+            create::Read::Start(read) => {
+                drop(creating);
+                return self.forward.forward_after(req, resp, read);
+            }
+            create::Read::Whole(body) => body,
+        };
+        let len = body.len();
+        if !create::mentions(&body) {
+            drop(creating);
+            return self
+                .forward
+                .forward_made(req, resp, len, Box::new(|| Ok(body)));
+        }
+        req.body()
+            .reserve(len.saturating_mul(create::HELD_PER_BYTE))?;
+        let Some(asked) = create::Create::read(&body)? else {
+            drop(creating);
+            return self
+                .forward
+                .forward_made(req, resp, len, Box::new(|| Ok(body)));
+        };
+        asked.narrow()?;
+        create::valid_name(&name)?;
+        drop(creating);
+        let most = len.saturating_add(create::REWRITE_EXTRA);
+        self.forward
+            .forward_made(req, resp, most, Box::new(move || self.create(&name, asked)))
+    }
+
+    /// The body that creates `name` as `asked`, once its settings record
+    /// is written: run only once a Java node may take the create.
+    fn create(&self, name: &str, asked: create::Create) -> Result<Vec<u8>, RestError> {
+        let mode = marker::mode_key();
+        match self.upstreams.known() {
+            Some(known) if known.security => {
+                return Err(create::refused(format!(
+                    "[{mode}] cannot be set through a Rust node of a cluster running the \
+                     security plugin yet; create the index through a Rust node of a cluster \
+                     without it"
+                )));
+            }
+            Some(known) if known.checked => {}
+            _ => {
+                return Err(forward::unavailable(
+                    "this node does not know yet whether the cluster runs the security plugin; \
+                     retry shortly",
+                ));
+            }
+        }
+        let Some(records) = &self.records else {
+            return Err(create::refused(format!(
+                "this node serves no storage mode, so it cannot create an index with \
+                 [{mode}]; send the create to a Rust node started with \
+                 [serverless.node.stock_storage]"
+            )));
+        };
+        let Some(state) = view::now(&self.committed).state else {
+            return Err(forward::unavailable(
+                "this node has applied no cluster state yet",
+            ));
+        };
+        if state.metadata.indices.get(name).is_some() {
+            return Err(RestError::exception(
+                400,
+                oss_rest::Exception::new(
+                    "resource_already_exists_exception",
+                    format!("index [{name}] already exists"),
+                ),
+            ));
+        }
+        if state
+            .metadata
+            .indices
+            .iter()
+            .any(|(_, index)| index.aliases.get(name).is_some())
+        {
+            return Err(RestError::exception(
+                400,
+                oss_rest::Exception::new(
+                    "invalid_index_name_exception",
+                    format!("Invalid index name [{name}], already exists as alias"),
+                ),
+            ));
+        }
+        let id = create::record_id()?;
+        let split = create::split(&asked, &id)?;
+        let (Some(storage), Some(record)) = (split.storage, split.record) else {
+            return Err(create::refused(format!("[{mode}] is not set")));
+        };
+        // A quorum log spans three zones: with fewer it never leaves its
+        // degraded state.
+        if storage.caps().quorum_log
+            && let Some(why) = zone_shortfall(&state)
+        {
+            return Err(create::refused(why));
+        }
+        if let Err(why) = records.write(&id, &record) {
+            oss_obs::warn!(
+                "stock create: settings record not written",
+                index = name,
+                why = why.as_str()
+            );
+            return Err(RestError::exception(
+                503,
+                oss_rest::Exception::new(
+                    "stock_create_failed_exception",
+                    "the index's settings record could not be written; retry",
+                ),
+            ));
+        }
+        asked.rewritten(storage, &id)
+    }
+
     fn state(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         if !self.native()? || !params::local(req)? {
             return self.forward.forward(req, resp);
@@ -193,7 +365,7 @@ pub(crate) fn router(front: &Arc<Front>) -> Result<Router, RouteError> {
     let front = Arc::clone(front);
     Ok(
         router.with_fallback(move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-            front.forward.forward(req, resp)
+            front.other(req, resp)
         }),
     )
 }

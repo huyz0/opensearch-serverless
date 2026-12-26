@@ -86,6 +86,68 @@ pub(crate) fn send(
     declared: Option<u64>,
     max_request_bytes: u64,
 ) -> Result<http::Response<ureq::Body>, Failed> {
+    send_after(agent, base, req, (Vec::new(), declared), max_request_bytes)
+}
+
+/// As [`send`], for a body whose first bytes, `read`, the caller has read:
+/// they go first, then the rest as it streams; `declared` is the whole
+/// body's length, when known.
+///
+/// # Errors
+///
+/// As [`send`].
+pub(crate) fn send_after(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
+    (read, declared): (Vec<u8>, Option<u64>),
+    max_request_bytes: u64,
+) -> Result<http::Response<ureq::Body>, Failed> {
+    let mut builder = head(base, req)?;
+    if let Some(n) = declared {
+        builder = builder.header("content-length", n);
+    }
+    let held = u64::try_from(read.len()).unwrap_or(u64::MAX);
+    if held > max_request_bytes {
+        return Err(Failed::TooLarge);
+    }
+    let mut reader = BodyReader {
+        body: req.body(),
+        left: max_request_bytes.saturating_sub(held),
+        over: false,
+        carry: read,
+    };
+    let request = builder
+        .body(ureq::SendBody::from_reader(&mut reader))
+        .map_err(|e| Failed::Other(e.to_string()))?;
+    match agent.run(request) {
+        Ok(answer) => Ok(answer),
+        Err(_) if reader.over => Err(Failed::TooLarge),
+        Err(e) => Err(classify(&e)),
+    }
+}
+
+/// As [`send`], with `body` in place of the request's own, which the
+/// caller has read.
+///
+/// # Errors
+///
+/// [`Failed`]: whether anything was sent, a timeout.
+pub(crate) fn send_bytes(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &Request<'_>,
+    body: &[u8],
+) -> Result<http::Response<ureq::Body>, Failed> {
+    let request = head(base, req)?
+        .header("content-length", body.len())
+        .body(body)
+        .map_err(|e| Failed::Other(e.to_string()))?;
+    agent.run(request).map_err(|e| classify(&e))
+}
+
+/// The request line and headers `req` is sent on with.
+fn head(base: &str, req: &Request<'_>) -> Result<http::request::Builder, Failed> {
     let target = target(base, req.raw_path(), req.raw_query())?;
     let mut builder = http::Request::builder()
         .method(req.method().as_str())
@@ -113,25 +175,11 @@ pub(crate) fn send(
     if let Some(host) = req.header("host") {
         builder = builder.header("x-forwarded-host", host);
     }
-    builder = builder.header("x-forwarded-proto", "http");
-    if let Some(n) = declared {
-        builder = builder.header("content-length", n);
-    }
-    let mut reader = BodyReader {
-        body: req.body(),
-        left: max_request_bytes,
-        over: false,
-        carry: Vec::new(),
-    };
-    let request = builder
-        .body(ureq::SendBody::from_reader(&mut reader))
-        .map_err(|e| Failed::Other(e.to_string()))?;
-    match agent.run(request) {
-        Ok(answer) => Ok(answer),
-        Err(_) if reader.over => Err(Failed::TooLarge),
-        Err(e) => Err(classify(&e)),
-    }
+    Ok(builder.header("x-forwarded-proto", "http"))
 }
+
+/// An upstream's answer, not yet relayed.
+pub(crate) type Answer = http::Response<ureq::Body>;
 
 /// Why a request was not relayed.
 #[derive(Debug)]
