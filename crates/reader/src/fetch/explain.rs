@@ -90,10 +90,12 @@ pub(crate) fn rewritten(query: &BooleanQuery) -> BooleanQuery {
 fn as_set_of_one(c: Clause) -> Clause {
     match c {
         Clause::ConstantScore(cs) => match *cs.inner {
-            // ALLOC: one set of one term a keyword term, bounded by the query's recording.
-            Clause::Term(t) => {
-                Clause::TermInSet(TermInSetQuery::new(t.field, [t.term.clone(), t.term]))
-            }
+            // A literal: `TermInSetQuery::new` would drop the second listing.
+            Clause::Term(t) => Clause::TermInSet(TermInSetQuery {
+                field: t.field,
+                // ALLOC: one term listed twice a keyword term, bounded by the query's recording.
+                terms: vec![t.term.clone(), t.term],
+            }),
             // ALLOC: one box a constant score kept, bounded by the query's recording.
             inner => Clause::ConstantScore(Box::new(lucene_search::ConstantScoreQuery::new(
                 inner, cs.score,

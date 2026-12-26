@@ -11,7 +11,7 @@ Ported from `RegexpFlag.resolveValue` and `RegexpQueryBuilder` (server/src/main/
 - `flags` is a `|`-separated list of `INTERSECTION`, `EMPTY`, `ANYSTRING`, `INTERVAL`, `NONE` and `ALL`, in either case; `ALL` wins wherever it stands, `NONE` and empty names add nothing, an unknown name answers 400 `illegal_argument_exception` `Unknown regexp flag [name]`. `flags_value` is a number of those bits (`65535` and Lucene's `255` are `ALL`); the last of `flags` and `flags_value` wins.
 - An operator whose flag is off is an ordinary character: `&` without `INTERSECTION`, `#` without `EMPTY`, `@` without `ANYSTRING`, and `<` without `INTERVAL` (a `<` that meets only one of `AUTOMATON` and `INTERVAL` fails as Lucene fails). The required trigrams of a `wildcard` field are taken from the pattern so read.
 - `COMPLEMENT` (and a `flags_value` with its bit or any unknown bit) stays refused with the usual "not supported" 400, and so do `flags` other than `ALL` beside `case_insensitive`.
-- `max_determinized_states` is read (a negative value is still a 400) and not enforced: the matcher bounds its own work (`index.max_regex_length`, a step budget), so a pattern stock refuses as too complex is served.
+- `max_determinized_states` is read (a negative value is still a 400) and not enforced: the matcher bounds its own work (`index.max_regex_length`, a step budget, 20,000 automaton states), so a pattern stock refuses as too complex is served; one past those states fails the search, as it does in stock.
 
 ## Acceptance criteria
 
