@@ -82,13 +82,13 @@ impl Cadence {
     }
 
     /// Whether the fleet is due to be read again at `now`.
-    pub(super) fn refresh_due(&self, now: Instant) -> bool {
+    pub(crate) fn refresh_due(&self, now: Instant) -> bool {
         now.duration_since(self.refreshed) >= self.refresh_every
     }
 
     /// The fleet was read at `now`; a read that failed is not noted, so the
     /// next tick tries again.
-    pub(super) fn refreshed(&mut self, now: Instant) {
+    pub(crate) fn refreshed(&mut self, now: Instant) {
         self.refreshed = now;
     }
 }

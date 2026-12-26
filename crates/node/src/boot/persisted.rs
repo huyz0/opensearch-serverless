@@ -392,6 +392,7 @@ pub fn node_config(
         bucket_members: &|| super::formation::bucket_members(store.as_ref(), &base),
         shards_on_group: config.state_role.shards,
         bucket_shards: &|| super::formation::bucket_shards(store.as_ref(), &base),
+        stock: false,
     };
     super::formation::settle(&register, read, &homes, &mut buf)?;
     super::formation::keep_ebs_on(&register, config.state_role.shards, &stored, &mut buf)?;

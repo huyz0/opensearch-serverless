@@ -70,6 +70,9 @@ def wait(what, check, deadline_s):
 
 
 def member(binary, name, port, root, log_dir, http_port=None):
+    # A member serving ebs keeps its copies on its own disk.
+    copies = tempfile.mkdtemp(prefix=f"stock-copies-{name}-")
+    atexit.register(shutil.rmtree, copies, True)
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "OSS_NODE_COORDINATION": "stock",
@@ -82,6 +85,8 @@ def member(binary, name, port, root, log_dir, http_port=None):
         "OSS_NODE_STOCK_STORAGE": "hybrid,ebs",
         "OSS_STORE": "fs",
         "OSS_FS_ROOT": root,
+        "OSS_LOCAL_COPY_DIR": copies,
+        "OSS_LOCAL_COPY_BYTES": str(1 << 30),
     }
     if http_port:
         env["OSS_HTTP_ADDR"] = f"127.0.0.1:{http_port}"

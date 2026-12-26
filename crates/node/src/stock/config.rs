@@ -90,7 +90,7 @@ impl MemberConfig {
             let name = get("OSS_NODE_ID").ok_or(
                 "a member serving a storage mode names itself ([node.name]): its lease and write log are kept under that name",
             )?;
-            Some(Arc::new(data(settings, &name)?))
+            Some(Arc::new(data(settings, &name, &placement)?))
         } else {
             None
         };
@@ -137,14 +137,52 @@ impl MemberConfig {
 /// The serverless node configuration of a member serving a storage mode,
 /// under `id`, the member's name: the lease and the write log are keyed by
 /// it. What a stock member does not run is refused by name.
-fn data(settings: &NodeSettings, id: &str) -> Result<NodeConfig, String> {
-    let config = NodeConfig::from_lookup(|key| {
-        if key == "OSS_NODE_ID" {
-            // ALLOC: the id, once a start.
-            Some(id.to_owned())
-        } else {
-            settings.get(key)
+///
+/// A member serving `ebs` names a local copy directory and runs what an
+/// `ebs` shard needs: the quorum write log's replica and writer, and copy
+/// confirmations (spec `docs/specs/stock-ebs`). No serverless cluster
+/// setting reaches a member, so these switches, read at start on a
+/// serverless node, are on there; the rest take their defaults. Its zone is
+/// the `zone` it announces (`serverless.node.attributes`).
+fn data(
+    settings: &NodeSettings,
+    id: &str,
+    placement: &super::placement::Placement,
+) -> Result<NodeConfig, String> {
+    // The zone Java's awareness sees is the one announced; stock's
+    // `node.attr.zone`, which a member does not announce, may only agree.
+    let stock = settings
+        .get(ZONE_VARIABLE)
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    let zone = match (placement.attribute(ZONE), stock) {
+        (Some(announced), Some(stock)) if announced != stock => {
+            return Err(format!(
+                "[node.attr.{ZONE}] is [{stock}] but [serverless.node.attributes] announces \
+                 [{announced}]: a member's zone is the one it announces, so name it there alone"
+            ));
         }
+        (Some(announced), _) => Some(announced.to_owned()),
+        (None, stock) => stock,
+    };
+    let copies = settings
+        .get("OSS_LOCAL_COPY_DIR")
+        .is_some_and(|dir| !dir.is_empty());
+    let ebs = placement.serves_mode("ebs");
+    if ebs && !copies {
+        return Err(
+            "a member serving ebs ([serverless.node.stock_storage]) keeps its copies and its \
+             quorum log replica in [serverless.node.local_copy_dir]: name one"
+                .to_owned(),
+        );
+    }
+    let config = NodeConfig::from_lookup(|key| match key {
+        // ALLOC: the id, once a start.
+        "OSS_NODE_ID" => Some(id.to_owned()),
+        // ALLOC: the zone, once a start.
+        ZONE_VARIABLE => zone.clone(),
+        _ if ebs && EBS_SWITCHES.contains(&key) => Some("true".to_owned()),
+        _ => settings.get(key),
     })
     .map_err(|e| format!("a member serving a storage mode writes to an object store: {e}"))?;
     let refused = |what: &str| {
@@ -159,14 +197,14 @@ fn data(settings: &NodeSettings, id: &str) -> Result<NodeConfig, String> {
     if role.group.is_some() || role.metadata || role.members || role.shards {
         return refused("the state group");
     }
-    if config.quorum_log.is_some() {
-        return refused("the quorum log (ebs indices open in a later step)");
-    }
     if config.buckets_enabled {
         return refused("shared buckets");
     }
-    if config.local_copy.is_some() || config.peer_reads.is_some() {
-        return refused("local copies ([serverless.node.local_copy_dir])");
+    if copies && !ebs {
+        return refused(
+            "local copies ([serverless.node.local_copy_dir]) unless it serves ebs \
+             ([serverless.node.stock_storage])",
+        );
     }
     if config.publish_after_copies.is_some() {
         return refused("the copy gate");
@@ -178,6 +216,22 @@ fn data(settings: &NodeSettings, id: &str) -> Result<NodeConfig, String> {
     }
     Ok(config)
 }
+
+/// The attribute naming a member's zone, as a serverless node's.
+const ZONE: &str = oss_cluster::zones::DEFAULT_ATTRIBUTE;
+
+/// Where the node's settings put stock's `node.attr.zone`.
+const ZONE_VARIABLE: &str = "OSS_NODE_ATTR_ZONE";
+
+/// The switches read at start that a member serving `ebs` runs, forced on:
+/// copy confirmations (`serverless.copies.holder.enabled`, which the
+/// lookup asks under its variable) and the quorum write log's replica and
+/// writer. A node's settings cannot name them: they are cluster settings.
+const EBS_SWITCHES: [&str; 3] = [
+    "OSS_EBS_COPY_CONFIRM",
+    "serverless.wal.node_log.quorum.replica.enabled",
+    "serverless.wal.node_log.quorum.enabled",
+];
 
 /// A random id, 22 characters as the Java's `UUIDs.randomBase64UUID`
 /// (here URL-safe hex of 11 bytes).
