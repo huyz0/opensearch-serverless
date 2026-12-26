@@ -1,15 +1,20 @@
-//! The writer's head opener on a stock member: it opens only the primaries
-//! assigned here, so a write or read that names any other shard (a
-//! replica's, or one closed while the request was in flight) never takes
-//! its head.
+//! What stands between a stock member's writers and a shard's head: the
+//! opener that opens only the primaries assigned here, so a write or read
+//! that names any other shard (a replica's, or one closed while the
+//! request was in flight) never takes its head; the lease's standing; and
+//! who may be taken from.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use oss_cluster::lease::DeadOutcome;
+use oss_cluster::{LeaseClock, Membership};
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_wire::shard::ShardId;
 use oss_writer::bulk::IndexInfo;
 
+use super::bucket::Bucket;
 use crate::writer::{HeadOpener, OpenRefused, ShardOpener, WriterRole};
 
 /// The primaries this member was assigned, by (index name, shard), with
@@ -60,4 +65,34 @@ pub(super) fn listed(state: &ClusterState, name: &str) -> bool {
 /// The shard number of `shard`.
 pub(super) fn shard_number(shard: &ShardId) -> Result<u32, String> {
     u32::try_from(shard.id).map_err(|_| format!("shard number {} is negative", shard.id))
+}
+
+/// Tells `role` its lease stands only while the fence holds and the lease
+/// has not run out by its own clock: a write refused then opens no
+/// write-log epoch, so it writes no lease the fence has let lapse.
+pub(super) fn stand(role: &WriterRole, bucket: &Bucket, holding: Arc<AtomicBool>) {
+    let membership = Arc::clone(&bucket.membership);
+    let clock: Arc<dyn LeaseClock> = Arc::clone(&bucket.clock);
+    role.set_lease_standing(Arc::new(move || {
+        holding.load(Ordering::Acquire) && membership.self_valid_at(clock.now_millis())
+    }));
+}
+
+/// Revokes the lease of `holder`, a member the applied state no longer
+/// lists, even unexpired: its renewal then fails and it lets go, and a
+/// takeover replays its log. Whether it can no longer renew. A renewal
+/// that lands first wins, so a live member is never revoked over it.
+pub(super) fn revoke_departed(membership: &Membership, holder: &str) -> bool {
+    let lease = match membership.read(holder) {
+        Ok(Some(lease)) => lease,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    matches!(
+        membership.revoke_dead(holder, &lease.ephemeral_id),
+        DeadOutcome::Revoked
+            | DeadOutcome::Finished
+            | DeadOutcome::Absent
+            | DeadOutcome::Superseded
+    )
 }

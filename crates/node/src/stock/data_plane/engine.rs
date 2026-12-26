@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_wire::shard::ShardId;
+use oss_stock_wire::stats::{CommonStats, CommonStatsFlags};
 use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
@@ -70,10 +71,22 @@ pub(crate) trait Engine: Send + Sync {
     /// # Errors
     ///
     /// As [`Shards::refresh`]: a shard whose primary is not held here is
-    /// not held.
-    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
-        Err(refuse::not_held(shard))
-    }
+    /// not held. No default, so an engine that wraps another cannot leave
+    /// it out.
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException>;
+
+    /// The statistics of the copy of `shard` the ledger holds here: which
+    /// copies it holds is the ledger's, checked before this is asked.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::stats`]: a copy of another incarnation of the index is
+    /// not held. No default, as for [`Self::refresh`].
+    fn stats(
+        &self,
+        shard: &ShardId,
+        flags: &CommonStatsFlags,
+    ) -> Result<CommonStats, RemoteException>;
 }
 
 /// The engine of a member that opens no object store: every copy assigned
@@ -106,6 +119,14 @@ impl Engine for NoBucket {
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         Err(refuse::not_held(ask.shard))
+    }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        Err(refuse::not_held(shard))
+    }
+
+    fn stats(&self, shard: &ShardId, _: &CommonStatsFlags) -> Result<CommonStats, RemoteException> {
+        Err(refuse::not_held(shard))
     }
 }
 
@@ -163,6 +184,14 @@ impl Engine for Later {
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.engine().refresh(shard)
     }
+
+    fn stats(
+        &self,
+        shard: &ShardId,
+        flags: &CommonStatsFlags,
+    ) -> Result<CommonStats, RemoteException> {
+        self.engine().stats(shard, flags)
+    }
 }
 
 /// The shard actions' view of the data plane: the copies the ledger
@@ -194,6 +223,14 @@ impl Shards for Held {
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.engine.refresh(shard)
+    }
+
+    fn stats(
+        &self,
+        shard: &ShardId,
+        flags: &CommonStatsFlags,
+    ) -> Result<CommonStats, RemoteException> {
+        self.engine.stats(shard, flags)
     }
 }
 
