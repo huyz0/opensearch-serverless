@@ -16,7 +16,7 @@ use oss_stock_wire::shard::ShardId;
 use oss_writer::bulk::IndexInfo;
 
 use super::bucket::Bucket;
-use crate::writer::{HeadOpener, OpenRefused, ShardOpener, WriterRole};
+use crate::writer::{GrowthGate, HeadOpener, OpenRefused, ShardOpener, WriterRole};
 
 /// The primaries this member was assigned, by (index name, shard), with
 /// the index UUID: the only shards its writer may take a head for. A write
@@ -102,4 +102,29 @@ pub(super) fn revoke_departed(membership: &Membership, holder: &str) -> bool {
 pub(super) fn later(wait: Duration) -> Instant {
     let now = Instant::now();
     now.checked_add(wait).unwrap_or(now)
+}
+
+/// What [`super::writers::Writers::over`] takes beside its bucket: the
+/// fence's holding flag, and the gate a write's new fields wait on (none
+/// only in tests).
+pub(crate) type Grown = (Arc<AtomicBool>, Option<Arc<dyn GrowthGate>>);
+
+/// Gives `role` the growth gate before any shard opens, so every shard it
+/// opens takes a new field only once the cluster's mapping names it.
+///
+/// # Errors
+///
+/// A growth set already: a member never grows its descriptors itself.
+pub(super) fn gate_growth(
+    role: &WriterRole,
+    growth: Option<Arc<dyn GrowthGate>>,
+) -> Result<(), String> {
+    let Some(gate) = growth else {
+        return Ok(());
+    };
+    if role.set_growth_gate(gate) {
+        Ok(())
+    } else {
+        Err("the writer's mapping growth was set before the stock member's gate".to_owned())
+    }
 }

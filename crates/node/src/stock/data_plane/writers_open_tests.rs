@@ -102,3 +102,65 @@ fn a_held_shard_whose_register_went_missing_after_a_publish_is_not_empty() {
     let source = match_all();
     assert!(one.writers.search(&ask(&shard, &source)).is_err());
 }
+
+/// A gate that holds no addition: the cluster's mapping never names it.
+struct Holds(std::sync::atomic::AtomicUsize);
+
+impl crate::writer::GrowthGate for Holds {
+    fn held(
+        &self,
+        _: &str,
+        _: &str,
+        _: &oss_writer::mapping::Mapping,
+    ) -> Option<Arc<oss_writer::mapping::Mapping>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        None
+    }
+}
+
+#[test]
+fn a_write_bringing_a_field_the_cluster_does_not_name_waits_on_the_gate() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use oss_transport::actions::write::{BulkOperation, BulkRequest, UNASSIGNED_SEQ_NO};
+
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let bucket = super::super::super::bucket::Bucket::over(
+        super::config("member-1"),
+        Arc::clone(&store) as Arc<dyn BlobStore>,
+        ("member-1-ephemeral", "127.0.0.1:9300"),
+    )
+    .unwrap();
+    let gate = Arc::new(Holds(AtomicUsize::new(0)));
+    let holding = Arc::new(AtomicBool::new(true));
+    let as_gate: Arc<dyn crate::writer::GrowthGate> = gate.clone();
+    let writers = super::super::Writers::over(&bucket, (holding, Some(as_gate))).unwrap();
+    writers.open(&state, &copy(&state, true)).unwrap();
+    let write = |source: &str| {
+        let mut answer = writers
+            .bulk(BulkRequest {
+                index: INDEX.into(),
+                shard: 0,
+                operations: vec![BulkOperation {
+                    id: "a".into(),
+                    source: source.into(),
+                    if_seq_no: UNASSIGNED_SEQ_NO,
+                    ..BulkOperation::default()
+                }],
+                ..BulkRequest::default()
+            })
+            .unwrap();
+        answer.outcomes.remove(0)
+    };
+    // No new field: written, the gate never asked.
+    assert!(write("{}").failure.is_none());
+    assert_eq!(gate.0.load(Ordering::Relaxed), 0);
+    // A new field the cluster's mapping does not name stops at the gate.
+    let refused = write(r#"{"brand_new_field": 1}"#).failure.unwrap();
+    assert!(
+        refused.contains(oss_writer::index::GROWTH_MARK),
+        "{refused}"
+    );
+    assert!(gate.0.load(Ordering::Relaxed) >= 1);
+}
