@@ -178,7 +178,7 @@ impl NodeMergeGate {
     }
 
     /// A gate whose merges run inside `standing`, held for them already:
-    /// one larger than it is skipped.
+    /// one larger than it reserves the rest from the pool.
     pub(crate) fn holding(budget: MemoryBudget, standing: Reservation) -> Self {
         let pool = standing.pool();
         Self {
@@ -210,7 +210,13 @@ impl MergeGate for NodeMergeGate {
         let wanted = usize::try_from(bytes).unwrap_or(usize::MAX);
         let reserved = match &self.standing {
             Some(held) if wanted <= held.bytes() => Ok(None),
-            Some(_) => Err(()),
+            // Larger than what is held (an index whose merge also builds a
+            // native vector graph): the rest from the pool, when it has room.
+            Some(held) => self
+                .budget
+                .try_reserve(self.pool, wanted.saturating_sub(held.bytes()))
+                .map(Some)
+                .map_err(|_| ()),
             None => self
                 .budget
                 .try_reserve(self.pool, wanted)

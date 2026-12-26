@@ -55,9 +55,14 @@ fn a_gate_holding_its_bytes_merges_however_full_the_pool_is() {
         "nothing more taken"
     );
     drop(merging);
-    assert!(gate.try_start(1025).is_none(), "larger than it holds");
+    assert!(gate.try_start(1025).is_none(), "the rest from a full pool");
     assert_eq!(gate.skipped(), (0, 1));
     assert_eq!(budget.in_use(Pool::OpenIndexes), 1024 + 8192);
+    drop(shards);
+    let larger = gate.try_start(1024 + 100).expect("the rest fits the pool");
+    assert_eq!(budget.in_use(Pool::OpenIndexes), 1024 + 100);
+    drop(larger);
+    assert_eq!(budget.in_use(Pool::OpenIndexes), 1024);
 }
 
 // docs/specs/writer-segment-merge AC-4
