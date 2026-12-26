@@ -6,9 +6,11 @@
 //! endpoint whose body may name other indices (`_msearch`, `_mget`), a
 //! pattern (`*`, `?`), date math (`<...>`), an exclusion
 //! (`-name`), a remote cluster (`cluster:name`), an empty name, a segment
-//! that does not percent-decode, and every write. A write to a name this
-//! node does not hold is served here, so an auto-create makes an unlisted
-//! index rather than a stock one (ADR 0218 section 9).
+//! that does not percent-decode, and every write.
+//!
+//! A write to one concrete name is [`written`]: it goes to Java only when
+//! Java holds the name, so an auto-create makes an unlisted index rather
+//! than a stock one (ADR 0218 section 9).
 
 use std::borrow::Cow;
 
@@ -67,6 +69,55 @@ pub(crate) fn named(method: Method, path: &str) -> Option<Vec<Cow<'_, str>>> {
         names.push(Cow::Owned(name.to_owned()));
     }
     Some(names)
+}
+
+/// The writes a route node may send to the index's home, by method and
+/// the endpoints after the name: whether an id follows, and whether it
+/// must.
+const WRITES: &[(Method, &str, Id)] = &[
+    (Method::Put, "_doc", Id::Must),
+    (Method::Post, "_doc", Id::May),
+    (Method::Delete, "_doc", Id::Must),
+    (Method::Put, "_create", Id::Must),
+    (Method::Post, "_create", Id::Must),
+    (Method::Post, "_update", Id::Must),
+    (Method::Put, "_bulk", Id::Never),
+    (Method::Post, "_bulk", Id::Never),
+];
+
+/// Whether a write endpoint takes an id after it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Id {
+    Must,
+    May,
+    Never,
+}
+
+/// The one name a document write's path names (index, create, update,
+/// delete of a document, or a bulk on a path index), or `None` for any
+/// other request or a name that is not concrete.
+pub(crate) fn written(method: Method, path: &str) -> Option<Cow<'_, str>> {
+    let rest = path.strip_prefix('/')?;
+    let mut parts = rest.split('/');
+    let first = parts.next()?;
+    let endpoint = parts.next()?;
+    let id = parts.next().filter(|p| !p.is_empty());
+    if parts.next().is_some() {
+        return None;
+    }
+    let (_, _, takes) = WRITES
+        .iter()
+        .find(|(m, e, _)| *m == method && *e == endpoint)?;
+    let fits = match takes {
+        Id::Must => id.is_some(),
+        Id::May => true,
+        Id::Never => id.is_none(),
+    };
+    if !fits || first.starts_with('_') {
+        return None;
+    }
+    let name = decode_component(first, false).ok()?;
+    (concrete(&name) && !name.contains(',')).then_some(name)
 }
 
 /// The parts of a comma list.

@@ -5,40 +5,42 @@ use oss_types::settings::{IntSetting, Scope, Setting, StrSetting};
 
 /// `serverless.stock.upstream`: the origin of the stock cluster's HTTP
 /// (`http(s)://host:port`, normally an internal load balancer), to which a
-/// read naming only indices this cluster does not hold is sent. Empty, the
+/// read naming only indices this cluster does not hold, and a write to such
+/// a name the stock cluster holds, are sent. Empty, the
 /// default: nothing is sent, and the node is what it is without it.
 pub(crate) const UPSTREAM: StrSetting = StrSetting::new(
     "serverless.stock.upstream",
     "",
     Scope::Node,
-    "Origin (http(s)://host:port) of the stock cluster's HTTP, where a read naming only indices this cluster does not hold is sent; empty sends nothing.",
+    "Origin (http(s)://host:port) of the stock cluster's HTTP, where a read naming only indices this cluster does not hold, and a write to such a name the stock cluster holds, are sent; empty sends nothing.",
 )
 .dynamic();
 
-/// `serverless.stock.max_forwards`: the reads a node sends to the stock
-/// cluster at once; past it a read gets 429.
+/// `serverless.stock.max_forwards`: the requests a node sends to the stock
+/// cluster at once, and separately the questions it asks it at once
+/// whether it holds a written name; past either, a request gets 429.
 pub(crate) const MAX_FORWARDS: IntSetting = IntSetting::new(
     "serverless.stock.max_forwards",
     32,
     1,
     4_096,
     Scope::Node,
-    "Reads a node sends to the stock cluster at once; past it a read is answered 429.",
+    "Requests a node sends to the stock cluster at once, and questions it asks it at once whether it holds a written name; past either, a request is answered 429.",
 )
 .dynamic();
 
 /// `serverless.stock.catalog_reads_per_second`: the catalog registers a
 /// node reads a second to learn whether it holds a name. A read is made
 /// before the guard, so this bounds what unauthenticated requests for
-/// random names cost; past it the request is served here, guarded and
-/// refused or answered as without an upstream.
+/// random names cost; past it a request naming a name not yet known gets
+/// 429.
 pub(crate) const CATALOG_READS: IntSetting = IntSetting::new(
     "serverless.stock.catalog_reads_per_second",
     200,
     1,
     100_000,
     Scope::Node,
-    "Catalog registers a node reads a second to learn whether it holds a name a read names; past it the read is served by this node.",
+    "Catalog registers a node reads a second to learn whether it holds a name a request names; past it a request naming a name not yet known is answered 429.",
 )
 .dynamic();
 

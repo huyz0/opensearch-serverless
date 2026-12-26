@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use oss_meta::{ChangeStripes, Snapshot};
 
-use super::{Catalog, Found, MAX_ABSENT_AGE, MAX_PER_STRIPE, Misses};
+use super::{Catalog, Found, MAX_ABSENT_AGE, MAX_PER_STRIPE, Misses, Unread};
 
 /// A catalog whose names and stripes a test sets, counting its reads.
 #[derive(Default)]
@@ -180,7 +180,7 @@ fn an_absent_name_is_read_again_past_its_age_whatever_the_stripe_says() {
 }
 
 #[test]
-fn register_reads_past_the_budget_answer_not_absent() {
+fn register_reads_past_the_budget_are_not_made_and_say_so() {
     let fake = Arc::new(Fake::default());
     let clock = Arc::new(Clock(Mutex::new(Instant::now())));
     let now = Arc::clone(&clock);
@@ -190,8 +190,10 @@ fn register_reads_past_the_budget_answer_not_absent() {
         Box::new(move || *now.0.lock().unwrap()),
     )
     .with_reads_per_second(Arc::new(AtomicU64::new(3)));
-    let answers: Vec<bool> = (0..5).map(|i| m.absent(&format!("random-{i}"))).collect();
-    assert_eq!(answers, [true, true, true, false, false]);
+    let answers: Vec<_> = (0..5).map(|i| m.look(&format!("random-{i}"))).collect();
+    let absent = Ok(Found::Absent);
+    let spent = Err(Unread::Budget);
+    assert_eq!(answers, [absent, absent, absent, spent, spent]);
     assert_eq!(fake.finds.load(Ordering::SeqCst), 3);
     clock.advance(Duration::from_secs(1));
     assert!(m.absent("random-9"));
@@ -208,15 +210,19 @@ fn a_change_to_another_name_keeps_a_name_confirmed() {
 }
 
 #[test]
-fn a_read_that_fails_answers_not_absent() {
+fn a_read_that_fails_answers_not_known() {
     let (m, fake, clock) = misses();
     fake.broken.store(1, Ordering::SeqCst);
-    assert!(!m.absent("logs"));
+    assert_eq!(m.look("logs"), Err(Unread::Failed));
     fake.broken.store(0, Ordering::SeqCst);
     assert!(m.absent("logs"));
     clock.advance(WINDOW);
     fake.broken.store(1, Ordering::SeqCst);
-    assert!(!m.absent("logs"), "an unconfirmed stripe proves nothing");
+    assert_eq!(
+        m.look("logs"),
+        Err(Unread::Failed),
+        "an unconfirmed stripe proves nothing"
+    );
 }
 
 #[test]

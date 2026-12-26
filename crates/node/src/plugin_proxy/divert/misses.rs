@@ -16,8 +16,8 @@
 //! No lock is held across a read: a stripe is read by one lookup at a time
 //! while the others wait for it, and a register is read with nothing held.
 //! Register reads are bounded per second ([`Misses::with_reads_per_second`]):
-//! past the bound a lookup answers "not absent", so the request is served
-//! here, guarded and refused as it would be without a divert.
+//! past the bound a lookup answers [`Unread::Budget`], and the request is
+//! refused rather than placed on a guess.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,6 +40,15 @@ pub(crate) enum Found {
     Absent,
     /// An index or alias has it, or its register could not be read whole.
     Present,
+}
+
+/// Why a name's state is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// This second's register reads are spent.
+    Budget,
+    /// The register or its stripe could not be read.
+    Failed,
 }
 
 /// The reads a lookup needs: a name's register, and a stripe.
@@ -135,36 +144,44 @@ impl Misses {
         self
     }
 
-    /// Whether no index or alias has `name`. A read that fails, or one over
-    /// the budget, answers `false`, so the node serves the request as it
-    /// would without a divert.
+    /// Whether no index or alias has `name`; a name not known is not.
+    #[cfg(test)]
     pub(crate) fn absent(&self, name: &str) -> bool {
+        self.look(name) == Ok(Found::Absent)
+    }
+
+    /// What the catalog holds of `name`, from what is kept when its stripe
+    /// confirms it, else from one register read.
+    ///
+    /// # Errors
+    ///
+    /// The state is not known: a read failed, or this second's reads are
+    /// spent.
+    pub(crate) fn look(&self, name: &str) -> Result<Found, Unread> {
         let index = ChangeStripes::stripe_of(name);
         let (Some(slot), Some(refresh)) = (self.stripes.get(index), self.refreshing.get(index))
         else {
-            return false;
+            return Err(Unread::Failed);
         };
         let now = (self.now)();
         let view = match self.confirmed(slot, name, now) {
-            Ok(found) => return found == Found::Absent,
+            Ok(found) => return Ok(found),
             Err(Some(view)) => view,
             Err(None) => match self.refresh(slot, refresh, index, now) {
                 Some(view) => {
                     if let Ok(found) = self.confirmed(slot, name, now) {
-                        return found == Found::Absent;
+                        return Ok(found);
                     }
                     view
                 }
-                None => return false,
+                None => return Err(Unread::Failed),
             },
         };
         if !self.spend(now) {
-            return false;
+            return Err(Unread::Budget);
         }
         self.finds.fetch_add(1, Ordering::Relaxed);
-        let Ok(found) = self.catalog.find(name) else {
-            return false;
-        };
+        let found = self.catalog.find(name).map_err(|_| Unread::Failed)?;
         let mut stripe = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if stripe.entries.len() >= MAX_PER_STRIPE {
             stripe.entries.clear();
@@ -178,7 +195,7 @@ impl Misses {
                 read_at: now,
             },
         );
-        found == Found::Absent
+        Ok(found)
     }
 
     /// What is kept of `name`, confirmed by a fresh view of its stripe; or

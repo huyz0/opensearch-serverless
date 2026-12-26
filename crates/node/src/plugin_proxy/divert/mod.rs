@@ -1,20 +1,24 @@
 //! A route node of an unlisted-index cluster: a read that names only
-//! indices this cluster does not hold goes to the stock cluster's HTTP, as
-//! sent, and its answer comes back unchanged (ADR 0218 section 9; spec
-//! `docs/specs/unlisted-indices`).
+//! indices this cluster does not hold, and a write to one the stock cluster
+//! holds, go to the stock cluster's HTTP, as sent, and the answer comes
+//! back unchanged (ADR 0218 section 9; spec `docs/specs/unlisted-indices`).
 //!
 //! The decision is the router's divert ([`oss_rest::Divert`]): taken before
 //! the guard and the content checks, from the method and the path alone,
 //! so the body stays unread and Java judges the credentials. Which reads
 //! are candidates is [`names`]; whether the catalog holds a name is
-//! [`misses`], kept and confirmed by the change stripes. With
+//! [`misses`], kept and confirmed by the change stripes; whether Java holds
+//! a written name is [`holds`]. A name whose state cannot be read is
+//! refused, never placed on a guess. With
 //! `serverless.stock.upstream` unset nothing is looked up, nothing is sent,
 //! and a create records nothing more in its stripe.
 
+pub(crate) mod holds;
 pub(crate) mod misses;
 pub(crate) mod names;
 pub(crate) mod setting;
 
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -24,7 +28,8 @@ use oss_rest::{Diverting, Exception, Request, Response, RestError, Router};
 use oss_types::settings::Source;
 
 use super::relay::{self, Failed};
-use misses::{Catalog, Found, Misses};
+use holds::{Ask, Holds, Place, Says};
+use misses::{Catalog, Found, Misses, Unread};
 
 /// The wait for a connect to the stock cluster.
 const CONNECT: Duration = Duration::from_secs(3);
@@ -43,6 +48,9 @@ pub struct Upstream {
     on: Arc<AtomicBool>,
     max_forwards: AtomicUsize,
     catalog_reads: Arc<AtomicU64>,
+    /// Counts origin changes, so an answer kept from one origin is not
+    /// taken for another's.
+    generation: AtomicU64,
 }
 
 impl Default for Upstream {
@@ -55,6 +63,7 @@ impl Default for Upstream {
                 usize::try_from(setting::MAX_FORWARDS.default()).unwrap_or(1),
             ),
             catalog_reads: Arc::new(AtomicU64::new(u64::try_from(reads).unwrap_or(1))),
+            generation: AtomicU64::new(0),
         }
     }
 }
@@ -89,6 +98,7 @@ impl Upstream {
             );
             // ALLOC: one origin a change of the setting.
             *slot = origin.map(Arc::from);
+            self.generation.fetch_add(1, Ordering::AcqRel);
         }
         self.on.store(slot.is_some(), Ordering::Relaxed);
     }
@@ -162,23 +172,116 @@ impl Catalog for Registers {
     }
 }
 
-/// The divert: reads naming only names the catalog does not hold.
-struct Unheld {
+/// The wait for Java's answer to whether it holds a name.
+const ASK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `HEAD /<name>` to the stock cluster, with the client's credentials.
+struct HeadOfName {
     upstream: Arc<Upstream>,
-    misses: Misses,
+    agent: ureq::Agent,
 }
 
-impl oss_rest::Divert for Unheld {
-    fn diverts(&self, req: &Diverting<'_>) -> bool {
-        if !self.upstream.on.load(Ordering::Relaxed) {
-            return false;
+impl Ask for HeadOfName {
+    fn ask(&self, name: &str, authorization: Option<&str>) -> Says {
+        let Some(origin) = self.upstream.origin() else {
+            return Says::Unsure;
+        };
+        // ALLOC: one URL a name asked, at most once a window.
+        let mut url = format!("{origin}/");
+        for b in name.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+') {
+                url.push(char::from(b));
+            } else {
+                let _ = write!(url, "%{b:02X}");
+            }
         }
-        names::named(req.method(), req.path())
-            .is_some_and(|names| names.iter().all(|name| self.misses.absent(name)))
+        let mut head = self.agent.head(&url);
+        if let Some(value) = authorization {
+            head = head.header("authorization", value);
+        }
+        match head.call().map(|answer| answer.status().as_u16()) {
+            Ok(200) => Says::Holds,
+            Ok(404) => Says::Lacks,
+            Ok(status @ (401 | 403)) => Says::Denied(status),
+            _ => Says::Unsure,
+        }
     }
 }
 
-/// Sends a diverted read to the stock cluster and its answer back.
+/// The divert: reads naming only names the catalog does not hold, and
+/// writes to a name the catalog does not hold and Java does.
+struct Unheld {
+    upstream: Arc<Upstream>,
+    misses: Misses,
+    holds: Holds,
+}
+
+impl oss_rest::Divert for Unheld {
+    fn diverts(&self, req: &Diverting<'_>) -> Result<bool, RestError> {
+        if !self.upstream.on.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        if let Some(names) = names::named(req.method(), req.path()) {
+            for name in &names {
+                if self.misses.look(name).map_err(unread)? == Found::Present {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        let Some(name) = names::written(req.method(), req.path()) else {
+            return Ok(false);
+        };
+        if self.misses.look(&name).map_err(unread)? == Found::Present {
+            return Ok(false);
+        }
+        let origin = self.upstream.generation.load(Ordering::Acquire);
+        let most = self.upstream.max_forwards.load(Ordering::Relaxed);
+        match self
+            .holds
+            .place(&name, req.header("authorization"), origin, most)
+        {
+            Place::There => Ok(true),
+            Place::Here => Ok(false),
+            // ALLOC: error path; one message.
+            Place::Denied(status) => Err(RestError::exception(
+                status,
+                Exception::new(
+                    "security_exception",
+                    format!(
+                        "the stock cluster answered [{status}] when asked whether it holds [{name}]; the write is not placed"
+                    ),
+                ),
+            )),
+            Place::Unknown => Err(unavailable(
+                "the stock cluster did not say whether it holds the written name; retry",
+            )),
+            Place::Busy => Err(RestError::exception(
+                429,
+                Exception::new(
+                    "rejected_execution_exception",
+                    "more names are being asked of the stock cluster than serverless.stock.max_forwards allows",
+                ),
+            )),
+        }
+    }
+}
+
+/// What a name whose state is not known answers.
+fn unread(why: Unread) -> RestError {
+    match why {
+        Unread::Budget => RestError::exception(
+            429,
+            Exception::new(
+                "rejected_execution_exception",
+                "more names were looked up this second than serverless.stock.catalog_reads_per_second allows",
+            ),
+        ),
+        Unread::Failed => unavailable("the catalog could not be read to place the request"),
+    }
+}
+
+/// Sends a diverted request to the stock cluster and its answer back.
 struct Forward {
     upstream: Arc<Upstream>,
     agent: ureq::Agent,
@@ -204,7 +307,7 @@ impl Forward {
                 429,
                 Exception::new(
                     "rejected_execution_exception",
-                    format!("more than [{max}] reads are being sent to the stock cluster"),
+                    format!("more than [{max}] requests are being sent to the stock cluster"),
                 ),
             ));
         }
@@ -252,7 +355,7 @@ fn failed(e: Failed) -> RestError {
             502,
             Exception::new(
                 "stock_forward_failed_exception",
-                format!("sending the read to the stock cluster failed: {e}"),
+                format!("sending the request to the stock cluster failed: {e}"),
             ),
         ),
     }
@@ -267,6 +370,7 @@ fn unavailable(why: &str) -> RestError {
 }
 
 /// `router` with the divert: reads of names `descriptors` does not hold,
+/// and writes to such a name the stock cluster holds,
 /// confirmed through `stripes` once a `window`, go to the stock cluster
 /// `upstream` names, a body of at most `max_body` bytes.
 pub(crate) fn mount(
@@ -280,11 +384,17 @@ pub(crate) fn mount(
         descriptors,
         stripes,
     };
+    let ask = HeadOfName {
+        upstream: Arc::clone(upstream),
+        agent: relay::agent(CONNECT, ASK_TIMEOUT),
+    };
     let unheld = Unheld {
         upstream: Arc::clone(upstream),
         // ALLOC: once a node.
         misses: Misses::new(Box::new(catalog), window, Box::new(std::time::Instant::now))
             .with_reads_per_second(Arc::clone(&upstream.catalog_reads)),
+        // ALLOC: once a node.
+        holds: Holds::new(Box::new(ask), window, Box::new(std::time::Instant::now)),
     };
     let forward = Forward {
         upstream: Arc::clone(upstream),

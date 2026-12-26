@@ -77,3 +77,56 @@ fn writes_and_creates_stay_local() {
     );
     assert_eq!(names(Post, "/logs/_count/x"), None);
 }
+
+fn write(method: oss_rest::Method, path: &str) -> Option<String> {
+    super::written(method, path).map(|c| c.into_owned())
+}
+
+#[test]
+fn document_writes_to_one_concrete_name_are_written_names() {
+    for (method, path) in [
+        (Put, "/logs/_doc/1"),
+        (Post, "/logs/_doc"),
+        (Post, "/logs/_doc/1"),
+        (Delete, "/logs/_doc/1"),
+        (Put, "/logs/_create/1"),
+        (Post, "/logs/_create/1"),
+        (Post, "/logs/_update/1"),
+        (Post, "/logs/_bulk"),
+        (Put, "/logs/_bulk"),
+    ] {
+        assert_eq!(
+            write(method, path).as_deref(),
+            Some("logs"),
+            "{method:?} {path}"
+        );
+    }
+    assert_eq!(write(Put, "/my%2Dlogs/_doc/1").as_deref(), Some("my-logs"));
+}
+
+#[test]
+fn other_writes_and_expressions_are_never_written_names() {
+    for (method, path) in [
+        (Put, "/logs"),
+        (Delete, "/logs"),
+        (Put, "/logs/_doc"),
+        (Delete, "/logs/_doc"),
+        (Post, "/logs/_update"),
+        (Post, "/logs/_bulk/1"),
+        (Put, "/logs/_doc/1/extra"),
+        (Get, "/logs/_doc/1"),
+        (Post, "/_bulk"),
+        (Post, "/logs/_update_by_query"),
+        (Post, "/logs/_delete_by_query"),
+        (Put, "/logs/_mapping"),
+        (Put, "/a,b/_doc/1"),
+        (Put, "/log*/_doc/1"),
+        (Put, "/.kibana/_doc/1"),
+        (Put, "/-logs/_doc/1"),
+        (Put, "/c:logs/_doc/1"),
+        (Put, "/%ZZ/_doc/1"),
+        (Put, "/_all/_doc/1"),
+    ] {
+        assert_eq!(write(method, path), None, "{method:?} {path}");
+    }
+}

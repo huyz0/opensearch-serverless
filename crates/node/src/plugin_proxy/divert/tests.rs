@@ -1,11 +1,12 @@
 //! A route node's divert through a real server: reads of names its catalog
-//! does not hold reach a stand-in stock node as sent; everything else is
-//! served here, and nothing is sent while no upstream is set.
+//! does not hold, and writes to such a name a stand-in stock node holds,
+//! reach that node as sent; everything else is served here, and nothing is
+//! sent while no upstream is set.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -210,7 +211,7 @@ fn a_read_of_an_unheld_name_reaches_the_stock_cluster_as_sent() {
 }
 
 #[test]
-fn a_held_name_and_a_write_are_served_here() {
+fn a_held_name_is_served_here() {
     let node = node();
     let (origin, _seen) = stock();
     set_upstream(&node, &origin);
@@ -219,8 +220,139 @@ fn a_held_name_and_a_write_are_served_here() {
         .create(&IndexRecord::new("stock-logs", "u", 1), 1, &mut buf)
         .expect("create");
     assert!(send(&node, LOCAL).contains(r#""served":"here""#));
-    let put = "PUT /other/_doc/1 HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-    assert!(send(&node, put).contains(r#""served":"here""#));
+}
+
+/// A stock node stand-in: `HEAD /<name>` answers the status `heads` gives
+/// the name, else 404; anything else 201. Every request it is sent is
+/// recorded, its head and body.
+fn stock_answering(heads: &'static [(&'static str, u16)]) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let origin = format!("http://{}", listener.local_addr().expect("addr"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let Ok(mut socket) = socket else { return };
+            let got = String::from_utf8_lossy(&read_request(&mut socket)).into_owned();
+            let line = got.lines().next().unwrap_or("").to_owned();
+            let status = match line.split(' ').collect::<Vec<_>>()[..] {
+                ["HEAD", path, _] => heads
+                    .iter()
+                    .find(|(n, _)| *n == path.trim_start_matches('/'))
+                    .map_or(404, |(_, s)| *s),
+                _ => 201,
+            };
+            log.lock().expect("log").push(got);
+            let body = if status == 201 {
+                r#"{"served":"stock"}"#
+            } else {
+                ""
+            };
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes());
+        }
+    });
+    (origin, seen)
+}
+
+/// The request lines a stand-in was sent.
+fn lines(seen: &Mutex<Vec<String>>) -> Vec<String> {
+    seen.lock()
+        .expect("seen")
+        .iter()
+        .map(|r| r.lines().next().unwrap_or("").to_owned())
+        .collect()
+}
+
+fn put(name: &str, auth: &str) -> String {
+    format!(
+        "PUT /{name}/_doc/1 HTTP/1.1\r\n{auth}Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    )
+}
+
+#[test]
+fn a_write_to_a_name_neither_home_holds_is_served_here_and_java_gets_no_write() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[("java-logs", 200)]);
+    set_upstream(&node, &origin);
+    for _ in 0..3 {
+        let answer = send(&node, &put("new-logs", ""));
+        assert!(answer.contains(r#""served":"here""#), "{answer}");
+    }
+    assert_eq!(
+        lines(&seen),
+        ["HEAD /new-logs HTTP/1.1"],
+        "one question, kept for the window, and no write"
+    );
+}
+
+#[test]
+fn a_write_to_a_name_java_holds_is_sent_there_with_its_credentials() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[("java-logs", 200)]);
+    set_upstream(&node, &origin);
+    for _ in 0..2 {
+        let answer = send(&node, &put("java-logs", "Authorization: Basic dTpw\r\n"));
+        assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
+        assert!(answer.contains(r#""served":"stock""#), "{answer}");
+    }
+    assert_eq!(
+        lines(&seen),
+        [
+            "HEAD /java-logs HTTP/1.1",
+            "PUT /java-logs/_doc/1 HTTP/1.1",
+            "PUT /java-logs/_doc/1 HTTP/1.1"
+        ]
+    );
+    for request in seen.lock().expect("seen").iter() {
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: basic dtpw"),
+            "the question and each write carry the client's credentials: {request}"
+        );
+    }
+}
+
+#[test]
+fn a_write_to_a_name_the_catalog_holds_never_asks_java() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[("java-logs", 200)]);
+    set_upstream(&node, &origin);
+    let mut buf = vec![0u8; 4096];
+    node.descriptors
+        .create(&IndexRecord::new("java-logs", "u", 1), 1, &mut buf)
+        .expect("create");
+    let answer = send(&node, &put("java-logs", ""));
+    assert!(answer.contains(r#""served":"here""#), "{answer}");
+    assert!(lines(&seen).is_empty(), "the catalog wins");
+}
+
+#[test]
+fn a_name_the_catalog_cannot_be_read_for_is_refused_not_guessed() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[("java-logs", 200)]);
+    set_upstream(&node, &origin);
+    node.upstream.apply(&Held(
+        [
+            ("serverless.stock.upstream", origin.clone()),
+            ("serverless.stock.catalog_reads_per_second", "1".to_owned()),
+        ]
+        .into(),
+    ));
+    assert!(send(&node, &put("first", "")).contains(r#""served":"here""#));
+    let answer = send(&node, &put("second", ""));
+    assert!(answer.starts_with("HTTP/1.1 429"), "{answer}");
+    assert!(answer.contains("catalog_reads_per_second"), "{answer}");
+    let read = send(
+        &node,
+        "GET /third/_search HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(read.starts_with("HTTP/1.1 429"), "a read too: {read}");
+    assert_eq!(lines(&seen), ["HEAD /first HTTP/1.1"]);
 }
 
 #[test]
@@ -272,4 +404,27 @@ fn a_refused_origin_sends_nothing() {
     let node = node();
     set_upstream(&node, "http://u:p@stock:9200");
     assert!(send(&node, LOCAL).contains(r#""served":"here""#));
+}
+
+#[test]
+fn a_write_java_will_not_place_is_refused_and_never_sent() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[("locked", 403), ("busy", 503)]);
+    set_upstream(&node, &origin);
+    let answer = send(&node, &put("locked", ""));
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(answer.contains("security_exception"), "{answer}");
+    let answer = send(&node, &put("busy", ""));
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    assert!(
+        answer.contains("stock_forward_unavailable_exception"),
+        "{answer}"
+    );
+    assert_eq!(
+        lines(&seen),
+        ["HEAD /locked HTTP/1.1", "HEAD /busy HTTP/1.1"],
+        "asked, never written, and neither answer kept"
+    );
+    let _ = send(&node, &put("busy", ""));
+    assert_eq!(lines(&seen).len(), 3);
 }
