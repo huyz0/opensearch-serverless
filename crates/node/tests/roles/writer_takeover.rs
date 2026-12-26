@@ -92,7 +92,13 @@ pub(crate) fn cluster() -> Cluster {
 
 /// A node `id`; one that is `later` judges leases and head claims an hour on,
 /// so it sees every other node as dead.
-fn node(c: &Cluster, id: &str, term: u64, later: bool, takeover: Option<Takeover>) -> Node {
+pub(crate) fn node(
+    c: &Cluster,
+    id: &str,
+    term: u64,
+    later: bool,
+    takeover: Option<Takeover>,
+) -> Node {
     node_with(c, id, term, later, takeover, None)
 }
 
@@ -365,7 +371,7 @@ pub(crate) fn registered_term(c: &Cluster) -> u64 {
 }
 
 /// node-1 writes `a` and publishes it, writes `b` and does not.
-fn first_writer(c: &Cluster) -> Node {
+pub(crate) fn first_writer(c: &Cluster) -> Node {
     create(c, "logs", "u1");
     let one = node(c, "node-1", 1, false, None);
     assert_eq!(seq(&write(&one.role, "a")), 0);

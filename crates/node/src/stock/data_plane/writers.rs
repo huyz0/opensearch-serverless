@@ -155,7 +155,10 @@ impl Writers {
         node.evict_after_millis = 0;
         node.hand_off = false;
         node.hand_back = false;
-        let budget = MemoryBudget::new(&config.budget().map_err(|e| format!("memory: {e}"))?);
+        // A member reserves each shard's memory before it opens (ADR 0219).
+        node.reserve_shards = true;
+        let budget =
+            MemoryBudget::new(&config.member_budget().map_err(|e| format!("memory: {e}"))?);
         let role = role(
             &node,
             store,
@@ -380,6 +383,13 @@ impl Engine for Writers {
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         if !self.assigned(&request.index, request.shard) {
             return Err(refuse::not_held_named(&request.index, request.shard));
+        }
+        // Shards held here past the writer_shards pool: no write grows them
+        // until a close or a merge gives bytes back (ADR 0219).
+        if self.role.shard_memory_full() {
+            return Err(RemoteException::rejected(
+                "[writer_shards] circuit breaker: the open shards hold more than the pool",
+            ));
         }
         self.bulk.apply_bulk(request)
     }

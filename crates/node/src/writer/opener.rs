@@ -28,6 +28,7 @@ mod contract;
 mod ebs;
 mod handed;
 mod locks;
+mod open_held;
 mod restore;
 mod role;
 mod taken;
@@ -410,6 +411,7 @@ impl HeadOpener {
             format: super::stored_codec::of(record.settings),
             gc_deletes: super::delete_retention::of(record.settings),
             context_aware: context_aware::of(record.settings),
+            commit_bytes: 0,
         };
         // This node's own log, read for an earlier open, names the epochs it
         // had then; the node has written into later ones since, and a shard it
@@ -435,60 +437,39 @@ impl HeadOpener {
                     register.as_ref().map(|(bytes, g)| (bytes.as_slice(), *g)),
                 )
             });
-        if let Some(handed) = handed {
-            // On node disks: what the standby lacks is kept from holders, the
-            // old holder first, and read from local copies.
-            let (local, seed) = if on_disks {
-                let taker = (head.term, false, handed.from.as_deref());
-                self.keep_taken(role, &at, register.as_ref(), taker)?
-            } else {
-                (None, None)
-            };
-            let reads = (&at, register, local.as_deref());
-            self.open_transferred(role, (index, shard), handed, opening, reads)?;
-            self.seed_taken(role, &at, seed);
-        } else {
-            match self.takeover.as_ref().filter(|_| history) {
-                None => role
-                    .open_shard_from(index, shard, head.term, opening, |_| Ok(()), |_| Ok(None))
-                    .map(|_| ())?,
-                // On node disks: kept from holders, restored from local copies.
-                // A shard woken here restores the sets this node kept.
-                Some(takeover) if on_disks => {
-                    let register = register.as_ref();
-                    let taker = (head.term, woke, predecessor.as_deref());
-                    let (local, seed) = self.keep_taken(role, &at, register, taker)?;
-                    // Planted first: the take's claim keeps its own copy over it.
-                    self.seed_taken(role, &at, seed);
-                    role.open_taken(index, shard, &head, opening, (takeover, None), |dir| {
-                        self.restore_local(dir, &at, register, local.as_deref())
-                    })?;
-                }
-                Some(takeover) => {
-                    let first = role.open_taken(
-                        index,
-                        shard,
-                        &head,
-                        opening.clone(),
-                        (takeover, adopting.as_ref()),
-                        |dir| self.restore_into(dir, &at, bucketed, &member, adopting.as_ref()),
-                    );
-                    match (first, adopting.is_some()) {
-                        // A logged commit that did not open, restore or swap is a
-                        // hint that failed: once more, from the register alone.
-                        (Err(_), true) => role.open_taken(
-                            index,
-                            shard,
-                            &head,
-                            opening,
-                            (takeover, None),
-                            |dir| self.restore_into(dir, &at, bucketed, &member, None),
-                        )?,
-                        (first, _) => first?,
-                    }
-                }
-            }
+        let term = head.term;
+        let opened = self.open_held(
+            role,
+            (index, shard, &at),
+            opening,
+            open_held::Held {
+                handed,
+                head,
+                predecessor,
+                register,
+                member,
+                bucketed,
+                adopting,
+                on_disks,
+                woke,
+                history,
+            },
+        );
+        if let Err(refused) = &opened
+            && refused.reason.starts_with(super::memory::REFUSED)
+        {
+            // Not opened for want of memory: the head goes back, its term and
+            // writers kept, so the next taker replays what this one fenced.
+            let _ = self.heads.release(
+                &index.name,
+                shard,
+                &self.node_id,
+                &self.ephemeral_id,
+                term,
+                &index.uuid,
+            );
         }
+        opened?;
         role.set_publish_age(&index.uuid, shard, age);
         role.count_opened(&index.name, &index.uuid, shard);
         role.forget_prepared(&index.uuid, shard);

@@ -128,6 +128,8 @@ pub struct ShardCapStats {
 /// What a role counts at its cap.
 #[derive(Default)]
 pub(super) struct Counters {
+    /// How the role charges its shards' memory (ADR 0219).
+    pub(super) memory: super::memory::ShardMemorySlot,
     refused: AtomicU64,
     evicted: AtomicU64,
     handed_off: AtomicU64,

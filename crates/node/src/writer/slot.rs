@@ -47,6 +47,10 @@ pub(super) struct ShardSlot {
     /// Whether its index is in the `ebs` storage mode: its writes go to the
     /// quorum log. Final, as the mode is.
     ebs: bool,
+    /// What its directory is charged to the `writer_shards` pool, from its
+    /// open until the slot is dropped (ADR 0219); none on a role that
+    /// charges nothing.
+    charge: Option<super::memory::Charge>,
 }
 
 /// The analyzers a shard is opened with: its pins' modules, the models its
@@ -150,6 +154,7 @@ impl ShardSlot {
             pipeline: Arc::default(),
             unacked: VecDeque::new(),
             ebs: false,
+            charge: None,
         })
     }
 
@@ -304,7 +309,7 @@ impl ShardSlot {
         String,
     > {
         let term = u64::try_from(self.term).map_err(|e| e.to_string())?;
-        self.cell.with_dependent_mut(|dir, shard| {
+        let taken = self.cell.with_dependent_mut(|dir, shard| {
             shard.refresh()?;
             let files = shard.committed_files()?;
             Ok((
@@ -313,7 +318,9 @@ impl ShardSlot {
                 shard.pruning_digest(),
                 shard.live_docs(),
             ))
-        })
+        });
+        self.recharge();
+        taken
     }
 
     /// The live document of `id`; see [`Shard::get`].
@@ -385,11 +392,26 @@ impl ShardSlot {
     /// Refreshes the engine so its writes are visible to its own reads;
     /// whether it wrote a commit (new writes, or a merge).
     pub(super) fn refresh(&mut self) -> Result<bool, String> {
-        self.cell.with_dependent_mut(|_, shard| {
+        let wrote = self.cell.with_dependent_mut(|_, shard| {
             let before = shard.commit_generation();
             shard.refresh()?;
-            Ok(shard.commit_generation() != before)
-        })
+            Ok::<bool, String>(shard.commit_generation() != before)
+        });
+        self.recharge();
+        wrote
+    }
+
+    /// Charges the slot for what its directory holds now (ADR 0219).
+    pub(super) fn set_charge(&mut self, charge: Option<super::memory::Charge>) {
+        self.charge = charge;
+        self.recharge();
+    }
+
+    /// Sets the charge to what the directory holds after a flush or merge.
+    fn recharge(&mut self) {
+        if let Some(charge) = &mut self.charge {
+            charge.recharge(self.cell.borrow_owner());
+        }
     }
 
     /// Whether the tail indexer can serve the shard's mapped vectors.

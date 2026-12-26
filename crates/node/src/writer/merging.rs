@@ -50,7 +50,8 @@ pub const MAX_MERGED_SEGMENT_MB: LongSetting = LongSetting::new(
     1024,
     Scope::Node,
     "The size in MiB past which a segment is not merged again, and so the most one merge writes; \
-     a merge reserves twice this from the open-indexes pool at most.",
+     a merge reserves twice this from the open-indexes pool at most (the writer-shards pool on a \
+     stock member, which holds the cap to a quarter of that pool).",
 );
 
 /// Every setting this module defines, for the node's registry.
@@ -135,6 +136,9 @@ impl MergeConfig {
 /// the bytes reserved from the open-indexes pool.
 pub(crate) struct NodeMergeGate {
     budget: MemoryBudget,
+    /// `writer_shards` on a role that reserves its shards (ADR 0219), else
+    /// `open_indexes`.
+    pool: Pool,
     busy: Arc<AtomicBool>,
     skipped_for_permit: AtomicU64,
     skipped_for_memory: AtomicU64,
@@ -157,9 +161,11 @@ impl Drop for Held {
 }
 
 impl NodeMergeGate {
-    pub(crate) fn new(budget: MemoryBudget) -> Self {
+    /// A gate whose merges reserve from `pool` of `budget`.
+    pub(crate) fn in_pool(budget: MemoryBudget, pool: Pool) -> Self {
         Self {
             budget,
+            pool,
             busy: Arc::new(AtomicBool::new(false)),
             skipped_for_permit: AtomicU64::new(0),
             skipped_for_memory: AtomicU64::new(0),
@@ -188,7 +194,7 @@ impl MergeGate for NodeMergeGate {
             return None;
         }
         let wanted = usize::try_from(bytes).unwrap_or(usize::MAX);
-        match self.budget.try_reserve(Pool::OpenIndexes, wanted) {
+        match self.budget.try_reserve(self.pool, wanted) {
             // ALLOC: one guard a merge.
             Ok(reserved) => {
                 self.started.fetch_add(1, Ordering::Relaxed);
@@ -211,6 +217,11 @@ impl WriterRole {
     /// segments under `config`, drawing their memory from `budget`. Nothing
     /// changes when `config` is off.
     pub fn set_merging(&self, config: &MergeConfig, budget: &MemoryBudget) {
+        self.set_merging_in(config, budget, Pool::OpenIndexes);
+    }
+
+    /// As [`Self::set_merging`], with merges reserving from `pool`.
+    pub(crate) fn set_merging_in(&self, config: &MergeConfig, budget: &MemoryBudget, pool: Pool) {
         if !config.enabled {
             return;
         }
@@ -219,7 +230,7 @@ impl WriterRole {
             max_merge_at_once: config.max_merge_at_once,
             max_merged_segment_bytes: config.max_merged_segment_bytes,
         };
-        let gate = Arc::new(NodeMergeGate::new(budget.clone()));
+        let gate = Arc::new(NodeMergeGate::in_pool(budget.clone(), pool));
         // A second call keeps the first.
         let _ = self.merging.set((settings, gate));
     }
@@ -345,7 +356,7 @@ mod tests {
     // docs/specs/writer-segment-merge AC-4
     #[test]
     fn one_merge_runs_at_a_time_and_the_next_is_refused_not_waited_for() {
-        let gate = NodeMergeGate::new(budget(1 << 20));
+        let gate = NodeMergeGate::in_pool(budget(1 << 20), Pool::OpenIndexes);
         let first = gate.try_start(1024).expect("granted");
         assert!(gate.try_start(1024).is_none(), "a second is refused");
         assert_eq!(gate.skipped(), (1, 0));
@@ -356,7 +367,7 @@ mod tests {
     // docs/specs/writer-segment-merge AC-4
     #[test]
     fn a_merge_the_pool_cannot_hold_is_refused_and_gives_the_permit_back() {
-        let gate = NodeMergeGate::new(budget(1024));
+        let gate = NodeMergeGate::in_pool(budget(1024), Pool::OpenIndexes);
         assert!(gate.try_start(1 << 20).is_none());
         assert_eq!(gate.skipped(), (0, 1));
         assert!(gate.try_start(512).is_some(), "the permit was not kept");
@@ -366,7 +377,7 @@ mod tests {
     #[test]
     fn the_reservation_is_given_back_when_the_guard_drops() {
         let budget = budget(4096);
-        let gate = NodeMergeGate::new(budget.clone());
+        let gate = NodeMergeGate::in_pool(budget.clone(), Pool::OpenIndexes);
         let held = gate.try_start(4096).expect("granted");
         assert_eq!(budget.in_use(Pool::OpenIndexes), 4096);
         drop(held);

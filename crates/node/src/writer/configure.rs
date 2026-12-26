@@ -49,13 +49,38 @@ impl WriterRole {
             max: config.max_shards,
             evict_after_millis: config.evict_after_millis,
         });
-        self.set_merging(&config.merge, budget);
+        self.configure_shard_memory(config, budget);
         // ALLOC: one shared reservation gate, once per writer node.
         self.native_flush = Some(Arc::new(WriteBufferGate(budget.clone())));
         self.set_standby_budget(budget);
         if let Some(fleet) = &config.fleet {
             let _ = self.with_ebs_fleet(Arc::clone(fleet));
         }
+    }
+}
+
+impl WriterRole {
+    /// Charges open shards to the `writer_shards` pool and sets where merges
+    /// reserve (ADR 0219). A role that reserves its shards keeps two merges'
+    /// output free in that pool, its merge cap held to a quarter of it so
+    /// the headroom is at most half; one that counts keeps merges in
+    /// `open_indexes`.
+    fn configure_shard_memory(&self, config: &Config, budget: &MemoryBudget) {
+        if !config.reserve_shards {
+            self.set_merging(&config.merge, budget);
+            self.set_shard_memory(budget, false, 0);
+            return;
+        }
+        let quarter = u64::try_from(budget.limit(Pool::WriterShards) / 4).unwrap_or(u64::MAX);
+        let mut merge = config.merge.clone();
+        merge.max_merged_segment_bytes = merge.max_merged_segment_bytes.min(quarter);
+        let headroom = if merge.enabled {
+            usize::try_from(merge.max_merged_segment_bytes.saturating_mul(2)).unwrap_or(usize::MAX)
+        } else {
+            0
+        };
+        self.set_merging_in(&merge, budget, Pool::WriterShards);
+        self.set_shard_memory(budget, true, headroom);
     }
 }
 

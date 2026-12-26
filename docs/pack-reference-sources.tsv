@@ -26,6 +26,8 @@ crates/node/src/ebs_drain/wiring.rs	source	reads a held shard's live manifest to
 crates/node/src/ebs_drain/tests/wiring.rs	source	writes manifests into the S3 emulator for the drain's look tests
 crates/node/src/boot/copy_confirm/scrub_tests.rs	source	writes a manifest into the S3 emulator for the scrub's source tests
 crates/node/src/boot/copy_confirm/released_tests.rs	source	writes a manifest into the S3 emulator for the released-runs look tests
+crates/node/src/writer/memory.rs	source	sums the lengths a commit's manifest gives, to reserve memory before a restore; persists and copies nothing
+crates/node/src/writer/memory_tests.rs	source	encodes a manifest in memory to measure it; touches no store
 crates/node/src/writer/split/trigger.rs	source	reads the manifest a publish just wrote for its file lengths; persists and copies nothing
 crates/meta/src/pit/capture.rs	source	
 crates/meta/src/snapshot_capture.rs	source	

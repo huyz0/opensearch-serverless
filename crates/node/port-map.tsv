@@ -1624,3 +1624,7 @@ src/stock/data_plane/stop_tests.rs	new		tests of a stopping stock member's bound
 src/stock/data_plane/opens.rs	new		the opens of one planned state run at once, as many as the engine closes at once, each settled in plan order; the Java's IndicesClusterStateService creates shards in turn and recovers them on the generic pool
 src/stock/data_plane/opens_tests.rs	new		tests of a state's parallel opens: bounded at once, outcomes in order, none started once stopping, a stop keeping open copies held, a panicking open closed
 src/stock/data_plane/restore_order.rs	new		what a snapshot-recovering hybrid primary's copy reads: the snapshot the routing table names and its registered repository, refused by name when encrypted, searchable or of another shard layout
+src/boot/config/tests/budget.rs	new		tests of the node memory split into pools, serverless and stock member (ADR 0219)
+src/writer/memory.rs	new		open writer shards charged to the writer_shards pool: counted on a serverless node, reserved before an open on a stock member (ADR 0219)
+src/writer/memory_tests.rs	new		tests of the writer_shards charge, refusals and growth
+src/writer/opener/open_held.rs	new		opening a shard once its head is held: hand-over, restore or takeover, with the commit bytes to reserve

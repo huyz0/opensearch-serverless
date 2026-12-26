@@ -39,6 +39,23 @@ impl NodeConfig {
     ///
     /// [`BudgetError`] when the shares do not fit the total.
     pub fn budget(&self) -> Result<BudgetConfig, BudgetError> {
+        self.split(&Shares::NODE)
+    }
+
+    /// The memory of a stock member, whose REST and transport run on
+    /// budgets of their own: their pools here give a writer's open shards
+    /// a share (ADR 0219), and the search pools keep theirs.
+    ///
+    /// # Errors
+    ///
+    /// [`BudgetError`] when the shares do not fit the total.
+    pub fn member_budget(&self) -> Result<BudgetConfig, BudgetError> {
+        self.split(&Shares::MEMBER)
+    }
+
+    /// The memory split by `shares`; the page cache's carve-outs come out of
+    /// its share.
+    fn split(&self, shares: &Shares) -> Result<BudgetConfig, BudgetError> {
         let share = |percent: usize| (self.memory_bytes / 100).saturating_mul(percent);
         let ext = if cfg!(feature = "extensions") {
             self.pool_sizes.extensions_percent
@@ -61,7 +78,7 @@ impl NodeConfig {
             0
         };
         BudgetConfig::new(self.memory_bytes)
-            .with_pool(Pool::RequestBodies, share(20))?
+            .with_pool(Pool::RequestBodies, share(shares.request_bodies))?
             .with_pool(Pool::QueryExecution, share(15))?
             .with_pool(Pool::WriteBuffers, share(WRITE_BUFFER_PERCENT))?
             .with_pool(Pool::PageCache, cache.saturating_sub(knn_models))?
@@ -69,7 +86,33 @@ impl NodeConfig {
             .with_pool(Pool::KnnModels, knn_models)?
             .with_pool(Pool::Models, models)?
             .with_pool(Pool::Extensions, share(ext))?
-            .with_pool(Pool::Transport, share(10))?
-            .with_pool(Pool::OpenIndexes, share(20))
+            .with_pool(Pool::Transport, share(shares.transport))?
+            .with_pool(Pool::OpenIndexes, share(20))?
+            .with_pool(Pool::WriterShards, share(shares.writer_shards))
     }
+}
+
+/// The percentages of a node's memory the pools that differ by node take.
+struct Shares {
+    request_bodies: usize,
+    transport: usize,
+    writer_shards: usize,
+}
+
+impl Shares {
+    /// A serverless node: its writer counts its shards in `writer_shards`
+    /// and reserves none (ADR 0219).
+    const NODE: Shares = Shares {
+        request_bodies: 20,
+        transport: 10,
+        writer_shards: 0,
+    };
+
+    /// A stock member (ADR 0219): request bodies and transport give the
+    /// writer's open shards 15.
+    const MEMBER: Shares = Shares {
+        request_bodies: 10,
+        transport: 5,
+        writer_shards: 15,
+    };
 }
