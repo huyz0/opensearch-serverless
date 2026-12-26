@@ -8,11 +8,16 @@ use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::blocks::ClusterBlock;
 use oss_stock_cluster_state::map::Set;
-use oss_transport::actions::write::{BulkOperation, BulkRequest, UNASSIGNED_SEQ_NO};
+use oss_stock_wire::shard::ShardId;
+use oss_stock_wire::stats::{CommonStats, CommonStatsFlags};
+use oss_transport::actions::read::{GetRequest, GetResponse};
+use oss_transport::actions::write::{BulkOperation, BulkRequest, BulkResponse, UNASSIGNED_SEQ_NO};
+use oss_transport::exception::RemoteException;
 
-use super::super::super::super::shard_actions::CloseAsk;
+use super::super::super::super::shard_actions::{CloseAsk, SearchAsk, Searched, refuse};
 use super::super::super::closed::{Closing, INDEX_CLOSED_BLOCK_ID};
 use super::super::super::engine::Engine;
+use super::super::super::plan::Assigned;
 use super::super::super::support::INDEX;
 use super::{Member, copy, held, hybrid, member, write};
 
@@ -176,6 +181,21 @@ fn a_write_is_refused_once_the_closes_block_is_applied() {
     one.apply(&blocked(&state, "this close"));
     let refused = bulk(&one.engine, "b").unwrap_err();
     assert!(refused.contains("blocked by [4]"), "{refused}");
+    // NodeClosedException: the coordinator retries after the next state
+    // and refuses the write itself, with the Java's own exception.
+    let kind = one
+        .engine
+        .bulk(BulkRequest {
+            index: INDEX.into(),
+            shard: 0,
+            ..BulkRequest::default()
+        })
+        .unwrap_err()
+        .kind;
+    assert_eq!(
+        kind,
+        Some(oss_transport::exception::ExceptionKind::OpenSearch(9))
+    );
     one.apply(&state);
     bulk(&one.engine, "c").unwrap();
 }
@@ -225,4 +245,149 @@ fn a_copy_of_a_closed_index_opens_nothing_and_opens_again_once_the_index_does() 
     one.engine.open(&state, &copy(&state, true)).unwrap();
     assert!(held(&one.writers, &state));
     assert!(super::found(&one.writers, "a"));
+}
+
+/// An engine whose bulk waits until it is let go.
+struct Held {
+    go: Mutex<bool>,
+    let_go: std::sync::Condvar,
+}
+
+impl Engine for Held {
+    fn open(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn promote(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn close(&self, _: &ShardId) {}
+
+    fn bulk(&self, _: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        let mut go = self.go.lock().unwrap();
+        while !*go {
+            go = self.let_go.wait(go).unwrap();
+        }
+        Ok(BulkResponse::default())
+    }
+
+    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
+        Err(refuse::not_held_named(&request.index, request.shard))
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        Err(refuse::not_held(ask.shard))
+    }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        Err(refuse::not_held(shard))
+    }
+
+    fn stats(&self, shard: &ShardId, _: &CommonStatsFlags) -> Result<CommonStats, RemoteException> {
+        Err(refuse::not_held(shard))
+    }
+}
+
+#[test]
+fn the_verify_pass_publishes_only_once_the_writes_in_flight_are_answered() {
+    let state = hybrid();
+    let inner = Arc::new(Held {
+        go: Mutex::new(false),
+        let_go: std::sync::Condvar::new(),
+    });
+    let applied: Arc<Mutex<Option<Arc<ClusterState>>>> =
+        Arc::new(Mutex::new(Some(Arc::new(state.clone()))));
+    let read = Arc::clone(&applied);
+    let published: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let seen = Arc::clone(&published);
+    let gate = Arc::clone(&inner);
+    let engine = Arc::new(Closing::new(
+        Arc::clone(&inner) as Arc<dyn Engine>,
+        Arc::new(move || read.lock().unwrap().clone()),
+        // Records, at each publish, whether the write in flight was let go.
+        Arc::new(move |_: &str, _: u32| {
+            seen.lock().unwrap().push(*gate.go.lock().unwrap());
+            Ok(())
+        }),
+    ));
+    // A write passes the block check before the block is applied, and is
+    // still in the writer when the block arrives.
+    let writing = {
+        let engine = Arc::clone(&engine);
+        std::thread::spawn(move || bulk(&engine, "a"))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    *applied.lock().unwrap() = Some(Arc::new(blocked(&state, "this close")));
+    // A write arriving now is refused at once.
+    assert!(bulk(&engine, "b").unwrap_err().contains("blocked by [4]"));
+    let verifying = {
+        let engine = Arc::clone(&engine);
+        let ask = ask(&state, "this close", false);
+        std::thread::spawn(move || engine.verify_close(&ask))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        published.lock().unwrap().is_empty(),
+        "nothing published while a write is in flight"
+    );
+    *inner.go.lock().unwrap() = true;
+    inner.let_go.notify_all();
+    writing.join().unwrap().unwrap();
+    verifying.join().unwrap().unwrap();
+    assert_eq!(
+        *published.lock().unwrap(),
+        vec![true],
+        "published once, after the write"
+    );
+}
+
+#[test]
+fn a_copy_held_open_is_closed_and_opened_again_when_its_index_closes_and_opens() {
+    use super::super::super::plan::{Ledger, Step};
+    use oss_stock_cluster_state::routing::shard::state as routing;
+    let open = |version| {
+        let mut s = super::super::super::support::test_state(
+            version,
+            "member-1",
+            &[(0, true, routing::INITIALIZING, "a0")],
+        );
+        let index = hybrid().metadata.indices.get(INDEX).unwrap().clone();
+        s.metadata.indices.insert(INDEX.to_owned(), index);
+        s
+    };
+    let shut = |version| {
+        let mut s = open(version);
+        let mut index = s.metadata.indices.remove(INDEX).unwrap();
+        index.state = 1;
+        s.metadata.indices.insert(INDEX.to_owned(), index);
+        s
+    };
+    let mut ledger = Ledger::default();
+    let mut apply = |state: &ClusterState| {
+        let steps = ledger.plan(state, "member-1");
+        let mut seen = Vec::new();
+        for step in steps {
+            match step {
+                Step::Close(shard) => {
+                    ledger.closed(&shard);
+                    seen.push("close".to_owned());
+                }
+                Step::Open(a) => {
+                    seen.push(format!("open closed={} {}", a.closed, a.copy.allocation_id));
+                    ledger.opened(a);
+                }
+                Step::Started(_) => {}
+                other => seen.push(format!("{other:?}")),
+            }
+        }
+        seen
+    };
+    assert_eq!(apply(&open(30)), ["open closed=false a0"]);
+    assert!(apply(&open(31)).is_empty(), "nothing changed, nothing done");
+    // Closed under the same allocation id: closed, then opened closed.
+    assert_eq!(apply(&shut(32)), ["close", "open closed=true a0"]);
+    assert!(apply(&shut(33)).is_empty());
+    // Opened again, still the same allocation id.
+    assert_eq!(apply(&open(34)), ["close", "open closed=false a0"]);
 }

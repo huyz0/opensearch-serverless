@@ -11,7 +11,10 @@
 //! reported started with every new state (`updateShard`, as the manager
 //! answers a started report before acting on it); a copy that failed is
 //! reported failed with every new state until the table drops its
-//! allocation id (`failedShardsCache`).
+//! allocation id (`failedShardsCache`). A copy held while its index was
+//! open is closed and opened again once the index is closed, and the other
+//! way, even under the same allocation id: the Java removes an index whose
+//! state changed (`removeIndicesAndShards`) before it creates its shards.
 
 use std::collections::HashMap;
 
@@ -36,6 +39,9 @@ pub(crate) const DEMOTED: &str = "a primary copy cannot become a replica";
 pub(crate) const RELOCATION: &str = "a hybrid or ebs copy does not relocate onto a Rust node \
      by peer recovery: the copy moves through the object store";
 
+/// `IndexMetadata.State.CLOSE`'s id.
+const CLOSE: u8 = 1;
+
 /// A copy the routing table assigns to this node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Assigned {
@@ -49,6 +55,8 @@ pub(crate) struct Assigned {
     pub(crate) relocation_target: bool,
     /// Why it recovers, in the words a started report uses.
     pub(crate) recovery: &'static str,
+    /// Whether the state holds its index closed.
+    pub(crate) closed: bool,
 }
 
 /// A failure owed to the manager.
@@ -146,9 +154,11 @@ impl Ledger {
         // ALLOC: one step a copy assigned or held here.
         let mut steps = Vec::new();
         for held in self.held() {
-            let kept = assigned
-                .iter()
-                .any(|a| a.shard == held.shard && a.copy.allocation_id == held.copy.allocation_id);
+            let kept = assigned.iter().any(|a| {
+                a.shard == held.shard
+                    && a.copy.allocation_id == held.copy.allocation_id
+                    && a.closed == held.closed
+            });
             if !kept {
                 // ALLOC: the shard id, a copy closed.
                 steps.push(Step::Close(held.shard.clone()));
@@ -165,10 +175,9 @@ impl Ledger {
                 continue;
             }
             let allocation = a.copy.allocation_id.as_str();
-            let Some(held) = self
-                .find_mut(&a.shard)
-                .filter(|h| h.assigned.copy.allocation_id == allocation)
-            else {
+            let Some(held) = self.find_mut(&a.shard).filter(|h| {
+                h.assigned.copy.allocation_id == allocation && h.assigned.closed == a.closed
+            }) else {
                 steps.push(match (a.initializing, a.relocation_target) {
                     (true, false) => Step::Open(a),
                     // ALLOC: the reason, a relocation refused.
@@ -268,7 +277,9 @@ fn assigned_to(state: &ClusterState, local: &str) -> Vec<Assigned> {
     // ALLOC: one entry a copy assigned here, bounded by the routing table.
     let mut out = Vec::new();
     for (name, index) in state.routing_table.indices.iter() {
-        let terms = state.metadata.indices.get(name).map(|m| &m.primary_terms);
+        let metadata = state.metadata.indices.get(name);
+        let terms = metadata.map(|m| &m.primary_terms);
+        let closed = metadata.is_some_and(|m| m.state == CLOSE);
         for (number, shard) in index.shards.iter() {
             for copy in &shard.shards {
                 let Some(allocation) = &copy.allocation_id else {
@@ -310,6 +321,7 @@ fn assigned_to(state: &ClusterState, local: &str) -> Vec<Assigned> {
                     } else {
                         recovery(copy)
                     },
+                    closed,
                 });
             }
         }

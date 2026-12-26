@@ -16,7 +16,8 @@ each step:
 - a member killed and started again while the index is closed holds its
   closed copies again, green;
 - opened again, every acknowledged write is found, the count is the
-  loaded documents plus the acknowledged writes, and a new write lands.
+  loaded documents plus the acknowledged writes, and new writes land on
+  every shard.
 
 The members are stopped at the end; `rig.py down` stops the rest.
 """
@@ -158,11 +159,17 @@ def run(binary, docs, logs):
     count = call("GET", f"/{INDEX}/_count")["count"]
     if count != docs + len(writer.acked):
         fail(f"count {count}, not {docs} + {len(writer.acked)}")
-    call("PUT", f"/{INDEX}/_doc/after?refresh=true", {"n": 0})
-    after = call("GET", f"/{INDEX}/_count")["count"]
-    if after != count + 1:
-        fail(f"after a new write the count is {after}, not {count + 1}")
-    step(f"opened: green, all {len(writer.acked)} acknowledged writes found, count {count}, a new write lands")
+    def per_shard():
+        return [call("GET", f"/{INDEX}/_count?preference=_shards:{n}")["count"] for n in (0, 1)]
+    before = per_shard()
+    for i in range(40):
+        call("PUT", f"/{INDEX}/_doc/after-{i}", {"n": i})
+    call("POST", f"/{INDEX}/_refresh")
+    after = per_shard()
+    if sum(after) != count + 40 or not all(a > b for a, b in zip(after, before)):
+        fail(f"after 40 new writes the shards count {after}, before {before}")
+    step(f"opened: green, all {len(writer.acked)} acknowledged writes found, count {count}, 40 new writes land "
+         f"on both shards ({after[0] - before[0]} and {after[1] - before[1]})")
     for member in members.values():
         member.stop()
 

@@ -117,6 +117,11 @@ pub(super) fn copy(state: &ClusterState, primary: bool) -> Assigned {
         },
         initializing: true,
         relocation_target: false,
+        closed: state
+            .metadata
+            .indices
+            .get(INDEX)
+            .is_some_and(|m| m.state == 1),
         recovery: "existing",
     }
 }

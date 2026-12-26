@@ -25,6 +25,20 @@ fn exception(kind: ExceptionKind, message: String) -> RemoteException {
     }
 }
 
+/// `NodeClosedException(message)`: the one failure besides a lost
+/// connection that a Java coordinator retries on a remote replication hop
+/// (`ReroutePhase.performAction`, a remote primary). It waits for the
+/// next cluster state and routes the request again, checking the index's
+/// blocks itself, so its client gets the Java's own refusal of a write to
+/// a closing or closed index (`cluster_block_exception`,
+/// `index_closed_exception`) rather than an error of this node's.
+pub(crate) fn retry_after_next_state(message: String) -> RemoteException {
+    exception(ExceptionKind::OpenSearch(NODE_CLOSED), message)
+}
+
+/// `NodeClosedException`'s registry id.
+const NODE_CLOSED: i32 = 9;
+
 /// `ShardNotFoundException(shardId)`: no copy of the shard here.
 pub(crate) fn not_held(shard: &ShardId) -> RemoteException {
     not_held_named(&shard.index.name, shard.id)

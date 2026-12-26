@@ -105,6 +105,9 @@ impl WriterRole {
         else {
             return Err("this node does not publish shards".to_owned());
         };
+        if self.pinned(uuid) || self.splits.is_moving(uuid, shard) {
+            return Err("the shard is pinned or splitting".to_owned());
+        }
         self.publish_unpublished(publishing, &key, &index, &slot)?;
         let (held, _quiet) = quiet_slot(&slot);
         if held.released()

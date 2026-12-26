@@ -132,8 +132,8 @@ pub(crate) trait Shards: Send + Sync {
     /// the sync pass makes what the copy acknowledged durable, the verify pass checks the
     /// close's block is applied here and that every acknowledged write is
     /// in the copy's published commit, writes held back while it looks.
-    /// Until the engines implement it, a close is refused by name, which
-    /// fails the close of that index.
+    /// An engine with no bucket refuses it by name, which fails the close
+    /// of that index.
     ///
     /// # Errors
     ///
