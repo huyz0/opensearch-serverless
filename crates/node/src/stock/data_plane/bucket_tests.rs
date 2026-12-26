@@ -249,6 +249,51 @@ fn a_member_knows_the_fleet_from_its_open() {
     );
 }
 
+// docs/specs/stock-ebs AC-16
+#[test]
+fn a_members_lease_tick_reads_the_fleet_once_the_state_lists_a_member_it_does_not_know() {
+    let store = emulator();
+    let bucket = over(&store, member_config(ID, None), EPHEMERAL);
+    let listed = Arc::new(Mutex::new(vec![(ID.to_owned(), EPHEMERAL.to_owned())]));
+    let state = Arc::clone(&listed);
+    let lease = bucket
+        .lease(
+            Box::new(|_| {}),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+        .watching(Box::new(move || state.lock().unwrap().clone()));
+    let now = Instant::now();
+    let reads = || store.meter().count(oss_blob::S3Op::Get);
+    // Every member listed is known: a tick within the period reads nothing.
+    let before = reads();
+    lease.renew_if_due(now);
+    assert_eq!(reads(), before);
+    // Another member starts and joins: the state lists it before the period.
+    let _other = over(&store, member_config("member-2", None), "e2");
+    listed
+        .lock()
+        .unwrap()
+        .push(("member-2".to_owned(), "e2".to_owned()));
+    lease.renew_if_due(now);
+    assert!(
+        bucket
+            .membership
+            .current()
+            .iter()
+            .any(|l| l.node_id == "member-2" && l.ephemeral_id == "e2"),
+        "read once the state lists it"
+    );
+    // A member listed whose lease is never found is asked about once.
+    listed
+        .lock()
+        .unwrap()
+        .push(("member-3".to_owned(), "e3".to_owned()));
+    lease.renew_if_due(now);
+    let asked = reads();
+    lease.renew_if_due(now);
+    assert_eq!(reads(), asked, "the same unknown member is not read again");
+}
+
 // docs/specs/stock-ebs AC-4
 #[test]
 fn a_members_lease_tick_reads_the_fleet_once_a_period() {
