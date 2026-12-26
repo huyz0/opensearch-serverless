@@ -22,6 +22,7 @@ mod engine;
 mod fence;
 mod gate;
 mod gateway;
+mod opens;
 mod plan;
 mod projection;
 mod refresh;
@@ -202,6 +203,8 @@ impl Plane {
     pub(crate) fn apply(&self, state: &ClusterState) -> bool {
         let steps = self.ledger().plan(state, &self.local);
         let mut sent = true;
+        // ALLOC: the copies a state opens here, once a state.
+        let mut ready = Vec::new();
         for step in steps {
             if self.stopped() {
                 return false;
@@ -219,8 +222,9 @@ impl Plane {
                 }
                 Step::Open(assigned) => match self.engine.prepare(state, &assigned) {
                     Prepared::Ready => {
-                        let opened = self.engine.open(state, &assigned);
-                        self.settle(state, assigned, opened.map_err(|e| (OPEN_FAILED, e)))
+                        // ALLOC: one copy a state opens here.
+                        ready.push(assigned);
+                        true
                     }
                     // Not held and not reported: planned again after RETRY.
                     Prepared::Pending => false,
@@ -232,6 +236,58 @@ impl Plane {
                 }
                 Step::Started(assigned) => self.report_started(state, &assigned),
                 Step::Fail(assigned, failure) => self.fail(state, assigned, failure),
+            };
+        }
+        sent & self.open_ready(state, ready)
+    }
+
+    /// Opens the copies `ready` at once and settles each in turn: whether
+    /// every report owed was sent. A copy not tried because the member is
+    /// stopping is planned again; one open when it stopped is held, so the
+    /// stop closes it, and not reported.
+    fn open_ready(&self, state: &ClusterState, ready: Vec<Assigned>) -> bool {
+        if ready.is_empty() {
+            return true;
+        }
+        let started = Instant::now();
+        let stopping = || self.stopped();
+        let (outcomes, at_once) = opens::open_all(self.engine.as_ref(), state, &ready, &stopping);
+        oss_obs::info!(
+            "stock shard copies opened",
+            copies = ready.len(),
+            at_once = at_once,
+            ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        );
+        let mut sent = true;
+        for (assigned, outcome) in ready.into_iter().zip(outcomes) {
+            sent &= match outcome {
+                opens::Opened::Open if self.stopped() => {
+                    oss_obs::info!(
+                        "stock shard copy opened at stop",
+                        index = assigned.shard.index.name.as_str(),
+                        shard = assigned.shard.id
+                    );
+                    // ALLOC: the copy, kept while held.
+                    self.ledger().opened(assigned);
+                    false
+                }
+                opens::Opened::Open => self.settle(state, assigned, Ok(())),
+                opens::Opened::NotRun => false,
+                opens::Opened::Refused(why) => {
+                    self.settle(state, assigned, Err((OPEN_FAILED, why)))
+                }
+                opens::Opened::Panicked => {
+                    oss_obs::error!(
+                        "stock shard copy open panicked",
+                        index = assigned.shard.index.name.as_str(),
+                        shard = assigned.shard.id
+                    );
+                    // What the open took is let go of: the ledger never held it.
+                    self.engine.close(&assigned.shard);
+                    // ALLOC: the reason, an open that panicked.
+                    let why = "the open panicked".to_owned();
+                    self.settle(state, assigned, Err((OPEN_FAILED, why)))
+                }
             };
         }
         sent

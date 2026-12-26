@@ -1620,3 +1620,6 @@ src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action
 src/stock/shard_actions/close_tests.rs	new		tests of the close[s] hop's reading, refusals and answer
 src/stock/data_plane/stop.rs	new		a stopping stock member's copy closes, several at once and none started past the stop's deadline; a Java data node closes its shards in IndicesClusterStateService.doStop with no deadline but the supervisor's
 src/stock/data_plane/stop_tests.rs	new		tests of a stopping stock member's bounded, parallel copy closes
+src/stock/data_plane/opens.rs	new		the opens of one planned state run at once, as many as the engine closes at once, each settled in plan order; the Java's IndicesClusterStateService creates shards in turn and recovers them on the generic pool
+src/stock/data_plane/opens_tests.rs	new		tests of a state's parallel opens: bounded at once, outcomes in order, none started once stopping, a stop keeping open copies held, a panicking open closed
+src/stock/data_plane/restore_order.rs	new		what a snapshot-recovering hybrid primary's copy reads: the snapshot the routing table names and its registered repository, refused by name when encrypted, searchable or of another shard layout

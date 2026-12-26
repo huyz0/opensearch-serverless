@@ -34,8 +34,6 @@ use oss_meta::{
     StockReadError, StockRepo, StockShardCopy, StockSource,
 };
 use oss_stock_cluster_state::ClusterState;
-use oss_stock_cluster_state::customs::repositories::Repositories;
-use oss_stock_cluster_state::routing::recovery::{RecoverySource, SnapshotSource};
 use oss_stock_wire::shard::ShardId;
 use oss_stock_wire::stats::{CommonStats, CommonStatsFlags};
 use oss_transport::actions::read::{GetRequest, GetResponse};
@@ -131,22 +129,6 @@ impl Restoring {
 enum Job {
     Running,
     Done(String, Result<Landed, String>, Instant),
-}
-
-/// What a copy reads and where it lands.
-struct Order {
-    /// The index and shard copied into.
-    shard: ShardId,
-    /// The allocation id of the primary the copy is for.
-    allocation_id: String,
-    /// The repository's type, `fs` or `s3`.
-    kind: String,
-    /// The repository's `location`, `bucket` and `base_path`.
-    place: [String; 3],
-    /// The index's id in the repository.
-    index_id: String,
-    /// The snapshot's uuid.
-    snapshot_uuid: String,
 }
 
 /// Why a copy failed: once, or for good.
@@ -359,72 +341,6 @@ impl Copier {
     }
 }
 
-/// The snapshot `assigned` recovers from, when it is an initializing
-/// primary the routing table shows recovering from one.
-fn snapshot_of<'s>(state: &'s ClusterState, assigned: &Assigned) -> Option<&'s SnapshotSource> {
-    if !assigned.copy.primary || !assigned.initializing || assigned.relocation_target {
-        return None;
-    }
-    let shard = state
-        .routing_table
-        .indices
-        .get(&assigned.shard.index.name)?
-        .shards
-        .get(&assigned.shard.id)?;
-    shard.shards.iter().find_map(|copy| {
-        let ours = copy
-            .allocation_id
-            .as_ref()
-            .is_some_and(|a| a.id == assigned.copy.allocation_id);
-        match &copy.recovery_source {
-            Some(RecoverySource::Snapshot(source)) if ours => Some(source.as_ref()),
-            _ => None,
-        }
-    })
-}
-
-/// What copying `source` into `assigned`'s shard reads, or why it cannot.
-fn order(
-    state: &ClusterState,
-    assigned: &Assigned,
-    source: &SnapshotSource,
-) -> Result<Order, String> {
-    if source.searchable || source.remote_store_shallow_copy {
-        return Err(format!(
-            "a hybrid copy restores only a full snapshot, and [{}] of [{}] is searchable or a remote-store shallow copy",
-            source.snapshot_name, source.repository
-        ));
-    }
-    if source.index.shard_path_type != 0 {
-        return Err(format!(
-            "the snapshot [{}] uses a shard layout a Rust node does not read",
-            source.snapshot_name
-        ));
-    }
-    let repository = state
-        .metadata
-        .customs
-        .get("repositories")
-        .and_then(|c| c.as_any().downcast_ref::<Repositories>())
-        .and_then(|r| r.repositories.iter().find(|r| r.name == source.repository))
-        .ok_or_else(|| format!("the repository [{}] is not registered", source.repository))?;
-    if repository.crypto.is_some() {
-        return Err(format!(
-            "the repository [{}] is encrypted, which a Rust node does not read",
-            source.repository
-        ));
-    }
-    let setting = |key: &str| repository.settings.get(key).unwrap_or_default().to_owned();
-    Ok(Order {
-        shard: assigned.shard.clone(),
-        allocation_id: assigned.copy.allocation_id.clone(),
-        kind: repository.kind.clone(),
-        place: [setting("location"), setting("bucket"), setting("base_path")],
-        index_id: source.index.id.clone(),
-        snapshot_uuid: source.snapshot_uuid.clone(),
-    })
-}
-
 impl Engine for Restoring {
     fn prepare(&self, state: &ClusterState, assigned: &Assigned) -> Prepared {
         let Some(source) = snapshot_of(state, assigned) else {
@@ -460,6 +376,10 @@ impl Engine for Restoring {
         self.inner.closes_at_once()
     }
 
+    fn opens_at_once(&self) -> usize {
+        self.inner.opens_at_once()
+    }
+
     fn writes(&self, shard: &ShardId) -> Option<bool> {
         self.inner.writes(shard)
     }
@@ -492,6 +412,10 @@ impl Engine for Restoring {
         self.inner.stats(shard, flags)
     }
 }
+
+#[path = "restore_order.rs"]
+mod order;
+use order::{Order, order, snapshot_of};
 
 #[cfg(test)]
 #[path = "restore_tests.rs"]

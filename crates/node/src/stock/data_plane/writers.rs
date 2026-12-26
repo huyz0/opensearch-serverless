@@ -84,6 +84,10 @@ pub(crate) struct Writers {
     /// again, each wait twice the last up to [`CLOSE_LONGEST`], until given
     /// back.
     closing: Mutex<BTreeMap<(String, u32), Owed>>,
+    /// Held while the catalog is applied, refreshed and projected for an
+    /// open: copies open at once, and a projection of views read before
+    /// another open's refresh would drop the index that refresh found.
+    projecting: Mutex<()>,
     _publish: PublishTimer,
     /// What runs for `ebs` shards, on a member serving them; dropped after
     /// the publish timer, as the writers stop.
@@ -192,6 +196,7 @@ impl Writers {
             hold_tries: HOLD_TRIES,
             searcher,
             closing: Mutex::default(),
+            projecting: Mutex::default(),
             _publish: publish,
             ebs,
         })
