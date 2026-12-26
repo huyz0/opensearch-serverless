@@ -225,6 +225,18 @@ impl Shards for Stub {
                 });
                 continue;
             }
+            if op.source.contains("\"down\"") {
+                outcomes.push(BulkOutcome {
+                    id: op.id.clone(),
+                    failure: Some(crate::cluster_owner::wire_reason(
+                        503,
+                        "fewer than 3 zones hold quorum log replicas",
+                    )),
+                    seq_no: UNASSIGNED_SEQ_NO,
+                    ..BulkOutcome::default()
+                });
+                continue;
+            }
             if op.source.contains("\"unparsable\"") {
                 outcomes.push(BulkOutcome {
                     id: op.id.clone(),

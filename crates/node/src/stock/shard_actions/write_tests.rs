@@ -104,6 +104,25 @@ fn a_retryable_writer_refusal_is_a_rejection() {
     assert_eq!(cause.http_status(), 429);
 }
 
+// docs/specs/stock-ebs AC-18
+#[test]
+fn a_writer_unavailable_for_its_zones_fails_the_item_as_unavailable_shards() {
+    let (body, stub) = bulk(
+        vec![item(0, index_item("a", r#"{"down":1}"#, 0))],
+        RefreshPolicy::None,
+    );
+    let items = send(&stub, &body);
+    let cause = &items[0].failure.as_ref().unwrap().cause.exception;
+    // `UnavailableShardsException`: a Java coordinator reads the item's
+    // status from the class, a 503.
+    assert_eq!(kind(cause), Some(ExceptionKind::OpenSearch(131)));
+    assert_eq!(
+        message(cause),
+        "fewer than 3 zones hold quorum log replicas",
+        "the cluster's own mark is not the client's to read"
+    );
+}
+
 #[test]
 fn an_item_a_previous_primary_aborted_is_answered_again_not_written() {
     let (first, stub) = bulk(

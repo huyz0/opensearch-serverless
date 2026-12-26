@@ -143,6 +143,17 @@ impl Running {
     pub(crate) fn stop(self) {
         drop(self);
     }
+
+    /// Begins the stop: no copy's close starts at or past `by` (a copy
+    /// left open stays held, and a successor replays it), then waiting
+    /// reads end, which also wakes the data plane to close its copies. The
+    /// deadline is set first: the plane reads it as soon as it wakes.
+    pub(crate) fn begin_stop(&self, by: std::time::Instant) {
+        if let Some(plane) = &self.data_plane {
+            plane.stop_by(by);
+        }
+        self.committed.close();
+    }
 }
 
 /// Starts a member with `config`.
@@ -404,13 +415,41 @@ impl Profile for Member {
             applied_version = version.unwrap_or(-1),
             state_uuid = uuid.as_deref().unwrap_or("")
         );
-        // Waiting reads end now, so the HTTP workers can be joined.
-        running.committed().close();
-        drop(http);
-        running.stop();
+        // The stop is bounded from the signal, as a serverless node's
+        // retire is, by the same node setting: closes start until its
+        // timeout; the whole stop gets the retire's grace beyond it.
+        let timeout = config
+            .data
+            .as_ref()
+            .map_or(DEFAULT_STOP_TIMEOUT_MILLIS, |data| {
+                data.retire_timeout_millis
+            });
+        let started = std::time::Instant::now();
+        let by = started
+            .checked_add(std::time::Duration::from_millis(timeout))
+            .unwrap_or(started);
+        let limit =
+            std::time::Duration::from_millis(timeout.saturating_add(crate::boot::GRACE_MILLIS));
+        let stopped = crate::boot::within(limit, move || {
+            // Waiting reads end now, so the HTTP workers can be joined.
+            running.begin_stop(by);
+            drop(http);
+            running.stop();
+        });
+        if stopped.is_none() {
+            oss_obs::error!(
+                "stock member stop outlasted its limit; leaving the copies to the lease",
+                limit_millis = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)
+            );
+            return ExitCode::FAILURE;
+        }
         ExitCode::SUCCESS
     }
 }
+
+/// How long a member serving no storage mode starts closes after a stop:
+/// `serverless.lifecycle.retire_timeout_millis`'s default.
+const DEFAULT_STOP_TIMEOUT_MILLIS: u64 = 25_000;
 
 /// Waits for `SIGTERM` or `SIGINT`; without signals, until killed.
 ///

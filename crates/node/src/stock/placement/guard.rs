@@ -371,6 +371,10 @@ impl Engine for Guarded {
         self.inner.tidy();
     }
 
+    fn closes_at_once(&self) -> usize {
+        self.inner.closes_at_once()
+    }
+
     fn writes(&self, shard: &ShardId) -> Option<bool> {
         self.inner.writes(shard)
     }

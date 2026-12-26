@@ -23,11 +23,16 @@ step:
 - the killed member, started again on the same disk and name, rejoins and
   gets its copy back (the index goes green);
 - the member then holding the primary is killed, which may promote the
-  restarted member: the same checks;
+  restarted member: the same checks; it is started again;
 - the member then holding the primary is stopped (SIGTERM) right after
   writes it has not published, and started again: the same checks;
 - a member holding a replica is killed, in a zone that keeps another live
-  member: the same checks.
+  member: the same checks;
+- every member but the writer is killed: a write through a Java node is
+  refused as unavailable (503, `unavailable_shards_exception`), never as a
+  bad request; every member started again, the refused ids (their outcome
+  unknown) are sent again, writes go on and every acknowledged write is
+  counted.
 
 Writes refused are sent again (the ids are fixed, so a resend overwrites,
 and only acknowledged ids are checked); each phase prints how long its
@@ -351,6 +356,12 @@ def run(binary, docs, log_dir):
          + (" (the restarted member)" if promoted == restarted else ""))
     acked += write_all(20 * docs, docs // 2, PROMOTED_S)
     check_all(acked, f"after the writer {writer} was killed")
+    # Started again, so the stop below leaves every zone a live member
+    # whichever member it stops.
+    members[writer].start()
+    wait(f"{writer} back in _cat/nodes", lambda: writer in nodes(), 90)
+    if green(180) != "green":
+        fail(f"not green after {writer} restarted: {shards()} {explain()}")
 
     # A graceful stop (SIGTERM) of the writer: it closes its copy while its
     # transport still serves, and holders keep its last commit.
@@ -389,6 +400,32 @@ def run(binary, docs, log_dir):
     step(f"killed the holder {holders[0]}")
     acked += write_all(30 * docs, docs // 2, PROMOTED_S)
     check_all(acked, f"after the holder {holders[0]} was killed")
+
+    # Too few zones: the writer is left alone, which no epoch accepts (an
+    # open epoch's appends reach no quorum; a new one finds no peers).
+    writer = primary()
+    alive = [n for n, m in members.items() if m.proc.poll() is None]
+    down = [n for n in alive if n != writer]
+    for n in down:
+        members[n].kill()
+    step(f"killed {down}: the writer {writer} left alone")
+    began = time.monotonic()
+    _, refused = write(40 * docs, 10)
+    took = time.monotonic() - began
+    kinds = sorted({(f.get("status"), (f.get("error") or {}).get("type")) for f in refused})
+    if len(refused) != 10 or kinds != [(503, "unavailable_shards_exception")]:
+        fail(f"writes with too few zones not refused as unavailable: {kinds}, {refused[:2]}")
+    step(f"writes with too few zones refused as unavailable in {took:.1f} s: "
+         f"{(refused[0].get('error') or {}).get('reason')}")
+    down = [n for n, m in members.items() if m.proc.poll() is not None]
+    for n in down:
+        members[n].start()
+    wait("the killed members back in _cat/nodes", lambda: all(n in nodes() for n in down), 90)
+    # A write refused so has an unknown outcome (the writer may have logged
+    # it): its ids are sent again before the count.
+    acked += write_all(40 * docs, 10, 60)
+    acked += write_all(41 * docs, docs // 2, 60)
+    check_all(acked, "after the zones came back")
     call("DELETE", f"/{INDEX}", ok=(200, 404))
 
 def main():

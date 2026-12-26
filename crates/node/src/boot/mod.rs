@@ -73,7 +73,7 @@ pub use kept_cache::KeptCache;
 pub use node_impl::Node;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
-pub use retire::{Retired, retire_within, within};
+pub use retire::{GRACE_MILLIS, Retired, retire_within, within};
 use support::{Held, INCARNATION_WINDOW, READ_BUFFER, REPLAY_BUFFER, cluster, usage_of};
 
 /// Starts the lease, write log, roles and HTTP listener from `config`.

@@ -31,6 +31,13 @@ pub enum Closed {
 }
 
 impl WriterRole {
+    /// How many shards [`WriterRole::close_shard`] may close at once: as
+    /// many as a publish pass publishes, one with packs and copy gates off,
+    /// more while a close may wait on holders copying its commit.
+    pub fn close_threads(&self) -> usize {
+        self.publishing.as_ref().map_or(1, Publishing::pass_threads)
+    }
+
     /// Publishes shard `shard` of index `uuid` in full (a publish not only
     /// due writes its register, staged commits included), then, with its groups held back and
     /// nothing acknowledged left unpublished, gives its head back and lets

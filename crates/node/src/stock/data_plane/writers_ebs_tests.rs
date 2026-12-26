@@ -308,3 +308,31 @@ fn a_member_closing_its_ebs_writer_before_its_transport_leaves_the_next_one_ever
         assert!(found(&three.writers, id), "{id} is read after the stop");
     }
 }
+
+// docs/specs/stock-ebs AC-18
+#[test]
+fn an_ebs_write_with_too_few_zones_up_is_refused_as_unavailable() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let one = member(&store, "member-1", "az1");
+    let two = member(&store, "member-2", "az2");
+    announce(&[&one, &two]);
+    // docs/specs/stock-ebs AC-19: a stop closes several `ebs` copies at
+    // once, each of which may wait on holders copying its commit.
+    assert!(
+        one.writers.closes_at_once() >= 8,
+        "{}",
+        one.writers.closes_at_once()
+    );
+    let state = ebs_on(&["member-1", "member-2"]);
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    two.writers.open(&state, &copy(&state, false)).unwrap();
+    let refused = write(&one.writers, "a");
+    let why = refused.failure.as_deref().expect("refused");
+    assert!(!refused.conflict && !refused.retryable, "{refused:?}");
+    // Unavailable, not a bad request: the item is the writer's 503, and
+    // the stock answer reads the mark as `UnavailableShardsException`.
+    assert!(
+        why.ends_with(crate::cluster_owner::UNAVAILABLE_MARK),
+        "{why}"
+    );
+}

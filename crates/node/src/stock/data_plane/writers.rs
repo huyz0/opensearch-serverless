@@ -311,6 +311,10 @@ impl Engine for Writers {
         self.tidy_at(Instant::now());
     }
 
+    fn closes_at_once(&self) -> usize {
+        self.role.close_threads()
+    }
+
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         // Only a primary open here now refreshes: one still waiting for its
         // head, or let go of when the fence did, is not held, and the
