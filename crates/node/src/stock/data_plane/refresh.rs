@@ -7,18 +7,33 @@ use super::super::catalog::Catalog;
 
 /// How often a copy of index `uuid` whose writer is elsewhere reads the
 /// shard's commit again: the index's `index.refresh_interval`, one second
-/// when unset or unreadable; never at `-1`, as stock.
-pub(super) fn refresh_every(catalog: &Catalog, uuid: &str) -> Option<Duration> {
+/// when unset or unreadable, and at most [`FRESHEN_CEILING`], `-1` included.
+pub(super) fn refresh_every(catalog: &Catalog, uuid: &str) -> Duration {
     let views = catalog.views();
     let set = views
         .by_uuid(uuid)
         .and_then(|view| view.settings.get(REFRESH_INTERVAL).map(str::to_owned));
-    match set.as_deref() {
-        Some("-1") => None,
-        Some(text) => Some(time_value(text).unwrap_or(DEFAULT_REFRESH)),
-        None => Some(DEFAULT_REFRESH),
-    }
+    interval(set.as_deref())
 }
+
+/// The interval for a set `index.refresh_interval`, `None` when unset.
+fn interval(set: Option<&str>) -> Duration {
+    let every = match set {
+        Some("-1") => FRESHEN_CEILING,
+        Some(text) => time_value(text).unwrap_or(DEFAULT_REFRESH),
+        None => DEFAULT_REFRESH,
+    };
+    every.min(FRESHEN_CEILING)
+}
+
+/// The longest a copy searches a commit it read before re-reading the
+/// register, whatever the refresh interval. The node pack collector deletes
+/// a pack only after two passes at least
+/// [`SIGHTING_GAP_MILLIS`](oss_writer::pack::SIGHTING_GAP_MILLIS)
+/// apart find no commit naming it, so a copy that read its commit within
+/// half that gap before a search still has the bytes of that commit; a copy
+/// kept on an older commit, as stock does at `-1`, could lose them.
+pub(super) const FRESHEN_CEILING: Duration = Duration::from_secs(30);
 
 /// Stock's refresh interval setting, and its default.
 const REFRESH_INTERVAL: &str = "index.refresh_interval";
@@ -41,7 +56,7 @@ pub(super) fn time_value(text: &str) -> Option<Duration> {
 mod tests {
     use std::time::Duration;
 
-    use super::time_value;
+    use super::{FRESHEN_CEILING, interval, time_value};
 
     #[test]
     fn a_refresh_interval_is_read_as_stock_writes_it() {
@@ -50,5 +65,16 @@ mod tests {
         assert_eq!(time_value("2m"), Some(Duration::from_secs(120)));
         assert_eq!(time_value("1h"), None);
         assert_eq!(time_value("s"), None);
+    }
+
+    #[test]
+    fn a_copy_reads_its_commit_at_least_every_ceiling_whatever_the_interval() {
+        assert_eq!(interval(None), Duration::from_secs(1));
+        assert_eq!(interval(Some("5s")), Duration::from_secs(5));
+        assert_eq!(interval(Some("-1")), FRESHEN_CEILING);
+        assert_eq!(interval(Some("30m")), FRESHEN_CEILING);
+        assert!(
+            FRESHEN_CEILING.as_millis() * 2 <= u128::from(oss_writer::pack::SIGHTING_GAP_MILLIS)
+        );
     }
 }

@@ -42,9 +42,10 @@ pub struct PackPassParts {
 
 /// What a stock member adds to a pass.
 pub struct StockPass {
-    /// Whether a pass may run now: the member follows the manager and has
-    /// applied a state. A window it skips is the next member's, or its own
-    /// at the next run.
+    /// Whether a pass may start now: the member follows the manager and has
+    /// applied a state. A member whose gate stays shut stays elected until
+    /// its lease lapses, so no pass runs meanwhile; deleting nothing is the
+    /// safe side.
     pub gate: Box<dyn Fn() -> bool + Send + Sync>,
     /// What else holds an incarnation: the stock snapshots in progress.
     pub holds: Arc<dyn IndexHolds + Send + Sync>,

@@ -40,18 +40,23 @@ pub(crate) fn collect_packs(
     applied: Applied,
 ) -> Option<Renewal> {
     let collect = bucket.config.node_packs.as_ref().is_some_and(|p| p.collect);
-    let gate_state = Arc::clone(&applied);
-    let stock = StockPass {
-        gate: Box::new(move || holding.load(Ordering::Acquire) && gate_state().is_some()),
-        // ALLOC: one source, once a member.
-        holds: Arc::new(SnapshotHolds(applied)),
-    };
     collect_packs_as(
         (collect, bucket.registers.clone()),
         &bucket.config,
         (&bucket.store, &bucket.membership, &bucket.clock, budget),
-        Some(stock),
+        Some(stock_pass(holding, applied)),
     )
+}
+
+/// A member's pass: open while the fence holds and a state is applied, and
+/// holding the indices of the stock snapshots in progress.
+fn stock_pass(holding: Arc<AtomicBool>, applied: Applied) -> StockPass {
+    let gate_state = Arc::clone(&applied);
+    StockPass {
+        gate: Box::new(move || holding.load(Ordering::Acquire) && gate_state().is_some()),
+        // ALLOC: one source, once a member.
+        holds: Arc::new(SnapshotHolds(applied)),
+    }
 }
 
 /// The indices of the stock snapshots in progress in the applied state.
@@ -64,17 +69,17 @@ impl IndexHolds for SnapshotHolds {
     }
 }
 
-/// Whether a snapshot or clone in progress in `state` covers `index`.
+/// Whether a snapshot or clone in progress in `state` covers `index`. A
+/// snapshots entry this build cannot read holds every index.
 pub(crate) fn snapshotting(state: &oss_stock_cluster_state::ClusterState, index: &str) -> bool {
-    state
-        .customs
-        .get(Snapshots::NAME)
-        .and_then(|c| c.as_any().downcast_ref::<Snapshots>())
-        .is_some_and(|s| {
-            s.entries
-                .iter()
-                .any(|e| e.indices.iter().any(|i| i.name == index))
-        })
+    let Some(custom) = state.customs.get(Snapshots::NAME) else {
+        return false;
+    };
+    custom.as_any().downcast_ref::<Snapshots>().is_none_or(|s| {
+        s.entries
+            .iter()
+            .any(|e| e.indices.iter().any(|i| i.name == index))
+    })
 }
 
 #[cfg(test)]

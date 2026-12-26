@@ -297,16 +297,17 @@ fn open_bucket(
     let gate = shard_actions::cluster_growth::gate(committed);
     let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)), signing)
         .map_err(|e| format!("the writers: {e}"))?;
-    let applied = Arc::clone(committed);
-    let applied: data_plane::Applied = Arc::new(move || applied.get());
-    let collector =
-        data_plane::collect_packs(&bucket, writers.budget(), Arc::clone(&holding), applied);
-    collector.map(|c| bucket.collector.set(c));
-    let mut lease = bucket.lease(writers.releaser(), holding);
+    let mut lease = bucket.lease(writers.releaser(), Arc::clone(&holding));
     if let Some((signed, _)) = signing {
         let committer = writers.quorum_committer();
         signed.keep(data, (&bucket.registers, &bucket.store), committer)?;
         lease = lease.advertising(Arc::clone(&signed.replica));
+    }
+    let applied = Arc::clone(committed);
+    let applied: data_plane::Applied = Arc::new(move || applied.get());
+    if let Some(c) = data_plane::collect_packs(&bucket, writers.budget(), holding, applied) {
+        // The bucket is new: nothing set the collector before.
+        let _ = bucket.collector.set(c);
     }
     let snapshots = &data.snapshots;
     let sources = data_plane::Sources {

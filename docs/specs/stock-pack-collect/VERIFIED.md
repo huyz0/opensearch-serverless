@@ -1,6 +1,7 @@
 # Verified: collecting node packs on Rust stock members
 
 - AC-1: `by_shard_registers_a_commit_names_its_pack_with_no_descriptor_until_it_is_removed` (`cargo test -p oss-writer --test it pack_commit_refs`: 13 passed) and the named case of `a_stock_member_reads_the_registers_and_the_snapshots_in_progress` (`cargo test -p oss-node --all-features --test pack_collect_pass`: 8 passed), seen red with the pass not set to read the registers alone (the named pack was deleted).
-- AC-2: `a_stock_member_whose_gate_is_shut_runs_nothing` (no request, nothing run), seen red with the gate ignored.
-- AC-3: the held and the unheld cases of `a_stock_member_reads_the_registers_and_the_snapshots_in_progress`, seen red with the stock holds ignored; `a_snapshot_in_progress_holds_its_indices_and_no_other` (`cargo test -p oss-node --all-features --lib -- stock::data_plane::packs`).
+- AC-2: `a_stock_member_whose_gate_is_shut_runs_nothing` (no request, nothing run), seen red with the gate ignored; `a_pass_opens_only_while_the_fence_holds_and_a_state_is_applied` (the member's own gate and holds), seen red with the applied state left out of the gate.
+- AC-3: the held and the unheld cases of `a_stock_member_reads_the_registers_and_the_snapshots_in_progress`, seen red with the stock holds ignored; `a_snapshot_in_progress_holds_its_indices_and_no_other` and `a_snapshots_entry_that_does_not_read_holds_every_index` (`cargo test -p oss-node --all-features --lib -- stock::data_plane::packs`), the second seen red with an unread entry holding nothing.
 - AC-4: NOT-RUN: the rig run `docs/specs/stock-pack-collect/rig_collect.py` is in progress.
+- AC-5: `a_copy_reads_its_commit_at_least_every_ceiling_whatever_the_interval` (`cargo test -p oss-node --all-features --lib -- stock::data_plane::refresh`), seen red with `-1` read as never.
