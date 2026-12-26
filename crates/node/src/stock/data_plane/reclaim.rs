@@ -17,9 +17,8 @@
 //! a timer: the designated member lists the intents once when it becomes
 //! designated, and again only when one it knows of falls due, so a cluster
 //! with no deletes makes no reclaim request. A purge's LISTs scale with the
-//! bytes removed. A drain that fails waits longer each time, up to
-//! [`RETRY_MOST_MILLIS`]. The drain runs on a thread of its own, never on
-//! the data plane's.
+//! bytes removed. A failed drain waits longer each time, up to six hours,
+//! on a thread of its own, never on the data plane's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,13 +35,7 @@ use super::super::catalog::marker::{RECORD_KEY, Storage, marked};
 use super::closed::Applied;
 use super::deleted::{deleted, tombstone_millis};
 use super::reclaim_intent::{Intent, MAX_BODY, PREFIX, valid_record};
-pub(crate) use super::reclaim_when::{delay_millis, designated};
-
-/// How long a drain that failed waits before it lists again, doubled for
-/// each failure in a row up to [`RETRY_MOST_MILLIS`].
-const RETRY_MILLIS: i64 = 60_000;
-/// The longest wait after failed drains: six hours.
-const RETRY_MOST_MILLIS: i64 = 6 * 60 * 60 * 1000;
+pub(crate) use super::reclaim_when::{Drained, delay_millis, designated, earliest, retry_millis};
 
 /// A `hybrid` index as the last state showed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +47,7 @@ struct Marked {
 
 /// When the designated member next drains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Next {
+pub(crate) enum Next {
     /// Not looked since it became designated: list once.
     Unknown,
     /// No intent known.
@@ -71,12 +64,21 @@ struct Schedule {
     next: Next,
     /// The earliest due time filed since the running drain started.
     filed: Option<i64>,
-    /// Bumped each time the member is not designated: a drain that started
-    /// before leaves `Next::Unknown`, so the member lists again once it is
-    /// designated again.
+    /// Bumped when the member is not designated, a filing fails or a
+    /// tombstone is unexplained: a drain that started before leaves
+    /// `Next::Unknown`, so the next pass walks and lists again.
     epoch: u64,
     /// Drains in a row that failed.
     failures: u32,
+    /// Whether this member walked the missed deletes since it became
+    /// designated.
+    walked: bool,
+    /// The watermark as last read or written.
+    mark: Option<missed::Mark>,
+    /// The newest tombstone time every delete up to which is filed: by
+    /// this member's walk, or by `saw` on a state while designated. The
+    /// watermark never moves past it.
+    covered: Option<i64>,
 }
 
 /// Where a member's reclaim reads and writes.
@@ -99,6 +101,8 @@ pub(crate) struct Reclaim {
     ttl_millis: i64,
     applied: Applied,
     seen: Mutex<HashMap<String, Marked>>,
+    /// Every index and tombstone uuid of the last state seen.
+    known: Mutex<std::collections::HashSet<String>>,
     schedule: Mutex<Schedule>,
     draining: Arc<AtomicBool>,
 }
@@ -120,11 +124,15 @@ impl Reclaim {
             ttl_millis,
             applied,
             seen: Mutex::default(),
+            known: Mutex::default(),
             schedule: Mutex::new(Schedule {
                 next: Next::Unknown,
                 filed: None,
                 epoch: 0,
                 failures: 0,
+                walked: false,
+                mark: None,
+                covered: None,
             }),
             draining: Arc::default(),
         }
@@ -135,10 +143,12 @@ impl Reclaim {
     pub(crate) fn saw(&self, state: &ClusterState) {
         let now = marked_indices(state);
         let before = std::mem::replace(&mut *lock(&self.seen), now);
+        let unexplained = self.unexplained(state);
         if !designated(state, &self.local) {
             let mut schedule = lock(&self.schedule);
             schedule.next = Next::Unknown;
             schedule.epoch = schedule.epoch.wrapping_add(1);
+            (schedule.walked, schedule.mark, schedule.covered) = (false, None, None);
             return;
         }
         let delay = delay_millis(state, self.ttl_millis);
@@ -155,14 +165,18 @@ impl Reclaim {
                 shards: index.shards,
                 records: index.record.into_iter().collect(),
             };
-            self.file(&intent);
+            if !self.file(&intent) {
+                return self.noted(state, false);
+            }
         }
+        self.noted(state, !unexplained);
     }
 
-    /// Writes `intent` unless it is there, and notes when it falls due.
-    fn file(&self, intent: &Intent) {
+    /// Writes `intent` unless it is there, and notes when it falls due;
+    /// `false` when the write failed.
+    fn file(&self, intent: &Intent) -> bool {
         let Some(key) = intent.key(&self.stores.base) else {
-            return;
+            return true;
         };
         let body = intent.body();
         let mut buf = [0u8; 1024];
@@ -185,14 +199,17 @@ impl Reclaim {
                     Next::Nothing => Next::At(intent.due),
                     Next::Unknown => Next::Unknown,
                 };
+                true
             }
-            // Not filed: the next designated member's look finds no intent,
-            // and the delete is left to the missed-delete pass.
-            Err(e) => oss_obs::warn!(
-                "stock reclaim not filed",
-                index = intent.name.as_str(),
-                why = &e.to_string()
-            ),
+            // Not filed: the watermark holds, and a walk files it again.
+            Err(e) => {
+                oss_obs::warn!(
+                    "stock reclaim not filed",
+                    index = intent.name.as_str(),
+                    why = &e.to_string()
+                );
+                false
+            }
         }
     }
 
@@ -216,16 +233,15 @@ impl Reclaim {
             return;
         }
         schedule.filed = None;
-        let epoch = schedule.epoch;
+        let (epoch, walk) = (schedule.epoch, !schedule.walked);
         drop(schedule);
-        drop(state);
         let me = Arc::clone(self);
         let spawned = std::thread::Builder::new()
             // ALLOC: one thread name, a drain.
             .name("stock-reclaim".to_owned())
             .spawn(move || {
-                let drained = me.drain(me.clock.now_millis());
-                me.settle(epoch, drained);
+                let (drained, walked) = me.pass(&state, (walk, epoch), me.clock.now_millis());
+                me.settle(epoch, drained, walked);
                 me.draining.store(false, Ordering::Release);
             });
         if let Err(e) = spawned {
@@ -237,13 +253,14 @@ impl Reclaim {
     /// Sets when the next drain runs from what the drain that started at
     /// `epoch` found: an intent filed meanwhile is kept, the earlier wins,
     /// and a member that stopped being designated meanwhile lists again.
-    fn settle(&self, epoch: u64, drained: Drained) {
+    fn settle(&self, epoch: u64, drained: Drained, walked: bool) {
         let mut schedule = lock(&self.schedule);
         let filed = schedule.filed.take();
         if schedule.epoch != epoch {
             schedule.next = Next::Unknown;
             return;
         }
+        schedule.walked = walked;
         let drained = match drained {
             Drained::Next(next) => {
                 schedule.failures = 0;
@@ -454,26 +471,6 @@ fn marked_indices(state: &ClusterState) -> HashMap<String, Marked> {
     out
 }
 
-/// What a drain found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Drained {
-    /// Every due intent reclaimed; when the next falls due.
-    Next(Next),
-    /// One failed; the next known due time, if any.
-    Failed(Option<i64>),
-}
-
-/// The wait after `failures` drains in a row failed before this one.
-fn retry_millis(failures: u32) -> i64 {
-    RETRY_MILLIS
-        .saturating_mul(1i64 << failures.min(20))
-        .min(RETRY_MOST_MILLIS)
-}
-
-fn earliest(at: Option<i64>, due: i64) -> i64 {
-    at.map_or(due, |at| at.min(due))
-}
-
 /// Whether `state` holds an index with `uuid`.
 fn live(state: &ClusterState, uuid: &str) -> bool {
     state
@@ -486,6 +483,9 @@ fn live(state: &ClusterState, uuid: &str) -> bool {
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[path = "reclaim_missed.rs"]
+mod missed;
 
 #[cfg(test)]
 #[path = "reclaim_tests.rs"]

@@ -4,7 +4,7 @@
 //! never deleted. Docs: /mnt/project-files/stock-mode/m3-stock-delete-options.md.
 
 use oss_stock_cluster_state::ClusterState;
-use oss_stock_cluster_state::customs::graveyard::Graveyard;
+use oss_stock_cluster_state::customs::graveyard::{Graveyard, Tombstone};
 use oss_stock_cluster_state::customs::value::Value;
 
 /// Whether `state` deleted the index `uuid`: no index of its metadata has
@@ -25,13 +25,20 @@ fn tombstoned(state: &ClusterState, uuid: &str) -> bool {
 
 /// When `state`'s graveyard says `uuid` was deleted, epoch milliseconds.
 pub(crate) fn tombstone_millis(state: &ClusterState, uuid: &str) -> Option<i64> {
+    tombstones(state)
+        .iter()
+        .find(|t| t.index.uuid == uuid)
+        .map(|t| t.delete_date_millis)
+}
+
+/// `state`'s tombstones, oldest first: Java keeps the last 500.
+pub(crate) fn tombstones(state: &ClusterState) -> &[Tombstone] {
     state
         .metadata
         .customs
         .get(Graveyard::NAME)
         .and_then(|c| c.as_any().downcast_ref::<Graveyard>())
-        .and_then(|g| g.tombstones.iter().find(|t| t.index.uuid == uuid))
-        .map(|t| t.delete_date_millis)
+        .map_or(&[], |g| g.tombstones.as_slice())
 }
 
 #[cfg(test)]

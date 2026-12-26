@@ -2,8 +2,8 @@
 //! due, what the purge removes and keeps, what a drain costs, how a failed
 //! one waits, and that a cluster with no deletes makes no reclaim request.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator, S3Op, SliceSource};
@@ -14,16 +14,15 @@ use oss_stock_cluster_state::{ClusterState, SettingValue};
 
 use super::super::super::catalog::marker::{RECORD_KEY, Storage};
 use super::super::reclaim_intent::{Intent, MAX_BODY, PREFIX};
+use super::super::reclaim_when::{RETRY_MILLIS, RETRY_MOST_MILLIS};
 use super::super::support::{INDEX, test_state, without_logs};
-use super::{
-    Drained, Next, RETRY_MILLIS, RETRY_MOST_MILLIS, Reclaim, Stores, delay_millis, designated,
-    retry_millis,
-};
+use super::missed::WATERMARK;
+use super::{Drained, Next, Reclaim, Stores, delay_millis, designated, retry_millis};
 
-const BASE: &str = "c/";
-const TTL: i64 = 60_000;
+pub(super) const BASE: &str = "c/";
+pub(super) const TTL: i64 = 60_000;
 
-struct Clock(AtomicI64);
+pub(super) struct Clock(pub(super) AtomicI64);
 
 impl LeaseClock for Clock {
     fn now_millis(&self) -> i64 {
@@ -35,7 +34,7 @@ impl LeaseClock for Clock {
 
 /// The recorded state with `logs` marked hybrid, naming settings record
 /// `rec1`, and `rust-1` and `rust-2` listed as members.
-fn hybrid() -> ClusterState {
+pub(super) fn hybrid() -> ClusterState {
     let mut state = test_state(20, "rust-1", &[]);
     let mut node = state.nodes.nodes.get("rust-1").unwrap().clone();
     node.attributes
@@ -54,18 +53,18 @@ fn hybrid() -> ClusterState {
     state
 }
 
-fn uuid(state: &ClusterState) -> String {
+pub(super) fn uuid(state: &ClusterState) -> String {
     let index = state.metadata.indices.get(INDEX).unwrap();
     index.settings.get("index.uuid").unwrap().to_owned()
 }
 
-fn put(store: &Emulator, key: &str) {
+pub(super) fn put(store: &Emulator, key: &str) {
     store
         .put(key, &mut SliceSource::new(b"x"), &mut [0u8; 16])
         .unwrap();
 }
 
-fn exists(store: &Emulator, key: &str) -> bool {
+pub(super) fn exists(store: &Emulator, key: &str) -> bool {
     store.head(key).unwrap().is_some()
 }
 
@@ -108,7 +107,7 @@ fn shards(state: &ClusterState) -> u32 {
         .unwrap()
 }
 
-fn intents_left(store: &Emulator) -> Vec<String> {
+pub(super) fn intents_left(store: &Emulator) -> Vec<String> {
     let mut keys = Vec::new();
     // LIST: a test's look at the intents left, once.
     store
@@ -119,11 +118,26 @@ fn intents_left(store: &Emulator) -> Vec<String> {
     keys
 }
 
-fn reclaim(
+pub(super) fn reclaim(
     store: &Arc<Emulator>,
     local: &str,
     clock: &Arc<Clock>,
     applied: ClusterState,
+) -> Arc<Reclaim> {
+    reclaim_over(
+        store,
+        local,
+        clock,
+        &Arc::new(Mutex::new(Arc::new(applied))),
+    )
+}
+
+/// A reclaim whose applied state is what `applied` holds at each read.
+pub(super) fn reclaim_over(
+    store: &Arc<Emulator>,
+    local: &str,
+    clock: &Arc<Clock>,
+    applied: &Arc<Mutex<Arc<ClusterState>>>,
 ) -> Arc<Reclaim> {
     let blob: Arc<dyn BlobStore> = store.clone();
     let stores = Stores {
@@ -132,18 +146,18 @@ fn reclaim(
         heads: HeadRegisters::new(blob, BASE).unwrap(),
         base: BASE.to_owned(),
     };
-    let applied = Arc::new(applied);
+    let applied = Arc::clone(applied);
     let clock: Arc<dyn LeaseClock> = clock.clone();
     Arc::new(Reclaim::new(
         local,
         stores,
         (clock, TTL),
-        Arc::new(move || Some(Arc::clone(&applied))),
+        Arc::new(move || Some(Arc::clone(&applied.lock().unwrap()))),
     ))
 }
 
 /// Runs a tidy and waits for any drain it started.
-fn tidy(reclaim: &Arc<Reclaim>) {
+pub(super) fn tidy(reclaim: &Arc<Reclaim>) {
     reclaim.tidy();
     for _ in 0..500 {
         if !reclaim.draining.load(Ordering::Acquire) {
@@ -212,14 +226,14 @@ fn a_failed_drain_waits_longer_each_time_up_to_a_ceiling() {
     let clock = Arc::new(Clock(AtomicI64::new(1_000)));
     let one = reclaim(&store, "rust-1", &clock, hybrid());
     for wait in [RETRY_MILLIS, 2 * RETRY_MILLIS, 4 * RETRY_MILLIS] {
-        one.settle(0, Drained::Failed(None));
+        one.settle(0, Drained::Failed(None), true);
         assert_eq!(one.schedule.lock().unwrap().next, Next::At(1_000 + wait));
     }
     // An intent due sooner than the wait is not put off.
-    one.settle(0, Drained::Failed(Some(2_000)));
+    one.settle(0, Drained::Failed(Some(2_000)), true);
     assert_eq!(one.schedule.lock().unwrap().next, Next::At(2_000));
-    one.settle(0, Drained::Next(Next::Nothing));
-    one.settle(0, Drained::Failed(None));
+    one.settle(0, Drained::Next(Next::Nothing), true);
+    one.settle(0, Drained::Failed(None), true);
     assert_eq!(
         one.schedule.lock().unwrap().next,
         Next::At(1_000 + RETRY_MILLIS),
@@ -237,14 +251,14 @@ fn a_drain_ending_keeps_what_was_filed_and_a_lost_designation_meanwhile() {
     one.schedule.lock().unwrap().next = Next::Nothing;
     one.saw(&live);
     one.saw(&without_logs(live.clone(), 21, true));
-    one.settle(0, Drained::Next(Next::Nothing));
+    one.settle(0, Drained::Next(Next::Nothing), true);
     let filed = 1 + delay_millis(&live, TTL);
     assert_eq!(one.schedule.lock().unwrap().next, Next::At(filed));
     // Not designated while a drain ran: it lists again once designated.
     let mut elsewhere = live.clone();
     elsewhere.nodes.nodes.remove("rust-1");
     one.saw(&elsewhere);
-    one.settle(0, Drained::Next(Next::Nothing));
+    one.settle(0, Drained::Next(Next::Nothing), true);
     assert_eq!(one.schedule.lock().unwrap().next, Next::Unknown);
 }
 
@@ -288,9 +302,15 @@ fn a_deleted_hybrid_index_is_reclaimed_once_due_and_only_by_the_designated_membe
     let intent = format!("{BASE}{PREFIX}{due:013}/{id}");
     assert!(exists(&store, &intent));
     // Before it is due: one look when the member takes over, then nothing.
-    let lists = store.meter().count(S3Op::List);
+    // The look walks the tombstones past the watermark: its GET, a HEAD of
+    // shard 0's register (still there), a LIST for the shard count, the
+    // conditional PUT finding the intent filed, and the watermark's PUT;
+    // then one LIST of the intents.
+    let (lists, total) = (store.meter().count(S3Op::List), store.meter().total());
     tidy(&one);
-    assert_eq!(store.meter().count(S3Op::List), lists + 1, "one look");
+    assert_eq!(store.meter().count(S3Op::List), lists + 2, "one look");
+    assert_eq!(store.meter().total(), total + 6, "the walk and the look");
+    assert!(exists(&store, &format!("{BASE}{WATERMARK}")));
     let lists = store.meter().count(S3Op::List);
     let total = store.meter().total();
     tidy(&one);

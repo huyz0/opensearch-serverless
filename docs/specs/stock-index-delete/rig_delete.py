@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deleting a `hybrid` index through Java reclaims its bucket storage, in
-the stock rig (docs/specs/stock-index-delete, AC-2).
+the stock rig (docs/specs/stock-index-delete, AC-2 and AC-3).
 
   rig_delete.py [--binary target/debug/oss-node] [--docs 200]
 
@@ -13,7 +13,9 @@ fs bucket. It checks, printing each step:
 - once the intent falls due (the follower lag and publication timeouts are
   set short for the run, and put back after), the deleted index's shard
   storage and the intent are gone, and the kept index's storage and
-  documents are untouched.
+  documents are untouched;
+- an index deleted while both members are stopped is reclaimed after they
+  start again (the designated member's walk past the watermark).
 
 The members are stopped at the end; `rig.py down` stops the rest.
 """
@@ -32,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "docs" / "specs" / "stock-shard-lifecycle"))
 from rig_lifecycle import INSTALL, JAVA, MEMBERS, Member, call, fail, health, nodes, shards, step, wait  # noqa: E402
 
-GONE, KEPT = "reclaim-gone", "reclaim-kept"
+GONE, KEPT, MISSED = "reclaim-gone", "reclaim-kept", "reclaim-missed"
 SHORT = {"cluster.follower_lag.timeout": "5s", "cluster.publish.timeout": "5s"}
 
 
@@ -76,7 +78,7 @@ def run(binary, docs, log_dir):
                          capture_output=True, text=True, check=False)
     if out.returncode != 0:
         fail(f"install.py: {out.stdout} {out.stderr}")
-    for index in (GONE, KEPT):
+    for index in (GONE, KEPT, MISSED):
         call("DELETE", f"/{index}", ok=(200, 404))
     root = tempfile.mkdtemp(prefix="stock-delete-")
     atexit.register(shutil.rmtree, root, True)
@@ -115,6 +117,27 @@ def run(binary, docs, log_dir):
     if count != docs:
         fail(f"{KEPT} counts {count}, not {docs}")
     step(f"{GONE}'s storage and its intent are gone; {KEPT} keeps {len(left)} files and counts {count}")
+
+    missed = make(MISSED, docs)
+    call("POST", f"/{MISSED}/_flush")
+    wait(f"{MISSED}'s storage in the bucket", lambda: files(root, f"{MISSED}#{missed}#"), 30)
+    for m in members.values():
+        m.stop()
+    wait("both members gone", lambda: not any(n in nodes() for n in MEMBERS), 60)
+    call("DELETE", f"/{MISSED}")
+    step(f"deleted {MISSED} with both members stopped")
+    for name, p in MEMBERS.items():
+        members[name] = Member(binary, name, p, root, log_dir)
+    wait("both members back", lambda: all(n in nodes() for n in MEMBERS), 60)
+    end = time.monotonic() + 240
+    while files(root, f"{MISSED}#{missed}#") or files(root, "stock-reclaim/"):
+        if time.monotonic() > end:
+            fail(f"{MISSED}'s storage not reclaimed: {files(root, missed)[:10]} "
+                 f"{files(root, 'stock-reclaim/')}")
+        time.sleep(1)
+    if not files(root, f"{KEPT}#{kept}#"):
+        fail(f"{KEPT}'s storage went too")
+    step(f"{MISSED}, deleted while no member ran, reclaimed after they started; {KEPT} kept")
 
 
 def main():
