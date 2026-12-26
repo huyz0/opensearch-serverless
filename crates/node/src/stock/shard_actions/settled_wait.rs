@@ -4,13 +4,20 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 /// The last settled version, and a wake for each newer one.
-#[derive(Default)]
 pub(super) struct Seen {
     version: Mutex<i64>,
     pub(super) newer: Condvar,
 }
 
 impl Seen {
+    /// Seen at `version`.
+    pub(super) fn new(version: i64) -> Self {
+        Self {
+            version: Mutex::new(version),
+            newer: Condvar::new(),
+        }
+    }
+
     /// The version, held while a waiter looks at it.
     pub(super) fn lock(&self) -> MutexGuard<'_, i64> {
         self.version.lock().unwrap_or_else(PoisonError::into_inner)

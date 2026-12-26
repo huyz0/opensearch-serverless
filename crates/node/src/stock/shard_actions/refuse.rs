@@ -3,7 +3,7 @@
 //! item or reports the shard as it would for a Java copy.
 
 use oss_stock_wire::shard::ShardId;
-use oss_transport::exception::{ExceptionKind, RemoteException};
+use oss_transport::exception::{ExceptionKind, RemoteException, ids};
 
 /// `ShardNotFoundException`'s registry id.
 const SHARD_NOT_FOUND: i32 = 11;
@@ -110,4 +110,58 @@ const SHARD_NOT_AVAILABLE: [i32; 7] = [SHARD_NOT_FOUND, 16, 41, 97, 99, 130, 131
 /// shard request rather than an item of it.
 pub(crate) fn shard_not_available(e: &RemoteException) -> bool {
     matches!(e.root().kind, Some(ExceptionKind::OpenSearch(id)) if SHARD_NOT_AVAILABLE.contains(&id))
+}
+
+/// `NodeClosedException`'s registry id.
+const NODE_CLOSED: i32 = 9;
+/// `UnavailableShardsException`'s registry id.
+const UNAVAILABLE_SHARDS: i32 = 131;
+/// The stream's key for `OpenSearchRejectedExecutionException`.
+const REJECTED: i32 = 18;
+
+/// `NodeClosedException`, which a coordinator retries on its next state.
+pub(crate) fn node_closed(message: String) -> RemoteException {
+    exception(ExceptionKind::OpenSearch(NODE_CLOSED), message)
+}
+
+/// `UnavailableShardsException`, a shard's request that found no primary
+/// before its timeout.
+pub(crate) fn unavailable(message: String) -> RemoteException {
+    exception(ExceptionKind::OpenSearch(UNAVAILABLE_SHARDS), message)
+}
+
+/// `e`, another node's exception, as one this node can write back: a
+/// `RemoteTransportException` is taken off, as a Java node unwraps it, and
+/// an exception of a kind the transport does not write is told as an
+/// `IllegalStateException` with its message.
+pub(crate) fn writable(e: &RemoteException) -> RemoteException {
+    let mut e = e;
+    for _ in 0..oss_transport::exception::MAX_DEPTH {
+        match (&e.kind, e.cause.as_deref()) {
+            (Some(ExceptionKind::OpenSearch(ids::REMOTE_TRANSPORT)), Some(cause)) => e = cause,
+            _ => break,
+        }
+    }
+    let written = match &e.kind {
+        Some(ExceptionKind::Jdk(ILLEGAL_ARGUMENT | ILLEGAL_STATE | REJECTED)) => true,
+        Some(ExceptionKind::OpenSearch(
+            ids::SECURITY | ids::STATUS | ids::TRANSPORT | ids::ACTION_NOT_FOUND,
+        )) => e.complete,
+        Some(ExceptionKind::OpenSearch(id)) => ids::NO_OWN_FIELDS.contains(id) && e.complete,
+        _ => false,
+    };
+    if written {
+        // The cause is dropped: it may be of any kind.
+        return RemoteException {
+            cause: None,
+            ..e.clone()
+        };
+    }
+    let message = e.message.as_deref().unwrap_or("");
+    // ALLOC: one message a passed-on failure.
+    illegal_state(match &e.kind {
+        Some(ExceptionKind::OpenSearch(id)) => format!("exception {id}: {message}"),
+        Some(ExceptionKind::Jdk(key)) => format!("JDK exception {key}: {message}"),
+        None => format!("an exception: {message}"),
+    })
 }

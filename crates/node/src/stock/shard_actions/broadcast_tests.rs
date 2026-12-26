@@ -120,8 +120,9 @@ fn recorded_refreshes_and_flushes_are_answered_as_one_copy_and_only_a_refresh_as
 
 #[test]
 fn a_hop_to_a_replica_or_to_no_copy_is_refused_as_java_refuses_it() {
+    // A bulk hop to either waits for the routed state: hop_tests.rs.
     let set = live();
-    for action in [BULK_SHARD, REFRESH_SHARD, FLUSH_SHARD] {
+    for action in [REFRESH_SHARD, FLUSH_SHARD] {
         let request = set.frames(action, Kind::Request).next().unwrap();
         let bytes = message(&set, request);
         let shard = shard_named(&bytes);
@@ -151,6 +152,18 @@ fn a_hop_to_a_replica_or_to_no_copy_is_refused_as_java_refuses_it() {
         );
         assert!(held.bulks().is_empty() && held.refreshes().is_empty());
     }
+    let request = set.frames(BULK_SHARD, Kind::Request).next().unwrap();
+    let mut longer = message(&set, request);
+    let shard = shard_named(&longer);
+    longer.push(0);
+    let held = primary_stub(&shard, "a", 1);
+    let refused = call(&handlers(held.clone()), BULK_SHARD, &longer).unwrap_err();
+    assert_eq!(
+        kind(&refused),
+        Some(ILLEGAL_ARGUMENT),
+        "bulk: trailing bytes"
+    );
+    assert!(held.bulks().is_empty());
 }
 
 /// Engines that hold one primary and implement no refresh.

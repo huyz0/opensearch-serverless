@@ -42,6 +42,12 @@ fn the_request_is_the_one_a_java_primary_wrote() {
     let java = message(&set, entry);
     let mut input = Input::new(&java);
     TaskId::read(&mut input).unwrap();
+    // Java's parent task, then the request; ours has no parent task.
+    let mut expected = Vec::new();
+    TaskId::EMPTY
+        .write(&mut Output::new(&mut expected, 64))
+        .unwrap();
+    expected.extend_from_slice(input.rest());
     let mut ours = Vec::new();
     request(
         &mut Output::new(&mut ours, 1 << 20),
@@ -50,7 +56,7 @@ fn the_request_is_the_one_a_java_primary_wrote() {
         &field("fresh_field", "long"),
     )
     .unwrap();
-    assert_eq!(ours, input.rest());
+    assert_eq!(ours, expected);
 }
 
 fn manager(name: &str) -> DiscoveryNode {

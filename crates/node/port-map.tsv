@@ -1519,6 +1519,7 @@ src/stock/shard_actions/mapping_put_tests.rs	new		tests of the mapping update re
 src/stock/shard_actions/write.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the reroute hop and the primary phase's checks (allocation id, term, primary) as AsyncPrimaryAction makes them, then the bulk items applied by the serverless writer and answered as TransportShardBulkAction answers them, with no replica phase
 src/stock/shard_actions/read.rs	port	server/src/main/java/org/opensearch/index/get/ShardGetService.java@3.10.0	a document read through the serverless engine, its version checked and source filtered as ShardGetService does; the multi-get per item as TransportShardMultiGetAction
 src/stock/shard_actions/refuse.rs	port	server/src/main/java/org/opensearch/OpenSearchServerException.java@3.10.0	the exceptions a Java data node throws in each refused case, by registry id
+src/stock/shard_actions/refuse_tests.rs	new		tests of another node's exception passed on in a form this node writes
 src/stock/shard_actions/stub.rs	new		a test stand-in for the serverless engines: one copy, documents in memory
 src/stock/shard_actions/tests.rs	new		tests of the bulk handlers over Java-recorded shard bulks
 src/stock/shard_actions/read_tests.rs	new		tests of the get and multi-get handlers over requests built from Java recordings

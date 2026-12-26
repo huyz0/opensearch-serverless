@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use oss_transport::client::CallError;
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::node::DiscoveryNode;
-use oss_transport::stream::Output;
+use oss_transport::stream::{Output, TaskId};
 use oss_writer::mapping::Mapping;
 
 use super::super::data_plane::Settled;
@@ -63,8 +63,8 @@ const NOT_CLUSTER_MANAGER: i32 = 144;
 const ILLEGAL_ARGUMENT: i32 = 6;
 const ILLEGAL_STATE: i32 = 14;
 
-/// Writes the `PutMappingRequest` a Java primary sends after its parent
-/// task id: the manager timeout, an acknowledgement timeout of zero, no
+/// Writes the `PutMappingRequest` a Java primary sends, with no parent
+/// task: the manager timeout, an acknowledgement timeout of zero, no
 /// index names, `IndicesOptions.fromOptions(false, false, true, true)`,
 /// the addition as `{"_doc":...}`, the concrete index, an empty origin and
 /// not the write index only.
@@ -78,6 +78,8 @@ pub(crate) fn request(
     uuid: &str,
     addition: &Mapping,
 ) -> Result<(), oss_transport::WireError> {
+    // No parent task.
+    TaskId::EMPTY.write(out)?;
     let seconds = i64::try_from(DYNAMIC_TIMEOUT.as_secs()).unwrap_or(i64::MAX);
     out.zlong(seconds)?;
     out.byte(SECONDS)?;
@@ -151,7 +153,7 @@ impl GrowError {
     /// The exception a Java primary fails the items with.
     pub(crate) fn exception(&self) -> RemoteException {
         match self {
-            Self::Refused(e) => e.clone(),
+            Self::Refused(e) => super::refuse::writable(e),
             Self::NoManager(last) => exception(
                 ExceptionKind::OpenSearch(CLUSTER_MANAGER_NOT_DISCOVERED),
                 last.as_deref()
@@ -224,7 +226,7 @@ impl AutoPut {
         settled: &Settled,
         stopping: Stopping,
     ) -> Self {
-        let seen = Arc::new(Seen::default());
+        let seen = Arc::new(Seen::new(-1));
         let told = Arc::clone(&seen);
         let now = settled.subscribe(Arc::new(move |version| told.note(version)));
         seen.note(now);

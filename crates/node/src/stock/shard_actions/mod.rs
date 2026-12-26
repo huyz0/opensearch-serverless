@@ -424,6 +424,8 @@ mod lane_tests;
 #[cfg(test)]
 mod mapping_put_tests;
 #[cfg(test)]
+mod refuse_tests;
+#[cfg(test)]
 #[path = "stub.rs"]
 mod stub;
 

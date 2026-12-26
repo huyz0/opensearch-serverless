@@ -180,7 +180,16 @@ fn put(
     let addition = Mapping::parse(update.as_bytes())
         .map_err(|e| refuse::illegal_state(format!("the writer's mapping update: {e:?}")))?;
     grow.grow(&shard.index.name, &shard.index.uuid, &addition, until)
-        .map_err(|e| e.exception())
+        .map_err(|e| {
+            let exception = e.exception();
+            oss_obs::warn!(
+                "stock dynamic mapping update failed",
+                index = shard.index.name.as_str(),
+                shard = shard.id,
+                reason = exception.message.as_deref().unwrap_or("")
+            );
+            exception
+        })
 }
 
 fn borrowed<'a>(op: &'a BulkOperation<'static>) -> BulkOperation<'a> {

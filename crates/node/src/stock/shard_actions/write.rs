@@ -83,10 +83,12 @@ impl Handler for Primary {
                 copy.primary_term,
             ));
         }
+        let until = deadline(&concrete.request.header.timeout);
         let response = apply(
             (self.shards.as_ref(), self.grow.as_deref()),
             &shard,
             &concrete.request,
+            until,
         )?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
@@ -121,15 +123,16 @@ impl Handler for Reroute {
             .finish("a shard bulk")
             .map_err(|e| refuse::malformed(&e.into()))?;
         let shard = shard_of(&bulk)?;
-        if let Some(hop) = &self.member.hop {
-            let until = deadline(&bulk.header.timeout);
+        let until = deadline(&bulk.header.timeout);
+        if let Err(refused) = primary(self.shards.as_ref(), &shard) {
+            let Some(hop) = &self.member.hop else {
+                return Err(refused);
+            };
             hop.settled(&shard, bulk.header.routed_version, until)?;
             primary(self.shards.as_ref(), &shard).map_err(|_| hop::closed(&shard))?;
-        } else {
-            primary(self.shards.as_ref(), &shard)?;
         }
         let grow = self.member.grow.as_deref();
-        let response = apply((self.shards.as_ref(), grow), &shard, &bulk)?;
+        let response = apply((self.shards.as_ref(), grow), &shard, &bulk, until)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
 }
@@ -183,12 +186,13 @@ enum Slot {
 }
 
 /// Applies `request` to `shard` through the writer, putting new fields
-/// through `grow`, and builds the stock answer, an item at a time in the
-/// request's order.
+/// through `grow` by `until`, and builds the stock answer, an item at a
+/// time in the request's order.
 pub(super) fn apply(
     (shards, grow): (&dyn Shards, Option<&dyn Grow>),
     shard: &ShardId,
     request: &BulkShardRequest,
+    until: Instant,
 ) -> Result<BulkShardResponse, RemoteException> {
     let index = &shard.index.name;
     // ALLOC: one slot and at most one operation per item of a request the
@@ -217,7 +221,6 @@ pub(super) fn apply(
         }
     }
     let refresh = request.refresh != RefreshPolicy::None;
-    let until = deadline(&request.header.timeout);
     let applied = grow::bulk(shards, grow, shard, &operations, (refresh, until))?;
     let forced = request.refresh == RefreshPolicy::Immediate && applied.refreshed;
     // ALLOC: one response per item.
