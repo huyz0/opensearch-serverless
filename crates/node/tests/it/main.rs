@@ -74,6 +74,7 @@ mod search_fields;
 mod search_hits;
 #[cfg(feature = "coordinator")]
 mod search_limits;
+mod search_match_all_filters;
 mod search_match_bool_prefix;
 mod search_match_fuzziness;
 mod search_match_phrase_prefix;

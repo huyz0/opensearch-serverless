@@ -243,7 +243,8 @@ pub fn parse_regexp(p: &mut Parser<'_>) -> Result<More, DslError> {
     }
     // `max_determinized_states` is read and bounded below by zero, not
     // enforced: this matcher bounds its own work (a pattern length cap and a
-    // step budget), so a pattern stock refuses as too complex is served.
+    // step budget), so a pattern stock refuses as too complex is served; one of
+    // more than 20,000 automaton states fails the search.
     if ci {
         if flags != lucene_codecs::regexp::ALL {
             return Err(DslError::unsupported(

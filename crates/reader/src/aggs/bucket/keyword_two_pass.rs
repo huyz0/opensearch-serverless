@@ -75,7 +75,9 @@ impl<S: BlobStore + 'static> Run<'_, '_, S> {
             min: f32::NEG_INFINITY,
             norms: self.norms,
         };
-        let globals = Globals::new(ords).with_bucket_limit(BUCKET_LIMIT);
+        let globals = Globals::new(ords)
+            .with_bucket_limit(BUCKET_LIMIT)
+            .with_key_limit(BUCKET_LIMIT);
         let parts = aggregate_tree(
             self.segments,
             self.shard.reader.segment_readers(),
