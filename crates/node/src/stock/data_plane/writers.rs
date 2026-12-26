@@ -426,6 +426,22 @@ impl Engine for Writers {
         self.tidy_at(Instant::now());
     }
 
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        // Only a primary assigned here refreshes: the writer would otherwise
+        // open the shard, or send the refresh to its holder.
+        if !self.assigned(&shard.index.name, shard.id) {
+            return Err(refuse::not_held(shard));
+        }
+        let info = self.role.index_info(&shard.index.name);
+        let Some(info) = info.filter(|info| info.uuid == shard.index.uuid) else {
+            return Err(refuse::not_held(shard));
+        };
+        let number = u32::try_from(shard.id).map_err(|_| refuse::not_held(shard))?;
+        self.role.refresh(&info, number).map_err(|why| {
+            refuse::illegal_state(format!("a refresh of [{}][{}]: {why}", info.name, shard.id))
+        })
+    }
+
     fn writes(&self, shard: &ShardId) -> Option<bool> {
         let number = u32::try_from(shard.id).ok()?;
         Some(self.role.held(&shard.index.uuid, number))

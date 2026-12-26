@@ -126,6 +126,11 @@ impl Engine for Scripted {
         self.log(format!("close {}", shard.id));
     }
 
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        self.log(format!("refresh {}", shard.id));
+        Ok(())
+    }
+
     fn writes(&self, _: &ShardId) -> Option<bool> {
         *self.writes.lock().unwrap()
     }

@@ -339,7 +339,6 @@ fn every_copy_sees_each_refresh_not_only_the_first() {
     one.writers.open(&state, &copy(&state, true)).unwrap();
     two.writers.open(&state, &copy(&state, false)).unwrap();
     let shard = copy(&state, false).shard;
-    let info = one.writers.role.index_info(INDEX).unwrap();
     // Before the first publish the replica finds no shard: not held here,
     // so the coordinator tries another copy.
     let source = match_all();
@@ -349,11 +348,19 @@ fn every_copy_sees_each_refresh_not_only_the_first() {
         "{refused:?}"
     );
     assert!(write(&one.writers, "a").failure.is_none());
-    one.writers.role.refresh(&info, 0).unwrap();
+    // A refresh is the primary's: a replica's member refuses it, taking no
+    // head, and another incarnation is not held.
+    let refused = two.writers.refresh(&shard).unwrap_err();
+    assert!(super::super::super::shard_actions::refuse::shard_not_available(&refused));
+    assert!(!held(&two.writers, &state));
+    let mut other = shard.clone();
+    other.index.uuid = "another-uuid".into();
+    assert!(one.writers.refresh(&other).is_err());
+    one.writers.refresh(&shard).unwrap();
     assert_eq!(searched(&one.writers, &shard).0, 1);
     assert_eq!(searched(&two.writers, &shard).0, 1);
     assert!(write(&one.writers, "b").failure.is_none());
-    one.writers.role.refresh(&info, 0).unwrap();
+    one.writers.refresh(&shard).unwrap();
     std::thread::sleep(Duration::from_millis(5));
     assert_eq!(
         searched(&one.writers, &shard),

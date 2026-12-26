@@ -370,6 +370,10 @@ impl Engine for Guarded {
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         self.inner.search(ask)
     }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        self.inner.refresh(shard)
+    }
 }
 
 /// Wraps `engine` so stock copies are failed as the returned [`Guard`]

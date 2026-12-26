@@ -24,6 +24,7 @@ fn plane() -> (Plane, Arc<Scripted>, Arc<Recorder>) {
     let plane = Plane {
         local: "rust-1".to_owned(),
         ledger: Arc::new(Mutex::new(Ledger::default())),
+        settled: Arc::default(),
         engine: Arc::clone(&engine) as Arc<dyn Engine>,
         reporter: Arc::clone(&reporter) as Arc<dyn Reporter>,
         stopping: Arc::default(),
@@ -96,6 +97,9 @@ fn an_assigned_primary_is_opened_and_reported_started_with_each_new_state() {
     // Held, the copy is what the shard actions see.
     let copy = held(&plane).copy(&entry.shard).unwrap();
     assert_eq!((copy.allocation_id.as_str(), copy.primary), ("a0", true));
+    // A refresh of it goes to the engine.
+    held(&plane).refresh(&entry.shard).unwrap();
+    assert_eq!(calls(&engine), vec!["refresh 0"]);
     // Started, nothing is owed; a term the table raises is taken.
     let mut started_state = test_state(22, "rust-1", &[(0, true, state::STARTED, "a0")]);
     let mut meta = started_state.metadata.indices.get(INDEX).unwrap().clone();
@@ -296,6 +300,7 @@ fn no_bucket_fails_every_copy_by_name() {
         engine: Arc::new(NoBucket),
         reporter: Arc::clone(&reporter) as Arc<dyn Reporter>,
         stopping: Arc::default(),
+        settled: Arc::default(),
     };
     plane.apply(&test_state(
         20,
@@ -328,10 +333,20 @@ fn the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop() {
     let engine = Arc::new(Scripted::default());
     let reporter = Arc::new(Recorder::default());
     let committed = Arc::new(Committed::default());
+    let settled = Arc::new(super::Settled::default());
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (seen, calls) = (Arc::clone(&told), Arc::clone(&engine));
+    settled.subscribe(Arc::new(move |version| {
+        let opened = calls.calls.lock().unwrap().len();
+        seen.lock().unwrap().push((version, opened));
+    }));
     let plane = DataPlane::start(
         "rust-1".to_owned(),
         Arc::clone(&committed),
-        Arc::new(Mutex::new(Ledger::default())),
+        (
+            Arc::new(Mutex::new(Ledger::default())),
+            Arc::clone(&settled),
+        ),
         (
             Arc::clone(&engine) as Arc<dyn Engine>,
             Arc::clone(&reporter) as Arc<dyn Reporter>,
@@ -349,6 +364,7 @@ fn the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop() {
     committed.following(Some("another".to_owned()));
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(engine.calls.lock().unwrap().is_empty());
+    assert_eq!(settled.version(), -1, "a state not acted on is not settled");
     // Its manager followed, but unreachable: retried until reached.
     *reporter.down.lock().unwrap() = true;
     committed.following(Some(manager));
@@ -357,6 +373,9 @@ fn the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop() {
     *reporter.down.lock().unwrap() = false;
     assert!(eventually(|| !reporter.sent.lock().unwrap().is_empty()));
     assert_eq!(reporter.take()[0].1, STARTED);
+    // Settled once its open was done, its report owed or not.
+    assert_eq!(settled.version(), 20);
+    assert_eq!(told.lock().unwrap().first(), Some(&(20, 1)));
     drop(plane);
     assert_eq!(
         *engine.calls.lock().unwrap(),
