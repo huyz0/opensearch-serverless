@@ -473,3 +473,6 @@ fn peer_recovery_is_refused_by_name() {
             .contains("peer recovery from a Rust node is refused")
     );
 }
+
+#[path = "failed_tests.rs"]
+mod failed_copies;
