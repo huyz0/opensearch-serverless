@@ -9,7 +9,7 @@ use super::super::super::super::catalog::marker::Storage;
 use super::super::super::super::shard_actions::refuse::shard_not_available;
 use super::super::super::engine::Engine;
 use super::super::super::support::{INDEX, test_state};
-use super::{ask, copy, hybrid, match_all, member, searched, write};
+use super::{ask, config, copy, hybrid, match_all, member, searched, write};
 
 #[test]
 fn a_copy_of_an_index_the_state_does_not_mark_fails_by_name() {
@@ -163,4 +163,15 @@ fn a_write_bringing_a_field_the_cluster_does_not_name_waits_on_the_gate() {
         "{refused}"
     );
     assert!(gate.0.load(Ordering::Relaxed) >= 1);
+}
+
+#[test]
+fn the_writers_pipeline_a_shards_groups_as_a_serverless_writer_does() {
+    // At depth 1 a group holds its shard's slot lock across the log wait,
+    // so concurrent bulks to one shard each wait a whole log window in turn.
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let one = member(&store, "member-1");
+    let configured = usize::try_from(config("member-1").write_pipeline_depth).unwrap();
+    assert!(configured > 1, "the default depth pipelines: {configured}");
+    assert_eq!(one.writers.role.pipeline_depth(), configured);
 }

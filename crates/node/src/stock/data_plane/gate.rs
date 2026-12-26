@@ -70,8 +70,12 @@ pub(super) fn shard_number(shard: &ShardId) -> Result<u32, String> {
 
 /// Tells `role` its lease stands only while the fence holds and the lease
 /// has not run out by its own clock: a write refused then opens no
-/// write-log epoch, so it writes no lease the fence has let lapse.
+/// write-log epoch, so it writes no lease the fence has let lapse. Its
+/// pipeline is the node's, as a serverless writer's: at depth 1 a group
+/// holds its shard's slot lock across the log wait, so concurrent bulks to
+/// one shard each wait a whole log window in turn.
 pub(super) fn stand(role: &WriterRole, bucket: &Bucket, holding: Arc<AtomicBool>) {
+    role.set_pipeline_depth(usize::try_from(bucket.config.write_pipeline_depth).unwrap_or(1));
     let membership = Arc::clone(&bucket.membership);
     let clock: Arc<dyn LeaseClock> = Arc::clone(&bucket.clock);
     role.set_lease_standing(Arc::new(move || {

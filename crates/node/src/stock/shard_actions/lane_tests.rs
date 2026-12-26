@@ -219,6 +219,20 @@ fn writes_past_the_lane_queue_are_rejected_as_a_full_write_queue() {
     assert_eq!(rejected, 1);
 }
 
+#[test]
+fn the_lane_holds_enough_writes_waiting_on_the_log_to_fill_a_window() {
+    // A write here waits for its log window (100 ms by default) on its lane
+    // thread; one thread a core, as Java sizes `write` for a translog fsync,
+    // lets only that many shard bulks of the whole member share a window.
+    let lanes = super::lanes();
+    let [lane] = lanes.as_slice() else {
+        panic!("{lanes:?}")
+    };
+    assert_eq!(lane.workers, super::WRITE_WORKERS);
+    const { assert!(super::WRITE_WORKERS >= 64) };
+    const { assert!(super::WRITE_QUEUE >= super::WRITE_WORKERS) };
+}
+
 /// The time a call or a wait may take from now.
 fn later() -> Instant {
     Instant::now().checked_add(WAIT).unwrap()
