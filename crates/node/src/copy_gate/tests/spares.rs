@@ -235,7 +235,10 @@ fn spares_out_across_the_node_stay_within_its_budget() {
     }));
     let (gates, _) = gates(fleet(), &link, Mode::Enforce);
     let mut config = gates.config();
-    config.spare = 2;
+    // One spare, `SPARE`, whose ask stalls: a second spare would answer at
+    // once, and while its ask is out it can hold the last of the budget,
+    // which the next shard's stalled spare is then skipped for.
+    config.spare = 1;
     gates.set_config(config);
     let budget = super::super::spare::SPARES_IN_FLIGHT;
     let shards: Vec<_> = (0..budget + 8)
