@@ -363,3 +363,134 @@ fn with_its_own_certificate_the_member_serves_https_off_loopback_too() {
         "{error}"
     );
 }
+
+/// The member's settings with `yml` read from a config directory holding
+/// the PEM files, listening on `address`.
+fn member_settings(
+    dir: &std::path::Path,
+    address: &str,
+    yml: &str,
+) -> crate::boot::persisted::node_settings::NodeSettings {
+    use crate::boot::persisted::node_settings::{Inputs, NodeSettings, transport_tls_key};
+    NodeSettings::load(&Inputs {
+        args: &[format!("-Eserverless.node.http_addr={address}")],
+        env: vec![("OPENSEARCH_PATH_CONF".to_owned(), dir.display().to_string())],
+        file: Some(("opensearch.yml".to_owned(), yml.to_owned())),
+        is_persisted: &|_| false,
+        is_node_local: &transport_tls_key,
+    })
+    .unwrap()
+}
+
+const SERVING: &str = "plugins.security.ssl.http.enabled: true\n\
+                       plugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n\
+                       plugins.security.ssl.http.pemcert_filepath: member.pem\n\
+                       plugins.security.ssl.http.pemkey_filepath: member-key.pem\n";
+
+#[test]
+fn a_certificate_or_key_the_member_cannot_serve_refuses_it_before_it_joins() {
+    use super::super::listen::check;
+    let (cas, cert, key) = member_pems();
+    let (_, _, other_key) = member_pems();
+    let dir = oss_testkit::TempDir::new("stock-https-check");
+    std::fs::write(dir.path().join("root-ca.pem"), &cas).unwrap();
+    std::fs::write(dir.path().join("member.pem"), &cert).unwrap();
+    std::fs::write(dir.path().join("member-key.pem"), &key).unwrap();
+    let at = |address: &str, yml: &str| check(&member_settings(dir.path(), address, yml));
+
+    assert_eq!(at("0.0.0.0:0", SERVING), Ok(()));
+    assert_eq!(at("0.0.0.0:0", ""), Ok(()), "no HTTPS asked");
+    // Left to the listener, which warns and serves no HTTP.
+    assert_eq!(at("not an address", SERVING), Ok(()));
+
+    std::fs::write(dir.path().join("member-key.pem"), &other_key).unwrap();
+    let why = at("0.0.0.0:0", SERVING).expect_err("another certificate's key");
+    assert!(why.contains("the member's https certificate"), "{why}");
+    assert!(why.contains("do not match"), "{why}");
+
+    std::fs::write(dir.path().join("member-key.pem"), "not a key").unwrap();
+    let why = at("0.0.0.0:0", SERVING).expect_err("an unreadable key");
+    assert!(why.contains("the member's https certificate"), "{why}");
+
+    std::fs::remove_file(dir.path().join("member.pem")).unwrap();
+    std::fs::write(dir.path().join("member-key.pem"), &key).unwrap();
+    let why = at("0.0.0.0:0", SERVING).expect_err("a missing certificate");
+    assert!(why.contains("the member's https certificate"), "{why}");
+
+    let no_cert = "plugins.security.ssl.http.enabled: true\n\
+                   plugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n";
+    let why = at("0.0.0.0:0", no_cert).expect_err("off loopback without a certificate");
+    assert!(why.contains("off loopback"), "{why}");
+    assert_eq!(at("127.0.0.1:0", no_cert), Ok(()));
+}
+
+#[test]
+fn an_http2_client_gets_the_members_answer_over_its_https_listener() {
+    use super::super::super::committed::Committed;
+    let (cas, cert, key) = member_pems();
+    let dir = oss_testkit::TempDir::new("stock-https-h2");
+    std::fs::write(dir.path().join("root-ca.pem"), &cas).unwrap();
+    std::fs::write(dir.path().join("member.pem"), cert).unwrap();
+    std::fs::write(dir.path().join("member-key.pem"), key).unwrap();
+    let settings = member_settings(dir.path(), "0.0.0.0:0", SERVING);
+    let listening = super::super::listen::serve(
+        &settings,
+        Arc::new(Committed::default()),
+        "me",
+        Arc::new(Silent),
+        None,
+    )
+    .unwrap()
+    .expect("listening");
+    let port = listening.address().port();
+
+    let mut roots = rustls::RootCertStore::empty();
+    for ca in rustls::pki_types::CertificateDer::pem_slice_iter(cas.as_bytes()) {
+        roots.add(ca.unwrap()).unwrap();
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut client = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    client.alpn_protocols = vec![b"h2".to_vec()];
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (status, body) = runtime.block_on(async {
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+        let tls = connector.connect(name, tcp).await.expect("tls");
+        assert_eq!(tls.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+        let (send, connection) = h2::client::handshake(tls).await.expect("h2");
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        let mut send = send.ready().await.unwrap();
+        let request = http::Request::get(format!(
+            "https://127.0.0.1:{port}/_cluster/health?local=true"
+        ))
+        .body(())
+        .unwrap();
+        let (answer, _) = send.send_request(request, true).unwrap();
+        let answer = answer.await.expect("an answer over HTTP/2");
+        let status = answer.status().as_u16();
+        let mut stream = answer.into_body();
+        let mut body = Vec::new();
+        while let Some(chunk) = stream.data().await {
+            let chunk = chunk.unwrap();
+            let _ = stream.flow_control().release_capacity(chunk.len());
+            body.extend_from_slice(&chunk);
+        }
+        (status, String::from_utf8(body).unwrap())
+    });
+    // The same answer the HTTP/1.1 client gets: off loopback, before the Java
+    // nodes said they run no security plugin, a local read is refused.
+    assert_eq!(status, 503);
+    assert!(body.contains("security plugin"), "{body}");
+}

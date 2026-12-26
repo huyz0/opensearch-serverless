@@ -60,6 +60,16 @@ impl From<io::Error> for EdgeError {
     }
 }
 
+/// Whether a certificate chain and its key can serve TLS, read as [`Edge::start`] reads them,
+/// without binding anything: a caller can refuse to start before it does anything else.
+///
+/// # Errors
+///
+/// Why the files cannot be used: unreadable, not PEM, or a key that is not the certificate's.
+pub fn check_certificate(cert: &std::path::Path, key: &std::path::Path) -> Result<(), String> {
+    tls::Material::load(cert, key, None)?.acceptor().map(|_| ())
+}
+
 /// A running front. Dropping it stops it.
 pub struct Edge {
     runtime: Option<Runtime>,

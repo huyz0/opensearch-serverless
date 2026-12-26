@@ -141,11 +141,15 @@ async fn a_missing_unreadable_or_mismatched_certificate_refuses_to_start() {
     let blank = p.cert.with_file_name("blank.pem");
     std::fs::write(&blank, "").expect("blank");
     empty.cert = Some(blank);
+    assert_eq!(oss_edge::check_certificate(&p.cert, &p.key), Ok(()));
     for (name, c) in [
         ("missing", missing),
         ("mismatched", mismatched),
         ("empty", empty),
     ] {
+        let (cert, key) = (c.cert.clone().unwrap(), c.key.clone().unwrap());
+        let checked = oss_edge::check_certificate(&cert, &key);
+        assert!(checked.is_err(), "{name}: checked before a start");
         let r = Edge::start(c, &budget);
         assert!(
             matches!(&r, Err(EdgeError::Tls(m)) if m.contains("edge")),

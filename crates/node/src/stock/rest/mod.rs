@@ -28,7 +28,7 @@ use super::catalog::settings::RecordStore;
 use super::committed::Committed;
 use super::data_plane::zone_shortfall;
 
-pub(crate) use listen::serve;
+pub(crate) use listen::{check, serve};
 pub(crate) use upstreams::OverTransport;
 
 /// The `Content-Type` of a JSON answer, as Java sends it.

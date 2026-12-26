@@ -368,6 +368,10 @@ impl Profile for Member {
                 return ExitCode::from(2);
             }
         };
+        if let Err(why) = rest::check(settings) {
+            oss_obs::error!("stock member refused its http settings", why = why.as_str());
+            return ExitCode::from(2);
+        }
         let running = match start(&config) {
             Ok(running) => running,
             Err(why) => {
