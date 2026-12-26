@@ -274,7 +274,12 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     // ALLOC: at most two slices, and only when the header is present.
     let raw: Vec<&[u8]> = head.raw_values(buf, "securitytenant").take(2).collect();
     let tenant = crate::tenant::requested(&raw);
-    if let Some(guard) = shared.router.guard() {
+    // A diverted request is judged by the node it is relayed to, so it
+    // meets none of this node's guard, authorizer, gate or cost scope.
+    let diverted = shared.router.diverted(method, (path, query), head, buf);
+    if diverted.is_none()
+        && let Some(guard) = shared.router.guard()
+    {
         let admission = Admission {
             method,
             path,
@@ -292,7 +297,11 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             Verdict::Deny(denial) => return deny(&mut resp, &denial, wants_open, has_body),
         }
     }
-    let route = match shared.router.resolve(method, path, bound) {
+    let resolved = match diverted {
+        Some(route) => Resolved::Found(route),
+        None => shared.router.resolve(method, path, bound),
+    };
+    let route = match resolved {
         Resolved::Found(route) => route,
         Resolved::OtherMethods(allowed) if method == Some(Method::Options) => {
             // ALLOC: OPTIONS only; the method names, under 64 bytes.
@@ -325,7 +334,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     if let Some(warning) = shared.router.deprecation(path) {
         resp.set_warning(warning);
     }
-    if shared.router.authorizer().is_some() || shared.router.request_gate.is_some() {
+    if diverted.is_none()
+        && (shared.router.authorizer().is_some() || shared.router.request_gate.is_some())
+    {
         let authorization = Authorization {
             identity: principal.as_deref(),
             method,
@@ -353,7 +364,8 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             }
         }
     }
-    if let Some(scope) = shared.router.cost_scope()
+    if diverted.is_none()
+        && let Some(scope) = shared.router.cost_scope()
         && crate::cost::asks(head.header(buf, crate::cost::REQUEST_HEADER))
     {
         // Only after the guard and the authorizer let the request through.

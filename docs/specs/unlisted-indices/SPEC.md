@@ -1,0 +1,81 @@
+# Unlisted indices: a serverless cluster beside a stock one
+
+## Serves
+
+[ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md) section 9: an index Java keeps in its cluster state only during hand-off. Its long-term home is a plain serverless cluster whose nodes (the **route nodes**) sit behind a dedicated serverless endpoint, serve the names their catalog holds, and send every other name to Java.
+
+## Change
+
+Built in slices. Each slice is a PR with its own criteria below.
+
+1. **Fallback to Java** (this slice, AC-1 to AC-9). A serverless node with Java upstreams configured forwards to Java any request that names only indices its catalog does not hold. This slice decides R1 to R4 below.
+2. **Refusals** (AC-10, AC-11). A request naming indices in both homes is refused by name. An unlisted create is refused while Java runs the security plugin.
+3. **Release** (AC-12, AC-13). `POST /<index>/_serverless/release` on a route node runs ADR 0218 section 9's release order. The copy step belongs to the in-cluster migration work; this slice calls it.
+4. **Health** (AC-14). A shadowed name, and a listed placeholder older than a bound, are reported in health.
+
+Not changed: with no upstream configured (the default), a serverless node is today's node, request for request (creates bump no stripe), and `crates/node/tests/serverless_no_stock_actions.rs`, the no-stock test run and `check-mode-branches` pass unedited. The stock member and its front (`crates/node/src/stock/rest/`) do not change. No stock crate is used: the relay (`crates/node/src/plugin_proxy/relay.rs`) is plain HTTP.
+
+## Decisions for slice 1
+
+Decided 2026-12-26 by two independent reviews, one on feasibility in the code and one on operations, security and cost. They agreed on every choice. Where one added a rule the other did not raise, the rule is kept, since neither contradicts the other.
+
+| | Decision | Why |
+|---|---|---|
+| R1 | **The upstream is a persisted, dynamic cluster setting `serverless.stock.upstream`:** one origin (scheme `http` or `https`, host, port; no path, no userinfo), normally an internal load balancer or DNS name for Java's HTTP. The name is resolved on each connect, and every change is logged. Trust for `https` is a node-local CA path. Hostname verification is on, and the route node presents no client certificate. `http` off loopback is refused once Java is known to run the security plugin. The request bound is the route node's own `http.max_content_length`. | Discovering nodes over HTTP needs credentials the route node does not have, and stock discovery runs over transport (`stock/rest/upstreams.rs`). Forwarding through the stock members adds a hop and a dependency, and funnels hundreds of route nodes through at most 256 members. One load balancer name is not node topology, so it does not go stale as stock-rest E2 feared of a node list. |
+| R2 | **A router-level divert seam, `Router::with_divert`,** consulted in `oss-rest`'s connection loop after the guard, authorizer, request gate and cost scope, and before the content-type, parameter and `filter_path` checks. A diverted request takes the fallback branch, with its body unread. It is also consulted when no route matches or only other methods do. **Never diverted:** a first path segment starting with `_`; `PUT /<name>` (a create is unlisted, ADR 0218 section 9); a name list with a pattern, `_all`, date math `<...>`, an exclusion `-name` or a `cluster:` prefix; a name or alias the catalog holds; a system name under a tenant namespace. A **write** (index, update, delete, `_bulk` on a path index) is diverted only when Java holds the name: a `HEAD /<name>` to Java carrying the client's credentials, its positive answer cached. Otherwise the write is served locally, so an auto-create makes an unlisted index. | Turning each handler's `index_not_found` into a forward means more than 40 sites, and a handler that has read the body cannot replay it. The `RequestHook` slot only refuses, the tenant hook already holds it, and it runs after the content checks (`crates/rest/src/namespace.rs`, `conn.rs`). Gating writes on Java's answer stops Java auto-creating stock indices from serverless traffic, which would rebuild the cluster-state growth the owner ruled out. It also closes the race in which a stale miss on node B creates a listed copy of a name node A just made unlisted: B's local create then fails on the catalog's put-if-absent and is served locally. |
+| R3 | **(a) now:** an index named only in the body is served locally. An unheld item gets `index_not_found` and is never auto-created locally, because it may be a stock index. Ingest into stock indices goes to Java's endpoint or uses a path index. A later `_bulk` split is a streaming per-item splitter, never a prefix peek. | A prefix peek cannot prove a body is unmixed, and nothing can be refused once bytes have gone. |
+| R4 | **Negative entries confirmed by change stripes,** as `IndexCache` confirms positive ones: a miss is kept with its stamp and confirmed by the stripe it hashes to at most once per window. On a node with an upstream set, **a create also bumps its stripe** (one more conditional write per create, only there), so a create anywhere is seen everywhere within one window. Entries are bounded per stripe and reserved at start. Misses that need a register read are bounded per second by a persisted setting, with 429 past it. | A per-name TTL makes requests scale with stock names times nodes. Stripes scale with nodes and the window. Without the bump a create is never seen, because creates do not touch stripes today (`crates/meta/src/descriptors.rs`, `create`). |
+
+Also from the reviews:
+- The relay used by route nodes keeps connections pooled, with an idle timeout below Java's keep-alive. Today's `relay_agent` opens a connection and a TLS handshake per request.
+- Only GET and HEAD are retried after a send.
+- The bound on forwards in flight is a persisted setting.
+- `Relay` and `Waiters` move out of `stock/` into `plugin_proxy/`, so a default build has them.
+- `Authorization` is never logged. Java's audit log sees the route node's address.
+- The divert decision runs before route-node authentication, while held names are authenticated locally.
+
+## Acceptance criteria
+
+- AC-1: With no upstream configured, a serverless node's answers and object-store request counts for the existing `crates/node/tests` suites are unchanged (no assertion edited), and a request for a missing index answers `index_not_found` as today.
+- AC-2: With an upstream configured, `GET /<name>/_search` (JSON and YAML bodies), `GET /<name>/_doc/<id>`, `HEAD /<name>` and `GET /<name>/_mapping` for a name the catalog does not hold, and `PUT /<name>/_doc/<id>` and `POST /<name>/_bulk` for a name Java holds, reach the upstream with method, path, query, headers (credentials included) and body as sent. The upstream's status, headers and body come back unchanged (test against an in-process HTTP upstream).
+- AC-3: The same requests for a name the catalog holds are served locally, and the upstream sees nothing.
+- AC-4: A request that names a pattern, `_all`, date math, an exclusion, a `cluster:` prefix, or an alias the catalog holds is never diverted, and neither is `PUT /<name>` or a path whose first segment starts with `_`.
+- AC-5: For an unheld name, after its first register GET, a node reads that name's register again only when the name's stripe names a change, and reads each stripe at most once per window (meter). An entry cache past its bound evicts and does not grow. A create on node A is served locally by node B within one window.
+- AC-6: A write (`PUT /<n>/_doc/<id>`, `POST /<n>/_bulk`, update, delete) to a name neither home holds never creates an index on Java: the scripted upstream answers 404 to `HEAD` and receives no write. The write is served locally and makes an unlisted index. A write to a name Java holds is forwarded, and the `HEAD` answer is cached.
+- AC-7: An upstream connect refused before a byte is sent gets a named 503. A request whose body was sent, other than GET or HEAD, is never replayed and gets a named 502. Forwards in flight are bounded by a setting, and past it a request gets 429. Misses that need a register read are bounded per second, and past it a request gets 429.
+- AC-8: The forward path holds at most one relay chunk of body in memory, marked with a `// ALLOC:` bound. Connections to the upstream are pooled: N sequential forwards open fewer than N connections.
+- AC-9: Changing `serverless.stock.upstream` takes effect without a restart, and clearing it restores AC-1's behaviour. With it unset, no divert lookup runs.
+- AC-10 (slice 2): A request whose path names one held and one unheld index is refused with a 400 that names both homes. Nothing is forwarded or served.
+- AC-11 (slice 2): While Java is known to run the security plugin, an unlisted create is refused by name. Java is checked by an unauthenticated `GET /_nodes/plugins` (a 401 also counts as the plugin), once when the setting changes and then on a period that is a persisted setting.
+- AC-12 (slice 3): Release follows ADR 0218 section 9's order. A user delete during the copy leaves no catalog entry, and a delete between the catalog create and the Java delete removes the catalog entry by CAS (tests with a scripted upstream).
+- AC-13 (slice 3): A released index is served by the route nodes with the same answers as before release (a rig run).
+- AC-14 (slice 4): A name held by both homes, as seen on the divert path (a held name for which Java's `HEAD` also answered 200), and a listed placeholder past its bound, each show as a health warning, with no timer per index.
+- AC-15 (slice 3): After a release, the route nodes refuse writes to the released index's Java name until every route node has seen the catalog entry, so no late write is lost (from the migration design's review).
+
+## Test plan
+
+- AC-1: the existing suites are the test. A new test counts requests for a missing index with no upstream.
+- AC-2 and AC-3: an in-process upstream records what it receives. Each test is seen failing before the router check exists.
+- AC-5: the meter counts register GETs. It is seen failing with the cache disabled.
+- AC-7 and AC-8 reuse the relay's tests and add the route-node cases.
+
+## S3 request budget
+
+- Forwarded request: one register GET the first time a node sees the name, then 0. Stripe reads are at most 16 per node per window, and are shared with held traffic, which already reads them. For the fleet, at a 1 s window, 300 route nodes, every stripe touched: 4,800 GET/s, a bound, not a rate.
+- Write to an unheld name: one Java `HEAD` per new name per node, and no S3 request.
+- Create on a node with an upstream: one stripe bump more (a conditional write).
+- Held request: unchanged.
+- No upstream: unchanged.
+- Idle: 0.
+
+## Switch
+
+The upstream setting. It is empty by default, so the feature is off. There is no downside when it is unset, so nothing else needs a switch.
+
+## Risks
+
+- A name created directly on Java can shadow nothing an unlisted index serves, because the catalog is checked first. A shadow is reported (AC-14).
+- An unauthenticated flood of random names costs register reads. It is bounded per second (AC-7).
+- A `_bulk` without a path index naming stock indices gets `index_not_found` per item through the serverless endpoint. This is documented, and is R3's later splitter.
+- An upstream URL list is cluster topology in a setting, so it goes stale if Java's addresses change. That is why R1 is reviewed.
+- Credentials go to Java as sent. The route node never adds its own.
