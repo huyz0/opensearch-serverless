@@ -207,7 +207,7 @@ impl Searcher {
         shard: u32,
         ask: &SearchAsk<'_>,
     ) -> Result<Arc<dyn Searched>, RemoteException> {
-        let mut source = convert::search_source(ask.source)
+        let mut source = convert::search_source_sorted(ask.source, ask.sort)
             .map_err(|e| refuse::unsupported(format!("a search source that cannot run: {e}")))?;
         source.set_now(ask.now_millis);
         let full = || RemoteException::rejected("the query pool is full");
@@ -237,25 +237,54 @@ impl Searcher {
                 .try_grow(kept.saturating_sub(held.bytes()))
                 .map_err(|_| full())?,
         }
+        let sorted = match &found.shapes {
+            Some(shapes) => Some(super::search_sort::sorted(shapes, &found.sort)?),
+            None => None,
+        };
+        let max_score = match &sorted {
+            Some(sorted) => sorted_max_score(sorted),
+            None => found.max_score,
+        };
         Ok(Arc::new(Answer {
             top: Top {
                 total: found.total,
                 exact: found.exact,
-                max_score: found.max_score,
-                // A hit sorted by fields has no score: the source reader
-                // refuses sorts, so every hit here was scored.
+                max_score,
+                // A hit sorted by fields carries no score, as
+                // `TopFieldCollector` fills none without `track_scores`.
                 scores: found
                     .rows
                     .iter()
-                    .map(|row| row.score.unwrap_or(f32::NAN))
+                    .map(|row| match &sorted {
+                        Some(_) => f32::NAN,
+                        None => row.score.unwrap_or(f32::NAN),
+                    })
                     .collect(),
                 timed_out: false,
                 terminated_early: found.terminated_early,
                 aggregations: found.aggregations,
+                sorted,
             },
             rows: found.rows,
             held,
         }))
+    }
+}
+
+/// A sorted top's best score, as `SimpleTopDocsCollectorContext` takes it:
+/// the first hit's first key when the sort starts by descending score, else
+/// none.
+fn sorted_max_score(sorted: &super::super::shard_actions::Sorted) -> Option<f32> {
+    let by_score = sorted
+        .fields
+        .first()
+        .is_some_and(|f| f.sort_type == 0 && !f.reverse);
+    if !by_score {
+        return None;
+    }
+    match sorted.values.first().and_then(|v| v.first()) {
+        Some(oss_stock_wire::search::SortValue::Float(score)) => Some(*score),
+        _ => None,
     }
 }
 

@@ -40,6 +40,8 @@ struct Inner {
     /// Fail every get with this.
     get_error: Option<RemoteException>,
     searches: Vec<(Source, i64)>,
+    /// The sort of each search the engine ran, in order.
+    sorts: Vec<Vec<oss_transport::actions::search_shard::hit_options::Sort>>,
     /// The bytes each search result says it holds, when set.
     result_bytes: Option<usize>,
     /// The top each search answers in place of its own, when set.
@@ -147,6 +149,13 @@ impl Stub {
     /// The searches the reader was asked for, with their `now`.
     pub(super) fn searches(&self) -> Vec<(Source, i64)> {
         self.inner.lock().unwrap().searches.clone()
+    }
+
+    /// The sort of each search the engine ran, in order.
+    pub(super) fn sorts(
+        &self,
+    ) -> Vec<Vec<oss_transport::actions::search_shard::hit_options::Sort>> {
+        self.inner.lock().unwrap().sorts.clone()
     }
 
     /// The shards the engine was asked to refresh.
@@ -308,6 +317,7 @@ impl Shards for Stub {
         }
         let mut inner = self.inner.lock().unwrap();
         inner.searches.push((ask.source.clone(), ask.now_millis));
+        inner.sorts.push(ask.sort.to_vec());
         let window = usize::try_from(ask.source.size).unwrap();
         let rows: Vec<Row> = inner
             .docs
@@ -320,18 +330,56 @@ impl Shards for Stub {
                 routing: doc.routing.clone(),
             })
             .collect();
-        let scores: Vec<f32> = (0..rows.len()).map(|i| 2.0 - i as f32 / 8.0).collect();
+        // A sorted search: one long key a sort key, each hit's value its
+        // position, and no scores.
+        let sorted = (!ask.sort.is_empty()).then(|| super::Sorted {
+            fields: ask
+                .sort
+                .iter()
+                .map(|_| oss_stock_wire::search::SortField {
+                    field: Some("n".to_owned()),
+                    sort_type: 5,
+                    missing: oss_stock_wire::search::MissingValue::Value(
+                        oss_stock_wire::GenericValue::Long(i64::MAX),
+                    ),
+                    reverse: false,
+                })
+                .collect(),
+            formats: ask
+                .sort
+                .iter()
+                .map(|_| oss_stock_wire::DocValueFormat::Raw)
+                .collect(),
+            values: (0..rows.len())
+                .map(|i| {
+                    ask.sort
+                        .iter()
+                        .map(|_| oss_stock_wire::search::SortValue::Long(i as i64))
+                        .collect()
+                })
+                .collect(),
+        });
+        let scores: Vec<f32> = (0..rows.len())
+            .map(|i| {
+                if sorted.is_some() {
+                    f32::NAN
+                } else {
+                    2.0 - i as f32 / 8.0
+                }
+            })
+            .collect();
         let bytes = inner
             .result_bytes
             .unwrap_or_else(|| rows.iter().map(|r| r.source.len()).sum());
         let top = inner.top.clone().unwrap_or(Top {
             total: inner.docs.len() as u64,
             exact: true,
-            max_score: scores.first().copied(),
+            max_score: scores.first().copied().filter(|s| !s.is_nan()),
             scores,
             timed_out: false,
             terminated_early: None,
             aggregations: inner.aggregations.clone(),
+            sorted,
         });
         Ok(Arc::new(Found {
             top,

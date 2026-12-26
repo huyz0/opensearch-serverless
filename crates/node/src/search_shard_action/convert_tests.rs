@@ -4,7 +4,7 @@ use super::convert::{ConvertError, search_source};
 
 const FIXTURES: &str = include_str!("../../../../fixtures/search-shard/java-3.10.0.txt");
 
-fn read(name: &str) -> oss_transport::actions::search_shard::Source {
+pub(super) fn read(name: &str) -> oss_transport::actions::search_shard::Source {
     let hex = FIXTURES
         .lines()
         .find_map(|l| l.strip_prefix(name).and_then(|r| r.strip_prefix(' ')))

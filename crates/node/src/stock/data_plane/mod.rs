@@ -23,6 +23,7 @@ mod projection;
 mod refresh;
 mod report;
 mod search;
+mod search_sort;
 mod settled;
 mod stats;
 pub(crate) use settled::Settled;

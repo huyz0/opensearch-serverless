@@ -28,6 +28,7 @@ mod mapping_put;
 mod read;
 pub(crate) mod refuse;
 mod search;
+mod search_top;
 mod stats;
 mod write;
 
@@ -166,6 +167,8 @@ pub(crate) struct SearchAsk<'a> {
     pub(crate) source: &'a Source,
     /// What `now` means for the whole search, in epoch milliseconds.
     pub(crate) now_millis: i64,
+    /// The sort, in request order; empty for a search by score.
+    pub(crate) sort: &'a [oss_transport::actions::search_shard::hit_options::Sort],
 }
 
 /// A shard's best hits, by score, and its aggregations' results.
@@ -177,7 +180,8 @@ pub(crate) struct Top {
     pub(crate) exact: bool,
     /// The best score, `None` when none was computed.
     pub(crate) max_score: Option<f32>,
-    /// The hits' scores, best first; a hit is named by its position here.
+    /// The hits' scores, best first (in the sort's order when sorted); a
+    /// hit is named by its position here.
     pub(crate) scores: Vec<f32>,
     /// Whether the search timed out.
     pub(crate) timed_out: bool,
@@ -186,6 +190,20 @@ pub(crate) struct Top {
     /// The aggregations' shard-level results, one for each asked, in
     /// request order, an empty shard's included.
     pub(crate) aggregations: Vec<oss_reader::aggs::partial::Partial>,
+    /// The sort keys and each hit's values, for a search sorted by fields;
+    /// the hits' scores are then not numbers.
+    pub(crate) sorted: Option<Sorted>,
+}
+
+/// A sorted top's keys, as a stock shard answers its coordinator with them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sorted {
+    /// The keys, reduced to the plain fields the coordinator merges by.
+    pub(crate) fields: Vec<oss_stock_wire::search::SortField>,
+    /// The format of each key's values.
+    pub(crate) formats: Vec<oss_stock_wire::DocValueFormat>,
+    /// Each hit's values, one a key, in the order of the top's hits.
+    pub(crate) values: Vec<Vec<oss_stock_wire::search::SortValue>>,
 }
 
 /// One hit as its fetch phase returns it.
@@ -358,6 +376,10 @@ mod search_tests;
 #[cfg(test)]
 #[path = "search_edge_tests.rs"]
 mod search_edge_tests;
+
+#[cfg(test)]
+#[path = "search_sort_tests.rs"]
+mod search_sort_tests;
 
 #[cfg(test)]
 #[path = "aggs_tests.rs"]

@@ -103,6 +103,7 @@ mod index_layout;
 pub mod search_slices;
 mod search_sort_missing;
 mod search_sort_nested;
+pub mod search_sort_shape;
 mod search_sort_value;
 mod search_terminate;
 mod search_top;

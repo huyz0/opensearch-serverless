@@ -58,6 +58,11 @@ pub fn run<S: BlobStore + 'static>(
     reserve: &dyn Fn(usize) -> io::Result<()>,
 ) -> Result<Found, Box<SearchError>> {
     let query = search.query_shard_reserving(index, shard, source, reserve)?;
+    let shapes = if source.sort.is_empty() {
+        None
+    } else {
+        query.sort_shapes(&source.sort)?
+    };
     let rows = query.rows(&mut |n| reserve(n)).map_err(|e| {
         // ALLOC: error path; one box.
         Box::new(SearchError::request(
@@ -73,5 +78,12 @@ pub fn run<S: BlobStore + 'static>(
         rows,
         // ALLOC: one result an aggregation, bounded by the request's.
         aggregations: query.hits.aggregations.clone(),
+        // ALLOC: one key list a hit of a sorted search, inline for two keys.
+        sort: if shapes.is_some() {
+            query.hits.hits.iter().map(|h| h.sort.clone()).collect()
+        } else {
+            Vec::new()
+        },
+        shapes,
     })
 }
