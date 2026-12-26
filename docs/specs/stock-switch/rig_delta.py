@@ -105,7 +105,10 @@ def fallback(log):
     call("POST", f"/{src}/_bulk?refresh=true", "".join(
         json.dumps({"index": {"_id": f"f-{i}"}}) + "\n" + json.dumps({"n": i, "k": "f", "t": "f"}) + "\n"
         for i in range(1000)))
-    code, out = switch(src, *ARGS, kill_on="blocked, refreshed")
+    # More than one catch-up: two names in turn, every one dropped by the end.
+    code, out = switch(src, *ARGS, "--catch-up-seconds", "0", "--catch-up-rounds", "3", kill_on="blocked, refreshed")
+    if out.count("-catchup-") < 2:
+        fail(f"fall: fewer than two catch-up snapshots: {out[-600:]}")
     if "restored from the warm snapshot" not in out:
         fail(f"fall: no warm target before the block: {code} {out[-600:]}")
     if "closed until the delta" not in out:

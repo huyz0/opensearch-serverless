@@ -324,14 +324,24 @@ class Switch:
         unblocked, until a snapshot is about as quick as the one under the
         block will be, so that one copies only what the last few seconds
         wrote. Each is incremental over the last; the newest is kept until
-        the snapshot under the block is taken, the one before it dropped."""
+        the snapshot under the block is taken, the one before it dropped.
+        They only make the block shorter: a failed one warns and the switch
+        goes on to the block, whose snapshot then copies more."""
         if not (self.args.warm or self.args.delta) or self.args.catch_up_rounds <= 0 or blocked(src["settings"]):
             return
-        uuid = src["settings"]["index.uuid"]
+        try:
+            self.catch_up_rounds(src["settings"]["index.uuid"])
+        except Refused as e:
+            step(f"catch-up snapshots stopped, the block's snapshot copies the rest: {e}")
+
+    def catch_up_rounds(self, uuid):
+        """The catch-up loop: an earlier run's catch-ups are dropped first,
+        never reused."""
+        for k in range(2):
+            self.drop_snapshot(catch_up_snapshot_name(self.src, uuid, k))
         previous, n = None, 0
         while True:
             name = catch_up_snapshot_name(self.src, uuid, n)
-            self.drop_snapshot(name)
             started = time.monotonic()
             self.snapshot(name)
             seconds = time.monotonic() - started
@@ -346,8 +356,12 @@ class Switch:
 
     def drop_snapshot(self, name):
         """Deletes the snapshot `name` if it is there; its blobs a later
-        snapshot holds stay."""
-        if self.taken(name) is not None:
+        snapshot holds stay. One still being taken (another run?) is left
+        alone and refused, as `snapshot` refuses it."""
+        found = self.taken(name)
+        if found and found.get("state") == "IN_PROGRESS":
+            raise Refused(f"snapshot {name} is still being taken (another run?): wait for it, then rerun")
+        if found is not None:
             self.api.call("DELETE", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}", ok=(200, 404),
                           timeout=600)
 
@@ -604,16 +618,25 @@ def main():
                            " snapshot under it is incremental")
     exclusive.add_argument("--delta", action="store_true", help="with --via snapshot, restore a warm snapshot as the target"
                            " before the block, so under it only the files written since are copied")
-    p.add_argument("--catch-up-seconds", type=float, default=5.0,
-                   help="with --warm or --delta, snapshot again before the block until one takes at most this long")
-    p.add_argument("--catch-up-rounds", type=int, default=4,
-                   help="with --warm or --delta, the most catch-up snapshots before the block; 0 takes none")
+    p.add_argument("--catch-up-seconds", type=float,
+                   help="with --warm or --delta, snapshot again before the block until one takes at most this long"
+                   " (default 5)")
+    p.add_argument("--catch-up-rounds", type=int,
+                   help="with --warm or --delta, the most catch-up snapshots before the block (default 4); 0 takes"
+                   " none")
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--rollback", action="store_true")
     p.add_argument("--sample", type=int, default=200)
     p.add_argument("--open-timeout", type=int, default=120)
     args = p.parse_args()
+    given = args.catch_up_seconds is not None or args.catch_up_rounds is not None
+    if given and not (args.warm or args.delta):
+        p.error("--catch-up-seconds and --catch-up-rounds need --warm or --delta")
+    args.catch_up_seconds = 5.0 if args.catch_up_seconds is None else args.catch_up_seconds
+    args.catch_up_rounds = 4 if args.catch_up_rounds is None else args.catch_up_rounds
+    if args.catch_up_seconds < 0 or args.catch_up_rounds < 0:
+        p.error("--catch-up-seconds and --catch-up-rounds must not be negative")
     try:
         Switch(Api(args.url, args.user), args).run()
     except Refused as e:

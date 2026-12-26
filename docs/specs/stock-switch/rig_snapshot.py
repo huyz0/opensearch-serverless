@@ -162,13 +162,17 @@ def switched(member_log, docs):
     warm, block = out.find("-warm taken"), out.find("blocked, refreshed")
     if warm < 0 or block < warm:
         fail(f"--warm did not snapshot before the block: {out[-600:]}")
+    caught = out.find("catch-up snapshots done")
+    if caught < warm or block < caught:
+        fail(f"--warm took no catch-up snapshot between the warm one and the block: {out[-600:]}")
     step("switch --warm snapshotted before the block, killed once the restore started")
     code, out = switch(SRC, "--via", "snapshot", "--snapshot-repo", "rig", "--warm", "--resume")
     if code != 0 or "aliases moved" not in out or "warm snapshot" not in out:
         fail(f"resumed switch: {code} {out[-600:]}")
-    left = [s["snapshot"] for s in call("GET", "/_snapshot/rig/_all")["snapshots"] if s["snapshot"].endswith("-warm")]
+    left = [s["snapshot"] for s in call("GET", "/_snapshot/rig/_all")["snapshots"]
+            if s["snapshot"].endswith("-warm") or "-catchup-" in s["snapshot"]]
     if left:
-        fail(f"warm snapshots left after the switch: {left}")
+        fail(f"warm or catch-up snapshots left after the switch: {left}")
     time.sleep(3)
     writer.stop = True
     writer.join()
