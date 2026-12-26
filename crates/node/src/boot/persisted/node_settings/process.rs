@@ -83,11 +83,13 @@ fn node_local_key(key: &str) -> bool {
     transport_tls_key(key)
 }
 
-/// The security plugin's transport TLS settings, read under their own keys by a stock
-/// member (docs/specs/stock-transport-tls), which refuses the ones it does not implement by
-/// name: kept whole here so a list of DNs is not lost and a refused key is seen.
+/// The security plugin's transport and HTTP TLS settings, read under their own keys by a
+/// stock member (docs/specs/stock-transport-tls, docs/specs/stock-rest), which refuses the
+/// ones it does not implement by name: kept whole here so a list of DNs is not lost and a
+/// refused key is seen.
 pub fn transport_tls_key(key: &str) -> bool {
     key.starts_with("plugins.security.ssl.transport.")
+        || key.starts_with("plugins.security.ssl.http.")
         || matches!(
             key,
             "plugins.security.nodes_dn"

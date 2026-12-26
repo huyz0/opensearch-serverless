@@ -14,12 +14,29 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, Connection, ServerConnection};
 
 mod config;
+#[cfg(test)]
+#[path = "http_tests.rs"]
+mod http_tests;
 pub mod nodes;
 mod session;
 #[cfg(test)]
 mod test_certs;
 
 pub use config::Pems;
+
+/// The client side of a member's HTTPS to a Java node: the node's certificate must chain to
+/// `trusted_cas` (PEM) and, when `verify_hostname`, name the address dialed; the member
+/// presents no certificate of its own.
+///
+/// # Errors
+///
+/// CAs that do not read, named.
+pub fn http_client(
+    trusted_cas: &[u8],
+    verify_hostname: bool,
+) -> Result<Arc<rustls::ClientConfig>, String> {
+    config::http_client(trusted_cas, verify_hostname)
+}
 pub use nodes::NodeNames;
 
 /// The header naming the sender's cluster on every request between nodes.

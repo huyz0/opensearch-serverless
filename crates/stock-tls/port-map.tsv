@@ -6,3 +6,4 @@ src/config.rs	port	src/main/java/org/opensearch/security/ssl/DefaultSecurityKeyS
 src/nodes_tests.rs	new		tests of the node check against the plugin's rules
 src/session_tests.rs	new		tests of the duplex session: 16 MiB both ways through a key update
 src/test_certs.rs	new		a throwaway CA and certificates for the tests
+src/http_tests.rs	new		tests of the client side of a member's HTTPS to a Java node

@@ -1,0 +1,198 @@
+//! Requests forwarded to a Java node serving HTTPS.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use oss_rest::{Request, Response, RestError};
+use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, SanType};
+use rustls::pki_types::PrivateKeyDer;
+use rustls::pki_types::pem::PemObject;
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+
+use super::super::Forward;
+use super::super::upstreams::Upstreams;
+use super::Relay;
+use super::tests::{known, raw, serve_with};
+
+/// A CA's PEM and a server configuration for 127.0.0.1 (or another
+/// address) it signed; the server asks for a client certificate but takes
+/// none, as the plugin's OPTIONAL client auth does.
+fn node(san: SanType) -> (String, Arc<ServerConfig>) {
+    let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_key = KeyPair::generate().unwrap();
+    let ca_cert = ca.self_signed(&ca_key).unwrap();
+    let mut leaf = CertificateParams::new(Vec::<String>::new()).unwrap();
+    leaf.subject_alt_names = vec![san];
+    let key = KeyPair::generate().unwrap();
+    let leaf = leaf.signed_by(&key, &ca_cert, &ca_key).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca_cert.der().clone()).unwrap();
+    let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        Arc::clone(&provider),
+    )
+    .allow_unauthenticated()
+    .build()
+    .unwrap();
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_client_cert_verifier(clients)
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivateKeyDer::from_pem_slice(key.serialize_pem().as_bytes()).unwrap(),
+        )
+        .unwrap();
+    (ca_cert.pem(), Arc::new(config))
+}
+
+/// A Java node stand-in serving HTTPS for one connection: what it was sent,
+/// and whether the client showed a certificate; `None` when the handshake
+/// failed.
+fn java(config: Arc<ServerConfig>) -> (String, JoinHandle<Option<(String, bool)>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("https://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let mut tls = StreamOwned::new(ServerConnection::new(config).unwrap(), socket);
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            match tls.read(&mut buf) {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+            }
+        }
+        let showed = tls.conn.peer_certificates().is_some();
+        let body = r#"{"ok":true}"#;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        tls.write_all(answer.as_bytes()).unwrap();
+        tls.conn.send_close_notify();
+        let _ = tls.flush();
+        Some((String::from_utf8_lossy(&got).into_owned(), showed))
+    });
+    (base, handle)
+}
+
+fn forward(relay: &Relay, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    relay.forward(req, resp)
+}
+
+fn relay_to(base: String, cas: &str) -> oss_rest::Server {
+    let upstreams = Arc::new(Upstreams::over_https());
+    upstreams.set(known(vec![base], 100 << 20));
+    let client = oss_stock_tls::http_client(cas.as_bytes(), true).unwrap();
+    serve_with(Relay::over_tls(upstreams, 2, client), forward)
+}
+
+const GET: &[u8] = b"GET /_cat/indices HTTP/1.1\r\nhost: a\r\nauthorization: Basic dTpw\r\nx-oss-client-dn: CN=admin\r\nx-client-cert: forged\r\nconnection: close\r\n\r\n";
+
+#[test]
+fn a_request_reaches_a_node_serving_https_with_its_credentials_and_no_certificate() {
+    let (cas, config) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let (base, handle) = java(config);
+    let server = relay_to(base, &cas);
+    let (status, body) = raw(&server, GET);
+    assert_eq!((status, body.as_str()), (200, r#"{"ok":true}"#));
+    let (sent, showed) = handle.join().unwrap().expect("a handshake");
+    let sent = sent.to_ascii_lowercase();
+    assert!(sent.starts_with("get /_cat/indices http/1.1"), "{sent}");
+    assert!(sent.contains("authorization: basic dtpw"), "{sent}");
+    assert!(!showed, "the member presents no certificate");
+    // What a TLS front says of a client's certificate never comes from a client.
+    assert!(
+        !sent.contains("x-oss-client-dn") && !sent.contains("x-client-cert"),
+        "{sent}"
+    );
+}
+
+#[test]
+fn a_node_whose_certificate_does_not_check_out_is_never_sent_the_request() {
+    // Signed by a CA the member does not trust.
+    let (_, config) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let (other_cas, _) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let (base, handle) = java(config);
+    let server = relay_to(base, &other_cas);
+    let (status, body) = raw(&server, GET);
+    assert_eq!(status, 502, "{body}");
+    assert!(handle.join().unwrap().is_none());
+    // Naming another address, with hostname verification on.
+    let (cas, config) = node(SanType::IpAddress([10, 0, 0, 1].into()));
+    let (base, handle) = java(config);
+    let server = relay_to(base, &cas);
+    let (status, body) = raw(&server, GET);
+    assert_eq!(status, 502, "{body}");
+    assert!(handle.join().unwrap().is_none());
+}
+
+#[test]
+fn plain_http_still_goes_over_tcp_alone() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (mut socket, _): (TcpStream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = socket.read(&mut buf).unwrap();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+            .unwrap();
+    });
+    let (cas, _) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let server = relay_to(base, &cas);
+    assert_eq!(raw(&server, GET), (200, "ok".to_owned()));
+    handle.join().unwrap();
+}
+
+#[test]
+fn with_https_nodes_the_listener_binds_loopback_only() {
+    use super::super::super::committed::Committed;
+    use crate::boot::persisted::node_settings::{Inputs, NodeSettings, transport_tls_key};
+    let (cas, _) = node(SanType::IpAddress([127, 0, 0, 1].into()));
+    let dir = std::env::temp_dir().join(format!("oss-stock-https-listen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("root-ca.pem"), cas).unwrap();
+    let serve = |address: &str| {
+        let settings = NodeSettings::load(&Inputs {
+            args: &[format!("-Eserverless.node.http_addr={address}")],
+            env: vec![("OPENSEARCH_PATH_CONF".to_owned(), dir.display().to_string())],
+            file: Some((
+                "opensearch.yml".to_owned(),
+                "plugins.security.ssl.http.enabled: true\nplugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n"
+                    .to_owned(),
+            )),
+            is_persisted: &|_| false,
+            is_node_local: &transport_tls_key,
+        })
+        .unwrap();
+        super::super::listen::serve(
+            &settings,
+            Arc::new(Committed::default()),
+            "me",
+            Arc::new(Silent),
+            None,
+        )
+    };
+    let error = serve("0.0.0.0:0").err().expect("refused off loopback");
+    assert!(error.contains("serve HTTPS"), "{error}");
+    assert!(serve("127.0.0.1:0").unwrap().is_some());
+}
+
+/// Asks that never answer.
+struct Silent;
+
+impl super::super::upstreams::AskInfo for Silent {
+    fn ask(
+        &self,
+        _: &oss_transport::node::DiscoveryNode,
+        _: &dyn Fn() -> bool,
+    ) -> Result<oss_stock_wire::nodes::PeerInfo, String> {
+        Err("silent".to_owned())
+    }
+}

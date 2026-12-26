@@ -169,6 +169,26 @@ def restart_plain(home, root, i, nodes, pids, certs, extra=()):
     raise TimeoutError(f"{node_name(i)} did not answer over plain HTTP after its restart")
 
 
+# The CA bundle the Java nodes' HTTPS certificates chain to, once a rig serves HTTPS on every
+# node (`rig.py up --https`); `None` while they serve plain HTTP.
+HTTPS_CA = None
+
+
+def base(port):
+    """The origin of `port`: a Java node's is `https://` on an HTTPS rig, anything else's `http://`."""
+    java = HTTP_BASE <= port < HTTP_BASE + 3
+    return f"{'https' if HTTPS_CA and java else 'http'}://127.0.0.1:{port}"
+
+
+def opener():
+    """A urllib opener with no proxy, trusting the rig's CA when it serves HTTPS."""
+    handlers = [urllib.request.ProxyHandler({})]
+    if HTTPS_CA:
+        import ssl
+        handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(HTTPS_CA))))
+    return urllib.request.build_opener(*handlers)
+
+
 def http(method, path, body=None, port=HTTP_BASE, timeout=30):
     """(status, parsed JSON or text) of one REST call to node `port - 19200`."""
     data = None
@@ -180,10 +200,9 @@ def http(method, path, body=None, port=HTTP_BASE, timeout=30):
         else:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method, headers=headers)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"{base(port)}{path}", data=data, method=method, headers=headers)
     try:
-        with opener.open(req, timeout=timeout) as resp:
+        with opener().open(req, timeout=timeout) as resp:
             status, raw = resp.status, resp.read()
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()

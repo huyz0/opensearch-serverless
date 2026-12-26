@@ -64,9 +64,19 @@ pub(crate) struct Known {
 pub(crate) struct Upstreams {
     known: RwLock<Option<Arc<Known>>>,
     next: AtomicUsize,
+    /// Whether the Java nodes serve HTTPS (`plugins.security.ssl.http.enabled`).
+    https: bool,
 }
 
 impl Upstreams {
+    /// Upstreams of Java nodes serving HTTPS: their bases are `https://`.
+    pub(crate) fn over_https() -> Self {
+        Self {
+            https: true,
+            ..Self::default()
+        }
+    }
+
     /// What is known, if any node answered yet.
     pub(crate) fn known(&self) -> Option<Arc<Known>> {
         self.known
@@ -140,7 +150,7 @@ impl AskInfo for OverTransport {
 pub(crate) struct Said {
     /// The node's id.
     node: String,
-    /// `http://ip:port`, for a Java node serving HTTP.
+    /// `http://ip:port` (or `https://`), for a Java node serving HTTP.
     base: Option<String>,
     /// Its `http.max_content_length`, when it serves HTTP.
     max_body: Option<u64>,
@@ -149,9 +159,11 @@ pub(crate) struct Said {
 }
 
 impl Said {
-    /// What `info` says. A Rust node is never an upstream: one forwarding
-    /// to another could loop, and neither runs the security plugin.
-    pub(crate) fn of(info: &PeerInfo) -> Self {
+    /// What `info` says, its base `https://` when `https`. A Rust node is
+    /// never an upstream: one forwarding to another could loop, and neither
+    /// runs the security plugin.
+    pub(crate) fn of(info: &PeerInfo, https: bool) -> Self {
+        let scheme = if https { "https" } else { "http" };
         let rust = info
             .build
             .hash
@@ -162,9 +174,9 @@ impl Said {
             base: http.map(|http| {
                 let ip = http.publish.ip;
                 if ip.is_ipv6() {
-                    format!("http://[{ip}]:{}", http.publish.port)
+                    format!("{scheme}://[{ip}]:{}", http.publish.port)
                 } else {
-                    format!("http://{ip}:{}", http.publish.port)
+                    format!("{scheme}://{ip}:{}", http.publish.port)
                 }
             }),
             max_body: http
@@ -279,7 +291,7 @@ fn run(committed: &Committed, me: &str, ask: &dyn AskInfo, upstreams: &Upstreams
                 .filter(|(_, said)| said.is_none())
                 .collect();
             for batch in asking.chunks_mut(ASK_AT_ONCE) {
-                ask_batch(ask, batch, &give_up);
+                ask_batch(ask, batch, &give_up, upstreams.https);
                 if committed.is_closed() {
                     return;
                 }
@@ -311,6 +323,7 @@ fn ask_batch(
     ask: &dyn AskInfo,
     batch: &mut [&mut (DiscoveryNode, Option<Said>)],
     give_up: &(dyn Fn() -> bool + Sync),
+    https: bool,
 ) {
     std::thread::scope(|scope| {
         for entry in batch.iter_mut() {
@@ -319,7 +332,7 @@ fn ask_batch(
             let spawned = std::thread::Builder::new()
                 .name("stock-http-ask".to_owned())
                 .spawn_scoped(scope, move || match ask.ask(node, give_up) {
-                    Ok(info) => *said = Some(Said::of(&info)),
+                    Ok(info) => *said = Some(Said::of(&info, https)),
                     Err(why) => oss_obs::warn!(
                         "stock node did not say where it serves http",
                         node = node.name.as_str(),

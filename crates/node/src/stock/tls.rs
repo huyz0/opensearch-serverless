@@ -135,12 +135,7 @@ pub(crate) fn read(settings: &NodeSettings, cluster: &str) -> Result<Option<Secu
         key: file("plugins.security.ssl.transport.pemkey_filepath")?,
         trusted_cas: file("plugins.security.ssl.transport.pemtrustedcas_filepath")?,
     };
-    let verify_hostname = match flag("transport.ssl.enforce_hostname_verification")? {
-        Some(v) => v,
-        None => {
-            flag("plugins.security.ssl.transport.enforce_hostname_verification")?.unwrap_or(true)
-        }
-    };
+    let verify_hostname = verify_hostname(settings)?;
     let tls = StockTls::new(&TlsSettings {
         pems,
         nodes_dn: list::items(&get("plugins.security.nodes_dn").unwrap_or_default()),
@@ -152,11 +147,47 @@ pub(crate) fn read(settings: &NodeSettings, cluster: &str) -> Result<Option<Secu
     Ok(Some(tls.security()))
 }
 
+/// Whether a server's certificate must name the address dialed: the transport's
+/// `enforce_hostname_verification` (core's key, else the plugin's), on unless set false. The
+/// member's HTTPS to the Java nodes follows it too, as the plugin has no HTTP counterpart.
+///
+/// # Errors
+///
+/// A value that is not true or false, named.
+pub(super) fn verify_hostname(settings: &NodeSettings) -> Result<bool, String> {
+    for key in [
+        "transport.ssl.enforce_hostname_verification",
+        "plugins.security.ssl.transport.enforce_hostname_verification",
+    ] {
+        if let Some(on) = flag(settings, key)? {
+            return Ok(on);
+        }
+    }
+    Ok(true)
+}
+
+/// A true or false setting, `None` when unset.
+///
+/// # Errors
+///
+/// Any other value, named.
+pub(super) fn flag(settings: &NodeSettings, key: &str) -> Result<Option<bool>, String> {
+    settings
+        .get(key)
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| match v.trim() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            other => Err(format!("[{key}] is [{other}], not true or false")),
+        })
+        .transpose()
+}
+
 /// The most bytes a certificate, key or CA file may hold.
 const MAX_PEM_BYTES: u64 = 1024 * 1024;
 
 /// A PEM file, read up to one byte past [`MAX_PEM_BYTES`] so a larger one is refused unread.
-fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(super) fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     // ALLOC: one PEM file, at most MAX_PEM_BYTES, once at start.
     let mut out = Vec::new();
@@ -172,14 +203,14 @@ fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 /// Where stock resolves a relative certificate path: its configuration directory.
-fn config_dir(settings: &NodeSettings) -> PathBuf {
+pub(super) fn config_dir(settings: &NodeSettings) -> PathBuf {
     settings
         .get("OPENSEARCH_PATH_CONF")
         .filter(|v| !v.trim().is_empty())
         .map_or_else(|| PathBuf::from("config"), PathBuf::from)
 }
 
-fn resolve(conf: &Path, path: &str) -> PathBuf {
+pub(super) fn resolve(conf: &Path, path: &str) -> PathBuf {
     let path = Path::new(path);
     if path.is_absolute() {
         path.to_path_buf()

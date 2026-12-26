@@ -98,26 +98,29 @@ const LOCAL: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 fn the_java_nodes_say_where_they_serve_http() {
     let nodes = nodes();
     assert!(nodes.len() >= 3, "{}", nodes.len());
+    // The second as if the member reached its nodes over HTTPS.
     let said = [
-        Some(Said::of(&info(
-            &nodes[0],
-            Some((LOCAL, 19200, 100 << 20)),
-            &[],
-        ))),
-        Some(Said::of(&info(
-            &nodes[1],
-            Some((IpAddr::V6(Ipv6Addr::LOCALHOST), 19201, 10 << 20)),
-            &[],
-        ))),
+        Some(Said::of(
+            &info(&nodes[0], Some((LOCAL, 19200, 100 << 20)), &[]),
+            false,
+        )),
+        Some(Said::of(
+            &info(
+                &nodes[1],
+                Some((IpAddr::V6(Ipv6Addr::LOCALHOST), 19201, 10 << 20)),
+                &[],
+            ),
+            true,
+        )),
         // A node without HTTP.
-        Some(Said::of(&info(&nodes[2], None, &[]))),
+        Some(Said::of(&info(&nodes[2], None, &[]), false)),
     ];
     assert_eq!(
         known(said.iter().map(Option::as_ref), false),
         Known {
             bases: vec![
                 "http://127.0.0.1:19200".to_owned(),
-                "http://[::1]:19201".to_owned()
+                "https://[::1]:19201".to_owned()
             ],
             max_body: 10 << 20,
             // The security plugin as a module does not count.
@@ -125,7 +128,7 @@ fn the_java_nodes_say_where_they_serve_http() {
             checked: true,
             by_node: [
                 (nodes[0].id.clone(), "http://127.0.0.1:19200".to_owned()),
-                (nodes[1].id.clone(), "http://[::1]:19201".to_owned()),
+                (nodes[1].id.clone(), "https://[::1]:19201".to_owned()),
             ]
             .into(),
         }
@@ -136,7 +139,7 @@ fn the_java_nodes_say_where_they_serve_http() {
 fn a_rust_node_is_never_an_upstream() {
     let mut rust = info(&nodes()[0], Some((LOCAL, 19210, 100)), &[]);
     rust.build.hash = format!("{}0.1.0", crate::read_forward::BUILD_PREFIX);
-    let said = Said::of(&rust);
+    let said = Said::of(&rust, false);
     let known = known(std::iter::once(Some(&said)), false);
     assert!(known.bases.is_empty(), "{known:?}");
 }
@@ -144,7 +147,7 @@ fn a_rust_node_is_never_an_upstream() {
 #[test]
 fn a_node_that_has_not_answered_leaves_the_security_plugin_unknown() {
     let nodes = nodes();
-    let answered = Said::of(&info(&nodes[0], Some((LOCAL, 19200, 0)), &[]));
+    let answered = Said::of(&info(&nodes[0], Some((LOCAL, 19200, 0)), &[]), false);
     let known_now = known([Some(&answered), None].into_iter(), false);
     assert!(!known_now.security);
     assert!(
@@ -154,7 +157,10 @@ fn a_node_that_has_not_answered_leaves_the_security_plugin_unknown() {
     assert_eq!(known_now.max_body, 0, "a zero bound is not taken");
     // Once seen, the plugin stays: nodes that stop answering never unset it.
     assert!(known([None].into_iter(), true).security);
-    let secured = Said::of(&info(&nodes[1], None, &["opensearch-knn", SECURITY_PLUGIN]));
+    let secured = Said::of(
+        &info(&nodes[1], None, &["opensearch-knn", SECURITY_PLUGIN]),
+        false,
+    );
     let known_now = known([Some(&answered), Some(&secured)].into_iter(), false);
     assert!(known_now.security && known_now.checked);
 }

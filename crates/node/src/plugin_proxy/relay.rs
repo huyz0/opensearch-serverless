@@ -48,6 +48,10 @@ const ADDRESS_HEADERS: [&str; 9] = [
 fn forgeable(lower: &str) -> bool {
     lower.starts_with("x-proxy-")
         || lower.starts_with("x-original-forwarded")
+        // What a TLS front says of the client's certificate: only this
+        // node's own front may say it, never a client.
+        || lower.starts_with("x-oss-client-")
+        || lower == "x-client-cert"
         || ADDRESS_HEADERS.contains(&lower)
 }
 
@@ -56,6 +60,26 @@ fn forgeable(lower: &str) -> bool {
 /// otherwise see every relayed request, credentials included), `connect`
 /// on the connect, and `timeout` on the answer's head and each read after.
 pub(crate) fn agent(connect: Duration, timeout: Duration) -> ureq::Agent {
+    config(connect, timeout).into()
+}
+
+/// [`agent`]'s, its connections made by plain TCP and then `tls`, which
+/// takes over every `https` request.
+pub(crate) fn agent_over<C>(connect: Duration, timeout: Duration, tls: C) -> ureq::Agent
+where
+    C: ureq::unversioned::transport::Connector<
+            <ureq::unversioned::transport::TcpConnector as ureq::unversioned::transport::Connector>::Out,
+        >,
+{
+    use ureq::unversioned::transport::{Connector, TcpConnector};
+    ureq::Agent::with_parts(
+        config(connect, timeout),
+        TcpConnector::default().chain(tls),
+        ureq::unversioned::resolver::DefaultResolver::default(),
+    )
+}
+
+fn config(connect: Duration, timeout: Duration) -> ureq::config::Config {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -68,7 +92,6 @@ pub(crate) fn agent(connect: Duration, timeout: Duration) -> ureq::Agent {
         .timeout_recv_response(Some(timeout))
         .timeout_per_read(Some(timeout))
         .build()
-        .into()
 }
 
 /// Sends `req` to `base` (an `http(s)://host[:port]` origin) with its

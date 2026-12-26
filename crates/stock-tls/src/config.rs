@@ -59,18 +59,7 @@ pub(crate) fn build(pems: &Pems, verify_hostname: bool) -> Result<Configs, Strin
              encrypted key (pemkey_password) is not supported"
         )
     })?;
-    let mut roots = RootCertStore::empty();
-    for ca in CertificateDer::pem_slice_iter(&pems.trusted_cas) {
-        let ca =
-            ca.map_err(|e| format!("the trusted CAs (pemtrustedcas_filepath) are not PEM: {e}"))?;
-        roots
-            .add(ca)
-            .map_err(|e| format!("a trusted CA (pemtrustedcas_filepath) is refused: {e}"))?;
-    }
-    if roots.is_empty() {
-        return Err("the trusted CAs (pemtrustedcas_filepath) hold no certificate".into());
-    }
-    let roots = Arc::new(roots);
+    let roots = roots(&pems.trusted_cas)?;
     let clients = WebPkiClientVerifier::builder_with_provider(Arc::clone(&roots), provider())
         .build()
         .map_err(|e| format!("the trusted CAs cannot check a peer: {e}"))?;
@@ -80,24 +69,63 @@ pub(crate) fn build(pems: &Pems, verify_hostname: bool) -> Result<Configs, Strin
         .with_client_cert_verifier(clients)
         .with_single_cert(chain.clone(), key.clone_key())
         .map_err(|e| format!("the transport certificate and key do not pair: {e}"))?;
-    let servers = WebPkiServerVerifier::builder_with_provider(roots, provider())
-        .build()
-        .map_err(|e| format!("the trusted CAs cannot check a peer: {e}"))?;
-    let verifier: Arc<dyn ServerCertVerifier> = if verify_hostname {
-        servers
-    } else {
-        Arc::new(AnyName(servers))
-    };
     let client = ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .dangerous()
-        .with_custom_certificate_verifier(verifier)
+        .with_custom_certificate_verifier(server_check(roots, verify_hostname)?)
         .with_client_auth_cert(chain, key)
         .map_err(|e| format!("the transport certificate and key do not pair: {e}"))?;
     Ok(Configs {
         server: Arc::new(server),
         client: Arc::new(client),
+    })
+}
+
+/// The client configuration for a node's HTTPS: the server checked against `trusted_cas`, and
+/// its name too unless `verify_hostname` is off; no certificate presented, so the plugin sees
+/// the credentials of the request and never a node's.
+pub(crate) fn http_client(
+    trusted_cas: &[u8],
+    verify_hostname: bool,
+) -> Result<Arc<ClientConfig>, String> {
+    let client = ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(server_check(roots(trusted_cas)?, verify_hostname)?)
+        .with_no_client_auth();
+    Ok(Arc::new(client))
+}
+
+/// The CAs a peer's certificate must chain to.
+fn roots(trusted_cas: &[u8]) -> Result<Arc<RootCertStore>, String> {
+    let mut roots = RootCertStore::empty();
+    for ca in CertificateDer::pem_slice_iter(trusted_cas) {
+        let ca =
+            ca.map_err(|e| format!("the trusted CAs (pemtrustedcas_filepath) are not PEM: {e}"))?;
+        roots
+            .add(ca)
+            .map_err(|e| format!("a trusted CA (pemtrustedcas_filepath) is refused: {e}"))?;
+    }
+    if roots.is_empty() {
+        return Err("the trusted CAs (pemtrustedcas_filepath) hold no certificate".into());
+    }
+    Ok(Arc::new(roots))
+}
+
+/// A server's check: its chain, and its name unless `verify_hostname` is off.
+fn server_check(
+    roots: Arc<RootCertStore>,
+    verify_hostname: bool,
+) -> Result<Arc<dyn ServerCertVerifier>, String> {
+    let servers = WebPkiServerVerifier::builder_with_provider(roots, provider())
+        .build()
+        .map_err(|e| format!("the trusted CAs cannot check a peer: {e}"))?;
+    Ok(if verify_hostname {
+        servers
+    } else {
+        Arc::new(AnyName(servers))
     })
 }
 
