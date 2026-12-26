@@ -27,7 +27,7 @@ pub(super) mod replication;
 pub(super) mod roles;
 pub(super) mod search_queue;
 pub(super) mod search_slots;
-pub(super) mod snapshots;
+pub(crate) mod snapshots;
 pub(super) mod sql;
 mod store;
 mod store_debug;

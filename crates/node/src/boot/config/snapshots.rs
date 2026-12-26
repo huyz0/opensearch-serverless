@@ -118,7 +118,13 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
         from.snapshots.stock_export_fs_roots.clone(),
         from.snapshots.stock_export_s3_roots.clone(),
     );
-    to.stock_s3 = match &from.store {
+    to.stock_s3 = source_s3(&from.store);
+}
+
+/// How a stock `s3` repository is reached from a node on `store`: its own
+/// endpoint and credentials; none on a file-system store.
+pub(crate) fn source_s3(store: &super::StoreChoice) -> Option<crate::stock_s3::SourceS3> {
+    match store {
         super::StoreChoice::S3 {
             endpoint,
             bucket,
@@ -132,7 +138,7 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
             own_bucket: bucket.clone(),
         }),
         super::StoreChoice::Fs { .. } => None,
-    };
+    }
 }
 
 #[cfg(test)]

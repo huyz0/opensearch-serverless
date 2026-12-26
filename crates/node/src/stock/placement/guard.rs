@@ -31,7 +31,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::stream::Output;
 
 use super::super::committed::Committed;
-use super::super::data_plane::{Assigned, Engine, Reporter};
+use super::super::data_plane::{Assigned, Engine, Prepared, Reporter};
 use super::super::shard_actions::{SearchAsk, Searched};
 use super::{INSTALL, Placement, UUID, is_marked, to_all};
 
@@ -341,6 +341,21 @@ impl Engine for Guarded {
         match self.guard.refusal(state, assigned, WAIT_EXCLUDED) {
             Some(why) => Err(why),
             None => self.inner.open(state, assigned),
+        }
+    }
+
+    fn prepare(&self, state: &ClusterState, assigned: &Assigned) -> Prepared {
+        // Only a copy of a marked index is readied: the open of any other
+        // asks the guard, which may wait for the excludes.
+        let marked = state
+            .metadata
+            .indices
+            .get(&assigned.shard.index.name)
+            .is_some_and(|index| is_marked(&index.settings));
+        if marked {
+            self.inner.prepare(state, assigned)
+        } else {
+            Prepared::Ready
         }
     }
 

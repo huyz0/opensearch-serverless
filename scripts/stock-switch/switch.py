@@ -4,7 +4,8 @@ OpenSearch cluster, then points its aliases at it (ADR 0218 section 4,
 docs/specs/stock-switch). plan.py holds the decisions, this file the calls.
 
   switch.py --url http://java-node:9200 SOURCE [--target NAME]
-            [--dynamic strict|false] [--replace-source --snapshot-repo REPO]
+            [--via reindex|snapshot] [--dynamic strict|false]
+            [--replace-source] [--snapshot-repo REPO]
             [--stop-before-flip] [--resume] [--rollback] [--sample 200]
             [--open-timeout 120]
 
@@ -27,6 +28,17 @@ Steps, each printed as it ends, through the REST API of one Java node:
    `--replace-source` it first snapshots the source into `--snapshot-repo`,
    and the same call deletes the source and adds an alias of its name to
    the target, so clients of the bare name follow too.
+
+`--via snapshot` (with `--snapshot-repo`) replaces steps 2 and 4: after
+the block it snapshots the source into the repository and restores the
+snapshot as the target with stock `_restore`, renamed and marked
+`hybrid`; the member the primary lands on copies the shard's files from
+the repository into its bucket before it starts it. Every source setting
+is kept but its blocks and allocation filters, and the mapping is the
+source's, `_meta.serverless_switch` and `--dynamic` added once it opens.
+Index templates do not apply to a restore. The members must read the
+repository: it sits under their `serverless.snapshots.stock.fs_roots` or
+`s3_roots`.
 
 Writes through the alias are refused (403, `cluster_block_exception`) from
 step 3 until step 6; a run that stops in between says so. The source is
@@ -51,8 +63,8 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from plan import (AFTER_COPY, META, REINDEX, Refused, alias_actions, differences, plan_refusals,  # noqa: E402
-                  refusals, target_body, templates_matching)
+from plan import (AFTER_COPY, META, REINDEX, Refused, alias_actions, differences, marked_mapping,  # noqa: E402
+                  plan_refusals, refusals, restore_body, snapshot_name, target_body, templates_matching)
 
 
 class Api:
@@ -129,9 +141,9 @@ class Switch:
         members = [a["node"] for a in attrs if a["attr"] == "oss_storage_hybrid" and a["value"] == "true"]
         a = self.args
         why = refusals(self.src, src, state, plugins, members, a.dynamic)
-        why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip)
-        templates = templates_matching(self.target, self.api.get("/_index_template", ok=(200, 404)),
-                                       self.api.get("/_template", ok=(200, 404)))
+        why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip, a.via)
+        templates = [] if a.via == "snapshot" else templates_matching(
+            self.target, self.api.get("/_index_template", ok=(200, 404)), self.api.get("/_template", ok=(200, 404)))
         if templates:
             why.append(f"index templates {templates} match {self.target} and would change it (pass --target)")
         if why:
@@ -256,19 +268,72 @@ class Switch:
             self.api.call("PUT", f"/{q(self.target)}/_settings", kept)
             step(f"set on the target after the copy: {', '.join(sorted(kept))}")
 
-    def snapshot(self):
-        name = f"switch-{self.src}-{int(time.time())}".lower()
+    def snapshot(self, name=None):
+        name = name or f"switch-{self.src}-{int(time.time())}".lower()
+        repo = q(self.args.snapshot_repo)
+        found = self.api.get(f"/_snapshot/{repo}/{q(name)}", ok=(200, 404)).get("snapshots", [])
+        if found and found[0].get("state") == "SUCCESS":
+            step(f"{self.src} snapshot {self.args.snapshot_repo}/{name} of an earlier run reused")
+            return name
+        if found:
+            self.api.call("DELETE", f"/_snapshot/{repo}/{q(name)}")
         body = {"indices": self.src, "include_global_state": False}
-        answer = self.api.call("PUT", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}?wait_for_completion=true",
+        answer = self.api.call("PUT", f"/_snapshot/{repo}/{q(name)}?wait_for_completion=true",
                                body, timeout=3600)[1].get("snapshot", {})
         if answer.get("state") != "SUCCESS" or self.src not in answer.get("indices", []):
             raise Refused(f"snapshot {name} of {self.src}: {json.dumps(answer)[:400]}")
         step(f"{self.src} snapshot {self.args.snapshot_repo}/{name} taken")
+        return name
+
+    def restore(self, src):
+        """Makes the target from a snapshot of the blocked source, then
+        records it as this tool's: the `--via snapshot` copy."""
+        uuid = src["settings"]["index.uuid"]
+        name = snapshot_name(self.src, uuid)
+        if self.unrecorded(name):
+            if not self.args.resume:
+                raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
+            step(f"target {self.target} restored by an earlier run, not recorded yet")
+        elif self.ours(src) is not None:
+            if not self.args.resume:
+                raise Refused(f"{self.target} exists from an earlier run: pass --resume or --rollback")
+            self.opened()
+            step(f"target {self.target} exists, reused")
+            return
+        else:
+            self.snapshot(name)
+            body = restore_body(src, self.src, self.target)
+            self.api.call("POST", f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}/_restore", body)
+            step(f"restore of {name} into {self.target} started"
+                 + (f", leaving out {', '.join(body['ignore_index_settings'])}"
+                    if body["ignore_index_settings"] else ""))
+        self.ours_made = True
+        try:
+            self.opened()
+            mapping = marked_mapping(src, self.src, uuid, self.args.dynamic, blocked(src["settings"]))
+            self.api.call("PUT", f"/{q(self.target)}/_mapping", mapping)
+        except Refused:
+            # Not recorded yet, so no later run could tell it is this tool's.
+            self.api.call("DELETE", f"/{q(self.target)}", ok=(200, 404))
+            step(f"{self.target} deleted")
+            raise
+        step(f"{self.target} restored on a member and recorded")
+
+    def unrecorded(self, name):
+        """True when the target is a restore of this source an earlier run
+        started and did not record: restored from `name`, this source
+        incarnation's snapshot, and named after the source."""
+        found = self.api.get(f"/{q(self.target)}?flat_settings=true", ok=(200, 404)).get(self.target)
+        if not found or found.get("mappings", {}).get("_meta", {}).get(META):
+            return False
+        provided = found.get("settings", {}).get("index.provided_name")
+        taken = self.api.get(f"/_snapshot/{q(self.args.snapshot_repo)}/{q(name)}", ok=(200, 404)).get("snapshots")
+        return provided == self.src and bool(taken)
 
     def flip(self):
         aliases = self.read_source()[0].get("aliases", {})
         self.check_filters(aliases)
-        if self.args.replace_source:
+        if self.args.replace_source and self.args.via != "snapshot":
             self.snapshot()
         self.api.call("POST", "/_aliases", alias_actions(self.src, self.target, aliases, self.args.replace_source))
         moved = sorted(aliases) + ([self.src] if self.args.replace_source else [])
@@ -282,7 +347,13 @@ class Switch:
 
     def rollback(self):
         src, _ = self.read_source()
-        record = self.ours(src)
+        name = snapshot_name(self.src, src["settings"]["index.uuid"])
+        if self.args.via == "snapshot" and self.args.snapshot_repo and self.unrecorded(name):
+            # The run stopped before it recorded whether the source was
+            # blocked; this tool blocks only a writable source.
+            record = {"source_was_blocked": False}
+        else:
+            record = self.ours(src)
         if record is None:
             raise Refused(f"{self.target} does not exist: nothing to roll back")
         task = self.running_task()
@@ -303,6 +374,8 @@ class Switch:
         if self.args.rollback:
             return self.rollback()
         src, state = self.preflight()
+        if self.args.via == "snapshot":
+            return self.run_snapshot(src)
         self.create(src, state)
         try:
             self.opened()
@@ -329,15 +402,35 @@ class Switch:
              + ("" if self.args.replace_source else f"; {self.src} is kept read-only"))
 
 
+    def run_snapshot(self, src):
+        """`--via snapshot`: block, snapshot, restore, verify, flip."""
+        self.block()
+        try:
+            self.restore(src)
+            self.check_filters(src.get("aliases", {}))
+            self.verify()
+            if self.args.stop_before_flip:
+                step("stopped before the flip: rerun with --resume to flip, or --rollback")
+                return
+            self.flip()
+        except Refused as e:
+            raise Refused(f"{e}\nwrites to {self.src} are blocked: rerun with --resume, or --rollback") from e
+        step(f"done: clients of the aliases now use {self.target}"
+             + ("" if self.args.replace_source else f"; {self.src} is kept read-only"))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("source")
     p.add_argument("--url", required=True, help="a Java node's HTTP address")
     p.add_argument("--user", help="name:password for basic auth")
     p.add_argument("--target", help="the hybrid index's name (default SOURCE-hybrid)")
+    p.add_argument("--via", choices=("reindex", "snapshot"), default="reindex",
+                   help="copy with _reindex, or snapshot the source and restore it (needs --snapshot-repo)")
     p.add_argument("--dynamic", choices=("strict", "false"), help="the target's dynamic mapping")
     p.add_argument("--replace-source", action="store_true", help="delete the source in the flip, its name an alias")
-    p.add_argument("--snapshot-repo", help="with --replace-source: the repository a snapshot of the source goes to first")
+    p.add_argument("--snapshot-repo", help="the repository a snapshot of the source goes to: before --replace-source"
+                   " deletes it, and the copy itself with --via snapshot")
     p.add_argument("--stop-before-flip", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--rollback", action="store_true")

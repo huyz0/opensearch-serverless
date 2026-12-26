@@ -22,6 +22,8 @@ mod plan;
 mod projection;
 mod refresh;
 mod report;
+mod restore;
+pub(crate) use restore::{Restoring, Sources};
 mod search;
 mod settled;
 mod stats;
@@ -42,7 +44,7 @@ use oss_transport::server::Handlers;
 
 #[cfg(test)]
 pub(crate) use engine::NoBucket;
-pub(crate) use engine::{Engine, Held, Later};
+pub(crate) use engine::{Engine, Held, Later, Prepared};
 pub(crate) use plan::{Assigned, Ledger};
 pub(crate) use report::{OverTransport, Reporter};
 
@@ -195,10 +197,15 @@ impl Plane {
                     );
                     true
                 }
-                Step::Open(assigned) => {
-                    let opened = self.engine.open(state, &assigned);
-                    self.settle(state, assigned, opened.map_err(|e| (OPEN_FAILED, e)))
-                }
+                Step::Open(assigned) => match self.engine.prepare(state, &assigned) {
+                    Prepared::Ready => {
+                        let opened = self.engine.open(state, &assigned);
+                        self.settle(state, assigned, opened.map_err(|e| (OPEN_FAILED, e)))
+                    }
+                    // Not held and not reported: planned again after RETRY.
+                    Prepared::Pending => false,
+                    Prepared::Failed(why) => self.settle(state, assigned, Err((OPEN_FAILED, why))),
+                },
                 Step::Promote(assigned) => {
                     let promoted = self.engine.promote(state, &assigned);
                     self.settle(state, assigned, promoted.map_err(|e| (UPDATE_FAILED, e)))

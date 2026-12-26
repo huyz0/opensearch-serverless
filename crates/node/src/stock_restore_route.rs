@@ -6,9 +6,7 @@
 //! holds no snapshot of that name and the repository is registered
 //! `format: "stock"`; ADR 0060.
 
-use std::sync::Arc;
-
-use oss_blob::{BlobStore, FsStore, ReadOnlyStore, S3Config, S3Store, SourceRoots};
+use oss_blob::{ReadOnlyStore, SourceRoots};
 use oss_coordinator::snapshot_admin::snapshot_missing;
 use oss_coordinator::snapshot_restore_admin::{
     RestoreRequest, index_not_captured, plan, render_restored,
@@ -24,6 +22,7 @@ use oss_rest::{JSON, Request, Response, RestError};
 
 use crate::route_util::{refuse, refused};
 use crate::snapshot_restore_route::{SnapshotRestoreService, restore_failed, unavailable};
+use crate::stock_s3::{RepoPlace, SourceRefused, open_source};
 
 /// The bytes a metadata or shard blob holds after inflating.
 const INFLATED_BYTES: usize = 64 << 20;
@@ -261,48 +260,21 @@ impl SnapshotRestoreService {
                 .map(|(_, v)| v.as_str())
                 .unwrap_or_default()
         };
-        // ALLOC: error path; one message.
-        let bad = |e: &dyn std::fmt::Display| refuse(400, "repository_exception", e.to_string());
-        let store: Arc<dyn BlobStore>;
-        let prefix;
-        match record.repo_type.as_str() {
-            "fs" => {
-                let path = self
-                    .stock
-                    .roots
-                    .fs_location(setting("location"))
-                    .map_err(|e| bad(&e))?;
-                store = Arc::new(FsStore::new(path).map_err(|e| bad(&e))?);
-                prefix = String::new();
-            }
-            "s3" => {
-                let Some(s3) = &self.stock.s3 else {
-                    return Err(unsupported(
-                        "this node's store is not S3, so it reads no stock s3 repository",
-                    ));
-                };
-                let bucket = setting("bucket");
-                prefix = self
-                    .stock
-                    .roots
-                    .s3_prefix(
-                        bucket,
-                        setting("base_path"),
-                        &s3.source.own_bucket,
-                        &s3.own_prefix,
-                    )
-                    .map_err(|e| bad(&e))?;
-                let config = S3Config::new(
-                    &s3.source.endpoint,
-                    bucket,
-                    &s3.source.region,
-                    s3.source.credentials.clone(),
-                );
-                store = Arc::new(S3Store::new(config).map_err(|e| bad(&e))?);
-            }
-            _ => return Err(unsupported("a stock repository is type fs or s3")),
-        }
-        Ok((ReadOnlyStore::new(store), prefix))
+        let place = RepoPlace {
+            kind: &record.repo_type,
+            location: setting("location"),
+            bucket: setting("bucket"),
+            base_path: setting("base_path"),
+        };
+        let s3 = self
+            .stock
+            .s3
+            .as_ref()
+            .map(|s3| (&s3.source, s3.own_prefix.as_str()));
+        open_source(&place, &self.stock.roots, s3).map_err(|e| match e {
+            SourceRefused::Unsupported(why) => unsupported(why),
+            SourceRefused::Bad(why) => refuse(400, "repository_exception", why),
+        })
     }
 }
 

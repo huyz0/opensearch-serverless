@@ -36,6 +36,15 @@ pub struct StockShardCopy<'a> {
     pub files: &'a [StockFile],
 }
 
+/// What [`SnapshotRestorer::land_stock_shard`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landed {
+    /// The files were copied and the manifest created.
+    Copied,
+    /// The manifest was already there.
+    Already,
+}
+
 fn refused(why: &'static str) -> RestoreError {
     RestoreError::Format(FormatError::Corrupt {
         what: "stock repository",
@@ -84,6 +93,44 @@ impl SnapshotRestorer {
                 Ok(())
             },
         )
+    }
+
+    /// Copies `shard` from `from` into the shard of index `target` with
+    /// `uuid`, created elsewhere (by a stock cluster's restore, the index's
+    /// descriptor not this restorer's), then lands its manifest. A shard
+    /// whose manifest is already there is not copied again: an earlier copy
+    /// of the same restore landed it, as the uuid is the restore's own.
+    ///
+    /// Cost: one register read, then as [`Self::restore_stock_index`] for
+    /// one shard when it copies. No LIST.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::restore_stock_index`], but a manifest created by another
+    /// copy between the read and the create is [`Landed::Already`].
+    pub fn land_stock_shard(
+        &self,
+        from: &StockSource<'_>,
+        shard: &StockShardCopy<'_>,
+        (target, uuid): (&str, &str),
+        buffers: &mut CopyBuffers<'_>,
+    ) -> Result<Landed, RestoreError> {
+        let to = ShardRef {
+            index: target,
+            uuid,
+            shard: shard.shard,
+        };
+        match self.state.read(&to.manifest_key(&self.base)?, buffers.read) {
+            Ok(Some(_)) => return Ok(Landed::Already),
+            Err(e) if e.is_short_buffer() => return Ok(Landed::Already),
+            Ok(None) => {}
+            Err(e) => return Err(e.into()),
+        }
+        match self.restore_stock_shard(from, shard, target, uuid, buffers) {
+            Ok(()) => Ok(Landed::Copied),
+            Err(RestoreError::Conflict { .. }) => Ok(Landed::Already),
+            Err(e) => Err(e),
+        }
     }
 
     fn restore_stock_shard(
