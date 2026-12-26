@@ -178,6 +178,7 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0217](0217-node-settings-read-like-stock-opensearch.md) | Node settings are read like stock OpenSearch reads `opensearch.yml` | Accepted |
 | [0218](0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md) | A Rust node joins a stock OpenSearch cluster through composed planes, then hosts serverless and EBS indices in it | Accepted |
 | [0219](0219-writer-shards-charged-to-a-pool-of-their-own.md) | A writer's open shards are counted in a pool of their own, and reserved before a stock member opens one | Accepted |
+| [0220](0220-an-index-moves-into-another-online-whole-or-by-query.md) | An index moves into another online, whole or by a query, with no Java plugin | Accepted |
 | [0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
 | [0901](0901-quorum-write-log-for-ebs-indices.md) | The quorum write log for EBS indices | Accepted (feature/ebs-mode) |
 | [0902](0902-the-state-role-is-a-raft-group-of-registers.md) | The state role is a Raft group of registers, hand-written sans-IO and held to a simulation | Accepted (feature/ebs-mode) |
