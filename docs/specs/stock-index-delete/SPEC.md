@@ -1,0 +1,27 @@
+# Reclaiming a deleted hybrid index's storage on Rust members
+
+## Serves
+
+Milestone M3 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md): a `hybrid` index deleted through Java (by a user, or by the [stock switch](../stock-switch/SPEC.md)'s rollback) leaves its bucket storage behind today: segment blobs, commit registers, landing records, shard heads and its settings record. Nothing reclaims them.
+
+## Decision
+
+Options brief `/mnt/project-files/stock-mode/m3-stock-delete-options.md` (project files), section "Decision". Two independent reviews agreed on the following:
+
+- **Evidence:** an index counts as deleted only when its uuid is gone from the applied metadata and the state's graveyard holds it. Absence alone is not proof.
+- **Who reclaims:** one designated member files a stock reclaim intent. It sits under its own prefix, keyed by the tombstone's time, and is written by conditional create.
+- **Drains:** drains are one-shot, so there is no periodic LIST.
+- **Missed deletes:** a persisted watermark covers deletes no member saw.
+- **Writers:** a deleted index's writers are dropped without publishing.
+
+The work ships in three slices: a (writers), b (intents, drain, purge), c (watermark).
+
+## Acceptance criteria
+
+- AC-1: (slice a) a member holding a copy of an index the applied state deleted lets the copy go without publishing it. This holds whether the copy is a writer, a replica's open shard or a close still owed. A close owed for any shard of that index is never retried, and nothing more is PUT for it. A copy of an index that is merely absent from the state, with no tombstone, is closed as before, publishing what it holds. A restore copy of a deleted index already stops and lands nothing (stock switch slice 2a).
+- AC-2: (slice b) once a deleted hybrid index's intent falls due, its shard prefixes, heads and unreferenced settings records are gone from the bucket. Only one member files the intent. A member with no deletes makes no reclaim requests at idle.
+- AC-3: (slice c) a hybrid index deleted while no member was up is reclaimed after a member next applies a state, at the cost of one watermark read plus one probe per tombstone newer than the watermark.
+
+## Not in slice a
+
+What the drop leaves is AC-2's: the storage itself. A writer whose pipeline is busy at the drop is released when it goes idle, as a serverless delete releases it.

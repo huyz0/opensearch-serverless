@@ -42,6 +42,14 @@ pub(crate) trait Engine: Send + Sync {
     /// Closes the copy held of `shard`.
     fn close(&self, shard: &ShardId);
 
+    /// Lets go of the copy held of `shard`, whose index the state deleted:
+    /// nothing is published, since nothing of it is read again and a late
+    /// publish would write into storage being reclaimed. A plain close by
+    /// default; a wrapping engine forwards it.
+    fn drop_deleted(&self, shard: &ShardId) {
+        self.close(shard);
+    }
+
     /// Retries what an earlier step left owed, such as a close that kept
     /// its shard held; called each time the data plane wakes.
     fn tidy(&self) {}
@@ -209,6 +217,10 @@ impl Engine for Later {
 
     fn close(&self, shard: &ShardId) {
         self.engine().close(shard);
+    }
+
+    fn drop_deleted(&self, shard: &ShardId) {
+        self.engine().drop_deleted(shard);
     }
 
     fn tidy(&self) {

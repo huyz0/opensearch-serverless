@@ -367,6 +367,10 @@ impl Engine for Restoring {
         self.inner.close(shard);
     }
 
+    fn drop_deleted(&self, shard: &ShardId) {
+        self.inner.drop_deleted(shard);
+    }
+
     fn tidy(&self) {
         self.copier.tidy();
         self.inner.tidy();

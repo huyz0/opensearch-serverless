@@ -136,6 +136,10 @@ impl Engine for Scripted {
         self.log(format!("close {}", shard.id));
     }
 
+    fn drop_deleted(&self, shard: &ShardId) {
+        self.log(format!("drop {}", shard.id));
+    }
+
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.log(format!("refresh {}", shard.id));
         Ok(())

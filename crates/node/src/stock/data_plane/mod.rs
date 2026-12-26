@@ -15,6 +15,7 @@ mod bucket;
 pub(crate) use bucket::Bucket;
 pub(crate) use fence::Fence;
 mod closed;
+mod deleted;
 mod delta_head;
 mod ebs;
 pub(crate) use closed::Closing;
@@ -215,6 +216,16 @@ impl Plane {
                     self.engine.close(&shard);
                     oss_obs::info!(
                         "stock shard copy closed",
+                        index = shard.index.name.as_str(),
+                        shard = shard.id
+                    );
+                    true
+                }
+                Step::Drop(shard) => {
+                    self.ledger().closed(&shard);
+                    self.engine.drop_deleted(&shard);
+                    oss_obs::info!(
+                        "stock shard copy dropped, its index deleted",
                         index = shard.index.name.as_str(),
                         shard = shard.id
                     );

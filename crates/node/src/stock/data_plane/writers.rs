@@ -319,6 +319,19 @@ impl Engine for Writers {
         }
     }
 
+    fn drop_deleted(&self, shard: &ShardId) {
+        let Ok(number) = shard_number(shard) else {
+            return;
+        };
+        let uuid = shard.index.uuid.as_str();
+        self.searcher.forget((&shard.index.name, uuid), number);
+        lock(&self.primaries).remove(&(shard.index.name.clone(), number));
+        // No close owed for the deleted index is tried again: a late one
+        // would publish into storage being reclaimed.
+        lock(&self.closing).retain(|(owed, _), _| owed != uuid);
+        self.role.deleted_shard(uuid, number);
+    }
+
     fn tidy(&self) {
         self.tidy_at(Instant::now());
     }

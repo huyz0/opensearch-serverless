@@ -24,6 +24,7 @@ use oss_stock_cluster_state::routing::shard::{ShardRouting, state};
 use oss_stock_wire::shard::{Index, ShardId};
 
 use super::super::shard_actions::Copy;
+use super::deleted;
 
 /// The failure message of a copy that could not be opened, the Java's.
 pub(crate) const OPEN_FAILED: &str = "failed to create shard";
@@ -80,6 +81,10 @@ impl Failure {
 pub(crate) enum Step {
     /// Close the copy held of a shard.
     Close(ShardId),
+    /// Let go of the copy held of a shard whose index the state deleted
+    /// (gone from the metadata, its uuid in the graveyard), publishing
+    /// nothing.
+    Drop(ShardId),
     /// Open a copy.
     Open(Assigned),
     /// Make the held replica the primary.
@@ -164,7 +169,12 @@ impl Ledger {
             });
             if !kept {
                 // ALLOC: the shard id, a copy closed.
-                steps.push(Step::Close(held.shard.clone()));
+                let shard = held.shard.clone();
+                steps.push(if deleted::deleted(state, &shard.index.uuid) {
+                    Step::Drop(shard)
+                } else {
+                    Step::Close(shard)
+                });
             }
         }
         self.failed.retain(|shard, failed| {
