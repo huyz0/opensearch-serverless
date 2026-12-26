@@ -20,12 +20,12 @@ use super::tests::{
 };
 use super::{Copy, NoShards};
 
-fn live() -> FixtureSet {
+pub(super) fn live() -> FixtureSet {
     FixtureSet::recorded("3.10.0", "three-nodes").unwrap()
 }
 
 /// `entry`'s message.
-fn message(set: &FixtureSet, entry: &Entry) -> Vec<u8> {
+pub(super) fn message(set: &FixtureSet, entry: &Entry) -> Vec<u8> {
     let bytes = set.bytes(entry).unwrap();
     frame::decode(&bytes, 64 << 20).unwrap().message.to_vec()
 }
