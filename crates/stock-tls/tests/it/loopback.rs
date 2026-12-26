@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
-use oss_stock_tls::{DEFAULT_NODE_OID, Pems, REMOTE_CLUSTER_HEADER, StockTls, TlsSettings};
+use oss_stock_tls::{
+    DEFAULT_NODE_OID, ORIGIN_HEADER, Pems, REMOTE_CLUSTER_HEADER, StockTls, TlsSettings,
+};
 use oss_transport::client::{Call, CallError, Client, ClientConfig, PeerId};
 use oss_transport::exception::RemoteException;
 use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
@@ -61,7 +63,7 @@ impl Handler for Echo {
     }
 }
 
-/// Answers the cluster header the request carried.
+/// Answers the cluster and origin headers the request carried.
 struct Cluster;
 
 impl Handler for Cluster {
@@ -78,6 +80,8 @@ impl Handler for Cluster {
             .count();
         let big = |_| RemoteException::status("big", "INTERNAL_SERVER_ERROR");
         out.string(value).map_err(big)?;
+        let origin = request.variable.header(ORIGIN_HEADER).unwrap_or("none");
+        out.string(origin).map_err(big)?;
         out.vint(i32::try_from(plugin_headers).unwrap_or(i32::MAX))
             .map_err(big)
     }
@@ -216,7 +220,7 @@ fn calls_go_through_tls_plain_compressed_and_large() {
 
 // docs/specs/stock-transport-tls AC-4
 #[test]
-fn every_request_names_the_cluster() {
+fn every_request_names_the_cluster_and_its_own_node_as_origin() {
     let (ca, s, m) = nodes();
     let budget = budget();
     let server = server(&budget, tls(&ca, &s, &["CN=node-*"], true));
@@ -224,9 +228,12 @@ fn every_request_names_the_cluster() {
     let answer = send(&client, &server, "test:cluster", b"", false).unwrap();
     let mut input = Input::new(&answer);
     assert_eq!(input.string("cluster").unwrap(), CLUSTER);
+    // Without it, the plugin refuses a request carrying no user, as a mapping
+    // update is: "No user found for indices:admin/mapping/auto_put".
+    assert_eq!(input.string("origin").unwrap(), "LOCAL");
     assert_eq!(
         input.vint("headers").unwrap(),
-        1,
+        2,
         "no other plugin header is sent"
     );
 }

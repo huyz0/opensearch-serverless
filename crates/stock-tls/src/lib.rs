@@ -42,6 +42,12 @@ pub use nodes::NodeNames;
 /// The header naming the sender's cluster on every request between nodes.
 pub const REMOTE_CLUSTER_HEADER: &str = "_opendistro_security_remotecn";
 
+/// The header saying a request between nodes began on the sending node
+/// itself, with no user: the plugin lets such a request through from a node
+/// it trusts. A Java node adds it, set to `LOCAL`, to every request that has
+/// no origin yet; every request a member sends is its own.
+pub const ORIGIN_HEADER: &str = "_opendistro_security_origin_header";
+
 /// The node OID the plugin looks for when `plugins.security.cert.oid` is not set.
 pub const DEFAULT_NODE_OID: &str = "1.2.3.4.5.5";
 
@@ -89,8 +95,11 @@ impl StockTls {
             nodes: NodeNames::new(&settings.nodes_dn)?,
             // ALLOC: once at start.
             node_oid: settings.node_oid.clone(),
-            // ALLOC: one header, once at start.
-            headers: vec![(REMOTE_CLUSTER_HEADER.to_owned(), settings.cluster.clone())],
+            // ALLOC: two headers, once at start.
+            headers: vec![
+                (REMOTE_CLUSTER_HEADER.to_owned(), settings.cluster.clone()),
+                (ORIGIN_HEADER.to_owned(), "LOCAL".to_owned()),
+            ],
         })
     }
 
