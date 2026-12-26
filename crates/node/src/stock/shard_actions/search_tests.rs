@@ -138,7 +138,7 @@ fn a_recorded_query_phase_reaches_the_reader_and_answers_a_top_by_position() {
     let named: Vec<(i32, f32)> = docs.iter().map(|d| (d.doc, d.score)).collect();
     assert_eq!(named, vec![(0, 2.0), (1, 1.875), (2, 1.75)]);
     assert_eq!(result.service_time_ewma, -1);
-    assert!(result.request.is_none());
+    assert_eq!(result.request.as_ref(), Some(&asked), "the request echoed");
 }
 
 #[test]
@@ -226,12 +226,37 @@ fn a_search_of_one_shard_answers_query_and_fetch_at_once() {
         panic!("null");
     };
     assert_eq!((result.from, result.size), (1, 2));
+    assert_eq!(result.request.as_ref(), Some(&asked), "the request echoed");
     let TopHits::Scores(docs) = &result.top_docs.hits else {
         panic!();
     };
     assert_eq!(docs.len(), 3, "the top of the whole window");
     assert_eq!(ids(&both.fetch.hits), vec!["doc-1", "doc-2"], "after from");
     assert!(!free(&handlers, &both.fetch.context), "nothing was kept");
+}
+
+#[test]
+fn the_request_is_echoed_in_the_result_as_a_java_shard_echoes_it() {
+    // A Java coordinator stamps its network times on the request it reads
+    // back, and fails the shard with a null pointer when there is none.
+    let (_stub, handlers, asked) = setup(4);
+    let result = query(&handlers, &asked).expect("answered");
+    assert_eq!(result.request, Some(asked));
+    // Every query answer a Java shard sent in the recorded run carries it.
+    let set = super::broadcast_tests::live();
+    let mut answers = 0;
+    for frame in set.frames(QUERY, oss_testkit::stock_fixtures::Kind::Response) {
+        let bytes = super::broadcast_tests::message(&set, frame);
+        // A source this port does not read (another aggregation) is
+        // passed over.
+        let Ok(QuerySearchResult::Result(java)) = QuerySearchResult::read(&mut Input::new(&bytes))
+        else {
+            continue;
+        };
+        assert!(java.request.is_some(), "{}", frame.file);
+        answers += 1;
+    }
+    assert!(answers > 0, "no recorded query answer");
 }
 
 #[test]

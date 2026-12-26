@@ -29,6 +29,9 @@ struct HoldsAll {
     /// The allocation ids the request names, by shard, when `held` is
     /// `None`.
     named: Vec<(ShardId, String)>,
+    /// A copy whose engine answers it is not held, though the ledger lists
+    /// it.
+    gone: Option<ShardId>,
 }
 
 impl HoldsAll {
@@ -41,6 +44,7 @@ impl HoldsAll {
                 .iter()
                 .map(|(s, r)| (s.clone(), r.allocation_id.as_ref().unwrap().id.clone()))
                 .collect(),
+            gone: None,
         }
     }
 }
@@ -74,6 +78,9 @@ impl Shards for HoldsAll {
     ) -> Result<CommonStats, RemoteException> {
         if self.refuse {
             return NoRefusal.stats(shard, flags);
+        }
+        if self.gone.as_ref() == Some(shard) {
+            return Err(super::refuse::not_held(shard));
         }
         let mut stats = CommonStats::for_flags(flags);
         if let Some(docs) = stats.docs.as_mut() {
@@ -260,6 +267,29 @@ fn copies_not_held_here_are_left_out_as_java_leaves_out_unavailable_ones() {
     out.vint(1).unwrap();
     head.extend(result_head(&copies[1].0, &copies[1].1));
     assert!(ours.starts_with(&head), "the second copy's result");
+}
+
+#[test]
+fn a_copy_its_engine_no_longer_holds_is_left_out_beside_one_answered() {
+    let set = live();
+    let request = set
+        .frames(STATS_NODE, Kind::Request)
+        .find(|r| asked(&message(&set, r)).1.len() > 1)
+        .expect("a node request naming several copies");
+    let bytes = message(&set, request);
+    let (_, copies, node) = asked(&bytes);
+    let total = i32::try_from(copies.len()).unwrap();
+    let mut engines = HoldsAll::every(&copies, 7, false);
+    engines.gone = Some(copies[0].0.clone());
+    let ours = call(&handlers(Arc::new(engines)), STATS_NODE, &bytes).expect("answered");
+    assert_eq!(counts(&ours), (node.clone(), total, total - 1));
+    let mut head = Vec::new();
+    let mut out = Output::new(&mut head, 1 << 20);
+    out.string(&node).unwrap();
+    out.vint(total).unwrap();
+    out.vint(total - 1).unwrap();
+    head.extend(result_head(&copies[1].0, &copies[1].1));
+    assert!(ours.starts_with(&head), "the second copy answered first");
 }
 
 #[test]
