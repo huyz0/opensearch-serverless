@@ -112,17 +112,10 @@ pub(crate) fn shard_not_available(e: &RemoteException) -> bool {
     matches!(e.root().kind, Some(ExceptionKind::OpenSearch(id)) if SHARD_NOT_AVAILABLE.contains(&id))
 }
 
-/// `NodeClosedException`'s registry id.
-const NODE_CLOSED: i32 = 9;
 /// `UnavailableShardsException`'s registry id.
 const UNAVAILABLE_SHARDS: i32 = 131;
 /// The stream's key for `OpenSearchRejectedExecutionException`.
 const REJECTED: i32 = 18;
-
-/// `NodeClosedException`, which a coordinator retries on its next state.
-pub(crate) fn node_closed(message: String) -> RemoteException {
-    exception(ExceptionKind::OpenSearch(NODE_CLOSED), message)
-}
 
 /// `UnavailableShardsException`, a shard's request that found no primary
 /// before its timeout.

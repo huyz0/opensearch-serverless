@@ -97,7 +97,7 @@ impl Hop {
 /// wherever that state puts it.
 pub(crate) fn closed(shard: &ShardId) -> RemoteException {
     // ALLOC: one message a refused hop.
-    refuse::node_closed(format!(
+    refuse::retry_after_next_state(format!(
         "this node holds no primary of [{}][{}] in the state it settled; retry on the next state",
         shard.index.name, shard.id
     ))
