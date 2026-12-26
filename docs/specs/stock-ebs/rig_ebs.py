@@ -12,22 +12,30 @@ zone, so whichever member is promoted writes on. It checks, printing each
 step:
 
 - an `ebs` index created through a Java node (one shard, `0-all`,
-  `delayed_timeout: 0`) goes green with every copy on the members;
+  `delayed_timeout: 0`, refreshed only by the rig) goes green with every
+  copy on the members;
 - writes acknowledged through a Java node are all found by get and counted
   by a search through a Java node;
 - the member holding the primary is killed (SIGKILL) after writes it
-  acknowledged and never published: Java promotes another member, every
-  acknowledged write is found and counted, and the new primary takes writes;
+  acknowledged and, as the count shows, never published: Java promotes
+  another member, which takes writes within 15 s, and every acknowledged
+  write is found and counted;
 - the killed member, started again on the same disk and name, rejoins and
-  gets its copy back without reopening its old epochs (the index goes green);
-- a member holding a replica is killed: writes go on, and every acknowledged
-  write is found and counted.
+  gets its copy back (the index goes green);
+- the member then holding the primary is killed, which may promote the
+  restarted member: the same checks;
+- a member holding a replica is killed, in a zone that keeps another live
+  member: the same checks.
+
+Writes refused are sent again (the ids are fixed, so a resend overwrites,
+and only acknowledged ids are checked); each phase prints how long its
+writes took and how many were refused.
 
 Not run yet: a graceful stop (SIGTERM) of the member holding the primary,
 which leaves the next primary unable to open (docs/specs/stock-ebs, gaps).
 
-The index is deleted and the members stopped at the end; `rig.py down`
-stops the rest.
+On a pass the index is deleted (on a failure it is left to look at); the
+members are stopped at the end either way, and `rig.py down` stops the rest.
 """
 import argparse
 import atexit
@@ -55,6 +63,8 @@ MEMBERS = {
     "rust-5": (19314, "az3"),
 }
 JAVA = [cluster.HTTP_BASE + i for i in range(3)]
+# The longest writes may be refused after a promotion or a holder's loss.
+PROMOTED_S = 15
 
 
 def fail(why):
@@ -67,6 +77,8 @@ def step(what):
 
 
 def call(method, path, body=None, ok=(200, 201)):
+    """Asks the Java nodes in turn until one answers; resending a bulk to the
+    next is safe, since every write names its id."""
     for p in JAVA:
         try:
             status, answer = cluster.http(method, path, body, port=p)
@@ -170,11 +182,13 @@ def write(n0, n):
     return acked, failed
 
 
-def write_all(n0, n, deadline_s=60):
-    """Writes ids n0..n0+n, trying the ones refused again (a promotion may
-    still be settling) until every one is acknowledged."""
+def write_all(n0, n, bound_s):
+    """Writes ids n0..n0+n, sending the ones refused again (a promotion may
+    still be settling; the ids are fixed, so a resend overwrites) until every
+    one is acknowledged, and fails past `bound_s`. Only acknowledged ids are
+    returned, so a resend never hides a lost write."""
     todo = list(range(n0, n0 + n))
-    acked, end, refused = [], time.monotonic() + deadline_s, 0
+    acked, began, refused = [], time.monotonic(), 0
     while todo:
         lines = []
         for i in todo:
@@ -186,12 +200,12 @@ def write_all(n0, n, deadline_s=60):
         failed = [it["index"] for it in answer["items"] if it["index"]["_id"] not in done]
         todo = [i for i in todo if str(i) not in done]
         refused += len(todo)
-        if todo and time.monotonic() > end:
-            fail(f"writes still refused after {deadline_s} s: {len(todo)}, {failed[:2]}")
+        if todo and time.monotonic() - began > bound_s:
+            fail(f"writes still refused after {bound_s} s: {len(todo)}, {failed[:2]}")
         if todo:
             time.sleep(1)
-    if refused:
-        print(f"   ({refused} writes refused and sent again)", flush=True)
+    took = time.monotonic() - began
+    print(f"   {n} writes acknowledged in {took:.1f} s ({refused} refused and sent again)", flush=True)
     return acked
 
 
@@ -278,7 +292,9 @@ def run(binary, docs, log_dir):
             "number_of_shards": 1, "auto_expand_replicas": "0-all",
             "index.unassigned.node_left.delayed_timeout": "0",
             "index.routing.allocation.require.oss_storage_ebs": "true",
-            "index.refresh_interval": "1s",
+            # Published only by the rig's refreshes, so writes acknowledged
+            # and never published can be shown before the writer's kill.
+            "index.refresh_interval": "-1",
         },
         "mappings": {"properties": {"n": {"type": "long"}, "k": {"type": "keyword"}}},
     })
@@ -289,22 +305,28 @@ def run(binary, docs, log_dir):
         fail(f"copies not on the members: {placed}")
     step(f"{INDEX} green on the members: {[(r['prirep'], r['node']) for r in placed]}")
 
-    acked = write_all(0, docs)
+    # Members started together refuse writes until each has read the
+    # others' leases (spec, gaps): up to a refresh period.
+    acked = write_all(0, docs, 60)
     check_all(acked, "through a Java node")
 
     writer = primary()
+    published = counted(len(acked))
     more, failed = write(docs, docs // 2)
     if failed:
         fail(f"writes before the kill failed: {failed[:3]}")
+    unrefreshed = call("GET", f"/{INDEX}/_count")["count"]
+    if unrefreshed != published:
+        fail(f"the last writes were published before the kill: count {unrefreshed}, not {published}")
     acked += more
     members[writer].kill()
     killed_at = time.monotonic()
-    step(f"killed the writer {writer} after {len(acked)} acknowledged writes, the last {len(more)} just before")
+    step(f"killed the writer {writer} after {len(acked)} acknowledged writes, "
+         f"the last {len(more)} unpublished (count {unrefreshed})")
     promoted = wait("a promoted primary", lambda: (p := primary()) and p != writer and p, 120)
     step(f"{promoted} holds the primary {time.monotonic() - killed_at:.1f} s after the kill")
+    acked += write_all(10 * docs, docs // 2, PROMOTED_S)
     check_all(acked, "after the writer's kill")
-    acked += write_all(10 * docs, docs // 2)
-    step(f"{promoted} takes writes after the kill ({len(acked)} acknowledged)")
 
     members[writer].start()
     wait(f"{writer} back in _cat/nodes", lambda: writer in nodes(), 90)
@@ -314,13 +336,30 @@ def run(binary, docs, log_dir):
          f"{[(r['prirep'], r['node']) for r in shards()]}")
     check_all(acked, f"after {writer} restarted")
 
-    holder = next(r["node"] for r in shards() if r["prirep"] == "r" and r["node"] != writer)
-    members[holder].kill()
-    step(f"killed the holder {holder}")
-    acked += write_all(20 * docs, docs // 2)
-    check_all(acked, f"after the holder {holder} was killed")
-    call("DELETE", f"/{INDEX}", ok=(200, 404))
+    # The restarted member may be the one promoted now: it must know its
+    # peers from its start.
+    restarted, writer = writer, primary()
+    members[writer].kill()
+    killed_at = time.monotonic()
+    promoted = wait("a promoted primary", lambda: (p := primary()) and p != writer and p, 120)
+    step(f"killed the writer {writer}; {promoted} holds the primary {time.monotonic() - killed_at:.1f} s after"
+         + (" (the restarted member)" if promoted == restarted else ""))
+    acked += write_all(20 * docs, docs // 2, PROMOTED_S)
+    check_all(acked, f"after the writer {writer} was killed")
 
+    # A holder in a zone that keeps another live member, so every zone
+    # still has one.
+    alive = [n for n, m in members.items() if m.proc.poll() is None]
+    zone = {n: MEMBERS[n][1] for n in alive}
+    holders = [r["node"] for r in shards() if r["prirep"] == "r" and r["node"] in alive
+               and sum(zone[o] == zone[r["node"]] for o in alive) > 1]
+    if not holders:
+        fail(f"no holder to kill that keeps every zone: {shards()}")
+    members[holders[0]].kill()
+    step(f"killed the holder {holders[0]}")
+    acked += write_all(30 * docs, docs // 2, PROMOTED_S)
+    check_all(acked, f"after the holder {holders[0]} was killed")
+    call("DELETE", f"/{INDEX}", ok=(200, 404))
 
 def main():
     parser = argparse.ArgumentParser()

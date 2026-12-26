@@ -57,7 +57,7 @@ fn stored(bucket: &Bucket) -> (NodeLease, u64) {
 }
 
 #[test]
-fn a_bucket_enrols_the_members_lease_and_writes_nothing_else() {
+fn a_bucket_enrols_the_members_lease_and_writes_only_its_registers() {
     let store = emulator();
     let bucket = open(&store);
     let (lease, _) = stored(&bucket);
@@ -216,6 +216,7 @@ fn a_later_members_open_reads_the_record_once_and_writes_it_never() {
         "the first open records"
     );
     let gets = store.meter().count(oss_blob::S3Op::Get);
+    let puts = store.meter().count(oss_blob::S3Op::Put);
     let _second = over(&store, member_config("member-2", None), "e2");
     assert_eq!(
         register.read(&mut buf).unwrap().generation,
@@ -224,8 +225,10 @@ fn a_later_members_open_reads_the_record_once_and_writes_it_never() {
     );
     // The second open: the register once, the three reads an open made
     // before the record (its lease's epochs and the leases' index), and the
-    // fleet read (AC-13).
+    // fleet read (AC-13): the index, the digest and both listed leases.
     assert_eq!(store.meter().count(oss_blob::S3Op::Get) - gets, 8);
+    // Its writes: the lease, the index listing it and the digest.
+    assert_eq!(store.meter().count(oss_blob::S3Op::Put) - puts, 3);
 }
 
 // docs/specs/stock-ebs AC-13
