@@ -10,7 +10,12 @@ use ureq::http;
 
 #[path = "relay_agent.rs"]
 mod agent;
-pub(crate) use agent::{agent, agent_over};
+pub(crate) use agent::agent;
+#[allow(
+    unused_imports,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
+pub(crate) use agent::agent_over;
 
 /// The bytes copied from an upstream's answer at a time.
 pub(crate) const CHUNK: usize = 16 << 10;
