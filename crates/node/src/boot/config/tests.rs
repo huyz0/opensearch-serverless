@@ -202,27 +202,6 @@ fn the_secret_is_not_printed() {
 }
 
 #[test]
-fn the_pools_fit_and_every_pool_is_given_bytes() {
-    use oss_mem::Pool;
-    let c = NodeConfig::from_lookup(lookup(FS)).expect("valid");
-    let b = c.budget().expect("fits");
-    let sum: usize = Pool::ALL.iter().map(|p| b.pool(*p)).sum();
-    assert!(sum <= c.memory_bytes);
-    assert!(
-        Pool::ALL
-            .iter()
-            .filter(|p| **p != Pool::Extensions && **p != Pool::Models)
-            .all(|p| b.pool(*p) > 0)
-    );
-    assert_eq!(
-        b.pool(Pool::Extensions),
-        0,
-        "no extensions pool unless asked"
-    );
-    assert_eq!(b.pool(Pool::OpenIndexes), c.memory_bytes / 100 * 20);
-}
-
-#[test]
 fn the_janitor_deletes_unless_the_variable_makes_it_a_dry_run() {
     let live = NodeConfig::from_lookup(lookup(FS)).expect("valid");
     assert!(!live.janitor_dry_run);
@@ -490,6 +469,7 @@ fn tenant_tier_budgets_default_to_twenty_two_hundred_and_two_thousand() {
         assert!(e.contains(needle), "{e} lacks {needle}");
     }
 }
+mod budget;
 mod extensions;
 mod proactive;
 mod resident;

@@ -55,3 +55,4 @@ mod writer_publish_timer;
 mod writer_role;
 mod writer_staging;
 mod writer_takeover;
+mod writer_takeover_memory;

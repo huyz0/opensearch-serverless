@@ -34,7 +34,7 @@ pub(super) struct Rig {
     pub(super) clock: Arc<AtomicU64>,
 }
 
-fn rig(opener: bool) -> Rig {
+pub(super) fn rig(opener: bool) -> Rig {
     rig_with(opener, None)
 }
 
@@ -158,14 +158,14 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
     }
 }
 
-fn info(name: &str, uuid: &str) -> IndexInfo {
+pub(super) fn info(name: &str, uuid: &str) -> IndexInfo {
     IndexInfo {
         uuid: uuid.into(),
         ..super::writer_role::info(name, 1)
     }
 }
 
-fn create(r: &Rig, name: &str, uuid: &str) {
+pub(super) fn create(r: &Rig, name: &str, uuid: &str) {
     create_with(r, name, uuid, b"{}");
 }
 
@@ -183,7 +183,7 @@ pub(super) fn create_mapped(r: &Rig, name: &str, uuid: &str, settings: &[u8], ma
 }
 
 /// Writes one document to `index` shard 0 and answers the item.
-fn write(role: &WriterRole, index: &str, id: &str) -> ItemResult {
+pub(super) fn write(role: &WriterRole, index: &str, id: &str) -> ItemResult {
     write_doc(role, index, id, r#"{"n":1}"#)
 }
 
@@ -452,7 +452,7 @@ fn a_role_without_an_opener_says_the_shard_is_not_open() {
 }
 
 /// How many shards a pass published once the clock reads `now`.
-fn published_at(r: &Rig, now: u64) -> usize {
+pub(super) fn published_at(r: &Rig, now: u64) -> usize {
     r.clock.store(now, Ordering::SeqCst);
     r.role.publish_due().published
 }
@@ -489,3 +489,4 @@ fn an_indexs_refresh_interval_sets_how_long_its_shards_wait_to_publish() {
 
 mod cold_get;
 mod held;
+mod memory;

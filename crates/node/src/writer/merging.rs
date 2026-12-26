@@ -50,7 +50,8 @@ pub const MAX_MERGED_SEGMENT_MB: LongSetting = LongSetting::new(
     1024,
     Scope::Node,
     "The size in MiB past which a segment is not merged again, and so the most one merge writes; \
-     a merge reserves twice this from the open-indexes pool at most.",
+     a merge reserves twice this from the open-indexes pool at most (the writer-shards pool on a \
+     stock member, which holds the cap to a quarter of that pool).",
 );
 
 /// Every setting this module defines, for the node's registry.
@@ -132,9 +133,15 @@ impl MergeConfig {
 }
 
 /// What a node grants a shard that asks to merge: one merge at a time, and
-/// the bytes reserved from the open-indexes pool.
+/// the bytes reserved from the open-indexes pool, or held for merges
+/// already.
 pub(crate) struct NodeMergeGate {
     budget: MemoryBudget,
+    pool: Pool,
+    /// On a role that reserves its shards (ADR 0219): the bytes kept in
+    /// `writer_shards` for one merge, held from the start, so a merge never
+    /// competes with the shards' growth for them.
+    standing: Option<Reservation>,
     busy: Arc<AtomicBool>,
     skipped_for_permit: AtomicU64,
     skipped_for_memory: AtomicU64,
@@ -157,13 +164,26 @@ impl Drop for Held {
 }
 
 impl NodeMergeGate {
-    pub(crate) fn new(budget: MemoryBudget) -> Self {
+    /// A gate whose merges reserve from `pool` of `budget`.
+    pub(crate) fn in_pool(budget: MemoryBudget, pool: Pool) -> Self {
         Self {
             budget,
+            pool,
+            standing: None,
             busy: Arc::new(AtomicBool::new(false)),
             skipped_for_permit: AtomicU64::new(0),
             skipped_for_memory: AtomicU64::new(0),
             started: AtomicU64::new(0),
+        }
+    }
+
+    /// A gate whose merges run inside `standing`, held for them already:
+    /// one larger than it reserves the rest from the pool.
+    pub(crate) fn holding(budget: MemoryBudget, standing: Reservation) -> Self {
+        let pool = standing.pool();
+        Self {
+            standing: Some(standing),
+            ..Self::in_pool(budget, pool)
         }
     }
 
@@ -188,13 +208,28 @@ impl MergeGate for NodeMergeGate {
             return None;
         }
         let wanted = usize::try_from(bytes).unwrap_or(usize::MAX);
-        match self.budget.try_reserve(Pool::OpenIndexes, wanted) {
+        let reserved = match &self.standing {
+            Some(held) if wanted <= held.bytes() => Ok(None),
+            // Larger than what is held (an index whose merge also builds a
+            // native vector graph): the rest from the pool, when it has room.
+            Some(held) => self
+                .budget
+                .try_reserve(self.pool, wanted.saturating_sub(held.bytes()))
+                .map(Some)
+                .map_err(|_| ()),
+            None => self
+                .budget
+                .try_reserve(self.pool, wanted)
+                .map(Some)
+                .map_err(|_| ()),
+        };
+        match reserved {
             // ALLOC: one guard a merge.
             Ok(reserved) => {
                 self.started.fetch_add(1, Ordering::Relaxed);
                 Some(Box::new(Held {
                     busy: Arc::clone(&self.busy),
-                    reserved: Some(reserved),
+                    reserved,
                 }))
             }
             Err(_) => {
@@ -211,6 +246,23 @@ impl WriterRole {
     /// segments under `config`, drawing their memory from `budget`. Nothing
     /// changes when `config` is off.
     pub fn set_merging(&self, config: &MergeConfig, budget: &MemoryBudget) {
+        self.set_merging_with(
+            config,
+            NodeMergeGate::in_pool(budget.clone(), Pool::OpenIndexes),
+        );
+    }
+
+    /// As [`Self::set_merging`], with merges running inside `standing`.
+    pub(crate) fn set_merging_holding(
+        &self,
+        config: &MergeConfig,
+        budget: &MemoryBudget,
+        standing: Reservation,
+    ) {
+        self.set_merging_with(config, NodeMergeGate::holding(budget.clone(), standing));
+    }
+
+    fn set_merging_with(&self, config: &MergeConfig, gate: NodeMergeGate) {
         if !config.enabled {
             return;
         }
@@ -219,7 +271,8 @@ impl WriterRole {
             max_merge_at_once: config.max_merge_at_once,
             max_merged_segment_bytes: config.max_merged_segment_bytes,
         };
-        let gate = Arc::new(NodeMergeGate::new(budget.clone()));
+        // ALLOC: one gate a node.
+        let gate = Arc::new(gate);
         // A second call keeps the first.
         let _ = self.merging.set((settings, gate));
     }
@@ -320,157 +373,5 @@ impl WriterRole {
 }
 
 #[cfg(test)]
-mod tests {
-    use oss_mem::BudgetConfig;
-
-    use super::*;
-
-    fn budget(open_indexes: usize) -> MemoryBudget {
-        MemoryBudget::new(
-            &BudgetConfig::new(open_indexes.saturating_mul(2))
-                .with_pool(Pool::OpenIndexes, open_indexes)
-                .expect("fits"),
-        )
-    }
-
-    fn get<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
-        move |key| {
-            pairs
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, v)| (*v).to_owned())
-        }
-    }
-
-    // docs/specs/writer-segment-merge AC-4
-    #[test]
-    fn one_merge_runs_at_a_time_and_the_next_is_refused_not_waited_for() {
-        let gate = NodeMergeGate::new(budget(1 << 20));
-        let first = gate.try_start(1024).expect("granted");
-        assert!(gate.try_start(1024).is_none(), "a second is refused");
-        assert_eq!(gate.skipped(), (1, 0));
-        drop(first);
-        assert!(gate.try_start(1024).is_some(), "the permit came back");
-    }
-
-    // docs/specs/writer-segment-merge AC-4
-    #[test]
-    fn a_merge_the_pool_cannot_hold_is_refused_and_gives_the_permit_back() {
-        let gate = NodeMergeGate::new(budget(1024));
-        assert!(gate.try_start(1 << 20).is_none());
-        assert_eq!(gate.skipped(), (0, 1));
-        assert!(gate.try_start(512).is_some(), "the permit was not kept");
-    }
-
-    // docs/specs/writer-segment-merge AC-4
-    #[test]
-    fn the_reservation_is_given_back_when_the_guard_drops() {
-        let budget = budget(4096);
-        let gate = NodeMergeGate::new(budget.clone());
-        let held = gate.try_start(4096).expect("granted");
-        assert_eq!(budget.in_use(Pool::OpenIndexes), 4096);
-        drop(held);
-        assert_eq!(budget.in_use(Pool::OpenIndexes), 0);
-    }
-
-    // docs/specs/writer-segment-merge AC-5, AC-12
-    #[test]
-    fn merging_is_on_by_default_off_by_its_variable_and_each_bound_is_read_and_checked() {
-        let on = MergeConfig::read(&get(&[])).expect("defaults");
-        assert!(on.enabled);
-        assert_eq!(
-            MergeConfig {
-                enabled: false,
-                ..on
-            },
-            MergeConfig::off()
-        );
-        let off = MergeConfig::read(&get(&[("OSS_WRITER_MERGE", "false")])).expect("read");
-        assert_eq!(off, MergeConfig::off());
-        let on = MergeConfig::read(&get(&[
-            ("OSS_WRITER_MERGE", "true"),
-            ("OSS_WRITER_MERGE_SEGMENTS_PER_TIER", "4"),
-            ("OSS_WRITER_MERGE_AT_ONCE", "6"),
-            ("OSS_WRITER_MERGE_MAX_SEGMENT_MB", "16"),
-        ]))
-        .expect("read");
-        assert_eq!(
-            (on.enabled, on.segments_per_tier, on.max_merge_at_once),
-            (true, 4, 6)
-        );
-        assert_eq!(on.max_merged_segment_bytes, 16 << 20);
-        for (key, value) in [
-            ("OSS_WRITER_MERGE", "yes"),
-            ("OSS_WRITER_MERGE_SEGMENTS_PER_TIER", "1"),
-            ("OSS_WRITER_MERGE_AT_ONCE", "65"),
-            ("OSS_WRITER_MERGE_MAX_SEGMENT_MB", "0"),
-            ("OSS_WRITER_MERGE_MAX_SEGMENT_MB", "many"),
-        ] {
-            assert!(MergeConfig::read(&get(&[(key, value)])).is_err(), "{key}");
-        }
-    }
-
-    // docs/specs/index-merge-policy AC-1
-    #[test]
-    fn an_indexs_policy_takes_the_nodes_place_within_the_node_settings_bounds() {
-        let node = MergeSettings {
-            segments_per_tier: 8,
-            max_merge_at_once: 10,
-            max_merged_segment_bytes: 64 << 20,
-        };
-        let same = resolved(&node, IndexMergePolicy::default());
-        assert_eq!(
-            (
-                same.segments_per_tier,
-                same.max_merge_at_once,
-                same.max_merged_segment_bytes
-            ),
-            (8, 10, 64 << 20)
-        );
-        let own = resolved(
-            &node,
-            IndexMergePolicy {
-                segments_per_tier: Some(16),
-                max_merge_at_once: Some(12),
-                max_merged_segment_bytes: Some(16 << 20),
-            },
-        );
-        assert_eq!(
-            (
-                own.segments_per_tier,
-                own.max_merge_at_once,
-                own.max_merged_segment_bytes
-            ),
-            (16, 12, 16 << 20)
-        );
-        // An index lowers the node's merged-segment cap, never raises it.
-        let above = IndexMergePolicy {
-            max_merged_segment_bytes: Some(256 << 20),
-            ..IndexMergePolicy::default()
-        };
-        assert_eq!(resolved(&node, above).max_merged_segment_bytes, 64 << 20);
-        // Stock takes a 5gb cap and 100 tiers; the node merges at its
-        // settings' bounds and its own merged-segment cap.
-        let past = resolved(
-            &node,
-            IndexMergePolicy {
-                segments_per_tier: Some(100),
-                max_merge_at_once: Some(1000),
-                max_merged_segment_bytes: Some(5 << 30),
-            },
-        );
-        assert_eq!(
-            (
-                past.segments_per_tier,
-                past.max_merge_at_once,
-                past.max_merged_segment_bytes
-            ),
-            (64, 64, 64 << 20)
-        );
-        let zero = IndexMergePolicy {
-            max_merged_segment_bytes: Some(0),
-            ..IndexMergePolicy::default()
-        };
-        assert_eq!(resolved(&node, zero).max_merged_segment_bytes, 1 << 20);
-    }
-}
+#[path = "merging_tests.rs"]
+mod tests;

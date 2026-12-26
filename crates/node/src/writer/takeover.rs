@@ -65,6 +65,9 @@ pub(super) struct Opening<'a> {
     pub(super) gc_deletes: Option<u64>,
     /// Its `index.context_aware.enabled`.
     pub(super) context_aware: Option<usize>,
+    /// The bytes of the files of known length the commit it restores
+    /// names: charged before they are read (ADR 0219).
+    pub(super) commit_bytes: u64,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -114,6 +117,7 @@ impl WriterRole {
                 format: Default::default(),
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
                 context_aware: None,
+                commit_bytes: 0,
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -163,6 +167,15 @@ impl WriterRole {
                 models.model(&id).map_err(|e| e.reason)?;
             }
         }
+        // ALLOC: one name a shard opened, for a refusal's message.
+        let what = format!("[{}][{shard}]", index.name);
+        let mut held = self.reserve_open(&what, opening.commit_bytes)?;
+        let mut charge = None;
+        let fill = |dir: &ByteBuffersDirectory| {
+            fill(dir)?;
+            charge = self.charge_filled(&what, held.take(), dir)?;
+            Ok(())
+        };
         let mut slot = ShardSlot::open(
             key,
             term,
@@ -178,6 +191,7 @@ impl WriterRole {
             self.merging_for_open(&index.name, &index.uuid),
             fill,
         )?;
+        slot.set_charge(charge);
         if index.quorum_logged {
             self.note_ebs(&index.uuid);
             slot.set_ebs();
@@ -189,6 +203,8 @@ impl WriterRole {
             slot.set_native_flush(Arc::clone(gate))?;
         }
         let done = settle(&mut slot)?;
+        // A replayed log flushed and may have merged past the charge.
+        slot.recharge_after_open();
         // After the log's writes replayed: the cluster held those already.
         self.gate_growth(&mut slot, index);
         self.names.insert(&index.uuid, &index.name);

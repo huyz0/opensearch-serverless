@@ -160,6 +160,9 @@ pub struct Config {
     pub hand_off: bool,
     /// Whether busy shards go to the node placement names.
     pub hand_back: bool,
+    /// Whether a shard reserves its memory before it opens, refused past the
+    /// `writer_shards` pool, rather than only being counted (ADR 0219).
+    pub reserve_shards: bool,
     /// Checkpoint age of staged commits; none writes each register.
     pub commit_checkpoint_millis: Option<u64>,
     /// How small segment blobs are packed; none writes a blob each.
@@ -311,6 +314,7 @@ impl Config {
             evict_after_millis: 60_000,
             hand_off: false,
             hand_back: false,
+            reserve_shards: false,
             commit_checkpoint_millis: None,
             commit_logged: crate::boot::Logged::Off,
             node_packs: None,

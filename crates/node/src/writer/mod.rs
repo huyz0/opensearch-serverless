@@ -31,6 +31,7 @@ mod janitor_timer;
 mod lease;
 mod limit;
 mod logged;
+mod memory;
 pub(crate) mod merging;
 #[cfg(feature = "reader")]
 mod percolator_check;

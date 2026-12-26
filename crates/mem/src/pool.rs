@@ -33,11 +33,14 @@ pub enum Pool {
     /// model's centroids and codebooks once, shared by every index that maps
     /// it; carved from the page cache.
     KnnModels,
+    /// What a writer keeps resident for the shards it holds open: each
+    /// shard's restored commit and the files it flushes and merges.
+    WriterShards,
 }
 
 impl Pool {
     /// Every pool, in a fixed order.
-    pub const ALL: [Pool; 10] = [
+    pub const ALL: [Pool; 11] = [
         Pool::RequestBodies,
         Pool::QueryExecution,
         Pool::WriteBuffers,
@@ -48,6 +51,7 @@ impl Pool {
         Pool::Training,
         Pool::Models,
         Pool::KnnModels,
+        Pool::WriterShards,
     ];
 
     /// The pool's position in [`Pool::ALL`].
@@ -63,6 +67,7 @@ impl Pool {
             Pool::Training => 7,
             Pool::Models => 8,
             Pool::KnnModels => 9,
+            Pool::WriterShards => 10,
         }
     }
 
@@ -79,6 +84,7 @@ impl Pool {
             Pool::Training => "training",
             Pool::Models => "models",
             Pool::KnnModels => "knn_models",
+            Pool::WriterShards => "writer_shards",
         }
     }
 }

@@ -57,6 +57,15 @@ impl PoolCounter {
         }
     }
 
+    /// Adds `bytes` to the pool whatever its limit.
+    pub(crate) fn take_past_limit(&self, bytes: usize) {
+        let before = self.used.fetch_add(bytes, Ordering::AcqRel);
+        debug_assert!(
+            before.checked_add(bytes).is_some(),
+            "the pool's count overflowed"
+        );
+    }
+
     /// Returns `bytes` previously taken.
     pub(crate) fn give_back(&self, bytes: usize) {
         let before = self.used.fetch_sub(bytes, Ordering::AcqRel);
@@ -85,6 +94,14 @@ impl Reservation {
         })
     }
 
+    /// A reservation holding nothing of `counter`'s pool; never refused.
+    pub(crate) fn empty(counter: &Arc<PoolCounter>) -> Self {
+        Self {
+            counter: Arc::clone(counter),
+            bytes: 0,
+        }
+    }
+
     /// The pool this reservation is charged to.
     pub fn pool(&self) -> Pool {
         self.counter.pool
@@ -111,6 +128,22 @@ impl Reservation {
         Ok(())
     }
 
+    /// Sets the reservation to exactly `bytes`: releasing the difference
+    /// when smaller, and taking it when larger even past the pool's limit.
+    ///
+    /// Only for memory a path that must not fail has already allocated, as
+    /// a shard's flushed files: it counts what is held, it refuses nothing.
+    /// Every other path grows with [`Reservation::try_grow`] first.
+    pub fn charge_past_limit(&mut self, bytes: usize) {
+        if bytes < self.bytes {
+            self.shrink(self.bytes.saturating_sub(bytes));
+        } else {
+            let extra = bytes.saturating_sub(self.bytes);
+            self.counter.take_past_limit(extra);
+            self.bytes = bytes;
+        }
+    }
+
     /// Releases `bytes` of the reservation now, keeping the rest. Releases
     /// everything it holds when `bytes` is larger.
     pub fn shrink(&mut self, bytes: usize) {
@@ -129,6 +162,34 @@ impl Drop for Reservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_charge_past_the_limit_counts_what_is_held_and_refuses_nothing() {
+        let over = counter(100);
+        let mut first = Reservation::empty(&over);
+        first.charge_past_limit(150);
+        let mut second = Reservation::empty(&over);
+        assert_eq!(second.bytes(), 0, "an empty reservation over a full pool");
+        assert!(second.try_grow(1).is_err());
+        second.charge_past_limit(10);
+        assert_eq!(over.in_use(), 160);
+        drop((first, second));
+        assert_eq!(over.in_use(), 0);
+
+        let c = counter(100);
+        let mut r = Reservation::take(&c, 60).expect("fits");
+        r.charge_past_limit(150);
+        assert_eq!((r.bytes(), c.in_use()), (150, 150));
+        assert!(
+            Reservation::take(&c, 1).is_err(),
+            "past its limit, the pool grants nothing"
+        );
+        r.charge_past_limit(40);
+        assert_eq!((r.bytes(), c.in_use()), (40, 40));
+        assert!(Reservation::take(&c, 60).is_ok());
+        drop(r);
+        assert_eq!(c.in_use(), 0);
+    }
 
     fn counter(limit: usize) -> Arc<PoolCounter> {
         Arc::new(PoolCounter::new(Pool::WriteBuffers, limit))

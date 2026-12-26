@@ -75,6 +75,13 @@ impl MemoryBudget {
         Reservation::take(self.counter(pool), bytes)
     }
 
+    /// A reservation of `pool` holding nothing yet, whatever the pool holds:
+    /// for a path that grows it with [`Reservation::try_grow`] or charges it
+    /// with [`Reservation::charge_past_limit`] once it knows its bytes.
+    pub fn empty(&self, pool: Pool) -> Reservation {
+        Reservation::empty(self.counter(pool))
+    }
+
     /// The node total in bytes.
     pub fn total(&self) -> usize {
         self.total
@@ -202,6 +209,16 @@ mod tests {
         assert_eq!(b.limit(Pool::Transport), 0);
         assert!(b.try_reserve(Pool::Transport, 1).is_err());
         assert_eq!(b.total(), 1_000);
+    }
+
+    #[test]
+    fn an_empty_reservation_is_given_whatever_the_pool_holds() {
+        let b = budget();
+        let mut counted = b.empty(Pool::Transport);
+        counted.charge_past_limit(5);
+        let empty = b.empty(Pool::Transport);
+        assert_eq!((empty.pool(), empty.bytes()), (Pool::Transport, 0));
+        assert_eq!(b.in_use(Pool::Transport), 5);
     }
 
     #[test]
