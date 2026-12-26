@@ -14,8 +14,8 @@ use oss_format::{CommitManifest, ShardRef};
 use oss_blob::state::StateStore;
 
 use super::{
-    Member, Reads, RestoreError, Restored, SIZED_MOST, blobs_of, read_manifest, restore_value_as,
-    spread,
+    FileAt, Member, Reads, RestoreError, Restored, SIZED_MOST, blobs_of, read_manifest,
+    restore_files_as, restore_value_as, spread,
 };
 use crate::takeover::fanout::ReadFanout;
 
@@ -55,6 +55,39 @@ pub fn restore_value_fanned(
         term: manifest.term,
         generation,
     })
+}
+
+/// [`super::restore_files`] with reads fanned out as `fanout` allows. At a
+/// fan-out of 1, exactly [`super::restore_files`]: one span a blob.
+///
+/// # Errors
+///
+/// As [`super::restore`].
+pub fn restore_files_fanned(
+    store: &dyn BlobStore,
+    files: &[FileAt],
+    dir: &dyn Directory,
+    buf: &mut [u8],
+    fanout: &ReadFanout,
+) -> Result<(), RestoreError> {
+    if fanout.fanout() <= 1 {
+        return restore_files_as(store, files, dir, buf, Reads::Spans);
+    }
+    // ALLOC: one entry a blob named, one member a file.
+    let mut blobs: std::collections::BTreeMap<String, Vec<Member>> =
+        std::collections::BTreeMap::new();
+    for file in files {
+        // ALLOC: one key a blob, one name a file.
+        blobs.entry(file.key.clone()).or_default().push(Member {
+            name: file.name.clone(),
+            offset: file.offset,
+            length: Some(file.length),
+        });
+    }
+    for members in blobs.values_mut() {
+        members.sort_by_key(|m| m.offset);
+    }
+    fanned(store, blobs, dir, buf, fanout)
 }
 
 /// [`super::restore`] with reads fanned out as `fanout` allows.

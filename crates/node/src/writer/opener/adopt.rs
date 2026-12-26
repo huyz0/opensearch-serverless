@@ -11,7 +11,9 @@ use lucene_store::Directory;
 use oss_blob::BlobStore;
 use oss_format::{CommitManifest, ShardHead, ShardRef};
 use oss_writer::bulk::IndexInfo;
-use oss_writer::takeover::{FileAt, Reads, restore_files_as, restore_value_as};
+use oss_writer::takeover::{
+    FileAt, Reads, restore_files_as, restore_files_fanned, restore_value_as, restore_value_fanned,
+};
 
 use super::super::hibernate::Slept;
 use super::super::prepare::standby::Standby;
@@ -186,7 +188,9 @@ impl HeadOpener {
     /// standby's generation and adds at most [`WARM_FETCH_MAX_BYTES`];
     /// otherwise the whole commit is restored. With `local` (a shard on node
     /// disks, its commit kept there first) every file is read from those
-    /// local copies alone, one read a run of touching files.
+    /// local copies alone, one read a run of touching files; without it from
+    /// the bucket, large files in ranged parts several at once, as the
+    /// node's `serverless.writer.restore.read_fanout` allows.
     ///
     /// # Errors
     ///
@@ -220,11 +224,8 @@ impl HeadOpener {
         role.note_transfer_open(plan.is_some());
         // ALLOC: one buffer a shard opened, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let (store, reads) = match local {
-            Some(local) => (local, Reads::Runs),
-            None => (self.store.as_ref(), Reads::Spans),
-        };
         let adopt = Some((bytes.as_slice(), generation));
+        let fanout = self.fanout.as_ref();
         let fill = |dir: &lucene_store::ByteBuffersDirectory| {
             match (&plan, &transferred.standby) {
                 (Some((reuse, fetch)), Some(standby)) => {
@@ -236,17 +237,34 @@ impl HeadOpener {
                         dir.copy_from(&standby.dir, name, name)
                             .map_err(|e| e.to_string())?;
                     }
-                    restore_files_as(store, fetch, dir, &mut buf, reads)
+                    match local {
+                        // Local copies are read by runs, on this thread.
+                        Some(local) => restore_files_as(local, fetch, dir, &mut buf, Reads::Runs),
+                        None => {
+                            restore_files_fanned(self.store.as_ref(), fetch, dir, &mut buf, fanout)
+                        }
+                    }
                 }
-                _ => restore_value_as(
-                    store,
-                    &self.base,
-                    at,
-                    (&bytes, generation),
-                    dir,
-                    &mut buf,
-                    reads,
-                )
+                _ => match local {
+                    Some(local) => restore_value_as(
+                        local,
+                        &self.base,
+                        at,
+                        (&bytes, generation),
+                        dir,
+                        &mut buf,
+                        Reads::Runs,
+                    ),
+                    None => restore_value_fanned(
+                        self.store.as_ref(),
+                        &self.base,
+                        at,
+                        (&bytes, generation),
+                        dir,
+                        &mut buf,
+                        fanout,
+                    ),
+                }
                 .map(|_| ()),
             }
             .map_err(|e| e.to_string())

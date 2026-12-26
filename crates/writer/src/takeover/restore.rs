@@ -470,7 +470,7 @@ impl ChunkSink for Spread<'_> {
 
 mod pieces;
 
-pub use pieces::{PART, restore_fanned, restore_value_fanned};
+pub use pieces::{PART, restore_fanned, restore_files_fanned, restore_value_fanned};
 
 #[cfg(test)]
 mod tests;
