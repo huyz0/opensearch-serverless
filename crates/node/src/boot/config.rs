@@ -122,6 +122,8 @@ pub struct NodeConfig {
     pub evict_headroom_percent: u64,
     /// `OSS_WRITE_PIPELINE_DEPTH`: write groups of one shard that wait on the log together.
     pub write_pipeline_depth: u64,
+    /// `serverless.writer.restore.read_fanout`: reads a node's writer restores have in flight at once, 1 to 64, read from the register at start.
+    pub restore_read_fanout: u64,
     /// `serverless.activation.pinned_indexes`, split at commas.
     pub pinned_indexes: Vec<String>,
     /// `serverless.activation.hand_off.enabled`.
@@ -268,6 +270,15 @@ pub struct NodeConfig {
     pub refresh_visibility: &'static str,
     /// How often the node reads cluster state and swaps a digest with a peer.
     pub meta: meta_timing::MetaTiming,
+}
+
+impl NodeConfig {
+    /// The read fan-out every writer restore of this node shares.
+    #[must_use]
+    pub fn read_fanout(&self) -> std::sync::Arc<oss_writer::takeover::fanout::ReadFanout> {
+        let fanout = usize::try_from(self.restore_read_fanout).unwrap_or(1);
+        std::sync::Arc::new(oss_writer::takeover::fanout::ReadFanout::new(fanout))
+    }
 }
 
 mod budget;

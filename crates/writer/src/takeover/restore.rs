@@ -155,23 +155,35 @@ pub fn restore_value_as(
     reads: Reads,
 ) -> Result<Restored, RestoreError> {
     let manifest = CommitManifest::parse(value)?;
-    // ALLOC: one entry a blob of the commit, one member a file.
-    let mut blobs: BTreeMap<String, Vec<Member>> = BTreeMap::new();
-    for extent in shard.resolve(base, &manifest)? {
-        blobs.entry(extent.key).or_default().push(Member {
-            name: extent.name.into_owned(),
-            offset: extent.offset,
-            length: extent.length,
-        });
-    }
-    for (blob, mut members) in blobs {
-        members.sort_by_key(|m| m.offset);
+    for (blob, members) in blobs_of(base, shard, &manifest)? {
         spread_as(store, &blob, &members, dir, buf, reads)?;
     }
     Ok(Restored {
         term: manifest.term,
         generation,
     })
+}
+
+/// The files of `manifest`, by the blob they are in, each blob's in offset
+/// order.
+fn blobs_of(
+    base: &str,
+    shard: &ShardRef<'_>,
+    manifest: &CommitManifest,
+) -> Result<BTreeMap<String, Vec<Member>>, RestoreError> {
+    // ALLOC: one entry a blob of the commit, one member a file.
+    let mut blobs: BTreeMap<String, Vec<Member>> = BTreeMap::new();
+    for extent in shard.resolve(base, manifest)? {
+        blobs.entry(extent.key).or_default().push(Member {
+            name: extent.name.into_owned(),
+            offset: extent.offset,
+            length: extent.length,
+        });
+    }
+    for members in blobs.values_mut() {
+        members.sort_by_key(|m| m.offset);
+    }
+    Ok(blobs)
 }
 
 /// The largest file a restore allocates whole before reading it: past any
@@ -455,6 +467,10 @@ impl ChunkSink for Spread<'_> {
         Ok(())
     }
 }
+
+mod pieces;
+
+pub use pieces::{PART, restore_fanned, restore_value_fanned};
 
 #[cfg(test)]
 mod tests;

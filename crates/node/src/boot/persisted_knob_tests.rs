@@ -292,3 +292,27 @@ fn the_template_and_pipeline_switches_come_from_the_register_and_their_variables
     let warned = warnings(&env(&pairs), &held);
     assert_eq!(warned.len(), 2, "{warned:?}");
 }
+
+#[test]
+fn the_restore_read_fanout_is_read_from_the_register_at_start() {
+    let key = oss_writer::takeover::fanout::READ_FANOUT.key();
+    let pairs = [(key, "3")];
+    let five = held(&[(key, "5")]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &five)).expect("valid");
+    assert_eq!(
+        c.restore_read_fanout, 5,
+        "the register's 5, not the environment's 3"
+    );
+    assert_eq!(c.read_fanout().fanout(), 5);
+    let none = NodeConfig::from_lookup(over(env(&pairs), &held_none())).expect("valid");
+    assert_eq!(
+        none.restore_read_fanout, 16,
+        "the default, never the environment"
+    );
+    let refused = held(&[(key, "65")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &refused)).expect("valid");
+    assert_eq!(
+        c.restore_read_fanout, 16,
+        "a value the setting refuses takes the default"
+    );
+}

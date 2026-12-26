@@ -11,6 +11,7 @@
 mod adopt;
 mod checkpoint;
 mod engine;
+pub mod fanout;
 mod head;
 pub mod logged;
 mod predecessors;
@@ -22,6 +23,6 @@ pub use engine::ShardEngine;
 pub use head::{HeadWriters, Settled};
 pub use predecessors::{EpochReader, LogClass, Predecessors, PredecessorsFactory};
 pub use restore::{
-    FileAt, Reads, RestoreError, Restored, restore, restore_files, restore_files_as, restore_value,
-    restore_value_as,
+    FileAt, PART, Reads, RestoreError, Restored, restore, restore_fanned, restore_files,
+    restore_files_as, restore_value, restore_value_as, restore_value_fanned,
 };

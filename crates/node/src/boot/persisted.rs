@@ -25,7 +25,7 @@ pub use moved::moved;
 /// The settings read once at start by their own key, that no environment
 /// variable ever set.
 #[must_use]
-pub fn at_start() -> [&'static Setting; 9] {
+pub fn at_start() -> [&'static Setting; 10] {
     use crate::quorum_log_setting as quorum;
     [
         crate::copies_setting::PEER_READ_WORKERS.setting(),
@@ -37,6 +37,7 @@ pub fn at_start() -> [&'static Setting; 9] {
         quorum::REPLICA_QUEUE.setting(),
         quorum::REPLICA_MAX_BYTES.setting(),
         quorum::ENABLED.setting(),
+        oss_writer::takeover::fanout::READ_FANOUT.setting(),
     ]
 }
 

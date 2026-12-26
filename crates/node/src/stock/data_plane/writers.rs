@@ -141,7 +141,8 @@ impl Writers {
             READ_BUFFER,
         )
         .with_takeover(takeover)
-        .with_open_from_logged(config.commit_logged.opens());
+        .with_open_from_logged(config.commit_logged.opens())
+        .with_read_fanout(config.read_fanout());
         let primaries = Primaries::default();
         let opener = Gated {
             inner: opener,

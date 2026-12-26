@@ -161,3 +161,6 @@ src/log/committer/reopen.rs	new		whether a shard this process let go of may reop
 tests/it/registers_on_state.rs	new		commit register, takeover head writes and bucket registers on a state store
 src/publish/claim.rs	new		a take's claim of a gated shard's register: the published commit swapped back in under the taker's term
 tests/it/publish_claim.rs	new		a take's claim swaps the published commit in under its term after the gate kept it, fencing the old writer
+src/takeover/fanout.rs	new		the node-wide bound on a writer restore's reads in flight (serverless.writer.restore.read_fanout); no Java counterpart
+src/takeover/restore/pieces.rs	new		a restore reading large files in 16 MiB ranged parts, several at once, into sized in-memory files; the Java restores serially
+src/takeover/restore/pieces_tests.rs	new		the fanned restore's parts, spans, GET counts and failures, tests only
