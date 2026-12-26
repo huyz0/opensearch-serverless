@@ -119,8 +119,15 @@ fn the_rewritten_create_carries_the_marker_record_and_layout_and_nothing_serverl
         .expect("read")
         .expect("serverless");
     let out: Value =
-        serde_json::from_slice(&create.rewritten(Storage::Hybrid, "rec-1").expect("body"))
+        serde_json::from_slice(&create.body(Storage::Hybrid, "rec-1", false).expect("body"))
             .expect("json");
+    // The probe is the same create with the probe key.
+    let mut probe: Value =
+        serde_json::from_slice(&create.body(Storage::Hybrid, "rec-1", true).expect("probe"))
+            .expect("json");
+    let settings = probe["settings"].as_object_mut().expect("settings");
+    assert_eq!(settings.remove(super::PROBE_KEY), Some(json!(true)));
+    assert_eq!(probe, out);
     assert_eq!(out["mappings"], sent["mappings"]);
     assert_eq!(out["aliases"], sent["aliases"]);
     let settings = out["settings"].as_object().expect("settings");
@@ -280,24 +287,77 @@ fn a_create_that_cannot_be_served_is_refused_by_name_and_writes_nothing() {
 }
 
 #[test]
-fn a_member_without_storage_or_under_the_security_plugin_refuses_a_serverless_create() {
+fn a_member_without_storage_refuses_a_serverless_create() {
     let rig = member(None);
     let (status, text) = put(&rig, "/fresh-1", HYBRID.as_bytes());
     assert_eq!(status, 400);
     assert!(text.contains("serves no storage mode"), "{text}");
+    assert!(rig.forwarded.2.lock().expect("probes").is_empty());
+}
 
-    let records = Arc::new(Kept::default());
-    let rig = member(Some(Arc::clone(&records)));
-    known(&rig, true, true);
-    let (status, text) = put(&rig, "/fresh-1", HYBRID.as_bytes());
-    assert_eq!(status, 400);
-    assert!(text.contains("security plugin"), "{text}");
+#[test]
+fn a_create_is_authorized_by_java_before_its_record_is_written() {
+    // Under the security plugin, and before every Java node has said
+    // whether it runs it: Java judges the probe either way.
+    for (security, checked) in [(true, true), (false, false)] {
+        let records = Arc::new(Kept::default());
+        let rig = member(Some(Arc::clone(&records)));
+        known(&rig, security, checked);
+        let forbidden = r#"{"error":{"type":"security_exception"},"status":403}"#;
+        *rig.forwarded.3.lock().expect("answer") = Some((403, forbidden.to_owned()));
+        assert_eq!(
+            put(&rig, "/fresh-1", HYBRID.as_bytes()),
+            (403, forbidden.to_owned())
+        );
+        assert!(records.written.lock().expect("records").is_empty());
+        assert!(rig.forwarded.1.lock().expect("bodies").is_empty());
 
-    let rig = rig_with(false, Some(Arc::clone(&records) as Arc<dyn RecordStore>));
-    super::super::view::publish(&rig.committed, recorded(16));
-    known(&rig, false, false);
-    assert_eq!(put(&rig, "/fresh-1", HYBRID.as_bytes()).0, 503);
-    assert!(records.written.lock().expect("records").is_empty());
+        *rig.forwarded.3.lock().expect("answer") = None;
+        assert_eq!(put(&rig, "/fresh-1", HYBRID.as_bytes()).0, 200);
+        let written = records.written.lock().expect("records").clone();
+        assert_eq!(written.len(), 1);
+        let probes = rig.forwarded.2.lock().expect("probes").clone();
+        let probe: Value = serde_json::from_slice(&probes[1]).expect("json");
+        assert_eq!(probe["settings"][super::PROBE_KEY], json!(true));
+        // The probe names the record the create then names.
+        assert_eq!(probe["settings"][RECORD_KEY], json!(written[0].0));
+        let bodies = rig.forwarded.1.lock().expect("bodies").clone();
+        let create: Value = serde_json::from_slice(&bodies[0]).expect("json");
+        assert_eq!(create["settings"][RECORD_KEY], json!(written[0].0));
+        assert!(create["settings"].get(super::PROBE_KEY).is_none());
+    }
+}
+
+#[test]
+fn only_javas_refusal_of_the_probe_key_alone_passes() {
+    use super::super::tests::PROBE_REFUSED;
+    assert!(super::authorized(400, PROBE_REFUSED.as_bytes()));
+    assert!(!super::authorized(403, PROBE_REFUSED.as_bytes()));
+    let mut other: Value = serde_json::from_str(PROBE_REFUSED).expect("json");
+    other["error"]["suppressed"] = json!([{"type": "illegal_argument_exception"}]);
+    assert!(!super::authorized(400, &body(&other)));
+    for (key, value) in [
+        (
+            "reason",
+            json!("unknown setting [index.sort.x] please check"),
+        ),
+        ("type", json!("illegal_argument_exception")),
+    ] {
+        let mut other: Value = serde_json::from_str(PROBE_REFUSED).expect("json");
+        other["error"][key] = value;
+        assert!(!super::authorized(400, &body(&other)), "{key}");
+    }
+    let mut two: Value = serde_json::from_str(PROBE_REFUSED).expect("json");
+    let cause = two["error"]["root_cause"][0].clone();
+    two["error"]["root_cause"] = json!([cause.clone(), cause]);
+    assert!(!super::authorized(400, &body(&two)));
+    assert!(!super::authorized(400, b"Bad Request"));
+    // Java suggests a near key: still the probe key alone.
+    let near = PROBE_REFUSED.replace(
+        "please check that any required plugins are installed, or check the breaking changes documentation for removed settings",
+        "did you mean [index.x]?",
+    );
+    assert!(super::authorized(400, near.as_bytes()));
 }
 
 #[test]
@@ -404,19 +464,21 @@ fn a_stock_create_of_any_size_or_type_goes_on_unparsed() {
 }
 
 #[test]
-fn until_every_java_node_has_answered_a_serverless_create_waits_on_any_listener() {
+fn a_serverless_create_waits_for_a_state_and_refuses_a_dot_name() {
     let records = Arc::new(Kept::default());
-    let rig = rig_with(true, Some(Arc::clone(&records) as Arc<dyn RecordStore>));
-    super::super::view::publish(&rig.committed, recorded(16));
-    known(&rig, false, false);
-    assert_eq!(put(&rig, "/fresh-4", HYBRID.as_bytes()).0, 503);
-    // No state applied yet: a named 503 too.
+    // No state applied yet: a named 503.
     let rig = rig_with(true, Some(Arc::clone(&records) as Arc<dyn RecordStore>));
     known(&rig, false, true);
     let (status, text) = put(&rig, "/fresh-5", HYBRID.as_bytes());
     assert_eq!(status, 503, "{text}");
     assert!(text.contains("no cluster state"), "{text}");
+    // A name the security plugin may rename for a tenant.
+    let rig = member(Some(Arc::clone(&records)));
+    let (status, text) = put(&rig, "/.kibana", HYBRID.as_bytes());
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("starts with '.'"), "{text}");
     assert!(records.written.lock().expect("records").is_empty());
+    assert!(rig.forwarded.2.lock().expect("probes").is_empty());
 }
 
 fn put_chunked(rig: &Rig, path: &str, sent: &[u8]) -> (u16, String) {

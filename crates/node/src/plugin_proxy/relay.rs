@@ -103,7 +103,7 @@ pub(crate) fn send_after(
     (read, declared): (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
 ) -> Result<http::Response<ureq::Body>, Failed> {
-    let mut builder = head(base, req)?;
+    let mut builder = head(base, req, None)?;
     if let Some(n) = declared {
         builder = builder.header("content-length", n);
     }
@@ -139,16 +139,46 @@ pub(crate) fn send_bytes(
     req: &Request<'_>,
     body: &[u8],
 ) -> Result<http::Response<ureq::Body>, Failed> {
-    let request = head(base, req)?
+    let request = head(base, req, None)?
         .header("content-length", body.len())
         .body(body)
         .map_err(|e| Failed::Other(e.to_string()))?;
     agent.run(request).map_err(|e| classify(&e))
 }
 
-/// The request line and headers `req` is sent on with.
-fn head(base: &str, req: &Request<'_>) -> Result<http::request::Builder, Failed> {
-    let target = target(base, req.raw_path(), req.raw_query())?;
+/// As [`send_bytes`], for a request whose answer the caller reads rather
+/// than relays: `query` in place of the client's, and the answer asked as
+/// plain JSON (the client's `Accept` and `Accept-Encoding` dropped), so
+/// nothing the client sent shapes it.
+///
+/// # Errors
+///
+/// As [`send_bytes`].
+pub(crate) fn send_for_reading(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &Request<'_>,
+    query: &str,
+    body: &[u8],
+) -> Result<http::Response<ureq::Body>, Failed> {
+    let request = head(base, req, Some(query))?
+        .header("accept", "application/json")
+        .header("content-length", body.len())
+        .body(body)
+        .map_err(|e| Failed::Other(e.to_string()))?;
+    agent.run(request).map_err(|e| classify(&e))
+}
+
+/// The request line and headers `req` is sent on with, its query `query`
+/// or, with none, the client's. With a query of the caller's, the answer is
+/// read here: the client's `Accept` and `Accept-Encoding` are dropped too.
+fn head(
+    base: &str,
+    req: &Request<'_>,
+    query: Option<&str>,
+) -> Result<http::request::Builder, Failed> {
+    let own = query.is_none();
+    let target = target(base, req.raw_path(), query.unwrap_or(req.raw_query()))?;
     let mut builder = http::Request::builder()
         .method(req.method().as_str())
         .uri(target);
@@ -167,6 +197,7 @@ fn head(base: &str, req: &Request<'_>) -> Result<http::request::Builder, Failed>
             // The body goes on as it was read: a gzip or deflate body was
             // inflated on the way in.
             || lower == "content-encoding"
+            || (!own && (lower == "accept" || lower == "accept-encoding"))
         {
             continue;
         }
@@ -250,7 +281,72 @@ pub(crate) fn relay(
     resp: &mut Response<'_>,
     chunk: &mut [u8],
 ) -> Result<(), RestError> {
-    let (parts, mut body) = answer.into_parts();
+    let (parts, body) = answer.into_parts();
+    relay_after(&parts, &[], body.into_reader(), resp, chunk)
+}
+
+/// An answer's head and its first bytes, read by the caller to look at it.
+pub(crate) struct Peeked {
+    pub(crate) parts: http::response::Parts,
+    /// Its first bytes: all of it when within the bound asked, else the
+    /// bound and one byte more.
+    pub(crate) read: Vec<u8>,
+    /// Whether that is all of it.
+    pub(crate) whole: bool,
+    rest: ureq::BodyReader<'static>,
+}
+
+/// Reads at most `most` bytes of `answer`'s body, to look at before it is
+/// relayed or dropped.
+///
+/// # Errors
+///
+/// The upstream failing mid-answer.
+pub(crate) fn peek(answer: http::Response<ureq::Body>, most: usize) -> Result<Peeked, RestError> {
+    let (parts, body) = answer.into_parts();
+    let mut rest = body.into_reader();
+    let limit = most.saturating_add(1);
+    // ALLOC: at most `most` bytes and one more, the caller's bound, reserved by it.
+    let mut read = vec![0u8; limit];
+    let mut len = 0;
+    while len < limit {
+        let n = rest.read(&mut read[len..]).map_err(RestError::from)?;
+        if n == 0 {
+            break;
+        }
+        len = len.saturating_add(n);
+    }
+    read.truncate(len);
+    let whole = len <= most;
+    Ok(Peeked {
+        parts,
+        read,
+        whole,
+        rest,
+    })
+}
+
+/// Relays an answer the caller has peeked at: its head, the bytes read,
+/// then the rest.
+///
+/// # Errors
+///
+/// As [`relay`].
+pub(crate) fn relay_peeked(
+    peeked: Peeked,
+    resp: &mut Response<'_>,
+    chunk: &mut [u8],
+) -> Result<(), RestError> {
+    relay_after(&peeked.parts, &peeked.read, peeked.rest, resp, chunk)
+}
+
+fn relay_after(
+    parts: &http::response::Parts,
+    read: &[u8],
+    mut reader: impl Read,
+    resp: &mut Response<'_>,
+    chunk: &mut [u8],
+) -> Result<(), RestError> {
     let mut content_type = None;
     // ALLOC: one entry a header of the answer, bounded by the upstream's head limit.
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -296,7 +392,9 @@ pub(crate) fn relay(
         length,
         &slice,
     )?;
-    let mut reader = body.as_reader();
+    if !read.is_empty() {
+        out.write_all(read).map_err(RestError::from)?;
+    }
     loop {
         let n = reader.read(chunk).map_err(RestError::from)?;
         if n == 0 {

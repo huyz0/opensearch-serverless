@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use oss_rest::{Exception, Request, Response, RestError};
 
 use super::upstreams::Upstreams;
-use super::{Forward, Make, Waiters};
+use super::{Forward, Make, Prepare, Waiters};
 use crate::plugin_proxy::relay::{self, Failed};
 
 /// The wait for the answer's head and for each read after. A Java request
@@ -146,6 +146,103 @@ impl Forward for Relay {
             (relay::send_bytes(&self.agent, base, req, &body), true)
         })
     }
+
+    fn forward_probed(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        most: usize,
+        prepare: Prepare<'_>,
+    ) -> Result<(), RestError> {
+        let known = self.ready(req)?;
+        let _permit = self.in_flight.hold()?;
+        let over = |n: usize| u64::try_from(n).unwrap_or(u64::MAX) > known.max_body;
+        if over(most) {
+            return Err(RestError::too_large());
+        }
+        let super::Probed {
+            probe,
+            passed,
+            then,
+        } = prepare()?;
+        if over(probe.len()) {
+            return Err(RestError::too_large());
+        }
+        // ALLOC: one chunk buffer and the probe's answer read here, reserved first.
+        req.body()
+            .reserve(relay::CHUNK.saturating_add(PROBE_ANSWER).saturating_add(1))?;
+        let mut chunk = vec![0u8; relay::CHUNK];
+        let query = probe_query(req.raw_query());
+        let mut last = String::new();
+        for base in self.order(&known.bases) {
+            let answer = match relay::send_for_reading(&self.agent, base, req, &query, &probe) {
+                Ok(answer) => answer,
+                Err(Failed::Connect(e)) => {
+                    self.passed_over(base);
+                    last = e;
+                    continue;
+                }
+                Err(e) => return Err(failed(e)),
+            };
+            let peeked = relay::peek(answer, PROBE_ANSWER)?;
+            if !(peeked.whole && passed(peeked.parts.status.as_u16(), &peeked.read)) {
+                // Java's own refusal (401, 403, a bad setting...), as it gave it.
+                return relay::relay_peeked(peeked, resp, &mut chunk);
+            }
+            // Neither the probe nor its answer is held while the body is made.
+            drop((peeked, probe));
+            let body = then()?;
+            if over(body.len()) {
+                return Err(RestError::too_large());
+            }
+            // The node that judged the probe takes the request itself.
+            return match relay::send_bytes(&self.agent, base, req, &body) {
+                Ok(answer) => relay::relay(answer, resp, &mut chunk),
+                Err(Failed::Connect(e)) => Err(bad_gateway(&e)),
+                Err(e) => Err(failed(e)),
+            };
+        }
+        Err(unavailable(&format!(
+            "no Java node took the request: {last}"
+        )))
+    }
+}
+
+/// The most bytes of a probe's answer read to judge it: Java's refusal of
+/// an unknown setting is about 600 bytes; a larger answer is not that one.
+pub(crate) const PROBE_ANSWER: usize = 16 << 10;
+
+/// The query a probe is sent with: of the client's, only the wait for the
+/// manager, so nothing else (`filter_path`, `format`, `pretty`,
+/// `error_trace`) shapes the answer read here.
+fn probe_query(query: &str) -> String {
+    // ALLOC: at most the client's query, once a probe.
+    query
+        .split('&')
+        .filter(|pair| {
+            let key = pair.split('=').next().unwrap_or("");
+            key == "cluster_manager_timeout" || key == "master_timeout"
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// What a relay failure other than a connect answers.
+fn failed(e: Failed) -> RestError {
+    match e {
+        Failed::Connect(e) | Failed::Other(e) => bad_gateway(&e),
+        Failed::Target(e) => {
+            RestError::exception(400, Exception::new("illegal_argument_exception", e))
+        }
+        Failed::TooLarge => RestError::too_large(),
+        Failed::Timeout => RestError::exception(
+            504,
+            Exception::new(
+                "stock_forward_timeout_exception",
+                "the Java node did not answer in time",
+            ),
+        ),
+    }
 }
 
 impl Relay {
@@ -180,25 +277,7 @@ impl Relay {
                     self.passed_over(base);
                     last = e;
                 }
-                (Err(Failed::Connect(e) | Failed::Other(e)), _) => {
-                    return Err(bad_gateway(&e));
-                }
-                (Err(Failed::Target(e)), _) => {
-                    return Err(RestError::exception(
-                        400,
-                        Exception::new("illegal_argument_exception", e),
-                    ));
-                }
-                (Err(Failed::TooLarge), _) => return Err(RestError::too_large()),
-                (Err(Failed::Timeout), _) => {
-                    return Err(RestError::exception(
-                        504,
-                        Exception::new(
-                            "stock_forward_timeout_exception",
-                            "the Java node did not answer in time",
-                        ),
-                    ));
-                }
+                (Err(e), _) => return Err(failed(e)),
             }
         }
         Err(unavailable(&format!(
@@ -247,3 +326,7 @@ fn bad_gateway(why: &str) -> RestError {
 #[cfg(test)]
 #[path = "forward_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "probe_tests.rs"]
+mod probe_tests;

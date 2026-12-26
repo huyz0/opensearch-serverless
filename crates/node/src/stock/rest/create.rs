@@ -5,7 +5,7 @@
 //! a zero `delayed_timeout`, so the index's copies live on the Rust nodes
 //! serving its mode. Every other create goes on as sent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oss_rest::{Exception, Method, Request, RestError, decode_component};
 use serde_json::{Map, Value};
@@ -201,42 +201,61 @@ impl Create {
 
     /// The body sent to the Java node: settings flat, the serverless ones
     /// out, the mode's marker, `record` naming its settings record, and the
-    /// copies' layout in.
+    /// copies' layout in; a `probe` adds [`PROBE_KEY`], which Java refuses
+    /// only once it has authorized the create.
     ///
     /// # Errors
     ///
     /// The body not written, which cannot happen for a parsed one.
-    pub(crate) fn rewritten(
-        mut self,
+    pub(crate) fn body(
+        &self,
         storage: Storage,
         record: &str,
+        probe: bool,
     ) -> Result<Vec<u8>, RestError> {
-        let mut settings = Map::new();
-        for leaf in self.leaves {
+        let extra = [
+            (storage.marker(), Value::String("true".to_owned())),
+            (RECORD_KEY, Value::String(record.to_owned())),
+            (AUTO_EXPAND.0, Value::String(AUTO_EXPAND.1.to_owned())),
+            (DELAYED.0, Value::String(DELAYED.1.to_owned())),
+            (PROBE_KEY, Value::Bool(true)),
+        ];
+        let extra = if probe { &extra[..] } else { &extra[..4] };
+        // Borrowed, so neither the body's other keys nor its settings are
+        // copied: what a create holds stays its bytes, one parse and the
+        // body sent on, as HELD_PER_BYTE counts.
+        // ALLOC: one entry a setting, once a probe and once a create.
+        let mut settings: BTreeMap<&str, &Value> = BTreeMap::new();
+        for leaf in &self.leaves {
             if !leaf.key.starts_with(SERVERLESS_PREFIX)
                 && leaf.key != AUTO_EXPAND.0
                 && leaf.key != DELAYED.0
             {
-                settings.insert(leaf.given, leaf.value);
+                settings.insert(&leaf.given, &leaf.value);
             }
         }
-        for (key, value) in [
-            (storage.marker(), "true"),
-            (RECORD_KEY, record),
-            AUTO_EXPAND,
-            DELAYED,
-        ] {
-            settings.insert(key.to_owned(), Value::String(value.to_owned()));
+        for (key, value) in extra {
+            settings.insert(key, value);
         }
-        self.doc
-            .insert("settings".to_owned(), Value::Object(settings));
-        // ALLOC: the body sent on, about the size of the one read.
-        serde_json::to_vec(&Value::Object(self.doc)).map_err(|e| {
+        let failed = |e: serde_json::Error| {
             RestError::exception(
                 500,
                 Exception::new("stock_create_failed_exception", e.to_string()),
             )
-        })
+        };
+        // ALLOC: the body sent on, about the size of the one read.
+        let mut out = Vec::new();
+        out.push(b'{');
+        for (key, value) in &self.doc {
+            serde_json::to_writer(&mut out, key).map_err(failed)?;
+            out.push(b':');
+            serde_json::to_writer(&mut out, value).map_err(failed)?;
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\"settings\":");
+        serde_json::to_writer(&mut out, &settings).map_err(failed)?;
+        out.push(b'}');
+        Ok(out)
     }
 }
 
@@ -341,6 +360,43 @@ pub(crate) fn valid_name(name: &str) -> Result<(), RestError> {
             ),
         )),
     }
+}
+
+/// The setting a probe adds: Java refuses it as unknown, but only on the
+/// manager, after the node that took the probe authenticated the client and
+/// authorized the create (`TransportAction.execute` runs the security
+/// filter; `MetadataCreateIndexService.normalizeRequestSetting` validates
+/// the settings before any cluster-state task).
+pub(crate) const PROBE_KEY: &str = "index.serverless.authorize_only";
+
+/// Whether Java's answer to a probe says it authorized the create: a 400
+/// `settings_exception` whose reason is the probe key's unknown setting,
+/// and no other refusal (Java reports every failing key, the others as
+/// `suppressed`). Any other answer, a 401 or 403 above all, is Java's
+/// answer to the create.
+pub(crate) fn authorized(status: u16, body: &[u8]) -> bool {
+    if status != 400 {
+        return false;
+    }
+    // ALLOC: an answer of at most forward::PROBE_ANSWER bytes, once a create.
+    let Ok(answer) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let unknown = format!("unknown setting [{PROBE_KEY}]");
+    let only = |e: &Value| {
+        e["type"] == "settings_exception"
+            && e["reason"]
+                .as_str()
+                .is_some_and(|r| r.starts_with(&unknown))
+            && e.get("suppressed").is_none()
+            && e.get("caused_by").is_none()
+    };
+    let error = &answer["error"];
+    answer["status"] == 400
+        && only(error)
+        && error["root_cause"]
+            .as_array()
+            .is_some_and(|causes| causes.len() == 1 && only(&causes[0]))
 }
 
 /// A create refused, named.
