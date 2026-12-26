@@ -6,6 +6,7 @@ use oss_writer::bulk::{Kind, Planned};
 use oss_writer::index::Written;
 
 use super::Failure;
+use super::migrate::guard::Route;
 use super::slot::ShardSlot;
 
 /// What a group's apply left: an outcome an item, and a record for each the
@@ -24,8 +25,23 @@ pub(super) fn apply_group<'g>(slot: &mut ShardSlot, group: &'g [Planned<'g>]) ->
     let mut records: Vec<WalRecord<'_>> = Vec::with_capacity(group.len());
     let mut staged: Vec<usize> = Vec::with_capacity(group.len());
     slot.begin_group();
+    let guard = slot.diverted();
     for item in group {
         let a = &item.op.action;
+        match guard.as_ref().map(|g| g.route(a, &item.op.source)) {
+            Some(Route::Target) => {
+                outcomes.push(Err(Failure::Diverted));
+                continue;
+            }
+            Some(Route::Refuse) => {
+                outcomes.push(Err(Failure::Throttled(
+                    // ALLOC: error path; one message.
+                    "the index is migrating: read and write it through its alias again".to_owned(),
+                )));
+                continue;
+            }
+            Some(Route::Source | Route::SourceAndDelete) | None => {}
+        }
         let source = match std::str::from_utf8(&item.op.source) {
             Ok(s) => s,
             Err(_) if a.kind == Kind::Delete => "",

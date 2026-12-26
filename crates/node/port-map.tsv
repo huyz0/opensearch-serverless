@@ -1639,3 +1639,14 @@ src/writer/memory.rs	new		open writer shards charged to the writer_shards pool: 
 src/writer/memory_tests.rs	new		tests of the writer_shards charge, refusals and growth
 src/writer/opener/open_held.rs	new		opening a shard once its head is held: hand-over, restore or takeover, with the commit bytes to reserve
 src/writer/merging_tests.rs	new		tests of the node merge gate and merge settings
+src/writer/migrate/mod.rs	new		online index migration (ADR 0220), no Java counterpart: the Java shell has none and stock needs a plugin (AOSC)
+src/writer/migrate/settings.rs	new		the persisted serverless.migration.* settings of ADR 0220
+src/writer/migrate/subset.rs	new		the restricted subset query a migration copies, decided on one document as the index decides it; no Java counterpart
+src/writer/migrate/subset_tests.rs	new		tests of the subset query matcher
+src/writer/migrate/plan.rs	new		the subset rule: what a source document or tail record becomes in a migration target, versioned by sequence number
+src/writer/migrate/plan_tests.rs	new		tests of the subset rule
+src/writer/migrate/shard.rs	new		one source shard of a migration on its writer: pin, copy a commit through the subset rule, tail rounds until converged (ADR 0220 item 4)
+src/writer/migrate/sink.rs	new		writes a migration's target operations through the bulk path, retrying 429s
+src/writer/migrate/guard.rs	new		the source guard of ADR 0220 items 7 and 8: where a write to a cut-over source goes; no Java counterpart
+src/writer/migrate/guard_tests.rs	new		tests of the source guard's routing and registry
+src/writer/migrate/divert.rs	new		sends the writes a migration's source guard claimed to its target; no Java counterpart

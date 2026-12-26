@@ -111,6 +111,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "writer")]
         crate::writer::SPLIT_SETTINGS,
         #[cfg(feature = "writer")]
+        crate::writer::migrate::settings::SETTINGS,
+        #[cfg(feature = "writer")]
         oss_writer::log::settings::SETTINGS,
         #[cfg(feature = "writer")]
         oss_writer::takeover::fanout::SETTINGS,

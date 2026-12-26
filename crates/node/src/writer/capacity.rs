@@ -189,8 +189,12 @@ impl WriterRole {
         *lock(&self.counters.pinned) = names.into_iter().collect();
     }
 
-    /// Whether the shards of the index `uuid` stands for are pinned here.
+    /// Whether the shards of the index `uuid` stands for are pinned here, or
+    /// guarded by a migration that cut over.
     pub(super) fn pinned(&self, uuid: &str) -> bool {
+        if self.splits.guards.holds(uuid) {
+            return true;
+        }
         let pinned = lock(&self.counters.pinned);
         !pinned.is_empty()
             && self

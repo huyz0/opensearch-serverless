@@ -72,6 +72,9 @@ impl Target for RoleTarget<'_> {
             Some(Err(
                 Failure::Unavailable(reason) | Failure::Throttled(reason) | Failure::Moved(reason),
             )) => Err(Refused::Conflict(reason)),
+            Some(Err(Failure::Diverted)) => Err(Refused::Conflict(
+                "the index is migrating: write through its alias again".to_owned(),
+            )),
             None => Err(Refused::Conflict("no outcome".to_owned())),
         }
     }

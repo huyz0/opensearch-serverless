@@ -57,10 +57,9 @@ impl From<TakeoverError> for TailError {
 
 /// Hands each of `shard`'s records in `held` (epoch to runs, from
 /// `held_runs`) that landed after `after` and whose sequence number is
-/// above `through` (the build commit's checkpoint) to `each`, with the half
-/// of `split` its routing (else its id) names, in log order. Returns the
-/// last slot of `held` past `after`, or `after` when there is none: where
-/// the next read starts.
+/// above `through` (the commit's checkpoint) to `each`, in log order,
+/// deletions included. Returns the last slot of `held` past `after`, or
+/// `after` when there is none: where the next read starts.
 ///
 /// `own` is a reader of this node's log made for this read: it keeps the
 /// headers it reads, at most the pin's blob bound of them, until dropped.
@@ -71,16 +70,14 @@ impl From<TakeoverError> for TailError {
 ///
 /// # Errors
 ///
-/// A log read failing, a record routing to neither half, or `each`
-/// refusing one; the read stops there.
-pub fn read_tail(
+/// A log read failing, or `each` refusing a record; the read stops there.
+pub fn read_shard_tail(
     own: &NodeLogTakeover,
     held: &BTreeMap<u64, Vec<OrdinalRange>>,
     shard: &ShardKey,
     after: Option<Position>,
     through: i64,
-    split: &Split,
-    mut each: impl FnMut(Half, WalRecord<'_>) -> Result<(), String>,
+    mut each: impl FnMut(WalRecord<'_>) -> Result<(), TailError>,
 ) -> Result<Option<Position>, TailError> {
     let mut end = after;
     for (&epoch, runs) in held.range(after.map_or(0, |a| a.epoch)..) {
@@ -96,16 +93,7 @@ pub fn read_tail(
             if record.has_sequence_identity() && record.seq_no() <= through {
                 return Ok(());
             }
-            let hash = routing_hash(record.routing().unwrap_or(record.id()));
-            let half = if split.left.covers(hash) {
-                Half::Left
-            } else if split.right.covers(hash) {
-                Half::Right
-            } else {
-                // ALLOC: error path; one id.
-                return Err(TailError::Outside(record.id().to_owned()));
-            };
-            each(half, record).map_err(TailError::Refused)
+            each(record)
         })?;
         end = Some(Position {
             epoch,
@@ -113,4 +101,37 @@ pub fn read_tail(
         });
     }
     Ok(end)
+}
+
+/// Hands each of `shard`'s records in `held` (epoch to runs, from
+/// `held_runs`) that landed after `after` and whose sequence number is
+/// above `through` (the build commit's checkpoint) to `each`, with the half
+/// of `split` its routing (else its id) names, in log order, as
+/// [`read_shard_tail`] reads them.
+///
+/// # Errors
+///
+/// A log read failing, a record routing to neither half, or `each`
+/// refusing one; the read stops there.
+pub fn read_tail(
+    own: &NodeLogTakeover,
+    held: &BTreeMap<u64, Vec<OrdinalRange>>,
+    shard: &ShardKey,
+    after: Option<Position>,
+    through: i64,
+    split: &Split,
+    mut each: impl FnMut(Half, WalRecord<'_>) -> Result<(), String>,
+) -> Result<Option<Position>, TailError> {
+    read_shard_tail(own, held, shard, after, through, |record| {
+        let hash = routing_hash(record.routing().unwrap_or(record.id()));
+        let half = if split.left.covers(hash) {
+            Half::Left
+        } else if split.right.covers(hash) {
+            Half::Right
+        } else {
+            // ALLOC: error path; one id.
+            return Err(TailError::Outside(record.id().to_owned()));
+        };
+        each(half, record).map_err(TailError::Refused)
+    })
 }

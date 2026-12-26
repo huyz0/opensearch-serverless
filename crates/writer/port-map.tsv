@@ -164,3 +164,4 @@ tests/it/publish_claim.rs	new		a take's claim swaps the published commit in unde
 src/takeover/fanout.rs	new		the node-wide bound on a writer restore's reads in flight (serverless.writer.restore.read_fanout); no Java counterpart
 src/takeover/restore/pieces.rs	new		a restore reading large files in 16 MiB ranged parts, several at once, into sized in-memory files; the Java restores serially
 src/takeover/restore/pieces_tests.rs	new		the fanned restore's parts, spans, GET counts and failures, tests only
+src/index/scan.rs	new		a pass over a commit's live root documents (id, routing, source, seq_no) for an index migration (ADR 0220); stock has none, AOSC reads an Engine.Searcher

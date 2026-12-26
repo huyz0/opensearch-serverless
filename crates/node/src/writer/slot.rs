@@ -35,6 +35,8 @@ pub(super) struct ShardSlot {
     /// Handed back to the node placement now names: every later write to
     /// it goes there instead.
     moved_to: Option<String>,
+    /// A cut-over migration's guard: writes it claims go to its target.
+    diverted: Option<Arc<super::migrate::guard::Guard>>,
     /// Closed by hibernation: the engine's memory is freed and every write
     /// it took is in a published commit.
     asleep: bool,
@@ -149,6 +151,7 @@ impl ShardSlot {
             term,
             released: false,
             moved_to: None,
+            diverted: None,
             asleep: false,
             used_at: super::now_millis(),
             pipeline: Arc::default(),
@@ -190,6 +193,16 @@ impl ShardSlot {
     pub(super) fn move_to(&mut self, node: String) {
         self.released = true;
         self.moved_to = Some(node);
+    }
+
+    /// Sends the writes `guard` claims to its target from now on.
+    pub(super) fn divert(&mut self, guard: Arc<super::migrate::guard::Guard>) {
+        self.diverted = Some(guard);
+    }
+
+    /// The migration guard of the slot, while its window is open.
+    pub(super) fn diverted(&self) -> Option<Arc<super::migrate::guard::Guard>> {
+        self.diverted.as_ref().filter(|g| g.live()).map(Arc::clone)
     }
 
     /// The node the slot was handed back for, if it was.

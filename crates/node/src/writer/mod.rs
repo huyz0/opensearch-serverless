@@ -1,6 +1,5 @@
-//! The writer role of a node: applies a write to the shard's engine, stages
-//! its record in the node's one write log, and acknowledges only once the
-//! log blob holding it landed. Ported from the write path of
+//! The writer role of a node: applies a write to the shard's engine, stages its record in the
+//! node's one write log, and acknowledges only once the log blob holding it landed. Ported from
 //! `serverless/shell/src/main/java/org/opensearch/serverless/node/NodeWritePath.java`
 //! (`indexUnderFence`, `appendOrRelease`): the engine runs first, as it assigns the record's
 //! sequence number; a failed stage after the engine applied the write releases the shard, which
@@ -33,6 +32,7 @@ mod limit;
 mod logged;
 mod memory;
 pub(crate) mod merging;
+pub mod migrate;
 #[cfg(feature = "reader")]
 mod percolator_check;
 mod prepare;
@@ -146,10 +146,11 @@ enum Failure {
     /// Nothing was applied: the shard was handed back to this node, which
     /// takes the write instead.
     Moved(String),
+    /// Nothing was applied: a migration's source guard sends it to the target.
+    Diverted,
 }
 
-/// A group refused before anything was applied because the shard went to
-/// `node`.
+/// A group refused before anything was applied because the shard went to `node`.
 fn moved(n: usize, node: &str) -> Vec<Result<Written, Failure>> {
     // ALLOC: one outcome an item of the group, on a group racing a hand-back.
     (0..n)
@@ -271,8 +272,7 @@ impl WriterRole {
         }
     }
 
-    /// The highest sequence number the shard holds, or -1 when it is not
-    /// held here.
+    /// The highest sequence number the shard holds, or -1 when it is not held here.
     pub fn max_seq_no(&self, uuid: &str, shard: u32) -> i64 {
         self.slot(uuid, shard)
             .map_or(-1, |slot| lock(&slot).acked_seq_no())
