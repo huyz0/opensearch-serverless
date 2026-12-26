@@ -1,7 +1,7 @@
 //! The shard-level actions a Java coordinator sends the node holding a
 //! copy of a `hybrid` or `ebs` shard: the primary's bulk, a document get,
-//! a shard's multi-get, the search phases and a broadcast's shard refresh
-//! and flush (spec
+//! a shard's multi-get, the search phases, a broadcast's shard refresh
+//! and flush, and a node's index stats (spec
 //! `docs/specs/stock-shard-actions`).
 //!
 //! Each handler decodes the stock request with `oss-stock-wire`, checks it
@@ -23,6 +23,7 @@ mod contexts;
 mod read;
 pub(crate) mod refuse;
 mod search;
+mod stats;
 mod write;
 
 use std::sync::Arc;
@@ -112,6 +113,31 @@ pub(crate) trait Shards: Send + Sync {
         // ALLOC: one message per refused request.
         Err(refuse::unsupported(format!(
             "a refresh of [{}][{}] is not served on this node yet",
+            shard.index.name, shard.id
+        )))
+    }
+
+    /// The copy's statistics: the sections `flags` asks for, and no other,
+    /// as a Java shard's `CommonStats` for the same flags carries them. A
+    /// section the engine cannot count honestly is left absent (`None`),
+    /// which Java's reduce and rendering accept, never answered at zero.
+    /// The store section counts the bytes this node keeps for the copy (the
+    /// disk decider reads it), with `reserved_size` at -1, unknown. Until the
+    /// engines implement it, every call is refused by name, which fails the
+    /// node's index stats request.
+    ///
+    /// # Errors
+    ///
+    /// The shard refusing the statistics.
+    fn stats(
+        &self,
+        shard: &ShardId,
+        flags: &oss_stock_wire::stats::CommonStatsFlags,
+    ) -> Result<oss_stock_wire::stats::CommonStats, RemoteException> {
+        let _ = flags;
+        // ALLOC: one message per refused request.
+        Err(refuse::unsupported(format!(
+            "the statistics of [{}][{}] are not served on this node yet",
             shard.index.name, shard.id
         )))
     }
@@ -214,7 +240,7 @@ impl Shards for NoShards {
 
 /// The actions [`add`] serves, by name.
 #[cfg(test)]
-pub(crate) const ACTIONS: [&str; 11] = [
+pub(crate) const ACTIONS: [&str; 12] = [
     BULK_SHARD,
     BULK_SHARD_PRIMARY,
     BULK_SHARD_REPLICA,
@@ -226,6 +252,7 @@ pub(crate) const ACTIONS: [&str; 11] = [
     FREE_CONTEXT,
     broadcast::REFRESH_SHARD,
     broadcast::FLUSH_SHARD,
+    stats::STATS_NODE,
 ];
 
 /// Adds the shard-level actions' handlers, answering from `shards`.
@@ -243,6 +270,10 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
     handlers.insert(
         broadcast::FLUSH_SHARD.to_owned(),
         Arc::new(broadcast::Flush::new(Arc::clone(&shards))),
+    );
+    handlers.insert(
+        stats::STATS_NODE.to_owned(),
+        Arc::new(stats::Stats::new(Arc::clone(&shards))),
     );
     handlers.insert(BULK_SHARD_REPLICA.to_owned(), Arc::new(write::Replica));
     handlers.insert(
@@ -289,6 +320,8 @@ mod aggs_tests;
 mod aggs_bucket_tests;
 #[cfg(test)]
 mod broadcast_tests;
+#[cfg(test)]
+mod stats_tests;
 
 #[cfg(test)]
 #[path = "contexts_tests.rs"]

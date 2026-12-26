@@ -28,11 +28,37 @@ pub(super) const FLUSH_SHARD: &str = "indices:admin/flush[s]";
 /// More values than either of `IndicesOptions`' enums has.
 const ENUM_SET_MAX: i32 = 16;
 
+/// Reads a `BroadcastRequest`'s fields, to check a request is whole: its
+/// parent task, its indices, and `IndicesOptions` as two enum sets, each
+/// written as its size and each value's ordinal.
+pub(super) fn broadcast_request(
+    input: &mut Input<'_>,
+    what: &'static str,
+) -> Result<(), RemoteException> {
+    let malformed = |e| refuse::malformed(&oss_stock_wire::Error::from(e));
+    TaskId::read(input).map_err(malformed)?;
+    // ALLOC: the index names a broadcast request carries, bounded by the
+    // frame.
+    input.string_array(what).map_err(malformed)?;
+    for _ in 0..2 {
+        let count = input.vint(what).map_err(malformed)?;
+        if !(0..=ENUM_SET_MAX).contains(&count) {
+            // ALLOC: one message per refused request.
+            return Err(refuse::unsupported(format!(
+                "{what} whose indices options hold {count} values"
+            )));
+        }
+        for _ in 0..count {
+            input.vint(what).map_err(malformed)?;
+        }
+    }
+    Ok(())
+}
+
 /// Reads a refresh's `BasicReplicationRequest`, or a flush's
 /// `ShardFlushRequest` when `flush`: the replication fields, then a
 /// flush's `FlushRequest`, which a flush answered without the engines reads
-/// only to check the request is whole. An enum set is written as its size
-/// and each value's ordinal.
+/// only to check the request is whole.
 fn shard_of(message: &[u8], flush: bool) -> Result<ShardId, RemoteException> {
     let what = if flush {
         "a shard flush"
@@ -43,25 +69,9 @@ fn shard_of(message: &[u8], flush: bool) -> Result<ShardId, RemoteException> {
     let mut input = Input::new(message);
     let header = ReplicationHeader::read(&mut input, false).map_err(|e| refuse::malformed(&e))?;
     if flush {
-        // `FlushRequest` is a whole request of its own: its parent task,
-        // its indices, `IndicesOptions` as two enum sets, `force` and
-        // `wait_if_ongoing`.
-        TaskId::read(&mut input).map_err(malformed)?;
-        // ALLOC: the index names a broadcast request carries, bounded by
-        // the frame.
-        input.string_array(what).map_err(malformed)?;
-        for _ in 0..2 {
-            let count = input.vint(what).map_err(malformed)?;
-            if !(0..=ENUM_SET_MAX).contains(&count) {
-                // ALLOC: one message per refused request.
-                return Err(refuse::unsupported(format!(
-                    "{what} whose indices options hold {count} values"
-                )));
-            }
-            for _ in 0..count {
-                input.vint(what).map_err(malformed)?;
-            }
-        }
+        // `FlushRequest` is a whole request of its own: a broadcast
+        // request's fields, then `force` and `wait_if_ongoing`.
+        broadcast_request(&mut input, what)?;
         input.bool(what).map_err(malformed)?;
         input.bool(what).map_err(malformed)?;
     }
