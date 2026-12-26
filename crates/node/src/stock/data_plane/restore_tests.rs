@@ -13,6 +13,7 @@ use oss_stock_cluster_state::routing::recovery::{IndexId, RecoverySource, Snapsh
 use oss_stock_cluster_state::routing::shard::state;
 use oss_stock_cluster_state::{ClusterState, Map, SettingValue, Settings};
 
+use super::super::delta_head::tests::Heads;
 use super::super::engine::{Engine, Prepared};
 use super::super::plan::{Assigned, Ledger};
 use super::super::support::{INDEX, Scripted, test_state};
@@ -118,7 +119,7 @@ fn engine_over(
             roots: SourceRoots::parse(&roots.display().to_string(), ""),
             s3: None,
         },
-        still,
+        (still, Arc::new(Heads::default())),
     )
 }
 

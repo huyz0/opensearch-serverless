@@ -107,7 +107,7 @@ def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip,
     if via == "snapshot" and not snapshot_repo:
         why.append("--via snapshot restores from a snapshot: pass --snapshot-repo")
     if warm and via != "snapshot":
-        why.append("--warm takes a snapshot before the block: it needs --via snapshot")
+        why.append("--warm and --delta take a snapshot before the block: they need --via snapshot")
     if dynamic == "strict" and any(dynamic_objects(src.get("mappings", {}), off=True)):
         why.append("--dynamic strict with objects mapped dynamic: false (their unmapped fields would fail the copy:"
                    " pass --dynamic false)")

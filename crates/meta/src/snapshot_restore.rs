@@ -45,6 +45,14 @@ pub enum RestoreError {
     Blob(BlobError),
     /// A record or key was malformed.
     Format(FormatError),
+    /// A shard holds an earlier landing of a stock snapshot that this one
+    /// cannot be landed over as a delta; nothing of it was replaced.
+    NoDelta {
+        /// The shard.
+        shard: u32,
+        /// Why.
+        why: &'static str,
+    },
     /// The node is stopping and the restore was told to give up; the index
     /// it created is left marked for the caller to delete.
     Cancelled,
@@ -60,6 +68,10 @@ impl std::fmt::Display for RestoreError {
                     "shard {shard} was published on before the restore landed"
                 )
             }
+            Self::NoDelta { shard, why } => write!(
+                f,
+                "shard {shard} cannot take this snapshot as a delta of the one it holds: {why}"
+            ),
             Self::Meta(e) => write!(f, "{e}"),
             Self::Blob(e) => write!(f, "{e}"),
             Self::Format(e) => write!(f, "{e}"),

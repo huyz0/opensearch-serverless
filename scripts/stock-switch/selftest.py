@@ -128,6 +128,8 @@ def restore():
     check("warm needs a snapshot run",
           len(switch.plan_refusals(source(), None, True, "repo", False, "reindex", True)), 1)
     check("warm", switch.plan_refusals(source(), None, True, "repo", False, "snapshot", True), [])
+    check("delta named when it needs a snapshot run",
+          "--delta" in switch.plan_refusals(source(), None, True, "repo", False, "reindex", True)[0], True)
     mapping = {"_meta": {"team": "x"}, "properties": {"o": {"dynamic": "true", "properties": {
         "p": {"dynamic": "runtime", "properties": {}}}}, "k": {"type": "keyword"}}}
     marked = switch.marked_mapping({"mappings": mapping}, "logs", "u1", "false", True)

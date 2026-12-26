@@ -233,14 +233,16 @@ pub use snapshot_restore::{RestoreIndex, RestoreShard};
 pub use snapshot_state::SnapshotState;
 pub use snapshot_write::{IndexCapture, ShardCapture, SnapshotDraft};
 pub use stock::{
-    EnvelopeLimits as StockEnvelopeLimits, MAX_ALIASES as STOCK_MAX_ALIASES,
+    EnvelopeLimits as StockEnvelopeLimits, LandingRecord as StockLandingRecord,
+    LandingState as StockLandingState, MAX_ALIASES as STOCK_MAX_ALIASES,
     MAX_CHUNKS as STOCK_MAX_CHUNKS, MAX_FILES as STOCK_MAX_FILES, MAX_INDICES as STOCK_MAX_INDICES,
-    MAX_SETTINGS as STOCK_MAX_SETTINGS, NewFile as StockNewFile, NewIndex as StockNewIndex,
-    NewIndexMetadata as StockNewIndexMetadata, NewSnapshot as StockNewSnapshot,
-    NewSnapshotInfo as StockNewSnapshotInfo, RepositoryData as StockRepositoryData,
-    ShardGeneration as StockShardGeneration, StockFile, StockFileCheck, StockIndex,
-    StockIndexMetadata, StockNative, StockRefusal, StockShardSnapshot, StockSnapshot,
-    StockSnapshotInfo, VERSION_ID as STOCK_VERSION_ID, checksum_string as stock_checksum_string,
+    MAX_LANDING_BYTES as STOCK_MAX_LANDING_BYTES, MAX_SETTINGS as STOCK_MAX_SETTINGS,
+    NewFile as StockNewFile, NewIndex as StockNewIndex, NewIndexMetadata as StockNewIndexMetadata,
+    NewSnapshot as StockNewSnapshot, NewSnapshotInfo as StockNewSnapshotInfo,
+    RepositoryData as StockRepositoryData, ShardGeneration as StockShardGeneration, StockFile,
+    StockFileCheck, StockIndex, StockIndexMetadata, StockNative, StockRefusal, StockShardSnapshot,
+    StockSnapshot, StockSnapshotInfo, VERSION_ID as STOCK_VERSION_ID,
+    checksum_string as stock_checksum_string,
     default_routing_shards as stock_default_routing_shards, from_json as stock_blob_from_json,
     global_metadata_json as stock_global_metadata_json,
     index_metadata_json as stock_index_metadata_json, is_blob_name, lucene_version_of,
