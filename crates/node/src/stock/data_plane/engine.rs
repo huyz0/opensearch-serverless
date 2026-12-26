@@ -46,6 +46,12 @@ pub(crate) trait Engine: Send + Sync {
     /// its shard held; called each time the data plane wakes.
     fn tidy(&self) {}
 
+    /// How many copies may close at once when the member stops: one by
+    /// default; a wrapping engine forwards it.
+    fn closes_at_once(&self) -> usize {
+        1
+    }
+
     /// Whether this member's writer holds `shard` now, as the gateway
     /// allocator asks it; `None` where the engine opens no copy.
     fn writes(&self, _: &ShardId) -> Option<bool> {
@@ -201,6 +207,10 @@ impl Engine for Later {
 
     fn tidy(&self) {
         self.engine().tidy();
+    }
+
+    fn closes_at_once(&self) -> usize {
+        self.engine().closes_at_once()
     }
 
     fn writes(&self, shard: &ShardId) -> Option<bool> {

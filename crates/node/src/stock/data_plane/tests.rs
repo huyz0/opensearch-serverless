@@ -28,6 +28,7 @@ fn plane() -> (Plane, Arc<Scripted>, Arc<Recorder>) {
         engine: Arc::clone(&engine) as Arc<dyn Engine>,
         reporter: Arc::clone(&reporter) as Arc<dyn Reporter>,
         stopping: Arc::default(),
+        stop_by: Arc::default(),
     };
     (plane, engine, reporter)
 }
@@ -339,6 +340,7 @@ fn no_bucket_fails_every_copy_by_name() {
         engine: Arc::new(NoBucket),
         reporter: Arc::clone(&reporter) as Arc<dyn Reporter>,
         stopping: Arc::default(),
+        stop_by: Arc::default(),
         settled: Arc::default(),
     };
     plane.apply(&test_state(

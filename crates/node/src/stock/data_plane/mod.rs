@@ -32,6 +32,7 @@ mod settled;
 mod signed;
 pub(crate) use signed::Signed;
 mod stats;
+mod stop;
 pub(crate) use settled::Settled;
 mod writers;
 mod zones;
@@ -39,7 +40,7 @@ pub(crate) use writers::Writers;
 pub(crate) use zones::zone_shortfall;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -82,6 +83,7 @@ pub(crate) fn add_handlers(
 pub(crate) struct DataPlane {
     committed: Arc<Committed>,
     stopping: Arc<AtomicBool>,
+    stop_by: Arc<OnceLock<Instant>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -100,6 +102,7 @@ impl DataPlane {
     ) -> std::io::Result<Self> {
         let slot = Arc::clone(&committed);
         let stopping = Arc::new(AtomicBool::new(false));
+        let stop_by = Arc::new(OnceLock::new());
         let plane = Plane {
             local,
             ledger,
@@ -107,6 +110,7 @@ impl DataPlane {
             engine,
             reporter,
             stopping: Arc::clone(&stopping),
+            stop_by: Arc::clone(&stop_by),
         };
         let thread = thread::Builder::new()
             .name("stock-data-plane".into())
@@ -114,8 +118,15 @@ impl DataPlane {
         Ok(Self {
             committed,
             stopping,
+            stop_by,
             thread: Some(thread),
         })
+    }
+
+    /// Starts no close at or past `deadline` once dropped; the first
+    /// deadline set holds.
+    pub(crate) fn stop_by(&self, deadline: Instant) {
+        let _ = self.stop_by.set(deadline);
     }
 }
 
@@ -139,6 +150,8 @@ pub(crate) struct Plane {
     pub(crate) reporter: Arc<dyn Reporter>,
     /// Set when the member stops: no step starts and a report gives up.
     pub(crate) stopping: Arc<AtomicBool>,
+    /// When a stop starts no more closes, if it is bounded.
+    pub(crate) stop_by: Arc<OnceLock<Instant>>,
 }
 
 impl Plane {
@@ -317,12 +330,11 @@ impl Plane {
 
     /// Closes every copy held: the member stops.
     fn close_all(&self) {
-        // ALLOC: the shards held, once at stop.
-        let held: Vec<_> = self.ledger().held().map(|a| a.shard.clone()).collect();
-        for shard in held {
-            self.ledger().closed(&shard);
-            self.engine.close(&shard);
-        }
+        stop::close_all(
+            &self.ledger,
+            self.engine.as_ref(),
+            self.stop_by.get().copied(),
+        );
     }
 
     fn stopped(&self) -> bool {

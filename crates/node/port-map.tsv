@@ -1617,3 +1617,5 @@ src/stock/data_plane/closed.rs	port	server/src/main/java/org/opensearch/action/a
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	the close[s] hop: ShardRequest read (replication fields, ClusterBlock, phase1), the primary checked, one copy answered
 src/stock/shard_actions/close_tests.rs	new		tests of the close[s] hop's reading, refusals and answer
+src/stock/data_plane/stop.rs	new		a stopping stock member's copy closes, several at once and none started past the stop's deadline; a Java data node closes its shards in IndicesClusterStateService.doStop with no deadline but the supervisor's
+src/stock/data_plane/stop_tests.rs	new		tests of a stopping stock member's bounded, parallel copy closes

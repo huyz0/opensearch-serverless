@@ -441,6 +441,11 @@ fn item_response(
             refuse::conflict(format!("[{}]: version conflict, {why}", outcome.id))
         } else if outcome.retryable {
             RemoteException::rejected(why)
+        } else if why.ends_with(crate::cluster_owner::UNAVAILABLE_MARK) {
+            // The writer's 503: no quorum of the shard's copies or zones,
+            // as a Java primary answers a write it cannot replicate.
+            // ALLOC: one message per failed item.
+            refuse::unavailable(crate::cluster_owner::without_marks(why).to_owned())
         } else {
             // ALLOC: one message per failed item.
             refuse::unsupported(why.clone())
