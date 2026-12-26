@@ -20,7 +20,7 @@ The work ships in three slices: a (writers), b (intents, drain, purge), c (water
 
 - AC-1: (slice a) a member holding a copy of an index the applied state deleted lets the copy go without publishing it. This holds whether the copy is a writer, a replica's open shard or a close still owed. A close owed for any shard of that index, even one kept from an earlier state whose copy the member no longer holds, is forgotten with the state that deleted it and never retried; nothing more is PUT for it. A copy of an index that is merely absent from the state, with no tombstone, is closed as before, publishing what it holds. A restore copy of a deleted index already stops and lands nothing (stock switch slice 2a).
 - AC-2: (slice b) once a deleted hybrid index's intent falls due, its shard prefixes and shard heads are gone from the bucket, and a later index under the same name keeps its own. Only one member files the intent. A member with no deletes makes no reclaim requests at idle, and a drain that fails waits longer each time, at most six hours.
-- AC-3: (slice c) a hybrid index deleted while no member was up is reclaimed after a member next applies a state, at the cost of one watermark read plus one probe per tombstone newer than the watermark.
+- AC-3: (slice c) a hybrid index deleted while no member was up is reclaimed after a member next applies a state, at the cost of one watermark read plus one probe per tombstone newer than the watermark (a HEAD of shard 0's commit register, and on a hit one LIST a thousand of the index's keys for its shard count). A member taking over after the watermark moved past every tombstone probes nothing.
 
 ## Not in slice a
 
@@ -37,3 +37,7 @@ The designated member is the lowest node id among nodes announcing an `oss_stora
 An intent that cannot be read (corrupt, past its 4 KiB bound, a name or shard count out of bounds) is left with a warning, never retried as a failure. The retry wait (60 s doubled per failure, at most 6 h) and the 60 s margin on the delay are constants, not settings: neither changes what is kept.
 
 A writer partitioned from the cluster that keeps writing past the delay is cut off by the heads going first; segments it PUTs after the purge stay until slice c's walk finds the uuid again.
+
+## Not in slice c
+
+The watermark (`<base>stock-reclaim-watermark`, a register holding the newest tombstone time handled) moves at a member's walk and after each clean drain, one conditional PUT when it moved. Deletes of non-`hybrid` indices bring no drain, so their tombstones stay past the watermark until the next walk probes them once each: at most Java's 500, one HEAD each. A cluster's first walk probes every tombstone the graveyard holds (329 in the rig's long-lived cluster). A walk may file a second intent for a delete already filed live when the delay settings changed between the two; both purges are idempotent. Settings records of deletes found by the walk are not known and stay. Deletes that fell out of the graveyard before any member walked (more than 500 since) are left to an operator.

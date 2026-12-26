@@ -18,7 +18,7 @@
 //! designated, and again only when one it knows of falls due, so a cluster
 //! with no deletes makes no reclaim request. A purge's LISTs scale with the
 //! bytes removed. A drain that fails waits longer each time, up to
-//! [`RETRY_MOST_MILLIS`]. The drain runs on a thread of its own, never on
+//! [`super::reclaim_when::RETRY_MOST_MILLIS`]. The drain runs on a thread of its own, never on
 //! the data plane's.
 
 use std::collections::HashMap;
@@ -36,13 +36,7 @@ use super::super::catalog::marker::{RECORD_KEY, Storage, marked};
 use super::closed::Applied;
 use super::deleted::{deleted, tombstone_millis};
 use super::reclaim_intent::{Intent, MAX_BODY, PREFIX, valid_record};
-pub(crate) use super::reclaim_when::{delay_millis, designated};
-
-/// How long a drain that failed waits before it lists again, doubled for
-/// each failure in a row up to [`RETRY_MOST_MILLIS`].
-const RETRY_MILLIS: i64 = 60_000;
-/// The longest wait after failed drains: six hours.
-const RETRY_MOST_MILLIS: i64 = 6 * 60 * 60 * 1000;
+pub(crate) use super::reclaim_when::{Drained, delay_millis, designated, earliest, retry_millis};
 
 /// A `hybrid` index as the last state showed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +48,7 @@ struct Marked {
 
 /// When the designated member next drains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Next {
+pub(crate) enum Next {
     /// Not looked since it became designated: list once.
     Unknown,
     /// No intent known.
@@ -77,6 +71,11 @@ struct Schedule {
     epoch: u64,
     /// Drains in a row that failed.
     failures: u32,
+    /// Whether this member walked the missed deletes since it became
+    /// designated.
+    walked: bool,
+    /// The watermark as last read or written.
+    mark: Option<missed::Mark>,
 }
 
 /// Where a member's reclaim reads and writes.
@@ -125,6 +124,8 @@ impl Reclaim {
                 filed: None,
                 epoch: 0,
                 failures: 0,
+                walked: false,
+                mark: None,
             }),
             draining: Arc::default(),
         }
@@ -139,6 +140,7 @@ impl Reclaim {
             let mut schedule = lock(&self.schedule);
             schedule.next = Next::Unknown;
             schedule.epoch = schedule.epoch.wrapping_add(1);
+            (schedule.walked, schedule.mark) = (false, None);
             return;
         }
         let delay = delay_millis(state, self.ttl_millis);
@@ -216,16 +218,15 @@ impl Reclaim {
             return;
         }
         schedule.filed = None;
-        let epoch = schedule.epoch;
+        let (epoch, walk) = (schedule.epoch, !schedule.walked);
         drop(schedule);
-        drop(state);
         let me = Arc::clone(self);
         let spawned = std::thread::Builder::new()
             // ALLOC: one thread name, a drain.
             .name("stock-reclaim".to_owned())
             .spawn(move || {
-                let drained = me.drain(me.clock.now_millis());
-                me.settle(epoch, drained);
+                let (drained, walked) = me.pass(&state, walk, me.clock.now_millis());
+                me.settle(epoch, drained, walked);
                 me.draining.store(false, Ordering::Release);
             });
         if let Err(e) = spawned {
@@ -237,13 +238,14 @@ impl Reclaim {
     /// Sets when the next drain runs from what the drain that started at
     /// `epoch` found: an intent filed meanwhile is kept, the earlier wins,
     /// and a member that stopped being designated meanwhile lists again.
-    fn settle(&self, epoch: u64, drained: Drained) {
+    fn settle(&self, epoch: u64, drained: Drained, walked: bool) {
         let mut schedule = lock(&self.schedule);
         let filed = schedule.filed.take();
         if schedule.epoch != epoch {
             schedule.next = Next::Unknown;
             return;
         }
+        schedule.walked |= walked;
         let drained = match drained {
             Drained::Next(next) => {
                 schedule.failures = 0;
@@ -454,26 +456,6 @@ fn marked_indices(state: &ClusterState) -> HashMap<String, Marked> {
     out
 }
 
-/// What a drain found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Drained {
-    /// Every due intent reclaimed; when the next falls due.
-    Next(Next),
-    /// One failed; the next known due time, if any.
-    Failed(Option<i64>),
-}
-
-/// The wait after `failures` drains in a row failed before this one.
-fn retry_millis(failures: u32) -> i64 {
-    RETRY_MILLIS
-        .saturating_mul(1i64 << failures.min(20))
-        .min(RETRY_MOST_MILLIS)
-}
-
-fn earliest(at: Option<i64>, due: i64) -> i64 {
-    at.map_or(due, |at| at.min(due))
-}
-
 /// Whether `state` holds an index with `uuid`.
 fn live(state: &ClusterState, uuid: &str) -> bool {
     state
@@ -486,6 +468,9 @@ fn live(state: &ClusterState, uuid: &str) -> bool {
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[path = "reclaim_missed.rs"]
+mod missed;
 
 #[cfg(test)]
 #[path = "reclaim_tests.rs"]

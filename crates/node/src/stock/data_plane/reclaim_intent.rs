@@ -13,7 +13,7 @@ pub(crate) const PREFIX: &str = "stock-reclaim/";
 pub(crate) const MAX_BODY: usize = 4096;
 
 /// The most shards an intent names: Java's own bound on an index.
-const MAX_SHARDS: u32 = 1024;
+pub(crate) const MAX_SHARDS: u32 = 1024;
 
 /// A deleted index's storage to reclaim.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,5 +1,6 @@
 //! Who reclaims a deleted `hybrid` index and when: the designated member,
-//! a delay after the tombstone (`docs/specs/stock-index-delete`, AC-2).
+//! a delay after the tombstone, and how long a failed drain waits
+//! (`docs/specs/stock-index-delete`, AC-2).
 
 use oss_stock_cluster_state::ClusterState;
 
@@ -47,4 +48,30 @@ pub(crate) fn delay_millis(state: &ClusterState, ttl_millis: i64) -> i64 {
         .saturating_add(setting(PUBLISH))
         .saturating_add(ttl_millis.max(0))
         .saturating_add(MARGIN_MILLIS)
+}
+
+/// How long a drain that failed waits before it lists again, doubled for
+/// each failure in a row up to [`RETRY_MOST_MILLIS`].
+pub(crate) const RETRY_MILLIS: i64 = 60_000;
+/// The longest wait after failed drains: six hours.
+pub(crate) const RETRY_MOST_MILLIS: i64 = 6 * 60 * 60 * 1000;
+
+/// What a drain found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drained {
+    /// Every due intent reclaimed; when the next falls due.
+    Next(super::reclaim::Next),
+    /// One failed; the next known due time, if any.
+    Failed(Option<i64>),
+}
+
+/// The wait after `failures` drains in a row failed before this one.
+pub(crate) fn retry_millis(failures: u32) -> i64 {
+    RETRY_MILLIS
+        .saturating_mul(1i64 << failures.min(20))
+        .min(RETRY_MOST_MILLIS)
+}
+
+pub(crate) fn earliest(at: Option<i64>, due: i64) -> i64 {
+    at.map_or(due, |at| at.min(due))
 }

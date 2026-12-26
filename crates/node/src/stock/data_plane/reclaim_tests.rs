@@ -14,11 +14,10 @@ use oss_stock_cluster_state::{ClusterState, SettingValue};
 
 use super::super::super::catalog::marker::{RECORD_KEY, Storage};
 use super::super::reclaim_intent::{Intent, MAX_BODY, PREFIX};
+use super::super::reclaim_when::{RETRY_MILLIS, RETRY_MOST_MILLIS};
 use super::super::support::{INDEX, test_state, without_logs};
-use super::{
-    Drained, Next, RETRY_MILLIS, RETRY_MOST_MILLIS, Reclaim, Stores, delay_millis, designated,
-    retry_millis,
-};
+use super::missed::WATERMARK;
+use super::{Drained, Next, Reclaim, Stores, delay_millis, designated, retry_millis};
 
 const BASE: &str = "c/";
 const TTL: i64 = 60_000;
@@ -212,14 +211,14 @@ fn a_failed_drain_waits_longer_each_time_up_to_a_ceiling() {
     let clock = Arc::new(Clock(AtomicI64::new(1_000)));
     let one = reclaim(&store, "rust-1", &clock, hybrid());
     for wait in [RETRY_MILLIS, 2 * RETRY_MILLIS, 4 * RETRY_MILLIS] {
-        one.settle(0, Drained::Failed(None));
+        one.settle(0, Drained::Failed(None), true);
         assert_eq!(one.schedule.lock().unwrap().next, Next::At(1_000 + wait));
     }
     // An intent due sooner than the wait is not put off.
-    one.settle(0, Drained::Failed(Some(2_000)));
+    one.settle(0, Drained::Failed(Some(2_000)), true);
     assert_eq!(one.schedule.lock().unwrap().next, Next::At(2_000));
-    one.settle(0, Drained::Next(Next::Nothing));
-    one.settle(0, Drained::Failed(None));
+    one.settle(0, Drained::Next(Next::Nothing), true);
+    one.settle(0, Drained::Failed(None), true);
     assert_eq!(
         one.schedule.lock().unwrap().next,
         Next::At(1_000 + RETRY_MILLIS),
@@ -237,14 +236,14 @@ fn a_drain_ending_keeps_what_was_filed_and_a_lost_designation_meanwhile() {
     one.schedule.lock().unwrap().next = Next::Nothing;
     one.saw(&live);
     one.saw(&without_logs(live.clone(), 21, true));
-    one.settle(0, Drained::Next(Next::Nothing));
+    one.settle(0, Drained::Next(Next::Nothing), true);
     let filed = 1 + delay_millis(&live, TTL);
     assert_eq!(one.schedule.lock().unwrap().next, Next::At(filed));
     // Not designated while a drain ran: it lists again once designated.
     let mut elsewhere = live.clone();
     elsewhere.nodes.nodes.remove("rust-1");
     one.saw(&elsewhere);
-    one.settle(0, Drained::Next(Next::Nothing));
+    one.settle(0, Drained::Next(Next::Nothing), true);
     assert_eq!(one.schedule.lock().unwrap().next, Next::Unknown);
 }
 
@@ -288,9 +287,15 @@ fn a_deleted_hybrid_index_is_reclaimed_once_due_and_only_by_the_designated_membe
     let intent = format!("{BASE}{PREFIX}{due:013}/{id}");
     assert!(exists(&store, &intent));
     // Before it is due: one look when the member takes over, then nothing.
-    let lists = store.meter().count(S3Op::List);
+    // The look walks the tombstones past the watermark: its GET, a HEAD of
+    // shard 0's register (still there), a LIST for the shard count, the
+    // conditional PUT finding the intent filed, and the watermark's PUT;
+    // then one LIST of the intents.
+    let (lists, total) = (store.meter().count(S3Op::List), store.meter().total());
     tidy(&one);
-    assert_eq!(store.meter().count(S3Op::List), lists + 1, "one look");
+    assert_eq!(store.meter().count(S3Op::List), lists + 2, "one look");
+    assert_eq!(store.meter().total(), total + 6, "the walk and the look");
+    assert!(exists(&store, &format!("{BASE}{WATERMARK}")));
     let lists = store.meter().count(S3Op::List);
     let total = store.meter().total();
     tidy(&one);
@@ -362,5 +367,71 @@ fn an_index_merely_absent_is_left_and_an_intent_naming_a_live_index_is_dropped()
         one.schedule.lock().unwrap().next,
         Next::Nothing,
         "an unreadable intent is no failure to retry"
+    );
+}
+
+/// `state` with a second tombstone, of an index that was never `hybrid`.
+fn with_stock_tombstone(mut state: ClusterState) -> ClusterState {
+    use oss_stock_cluster_state::customs::common::Index;
+    use oss_stock_cluster_state::customs::graveyard::{Graveyard, Tombstone};
+    use oss_stock_cluster_state::customs::value::Value;
+    let mut tombstones = super::super::deleted::tombstones(&state).to_vec();
+    tombstones.push(Tombstone {
+        index: Index {
+            name: "stock-only".to_owned(),
+            uuid: "s1".to_owned(),
+        },
+        delete_date_millis: 2,
+    });
+    state.metadata.customs.insert(
+        Graveyard::NAME.to_owned(),
+        Box::new(Graveyard { tombstones }),
+    );
+    state
+}
+
+#[test]
+fn a_delete_no_member_saw_is_found_by_the_walk_and_the_watermark_spares_the_next() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let live = hybrid();
+    let id = uuid(&live);
+    let gone = with_stock_tombstone(without_logs(live.clone(), 21, true));
+    let shard = ShardRef {
+        index: INDEX,
+        uuid: &id,
+        shard: 0,
+    };
+    let segment = format!("{}_0.cfs", shard.base_path(BASE).unwrap());
+    put(&store, &segment);
+    put(&store, &shard.manifest_key(BASE).unwrap());
+    let clock = Arc::new(Clock(AtomicI64::new(i64::MAX / 2)));
+    // The member starts after the delete: its first state already lacks it.
+    let one = reclaim(&store, "rust-1", &clock, gone.clone());
+    one.saw(&gone);
+    let heads = store.meter().count(S3Op::Head);
+    tidy(&one);
+    assert_eq!(
+        store.meter().count(S3Op::Head),
+        heads + 2,
+        "one probe a tombstone past the watermark"
+    );
+    assert!(!exists(&store, &segment), "found, filed and reclaimed");
+    assert!(!exists(&store, &shard.manifest_key(BASE).unwrap()));
+    assert!(intents_left(&store).is_empty());
+    let mut buf = [0u8; 64];
+    let mark = store
+        .read_register(&format!("{BASE}{WATERMARK}"), &mut buf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..mark.len], b"2", "the newest tombstone");
+    // The next member to take over reads the watermark and probes nothing.
+    let next = reclaim(&store, "rust-1", &clock, gone.clone());
+    next.saw(&gone);
+    let total = store.meter().total();
+    tidy(&next);
+    assert_eq!(
+        store.meter().total(),
+        total + 2,
+        "the watermark's GET and the intents' LIST"
     );
 }
