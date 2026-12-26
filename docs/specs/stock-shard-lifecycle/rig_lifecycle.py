@@ -12,7 +12,8 @@ step:
   `hybrid` over one fs object store join with the `data` role;
 - a `hybrid` index created through a Java node (one shard, `0-all`,
   `delayed_timeout: 0`) goes green with both copies on the members;
-- writes acknowledged through a Java node are all found through a Java node;
+- writes acknowledged through a Java node are all found through a Java node,
+  by get and by a search count;
 - the member holding the primary is killed (SIGKILL): the other takes the
   primary and every acknowledged write is still found;
 - an `ebs` index created through a Java node is not opened on a member: its
@@ -132,6 +133,12 @@ def write(n0, n):
     return acked, failed
 
 
+def counted(expected):
+    """The search count through a Java node once it is `expected`."""
+    count = call("GET", f"/{HYBRID}/_count")["count"]
+    return count if count == expected else None
+
+
 def read(ids):
     """(ids not found, ids whose read failed)."""
     missing, failed = [], []
@@ -203,7 +210,8 @@ def run(binary, docs, log_dir):
     if missing:
         fail(f"acknowledged writes not found: {missing[:10]}")
     call("POST", f"/{HYBRID}/_refresh")
-    step(f"{len(acked)} writes acknowledged through a Java node, all found by get; refreshed")
+    count = wait("the count", lambda: counted(len(acked)), 30)
+    step(f"{len(acked)} writes acknowledged through a Java node, all found by get; count {count}")
 
     primary = next(r["node"] for r in shards(HYBRID) if r["prirep"] == "p")
     other = next(n for n in MEMBERS if n != primary)
@@ -223,6 +231,8 @@ def run(binary, docs, log_dir):
     missing = found(acked)
     if missing:
         fail(f"acknowledged writes lost after the kill: {len(missing)}, {missing[:10]}")
+    count = wait("the count after the move", lambda: counted(len(acked)), 30)
+    step(f"count {count} on the new primary")
     after, failed = write(10 * docs, 10)
     if failed:
         fail(f"writes to the new primary failed: {failed[:3]}")
