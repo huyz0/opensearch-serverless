@@ -24,5 +24,5 @@ pub use head::{HeadWriters, Settled};
 pub use predecessors::{EpochReader, LogClass, Predecessors, PredecessorsFactory};
 pub use restore::{
     FileAt, PART, Reads, RestoreError, Restored, restore, restore_fanned, restore_files,
-    restore_files_as, restore_value, restore_value_as, restore_value_fanned,
+    restore_files_as, restore_files_fanned, restore_value, restore_value_as, restore_value_fanned,
 };
