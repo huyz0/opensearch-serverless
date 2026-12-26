@@ -14,6 +14,8 @@ use oss_blob::{BlobStore, Emulator};
 use oss_cluster::lease::{LeaseClock, SystemClock};
 use oss_cluster::transport_secret::TransportSecretStore;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+use oss_transport::actions::blob::BLOB_READ_ACTION;
+use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
 use oss_transport::actions::quorum_log::INCARNATION_ACTION;
 use oss_transport::auth::{AuthConfig, Authenticator, identity};
 use oss_transport::client::{Call, Client, ClientConfig, PeerId};
@@ -133,9 +135,32 @@ fn a_members_replica_answers_signed_writers_and_refuses_others() {
     )
     .unwrap()
     .expect("an ebs member signs");
-    assert_eq!(server.lanes.len(), 1, "the replica's own lane");
     let lane = &server.lanes[0];
+    assert_eq!(lane.actions, oss_transport::actions::quorum_log::ACTIONS);
     assert_eq!((lane.workers, lane.queue), (4, 8), "bounded on a member");
+    // Peer reads (searches' and holders'), then confirmations (single and
+    // bulk), each on lanes of their own, as on a serverless node.
+    let actions: Vec<&str> = server.lanes[1..]
+        .iter()
+        .map(|l| l.actions[0].as_str())
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            BLOB_READ_ACTION,
+            BLOB_READ_ACTION,
+            COPY_CONFIRM_ACTION,
+            COPY_CONFIRM_ACTION
+        ]
+    );
+    assert!(
+        server.lanes.iter().all(|l| l.workers <= 4 && l.queue <= 8),
+        "{:?}",
+        server.lanes
+    );
+    for action in [BLOB_READ_ACTION, COPY_CONFIRM_ACTION] {
+        assert!(handlers.contains_key(action), "{action}");
+    }
     let bound = Server::bind("127.0.0.1:0".parse().unwrap(), server, budget(), handlers).unwrap();
     let peer = writer(&store, bound.address());
     // The journal opens on a thread of its own.

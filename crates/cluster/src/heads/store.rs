@@ -264,13 +264,17 @@ impl ShardHeadStore {
         if clean != Clean::No && !other_incarnation && !own_unnamed {
             // A live other owner keeps the shard, whether or not its claim
             // in the head lapsed: liveness is its node lease, read once and
-            // never revoked here.
+            // never revoked here. An owner whose lease somebody revoked
+            // keeps nothing: declined here, the named take replays its log.
             if let Some(owner) = current.owner_node_id.as_deref()
                 && owner != node_id
                 && (current.is_held_at(now)
                     || self
                         .oracle
                         .is_live(owner, current.owner_ephemeral_id.as_deref()))
+                && !self
+                    .oracle
+                    .is_revoked(owner, current.owner_ephemeral_id.as_deref())
             {
                 return Ok(Some(Acquisition::HeldByAnother(current)));
             }

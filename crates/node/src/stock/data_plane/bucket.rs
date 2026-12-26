@@ -70,6 +70,11 @@ pub(crate) struct Bucket {
     pub(crate) keeper: Arc<LeaseKeeper>,
     /// The stock ephemeral id, the lease's.
     pub(crate) ephemeral: String,
+    /// The node's write log, the quorum log's committer's too.
+    pub(crate) log: NodeLogStore,
+    /// Whether the member serves, as its lease says: a member whose
+    /// local-copy disk is lost names no `search` role.
+    pub(crate) readiness: Arc<crate::lifecycle::Readiness>,
     /// What the lease reports of this process.
     load: Arc<LoadReport>,
     /// This process's first write-log epoch.
@@ -118,8 +123,10 @@ impl Bucket {
         // Announced before the lease is first written, so no peer picks a
         // process that would refuse its epochs.
         load.set_quorum_log(config.quorum_log.is_some_and(|q| q.writes));
-        // Ready from the start: a member warms no page cache before serving.
+        // Ready from the start, as a member warms no page cache and stamps
+        // no reader ramp; its local-copy disk marked when it keeps one.
         let readiness = Arc::new(crate::lifecycle::Readiness::new());
+        support::mark_disk(&readiness, &config);
         let mut first = lease.clone();
         let keeper = Arc::new(LeaseKeeper::new(
             support::lease_writer(&membership, lease, &load, &readiness),
@@ -127,7 +134,7 @@ impl Bucket {
             inherited,
         ));
         let committer = Arc::new(NodeLogCommitter::new(
-            log,
+            log.clone(),
             first_epoch,
             Box::new(Arc::clone(&keeper)),
             Box::new(HeadAdmission::new(
@@ -154,6 +161,8 @@ impl Bucket {
             keeper,
             // ALLOC: the id, once a member.
             ephemeral: ephemeral.to_owned(),
+            log,
+            readiness,
             load,
             first_epoch,
         })
@@ -175,6 +184,7 @@ impl Bucket {
             release,
             holding,
             load: Arc::clone(&self.load),
+            readiness: Arc::clone(&self.readiness),
             replica: None,
         }
     }
@@ -220,6 +230,7 @@ pub(crate) struct Lease {
     release: Releaser,
     holding: Arc<AtomicBool>,
     load: Arc<LoadReport>,
+    readiness: Arc<crate::lifecycle::Readiness>,
     /// The quorum log replica whose state each renewal reports.
     replica: Option<Arc<ReplicaSlot>>,
 }
@@ -281,6 +292,9 @@ impl Fenced for Lease {
             if let Some(replica) = &self.replica {
                 self.load.set_quorum(replica.advertises());
             }
+            // The lease withdraws `search` once the local-copy disk is
+            // lost: a look at one file beside the copies, no request.
+            self.readiness.probe_disk();
             renew::report(self.keeper.renew(&self.committer));
         }
         self.refresh_fleet(now);

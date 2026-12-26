@@ -18,7 +18,7 @@ const GC_TICK: Duration = Duration::from_secs(10);
 /// # Errors
 ///
 /// The thread cannot start.
-pub(super) fn start(
+pub(crate) fn start(
     gc: &Arc<OnceLock<Arc<Watch>>>,
     live: &Arc<oss_types::settings::Live>,
     readiness: &Arc<Readiness>,

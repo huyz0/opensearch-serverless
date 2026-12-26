@@ -135,7 +135,7 @@ fn a_write_bringing_a_field_the_cluster_does_not_name_waits_on_the_gate() {
     let gate = Arc::new(Holds(AtomicUsize::new(0)));
     let holding = Arc::new(AtomicBool::new(true));
     let as_gate: Arc<dyn crate::writer::GrowthGate> = gate.clone();
-    let writers = super::super::Writers::over(&bucket, (holding, Some(as_gate))).unwrap();
+    let writers = super::super::Writers::over(&bucket, (holding, Some(as_gate)), None).unwrap();
     writers.open(&state, &copy(&state, true)).unwrap();
     let write = |source: &str| {
         let mut answer = writers

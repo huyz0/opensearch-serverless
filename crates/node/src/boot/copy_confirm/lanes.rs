@@ -12,8 +12,17 @@ use crate::boot::config::NodeConfig;
 /// peer reads' lane, when the node keeps local copies.
 pub(in crate::boot) fn with_lane(config: &NodeConfig, transport: ServerConfig) -> ServerConfig {
     let mut transport = state_role::with_lane(config, quorum_log::with_lane(config, transport));
+    transport.lanes.extend(copy_lanes(config));
+    transport
+}
+
+/// The peer reads' lanes, when the node keeps local copies, and the
+/// confirmations' lanes, when the switch is on.
+pub(crate) fn copy_lanes(config: &NodeConfig) -> Vec<Lane> {
+    // ALLOC: at most four lanes, once a node.
+    let mut lanes = Vec::with_capacity(4);
     if let Some(lane) = config.peer_reads {
-        transport.lanes.push(Lane {
+        lanes.push(Lane {
             // ALLOC: one action name, once a node.
             actions: vec![BLOB_READ_ACTION.to_owned()],
             workers: lane.workers,
@@ -23,7 +32,7 @@ pub(in crate::boot) fn with_lane(config: &NodeConfig, transport: ServerConfig) -
         // Holders' reads of an ebs commit, apart from searches' reads and
         // sized as they are (docs/specs/ebs-accept).
         let (key, value) = COPY_READ_LANE_HEADER;
-        transport.lanes.push(Lane {
+        lanes.push(Lane {
             // ALLOC: one action name and one header, once a node.
             actions: vec![BLOB_READ_ACTION.to_owned()],
             workers: lane.workers,
@@ -32,7 +41,7 @@ pub(in crate::boot) fn with_lane(config: &NodeConfig, transport: ServerConfig) -
         });
     }
     if let Some(lane) = lane(config) {
-        transport.lanes.push(Lane {
+        lanes.push(Lane {
             // ALLOC: one action name, once a node.
             actions: vec![COPY_CONFIRM_ACTION.to_owned()],
             workers: lane.workers,
@@ -42,7 +51,7 @@ pub(in crate::boot) fn with_lane(config: &NodeConfig, transport: ServerConfig) -
     }
     if let Some(lane) = config.local_copy.as_ref().and_then(|c| c.confirm_bulk) {
         let (key, value) = BULK_LANE_HEADER;
-        transport.lanes.push(Lane {
+        lanes.push(Lane {
             // ALLOC: one action name and one header, once a node.
             actions: vec![COPY_CONFIRM_ACTION.to_owned()],
             workers: lane.workers,
@@ -50,7 +59,7 @@ pub(in crate::boot) fn with_lane(config: &NodeConfig, transport: ServerConfig) -
             header: Some((key.to_owned(), value.to_owned())),
         });
     }
-    transport
+    lanes
 }
 
 #[cfg(test)]

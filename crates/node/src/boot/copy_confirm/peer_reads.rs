@@ -34,21 +34,39 @@ pub(super) fn install(
     let Some(copies) = assembled.search.local_copies() else {
         return;
     };
+    // A snapshot take of an `ebs` index reads its blobs through the same dial.
+    assembled
+        .snapshot_peers
+        .set(Arc::clone(copies) as Arc<dyn oss_meta::PeerRanges>);
+    install_on(
+        (copies, &assembled.role, &assembled.budget),
+        (config, serve),
+        (membership, clock),
+        (client, auth, live),
+    );
+}
+
+/// As [`install`], over `copies`, the node's writer `role`, and the
+/// `budget` its served reads reserve from.
+pub(crate) fn install_on(
+    (copies, role, budget): (
+        &Arc<crate::local_copy::LocalCopies>,
+        &Arc<crate::writer::WriterRole>,
+        &oss_mem::MemoryBudget,
+    ),
+    (config, serve): (&NodeConfig, Option<&Arc<Slot>>),
+    (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
+    (client, auth, live): (&Arc<Client>, &Arc<Authenticator>, Arc<Live>),
+) {
     if let Some(serve) = serve {
-        serve
-            .set(Arc::new(copies.serving(assembled.budget.clone())))
-            .ok();
+        serve.set(Arc::new(copies.serving(budget.clone()))).ok();
     }
     copies.set_hold_dial(hold_dial(
         &config.node_id,
         (Arc::clone(client), Arc::clone(auth)),
         (membership, Arc::clone(clock)),
     ));
-    // A snapshot take of an `ebs` index reads its blobs through the same dial.
-    assembled
-        .snapshot_peers
-        .set(Arc::clone(copies) as Arc<dyn oss_meta::PeerRanges>);
-    let role = Arc::clone(&assembled.role);
+    let role = Arc::clone(role);
     let node_id = config.node_id.clone();
     let opened = Arc::clone(copies);
     let facts = move |index: &str, shard: u32| {

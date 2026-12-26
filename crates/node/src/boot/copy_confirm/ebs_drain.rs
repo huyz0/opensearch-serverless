@@ -238,7 +238,7 @@ pub(in crate::boot) fn parts(
 /// # Errors
 ///
 /// The descriptor store cannot be built over `store`.
-pub(in crate::boot) fn deleted_check(
+pub(crate) fn deleted_check(
     config: &NodeConfig,
     (registers, store): (&MetaRegisters, &Arc<dyn BlobStore>),
 ) -> Result<DrainCommits, String> {
@@ -259,7 +259,7 @@ pub(in crate::boot) fn deleted_check(
 /// keeps it: one descriptor read an index held. `looked` is taken before
 /// the holder starts answering, so a confirmation answered before the
 /// look-up ran still keeps its shard. Returns how many were let go.
-pub(in crate::boot) fn release_deleted(
+pub(crate) fn release_deleted(
     commits: &DrainCommits,
     copies: &LocalCopies,
     holdings: &Arc<Holdings>,

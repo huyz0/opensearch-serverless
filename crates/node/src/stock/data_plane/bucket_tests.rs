@@ -284,3 +284,25 @@ fn each_renewal_reports_whether_the_replica_takes_appends() {
     assert!(!renew(), "leaving: no writer picks it again");
     std::fs::remove_dir_all(dir).ok();
 }
+
+// docs/specs/stock-ebs AC-11
+#[test]
+fn a_member_whose_copy_disk_is_lost_names_no_search_role_at_its_next_renewal() {
+    let store = emulator();
+    let dir = copy_dir("disk");
+    let bucket = over(&store, member_config(ID, Some(dir.as_path())), EPHEMERAL);
+    let lease = bucket.lease(
+        Box::new(|_| {}),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    let mut now = Instant::now();
+    let mut roles = || {
+        now += bucket.config.renew_every() * 2;
+        lease.renew_if_due(now);
+        stored(&bucket).0.roles().to_vec()
+    };
+    assert_eq!(roles(), ["search"]);
+    // The disk the copies were on is gone, its mark with it.
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(roles().is_empty(), "no holder is picked on a lost disk");
+}

@@ -38,7 +38,7 @@ impl super::Node {
 pub struct Late(Arc<OnceLock<Arc<dyn Handler>>>);
 
 /// What a [`Late`] handler answers with, once set.
-pub(super) type Slot = OnceLock<Arc<dyn Handler>>;
+pub(crate) type Slot = OnceLock<Arc<dyn Handler>>;
 
 impl Late {
     /// A handle that sets what this handler answers with.

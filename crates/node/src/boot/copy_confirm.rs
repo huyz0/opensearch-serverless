@@ -23,15 +23,15 @@ use crate::copy_confirm::{ConfirmHandler, GroupRecord, Holder, HolderState};
 use crate::lifecycle::Readiness;
 use crate::local_copy::ConfirmLane;
 
-mod ebs_drain;
+pub(crate) mod ebs_drain;
 mod ebs_repair;
 mod ebs_shed;
-mod gc_tick;
-mod lanes;
-mod peer_reads;
+pub(crate) mod gc_tick;
+pub(crate) mod lanes;
+pub(crate) mod peer_reads;
 pub(crate) mod quorum_log;
-mod quorum_writer;
-mod released;
+pub(crate) mod quorum_writer;
+pub(crate) mod released;
 mod scrub;
 mod state_role;
 
@@ -449,7 +449,7 @@ const RETRY_MOST: Duration = Duration::from_secs(60);
 /// the previous process; the lines it drops are added to `dropped`. A failure is tried again, backing off, since
 /// chunks already read are not read again; `None` once another process
 /// owns the record, when this one never confirms.
-fn reconciled(
+pub(crate) fn reconciled(
     mut holdings: Holdings,
     held: &[String],
     keep: &mut dyn FnMut(&[String]) -> bool,

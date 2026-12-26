@@ -25,7 +25,7 @@ const TICK: Duration = Duration::from_secs(5);
 /// # Errors
 ///
 /// The thread cannot start.
-pub(super) fn wire(
+pub(crate) fn wire(
     role: &Arc<WriterRole>,
     config: &NodeConfig,
     store: (&crate::meta_registers::MetaRegisters, &Arc<dyn BlobStore>),

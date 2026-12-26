@@ -24,7 +24,7 @@ use oss_transport::exception::RemoteException;
 
 use super::super::shard_actions::{Row, SearchAsk, Searched, Top, refuse};
 use crate::assemble::Config;
-use crate::assemble_reader_store::{STORE_BUFFERS, reader_store};
+use crate::assemble_reader_store::{STORE_BUFFERS, local_copies, reader_store};
 use crate::meta_registers::MetaRegisters;
 use crate::search::SearchService;
 use crate::search_shard_action::convert;
@@ -70,6 +70,10 @@ impl Searcher {
         let buffers = BufferPool::new(budget, Pool::Transport, SMALL_BUFFER, STORE_BUFFERS)
             .map_err(|e| format!("the reader's buffers: {e:?}"))?;
         let (reader, _hedge) = reader_store(store, budget);
+        // A member serving `ebs` reads held extents from its local copies,
+        // copied from the shard's holders as each open names them.
+        let (reader, copies) = local_copies(config, store, reader, budget)
+            .map_err(|e| format!("the local copies: {e}"))?;
         let pooled = Arc::new(
             registers
                 .pooled(Shared::new(reader), buffers)
@@ -84,6 +88,9 @@ impl Searcher {
             &config.node_id,
             budget,
         ));
+        if let Some(copies) = copies {
+            service.set_local_copies(copies);
+        }
         // An index pinning analyzer or query modules opens as on any node.
         crate::search_modules::install(&service, store, &config.base, budget);
         Ok(Self {
@@ -110,6 +117,11 @@ impl Searcher {
                     role.held(uuid, shard) && role.newest_commit(uuid, shard).is_none()
                 })
             }));
+    }
+
+    /// The local copies the reader reads through, when the member keeps any.
+    pub(crate) fn local_copies(&self) -> Option<&Arc<crate::local_copy::LocalCopies>> {
+        self.service.local_copies()
     }
 
     /// What the writer tells of each commit it publishes: this reader

@@ -64,7 +64,7 @@ pub(super) fn wire_commit_push(
     departed: &Arc<crate::departed::Departed>,
     partitions: Option<oss_blob::branch::live::Partitions>,
 ) -> Result<Option<Renewal>, BootError> {
-    wire_copy_gates(assembled, (client, auth), membership, config);
+    wire_copy_gates(&assembled.role, (client, auth), membership, config);
     count_wiring::wire(
         assembled,
         (&slots.watch, threshold),
@@ -136,8 +136,8 @@ const DEFAULT_DEADLINE_MILLIS: u64 = 10_000;
 /// too, at mode off, so an index's own mode or a later cluster change takes
 /// effect without a restart; a shard that is off publishes as before
 /// (docs/specs/ebs-opt-in).
-fn wire_copy_gates(
-    assembled: &crate::assemble::Assembled,
+pub(crate) fn wire_copy_gates(
+    role: &crate::writer::WriterRole,
     (client, auth): (
         &Arc<oss_transport::client::Client>,
         &Arc<oss_transport::auth::Authenticator>,
@@ -184,7 +184,7 @@ fn wire_copy_gates(
             "the publish gate is on with OSS_INDEX_CONFIRM_MS 0: no index cache, so every index is gated at serverless.copies.min, whatever its index.serverless.copies.min"
         );
     }
-    if !assembled.role.set_copy_gates(gates) && gate.is_some() {
+    if !role.set_copy_gates(gates) && gate.is_some() {
         oss_obs::warn!("OSS_EBS_PUBLISH_AFTER_COPIES is on but this node does not publish");
     }
 }

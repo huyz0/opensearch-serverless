@@ -82,3 +82,15 @@ fn the_zone_is_the_first_awareness_attribute_but_the_sentinel() {
         "{why}"
     );
 }
+
+// docs/specs/stock-ebs AC-10
+#[test]
+fn a_member_running_the_quorum_log_refuses_ebs_only_when_awareness_names_another_attribute() {
+    let mut state = with_ebs("zone", &[Some("a")]);
+    assert_eq!(attribute_refusal(&state), None, "unset: `zone`");
+    aware(&mut state, &format!("{SENTINEL},zone"));
+    assert_eq!(attribute_refusal(&state), None);
+    aware(&mut state, &format!("{SENTINEL},rack"));
+    let why = attribute_refusal(&state).unwrap();
+    assert!(why.contains("[zone]") && why.contains("[rack]"), "{why}");
+}
