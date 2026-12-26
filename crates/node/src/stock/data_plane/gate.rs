@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use oss_cluster::lease::DeadOutcome;
 use oss_cluster::{LeaseClock, Membership};
@@ -95,4 +96,10 @@ pub(super) fn revoke_departed(membership: &Membership, holder: &str) -> bool {
             | DeadOutcome::Absent
             | DeadOutcome::Superseded
     )
+}
+
+/// `wait` from now, or now when that cannot be told.
+pub(super) fn later(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait).unwrap_or(now)
 }

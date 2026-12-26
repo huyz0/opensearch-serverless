@@ -30,13 +30,14 @@ use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
 use oss_writer::bulk::IndexInfo;
 
+use super::super::catalog::marker::Storage;
 use super::super::catalog::view::Record;
 use super::super::catalog::{Catalog, settings::BucketRecords};
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::bucket::Bucket;
 use super::engine::Engine;
 use super::fence::Release;
-use super::gate::{Gated, Primaries, listed, lock, revoke_departed, shard_number, stand};
+use super::gate::{Gated, Primaries, later, listed, lock, revoke_departed, shard_number, stand};
 use super::plan::Assigned;
 use super::projection::Projection;
 use super::refresh::refresh_every;
@@ -60,12 +61,6 @@ const HOLD_PAUSE: Duration = Duration::from_millis(250);
 /// The first and the longest wait before an owed close is tried again.
 const CLOSE_FIRST: Duration = Duration::from_secs(1);
 const CLOSE_LONGEST: Duration = Duration::from_secs(60);
-
-/// `wait` from now, or now when that cannot be told.
-fn later(wait: Duration) -> Instant {
-    let now = Instant::now();
-    now.checked_add(wait).unwrap_or(now)
-}
 
 /// An owed close: when it is next tried, and the wait after that.
 struct Owed {
@@ -225,6 +220,9 @@ impl Writers {
                 assigned.shard.index.name
             ));
         };
+        if matches!(view.storage, Storage::Ebs) {
+            return Err(super::zones::ebs_refusal(state));
+        }
         let views = if matches!(view.record, Record::Failed { .. }) {
             self.catalog.refresh(uuid).map_err(|e| e.to_string())?;
             self.catalog.views()
