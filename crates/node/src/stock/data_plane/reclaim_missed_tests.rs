@@ -170,3 +170,49 @@ fn an_unreadable_watermark_blocks_no_reclaim_and_is_never_moved() {
         .unwrap();
     assert_eq!(body, b"x", "left for an operator");
 }
+
+#[test]
+fn a_tombstone_of_an_index_never_seen_makes_the_next_pass_walk() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let live = hybrid();
+    let clock = Arc::new(Clock(AtomicI64::new(5_000)));
+    let one = reclaim(&store, "rust-1", &clock, live.clone());
+    one.saw(&live);
+    one.saw(&live);
+    tidy(&one);
+    assert!(one.schedule.lock().unwrap().walked);
+    assert_eq!(one.schedule.lock().unwrap().covered, Some(-1));
+    // `stock-only` was created and deleted between two applied states:
+    // whether it was hybrid is not known, so the watermark holds.
+    one.saw(&with_stock_tombstone(live.clone()));
+    let schedule = one.schedule.lock().unwrap();
+    assert_eq!(schedule.next, Next::Unknown);
+    assert!(!schedule.walked);
+    assert_eq!(schedule.covered, None);
+}
+
+#[test]
+fn another_members_watermark_write_makes_the_next_pass_walk() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let live = hybrid();
+    let gone = without_logs(live.clone(), 21, true);
+    let clock = Arc::new(Clock(AtomicI64::new(5_000)));
+    let one = reclaim(&store, "rust-1", &clock, gone.clone());
+    one.saw(&gone);
+    tidy(&one);
+    let key = format!("{BASE}{WATERMARK}");
+    let mut buf = [0u8; 64];
+    let read = store.read_register(&key, &mut buf).unwrap().unwrap();
+    store.swap_register(&key, read.generation, b"7").unwrap();
+    let epoch = {
+        let mut schedule = one.schedule.lock().unwrap();
+        schedule.covered = Some(9);
+        schedule.epoch
+    };
+    assert_eq!(one.advance(epoch), Ok(false), "a conflict walks again");
+    assert_eq!(
+        one.advance(epoch.wrapping_add(1)),
+        Ok(false),
+        "an epoch passed"
+    );
+}

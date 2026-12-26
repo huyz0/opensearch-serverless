@@ -101,6 +101,8 @@ pub(crate) struct Reclaim {
     ttl_millis: i64,
     applied: Applied,
     seen: Mutex<HashMap<String, Marked>>,
+    /// Every index and tombstone uuid of the last state seen.
+    known: Mutex<std::collections::HashSet<String>>,
     schedule: Mutex<Schedule>,
     draining: Arc<AtomicBool>,
 }
@@ -122,6 +124,7 @@ impl Reclaim {
             ttl_millis,
             applied,
             seen: Mutex::default(),
+            known: Mutex::default(),
             schedule: Mutex::new(Schedule {
                 next: Next::Unknown,
                 filed: None,
@@ -140,6 +143,7 @@ impl Reclaim {
     pub(crate) fn saw(&self, state: &ClusterState) {
         let now = marked_indices(state);
         let before = std::mem::replace(&mut *lock(&self.seen), now);
+        let unexplained = self.unexplained(state);
         if !designated(state, &self.local) {
             let mut schedule = lock(&self.schedule);
             schedule.next = Next::Unknown;
@@ -162,22 +166,10 @@ impl Reclaim {
                 records: index.record.into_iter().collect(),
             };
             if !self.file(&intent) {
-                self.lost_filing();
-                return;
+                return self.noted(state, false);
             }
         }
-        let newest = missed::newest_tombstone(state);
-        let mut schedule = lock(&self.schedule);
-        schedule.covered = schedule.covered.map(|c| c.max(newest));
-    }
-
-    /// A filing failed: the watermark stays where it is until a walk from
-    /// it files the delete again.
-    fn lost_filing(&self) {
-        let mut schedule = lock(&self.schedule);
-        schedule.next = Next::Unknown;
-        schedule.epoch = schedule.epoch.wrapping_add(1);
-        (schedule.walked, schedule.covered) = (false, None);
+        self.noted(state, !unexplained);
     }
 
     /// Writes `intent` unless it is there, and notes when it falls due;
@@ -248,7 +240,7 @@ impl Reclaim {
             // ALLOC: one thread name, a drain.
             .name("stock-reclaim".to_owned())
             .spawn(move || {
-                let (drained, walked) = me.pass(&state, walk, me.clock.now_millis());
+                let (drained, walked) = me.pass(&state, (walk, epoch), me.clock.now_millis());
                 me.settle(epoch, drained, walked);
                 me.draining.store(false, Ordering::Release);
             });
@@ -268,7 +260,7 @@ impl Reclaim {
             schedule.next = Next::Unknown;
             return;
         }
-        schedule.walked |= walked;
+        schedule.walked = walked;
         let drained = match drained {
             Drained::Next(next) => {
                 schedule.failures = 0;

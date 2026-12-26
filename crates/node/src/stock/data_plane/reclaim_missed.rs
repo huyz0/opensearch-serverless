@@ -25,7 +25,7 @@ use oss_stock_cluster_state::ClusterState;
 
 use super::super::deleted::{deleted, tombstones};
 use super::super::reclaim_intent::{Intent, MAX_SHARDS};
-use super::{Drained, Reclaim, delay_millis, lock};
+use super::{Drained, Next, Reclaim, delay_millis, lock};
 
 /// The watermark's key under the base, beside the intents' prefix.
 pub(crate) const WATERMARK: &str = "stock-reclaim-watermark";
@@ -48,10 +48,21 @@ impl Reclaim {
     /// has not walked since it became designated, then the drain, then the
     /// watermark moved up after a clean drain. Answers what the drain found
     /// and whether the walk is done.
-    pub(super) fn pass(&self, state: &ClusterState, walk: bool, now: i64) -> (Drained, bool) {
-        if walk && let Err(why) = self.walk(state) {
-            oss_obs::warn!("stock reclaim walk failed", why = &why);
-            return (Drained::Failed(None), false);
+    pub(super) fn pass(
+        &self,
+        state: &ClusterState,
+        (walk, epoch): (bool, u64),
+        now: i64,
+    ) -> (Drained, bool) {
+        let mut moved = true;
+        if walk {
+            match self.walk(state, epoch) {
+                Ok(m) => moved = m,
+                Err(why) => {
+                    oss_obs::warn!("stock reclaim walk failed", why = &why);
+                    return (Drained::Failed(None), false);
+                }
+            }
         }
         if walk {
             // The drain below lists what the walk filed: an intent filed
@@ -59,18 +70,54 @@ impl Reclaim {
             lock(&self.schedule).filed = None;
         }
         let drained = self.drain(now);
-        if matches!(drained, Drained::Next(_))
-            && let Err(why) = self.advance()
-        {
-            oss_obs::warn!("stock reclaim watermark not moved", why = &why);
+        if moved && matches!(drained, Drained::Next(_)) {
+            match self.advance(epoch) {
+                Ok(m) => moved = m,
+                Err(why) => oss_obs::warn!("stock reclaim watermark not moved", why = &why),
+            }
         }
-        (drained, true)
+        // A conflict with another member's write walks again.
+        (drained, moved)
+    }
+
+    /// Notes that `saw` handled `state` while designated: with every delete
+    /// it shows filed (`whole`), the watermark may move up to its newest
+    /// tombstone; otherwise it holds, and the next pass walks again.
+    pub(super) fn noted(&self, state: &ClusterState, whole: bool) {
+        let mut schedule = lock(&self.schedule);
+        if whole {
+            let newest = newest_tombstone(state);
+            schedule.covered = schedule.covered.map(|c| c.max(newest));
+            return;
+        }
+        schedule.next = Next::Unknown;
+        schedule.epoch = schedule.epoch.wrapping_add(1);
+        (schedule.walked, schedule.covered) = (false, None);
+    }
+
+    /// Whether `state` holds a tombstone of an index the last state seen
+    /// did not hold: created and deleted between two states this member
+    /// applied, so `saw` could not tell whether it was `hybrid`. Notes the
+    /// state's uuids for the next.
+    pub(super) fn unexplained(&self, state: &ClusterState) -> bool {
+        // ALLOC: one uuid an index or tombstone of the state, once a state.
+        let now: std::collections::HashSet<String> = state
+            .metadata
+            .indices
+            .iter()
+            .filter_map(|(_, i)| i.settings.get("index.uuid").map(str::to_owned))
+            .chain(tombstones(state).iter().map(|t| t.index.uuid.clone()))
+            .collect();
+        let before = std::mem::replace(&mut *lock(&self.known), now);
+        tombstones(state)
+            .iter()
+            .any(|t| !before.contains(&t.index.uuid))
     }
 
     /// Files an intent for each `hybrid` index `state` tombstoned after the
     /// watermark whose storage is still in the bucket, then writes the
     /// watermark.
-    fn walk(&self, state: &ClusterState) -> Result<(), String> {
+    fn walk(&self, state: &ClusterState, epoch: u64) -> Result<bool, String> {
         let mark = self.read_mark()?;
         let since = mark.map_or(-1, |m| m.millis);
         lock(&self.schedule).mark = mark;
@@ -99,24 +146,32 @@ impl Reclaim {
         oss_obs::info!("stock reclaim walked", tombstones = probed, since = since);
         let newest = newest_tombstone(state);
         let mut schedule = lock(&self.schedule);
+        if schedule.epoch != epoch {
+            // A filing failed or designation moved meanwhile: walk again.
+            return Ok(false);
+        }
         schedule.covered = Some(schedule.covered.map_or(newest, |c| c.max(newest)));
         drop(schedule);
-        self.advance()
+        self.advance(epoch)
     }
 
     /// Moves the watermark up to the newest tombstone every delete up to
     /// which is filed: no request when it is there already, or when the
-    /// watermark could not be read.
-    fn advance(&self) -> Result<(), String> {
+    /// watermark could not be read. `false` when another member's write
+    /// or a failed filing since `epoch` means walking again.
+    fn advance(&self, epoch: u64) -> Result<bool, String> {
         let (mark, covered) = {
             let schedule = lock(&self.schedule);
+            if schedule.epoch != epoch {
+                return Ok(false);
+            }
             (schedule.mark, schedule.covered)
         };
         let (Some(mark), Some(newest)) = (mark, covered) else {
-            return Ok(());
+            return Ok(true);
         };
         if newest <= mark.millis {
-            return Ok(());
+            return Ok(true);
         }
         // ALLOC: the watermark's key and value, once a move.
         let key = format!("{}{WATERMARK}", self.stores.base);
@@ -137,11 +192,8 @@ impl Reclaim {
         let mut schedule = lock(&self.schedule);
         if schedule.mark == Some(mark) {
             schedule.mark = next;
-            if next.is_none() {
-                schedule.walked = false;
-            }
         }
-        Ok(())
+        Ok(next.is_some())
     }
 
     /// The watermark: -1 when there is none, `None` when it cannot be
