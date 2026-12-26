@@ -1548,6 +1548,7 @@ src/stock/placement/guard.rs	new		the member asks the manager to exclude it from
 src/stock/placement/guard_tests.rs	new		tests of the exclude ask, its retries and the copy refusal against a fake manager
 src/stock/committed.rs	new		the last applied cluster state and whether the member follows a manager, for the data plane and the REST front to read or wait on; the Java's ClusterApplierService holds the applied state
 src/stock/committed_tests.rs	new		tests of the applied-state slot and its waits
+src/stock/data_plane/failed_tests.rs	new		tests of the failures the data plane keeps, each for its own shard when restores share allocation ids
 src/stock/data_plane/mod.rs	port	server/src/main/java/org/opensearch/indices/cluster/IndicesClusterStateService.java@3.10.0	acts on each applied state for the hybrid and ebs copies assigned here: opens, promotes and closes them through the engine and reports each to the manager
 src/stock/data_plane/plan.rs	port	server/src/main/java/org/opensearch/indices/cluster/IndicesClusterStateService.java@3.10.0	the copies assigned here set against those held: removeShards, createOrUpdateShards, failMissingShards, updateShard's started resend and failedShardsCache, relocation targets from their source
 src/stock/data_plane/report.rs	port	server/src/main/java/org/opensearch/cluster/action/shard/ShardStateAction.java@3.10.0	shard started and shard failed sent to the elected manager

@@ -108,11 +108,14 @@ struct Failed {
 }
 
 /// The copies held and failed here: held by index uuid and shard number,
-/// failed by allocation id.
+/// failed by shard, each with the allocation id that failed. An
+/// allocation id names a copy only within its shard: a restore takes the
+/// in-sync ids of the snapshot's index, so indices restored from one
+/// source share them.
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     held: HashMap<String, HashMap<i32, Held>>,
-    failed: HashMap<String, Failed>,
+    failed: HashMap<ShardId, Failed>,
 }
 
 impl Ledger {
@@ -164,10 +167,17 @@ impl Ledger {
                 steps.push(Step::Close(held.shard.clone()));
             }
         }
-        self.failed
-            .retain(|id, _| assigned.iter().any(|a| a.copy.allocation_id == *id));
+        self.failed.retain(|shard, failed| {
+            assigned.iter().any(|a| {
+                a.shard == *shard && a.copy.allocation_id == failed.assigned.copy.allocation_id
+            })
+        });
         for a in assigned {
-            if let Some(failed) = self.failed.get(&a.copy.allocation_id) {
+            let failed = self
+                .failed
+                .get(&a.shard)
+                .filter(|f| f.assigned.copy.allocation_id == a.copy.allocation_id);
+            if let Some(failed) = failed {
                 if manager && failed.reported != version {
                     // ALLOC: a failure owed again, once a state.
                     steps.push(Step::Fail(failed.assigned.clone(), failed.failure.clone()));
@@ -237,11 +247,12 @@ impl Ledger {
         self.closed(&assigned.shard);
         let reported = self
             .failed
-            .get(&assigned.copy.allocation_id)
+            .get(&assigned.shard)
+            .filter(|f| f.assigned.copy.allocation_id == assigned.copy.allocation_id)
             .and_then(|f| f.reported);
         self.failed.insert(
-            // ALLOC: the allocation id, a copy failed.
-            assigned.copy.allocation_id.clone(),
+            // ALLOC: the shard id, a copy failed.
+            assigned.shard.clone(),
             Failed {
                 assigned,
                 failure,
@@ -261,10 +272,14 @@ impl Ledger {
         }
     }
 
-    /// Records the failure of `allocation_id` reported with the state at
-    /// `version`.
-    pub(crate) fn reported_failed(&mut self, allocation_id: &str, version: i64) {
-        if let Some(failed) = self.failed.get_mut(allocation_id) {
+    /// Records the failure of `shard`'s copy `allocation_id` reported with
+    /// the state at `version`.
+    pub(crate) fn reported_failed(&mut self, shard: &ShardId, allocation_id: &str, version: i64) {
+        if let Some(failed) = self
+            .failed
+            .get_mut(shard)
+            .filter(|f| f.assigned.copy.allocation_id == allocation_id)
+        {
             failed.reported = Some(version);
         }
     }

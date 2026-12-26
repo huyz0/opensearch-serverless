@@ -266,8 +266,11 @@ impl Plane {
         }
         let sent = self.send(state, report::FAILURE, report::failed(&assigned, &failure));
         if sent {
-            self.ledger()
-                .reported_failed(&assigned.copy.allocation_id, state.version);
+            self.ledger().reported_failed(
+                &assigned.shard,
+                &assigned.copy.allocation_id,
+                state.version,
+            );
         }
         sent
     }
