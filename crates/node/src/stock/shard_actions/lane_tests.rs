@@ -189,24 +189,34 @@ fn a_waiting_write_holds_no_shared_worker_and_its_answer_reaches_the_caller() {
 
 #[test]
 fn writes_past_the_lane_queue_are_rejected_as_a_full_write_queue() {
-    // One thread, one write waiting: a third is rejected.
+    // One thread, one write waiting: of two more sent at once, whichever
+    // reaches the queue second is rejected.
     let rig = rig(1, 1);
     let running = rig.spawn(BULK_SHARD_PRIMARY, 16);
     rig.started.recv_timeout(WAIT).unwrap();
-    let queued = rig.spawn(BULK_SHARD, 16);
+    let racing = [rig.spawn(BULK_SHARD, 16), rig.spawn(BULK_SHARD_PRIMARY, 16)];
     let deadline = later();
-    while rig.server.in_flight() < 2 {
-        assert!(Instant::now() < deadline, "the second write never queued");
+    while !racing.iter().any(thread::JoinHandle::is_finished) {
+        assert!(Instant::now() < deadline, "neither write was rejected");
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(status(rig.send(BULK_SHARD_PRIMARY, &[1; 16])), 429);
     // The shared worker is not the lane's overflow.
     assert_eq!(rig.send("test:now", b"").unwrap(), [1]);
     rig.go.send(Ok(())).unwrap();
     rig.started.recv_timeout(WAIT).unwrap();
     rig.go.send(Ok(())).unwrap();
     running.join().unwrap().unwrap();
-    queued.join().unwrap().unwrap();
+    let mut rejected = 0;
+    for write in racing {
+        match write.join().unwrap() {
+            Ok(_) => {}
+            other => {
+                assert_eq!(status(other), 429);
+                rejected += 1;
+            }
+        }
+    }
+    assert_eq!(rejected, 1);
 }
 
 /// The time a call or a wait may take from now.

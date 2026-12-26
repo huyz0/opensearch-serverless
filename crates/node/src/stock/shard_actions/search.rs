@@ -355,6 +355,9 @@ impl Handler for QueryPhase {
         result.timed_out = top.timed_out;
         result.terminated_early = top.terminated_early;
         result.aggregations = aggregations;
+        // A Java coordinator reads the request back from the result, as
+        // `SearchService` sets it, to stamp its network times on it.
+        result.request = Some(asked);
         let query = QuerySearchResult::Result(Box::new(result));
         if !single {
             let answered = written(query.write(out));

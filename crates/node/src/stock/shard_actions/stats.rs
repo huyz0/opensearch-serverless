@@ -90,8 +90,8 @@ impl Stats {
 
 impl Stats {
     /// The statistics of each copy named that this node holds, in the
-    /// order named; a copy not held here under the allocation id named is
-    /// left out.
+    /// order named; a copy not held here under the allocation id named, or
+    /// whose engine answers it is not available, is left out.
     fn gathered(
         &self,
         asked: &Asked,
@@ -104,8 +104,15 @@ impl Stats {
                 .shards
                 .copy(shard)
                 .is_some_and(|copy| named == Some(copy.allocation_id.as_str()));
-            if held {
-                found.push((at, self.shards.stats(shard, &asked.flags)?));
+            if !held {
+                continue;
+            }
+            match self.shards.stats(shard, &asked.flags) {
+                Ok(stats) => found.push((at, stats)),
+                // Gone between the two looks (a close in flight, another
+                // incarnation): left out, as a copy not held is.
+                Err(e) if refuse::shard_not_available(&e) => {}
+                Err(e) => return Err(e),
             }
         }
         Ok(found)
