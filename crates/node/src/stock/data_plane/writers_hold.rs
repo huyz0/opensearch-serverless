@@ -21,6 +21,7 @@ impl Writers {
         assigned: &Assigned,
     ) -> Result<IndexInfo, String> {
         let uuid = assigned.shard.index.uuid.as_str();
+        let projecting = lock(&self.projecting);
         let applied = self.catalog.apply(state);
         for failure in &applied.failures {
             oss_obs::warn!("stock catalog refused an index", why = &failure.to_string());
@@ -48,7 +49,9 @@ impl Writers {
         } else {
             views
         };
-        for skipped in self.projection.apply(&views) {
+        let skipped = self.projection.apply(&views);
+        drop(projecting);
+        for skipped in skipped {
             if skipped.name == assigned.shard.index.name {
                 return Err(skipped.why);
             }

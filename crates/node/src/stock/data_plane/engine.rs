@@ -52,6 +52,12 @@ pub(crate) trait Engine: Send + Sync {
         1
     }
 
+    /// How many copies of one state may open at once: as many as close at
+    /// once at a stop, the writer's publish pass, by default.
+    fn opens_at_once(&self) -> usize {
+        self.closes_at_once()
+    }
+
     /// Whether this member's writer holds `shard` now, as the gateway
     /// allocator asks it; `None` where the engine opens no copy.
     fn writes(&self, _: &ShardId) -> Option<bool> {
@@ -211,6 +217,10 @@ impl Engine for Later {
 
     fn closes_at_once(&self) -> usize {
         self.engine().closes_at_once()
+    }
+
+    fn opens_at_once(&self) -> usize {
+        self.engine().opens_at_once()
     }
 
     fn writes(&self, shard: &ShardId) -> Option<bool> {
