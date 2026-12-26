@@ -1,8 +1,9 @@
 //! How each key of a sort merges across shards: the plain `SortField` and
 //! `DocValueFormat` a stock 3.10.0 shard answers its coordinator with, as
 //! `Lucene.writeSortField` reduces a key before writing it
-//! (`SortedNumericSortField`, `SortedSetSortField` and a custom comparator's
-//! `reducedType` and `missingValue(reverse)`), and as
+//! (`SortedNumericSortField`, `SortedSetSortField`, and a custom comparator's
+//! `reducedType` with its `missingValue(reverse)`, which is null for every
+//! numeric source), and as
 //! `MappedFieldType.docValueFormat` names its format.
 //!
 //! The shapes are read from the keys this reader built for the same sort, so
@@ -16,12 +17,11 @@ use oss_blob::BlobStore;
 
 use crate::OpenShard;
 use crate::dsl::SortKey;
-use crate::dsl::sort::FieldSortOptions;
+use crate::dsl::sort::{FieldSortOptions, NumericType, SortMode};
 use crate::failure::Failure;
 use crate::mapping_types::FieldType;
 use crate::search::ShardError;
 use crate::search_sort::{KeyKind, sort_fields};
-use crate::search_sort_missing::{Reduced, missing_number};
 
 /// Lucene's `SortField.Type` a key merges as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +172,7 @@ fn shape<S: BlobStore + 'static>(
     }
     let mapped = shard.meta.mapping.get(name).map(|f| &f.ty);
     let format = format_of(name, mapped, options, shard)?;
+    let custom = custom(field, mapped, options);
     let (ty, missing) = match (field.ty, kind) {
         (SortType::String, KeyKind::Term | KeyKind::Ip) => (
             MergeType::String,
@@ -181,6 +182,16 @@ fn shape<S: BlobStore + 'static>(
                 MergeMissing::StringLast
             },
         ),
+        // `XFieldComparatorSource.missingValue(reverse)` is null: a custom
+        // key writes its reduced type and no missing value.
+        (SortType::Long, KeyKind::Numeric) if custom => (MergeType::Long, MergeMissing::None),
+        (SortType::Int, KeyKind::Numeric) if custom => (MergeType::Int, MergeMissing::None),
+        (SortType::Double | SortType::Custom(_), KeyKind::Double) if custom => {
+            (MergeType::Double, MergeMissing::None)
+        }
+        (SortType::Float | SortType::Custom(_), KeyKind::Float) if custom => {
+            (MergeType::Float, MergeMissing::None)
+        }
         // `NumericType.BOOLEAN` sorts as an int: its missing value is the
         // int edge the long one stands for.
         (SortType::Long, KeyKind::Numeric) if format == KeyFormat::Boolean => {
@@ -198,22 +209,6 @@ fn shape<S: BlobStore + 'static>(
             MergeType::Float,
             MergeMissing::Float(sortable_int_to_float(narrow(field.missing))),
         ),
-        // A custom comparator writes its `reducedType` and its missing value.
-        (SortType::Custom(_), KeyKind::Double) => (
-            MergeType::Double,
-            MergeMissing::Double(missing_number(
-                options.missing.as_ref(),
-                field.reverse,
-                Reduced::Double,
-            )?),
-        ),
-        (SortType::Custom(_), KeyKind::Float) => {
-            // ARITH: `parseFloat`'s value, rounded from the double.
-            #[allow(clippy::cast_possible_truncation)]
-            let missing =
-                missing_number(options.missing.as_ref(), field.reverse, Reduced::Float)? as f32;
-            (MergeType::Float, MergeMissing::Float(missing))
-        }
         // ALLOC: error path; one message.
         _ => return Err(not_shaped(&format!("[{name}] as it is mapped"))),
     };
@@ -225,6 +220,36 @@ fn shape<S: BlobStore + 'static>(
         reverse: field.reverse,
         format,
     })
+}
+
+/// Whether Java sorts the key with a custom comparator rather than a
+/// `SortedNumericSortField`, as `IndexNumericFieldData.sortField` decides: a
+/// field whose doc values need one (`half_float`, `scaled_float`), a mode
+/// other than `min` or `max`, or a `numeric_type` other than the field's own.
+fn custom(field: &SortField, mapped: Option<&FieldType>, options: &FieldSortOptions) -> bool {
+    if matches!(field.ty, SortType::Custom(_)) || field.no_pruning {
+        return true;
+    }
+    if options.mode.is_some_and(SortMode::numeric_only) {
+        return true;
+    }
+    let Some(target) = options.numeric_type else {
+        return false;
+    };
+    let own = match mapped {
+        Some(FieldType::Long) => "long",
+        Some(FieldType::Date) => "date",
+        Some(FieldType::Double) => "double",
+        Some(_) => "",
+        None => options.unmapped_type.as_deref().unwrap_or(""),
+    };
+    let target = match target {
+        NumericType::Long => "long",
+        NumericType::Double => "double",
+        NumericType::Date => "date",
+        NumericType::DateNanos => "date_nanos",
+    };
+    own != target
 }
 
 /// An int key's missing value: the long edges stand for the int edges.

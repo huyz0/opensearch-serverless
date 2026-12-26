@@ -12,24 +12,12 @@ use oss_transport::exception::RemoteException;
 
 use super::super::shard_actions::{Sorted, refuse};
 
-/// The date format a `date` field without a `format` has, in UTC at
-/// millisecond resolution: `DateFieldMapper.DEFAULT_DATE_TIME_FORMATTER`.
-fn default_date() -> DocValueFormat {
-    DocValueFormat::DateTime {
-        // ALLOC: three short names, once a date key.
-        pattern: "strict_date_time_no_millis||strict_date_optional_time||epoch_millis".to_owned(),
-        print_pattern: Some("strict_date_optional_time".to_owned()),
-        zone: "Z".to_owned(),
-        resolution: 0,
-    }
-}
-
 fn format(format: KeyFormat) -> DocValueFormat {
     match format {
         KeyFormat::Raw => DocValueFormat::Raw,
         KeyFormat::Boolean => DocValueFormat::Boolean,
         KeyFormat::Ip => DocValueFormat::Ip,
-        KeyFormat::Date => default_date(),
+        KeyFormat::Date => super::super::shard_actions::aggs::default_date(),
     }
 }
 
@@ -60,32 +48,43 @@ fn wrong(shape: &KeyShape, value: &Engine) -> RemoteException {
     ))
 }
 
-/// One value as the key's comparator holds it.
-fn value(shape: &KeyShape, value: &Engine) -> Result<SortValue, RemoteException> {
+/// One value as the key's comparator holds it; a term moves.
+fn value(shape: &KeyShape, value: Engine) -> Result<SortValue, RemoteException> {
     Ok(match (shape.ty, value) {
         (MergeType::Score, Engine::Score(v)) | (MergeType::Float, Engine::Float(v)) => {
-            SortValue::Float(*v)
+            SortValue::Float(v)
         }
         // A `boolean` key reads its doc values as longs: a document without
         // one holds the long edge that stands for the int one.
         (MergeType::Int, Engine::Long(i64::MAX)) => SortValue::Int(i32::MAX),
         (MergeType::Int, Engine::Long(i64::MIN)) => SortValue::Int(i32::MIN),
-        (MergeType::Doc | MergeType::Int, Engine::Long(v)) => {
-            SortValue::Int(i32::try_from(*v).map_err(|_| wrong(shape, value))?)
-        }
-        (MergeType::Long, Engine::Long(v)) => SortValue::Long(*v),
-        (MergeType::Double, Engine::Double(v)) => SortValue::Double(*v),
-        // ALLOC: one term a hit's keyword key.
-        (MergeType::String, Engine::Term(Some(v)) | Engine::Ip(Some(v))) => {
-            SortValue::Bytes(v.clone())
-        }
+        (MergeType::Doc | MergeType::Int, Engine::Long(v)) => match i32::try_from(v) {
+            Ok(v) => SortValue::Int(v),
+            Err(_) => return Err(wrong(shape, &Engine::Long(v))),
+        },
+        (MergeType::Long, Engine::Long(v)) => SortValue::Long(v),
+        (MergeType::Double, Engine::Double(v)) => SortValue::Double(v),
+        (MergeType::String, Engine::Term(Some(v)) | Engine::Ip(Some(v))) => SortValue::Bytes(v),
         (MergeType::String, Engine::Term(None) | Engine::Ip(None)) => SortValue::Null,
-        _ => return Err(wrong(shape, value)),
+        (_, other) => return Err(wrong(shape, &other)),
     })
 }
 
-/// The keys `shapes` and each hit's `values` as the query phase answers
-/// them.
+/// The bytes a hit's typed values hold, beyond the list that holds them.
+pub(super) fn value_bytes(values: &[SortValue]) -> usize {
+    values.iter().fold(0usize, |n, v| {
+        let own = match v {
+            SortValue::Bytes(b) => b.len(),
+            SortValue::String(s) | SortValue::BigInteger(s) => s.len(),
+            _ => 0,
+        };
+        n.saturating_add(own)
+            .saturating_add(std::mem::size_of::<SortValue>())
+    })
+}
+
+/// The keys `shapes` and each hit's `values`, moved, as the query phase
+/// answers them.
 ///
 /// # Errors
 ///
@@ -93,7 +92,7 @@ fn value(shape: &KeyShape, value: &Engine) -> Result<SortValue, RemoteException>
 /// type than its key's, as an `IllegalStateException`.
 pub(super) fn sorted(
     shapes: &[KeyShape],
-    values: &[SortValues],
+    values: Vec<SortValues>,
 ) -> Result<Sorted, RemoteException> {
     // ALLOC: one list a hit, at most the window.
     let mut typed = Vec::with_capacity(values.len());
@@ -120,6 +119,23 @@ pub(super) fn sorted(
         formats: shapes.iter().map(|s| format(s.format)).collect(),
         values: typed,
     })
+}
+
+/// A sorted top's best score, as `SimpleTopDocsCollectorContext` takes it:
+/// the first hit's first key when the sort starts by descending score, else
+/// none.
+pub(super) fn max_score(sorted: &Sorted) -> Option<f32> {
+    let by_score = sorted
+        .fields
+        .first()
+        .is_some_and(|f| f.sort_type == MergeType::Score.ordinal() && !f.reverse);
+    if !by_score {
+        return None;
+    }
+    match sorted.values.first().and_then(|v| v.first()) {
+        Some(SortValue::Float(score)) => Some(*score),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

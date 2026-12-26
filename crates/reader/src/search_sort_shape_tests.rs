@@ -8,7 +8,7 @@ use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_testkit::index::{Spec, blobs};
 
 use super::*;
-use crate::dsl::sort::{Missing, NumericType};
+use crate::dsl::sort::{Missing, NumericType, SortMode};
 use crate::{OpenShard, open_shard};
 
 fn shard() -> OpenShard<Emulator> {
@@ -193,13 +193,14 @@ fn decimals_merge_as_their_reduced_types() {
             KeyFormat::Raw
         )
     );
-    // Custom comparators: their reduced type and missing value.
+    // Custom comparators: their reduced type, and no missing value, as
+    // `XFieldComparatorSource.missingValue(reverse)` answers null.
     assert_eq!(
         one(field("h", true, d())).expect("ok"),
         shaped(
             "h",
             MergeType::Float,
-            MergeMissing::Float(f32::INFINITY),
+            MergeMissing::None,
             false,
             KeyFormat::Raw
         )
@@ -209,7 +210,7 @@ fn decimals_merge_as_their_reduced_types() {
         shaped(
             "s",
             MergeType::Double,
-            MergeMissing::Double(f64::NEG_INFINITY),
+            MergeMissing::None,
             true,
             KeyFormat::Raw
         )
@@ -223,7 +224,7 @@ fn decimals_merge_as_their_reduced_types() {
         shaped(
             "n",
             MergeType::Double,
-            MergeMissing::Double(f64::INFINITY),
+            MergeMissing::None,
             false,
             KeyFormat::Raw
         )
@@ -305,4 +306,59 @@ fn merge_types_have_lucenes_ordinals() {
     ];
     let ordinals: Vec<u8> = all.iter().map(|t| t.ordinal()).collect();
     assert_eq!(ordinals, [0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn a_cast_or_a_summing_mode_is_a_custom_key_without_a_missing_value() {
+    let d = FieldSortOptions::default;
+    // A long as a long or a date as a date stays a plain field.
+    let same = FieldSortOptions {
+        numeric_type: Some(NumericType::Long),
+        ..d()
+    };
+    assert_eq!(
+        one(field("n", true, same)).expect("ok").missing,
+        MergeMissing::Long(i64::MAX)
+    );
+    // A boolean as a long is a long key, not the boolean's int.
+    let cast = |ty: &str| FieldSortOptions {
+        numeric_type: Some(NumericType::Long),
+        unmapped_type: Some(ty.to_owned()),
+        ..d()
+    };
+    for ty in ["boolean", "integer"] {
+        let got = one(field("nope", true, cast(ty))).expect("ok");
+        assert_eq!(
+            (got.ty, got.missing),
+            (MergeType::Long, MergeMissing::None),
+            "{ty}"
+        );
+    }
+    let date_as_long = FieldSortOptions {
+        numeric_type: Some(NumericType::Long),
+        unmapped_type: Some("date".to_owned()),
+        ..d()
+    };
+    let got = one(field("nope", true, date_as_long)).expect("ok");
+    assert_eq!((got.ty, got.missing), (MergeType::Long, MergeMissing::None));
+    for mode in [SortMode::Sum, SortMode::Avg, SortMode::Median] {
+        let summed = FieldSortOptions {
+            mode: Some(mode),
+            ..d()
+        };
+        let got = one(field("n", true, summed)).expect("ok");
+        assert_eq!(
+            (got.ty, got.missing),
+            (MergeType::Long, MergeMissing::None),
+            "{mode:?}"
+        );
+    }
+    let max = FieldSortOptions {
+        mode: Some(SortMode::Max),
+        ..d()
+    };
+    assert_eq!(
+        one(field("n", true, max)).expect("ok").missing,
+        MergeMissing::Long(i64::MAX)
+    );
 }

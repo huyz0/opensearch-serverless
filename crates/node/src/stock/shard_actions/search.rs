@@ -307,7 +307,12 @@ impl Handler for QueryPhase {
         result.terminated_early = top.terminated_early;
         result.aggregations = aggregations;
         // ALLOC: one format a sort key, once a sorted query phase.
-        result.sort_value_formats = top.sorted.as_ref().map(|s| s.formats.clone());
+        // `EmptyTopDocsCollectorContext` (`size: 0`) answers no formats.
+        result.sort_value_formats = top
+            .sorted
+            .as_ref()
+            .filter(|_| plan.source.size > 0)
+            .map(|s| s.formats.clone());
         // A Java coordinator reads the request back from the result, as
         // `SearchService` sets it, to stamp its network times on it.
         result.request = Some(asked);

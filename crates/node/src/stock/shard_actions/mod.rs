@@ -18,7 +18,7 @@
 //! `NoShards`, in tests, answers every request as Java does for a shard a
 //! node does not have.
 
-mod aggs;
+pub(crate) mod aggs;
 mod aggs_tree;
 mod broadcast;
 pub(crate) mod cluster_growth;
