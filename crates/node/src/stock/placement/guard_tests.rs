@@ -210,8 +210,7 @@ fn a_stock_copy_fails_once_the_applied_state_shows_the_exclude() {
     excluded.version += 1;
     let later = Arc::new(excluded);
     let slot = Arc::clone(&committed);
-    // Timed from before the spawn: the applying thread's sleep starts after
-    // it, so the wait can end no sooner than 200 ms from here.
+    // Timed before the spawn, so the 200 ms sleep cannot start earlier.
     let started = Instant::now();
     let apply = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
