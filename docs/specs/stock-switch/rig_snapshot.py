@@ -111,7 +111,8 @@ def early_runs():
 
     def warm_left():
         return [s["snapshot"] for s in call("GET", "/_snapshot/rig/_all")["snapshots"]
-                if s["snapshot"].startswith("switch-early-") and s["snapshot"].endswith("-warm")]
+                if s["snapshot"].startswith("switch-early-")
+                and (s["snapshot"].endswith("-warm") or "-catchup-" in s["snapshot"])]
     code, out = switch(*args, kill_on="restore of")
     if "restore of" not in out:
         fail(f"early: the run did not reach the restore: {code} {out[-400:]}")

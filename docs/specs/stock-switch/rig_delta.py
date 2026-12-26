@@ -14,7 +14,7 @@ each step:
   lands both shards as deltas, keeping the warm landing's files Java did
   not merge away, every
   acknowledged write is found through the alias, every refused one was
-  refused by the block, and no warm snapshot is left;
+  refused by the block, and no warm or catch-up snapshot is left;
 - a warm target whose warm snapshot was deleted before the delta cannot
   take it: the member refuses it by name, and the switch restores the
   snapshot whole into a new target that holds every document of the
@@ -49,7 +49,8 @@ def landed(log, index):
 
 def warm_left(src):
     return [s["snapshot"] for s in call("GET", "/_snapshot/rig/_all")["snapshots"]
-            if s["snapshot"].startswith(f"switch-{src}-") and s["snapshot"].endswith("-warm")]
+            if s["snapshot"].startswith(f"switch-{src}-")
+            and (s["snapshot"].endswith("-warm") or "-catchup-" in s["snapshot"])]
 
 
 def delta(log, docs):
@@ -65,6 +66,9 @@ def delta(log, docs):
     warm, block = out.find("restored from the warm snapshot before the block"), out.find("blocked, refreshed")
     if warm < 0 or block < warm:
         fail(f"--delta did not restore the warm target before the block: {out[-600:]}")
+    caught = out.find("catch-up snapshots done")
+    if caught < warm or block < caught:
+        fail(f"--delta took no catch-up snapshot between the warm target and the block: {out[-600:]}")
     step("switch --delta restored the warm target before the block, killed once the delta restore started")
     code, out = switch(SRC, *ARGS, "--resume")
     if code != 0 or "aliases moved" not in out or "started by an earlier run" not in out:

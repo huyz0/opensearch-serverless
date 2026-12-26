@@ -125,6 +125,15 @@ def restore():
     check("dollar escaped", switch.restore_body(src, "a", "b$1")["rename_replacement"], "b\\$1")
     check("one snapshot a source", switch.snapshot_name("Logs", "AbC"), "switch-logs-abc")
     check("one warm snapshot a source", switch.warm_snapshot_name("Logs", "AbC"), "switch-logs-abc-warm")
+    check("catch-ups take two names in turn",
+          [switch.catch_up_snapshot_name("Logs", "AbC", n) for n in range(3)],
+          ["switch-logs-abc-catchup-0", "switch-logs-abc-catchup-1", "switch-logs-abc-catchup-0"])
+    check("a catch-up within the bound is the last", switch.catch_up_done(4.0, 20.0, 1, 5, 4) is not None, True)
+    check("a faster catch-up past the bound takes another", switch.catch_up_done(9.0, 20.0, 2, 5, 4), None)
+    check("the first catch-up past the bound takes another", switch.catch_up_done(30.0, None, 1, 5, 4), None)
+    check("a catch-up no faster than the one before stops",
+          "no less" in (switch.catch_up_done(21.0, 20.0, 2, 5, 4) or ""), True)
+    check("the catch-ups stop at the most allowed", "most" in (switch.catch_up_done(9.0, 20.0, 4, 5, 4) or ""), True)
     check("warm needs a snapshot run",
           len(switch.plan_refusals(source(), None, True, "repo", False, "reindex", True)), 1)
     check("warm", switch.plan_refusals(source(), None, True, "repo", False, "snapshot", True), [])
