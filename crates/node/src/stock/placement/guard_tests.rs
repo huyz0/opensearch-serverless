@@ -9,8 +9,7 @@ use oss_transport::stream::Input;
 use oss_transport::version::WireVersion;
 
 use super::super::super::committed::Committed;
-use super::super::super::data_plane::{Assigned, Reporter};
-use super::super::super::data_plane::{Engine, NoBucket};
+use super::super::super::data_plane::{Assigned, Engine, NoBucket, Reporter};
 use super::super::super::shard_actions::Copy;
 use super::super::Placement;
 use super::{ASK_AGAIN, Asked, Guard, Guarded, STOCK_COPY, WAIT_EXCLUDED};
@@ -95,6 +94,7 @@ fn assigned(name: &str, uuid: &str) -> Assigned {
         },
         initializing: true,
         relocation_target: false,
+        closed: false,
         recovery: "peer recovery",
     }
 }

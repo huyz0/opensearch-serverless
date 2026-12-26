@@ -21,6 +21,7 @@
 mod aggs;
 mod aggs_tree;
 mod broadcast;
+mod close;
 pub(crate) mod cluster_growth;
 mod contexts;
 mod grow;
@@ -33,6 +34,7 @@ mod write;
 
 use std::sync::Arc;
 
+pub(crate) use close::CloseAsk;
 pub(crate) use cluster_growth::grower;
 pub(crate) use grow::Grow;
 
@@ -122,6 +124,25 @@ pub(crate) trait Shards: Send + Sync {
         Err(refuse::unsupported(format!(
             "a refresh of [{}][{}] is not served on this node yet",
             shard.index.name, shard.id
+        )))
+    }
+
+    /// One phase of an index close on the shard's primary held here, as
+    /// `TransportVerifyShardBeforeCloseAction` runs it on a Java primary:
+    /// the sync pass makes what the copy acknowledged durable, the verify pass checks the
+    /// close's block is applied here and that every acknowledged write is
+    /// in the copy's published commit, writes held back while it looks.
+    /// An engine with no bucket refuses it by name, which fails the close
+    /// of that index.
+    ///
+    /// # Errors
+    ///
+    /// The shard refusing the close: the index is then not closed.
+    fn verify_close(&self, ask: &CloseAsk) -> Result<(), RemoteException> {
+        // ALLOC: one message per refused request.
+        Err(refuse::unsupported(format!(
+            "a close of [{}][{}] is not served on this node yet",
+            ask.shard.index.name, ask.shard.id
         )))
     }
 
@@ -248,7 +269,7 @@ impl Shards for NoShards {
 
 /// The actions [`add`] serves, by name.
 #[cfg(test)]
-pub(crate) const ACTIONS: [&str; 12] = [
+pub(crate) const ACTIONS: [&str; 13] = [
     BULK_SHARD,
     BULK_SHARD_PRIMARY,
     BULK_SHARD_REPLICA,
@@ -260,6 +281,7 @@ pub(crate) const ACTIONS: [&str; 12] = [
     FREE_CONTEXT,
     broadcast::REFRESH_SHARD,
     broadcast::FLUSH_SHARD,
+    close::CLOSE_SHARD,
     stats::STATS_NODE,
 ];
 
@@ -296,9 +318,31 @@ pub(crate) fn write_lane(workers: usize, queue: usize) -> Lane {
     }
 }
 
-/// The lanes the shard actions run on: the write lane.
+/// The close lane's threads: a close's verify pass may wait for an
+/// index's writes in flight, so it runs apart from the shared workers,
+/// which carry the publications and follower checks a write in flight may
+/// wait on. The first verify of an index waits for its writes; the others
+/// then find none.
+pub(crate) const CLOSE_WORKERS: usize = 2;
+
+/// The lane `close[s]` runs on, `CLOSE_WORKERS` threads and `queue`
+/// waiting.
+pub(crate) fn close_lane(queue: usize) -> Lane {
+    Lane {
+        // ALLOC: one action name, once a member.
+        actions: vec![close::CLOSE_SHARD.to_owned()],
+        workers: CLOSE_WORKERS,
+        queue,
+        header: None,
+    }
+}
+
+/// The lanes the shard actions run on: the write lane and the close lane.
 pub(crate) fn lanes() -> Vec<Lane> {
-    vec![write_lane(WRITE_WORKERS, WRITE_QUEUE)]
+    vec![
+        write_lane(WRITE_WORKERS, WRITE_QUEUE),
+        close_lane(WRITE_QUEUE),
+    ]
 }
 
 /// Adds the shard-level actions' handlers, answering from `shards`, a
@@ -318,6 +362,10 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, grow: Option
     handlers.insert(
         broadcast::FLUSH_SHARD.to_owned(),
         Arc::new(broadcast::Flush::new(Arc::clone(&shards))),
+    );
+    handlers.insert(
+        close::CLOSE_SHARD.to_owned(),
+        Arc::new(close::Close::new(Arc::clone(&shards))),
     );
     handlers.insert(
         stats::STATS_NODE.to_owned(),
@@ -379,6 +427,8 @@ mod aggs_bucket_tests;
 mod aggs_histogram_tests;
 #[cfg(test)]
 mod broadcast_tests;
+#[cfg(test)]
+mod close_tests;
 #[cfg(test)]
 mod stats_tests;
 

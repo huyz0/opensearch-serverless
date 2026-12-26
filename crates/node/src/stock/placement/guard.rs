@@ -32,7 +32,7 @@ use oss_transport::stream::Output;
 
 use super::super::committed::Committed;
 use super::super::data_plane::{Assigned, Engine, Prepared, Reporter};
-use super::super::shard_actions::{SearchAsk, Searched};
+use super::super::shard_actions::{CloseAsk, SearchAsk, Searched};
 use super::{INSTALL, Placement, UUID, is_marked, to_all};
 
 /// How long a guard waits for a change before looking again.
@@ -389,6 +389,10 @@ impl Engine for Guarded {
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.inner.refresh(shard)
+    }
+
+    fn verify_close(&self, ask: &CloseAsk) -> Result<(), RemoteException> {
+        self.inner.verify_close(ask)
     }
 
     fn stats(

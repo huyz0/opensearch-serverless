@@ -42,7 +42,7 @@ use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
 
-use super::super::shard_actions::{SearchAsk, Searched};
+use super::super::shard_actions::{CloseAsk, SearchAsk, Searched};
 use super::engine::{Engine, Prepared};
 use super::plan::Assigned;
 use crate::stock_s3::{RepoPlace, SourceRefused, SourceS3, open_source};
@@ -456,6 +456,10 @@ impl Engine for Restoring {
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.inner.refresh(shard)
+    }
+
+    fn verify_close(&self, ask: &CloseAsk) -> Result<(), RemoteException> {
+        self.inner.verify_close(ask)
     }
 
     fn stats(
