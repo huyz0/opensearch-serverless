@@ -46,8 +46,12 @@ def state_path():
 
 
 def load_state():
+    """The running rig's state; on an HTTPS rig, `cluster.http` then trusts its CA."""
     try:
-        return json.loads(state_path().read_text())
+        state = json.loads(state_path().read_text())
+        if state.get("https") and state.get("certs"):
+            cluster.HTTPS_CA = Path(state["certs"]) / "root-ca.pem"
+        return state
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
@@ -91,7 +95,7 @@ def start_recorder(state, run_root, out, nodes):
         time.sleep(0.2)
 
 
-def up(nodes, dist_name, record, secure=False, placement=False, terse=False):
+def up(nodes, dist_name, record, secure=False, placement=False, terse=False, https_all=False):
     if load_state():
         sys.exit("stock-rig: a rig is already up; run `rig.py down` first")
     if not 1 <= nodes <= 3:
@@ -116,20 +120,22 @@ def up(nodes, dist_name, record, secure=False, placement=False, terse=False):
                                     + security.MEMBERS + [security.ADMIN])
     extra = ["http.detailed_errors.enabled: false"] if terse else []
     state = {"nodes": nodes, "dist": dist_name, "run": str(run_root), "pids": [], "recorder": None,
-             "certs": str(certs) if certs else None, "extra": extra}
+             "certs": str(certs) if certs else None, "extra": extra, "https": https_all}
     save_state(state)
     try:
         if out:
             start_recorder(state, run_root, out, nodes)
         try:
-            https = (nodes - 1,) if placement else ()
+            https = tuple(range(nodes)) if https_all else (nodes - 1,) if placement else ()
+            if https_all:
+                cluster.HTTPS_CA = certs / "root-ca.pem"
             cluster.start(os_home, run_root, nodes, bool(out), dist_name == "bundle", state["pids"], certs, https,
                           extra)
         finally:
             save_state(state)
         health = cluster.wait_green(nodes)
         if placement:
-            install_placement(os_home, run_root, nodes, state, certs)
+            install_placement(os_home, run_root, nodes, state, certs, restart=not https_all)
             health = cluster.wait_green(nodes)
     except BaseException:
         down(keep=False)
@@ -137,7 +143,7 @@ def up(nodes, dist_name, record, secure=False, placement=False, terse=False):
     print(f"stock-rig: {health['number_of_nodes']} nodes up, {health['status']}; HTTP 127.0.0.1:{cluster.HTTP_BASE}")
 
 
-def install_placement(os_home, run_root, nodes, state, certs):
+def install_placement(os_home, run_root, nodes, state, certs, restart=True):
     """Stock placement (scripts/stock-placement/install.py), the security index's settings
     included, which only the admin certificate may change and only over HTTPS; then the HTTPS
     node serves plain HTTP again, so a Rust member can forward to every node."""
@@ -149,6 +155,8 @@ def install_placement(os_home, run_root, nodes, state, certs):
     if out.returncode != 0:
         raise RuntimeError(f"install.py: {out.stdout} {out.stderr}")
     print(out.stdout.strip())
+    if not restart:
+        return
     cluster.restart_plain(os_home, run_root, last, nodes, state["pids"], certs, state.get("extra", ()))
     save_state(state)
 
@@ -212,6 +220,8 @@ def main():
     u.add_argument("--record")
     u.add_argument("--security", action="store_true")
     u.add_argument("--placement", action="store_true")
+    u.add_argument("--https", action="store_true",
+                   help="every node serves HTTPS (needs --placement); the rig's CA is in its certs")
     u.add_argument("--no-detailed-errors", action="store_true",
                    help="http.detailed_errors.enabled: false on every node")
     sub.add_parser("status")
@@ -225,7 +235,9 @@ def main():
     if a.cmd == "up":
         if a.placement and not a.security:
             sys.exit("stock-rig: --placement needs --security (without it, run install.py over plain HTTP)")
-        up(a.nodes, a.dist, a.record, a.security, a.placement, a.no_detailed_errors)
+        if a.https and not a.placement:
+            sys.exit("stock-rig: --https needs --placement (its admin installs placement over HTTPS)")
+        up(a.nodes, a.dist, a.record, a.security, a.placement, a.no_detailed_errors, a.https)
     elif a.cmd == "status":
         return status()
     elif a.cmd == "down":

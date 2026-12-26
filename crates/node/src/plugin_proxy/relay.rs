@@ -4,10 +4,13 @@
 //! on, or that would let a client speak for this node.
 
 use std::io::{self, Read, Write};
-use std::time::Duration;
 
 use oss_rest::{Length, Request, Response, RestError};
 use ureq::http;
+
+#[path = "relay_agent.rs"]
+mod agent;
+pub(crate) use agent::{agent, agent_over};
 
 /// The bytes copied from an upstream's answer at a time.
 pub(crate) const CHUNK: usize = 16 << 10;
@@ -48,27 +51,12 @@ const ADDRESS_HEADERS: [&str; 9] = [
 fn forgeable(lower: &str) -> bool {
     lower.starts_with("x-proxy-")
         || lower.starts_with("x-original-forwarded")
+        // What a TLS front says of a client's certificate (oss-rest's
+        // trusted headers, and the `X-Client-Cert` some proxies set): no
+        // hop forwards it, so a client cannot name a certificate it lacks.
+        || lower.starts_with("x-oss-client-")
+        || lower == "x-client-cert"
         || ADDRESS_HEADERS.contains(&lower)
-}
-
-/// An HTTP agent for relaying: no redirects, no pooled connections, no
-/// headers of its own, no proxy from the environment (`HTTP_PROXY` would
-/// otherwise see every relayed request, credentials included), `connect`
-/// on the connect, and `timeout` on the answer's head and each read after.
-pub(crate) fn agent(connect: Duration, timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .max_idle_connections(0)
-        .user_agent(ureq::config::AutoHeaderValue::None)
-        .accept(ureq::config::AutoHeaderValue::None)
-        .accept_encoding(ureq::config::AutoHeaderValue::None)
-        .proxy(None)
-        .timeout_connect(Some(connect))
-        .timeout_recv_response(Some(timeout))
-        .timeout_per_read(Some(timeout))
-        .build()
-        .into()
 }
 
 /// Sends `req` to `base` (an `http(s)://host[:port]` origin) with its
@@ -238,6 +226,8 @@ fn classify(e: &ureq::Error) -> Failed {
     use ureq::Timeout::{Connect, Resolve};
     match e {
         ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => Failed::Connect(e.to_string()),
+        // A TLS handshake that failed: nothing was sent.
+        ureq::Error::Rustls(_) => Failed::Connect(e.to_string()),
         ureq::Error::Timeout(Connect | Resolve) => Failed::Connect(e.to_string()),
         ureq::Error::Timeout(_) => Failed::Timeout,
         ureq::Error::Io(io)

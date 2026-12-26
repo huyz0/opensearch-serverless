@@ -23,6 +23,7 @@ mod driver;
 mod errors;
 mod handlers;
 mod host;
+mod http_tls;
 mod no_manager;
 mod nodes;
 mod placement;

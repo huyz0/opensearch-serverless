@@ -220,6 +220,7 @@ src/security_setting.rs	new		serverless.security.enabled
 src/writer/tenancy.rs	new		the billing settings of an index in its descriptor: bucket group, cost tier and cost budget, read when a writer opens a shard of it
 src/plugin_proxy.rs	new		the proxy of requests for plugins not ported to a Java node (ADR 0046); the Java shell runs those plugins itself
 src/plugin_proxy/relay.rs	new		the HTTP relay of a request to a Java node and its answer back, shared by the plugin proxy and the stock member's forwarding
+src/plugin_proxy/relay_agent.rs	new		the HTTP agent a relay sends with, over plain TCP or a TLS connector of the caller's
 src/boot/retire.rs	new		retiring a node on a stop signal: the shell leaves its lease to lapse
 src/writer/retire.rs	new		publishing and giving back every held shard when the node stops
 src/search_slots.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/search/SearchAdmission.java@feature/serverlessshell	a bounded gate of search permits: a fair share while full, a bounded wait for a tenant over it, a level-2 lane, overflow runners instead of refusals
@@ -1499,6 +1500,8 @@ src/stock/nodes_tests.rs	new		tests of the member's nodes-level answers to recor
 src/boot/persisted/node_settings/list.rs	new		a list of DNs as one setting value, each item's commas and backslashes escaped so it comes back whole; stock keeps yml lists as indexed keys
 src/stock/tls.rs	port	src/main/java/org/opensearch/security/ssl/SecuritySSLSettings.java@3.10.0.0 (security plugin)	the transport TLS settings a stock member reads, the ones it does not implement refused by name
 src/stock/tls_tests.rs	new		tests of the member's transport TLS settings
+src/stock/http_tls.rs	port	src/main/java/org/opensearch/security/ssl/SecuritySSLSettings.java@3.10.0.0 (security plugin)	the HTTP TLS settings a stock member reads to call the Java nodes over HTTPS, the ones it does not implement refused by name
+src/stock/http_tls_tests.rs	new		tests of the member's HTTPS settings
 src/stock/shard_actions/mod.rs	new		the shard-level actions a Java coordinator sends a Rust-held hybrid or ebs copy, behind the Shards port to the serverless engines; the Java registers them in TransportShardBulkAction, TransportGetAction and TransportShardMultiGetAction
 src/stock/shard_actions/broadcast.rs	port	server/src/main/java/org/opensearch/action/admin/indices/refresh/TransportShardRefreshAction.java@3.10.0	the refresh and flush shard hops a broadcast sends the primary's node: ShardFlushRequest read, the copy checked, a refresh asked of the engines, a flush answered as the writer's durability gives it
 src/stock/shard_actions/broadcast_tests.rs	new		tests of the shard bulk, refresh and flush hops over a recorded three-node stock run
@@ -1595,6 +1598,8 @@ src/stock/rest/upstreams_tests.rs	new		tests of learning the upstreams and the w
 src/stock/rest/forward_tests.rs	new		tests of the relay to a Java node: passthrough, refusals, bounds, no replay
 src/stock/rest/probe_tests.rs	new		tests of a request Java judges by a probe first: what reaches the node, what the client gets
 src/stock/rest/authorize_tests.rs	new		tests of what lets a serverless create past Java's probe: the matcher, keys sorting after the probe key, the manager asked first
+src/stock/rest/https.rs	new		a ureq connector that wraps a Java node's HTTPS in the member's own rustls client configuration; Java's REST client has no counterpart
+src/stock/rest/https_tests.rs	new		tests of requests forwarded to a Java node serving HTTPS
 src/stock/rest/create.rs	new		a create naming a storage mode becomes a stock create with the marker, the settings record and the copies' layout; the Java has no such create
 src/stock/rest/create_tests.rs	new		tests of the create: what is read, the rewrite, the refusals, the record written first
 src/stock/rest/routing_tests.rs	new		tests of which requests are answered here and which are forwarded

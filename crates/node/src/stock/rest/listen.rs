@@ -80,10 +80,28 @@ pub(crate) fn serve(
         .trim()
         .parse()
         .map_err(|e| format!("http address [{text}]: {e}"))?;
-    let upstreams = Arc::new(Upstreams::default());
+    let tls = super::super::http_tls::read(settings)?;
+    if tls.is_some() && !address.ip().is_loopback() {
+        return Err(format!(
+            "http address [{text}] is off loopback and the Java nodes serve HTTPS: the member's \
+             listener serves plain HTTP, so it binds only loopback (put a TLS proxy in front)"
+        ));
+    }
+    let (upstreams, relay) = match tls {
+        Some(tls) => {
+            let upstreams = Arc::new(Upstreams::over_https());
+            let relay = Relay::over_tls(Arc::clone(&upstreams), FORWARDS, tls);
+            (upstreams, relay)
+        }
+        None => {
+            let upstreams = Arc::new(Upstreams::default());
+            let relay = Relay::new(Arc::clone(&upstreams), FORWARDS);
+            (upstreams, relay)
+        }
+    };
     let front = Arc::new(Front {
         committed: Arc::clone(&committed),
-        forward: Arc::new(Relay::new(Arc::clone(&upstreams), FORWARDS)),
+        forward: Arc::new(relay),
         waiters: Waiters::new(WAITERS),
         upstreams: Arc::clone(&upstreams),
         loopback: address.ip().is_loopback(),

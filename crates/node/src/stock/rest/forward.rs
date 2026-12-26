@@ -45,6 +45,18 @@ impl Relay {
         }
     }
 
+    /// As [`Relay::new`], every `https` request over TLS with `tls`.
+    pub(crate) fn over_tls(
+        upstreams: Arc<Upstreams>,
+        max_in_flight: usize,
+        tls: Arc<rustls::ClientConfig>,
+    ) -> Self {
+        Self {
+            agent: relay::agent_over(CONNECT, TIMEOUT, super::https::Tls(tls)),
+            ..Self::new(upstreams, max_in_flight)
+        }
+    }
+
     /// As [`Relay::new`], waiting `timeout` for an answer.
     #[cfg(test)]
     pub(crate) fn waiting(
@@ -334,3 +346,7 @@ mod tests;
 #[cfg(test)]
 #[path = "probe_tests.rs"]
 mod probe_tests;
+
+#[cfg(test)]
+#[path = "https_tests.rs"]
+mod https_tests;

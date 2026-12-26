@@ -20,7 +20,9 @@ Java authorize a create before it writes the index's settings record:
   it; it goes green on the members and documents written through the member
   by that user are found.
 
-On a rig up with `--no-detailed-errors` (`http.detailed_errors.enabled:
+On a rig up with `--https` every Java node serves HTTPS and the member
+forwards to them over it, trusting the rig's CA and presenting no
+certificate. On a rig up with `--no-detailed-errors` (`http.detailed_errors.enabled:
 false`) every check holds the same way: Java's summary of the probe key's
 refusal lets the create go on when the elected manager gave it, and the
 check also shows that another node sums up the transport hop instead.
@@ -56,10 +58,9 @@ def call(method, path, body=None, port=rc.JAVA, user=None, password=None, header
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         sent["Authorization"] = f"Basic {token}"
     data = json.dumps(body).encode() if isinstance(body, dict) else body
-    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method, headers=sent)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"{rig.cluster.base(port)}{path}", data=data, method=method, headers=sent)
     try:
-        with opener.open(req, timeout=60) as resp:
+        with rig.cluster.opener().open(req, timeout=60) as resp:
             return resp.status, resp.read().decode(errors="replace"), dict(resp.headers)
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode(errors="replace"), dict(e.headers)
@@ -76,7 +77,9 @@ def run(binary, log_dir):
     certs = state["certs"]
     # Indices a plugin made since the rig installed placement (the ML config index); the
     # security index is already done, by the admin, so this runs anonymously.
-    out = rc.subprocess.run([sys.executable, str(rc.INSTALL), "--url", f"http://127.0.0.1:{rc.JAVA}"],
+    https = bool(state.get("https"))
+    tls = ["--cacert", str(Path(certs) / "root-ca.pem")] if https else []
+    out = rc.subprocess.run([sys.executable, str(rc.INSTALL), "--url", rig.cluster.base(rc.JAVA), *tls],
                             capture_output=True, text=True, check=False)
     if out.returncode != 0:
         rc.fail(f"install.py: {out.stdout} {out.stderr}")
@@ -86,14 +89,14 @@ def run(binary, log_dir):
     atexit.register(shutil.rmtree, root, True)
     for i, (name, port) in enumerate(rc.MEMBERS.items()):
         rc.member(binary, name, port, root, log_dir, rc.MEMBER_HTTP if i == 0 else None,
-                  security.member_args(certs, name))
+                  security.member_args(certs, name, https))
 
     def joined():
         status, rows = rc.http("GET", "/_cat/nodes?h=name&format=json")
         return status == 200 and all(n in [r["name"] for r in rows] for n in rc.MEMBERS)
     rc.wait("both members in _cat/nodes", joined, 90)
     rc.wait("the member's HTTP", lambda: rc.http("GET", "/_cluster/health", port=rc.MEMBER_HTTP)[0] == 200, 60)
-    rc.step("members joined over transport TLS, the member serves HTTP")
+    rc.step(f"members joined over transport TLS, the member serves HTTP; Java nodes serve {'HTTPS' if https else 'HTTP'}")
 
     # What Java answers a probe of a user allowed to create: the refusal the member reads as authorized,
     # from the elected manager; with detailed errors off, any other node's answer differs.

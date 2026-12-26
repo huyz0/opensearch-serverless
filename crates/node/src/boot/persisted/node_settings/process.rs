@@ -83,11 +83,37 @@ fn node_local_key(key: &str) -> bool {
     transport_tls_key(key)
 }
 
-/// The security plugin's transport TLS settings, read under their own keys by a stock
-/// member (docs/specs/stock-transport-tls), which refuses the ones it does not implement by
-/// name: kept whole here so a list of DNs is not lost and a refused key is seen.
+/// The keys under `plugins.security.ssl.http.` a stock member reads or refuses by name; the
+/// plugin's others there (`enforce_cert_reload_dn_verification`) are cluster settings.
+const HTTP_TLS_KEYS: &[&str] = &[
+    "enabled",
+    "pemcert_filepath",
+    "pemkey_filepath",
+    "pemkey_password",
+    "pemtrustedcas_filepath",
+    "clientauth_mode",
+    "keystore_filepath",
+    "keystore_type",
+    "keystore_alias",
+    "keystore_password",
+    "keystore_keypassword",
+    "truststore_filepath",
+    "truststore_type",
+    "truststore_alias",
+    "truststore_password",
+    "enabled_ciphers",
+    "enabled_protocols",
+];
+
+/// The security plugin's transport and HTTP TLS settings, read under their own keys by a
+/// stock member (docs/specs/stock-transport-tls, docs/specs/stock-rest), which refuses the
+/// ones it does not implement by name: kept whole here so a list of DNs is not lost and a
+/// refused key is seen.
 pub fn transport_tls_key(key: &str) -> bool {
     key.starts_with("plugins.security.ssl.transport.")
+        || key
+            .strip_prefix("plugins.security.ssl.http.")
+            .is_some_and(|rest| HTTP_TLS_KEYS.contains(&rest) || rest.starts_with("crl."))
         || matches!(
             key,
             "plugins.security.nodes_dn"

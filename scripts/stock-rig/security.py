@@ -117,10 +117,15 @@ def configure_node(certs, conf, name, home):
         path.write_text(path.read_text().rstrip("\n") + "\n" + "".join(added))
 
 
-def member_args(certs, name):
-    """The `-E` arguments that give the Rust member `name` its certificate."""
+def member_args(certs, name, https=False):
+    """The `-E` arguments that give the Rust member `name` its certificate; with `https`, the
+    Java nodes' HTTPS too, as a Java node has it (the member reads only the trusted CAs)."""
     dns = ",".join(d.replace("\\", "\\\\").replace(",", "\\,") for d in NODES_DN)
-    return [
+    http = [
+        "-Eplugins.security.ssl.http.enabled=true",
+        f"-Eplugins.security.ssl.http.pemtrustedcas_filepath={Path(certs) / 'root-ca.pem'}",
+    ] if https else []
+    return [*http,
         f"-Eplugins.security.ssl.transport.pemcert_filepath={Path(certs) / (name + '.pem')}",
         f"-Eplugins.security.ssl.transport.pemkey_filepath={Path(certs) / (name + '-key.pem')}",
         f"-Eplugins.security.ssl.transport.pemtrustedcas_filepath={Path(certs) / 'root-ca.pem'}",
