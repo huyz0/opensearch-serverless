@@ -19,7 +19,8 @@ use crate::boot::persisted::node_settings::NodeSettings;
 
 /// The bytes of request bodies held at once: the local reads read none,
 /// and a forwarded body streams through these buffers a chunk at a time,
-/// so this bounds what a client can make the member hold.
+/// so this bounds what a client can make the member hold over plain HTTP;
+/// an HTTPS front holds its own beside it.
 const BODY_BYTES: usize = 16 << 20;
 
 /// HTTP worker threads. A forwarded request holds one for its whole Java
@@ -35,6 +36,8 @@ const CREATES: usize = 1;
 /// Requests forwarded at once. With [`WAITERS`] and [`CREATES`] it leaves
 /// two workers that neither kind holds.
 const FORWARDS: usize = WORKERS - WAITERS - CREATES - 2;
+/// Connections open at once through the HTTPS front: every worker but two.
+const HTTPS_STREAMS: usize = WORKERS - 2;
 /// Requests reading a body at once: one a worker.
 const BODY_BUFFERS: usize = WORKERS;
 
@@ -55,6 +58,13 @@ impl Listening {
             .as_ref()
             .and_then(oss_edge::Edge::tls_addr)
             .unwrap_or_else(|| self.server.local_addr())
+    }
+
+    /// The address its HTTP server listens on: behind an HTTPS front, a
+    /// loopback one.
+    #[cfg(test)]
+    pub(crate) fn inner_address(&self) -> SocketAddr {
+        self.server.local_addr()
     }
 
     /// The largest body it takes, `http.max_content_length`.
@@ -153,7 +163,11 @@ pub(crate) fn serve(
 /// The HTTPS front on `address` with the member's certificate and key,
 /// passing each connection to the HTTP server on `upstream`. It asks no
 /// client certificate: the member cannot forward one to the Java nodes.
-/// Its connections are bounded by its streams, a quarter of the workers.
+/// The server serves no one else, so the front may hold every worker but
+/// two: an HTTP/1.1 connection holds a stream while it is open, and one
+/// past them is closed unanswered. It holds its own memory, beside
+/// [`BODY_BYTES`]: two stream buffers a stream and an overhead a
+/// connection, about 16 MiB.
 fn https_front(
     upstream: SocketAddr,
     address: SocketAddr,
@@ -161,6 +175,9 @@ fn https_front(
     key: std::path::PathBuf,
 ) -> Result<oss_edge::Edge, String> {
     let mut edge = oss_edge::EdgeConfig::new(upstream, WORKERS);
+    edge.sole_client = true;
+    edge.max_streams = HTTPS_STREAMS;
+    edge.max_connections = HTTPS_STREAMS;
     edge.tls = Some(address);
     edge.cert = Some(cert);
     edge.key = Some(key);

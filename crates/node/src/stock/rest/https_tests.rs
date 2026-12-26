@@ -310,19 +310,25 @@ fn with_its_own_certificate_the_member_serves_https_off_loopback_too() {
     let listening = serve("0.0.0.0:0", yml).unwrap().expect("listening");
     let port = listening.address().port();
     assert_ne!(port, 0);
+    assert!(listening.address().ip().is_unspecified());
+    assert!(listening.inner_address().ip().is_loopback());
     let agent = crate::plugin_proxy::relay::agent_over(
         std::time::Duration::from_secs(3),
         std::time::Duration::from_secs(10),
         super::super::https::Tls(oss_stock_tls::http_client(cas.as_bytes(), true).unwrap()),
     );
     let mut answer = agent
-        .get(format!("https://127.0.0.1:{port}/_cluster/health"))
+        .get(format!(
+            "https://127.0.0.1:{port}/_cluster/health?local=true"
+        ))
         .call()
         .expect("an answer over HTTPS");
-    // Off loopback and before the Java nodes answered: the named 503, served over TLS.
+    // Off loopback by its public address, though its server is on loopback:
+    // until the Java nodes said they run no security plugin, a local read is
+    // refused, served over TLS.
     assert_eq!(answer.status().as_u16(), 503);
     let body = answer.body_mut().read_to_string().unwrap();
-    assert!(body.contains("stock"), "{body}");
+    assert!(body.contains("security plugin"), "{body}");
     // Plain HTTP to it is no answer.
     let plain = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     plain
@@ -333,8 +339,11 @@ fn with_its_own_certificate_the_member_serves_https_off_loopback_too() {
         .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
         .unwrap();
     let mut buf = [0u8; 64];
-    let got = plain.read(&mut buf).unwrap_or(0);
-    assert!(!buf[..got].starts_with(b"HTTP/1.1"), "{:?}", &buf[..got]);
+    let got = plain
+        .read(&mut buf)
+        .expect("an end or an alert, not a wait");
+    // The connection ends, or a TLS alert record comes back.
+    assert!(got == 0 || buf[0] == 0x15, "{:?}", &buf[..got]);
     // A certificate without its key is refused by name.
     let half = "plugins.security.ssl.http.enabled: true\n\
                 plugins.security.ssl.http.pemtrustedcas_filepath: root-ca.pem\n\
@@ -342,6 +351,15 @@ fn with_its_own_certificate_the_member_serves_https_off_loopback_too() {
     let error = serve("127.0.0.1:0", half).err().expect("refused");
     assert!(
         error.contains("without [plugins.security.ssl.http.pemkey_filepath]"),
+        "{error}"
+    );
+    let other = half.replace(
+        "pemcert_filepath: member.pem",
+        "pemkey_filepath: member-key.pem",
+    );
+    let error = serve("127.0.0.1:0", &other).err().expect("refused");
+    assert!(
+        error.contains("without [plugins.security.ssl.http.pemcert_filepath]"),
         "{error}"
     );
 }
