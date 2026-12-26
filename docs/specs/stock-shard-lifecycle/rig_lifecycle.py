@@ -18,8 +18,10 @@ step:
 - the member holding the primary is killed (SIGKILL): the other takes the
   primary and every acknowledged write is still found;
 - an `ebs` index created through a Java node with one member left opens
-  its primary there and acknowledges no write: its quorum log has no peers in other zones
-  (docs/specs/stock-ebs/rig_ebs.py runs `ebs` across zones).
+  its primary there, acknowledges no write and serves none: its quorum log
+  has no peers in other zones, so an acknowledgement would not be durable
+  (docs/specs/stock-ebs/rig_ebs.py writes `ebs` across zones and checks
+  every acknowledged write survives writer kills and restarts).
 
 The members are stopped at the end; `rig.py down` stops the rest.
 """
@@ -264,7 +266,13 @@ def run(binary, docs, log_dir):
     item = answer["items"][0]["index"]
     if item.get("status") in (200, 201):
         fail(f"{EBS} acknowledged a write with one member in one zone: {item}")
-    step(f"{EBS} opened on {other} and acknowledges nothing: {json.dumps(item)[:240]}")
+    # Refused, the write is not there either: an ebs write is acknowledged
+    # only once its quorum log holds it in two zones, which one member in
+    # one zone cannot give (rig_ebs.py writes across zones and keeps them).
+    status, got = cluster.http("GET", f"/{EBS}/_doc/1", port=JAVA[0])
+    if status == 200 and got.get("found"):
+        fail(f"{EBS} refused a write yet serves it: {got}")
+    step(f"{EBS} opened on {other}, acknowledges nothing and serves nothing: {json.dumps(item)[:200]}")
 
 
 def main():
