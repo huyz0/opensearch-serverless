@@ -102,7 +102,7 @@ pub(crate) fn send_after(
     req: &mut Request<'_>,
     (read, declared): (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
-) -> Result<http::Response<ureq::Body>, Failed> {
+) -> Result<Answer, Failed> {
     let mut builder = head(base, req, None)?;
     if let Some(n) = declared {
         builder = builder.header("content-length", n);
@@ -133,6 +133,10 @@ pub(crate) fn send_after(
 /// # Errors
 ///
 /// [`Failed`]: whether anything was sent, a timeout.
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
 pub(crate) fn send_bytes(
     agent: &ureq::Agent,
     base: &str,
@@ -154,6 +158,10 @@ pub(crate) fn send_bytes(
 /// # Errors
 ///
 /// As [`send_bytes`].
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
 pub(crate) fn send_for_reading(
     agent: &ureq::Agent,
     base: &str,
@@ -286,6 +294,10 @@ pub(crate) fn relay(
 }
 
 /// An answer's head and its first bytes, read by the caller to look at it.
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
 pub(crate) struct Peeked {
     pub(crate) parts: http::response::Parts,
     /// Its first bytes: all of it when within the bound asked, else the
@@ -302,6 +314,10 @@ pub(crate) struct Peeked {
 /// # Errors
 ///
 /// The upstream failing mid-answer.
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
 pub(crate) fn peek(answer: http::Response<ureq::Body>, most: usize) -> Result<Peeked, RestError> {
     let (parts, body) = answer.into_parts();
     let mut rest = body.into_reader();
@@ -332,6 +348,10 @@ pub(crate) fn peek(answer: http::Response<ureq::Body>, most: usize) -> Result<Pe
 /// # Errors
 ///
 /// As [`relay`].
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
 pub(crate) fn relay_peeked(
     peeked: Peeked,
     resp: &mut Response<'_>,
