@@ -36,8 +36,14 @@ const CREATES: usize = 1;
 /// Requests forwarded at once. With [`WAITERS`] and [`CREATES`] it leaves
 /// two workers that neither kind holds.
 const FORWARDS: usize = WORKERS - WAITERS - CREATES - 2;
-/// Connections open at once through the HTTPS front: every worker but two.
+/// Connections the HTTP server holds open; one past them gets its 503.
+const CONNECTIONS: usize = 256;
+/// HTTP/2 streams in flight through the HTTPS front: every worker but two.
 const HTTPS_STREAMS: usize = WORKERS - 2;
+/// Connections the HTTPS front holds: the server's bound and some more, so
+/// a client past that bound gets the server's 503 over TLS rather than a
+/// close before the handshake.
+const HTTPS_CONNECTIONS: usize = CONNECTIONS + 32;
 /// Requests reading a body at once: one a worker.
 const BODY_BUFFERS: usize = WORKERS;
 
@@ -130,7 +136,7 @@ pub(crate) fn serve(
         .map_err(|e| format!("memory: {e}"))?;
     let config = ServerConfig {
         workers: WORKERS,
-        max_connections: 256,
+        max_connections: CONNECTIONS,
         body_buffers: BODY_BUFFERS,
         ..ServerConfig::default()
     };
@@ -163,11 +169,12 @@ pub(crate) fn serve(
 /// The HTTPS front on `address` with the member's certificate and key,
 /// passing each connection to the HTTP server on `upstream`. It asks no
 /// client certificate: the member cannot forward one to the Java nodes.
-/// The server serves no one else, so the front may hold every worker but
-/// two: an HTTP/1.1 connection holds a stream while it is open, and one
-/// past them is closed unanswered. It holds its own memory, beside
-/// [`BODY_BYTES`]: two stream buffers a stream and an overhead a
-/// connection, about 16 MiB.
+/// The server serves no one else (`sole_client`): an HTTP/1.1 connection
+/// passes through holding no stream, so the server's own bound of
+/// [`CONNECTIONS`] limits them as it does plain HTTP, and its 503 reaches a
+/// client past it over TLS. An HTTP/2 stream holds one of every worker but
+/// two. It holds its own memory, beside [`BODY_BYTES`]: two stream buffers
+/// a stream and an overhead a connection, about 44 MiB.
 fn https_front(
     upstream: SocketAddr,
     address: SocketAddr,
@@ -177,7 +184,7 @@ fn https_front(
     let mut edge = oss_edge::EdgeConfig::new(upstream, WORKERS);
     edge.sole_client = true;
     edge.max_streams = HTTPS_STREAMS;
-    edge.max_connections = HTTPS_STREAMS;
+    edge.max_connections = HTTPS_CONNECTIONS;
     edge.tls = Some(address);
     edge.cert = Some(cert);
     edge.key = Some(key);

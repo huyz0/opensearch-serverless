@@ -106,7 +106,9 @@ pub struct EdgeConfig {
     /// rest serve the server's own HTTP/1.1 clients.
     pub workers: usize,
     /// Whether the upstream serves no client but this edge (it listens on loopback behind it):
-    /// `max_streams` may then reach `workers`, as no one else needs them.
+    /// `max_streams` may then reach `workers`, as no one else needs them, and an HTTP/1.1
+    /// connection holds no stream: the upstream's own connection bound limits those, and its 503
+    /// reaches a client past it. `max_connections` should then sit above that bound.
     pub sole_client: bool,
     /// Streams in flight across all listeners.
     pub max_streams: usize,
