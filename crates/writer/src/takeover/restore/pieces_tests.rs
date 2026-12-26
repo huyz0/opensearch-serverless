@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use lucene_store::{ByteBuffersDirectory, Directory};
 use oss_blob::{Emulator, S3Op, SliceSource};
+use oss_format::{FileLocation, ManifestEntry, encode_manifest};
 
 use super::*;
 
@@ -70,28 +71,151 @@ fn large_files_are_read_in_parts_and_the_rest_in_spans() {
     assert_eq!(read(&dir, "_0.fdt"), one.get(10..10 + BIG).expect("big"));
     assert_eq!(read(&dir, "_0.fdx"), one.get(10 + BIG..).expect("tail"));
     assert_eq!(read(&dir, "_1.cfs"), two);
-    // Three parts of the large file, the span of the rest of `one` (gap
-    // included), and `two` whole.
-    assert_eq!(st.meter().count(S3Op::GetRange), 4);
+    // Three parts of the large file, a span before it and one after it (the
+    // large file's bytes are never read twice), and `two` whole.
+    assert_eq!(st.meter().count(S3Op::GetRange), 5);
     assert_eq!(st.meter().count(S3Op::Get), 1);
     assert_eq!(fanout.out(), 0, "every helper is given back");
 }
 
+/// A manifest of blob `one`'s three files, packed in blob `seg` of term 1,
+/// with `seg` put at the key the manifest resolves to.
+fn manifest_world(st: &Emulator, one: &[u8]) -> Vec<u8> {
+    let big = u64::try_from(BIG).expect("fits");
+    let packed = |offset: u64, length: u64| {
+        FileLocation::Packed {
+            term_dir: "t=1",
+            blob: "seg",
+            offset,
+            length,
+        }
+        .encode()
+    };
+    // ALLOC: test data.
+    let files = vec![
+        ManifestEntry {
+            name: "_0.si",
+            location: packed(0, 10),
+            length: 10,
+        },
+        ManifestEntry {
+            name: "_0.fdt",
+            location: packed(10, big),
+            length: big,
+        },
+        ManifestEntry {
+            name: "_0.fdx",
+            location: packed(big.saturating_add(10), 7),
+            length: 7,
+        },
+    ];
+    let value = encode_manifest(1, None, &files, -1, -1).expect("encoded");
+    let manifest = CommitManifest::parse(&value).expect("parsed");
+    let key = SHARD
+        .resolve("base/", &manifest)
+        .expect("resolved")
+        .first()
+        .map(|f| f.key.clone())
+        .expect("a file");
+    st.put(&key, &mut SliceSource::new(one), &mut [0u8; 1 << 16])
+        .expect("put");
+    value
+}
+
+const SHARD: ShardRef<'static> = ShardRef {
+    index: "logs",
+    uuid: "u1",
+    shard: 0,
+};
+
 #[test]
 fn a_fanout_of_one_reads_as_a_serial_restore_does() {
-    let (st, one, _, blobs) = world();
+    let (st, one, _, _) = world();
+    let value = manifest_world(&st, &one);
+    let before = (
+        st.meter().count(S3Op::GetRange),
+        st.meter().count(S3Op::Get),
+    );
     let dir = ByteBuffersDirectory::new();
     let fanout = ReadFanout::serial();
-    // The fan-out of one goes through `restore_value_as`; its blob plan is
-    // the serial one, a span a blob.
-    for (blob, members) in &blobs {
-        spread(&st, blob, members, &dir, &mut [0u8; 1 << 16]).expect("spread");
-    }
-    assert_eq!(fanout.fanout(), 1);
     assert!(fanout.helper().is_none(), "a fan-out of one has no helpers");
+    let restored = restore_value_fanned(
+        &st,
+        "base/",
+        &SHARD,
+        (&value, 7),
+        &dir,
+        &mut [0u8; 1 << 16],
+        &fanout,
+    )
+    .expect("restored");
+    assert_eq!((restored.term, restored.generation), (1, 7));
+    assert_eq!(read(&dir, "_0.si"), one.get(..10).expect("head"));
     assert_eq!(read(&dir, "_0.fdt"), one.get(10..10 + BIG).expect("big"));
-    assert_eq!(st.meter().count(S3Op::GetRange), 1);
-    assert_eq!(st.meter().count(S3Op::Get), 1);
+    assert_eq!(read(&dir, "_0.fdx"), one.get(10 + BIG..).expect("tail"));
+    // One span over the whole blob, as a serial restore reads it.
+    assert_eq!(
+        (
+            st.meter().count(S3Op::GetRange),
+            st.meter().count(S3Op::Get)
+        ),
+        (before.0.saturating_add(1), before.1)
+    );
+}
+
+#[test]
+fn a_fanout_above_one_reads_the_manifest_s_large_file_in_parts() {
+    let (st, one, _, _) = world();
+    let value = manifest_world(&st, &one);
+    let before = st.meter().count(S3Op::GetRange);
+    let dir = ByteBuffersDirectory::new();
+    let fanout = ReadFanout::new(4);
+    restore_value_fanned(
+        &st,
+        "base/",
+        &SHARD,
+        (&value, 7),
+        &dir,
+        &mut [0u8; 1 << 16],
+        &fanout,
+    )
+    .expect("restored");
+    assert_eq!(read(&dir, "_0.fdt"), one.get(10..10 + BIG).expect("big"));
+    assert_eq!(read(&dir, "_0.fdx"), one.get(10 + BIG..).expect("tail"));
+    // Three parts and the two spans around them.
+    assert_eq!(st.meter().count(S3Op::GetRange), before.saturating_add(5));
+    assert_eq!(fanout.out(), 0);
+}
+
+#[test]
+fn a_restore_with_every_helper_out_reads_every_piece_itself() {
+    let (st, one, two, blobs) = world();
+    let dir = ByteBuffersDirectory::new();
+    let fanout = ReadFanout::new(3);
+    let held = (fanout.helper(), fanout.helper());
+    assert!(fanout.helper().is_none(), "all taken by another restore");
+    fanned(&st, blobs, &dir, &mut [0u8; 1 << 16], &fanout).expect("restored");
+    assert_eq!(read(&dir, "_0.fdt"), one.get(10..10 + BIG).expect("big"));
+    assert_eq!(read(&dir, "_1.cfs"), two);
+    assert_eq!(fanout.out(), 2, "the other restore's helpers stay out");
+    drop(held);
+    assert_eq!(fanout.out(), 0);
+}
+
+#[test]
+fn a_span_that_fails_while_helpers_read_fails_the_restore_by_its_file() {
+    let (st, _, _, mut blobs) = world();
+    // `two` holds 300 bytes; its file now claims more.
+    // ALLOC: test data.
+    blobs.insert("two".to_owned(), vec![member("_1.cfs", 0, Some(400))]);
+    let dir = ByteBuffersDirectory::new();
+    let fanout = ReadFanout::new(4);
+    let err = fanned(&st, blobs, &dir, &mut [0u8; 1 << 16], &fanout).expect_err("short");
+    assert!(
+        matches!(err, RestoreError::Short(ref name) if name == "_1.cfs"),
+        "{err}"
+    );
+    assert_eq!(fanout.out(), 0, "every helper is given back");
 }
 
 #[test]

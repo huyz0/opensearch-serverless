@@ -91,20 +91,27 @@ fn fanned(
     let mut parted: Vec<(SizedFile, String, u64)> = Vec::new();
     let mut spans: Vec<(String, Vec<Member>)> = Vec::new();
     for (blob, members) in blobs {
-        // ALLOC: one entry a file of the blob read in its span.
+        // The files between two parted ones are one span: a span never
+        // covers a parted file's bytes, so none is read twice.
+        // ALLOC: one entry a file of the blob read in a span.
         let mut rest = Vec::with_capacity(members.len());
         for m in members {
-            match m.length {
-                Some(len) if len > PART && len <= SIZED_MOST => {
-                    match dir.create_sized_file(&m.name, len) {
-                        Ok(Some(file)) => parted.push((file, blob.clone(), m.offset)),
-                        // A directory with no sized files reads it in the span.
-                        Ok(None) => rest.push(m),
-                        // ALLOC: error path; one message.
-                        Err(e) => return Err(RestoreError::Directory(e.to_string())),
+            let sized = match m.length {
+                Some(len) if len > PART && len <= SIZED_MOST => dir
+                    .create_sized_file(&m.name, len)
+                    // ALLOC: error path; one message.
+                    .map_err(|e| RestoreError::Directory(e.to_string()))?,
+                // A directory with no sized files reads it in the span.
+                _ => None,
+            };
+            match sized {
+                Some(file) => {
+                    parted.push((file, blob.clone(), m.offset));
+                    if !rest.is_empty() {
+                        spans.push((blob.clone(), std::mem::take(&mut rest)));
                     }
                 }
-                _ => rest.push(m),
+                None => rest.push(m),
             }
         }
         if !rest.is_empty() {
@@ -199,13 +206,21 @@ fn run(
                 break;
             };
             let work = &work;
-            scope.spawn(move || {
-                let _helper = helper;
-                // ALLOC: one read buffer a helper, at most fan-out less one
-                // node-wide.
-                let mut own = vec![0u8; buf_len];
-                work(&mut own);
-            });
+            let spawned = std::thread::Builder::new()
+                // ALLOC: one thread name a helper, a few bytes.
+                .name("oss-restore-read".to_owned())
+                .spawn_scoped(scope, move || {
+                    let _helper = helper;
+                    // ALLOC: one read buffer a helper, the restore's own
+                    // buffer's size; at most fan-out less one node-wide.
+                    let mut own = vec![0u8; buf_len];
+                    work(&mut own);
+                });
+            // A thread the system refuses is a helper not had: the helper
+            // went back as the closure dropped, and this thread reads on.
+            if spawned.is_err() {
+                break;
+            }
         }
         work(buf);
     });

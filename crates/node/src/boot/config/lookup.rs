@@ -188,12 +188,18 @@ impl NodeConfig {
             evict_after_millis,
             evict_headroom_percent,
             write_pipeline_depth: bounded("OSS_WRITE_PIPELINE_DEPTH", "64", 1, 64)?,
-            restore_read_fanout: bounded(
-                oss_writer::takeover::fanout::READ_FANOUT.key(),
-                "16",
-                1,
-                64,
-            )?,
+            restore_read_fanout: {
+                use oss_writer::takeover::fanout::{
+                    FANOUT_DEFAULT, FANOUT_LEAST, FANOUT_MOST, READ_FANOUT,
+                };
+                bounded(
+                    READ_FANOUT.key(),
+                    // ALLOC: once at start; a few bytes.
+                    &FANOUT_DEFAULT.to_string(),
+                    FANOUT_LEAST.unsigned_abs().into(),
+                    FANOUT_MOST.unsigned_abs().into(),
+                )?
+            },
             pinned_indexes,
             hand_off,
             hand_back,

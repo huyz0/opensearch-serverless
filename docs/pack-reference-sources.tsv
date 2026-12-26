@@ -57,6 +57,7 @@ crates/writer/src/takeover/checkpoint.rs	source
 crates/writer/src/takeover/logged.rs	source	
 crates/writer/src/takeover/restore.rs	source	
 crates/writer/src/takeover/restore/pieces.rs	source	
+crates/writer/src/takeover/restore/pieces_tests.rs	source	encodes a manifest into the S3 emulator for the fanned restore's tests
 crates/node/src/writer/opener/adopt.rs	source	reads the register manifest of a shard handed here and fetches the files its standby lacks; keeps no reference past the open
 crates/node/src/writer/opener/adopt/tests.rs	format	builds manifests for the plan tests; touches no store
 crates/node/src/writer/prepare/standby.rs	source	reads the register manifest of a prepared shard and copies its files into memory; keeps no reference to a pack

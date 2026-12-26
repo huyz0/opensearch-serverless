@@ -6,18 +6,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oss_types::settings::{IntSetting, Scope, Setting};
 
-/// `serverless.writer.restore.read_fanout`: the most ranged GETs the
-/// restores of one node have in flight beyond one each. At 1 a restore
-/// reads each blob's span once, in order, as it always did. Read at start.
+/// [`READ_FANOUT`]'s default.
+pub const FANOUT_DEFAULT: i32 = 16;
+/// [`READ_FANOUT`]'s least value: serial reads.
+pub const FANOUT_LEAST: i32 = 1;
+/// [`READ_FANOUT`]'s greatest value.
+pub const FANOUT_MOST: i32 = 64;
+
+/// `serverless.writer.restore.read_fanout`: one more than the helper reads
+/// the restores of one node share; each restore also reads on its own
+/// thread, so reads in flight are at most the helpers plus the restores.
+/// At 1 a restore reads each blob's span once, in order, as it always did.
+/// Read at start.
 pub const READ_FANOUT: IntSetting = IntSetting::new(
     "serverless.writer.restore.read_fanout",
-    16,
-    1,
-    64,
+    FANOUT_DEFAULT,
+    FANOUT_LEAST,
+    FANOUT_MOST,
     Scope::Node,
-    "How many reads a node's writer restores have in flight at once when a shard opens: \
-     files over 16 MiB are read in 16 MiB ranged parts, several at once (one GET a part). \
-     1 reads each blob once, in order. Read at node start.",
+    "How many helper reads a node's writer restores share when shards open, plus one: each \
+     restore reads on its own thread and takes helpers while fewer than this less one are out \
+     node-wide. Files over 16 MiB are read in 16 MiB ranged parts (one GET a part). 1 reads \
+     each blob once, in order, as before. Read at node start.",
 );
 
 /// The writer restore's settings.
@@ -37,7 +47,10 @@ impl ReadFanout {
     #[must_use]
     pub fn new(fanout: usize) -> Self {
         Self {
-            fanout: fanout.clamp(1, 64),
+            fanout: fanout.clamp(
+                usize::try_from(FANOUT_LEAST).unwrap_or(1),
+                usize::try_from(FANOUT_MOST).unwrap_or(1),
+            ),
             helpers: AtomicUsize::new(0),
         }
     }
