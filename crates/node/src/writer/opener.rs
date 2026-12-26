@@ -460,7 +460,7 @@ impl HeadOpener {
         {
             // Not opened for want of memory: the head goes back, its term and
             // writers kept, so the next taker replays what this one fenced.
-            let _ = self.heads.release(
+            let given = self.heads.release(
                 &index.name,
                 shard,
                 &self.node_id,
@@ -468,6 +468,16 @@ impl HeadOpener {
                 term,
                 &index.uuid,
             );
+            if !matches!(given, Ok(true)) {
+                // The head stays this node's until its lease lapses.
+                oss_obs::warn!(
+                    "writer head not given back after a memory refusal",
+                    index = index.name.as_str(),
+                    shard = shard,
+                    term = term,
+                    outcome = format!("{given:?}").as_str()
+                );
+            }
         }
         opened?;
         role.set_publish_age(&index.uuid, shard, age);

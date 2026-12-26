@@ -59,19 +59,11 @@ impl PoolCounter {
 
     /// Adds `bytes` to the pool whatever its limit.
     pub(crate) fn take_past_limit(&self, bytes: usize) {
-        let mut current = self.used.load(Ordering::Acquire);
-        loop {
-            let next = current.saturating_add(bytes);
-            match self.used.compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return,
-                Err(actual) => current = actual,
-            }
-        }
+        let before = self.used.fetch_add(bytes, Ordering::AcqRel);
+        debug_assert!(
+            before.checked_add(bytes).is_some(),
+            "the pool's count overflowed"
+        );
     }
 
     /// Returns `bytes` previously taken.

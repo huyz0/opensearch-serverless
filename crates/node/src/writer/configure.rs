@@ -5,7 +5,7 @@ use std::sync::Arc;
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_writer::index::{FlushCredit, FlushGate};
 
-use super::{ShardCap, WriterRole};
+use super::{MergeConfig, ShardCap, WriterRole};
 use crate::assemble::Config;
 
 struct WriteBufferGate(MemoryBudget);
@@ -61,9 +61,10 @@ impl WriterRole {
 
 impl WriterRole {
     /// Charges open shards to the `writer_shards` pool and sets where merges
-    /// reserve (ADR 0219). A role that reserves its shards keeps two merges'
-    /// output free in that pool, its merge cap held to a quarter of it so
-    /// the headroom is at most half; one that counts keeps merges in
+    /// reserve (ADR 0219). A role that reserves its shards holds one merge's
+    /// bytes (twice its cap, the cap held to a quarter of the pool) in that
+    /// pool from the start and hands them to the merge gate, so shards that
+    /// fill the pool never stop a merge; one that counts keeps merges in
     /// `open_indexes`.
     fn configure_shard_memory(&self, config: &Config, budget: &MemoryBudget) {
         if !config.reserve_shards {
@@ -71,23 +72,60 @@ impl WriterRole {
             self.set_shard_memory(budget, false, 0);
             return;
         }
-        let quarter = u64::try_from(budget.limit(Pool::WriterShards) / 4).unwrap_or(u64::MAX);
-        let mut merge = config.merge.clone();
-        merge.max_merged_segment_bytes = merge.max_merged_segment_bytes.min(quarter);
-        let headroom = if merge.enabled {
-            usize::try_from(merge.max_merged_segment_bytes.saturating_mul(2)).unwrap_or(usize::MAX)
-        } else {
-            0
-        };
-        self.set_merging_in(&merge, budget, Pool::WriterShards);
-        self.set_shard_memory(budget, true, headroom);
+        let (merge, held) = member_merging(&config.merge, budget.limit(Pool::WriterShards));
+        // At most half of a pool nothing has drawn on yet: taken whole.
+        let mut standing = budget.empty(Pool::WriterShards);
+        standing.charge_past_limit(held);
+        self.set_shard_memory(budget, true, held);
+        self.set_merging_holding(&merge, budget, standing);
     }
+}
+
+/// The merging of a role that reserves its shards in a `writer_shards`
+/// pool of `pool` bytes, and what it holds for one merge: twice the cap,
+/// the cap held to a quarter of the pool; nothing when merging is off.
+fn member_merging(merge: &MergeConfig, pool: usize) -> (MergeConfig, usize) {
+    let quarter = u64::try_from(pool / 4).unwrap_or(u64::MAX);
+    let mut merge = merge.clone();
+    merge.max_merged_segment_bytes = merge.max_merged_segment_bytes.min(quarter);
+    let held = if merge.enabled {
+        usize::try_from(merge.max_merged_segment_bytes.saturating_mul(2)).unwrap_or(usize::MAX)
+    } else {
+        0
+    };
+    (merge, held)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use oss_mem::BudgetConfig;
+
+    #[test]
+    fn a_member_holds_twice_a_cap_held_to_a_quarter_of_its_pool_for_merges() {
+        let on = MergeConfig {
+            enabled: true,
+            max_merged_segment_bytes: 64 << 20,
+            ..MergeConfig::off()
+        };
+        let (merge, held) = member_merging(&on, 100 << 20);
+        assert_eq!(merge.max_merged_segment_bytes, 25 << 20);
+        assert_eq!(held, 50 << 20, "at most half the pool");
+        let (merge, held) = member_merging(&on, 1 << 30);
+        assert_eq!(
+            (merge.max_merged_segment_bytes, held),
+            (64 << 20, 128 << 20)
+        );
+        let off = MergeConfig {
+            enabled: false,
+            ..on
+        };
+        assert_eq!(
+            member_merging(&off, 1 << 30).1,
+            0,
+            "no merges, nothing held"
+        );
+    }
 
     #[test]
     fn native_batch_credits_share_the_pool_and_use_a_portable_block_limit() {

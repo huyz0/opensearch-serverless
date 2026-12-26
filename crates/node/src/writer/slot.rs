@@ -407,6 +407,11 @@ impl ShardSlot {
         self.recharge();
     }
 
+    /// Charges what an open's own replay flushed or merged (ADR 0219).
+    pub(super) fn recharge_after_open(&mut self) {
+        self.recharge();
+    }
+
     /// Sets the charge to what the directory holds after a flush or merge.
     fn recharge(&mut self) {
         if let Some(charge) = &mut self.charge {

@@ -44,6 +44,12 @@ fn a_successor_without_room_gives_the_head_back_and_one_with_room_replays() {
     let heads = &small.admits.0;
     let head = heads.read("logs", 0).expect("read").expect("a head");
     assert_eq!(head.owner_node_id, None, "the head was given back");
+    assert_eq!(head.term, 2, "the term it took is kept");
+    assert!(
+        head.writers.iter().any(|w| w == "node-1"),
+        "the fenced writer stays named for the next taker: {:?}",
+        head.writers
+    );
     assert_eq!(
         registered_term(&c),
         1,

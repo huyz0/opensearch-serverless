@@ -14,12 +14,20 @@ fn budget() -> MemoryBudget {
     )
 }
 
-fn memory(budget: &MemoryBudget, reserve: bool, headroom: usize) -> ShardMemory {
+fn memory(budget: &MemoryBudget, reserve: bool, merge_held: usize) -> ShardMemory {
     ShardMemory {
         budget: budget.clone(),
         reserve,
-        headroom,
+        merge_held,
     }
+}
+
+/// A reserving role whose pool holds `merge_held` for merges, as configured.
+fn reserving(budget: &MemoryBudget, merge_held: usize) -> (ShardMemory, oss_mem::Reservation) {
+    let held = budget
+        .try_reserve(Pool::WriterShards, merge_held)
+        .expect("fits");
+    (memory(budget, true, merge_held), held)
 }
 
 fn dir_of(sizes: &[(&str, usize)]) -> ByteBuffersDirectory {
@@ -81,9 +89,9 @@ fn a_reserving_role_refuses_by_name_even_when_the_pool_is_already_past_its_limit
 }
 
 #[test]
-fn a_reserving_role_refuses_a_commit_larger_than_the_pool_less_headroom_for_good() {
+fn a_reserving_role_refuses_a_commit_larger_than_the_pool_less_its_merges_for_good() {
     let budget = budget();
-    let reserves = memory(&budget, true, 200);
+    let (reserves, _merges) = reserving(&budget, 200);
     let refused = reserves.before_open("[a][0]", 801).unwrap_err();
     assert!(refused.starts_with(REFUSED), "{refused}");
     assert!(
@@ -92,25 +100,26 @@ fn a_reserving_role_refuses_a_commit_larger_than_the_pool_less_headroom_for_good
     );
     assert_eq!(
         budget.in_use(Pool::WriterShards),
-        0,
-        "a refusal holds nothing"
+        200,
+        "a refusal holds nothing beside what merges hold"
     );
     let held = reserves.before_open("[a][0]", 800).unwrap();
-    assert_eq!(held.bytes(), 800, "the headroom is checked, not kept");
+    assert_eq!(budget.in_use(Pool::WriterShards), 1_000);
+    drop(held);
 }
 
 #[test]
-fn a_second_open_that_would_eat_the_headroom_is_refused_for_now() {
+fn a_second_open_that_would_eat_the_merges_bytes_is_refused_for_now() {
     let budget = budget();
-    let reserves = memory(&budget, true, 200);
+    let (reserves, _merges) = reserving(&budget, 200);
     let first = reserves.before_open("[a][0]", 500).unwrap();
     let refused = reserves.before_open("[b][0]", 400).unwrap_err();
     assert!(refused.starts_with(REFUSED), "{refused}");
     assert!(refused.contains("TRANSIENT"), "{refused}");
-    assert_eq!(budget.in_use(Pool::WriterShards), 500);
+    assert_eq!(budget.in_use(Pool::WriterShards), 700);
     assert!(
         reserves.before_open("[b][0]", 300).is_ok(),
-        "what fits beside the headroom opens"
+        "what fits beside the merges' bytes opens"
     );
     drop(first);
 }
@@ -118,7 +127,7 @@ fn a_second_open_that_would_eat_the_headroom_is_refused_for_now() {
 #[test]
 fn files_the_manifest_did_not_measure_are_charged_once_read_or_refused() {
     let budget = budget();
-    let reserves = memory(&budget, true, 100);
+    let (reserves, _merges) = reserving(&budget, 100);
     let mut held = reserves.before_open("[a][0]", 300).unwrap();
     let dir = dir_of(&[("_0.cfs", 300), ("_0.si", 200)]);
     reserves.after_fill("[a][0]", &mut held, &dir).unwrap();

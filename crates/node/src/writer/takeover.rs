@@ -203,6 +203,8 @@ impl WriterRole {
             slot.set_native_flush(Arc::clone(gate))?;
         }
         let done = settle(&mut slot)?;
+        // A replayed log flushed and may have merged past the charge.
+        slot.recharge_after_open();
         // After the log's writes replayed: the cluster held those already.
         self.gate_growth(&mut slot, index);
         self.names.insert(&index.uuid, &index.name);

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use super::stats::Counted;
 use oss_blob::BlobStore;
 use oss_cluster::Membership;
-use oss_mem::MemoryBudget;
+use oss_mem::{MemoryBudget, Pool};
 use oss_meta::DeleteMode;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_wire::shard::ShardId;
@@ -70,6 +70,8 @@ struct Owed {
 /// The member's writers: one role for every primary held here.
 pub(crate) struct Writers {
     pub(super) role: Arc<WriterRole>,
+    /// The member's memory, whose `writer_shards` pool its shards fill.
+    budget: MemoryBudget,
     catalog: Catalog,
     projection: Arc<Projection>,
     membership: Arc<Membership>,
@@ -192,6 +194,7 @@ impl Writers {
             bulk: BulkHandler::new(Arc::clone(&role), routes, &config.node_id),
             get: GetHandler::new(Arc::clone(&role), &config.node_id),
             role,
+            budget,
             catalog: Catalog::new(Arc::new(BucketRecords::new(records, &config.base))),
             projection: Arc::clone(&bucket.projection),
             membership: Arc::clone(&bucket.membership),
@@ -384,12 +387,17 @@ impl Engine for Writers {
         if !self.assigned(&request.index, request.shard) {
             return Err(refuse::not_held_named(&request.index, request.shard));
         }
-        // Shards held here past the writer_shards pool: no write grows them
-        // until a close or a merge gives bytes back (ADR 0219).
-        if self.role.shard_memory_full() {
-            return Err(RemoteException::rejected(
-                "[writer_shards] circuit breaker: the open shards hold more than the pool",
-            ));
+        // Shards held here past the writer_shards pool: only deletes, which
+        // a merge then reclaims, until merges, deletes or a copy moved away
+        // give bytes back (ADR 0219).
+        if self.role.shard_memory_full() && !request.operations.iter().all(|op| op.deletion) {
+            // ALLOC: refusal path; one message.
+            return Err(RemoteException::rejected(&format!(
+                "[writer_shards] the open shards hold [{}] bytes of the [{}] the pool has; only \
+                 deletes are taken until a merge, a delete or a moved copy gives some back",
+                self.budget.in_use(Pool::WriterShards),
+                self.budget.limit(Pool::WriterShards)
+            )));
         }
         self.bulk.apply_bulk(request)
     }

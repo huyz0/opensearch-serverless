@@ -21,8 +21,9 @@ pub(super) struct ShardMemory {
     budget: MemoryBudget,
     /// Whether an open is refused past the pool, and writes past its limit.
     reserve: bool,
-    /// Kept free of open shards for one merge's output.
-    headroom: usize,
+    /// What the pool holds for merges from the start, out of the shards'
+    /// reach: counted in its use already.
+    merge_held: usize,
 }
 
 impl ShardMemory {
@@ -30,7 +31,7 @@ impl ShardMemory {
     fn admission_limit(&self) -> usize {
         self.budget
             .limit(Pool::WriterShards)
-            .saturating_sub(self.headroom)
+            .saturating_sub(self.merge_held)
     }
 
     /// The reservation a shard opening with `expected` bytes takes before
@@ -48,8 +49,8 @@ impl ShardMemory {
         Ok(held)
     }
 
-    /// Grows `held` by `extra`, keeping the merge headroom free: taken with
-    /// the headroom at once, so two opens cannot both pass the check.
+    /// Grows `held` by `extra`, refused by name past the pool: for good when
+    /// the shard alone could never fit beside what merges hold.
     fn grow(&self, what: &str, held: &mut Reservation, extra: usize) -> Result<(), String> {
         let limit = self.admission_limit();
         let wanted = held.bytes().saturating_add(extra);
@@ -60,16 +61,14 @@ impl ShardMemory {
                  hold, durability PERMANENT"
             ));
         }
-        held.try_grow(extra.saturating_add(self.headroom))
-            .map_err(|e| {
-                // ALLOC: error path; one message.
-                format!(
-                    "{REFUSED} {what} needs [{extra}] more bytes with [{}] in use of [{}], \
+        held.try_grow(extra).map_err(|e| {
+            // ALLOC: error path; one message.
+            format!(
+                "{REFUSED} {what} needs [{extra}] more bytes with [{}] in use of [{}], \
                      durability TRANSIENT",
-                    e.in_use, e.limit
-                )
-            })?;
-        held.shrink(self.headroom);
+                e.in_use, e.limit
+            )
+        })?;
         Ok(())
     }
 
@@ -90,7 +89,8 @@ impl ShardMemory {
         self.grow(what, held, extra)
     }
 
-    /// Whether writes are refused: a stock member's pool past its limit.
+    /// Whether writes are refused: a stock member's shards holding more than
+    /// its pool leaves them beside what merges hold.
     fn refuses_writes(&self) -> bool {
         self.reserve
             && self.budget.in_use(Pool::WriterShards) > self.budget.limit(Pool::WriterShards)
@@ -135,13 +135,13 @@ impl Charge {
 
 impl WriterRole {
     /// Charges this role's open shards to `budget`'s `writer_shards` pool,
-    /// reserving before each open when `reserve`, with `headroom` bytes kept
-    /// for one merge; only the first call counts.
-    pub fn set_shard_memory(&self, budget: &MemoryBudget, reserve: bool, headroom: usize) {
+    /// reserving before each open when `reserve`; `merge_held` is what the
+    /// pool already holds for merges. Only the first call counts.
+    pub fn set_shard_memory(&self, budget: &MemoryBudget, reserve: bool, merge_held: usize) {
         let _ = self.counters.memory.set(ShardMemory {
             budget: budget.clone(),
             reserve,
-            headroom,
+            merge_held,
         });
     }
 

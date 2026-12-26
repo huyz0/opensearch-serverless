@@ -72,10 +72,7 @@ impl HeadOpener {
             } else {
                 (None, None)
             };
-            opening.commit_bytes = handed
-                .register
-                .as_ref()
-                .map_or(stored, |(bytes, _)| commit_bytes(bytes));
+            opening.commit_bytes = stored;
             let reads = (at, register, local.as_deref());
             self.open_transferred(role, (index, shard), handed, opening, reads)?;
             self.seed_taken(role, at, seed);
@@ -114,11 +111,12 @@ impl HeadOpener {
                 match (first, adopting.is_some()) {
                     // A logged commit that did not open, restore or swap is a
                     // hint that failed: once more, from the register alone.
-                    (Err(_), true) => {
-                        role.open_taken(index, shard, &head, opening, (takeover, None), |dir| {
+                    // Never around a memory refusal: the retry would replay
+                    // the same log onto a smaller reservation.
+                    (Err(e), true) if !e.starts_with(super::super::memory::REFUSED) => role
+                        .open_taken(index, shard, &head, opening, (takeover, None), |dir| {
                             self.restore_into(dir, at, bucketed, &member, None)
-                        })?
-                    }
+                        })?,
                     (first, _) => first?,
                 }
             }

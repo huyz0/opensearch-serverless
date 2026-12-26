@@ -1628,3 +1628,4 @@ src/boot/config/tests/budget.rs	new		tests of the node memory split into pools, 
 src/writer/memory.rs	new		open writer shards charged to the writer_shards pool: counted on a serverless node, reserved before an open on a stock member (ADR 0219)
 src/writer/memory_tests.rs	new		tests of the writer_shards charge, refusals and growth
 src/writer/opener/open_held.rs	new		opening a shard once its head is held: hand-over, restore or takeover, with the commit bytes to reserve
+src/writer/merging_tests.rs	new		tests of the node merge gate and merge settings

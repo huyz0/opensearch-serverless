@@ -175,3 +175,34 @@ fn the_writers_pipeline_a_shards_groups_as_a_serverless_writer_does() {
     assert!(configured > 1, "the default depth pipelines: {configured}");
     assert_eq!(one.writers.role.pipeline_depth(), configured);
 }
+
+#[test]
+fn a_member_whose_shards_fill_their_pool_takes_only_deletes_answering_the_rest_429() {
+    use oss_transport::actions::write::{BulkOperation, BulkRequest, UNASSIGNED_SEQ_NO};
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = member(&store, "member-1");
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    assert!(write(&one.writers, "a").failure.is_none());
+    let pool = oss_mem::Pool::WriterShards;
+    let mut filled = one.writers.budget.empty(pool);
+    filled.charge_past_limit(one.writers.budget.limit(pool));
+    let bulk = |deletion: bool| BulkRequest {
+        index: INDEX.into(),
+        shard: 0,
+        operations: vec![BulkOperation {
+            id: "a".into(),
+            source: if deletion { "".into() } else { "{}".into() },
+            deletion,
+            if_seq_no: UNASSIGNED_SEQ_NO,
+            ..BulkOperation::default()
+        }],
+        ..BulkRequest::default()
+    };
+    let refused = one.writers.bulk(bulk(false)).unwrap_err();
+    assert_eq!(refused.http_status(), 429, "{refused:?}");
+    let deleted = one.writers.bulk(bulk(true)).unwrap();
+    assert!(deleted.outcomes[0].failure.is_none(), "{deleted:?}");
+    drop(filled);
+    assert!(write(&one.writers, "b").failure.is_none(), "writes resume");
+}
