@@ -168,6 +168,28 @@ def warm_snapshot_name(src_name, src_uuid):
     return f"{snapshot_name(src_name, src_uuid)}-warm"
 
 
+def catch_up_snapshot_name(src_name, src_uuid, n):
+    """The catch-up snapshots taken after the warm one and before the
+    block: two names taken in turn, so the newest is kept while the next is
+    taken and the one before it is dropped."""
+    return f"{snapshot_name(src_name, src_uuid)}-catchup-{n % 2}"
+
+
+def catch_up_done(seconds, previous, rounds, bound, max_rounds):
+    """Why the catch-up snapshots stop after one that took `seconds` (the
+    one before it `previous`, None for the first), `rounds` of them taken;
+    None to take another. Stops once one is within `bound` (the snapshot
+    under the block will copy about as much), when one was no faster than
+    the one before (writes outrun the snapshots), or after `max_rounds`."""
+    if seconds <= bound:
+        return f"the last took {seconds:.1f} s, within {bound:g} s"
+    if previous is not None and seconds >= previous:
+        return f"the last took {seconds:.1f} s, no less than the {previous:.1f} s before it"
+    if rounds >= max_rounds:
+        return f"{rounds} taken, the most allowed"
+    return None
+
+
 def restore_body(src, src_name, target):
     """The `_restore` body making `target` from the snapshot of `src_name`."""
     settings = src.get("settings", {})

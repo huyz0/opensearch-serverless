@@ -125,6 +125,15 @@ def restore():
     check("dollar escaped", switch.restore_body(src, "a", "b$1")["rename_replacement"], "b\\$1")
     check("one snapshot a source", switch.snapshot_name("Logs", "AbC"), "switch-logs-abc")
     check("one warm snapshot a source", switch.warm_snapshot_name("Logs", "AbC"), "switch-logs-abc-warm")
+    check("catch-ups take two names in turn",
+          [switch.catch_up_snapshot_name("Logs", "AbC", n) for n in range(3)],
+          ["switch-logs-abc-catchup-0", "switch-logs-abc-catchup-1", "switch-logs-abc-catchup-0"])
+    check("a catch-up within the bound is the last", switch.catch_up_done(4.0, 20.0, 1, 5, 4) is not None, True)
+    check("a faster catch-up past the bound takes another", switch.catch_up_done(9.0, 20.0, 2, 5, 4), None)
+    check("the first catch-up past the bound takes another", switch.catch_up_done(30.0, None, 1, 5, 4), None)
+    check("a catch-up no faster than the one before stops",
+          "no less" in (switch.catch_up_done(21.0, 20.0, 2, 5, 4) or ""), True)
+    check("the catch-ups stop at the most allowed", "most" in (switch.catch_up_done(9.0, 20.0, 4, 5, 4) or ""), True)
     check("warm needs a snapshot run",
           len(switch.plan_refusals(source(), None, True, "repo", False, "reindex", True)), 1)
     check("warm", switch.plan_refusals(source(), None, True, "repo", False, "snapshot", True), [])
@@ -165,7 +174,81 @@ def compare():
     check("differences", switch.differences(hits, docs), ["2", "3"])
 
 
+class Repo:
+    """A snapshot repository answering what `Switch` asks of it, its calls
+    in order; `slow` names snapshots that time as 30 s, the rest as 1 s."""
+
+    def __init__(self, states=None, slow=(), fail=False):
+        self.states, self.slow, self.calls, self.fail = dict(states or {}), set(slow), [], fail
+
+    def get(self, path, ok=(200,)):
+        name = path.rsplit("/", 1)[1]
+        found = self.states.get(name)
+        return {"snapshots": [{"snapshot": name, "state": found}] if found else []}
+
+    def call(self, method, path, body=None, ok=(200, 201), timeout=60):
+        name = path.split("?")[0].rsplit("/", 1)[1]
+        self.calls.append(f"{method} {name}")
+        if method == "DELETE":
+            self.states.pop(name, None)
+            return 200, {}
+        if self.fail:
+            raise switch.Refused("snapshot failed")
+        self.states[name] = "SUCCESS"
+        clock.now += 30 if name in self.slow else 1
+        return 200, {"snapshot": {"state": "SUCCESS", "indices": ["logs"]}}
+
+
+class Clock:
+    now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+
+clock = Clock()
+
+
+def catch_ups():
+    import types
+    import switch as run  # noqa: N813
+    run.time = clock
+    run.step = lambda what: None
+    c0, c1 = (switch.catch_up_snapshot_name("logs", "u1", n) for n in range(2))
+    src = {"settings": {"index.uuid": "u1"}}
+
+    def go(repo, **flags):
+        args = types.SimpleNamespace(source="logs", target=None, snapshot_repo="rig", warm=False, delta=True,
+                                     catch_up_seconds=5.0, catch_up_rounds=4, **flags)
+        run.Switch(repo, args).catch_up(src)
+        return repo
+    repo = go(Repo({c0: "SUCCESS", c1: "SUCCESS"}, slow={c0}))
+    check("an earlier run's catch-ups dropped, never reused; the older dropped once the newer is taken",
+          repo.calls, [f"DELETE {c0}", f"DELETE {c1}", f"PUT {c0}", f"PUT {c1}", f"DELETE {c0}"])
+    check("the newest catch-up kept for the block", sorted(repo.states), [c1])
+    repo = Repo(slow={c0, c1})
+    clock.now = 0.0
+    times = iter([40, 30, 20, 10, 9])
+
+    def timed(method, path, body=None, ok=(200, 201), timeout=60, call=repo.call):
+        before = clock.now
+        answer = call(method, path, body, ok, timeout)
+        if method == "PUT":
+            clock.now = before + next(times)
+        return answer
+    repo.call = timed
+    go(repo)
+    check("four rounds, each dropping the one two before",
+          repo.calls, [f"PUT {c0}", f"PUT {c1}", f"DELETE {c0}", f"PUT {c0}", f"DELETE {c1}", f"PUT {c1}",
+                       f"DELETE {c0}"])
+    failed = go(Repo(fail=True))
+    check("a failed catch-up warns and goes on to the block", failed.calls, [f"PUT {c0}"])
+    busy = go(Repo({c0: "IN_PROGRESS"}))
+    check("another run's catch-up being taken is left alone", (busy.calls, busy.states[c0]), ([], "IN_PROGRESS"))
+
+
 def main():
+    catch_ups()
     refusals()
     plan_refusals()
     restore()
