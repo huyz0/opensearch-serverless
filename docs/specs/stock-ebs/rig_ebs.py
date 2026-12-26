@@ -24,15 +24,14 @@ step:
   gets its copy back (the index goes green);
 - the member then holding the primary is killed, which may promote the
   restarted member: the same checks;
+- the member then holding the primary is stopped (SIGTERM) right after
+  writes it has not published, and started again: the same checks;
 - a member holding a replica is killed, in a zone that keeps another live
   member: the same checks.
 
 Writes refused are sent again (the ids are fixed, so a resend overwrites,
 and only acknowledged ids are checked); each phase prints how long its
 writes took and how many were refused.
-
-Not run yet: a graceful stop (SIGTERM) of the member holding the primary,
-which leaves the next primary unable to open (docs/specs/stock-ebs, gaps).
 
 On a pass the index is deleted (on a failure it is left to look at); the
 members are stopped at the end either way, and `rig.py down` stops the rest.
@@ -254,6 +253,12 @@ def counted(expected, deadline_s=60):
         time.sleep(1)
 
 
+def on_writer(writer):
+    """The count the writer's own copy answers, unrefreshed: what it has
+    published."""
+    return call("GET", f"/{INDEX}/_count?preference=_only_nodes:{writer}")["count"]
+
+
 def primary():
     rows = shards()
     p = [r for r in rows if r["prirep"] == "p" and r["state"] == "STARTED"]
@@ -315,7 +320,7 @@ def run(binary, docs, log_dir):
     more, failed = write(docs, docs // 2)
     if failed:
         fail(f"writes before the kill failed: {failed[:3]}")
-    unrefreshed = call("GET", f"/{INDEX}/_count")["count"]
+    unrefreshed = on_writer(writer)
     if unrefreshed != published:
         fail(f"the last writes were published before the kill: count {unrefreshed}, not {published}")
     acked += more
@@ -346,6 +351,31 @@ def run(binary, docs, log_dir):
          + (" (the restarted member)" if promoted == restarted else ""))
     acked += write_all(20 * docs, docs // 2, PROMOTED_S)
     check_all(acked, f"after the writer {writer} was killed")
+
+    # A graceful stop (SIGTERM) of the writer: it closes its copy while its
+    # transport still serves, and holders keep its last commit.
+    writer = primary()
+    published = counted(len(acked))
+    more, failed = write(22 * docs, docs // 2)
+    if failed:
+        fail(f"writes before the stop failed: {failed[:3]}")
+    unrefreshed = on_writer(writer)
+    if unrefreshed != published:
+        fail(f"the last writes were published before the stop: count {unrefreshed}, not {published}")
+    acked += more
+    began = time.monotonic()
+    members[writer].stop()
+    stopped = time.monotonic() - began
+    promoted = wait("a primary after the stop", lambda: (p := primary()) and p != writer and p, 120)
+    step(f"stopped the writer {writer} (SIGTERM) in {stopped:.1f} s, its last {len(more)} writes "
+         f"unpublished (count {unrefreshed}); {promoted} holds the primary")
+    acked += write_all(25 * docs, docs // 2, PROMOTED_S)
+    check_all(acked, f"after the writer {writer} was stopped")
+    members[writer].start()
+    wait(f"{writer} back in _cat/nodes", lambda: writer in nodes(), 90)
+    if green(180) != "green":
+        fail(f"not green after {writer} started again: {shards()} {explain()}")
+    step(f"{writer} started again and holds a copy")
 
     # A holder in a zone that keeps another live member, so every zone
     # still has one.

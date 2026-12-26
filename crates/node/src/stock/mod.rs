@@ -61,16 +61,19 @@ const MAX_MEMBERS: usize = 256;
 /// The stock member profile.
 pub(crate) struct Member;
 
-/// A running member. Dropping it stops the transport first, so answers
-/// still owed fail without a socket write and no shard request reaches a
-/// copy being closed, then the data plane, which closes its copies, then
-/// the follower.
+/// A running member. Dropping it closes the data plane's copies first,
+/// while the transport still serves: an `ebs` primary's last commit is
+/// kept by holders that read it from this member, as a serverless node
+/// closes its shards before its transport. A shard request reaching a copy
+/// being closed is refused as not held. Then the transport stops, so
+/// answers still owed fail without a socket write, then the follower.
 pub(crate) struct Running {
+    /// Taken first when the member drops, whatever the fields' order.
+    data_plane: Option<data_plane::DataPlane>,
     server: Server,
     /// The signed serverless actions of a member serving `ebs`: its quorum
     /// log replica, closed once the transport stops.
     _signed: Option<data_plane::Signed>,
-    _data_plane: data_plane::DataPlane,
     /// The lease renewal, and the bucket it fences, of a member serving a
     /// storage mode.
     _bucket: Option<(data_plane::Fence, data_plane::Bucket)>,
@@ -78,6 +81,14 @@ pub(crate) struct Running {
     committed: Arc<committed::Committed>,
     client: Arc<Client>,
     local: Arc<nodes::Local>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // The copies close while the transport, the replica and the lease
+        // still serve them; the other parts then drop in field order.
+        drop(self.data_plane.take());
+    }
 }
 
 impl Running {
@@ -127,8 +138,8 @@ impl Running {
         Arc::clone(&self.committed)
     }
 
-    /// Stops the transport, then the follower: a Java manager sees the
-    /// connection drop and removes the node.
+    /// Closes the copies, then stops the transport, then the follower: a
+    /// Java manager sees the connection drop and removes the node.
     pub(crate) fn stop(self) {
         drop(self);
     }
@@ -244,9 +255,9 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         .start()
         .map_err(|e| format!("the placement thread: {e}"))?;
     Ok(Running {
+        data_plane: Some(data_plane),
         server,
         _signed: signed,
-        _data_plane: data_plane,
         _bucket: bucket,
         driver,
         committed: shared,
@@ -308,6 +319,24 @@ fn open_bucket(
         sources,
         still_there,
     )));
+    let listed = Arc::clone(committed);
+    let lease = lease.watching(Box::new(move || {
+        listed.get().map_or_else(Vec::new, |state| {
+            state
+                .nodes
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| {
+                    n.attributes
+                        .iter()
+                        .any(|(key, _)| key.starts_with(placement::STORAGE_PREFIX))
+                })
+                // ALLOC: the members listed, once a tick.
+                .map(|n| (n.name.clone(), n.ephemeral_id.clone()))
+                .collect()
+        })
+    }));
     let tick = lease.tick();
     let fence = data_plane::Fence::start(
         config.id.clone(),

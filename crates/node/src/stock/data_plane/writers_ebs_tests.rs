@@ -45,7 +45,8 @@ struct Member {
     lease: Lease,
     bucket: Bucket,
     signed: Signed,
-    _server: Server,
+    /// Taken to stop the transport before the member drops.
+    server: Option<Server>,
     dir: PathBuf,
 }
 
@@ -131,7 +132,7 @@ fn member(store: &Arc<Emulator>, id: &str, zone: &str) -> Member {
         lease,
         bucket,
         signed,
-        _server: server,
+        server: Some(server),
         dir,
     }
 }
@@ -270,4 +271,40 @@ fn an_ebs_primary_acknowledges_on_the_quorum_log_and_a_promoted_member_reads_eve
     let degraded = two.writers.role.quorum_log_stats().unwrap();
     assert!(degraded.landed >= 1, "{degraded:?}");
     assert!(found(&two.writers, "c"));
+}
+
+// docs/specs/stock-ebs AC-15
+#[test]
+fn a_member_closing_its_ebs_writer_before_its_transport_leaves_the_next_one_every_write() {
+    let store = Arc::new(Emulator::new(1 << 30, 13));
+    let one = member(&store, "member-1", "az1");
+    let mut two = member(&store, "member-2", "az2");
+    let three = member(&store, "member-3", "az3");
+    let four = member(&store, "member-4", "az3");
+    let five = member(&store, "member-5", "az2");
+    announce(&[&one, &two, &three, &four, &five]);
+    let state = ebs_on(&["member-1", "member-2", "member-3", "member-4", "member-5"]);
+    one.writers.open(&state, &copy(&state, true)).unwrap();
+    for m in [&two, &three, &four, &five] {
+        m.writers.open(&state, &copy(&state, false)).unwrap();
+    }
+    assert!(write(&one.writers, "a").failure.is_none());
+    refreshed(&one.writers, &state);
+    assert!(write(&one.writers, "b").failure.is_none());
+    // The first writer is lost; member-2 takes over, publishes and writes.
+    drop(one);
+    let after = ebs_on(&["member-2", "member-3", "member-4", "member-5"]);
+    two.writers.promote(&after, &copy(&after, true)).unwrap();
+    assert!(write(&two.writers, "c").failure.is_none());
+    refreshed(&two.writers, &after);
+    assert!(write(&two.writers, "d").failure.is_none());
+    // member-2 stops as `stock::Running` drops: its copies closed while its
+    // transport serves the holders' reads, then the transport.
+    two.writers.close(&copy(&after, true).shard);
+    drop(two.server.take());
+    let last = ebs_on(&["member-3", "member-4", "member-5"]);
+    three.writers.promote(&last, &copy(&last, true)).unwrap();
+    for id in ["a", "b", "c", "d"] {
+        assert!(found(&three.writers, id), "{id} is read after the stop");
+    }
 }
