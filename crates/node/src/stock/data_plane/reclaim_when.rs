@@ -72,6 +72,7 @@ pub(crate) fn retry_millis(failures: u32) -> i64 {
         .min(RETRY_MOST_MILLIS)
 }
 
+/// The earlier of `at`, if any, and `due`.
 pub(crate) fn earliest(at: Option<i64>, due: i64) -> i64 {
     at.map_or(due, |at| at.min(due))
 }

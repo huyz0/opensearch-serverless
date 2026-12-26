@@ -8,12 +8,18 @@
 //! for its shard count), files an intent for each hit, and writes the
 //! watermark (one conditional PUT). After that each clean drain moves the
 //! watermark up to the state's newest tombstone, one PUT when it moved, so
-//! the next member to take over probes only what came since. Java keeps the
+//! the next member to take over probes only what came since. The
+//! watermark never passes a delete not yet filed: it moves only to the
+//! newest tombstone this member filed every delete up to, and a failed
+//! filing holds it until a walk files the delete again. Tombstone times come
+//! from whichever node managed the cluster, so a walk looks back
+//! [`SKEW_MILLIS`] before the watermark for a manager whose clock was
+//! behind; those tombstones cost a HEAD each again. Java keeps the
 //! last 500 tombstones, which bounds a walk; deletes older than that, and
 //! the settings records of deletes nobody saw, are left to an operator.
 
-use oss_blob::MAX_LIST_KEYS;
 use oss_blob::register::{ABSENT_GENERATION, SwapOutcome};
+use oss_blob::{BlobError, MAX_LIST_KEYS};
 use oss_format::ShardRef;
 use oss_stock_cluster_state::ClusterState;
 
@@ -23,6 +29,10 @@ use super::{Drained, Reclaim, delay_millis, lock};
 
 /// The watermark's key under the base, beside the intents' prefix.
 pub(crate) const WATERMARK: &str = "stock-reclaim-watermark";
+
+/// How far before the watermark a walk looks: clocks of successive
+/// managers may disagree by this much.
+const SKEW_MILLIS: i64 = 10 * 60 * 1000;
 
 /// The watermark as last read or written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +53,14 @@ impl Reclaim {
             oss_obs::warn!("stock reclaim walk failed", why = &why);
             return (Drained::Failed(None), false);
         }
+        if walk {
+            // The drain below lists what the walk filed: an intent filed
+            // after this is noted again and kept.
+            lock(&self.schedule).filed = None;
+        }
         let drained = self.drain(now);
         if matches!(drained, Drained::Next(_))
-            && let Err(why) = self.advance(state)
+            && let Err(why) = self.advance()
         {
             oss_obs::warn!("stock reclaim watermark not moved", why = &why);
         }
@@ -57,16 +72,18 @@ impl Reclaim {
     /// watermark.
     fn walk(&self, state: &ClusterState) -> Result<(), String> {
         let mark = self.read_mark()?;
-        lock(&self.schedule).mark = Some(mark);
+        let since = mark.map_or(-1, |m| m.millis);
+        lock(&self.schedule).mark = mark;
         let delay = delay_millis(state, self.ttl_millis);
         let mut probed = 0usize;
         for t in tombstones(state) {
-            if t.delete_date_millis <= mark.millis || !deleted(state, &t.index.uuid) {
+            let old = t.delete_date_millis <= since.saturating_sub(SKEW_MILLIS);
+            if old || !deleted(state, &t.index.uuid) {
                 continue;
             }
             probed = probed.saturating_add(1);
             if let Some(shards) = self.probe(&t.index.name, &t.index.uuid)? {
-                self.file(&Intent {
+                let filed = self.file(&Intent {
                     due: t.delete_date_millis.saturating_add(delay),
                     // ALLOC: one intent a missed delete found, at most 500.
                     uuid: t.index.uuid.clone(),
@@ -74,27 +91,30 @@ impl Reclaim {
                     shards,
                     records: Vec::new(),
                 });
+                if !filed {
+                    return Err("an intent not filed".to_owned());
+                }
             }
         }
-        oss_obs::info!(
-            "stock reclaim walked",
-            tombstones = probed,
-            since = mark.millis
-        );
-        self.advance(state)
+        oss_obs::info!("stock reclaim walked", tombstones = probed, since = since);
+        let newest = newest_tombstone(state);
+        let mut schedule = lock(&self.schedule);
+        schedule.covered = Some(schedule.covered.map_or(newest, |c| c.max(newest)));
+        drop(schedule);
+        self.advance()
     }
 
-    /// Moves the watermark up to `state`'s newest tombstone: no request
-    /// when it is there already.
-    fn advance(&self, state: &ClusterState) -> Result<(), String> {
-        let Some(mark) = lock(&self.schedule).mark else {
+    /// Moves the watermark up to the newest tombstone every delete up to
+    /// which is filed: no request when it is there already, or when the
+    /// watermark could not be read.
+    fn advance(&self) -> Result<(), String> {
+        let (mark, covered) = {
+            let schedule = lock(&self.schedule);
+            (schedule.mark, schedule.covered)
+        };
+        let (Some(mark), Some(newest)) = (mark, covered) else {
             return Ok(());
         };
-        let newest = tombstones(state)
-            .iter()
-            .map(|t| t.delete_date_millis)
-            .max()
-            .unwrap_or(-1);
         if newest <= mark.millis {
             return Ok(());
         }
@@ -111,27 +131,34 @@ impl Reclaim {
                 millis: newest,
                 generation,
             }),
-            // Another member moved it: read it again at the next walk.
+            // Another member moved it: walk again from what it holds.
             _ => None,
         };
         let mut schedule = lock(&self.schedule);
         if schedule.mark == Some(mark) {
             schedule.mark = next;
+            if next.is_none() {
+                schedule.walked = false;
+            }
         }
         Ok(())
     }
 
-    /// The watermark: -1 when there is none.
-    fn read_mark(&self) -> Result<Mark, String> {
+    /// The watermark: -1 when there is none, `None` when it cannot be
+    /// read (the walk then probes every tombstone and moves nothing).
+    fn read_mark(&self) -> Result<Option<Mark>, String> {
         // ALLOC: the watermark's key, once a walk.
         let key = format!("{}{WATERMARK}", self.stores.base);
         let mut buf = [0u8; 64];
-        let read = self
-            .stores
-            .store
-            .read_register(&key, &mut buf)
-            .map_err(|e| e.to_string())?;
-        Ok(match read {
+        let read = match self.stores.store.read_register(&key, &mut buf) {
+            Ok(read) => read,
+            Err(e @ (BlobError::InvalidArgument(_) | BlobError::Protocol(_))) => {
+                oss_obs::warn!("stock reclaim watermark unreadable", why = &e.to_string());
+                return Ok(None);
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        Ok(Some(match read {
             Some(r) => Mark {
                 millis: std::str::from_utf8(buf.get(..r.len).unwrap_or_default())
                     .ok()
@@ -143,7 +170,7 @@ impl Reclaim {
                 millis: -1,
                 generation: ABSENT_GENERATION,
             },
-        })
+        }))
     }
 
     /// The shard count of the deleted index `name`/`uuid` when its storage
@@ -222,3 +249,16 @@ impl Reclaim {
         Ok(Some(shards.clamp(1, MAX_SHARDS)))
     }
 }
+
+/// `state`'s newest tombstone time; -1 for none.
+pub(super) fn newest_tombstone(state: &ClusterState) -> i64 {
+    tombstones(state)
+        .iter()
+        .map(|t| t.delete_date_millis)
+        .max()
+        .unwrap_or(-1)
+}
+
+#[cfg(test)]
+#[path = "reclaim_missed_tests.rs"]
+mod tests;

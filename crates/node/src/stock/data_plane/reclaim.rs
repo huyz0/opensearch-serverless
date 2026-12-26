@@ -17,9 +17,8 @@
 //! a timer: the designated member lists the intents once when it becomes
 //! designated, and again only when one it knows of falls due, so a cluster
 //! with no deletes makes no reclaim request. A purge's LISTs scale with the
-//! bytes removed. A drain that fails waits longer each time, up to
-//! [`super::reclaim_when::RETRY_MOST_MILLIS`]. The drain runs on a thread of its own, never on
-//! the data plane's.
+//! bytes removed. A failed drain waits longer each time, up to six hours,
+//! on a thread of its own, never on the data plane's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +75,10 @@ struct Schedule {
     walked: bool,
     /// The watermark as last read or written.
     mark: Option<missed::Mark>,
+    /// The newest tombstone time every delete up to which is filed: by
+    /// this member's walk, or by `saw` on a state while designated. The
+    /// watermark never moves past it.
+    covered: Option<i64>,
 }
 
 /// Where a member's reclaim reads and writes.
@@ -126,6 +129,7 @@ impl Reclaim {
                 failures: 0,
                 walked: false,
                 mark: None,
+                covered: None,
             }),
             draining: Arc::default(),
         }
@@ -140,7 +144,7 @@ impl Reclaim {
             let mut schedule = lock(&self.schedule);
             schedule.next = Next::Unknown;
             schedule.epoch = schedule.epoch.wrapping_add(1);
-            (schedule.walked, schedule.mark) = (false, None);
+            (schedule.walked, schedule.mark, schedule.covered) = (false, None, None);
             return;
         }
         let delay = delay_millis(state, self.ttl_millis);
@@ -157,14 +161,30 @@ impl Reclaim {
                 shards: index.shards,
                 records: index.record.into_iter().collect(),
             };
-            self.file(&intent);
+            if !self.file(&intent) {
+                self.lost_filing();
+                return;
+            }
         }
+        let newest = missed::newest_tombstone(state);
+        let mut schedule = lock(&self.schedule);
+        schedule.covered = schedule.covered.map(|c| c.max(newest));
     }
 
-    /// Writes `intent` unless it is there, and notes when it falls due.
-    fn file(&self, intent: &Intent) {
+    /// A filing failed: the watermark stays where it is until a walk from
+    /// it files the delete again.
+    fn lost_filing(&self) {
+        let mut schedule = lock(&self.schedule);
+        schedule.next = Next::Unknown;
+        schedule.epoch = schedule.epoch.wrapping_add(1);
+        (schedule.walked, schedule.covered) = (false, None);
+    }
+
+    /// Writes `intent` unless it is there, and notes when it falls due;
+    /// `false` when the write failed.
+    fn file(&self, intent: &Intent) -> bool {
         let Some(key) = intent.key(&self.stores.base) else {
-            return;
+            return true;
         };
         let body = intent.body();
         let mut buf = [0u8; 1024];
@@ -187,14 +207,17 @@ impl Reclaim {
                     Next::Nothing => Next::At(intent.due),
                     Next::Unknown => Next::Unknown,
                 };
+                true
             }
-            // Not filed: the next designated member's look finds no intent,
-            // and the delete is left to the missed-delete pass.
-            Err(e) => oss_obs::warn!(
-                "stock reclaim not filed",
-                index = intent.name.as_str(),
-                why = &e.to_string()
-            ),
+            // Not filed: the watermark holds, and a walk files it again.
+            Err(e) => {
+                oss_obs::warn!(
+                    "stock reclaim not filed",
+                    index = intent.name.as_str(),
+                    why = &e.to_string()
+                );
+                false
+            }
         }
     }
 

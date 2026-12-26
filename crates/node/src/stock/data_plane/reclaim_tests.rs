@@ -2,8 +2,8 @@
 //! due, what the purge removes and keeps, what a drain costs, how a failed
 //! one waits, and that a cluster with no deletes makes no reclaim request.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use oss_blob::{BlobStore, Emulator, S3Op, SliceSource};
@@ -19,10 +19,10 @@ use super::super::support::{INDEX, test_state, without_logs};
 use super::missed::WATERMARK;
 use super::{Drained, Next, Reclaim, Stores, delay_millis, designated, retry_millis};
 
-const BASE: &str = "c/";
-const TTL: i64 = 60_000;
+pub(super) const BASE: &str = "c/";
+pub(super) const TTL: i64 = 60_000;
 
-struct Clock(AtomicI64);
+pub(super) struct Clock(pub(super) AtomicI64);
 
 impl LeaseClock for Clock {
     fn now_millis(&self) -> i64 {
@@ -34,7 +34,7 @@ impl LeaseClock for Clock {
 
 /// The recorded state with `logs` marked hybrid, naming settings record
 /// `rec1`, and `rust-1` and `rust-2` listed as members.
-fn hybrid() -> ClusterState {
+pub(super) fn hybrid() -> ClusterState {
     let mut state = test_state(20, "rust-1", &[]);
     let mut node = state.nodes.nodes.get("rust-1").unwrap().clone();
     node.attributes
@@ -53,18 +53,18 @@ fn hybrid() -> ClusterState {
     state
 }
 
-fn uuid(state: &ClusterState) -> String {
+pub(super) fn uuid(state: &ClusterState) -> String {
     let index = state.metadata.indices.get(INDEX).unwrap();
     index.settings.get("index.uuid").unwrap().to_owned()
 }
 
-fn put(store: &Emulator, key: &str) {
+pub(super) fn put(store: &Emulator, key: &str) {
     store
         .put(key, &mut SliceSource::new(b"x"), &mut [0u8; 16])
         .unwrap();
 }
 
-fn exists(store: &Emulator, key: &str) -> bool {
+pub(super) fn exists(store: &Emulator, key: &str) -> bool {
     store.head(key).unwrap().is_some()
 }
 
@@ -107,7 +107,7 @@ fn shards(state: &ClusterState) -> u32 {
         .unwrap()
 }
 
-fn intents_left(store: &Emulator) -> Vec<String> {
+pub(super) fn intents_left(store: &Emulator) -> Vec<String> {
     let mut keys = Vec::new();
     // LIST: a test's look at the intents left, once.
     store
@@ -118,11 +118,26 @@ fn intents_left(store: &Emulator) -> Vec<String> {
     keys
 }
 
-fn reclaim(
+pub(super) fn reclaim(
     store: &Arc<Emulator>,
     local: &str,
     clock: &Arc<Clock>,
     applied: ClusterState,
+) -> Arc<Reclaim> {
+    reclaim_over(
+        store,
+        local,
+        clock,
+        &Arc::new(Mutex::new(Arc::new(applied))),
+    )
+}
+
+/// A reclaim whose applied state is what `applied` holds at each read.
+pub(super) fn reclaim_over(
+    store: &Arc<Emulator>,
+    local: &str,
+    clock: &Arc<Clock>,
+    applied: &Arc<Mutex<Arc<ClusterState>>>,
 ) -> Arc<Reclaim> {
     let blob: Arc<dyn BlobStore> = store.clone();
     let stores = Stores {
@@ -131,18 +146,18 @@ fn reclaim(
         heads: HeadRegisters::new(blob, BASE).unwrap(),
         base: BASE.to_owned(),
     };
-    let applied = Arc::new(applied);
+    let applied = Arc::clone(applied);
     let clock: Arc<dyn LeaseClock> = clock.clone();
     Arc::new(Reclaim::new(
         local,
         stores,
         (clock, TTL),
-        Arc::new(move || Some(Arc::clone(&applied))),
+        Arc::new(move || Some(Arc::clone(&applied.lock().unwrap()))),
     ))
 }
 
 /// Runs a tidy and waits for any drain it started.
-fn tidy(reclaim: &Arc<Reclaim>) {
+pub(super) fn tidy(reclaim: &Arc<Reclaim>) {
     reclaim.tidy();
     for _ in 0..500 {
         if !reclaim.draining.load(Ordering::Acquire) {
@@ -367,71 +382,5 @@ fn an_index_merely_absent_is_left_and_an_intent_naming_a_live_index_is_dropped()
         one.schedule.lock().unwrap().next,
         Next::Nothing,
         "an unreadable intent is no failure to retry"
-    );
-}
-
-/// `state` with a second tombstone, of an index that was never `hybrid`.
-fn with_stock_tombstone(mut state: ClusterState) -> ClusterState {
-    use oss_stock_cluster_state::customs::common::Index;
-    use oss_stock_cluster_state::customs::graveyard::{Graveyard, Tombstone};
-    use oss_stock_cluster_state::customs::value::Value;
-    let mut tombstones = super::super::deleted::tombstones(&state).to_vec();
-    tombstones.push(Tombstone {
-        index: Index {
-            name: "stock-only".to_owned(),
-            uuid: "s1".to_owned(),
-        },
-        delete_date_millis: 2,
-    });
-    state.metadata.customs.insert(
-        Graveyard::NAME.to_owned(),
-        Box::new(Graveyard { tombstones }),
-    );
-    state
-}
-
-#[test]
-fn a_delete_no_member_saw_is_found_by_the_walk_and_the_watermark_spares_the_next() {
-    let store = Arc::new(Emulator::new(1 << 30, 7));
-    let live = hybrid();
-    let id = uuid(&live);
-    let gone = with_stock_tombstone(without_logs(live.clone(), 21, true));
-    let shard = ShardRef {
-        index: INDEX,
-        uuid: &id,
-        shard: 0,
-    };
-    let segment = format!("{}_0.cfs", shard.base_path(BASE).unwrap());
-    put(&store, &segment);
-    put(&store, &shard.manifest_key(BASE).unwrap());
-    let clock = Arc::new(Clock(AtomicI64::new(i64::MAX / 2)));
-    // The member starts after the delete: its first state already lacks it.
-    let one = reclaim(&store, "rust-1", &clock, gone.clone());
-    one.saw(&gone);
-    let heads = store.meter().count(S3Op::Head);
-    tidy(&one);
-    assert_eq!(
-        store.meter().count(S3Op::Head),
-        heads + 2,
-        "one probe a tombstone past the watermark"
-    );
-    assert!(!exists(&store, &segment), "found, filed and reclaimed");
-    assert!(!exists(&store, &shard.manifest_key(BASE).unwrap()));
-    assert!(intents_left(&store).is_empty());
-    let mut buf = [0u8; 64];
-    let mark = store
-        .read_register(&format!("{BASE}{WATERMARK}"), &mut buf)
-        .unwrap()
-        .unwrap();
-    assert_eq!(&buf[..mark.len], b"2", "the newest tombstone");
-    // The next member to take over reads the watermark and probes nothing.
-    let next = reclaim(&store, "rust-1", &clock, gone.clone());
-    next.saw(&gone);
-    let total = store.meter().total();
-    tidy(&next);
-    assert_eq!(
-        store.meter().total(),
-        total + 2,
-        "the watermark's GET and the intents' LIST"
     );
 }
