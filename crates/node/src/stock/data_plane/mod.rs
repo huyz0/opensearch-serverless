@@ -23,6 +23,8 @@ mod projection;
 mod refresh;
 mod report;
 mod search;
+mod settled;
+pub(crate) use settled::Settled;
 mod writers;
 pub(crate) use writers::Writers;
 
@@ -83,7 +85,7 @@ impl DataPlane {
     pub(crate) fn start(
         local: String,
         committed: Arc<Committed>,
-        ledger: Arc<Mutex<Ledger>>,
+        (ledger, settled): (Arc<Mutex<Ledger>>, Arc<Settled>),
         (engine, reporter): (Arc<dyn Engine>, Arc<dyn Reporter>),
     ) -> std::io::Result<Self> {
         let slot = Arc::clone(&committed);
@@ -91,6 +93,7 @@ impl DataPlane {
         let plane = Plane {
             local,
             ledger,
+            settled,
             engine,
             reporter,
             stopping: Arc::clone(&stopping),
@@ -120,6 +123,8 @@ impl Drop for DataPlane {
 pub(crate) struct Plane {
     pub(crate) local: String,
     pub(crate) ledger: Arc<Mutex<Ledger>>,
+    /// Set to each state's version once its steps are done.
+    pub(crate) settled: Arc<Settled>,
     pub(crate) engine: Arc<dyn Engine>,
     pub(crate) reporter: Arc<dyn Reporter>,
     /// Set when the member stops: no step starts and a report gives up.
@@ -149,12 +154,22 @@ impl Plane {
                 (Some(state), Some(leader))
                     if state.nodes.cluster_manager.as_deref() == Some(leader.as_str()) =>
                 {
-                    !self.apply(state)
+                    let sent = self.apply(state);
+                    self.mark_settled(state);
+                    !sent
                 }
                 _ => false,
             };
         }
         self.close_all();
+    }
+
+    /// Records `state` settled once its steps are done; a stop cuts them
+    /// short, and then it never settled.
+    pub(crate) fn mark_settled(&self, state: &ClusterState) {
+        if !self.stopped() {
+            self.settled.set(state.version);
+        }
     }
 
     /// Plans `state` and does each step: whether every report owed was

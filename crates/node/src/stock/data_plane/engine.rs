@@ -63,6 +63,17 @@ pub(crate) trait Engine: Send + Sync {
     ///
     /// As [`Shards::search`].
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException>;
+
+    /// Makes the acknowledged writes of `shard`'s primary held here
+    /// visible, its commit published before it returns.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::refresh`]: a shard whose primary is not held here is
+    /// not held.
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        Err(refuse::not_held(shard))
+    }
 }
 
 /// The engine of a member that opens no object store: every copy assigned
@@ -148,6 +159,10 @@ impl Engine for Later {
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         self.engine().search(ask)
     }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        self.engine().refresh(shard)
+    }
 }
 
 /// The shard actions' view of the data plane: the copies the ledger
@@ -175,6 +190,10 @@ impl Shards for Held {
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         self.engine.search(ask)
+    }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        self.engine.refresh(shard)
     }
 }
 

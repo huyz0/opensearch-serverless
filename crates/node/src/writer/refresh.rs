@@ -81,8 +81,33 @@ impl WriterRole {
                 Err(refused) => return Err(RefreshFailure::Failed(refused.reason)),
             },
         };
+        self.refresh_slot(index, shard, &slot)
+    }
+
+    /// Refreshes a shard only where this node holds it open now, and
+    /// publishes its commit as [`WriterRole::refresh`] does; never opens,
+    /// wakes or redirects it. Whether it was held.
+    ///
+    /// # Errors
+    ///
+    /// The engine's or the publish's.
+    pub fn refresh_held(&self, index: &IndexInfo, shard: u32) -> Result<bool, String> {
+        let Some(slot) = self.slot(&index.uuid, shard) else {
+            return Ok(false);
+        };
+        self.refresh_slot(index, shard, &slot)
+            .map(|()| true)
+            .map_err(RefreshFailure::into_message)
+    }
+
+    fn refresh_slot(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        slot: &Arc<Mutex<ShardSlot>>,
+    ) -> Result<(), RefreshFailure> {
         let (committed, max_seq_no, tail_searchable) = {
-            let mut held = lock(&slot);
+            let mut held = lock(slot);
             (
                 held.refresh().map_err(RefreshFailure::Failed)?,
                 // ACKED: the raw mark is at least the acknowledged one, so a write
@@ -124,7 +149,7 @@ impl WriterRole {
             t.refreshed(false);
         }
         let done = self
-            .publish_shard(publishing, &key, &index.name, &slot, false)
+            .publish_shard(publishing, &key, &index.name, slot, false)
             .map_err(RefreshFailure::Failed)?;
         if let Some((done, max_seq_no)) = done {
             self.staged(&index.uuid, shard, &done.manifest);

@@ -39,13 +39,13 @@ fn config(id: &str) -> Arc<NodeConfig> {
 }
 
 /// A member's writers over `store`, held by the fence.
-struct Member {
-    writers: Writers,
+pub(super) struct Member {
+    pub(super) writers: Writers,
     holding: Arc<AtomicBool>,
     _bucket: Bucket,
 }
 
-fn member(store: &Arc<Emulator>, id: &str) -> Member {
+pub(super) fn member(store: &Arc<Emulator>, id: &str) -> Member {
     let bucket = Bucket::over(
         config(id),
         Arc::clone(store) as Arc<dyn BlobStore>,
@@ -80,7 +80,7 @@ fn hybrid_on(local: &str) -> ClusterState {
 }
 
 /// As [`hybrid_on`], listing `member-1`.
-fn hybrid() -> ClusterState {
+pub(super) fn hybrid() -> ClusterState {
     hybrid_on("member-1")
 }
 
@@ -96,7 +96,7 @@ fn uuid(state: &ClusterState) -> String {
         .to_owned()
 }
 
-fn copy(state: &ClusterState, primary: bool) -> Assigned {
+pub(super) fn copy(state: &ClusterState, primary: bool) -> Assigned {
     Assigned {
         shard: ShardId {
             index: Index {
@@ -116,7 +116,7 @@ fn copy(state: &ClusterState, primary: bool) -> Assigned {
     }
 }
 
-fn write(writers: &Writers, id: &str) -> BulkOutcome {
+pub(super) fn write(writers: &Writers, id: &str) -> BulkOutcome {
     let mut answer = writers
         .bulk(BulkRequest {
             index: INDEX.into(),
@@ -150,7 +150,7 @@ fn found(writers: &Writers, id: &str) -> bool {
     get(writers, id).unwrap()
 }
 
-fn held(writers: &Writers, state: &ClusterState) -> bool {
+pub(super) fn held(writers: &Writers, state: &ClusterState) -> bool {
     writers.role.held(&uuid(state), 0)
 }
 
@@ -309,7 +309,7 @@ fn ask<'a>(
 }
 
 /// The ids a search of `writers` finds, sorted, with its total.
-fn searched(writers: &Writers, shard: &ShardId) -> (u64, Vec<String>) {
+pub(super) fn searched(writers: &Writers, shard: &ShardId) -> (u64, Vec<String>) {
     let source = match_all();
     let answer = writers.search(&ask(shard, &source)).unwrap();
     let top = answer.top();
@@ -339,7 +339,6 @@ fn every_copy_sees_each_refresh_not_only_the_first() {
     one.writers.open(&state, &copy(&state, true)).unwrap();
     two.writers.open(&state, &copy(&state, false)).unwrap();
     let shard = copy(&state, false).shard;
-    let info = one.writers.role.index_info(INDEX).unwrap();
     // Before the first publish the replica finds no shard: not held here,
     // so the coordinator tries another copy.
     let source = match_all();
@@ -349,11 +348,19 @@ fn every_copy_sees_each_refresh_not_only_the_first() {
         "{refused:?}"
     );
     assert!(write(&one.writers, "a").failure.is_none());
-    one.writers.role.refresh(&info, 0).unwrap();
+    // A refresh is the primary's: a replica's member refuses it, taking no
+    // head, and another incarnation is not held.
+    let refused = two.writers.refresh(&shard).unwrap_err();
+    assert!(super::super::super::shard_actions::refuse::shard_not_available(&refused));
+    assert!(!held(&two.writers, &state));
+    let mut other = shard.clone();
+    other.index.uuid = "another-uuid".into();
+    assert!(one.writers.refresh(&other).is_err());
+    one.writers.refresh(&shard).unwrap();
     assert_eq!(searched(&one.writers, &shard).0, 1);
     assert_eq!(searched(&two.writers, &shard).0, 1);
     assert!(write(&one.writers, "b").failure.is_none());
-    one.writers.role.refresh(&info, 0).unwrap();
+    one.writers.refresh(&shard).unwrap();
     std::thread::sleep(Duration::from_millis(5));
     assert_eq!(
         searched(&one.writers, &shard),

@@ -35,7 +35,7 @@ use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::bucket::Bucket;
 use super::engine::Engine;
 use super::fence::Release;
-use super::gate::{Gated, Primaries, lock};
+use super::gate::{Gated, Primaries, listed, lock, shard_number};
 use super::plan::Assigned;
 use super::projection::Projection;
 use super::refresh::refresh_every;
@@ -367,17 +367,6 @@ impl Writers {
     }
 }
 
-/// Whether the member named `name` is a node of `state`: a head's holder is
-/// named by its member's `node.name`.
-fn listed(state: &ClusterState, name: &str) -> bool {
-    state.nodes.nodes.iter().any(|(_, node)| node.name == name)
-}
-
-/// The shard number of `shard`.
-fn shard_number(shard: &ShardId) -> Result<u32, String> {
-    u32::try_from(shard.id).map_err(|_| format!("shard number {} is negative", shard.id))
-}
-
 /// Tells `role` its lease stands only while the fence holds and the lease
 /// has not run out by its own clock: a write refused then opens no
 /// write-log epoch, so it writes no lease the fence has let lapse.
@@ -426,6 +415,33 @@ impl Engine for Writers {
         self.tidy_at(Instant::now());
     }
 
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        // Only a primary open here now refreshes: one still waiting for its
+        // head, or let go of when the fence did, is not held, and the
+        // writer never opens, wakes or redirects a shard for a refresh.
+        let index = shard.index.name.as_str();
+        let number = u32::try_from(shard.id).map_err(|_| refuse::not_held(shard))?;
+        let uuid = lock(&self.primaries)
+            .get(&(index.to_owned(), number))
+            .cloned();
+        let info = self.role.index_info(index);
+        let Some(info) = info.filter(|info| Some(&info.uuid) == uuid.as_ref()) else {
+            return Err(refuse::not_held(shard));
+        };
+        if info.uuid != shard.index.uuid {
+            return Err(refuse::not_held(shard));
+        }
+        match self.role.refresh_held(&info, number) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(refuse::not_held(shard)),
+            // Let go of meanwhile, it is not held; else the publish failed.
+            Err(_) if !self.role.held(&info.uuid, number) => Err(refuse::not_held(shard)),
+            Err(why) => Err(refuse::illegal_state(format!(
+                "a refresh of [{index}][{number}]: {why}"
+            ))),
+        }
+    }
+
     fn writes(&self, shard: &ShardId) -> Option<bool> {
         let number = u32::try_from(shard.id).ok()?;
         Some(self.role.held(&shard.index.uuid, number))
@@ -472,3 +488,7 @@ impl Engine for Writers {
 #[cfg(test)]
 #[path = "writers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "writers_refresh_tests.rs"]
+mod refresh_tests;

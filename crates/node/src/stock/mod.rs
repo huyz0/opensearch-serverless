@@ -133,6 +133,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     nodes::add_handlers(&mut handlers, &local);
     let ledger = Arc::new(std::sync::Mutex::new(data_plane::Ledger::default()));
     let later = Arc::new(data_plane::Later::default());
+    let settled = Arc::new(data_plane::Settled::default());
     let engine: Arc<dyn data_plane::Engine> = Arc::clone(&later) as Arc<dyn data_plane::Engine>;
     let committed = Arc::new(committed::Committed::default());
     let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
@@ -180,9 +181,13 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     )
     .map_err(|e| format!("the coordination thread: {e}"))?;
     let shared = Arc::clone(&committed);
-    let data_plane =
-        data_plane::DataPlane::start(config.id.clone(), committed, ledger, (engine, reporter))
-            .map_err(|e| format!("the data plane thread: {e}"))?;
+    let data_plane = data_plane::DataPlane::start(
+        config.id.clone(),
+        committed,
+        (ledger, settled),
+        (engine, reporter),
+    )
+    .map_err(|e| format!("the data plane thread: {e}"))?;
     guard
         .start()
         .map_err(|e| format!("the placement thread: {e}"))?;
