@@ -16,7 +16,7 @@ use oss_transport::actions::copy_confirm::{CopyConfirmRequest, Refusal};
 use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
 
 use super::{LONG, NOW, Scripted, entries, fleet, gates, lease};
-use crate::copy_gate::{CopyGates, Mode, OwnKeep, STANDBY_DEADLINE, ShardGate, TAKEN_DEADLINE};
+use crate::copy_gate::{CopyGates, Mode, OwnKeep, STANDBY_DEADLINE, TAKEN_DEADLINE};
 
 struct Directory;
 
@@ -118,7 +118,11 @@ fn register() -> Vec<u8> {
 fn the_live_predecessor_is_asked_first_then_the_ranked_nodes_never_this_one() {
     let (gates, keeper) = rig(fleet(), None);
     let before = std::time::Instant::now();
-    assert!(gates.keep_taken(&AT, (&register(), 7), Some("b2")).is_ok());
+    assert!(
+        gates
+            .keep_taken(&AT, (&register(), 7), (3, Some("b2")))
+            .is_ok()
+    );
     let taken = keeper.taken.lock().unwrap();
     let (ask, until) = &taken[0];
     assert_eq!(ask.sources.first().map(String::as_str), Some("b2"));
@@ -129,7 +133,10 @@ fn the_live_predecessor_is_asked_first_then_the_ranked_nodes_never_this_one() {
         "every other live node: {:?}",
         ask.sources
     );
-    assert_eq!((ask.term, ask.generation, ask.base), (2, 7, None));
+    // At the taker's term, as the claim set: never joined with a set the
+    // deposed writer left over the same generation.
+    assert_eq!((ask.term, ask.generation, ask.base), (3, 7, None));
+    assert!(ask.claim, "kept as the take's claim set");
     assert_eq!(ask.files.len(), 2);
     let until = until.expect("a deadline");
     assert!(until >= before + TAKEN_DEADLINE && until <= before + TAKEN_DEADLINE * 2);
@@ -143,7 +150,11 @@ fn a_predecessor_whose_lease_ran_out_is_not_asked_first() {
     dead.expires_at_millis = NOW - 1;
     leases.push(dead);
     let (gates, keeper) = rig(leases, None);
-    assert!(gates.keep_taken(&AT, (&register(), 7), Some("d")).is_ok());
+    assert!(
+        gates
+            .keep_taken(&AT, (&register(), 7), (3, Some("d")))
+            .is_ok()
+    );
     let taken = keeper.taken.lock().unwrap();
     assert!(
         !taken[0].0.sources.iter().any(|s| s == "d"),
@@ -156,7 +167,7 @@ fn a_predecessor_whose_lease_ran_out_is_not_asked_first() {
 #[test]
 fn the_first_publish_after_a_take_keeps_only_what_it_adds() {
     let (gates, keeper) = rig(fleet(), None);
-    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
+    let seed = gates.keep_taken(&AT, (&register(), 7), (3, None)).unwrap();
     // Planted once the shard opened.
     gates.seed_taken(&AT, seed);
     let gate = gates.for_shard("logs", "u1", 0);
@@ -173,7 +184,7 @@ fn the_first_publish_after_a_take_keeps_only_what_it_adds() {
     );
     assert_eq!(verdict, GateVerdict::Enough);
     let own = keeper.own.lock().unwrap();
-    assert_eq!(own[0].base, Some((2, 7)), "over the set it opened from");
+    assert_eq!(own[0].base, Some((3, 7)), "over the set it opened from");
     assert_eq!(own[0].files.len(), 1, "only the new file");
 }
 
@@ -181,12 +192,14 @@ fn the_first_publish_after_a_take_keeps_only_what_it_adds() {
 fn a_refused_or_unreadable_keep_refuses_and_leaves_no_base() {
     let (gates, keeper) = rig(fleet(), Some(Refusal::NoPeerCopy));
     assert_eq!(
-        gates.keep_taken(&AT, (&register(), 7), None).map(|_| ()),
+        gates
+            .keep_taken(&AT, (&register(), 7), (3, None))
+            .map(|_| ()),
         Err(Refusal::NoPeerCopy)
     );
     assert_eq!(
         gates
-            .keep_taken(&AT, (b"not a manifest", 7), None)
+            .keep_taken(&AT, (b"not a manifest", 7), (3, None))
             .map(|_| ()),
         Err(Refusal::CopyFailed)
     );
@@ -217,7 +230,9 @@ fn with_no_keeper_a_take_is_refused_as_off() {
     let (gates, _) = gates(fleet(), &link, Mode::Enforce);
     assert!(!gates.can_keep_taken(), "no keeper, no local copies");
     assert_eq!(
-        gates.keep_taken(&AT, (&register(), 7), None).map(|_| ()),
+        gates
+            .keep_taken(&AT, (&register(), 7), (3, None))
+            .map(|_| ()),
         Err(Refusal::Off)
     );
 }
@@ -225,7 +240,7 @@ fn with_no_keeper_a_take_is_refused_as_off() {
 #[test]
 fn a_kept_set_not_planted_leaves_the_first_publish_whole() {
     let (gates, keeper) = rig(fleet(), None);
-    assert!(gates.keep_taken(&AT, (&register(), 7), None).is_ok());
+    assert!(gates.keep_taken(&AT, (&register(), 7), (3, None)).is_ok());
     let gate = gates.for_shard("logs", "u1", 0);
     let entries = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
     let _ = gate.confirm(
@@ -254,7 +269,11 @@ fn at_most_eight_sources_are_named_none_longer_than_an_id_may_be() {
     let long = "l".repeat(65);
     leases.push(lease(&long, "e-long", "c"));
     let (gates, keeper) = rig(leases, None);
-    assert!(gates.keep_taken(&AT, (&register(), 7), Some(&long)).is_ok());
+    assert!(
+        gates
+            .keep_taken(&AT, (&register(), 7), (3, Some(&long)))
+            .is_ok()
+    );
     let sources = keeper.taken.lock().unwrap()[0].0.sources.clone();
     assert_eq!(sources.len(), 8, "{sources:?}");
     assert!(!sources.iter().any(|s| s.len() > 64), "{sources:?}");
@@ -270,11 +289,18 @@ fn a_standbys_keep_names_the_holder_first_asks_in_the_bulk_class_and_counts_apar
             .keep_standby(&AT, (&register(), 7), Some("b2"))
             .is_ok()
     );
-    assert!(gates.keep_taken(&AT, (&register(), 7), Some("b2")).is_ok());
+    assert!(
+        gates
+            .keep_taken(&AT, (&register(), 7), (3, Some("b2")))
+            .is_ok()
+    );
     let taken = keeper.taken.lock().unwrap();
     let (standby, until) = &taken[0];
     assert_eq!(standby.sources.first().map(String::as_str), Some("b2"));
     assert!(standby.bulk, "behind writers' asks");
+    // Before the hand-over its term is not known: at the manifest's.
+    assert_eq!((standby.term, standby.claim), (2, false));
+    assert_eq!((taken[1].0.term, taken[1].0.claim), (3, true));
     assert!(!taken[1].0.bulk, "a take is a writer's ask");
     let until = until.expect("a deadline");
     assert!(until >= before + STANDBY_DEADLINE && until < before + TAKEN_DEADLINE);
@@ -298,7 +324,9 @@ fn a_standbys_keep_names_the_holder_first_asks_in_the_bulk_class_and_counts_apar
 #[test]
 fn the_nodes_a_take_copied_from_are_let_go_after_the_first_publish_unless_asked() {
     let (gates, _keeper, link) = linked(fleet(), None);
-    let seed = gates.keep_taken(&AT, (&register(), 7), Some("b2")).unwrap();
+    let seed = gates
+        .keep_taken(&AT, (&register(), 7), (3, Some("b2")))
+        .unwrap();
     gates.seed_taken(&AT, seed);
     let gate = gates.for_shard("logs", "u1", 0);
     let entries = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
@@ -375,7 +403,9 @@ fn observing_gate_short(mode: Mode) {
     assert!(gates.set_own_keep(keeper as Arc<dyn OwnKeep>));
     assert!(gates.set_index_on_disks(Box::new(|_, _| Some(true))));
     assert!(gates.set_on_disks_store(Arc::new(oss_blob::Emulator::new(1 << 20, 1))));
-    let seed = gates.keep_taken(&AT, (&register(), 7), Some("b2")).unwrap();
+    let seed = gates
+        .keep_taken(&AT, (&register(), 7), (3, Some("b2")))
+        .unwrap();
     gates.seed_taken(&AT, seed);
     let gate = gates.for_shard("logs", "u1", 0);
     let entries = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
@@ -400,87 +430,5 @@ fn observing_gate_short(mode: Mode) {
     );
 }
 
-/// Keeps commit `(term, generation)` through `gate` as the writer would.
-fn publish_at(gate: &ShardGate, (term, generation): (u64, u64)) -> GateVerdict {
-    let entries = entries(&["_0.cfs", "_1.cfs"]);
-    gate.confirm(
-        &GateCommit {
-            term,
-            generation,
-            entries: &entries,
-            source: Some(&Directory),
-            claim: false,
-        },
-        LONG,
-    )
-}
-
-// docs/specs/metadata-on-state AC-44
-#[test]
-fn a_retake_never_lets_go_of_the_set_a_take_kept_the_published_commit_at() {
-    let (gates, keeper) = rig(fleet(), None);
-    // The first publish after a take goes over the taken key's generation
-    // at a newer term: the taken set holds the published commit.
-    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
-    gates.seed_taken(&AT, seed);
-    let gate = gates.for_shard("logs", "u1", 0);
-    assert_eq!(publish_at(&gate, (3, 7)), GateVerdict::Enough);
-    assert!(keeper.dropped.lock().unwrap().is_empty(), "the seed went");
-    // Taken again at the same key: the own set at 3 can never publish.
-    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
-    gates.seed_taken(&AT, seed);
-    assert_eq!(publish_at(&gate, (4, 7)), GateVerdict::Enough);
-    assert_eq!(*keeper.dropped.lock().unwrap(), [(3, 7)]);
-    // An own set at the key a take joined holds the published commit too.
-    let (gates, keeper) = rig(fleet(), None);
-    let gate = gates.for_shard("logs", "u1", 0);
-    assert_eq!(publish_at(&gate, (2, 7)), GateVerdict::Enough);
-    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
-    gates.seed_taken(&AT, seed);
-    assert_eq!(publish_at(&gate, (3, 7)), GateVerdict::Enough);
-    assert!(
-        keeper.dropped.lock().unwrap().is_empty(),
-        "the taken key went"
-    );
-}
-
-// docs/specs/metadata-on-state AC-51
-#[test]
-fn a_takes_claim_is_asked_as_a_claim_of_every_holder_and_the_next_commit_is_not() {
-    let (gates, keeper, link) = linked(fleet(), None);
-    let seed = gates.keep_taken(&AT, (&register(), 7), None).unwrap();
-    gates.seed_taken(&AT, seed);
-    let gate = gates.for_shard("logs", "u1", 0);
-    // The claim: the register's commit under the taker's term 3.
-    let claimed = entries(&["_0.cfs", "_0.si"]);
-    let claim = GateCommit {
-        term: 3,
-        generation: 7,
-        entries: &claimed,
-        source: Some(&Directory),
-        claim: true,
-    };
-    assert_eq!(gate.confirm(&claim, LONG), GateVerdict::Enough);
-    {
-        let own = keeper.own.lock().unwrap();
-        assert!(own[0].claim, "the writer's own copy");
-        assert_eq!((own[0].base, own[0].files.len()), (Some((2, 7)), 0));
-    }
-    let sent = link.sent();
-    assert!(!sent.is_empty());
-    assert!(sent.iter().all(|(_, ask)| ask.claim && ask.term == 3));
-    gate.swapped(&claim);
-    // The first commit over the claim is an ordinary one, over 8.
-    let next = entries(&["_0.cfs", "_0.si", "_1.cfs"]);
-    let commit = GateCommit {
-        term: 3,
-        generation: 8,
-        entries: &next,
-        source: Some(&Directory),
-        claim: false,
-    };
-    assert_eq!(gate.confirm(&commit, LONG), GateVerdict::Enough);
-    assert!(!keeper.own.lock().unwrap()[1].claim);
-    let after = link.sent();
-    assert!(after[sent.len()..].iter().all(|(_, ask)| !ask.claim));
-}
+#[path = "taken_claim.rs"]
+mod claim;

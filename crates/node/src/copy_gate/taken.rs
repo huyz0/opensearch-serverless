@@ -88,17 +88,19 @@ impl Seeds {
 
 impl CopyGates {
     /// Keeps the commit `value`, read from shard `at`'s register at version
-    /// `generation`, before this node opens the shard as its writer: from
-    /// `predecessor` while its lease is live, then the shard's ranked
-    /// nodes, never the object store. Kept at the manifest's term and
-    /// `generation`: no set this node keeps is newer (a set kept over
-    /// `generation` and never swapped in is at it, so the keep joins it or
-    /// sits beside it under another term), and the first publish, over
-    /// `generation` under a newer term, builds on it as an increment.
+    /// `generation`, before this node opens the shard as its writer at
+    /// `term`: from `predecessor` while its lease is live, then the shard's
+    /// ranked nodes, never the object store. Kept as the claim set at
+    /// `term` and `generation`, the key a take's claim swaps the same
+    /// commit back in at (a hand-over claims nothing: its first publish
+    /// builds on the set as on any of its own): no other writer asks at it,
+    /// so a set the deposed writer left over `generation` (an ask that
+    /// failed, its files only on a node now gone) is never joined, and the
+    /// claim then adds nothing.
     /// Holders key the same commit by the generation its swap was over, so
-    /// a node that held it as a holder may pin it twice until its next
-    /// commit. Returns the seed to plant with [`Self::seed_taken`] once the
-    /// shard opened.
+    /// a node that held it as a holder pins it twice until its next commit.
+    /// Returns the seed to plant with [`Self::seed_taken`] once the shard
+    /// opened.
     ///
     /// # Errors
     ///
@@ -109,14 +111,21 @@ impl CopyGates {
         self: &Arc<Self>,
         at: &ShardRef<'_>,
         register: (&[u8], u64),
-        predecessor: Option<&str>,
+        (term, predecessor): (u64, Option<&str>),
     ) -> Result<TakenSeed, Refusal> {
-        self.keep_as(at, register, predecessor, (false, TAKEN_DEADLINE))
+        self.keep_as(
+            at,
+            register,
+            (Some(term), predecessor),
+            (false, TAKEN_DEADLINE),
+        )
     }
 
     /// [`Self::keep_taken`] for a hand-over's standby, before the shard is
-    /// handed here: asked in the bulk class, behind writers' asks, and
-    /// waited for at most [`STANDBY_DEADLINE`]; counted apart from takes.
+    /// handed here and so before its term is known: kept at the manifest's
+    /// term and `generation`, where the old holder, live, keeps what it
+    /// asks; asked in the bulk class, behind writers' asks, and waited for
+    /// at most [`STANDBY_DEADLINE`]; counted apart from takes.
     ///
     /// # Errors
     ///
@@ -127,14 +136,14 @@ impl CopyGates {
         register: (&[u8], u64),
         holder: Option<&str>,
     ) -> Result<TakenSeed, Refusal> {
-        self.keep_as(at, register, holder, (true, STANDBY_DEADLINE))
+        self.keep_as(at, register, (None, holder), (true, STANDBY_DEADLINE))
     }
 
     fn keep_as(
         self: &Arc<Self>,
         at: &ShardRef<'_>,
         (value, generation): (&[u8], u64),
-        predecessor: Option<&str>,
+        (taker, predecessor): (Option<u64>, Option<&str>),
         (bulk, wait): (bool, Duration),
     ) -> Result<TakenSeed, Refusal> {
         let gate = self.for_shard(at.index, at.uuid, at.shard);
@@ -143,7 +152,8 @@ impl CopyGates {
             .and_then(|manifest| Some((manifest.term, extents(&self.base, at, &manifest)?)))
             .ok_or(Refusal::CopyFailed)
             .and_then(|(term, all)| {
-                gate.keep_taken((term, generation), &all, predecessor, (bulk, wait))
+                let key = (taker.unwrap_or(term), generation);
+                gate.keep_taken(key, &all, predecessor, (taker.is_some(), bulk, wait))
             });
         let s = &self.stats;
         let counter = match (kept.is_ok(), bulk) {
@@ -191,20 +201,21 @@ fn extents(base: &str, at: &ShardRef<'_>, manifest: &CommitManifest) -> Option<A
 
 impl ShardGate {
     /// Keeps the commit at `key` whose extents are `all` from the nodes
-    /// [`Self::taken_sources`] names; the seed of this shard's first own
-    /// keep.
+    /// [`Self::taken_sources`] names, as `key`'s claim set when `claim`;
+    /// the seed of this shard's first own keep.
     fn keep_taken(
         &self,
         key: Key,
         all: &Arc<[CopyFile]>,
         predecessor: Option<&str>,
-        (bulk, wait): (bool, Duration),
+        (claim, bulk, wait): (bool, bool, Duration),
     ) -> Result<TakenSeed, Refusal> {
         let g = &self.gates;
         let keep = g.own.keep.get().ok_or(Refusal::Off)?;
         let mut ask = holder::request(self, key, None, all.to_vec());
         ask.sources = self.taken_sources(predecessor);
         ask.bulk = bulk;
+        ask.claim |= claim;
         keep.keep_taken(&ask, Instant::now().checked_add(wait))?;
         Ok(TakenSeed(
             Remembered {

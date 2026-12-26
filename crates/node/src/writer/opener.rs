@@ -439,8 +439,8 @@ impl HeadOpener {
             // On node disks: what the standby lacks is kept from holders, the
             // old holder first, and read from local copies.
             let (local, seed) = if on_disks {
-                let from = handed.from.clone();
-                self.keep_taken(role, &at, register.as_ref(), (false, from.as_deref()))?
+                let taker = (head.term, false, handed.from.as_deref());
+                self.keep_taken(role, &at, register.as_ref(), taker)?
             } else {
                 (None, None)
             };
@@ -456,8 +456,8 @@ impl HeadOpener {
                 // A shard woken here restores the sets this node kept.
                 Some(takeover) if on_disks => {
                     let register = register.as_ref();
-                    let taken = predecessor.as_deref();
-                    let (local, seed) = self.keep_taken(role, &at, register, (woke, taken))?;
+                    let taker = (head.term, woke, predecessor.as_deref());
+                    let (local, seed) = self.keep_taken(role, &at, register, taker)?;
                     // Planted first: the take's claim keeps its own copy over it.
                     self.seed_taken(role, &at, seed);
                     role.open_taken(index, shard, &head, opening, (takeover, None), |dir| {
