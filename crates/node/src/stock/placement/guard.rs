@@ -371,6 +371,10 @@ impl Engine for Guarded {
         self.inner.drop_deleted(shard);
     }
 
+    fn forget_deleted(&self, state: &ClusterState) {
+        self.inner.forget_deleted(state);
+    }
+
     fn tidy(&self) {
         self.inner.tidy();
     }

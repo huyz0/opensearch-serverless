@@ -263,6 +263,10 @@ impl Engine for Held {
         Ok(())
     }
 
+    fn drop_deleted(&self, _: &ShardId) {}
+
+    fn forget_deleted(&self, _: &ClusterState) {}
+
     fn close(&self, _: &ShardId) {}
 
     fn bulk(&self, _: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {

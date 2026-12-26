@@ -22,6 +22,38 @@ use super::report::Reporter;
 /// The index the recorded state holds.
 pub(crate) const INDEX: &str = "logs";
 
+/// `state` at `version` with `logs` gone from its metadata and routing
+/// table, and a tombstone for its uuid when `tombstone`: the state that
+/// deleted it, or one that merely lacks it.
+pub(crate) fn without_logs(mut state: ClusterState, version: i64, tombstone: bool) -> ClusterState {
+    use oss_stock_cluster_state::customs::common::Index;
+    use oss_stock_cluster_state::customs::graveyard::{Graveyard, Tombstone};
+    use oss_stock_cluster_state::customs::value::Value;
+    let index = state.metadata.indices.get(INDEX).unwrap();
+    let uuid = index.settings.get("index.uuid").unwrap().to_owned();
+    state.version = version;
+    state.metadata.indices.remove(INDEX);
+    state.routing_table.indices.remove(INDEX);
+    if tombstone {
+        let graveyard = Graveyard {
+            tombstones: vec![Tombstone {
+                index: Index {
+                    name: INDEX.to_owned(),
+                    uuid,
+                },
+                delete_date_millis: 1,
+            }],
+        };
+        state
+            .metadata
+            .customs
+            .insert(Graveyard::NAME.to_owned(), Box::new(graveyard));
+    } else {
+        state.metadata.customs.remove(Graveyard::NAME);
+    }
+    state
+}
+
 /// One copy of `logs` placed on the local node: shard, primary, routing
 /// state, allocation id.
 pub(crate) type Placed<'a> = (i32, bool, u8, &'a str);
@@ -139,6 +171,8 @@ impl Engine for Scripted {
     fn drop_deleted(&self, shard: &ShardId) {
         self.log(format!("drop {}", shard.id));
     }
+
+    fn forget_deleted(&self, _: &ClusterState) {}
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.log(format!("refresh {}", shard.id));

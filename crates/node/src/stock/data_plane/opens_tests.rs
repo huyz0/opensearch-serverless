@@ -103,6 +103,10 @@ impl Engine for Slow {
         NoBucket.promote(s, a)
     }
 
+    fn drop_deleted(&self, _: &ShardId) {}
+
+    fn forget_deleted(&self, _: &ClusterState) {}
+
     fn close(&self, shard: &ShardId) {
         self.calls
             .lock()

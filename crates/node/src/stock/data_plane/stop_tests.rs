@@ -61,6 +61,10 @@ impl Engine for Slow {
         NoBucket.promote(s, a)
     }
 
+    fn drop_deleted(&self, _: &ShardId) {}
+
+    fn forget_deleted(&self, _: &ClusterState) {}
+
     fn close(&self, shard: &ShardId) {
         let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(now, Ordering::SeqCst);

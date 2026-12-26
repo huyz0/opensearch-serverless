@@ -202,6 +202,7 @@ impl Plane {
     /// Plans `state` and does each step: whether every report owed was
     /// sent.
     pub(crate) fn apply(&self, state: &ClusterState) -> bool {
+        self.engine.forget_deleted(state);
         let steps = self.ledger().plan(state, &self.local);
         let mut sent = true;
         // ALLOC: the copies a state opens here, once a state.
