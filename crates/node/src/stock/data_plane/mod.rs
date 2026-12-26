@@ -15,6 +15,8 @@ mod bucket;
 pub(crate) use bucket::Bucket;
 pub(crate) use fence::Fence;
 mod ebs;
+mod closed;
+pub(crate) use closed::Closing;
 mod engine;
 mod fence;
 mod gate;

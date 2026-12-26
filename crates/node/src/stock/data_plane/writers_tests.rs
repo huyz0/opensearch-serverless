@@ -488,3 +488,6 @@ fn a_copy_reads_its_register_once_an_interval_and_only_where_its_writer_is_not()
 
 #[path = "writers_open_tests.rs"]
 mod open;
+
+#[path = "closed_tests.rs"]
+mod closed;

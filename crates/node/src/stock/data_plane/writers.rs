@@ -69,7 +69,7 @@ struct Owed {
 
 /// The member's writers: one role for every primary held here.
 pub(crate) struct Writers {
-    role: Arc<WriterRole>,
+    pub(super) role: Arc<WriterRole>,
     catalog: Catalog,
     projection: Arc<Projection>,
     membership: Arc<Membership>,

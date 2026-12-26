@@ -300,8 +300,10 @@ fn open_bucket(
                 .any(|(_, index)| index.settings.get("index.uuid") == Some(uuid))
         })
     });
+    let applied = Arc::clone(committed);
+    let closing = data_plane::Closing::over(writers, Arc::new(move || applied.get()));
     later.set(Arc::new(data_plane::Restoring::new(
-        Arc::new(writers),
+        Arc::new(closing),
         restorer,
         sources,
         still_there,

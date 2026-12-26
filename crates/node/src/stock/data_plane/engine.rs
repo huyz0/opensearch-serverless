@@ -12,7 +12,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::Output;
 
-use super::super::shard_actions::{Copy, SearchAsk, Searched, Shards, refuse};
+use super::super::shard_actions::{CloseAsk, Copy, SearchAsk, Searched, Shards, refuse};
 use super::plan::{Assigned, Ledger};
 
 /// Opens, promotes and closes the copies assigned here, and serves them.
@@ -82,6 +82,21 @@ pub(crate) trait Engine: Send + Sync {
     /// not held. No default, so an engine that wraps another cannot leave
     /// it out.
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException>;
+
+    /// One phase of an index close on the primary of `shard` held here.
+    /// Refused by name by default; an engine that wraps another forwards
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Shards::verify_close`].
+    fn verify_close(&self, ask: &CloseAsk) -> Result<(), RemoteException> {
+        // ALLOC: one message per refused request.
+        Err(refuse::unsupported(format!(
+            "a close of [{}][{}] is not served by this engine",
+            ask.shard.index.name, ask.shard.id
+        )))
+    }
 
     /// The statistics of the copy of `shard` the ledger holds here: which
     /// copies it holds is the ledger's, checked before this is asked.
@@ -208,6 +223,10 @@ impl Engine for Later {
         self.engine().refresh(shard)
     }
 
+    fn verify_close(&self, ask: &CloseAsk) -> Result<(), RemoteException> {
+        self.engine().verify_close(ask)
+    }
+
     fn stats(
         &self,
         shard: &ShardId,
@@ -246,6 +265,10 @@ impl Shards for Held {
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.engine.refresh(shard)
+    }
+
+    fn verify_close(&self, ask: &CloseAsk) -> Result<(), RemoteException> {
+        self.engine.verify_close(ask)
     }
 
     fn stats(
