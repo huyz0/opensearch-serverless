@@ -7,6 +7,7 @@
 //! register again at most once a refresh interval while it is searched, as
 //! a stock replica serves what its last refresh made visible.
 
+use oss_meta::CommitSegments;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,6 +46,8 @@ pub(crate) struct Searcher {
     base: String,
     /// When each copy's register was last read, by (index UUID, shard).
     read: Mutex<BTreeMap<(String, u32), Instant>>,
+    /// What the commit last read of each such copy counts.
+    counted: Mutex<BTreeMap<(String, u32), CommitSegments>>,
     /// The page cache's disk records, held while it serves.
     _cache: Option<Reservation>,
 }
@@ -88,6 +91,7 @@ impl Searcher {
             // ALLOC: the base, once.
             base: config.base.clone(),
             read: Mutex::default(),
+            counted: Mutex::default(),
             _cache: records,
         })
     }
@@ -131,7 +135,25 @@ impl Searcher {
             && let Some(commit) = buf.get(..found.len)
         {
             self.service.take_push(index, uuid, shard, commit);
+            if let Ok(summary) = CommitSegments::of_manifest(commit) {
+                // ALLOC: one summary a copy searched here, dropped when it
+                // closes.
+                self.counted
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert((uuid.to_owned(), shard), summary);
+            }
         }
+    }
+
+    /// What the commit last read of shard `shard` of index `uuid` counts,
+    /// when one was read here.
+    pub(crate) fn counted(&self, uuid: &str, shard: u32) -> Option<CommitSegments> {
+        self.counted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(uuid.to_owned(), shard))
+            .cloned()
     }
 
     /// Forgets the copy of shard `shard` of index `index` (with `uuid`):
@@ -139,6 +161,10 @@ impl Searcher {
     /// later copy of another incarnation of the name never reads it.
     pub(crate) fn forget(&self, (index, uuid): (&str, &str), shard: u32) {
         self.read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(uuid.to_owned(), shard));
+        self.counted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&(uuid.to_owned(), shard));

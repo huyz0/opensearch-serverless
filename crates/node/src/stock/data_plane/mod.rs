@@ -24,6 +24,7 @@ mod refresh;
 mod report;
 mod search;
 mod settled;
+mod stats;
 pub(crate) use settled::Settled;
 mod writers;
 pub(crate) use writers::Writers;

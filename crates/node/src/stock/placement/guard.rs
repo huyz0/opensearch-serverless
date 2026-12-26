@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_wire::index_settings::{UpdateSettingsRequest, actions};
 use oss_stock_wire::shard::ShardId;
+use oss_stock_wire::stats::{CommonStats, CommonStatsFlags};
 use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
@@ -373,6 +374,14 @@ impl Engine for Guarded {
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         self.inner.refresh(shard)
+    }
+
+    fn stats(
+        &self,
+        shard: &ShardId,
+        flags: &CommonStatsFlags,
+    ) -> Result<CommonStats, RemoteException> {
+        self.inner.stats(shard, flags)
     }
 }
 

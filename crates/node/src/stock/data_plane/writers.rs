@@ -13,17 +13,18 @@
 //! write.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
-use oss_cluster::lease::DeadOutcome;
-use oss_cluster::{LeaseClock, Membership};
+use oss_cluster::Membership;
 use oss_mem::MemoryBudget;
+use oss_meta::CommitSegments;
 use oss_meta::DeleteMode;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_wire::shard::ShardId;
+use oss_stock_wire::stats::{CommonStats, CommonStatsFlags};
 use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
@@ -35,7 +36,7 @@ use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::bucket::Bucket;
 use super::engine::Engine;
 use super::fence::Release;
-use super::gate::{Gated, Primaries, listed, lock, shard_number};
+use super::gate::{Gated, Primaries, listed, lock, revoke_departed, shard_number, stand};
 use super::plan::Assigned;
 use super::projection::Projection;
 use super::refresh::refresh_every;
@@ -285,7 +286,7 @@ impl Writers {
                 return Err(refused.reason);
             }
             if !revoked && !listed(state, holder) {
-                if !self.revoke_departed(holder) {
+                if !revoke_departed(&self.membership, holder) {
                     return Err(format!(
                         "{}; its holder [{holder}] left the cluster and its lease could not be \
                          revoked",
@@ -302,25 +303,6 @@ impl Writers {
             }
             std::thread::sleep(HOLD_PAUSE);
         }
-    }
-
-    /// Revokes the lease of `holder`, a member the applied state no longer
-    /// lists, even unexpired: its renewal then fails and it lets go, and a
-    /// takeover replays its log. Whether it can no longer renew. A renewal
-    /// that lands first wins, so a live member is never revoked over it.
-    fn revoke_departed(&self, holder: &str) -> bool {
-        let lease = match self.membership.read(holder) {
-            Ok(Some(lease)) => lease,
-            Ok(None) => return true,
-            Err(_) => return false,
-        };
-        matches!(
-            self.membership.revoke_dead(holder, &lease.ephemeral_id),
-            DeadOutcome::Revoked
-                | DeadOutcome::Finished
-                | DeadOutcome::Absent
-                | DeadOutcome::Superseded
-        )
     }
 
     /// Closes shard `shard` of index `uuid`: whether it is let go of.
@@ -366,17 +348,6 @@ impl Writers {
         u32::try_from(shard)
             .is_ok_and(|shard| lock(&self.primaries).contains_key(&(index.to_owned(), shard)))
     }
-}
-
-/// Tells `role` its lease stands only while the fence holds and the lease
-/// has not run out by its own clock: a write refused then opens no
-/// write-log epoch, so it writes no lease the fence has let lapse.
-fn stand(role: &WriterRole, bucket: &Bucket, holding: Arc<AtomicBool>) {
-    let membership = Arc::clone(&bucket.membership);
-    let clock: Arc<dyn LeaseClock> = Arc::clone(&bucket.clock);
-    role.set_lease_standing(Arc::new(move || {
-        holding.load(Ordering::Acquire) && membership.self_valid_at(clock.now_millis())
-    }));
 }
 
 impl Engine for Writers {
@@ -443,6 +414,27 @@ impl Engine for Writers {
         }
     }
 
+    fn stats(
+        &self,
+        shard: &ShardId,
+        flags: &CommonStatsFlags,
+    ) -> Result<CommonStats, RemoteException> {
+        let number = shard_number(shard).map_err(|_| refuse::not_held(shard))?;
+        let uuid = shard.index.uuid.as_str();
+        let described = self
+            .role
+            .index_info(&shard.index.name)
+            .map(|info| info.uuid);
+        if described.as_deref() != Some(uuid) {
+            return Err(refuse::not_held(shard));
+        }
+        let summary = match self.role.newest_commit(uuid, number) {
+            Some(manifest) => CommitSegments::of_manifest(&manifest).ok(),
+            None => self.searcher.counted(uuid, number),
+        };
+        Ok(super::stats::of_commit(summary.as_ref(), flags))
+    }
+
     fn writes(&self, shard: &ShardId) -> Option<bool> {
         let number = u32::try_from(shard.id).ok()?;
         Some(self.role.held(&shard.index.uuid, number))
@@ -497,3 +489,7 @@ mod refresh_tests;
 #[cfg(test)]
 #[path = "writers_restart_tests.rs"]
 mod restart_tests;
+
+#[cfg(test)]
+#[path = "writers_stats_tests.rs"]
+mod stats_tests;

@@ -36,6 +36,17 @@ pub struct CommitSegments {
     pub bytes: Option<u64>,
 }
 
+impl CommitSegments {
+    /// The segments of the commit `manifest` holds, a register's value.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Format`] for a manifest that does not parse.
+    pub fn of_manifest(manifest: &[u8]) -> Result<Self, MetaError> {
+        Ok(segments_of(&CommitManifest::parse(manifest)?))
+    }
+}
+
 impl DescriptorStore {
     /// The segments of the live commit of shard `shard` of index `name` (its
     /// `uuid`, in `bucket` when it is a bucket's member), read through `buf`:
@@ -157,6 +168,8 @@ mod tests {
         let value =
             encode_manifest_with_docs(1, None, &entries, -1, -1, None, Some(4)).expect("manifest");
         let got = segments_of(&CommitManifest::parse(&value).expect("parses"));
+        assert_eq!(CommitSegments::of_manifest(&value).expect("parses"), got);
+        assert!(CommitSegments::of_manifest(b"not a manifest").is_err());
         assert_eq!(got.docs, Some(4));
         assert_eq!(got.bytes, Some(155), "segments_N counted too");
         assert_eq!(
