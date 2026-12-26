@@ -53,6 +53,7 @@ fn base(name: &str, kind: AggKind, field: &str) -> AggRequest {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }

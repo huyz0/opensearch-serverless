@@ -49,6 +49,7 @@ fn request(
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }
@@ -97,6 +98,7 @@ fn the_range_builders_are_the_bytes_java_wrote() {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];

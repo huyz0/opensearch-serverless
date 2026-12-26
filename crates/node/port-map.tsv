@@ -323,6 +323,7 @@ src/search_shard_action/mod.rs	port	serverless/shell/src/main/java/org/opensearc
 src/search_shard_action/convert.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/convert_tests.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/convert_geo_tests.rs	new		a forwarded geo_distance as the reader's search source
+src/search_shard_action/convert_histogram_tests.rs	new		a shard search's histogram and its order as the reader's search source
 src/search_shard_action/local.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/tests.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/lease_age.rs	new		when this node last renewed its own lease, for the handlers that must not answer from a stale one (ADR 0057)
@@ -1525,6 +1526,7 @@ src/stock/shard_actions/aggs.rs	port	server/src/main/java/org/opensearch/search/
 src/stock/shard_actions/aggs_tree.rs	new		shard-level results read back as stock, held against the request at every depth; empty terms as unmapped; aggregations whose results are not written yet refused
 src/stock/shard_actions/aggs_tests.rs	new		tests of the query phase's aggregations against Java-recorded results
 src/stock/shard_actions/aggs_bucket_tests.rs	new		tests of bucket, sketch and geo aggregations read back as stock results
+src/stock/shard_actions/aggs_histogram_tests.rs	new		tests of a numeric histogram read back as the stock InternalHistogram
 src/stock/shard_actions/contexts_tests.rs	new		tests of the context store's bounds, expiry and sessions
 src/stock/catalog/mod.rs	new		the stock catalog: the serverless indices of each applied stock cluster state, guarded against a removed marker; the Java has no serverless index
 src/stock/catalog/marker.rs	new		maps the allocation-require marker to the storage mode and splits a create's settings; the Java refuses index.serverless.* settings

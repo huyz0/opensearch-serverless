@@ -56,6 +56,7 @@ pub(super) fn write_one(
             AggValue::Cardinality(_) => (AggKind::Cardinality, ()),
             AggValue::Terms(_) => (AggKind::Terms, ()),
             AggValue::DateHistogram(_) => (AggKind::DateHistogram, ()),
+            AggValue::Histogram(_) => (AggKind::Histogram, ()),
             AggValue::Range(_) => (AggKind::Range, ()),
             AggValue::Rare(_) => (AggKind::RareTerms, ()),
             AggValue::Multi(_) => (AggKind::MultiTerms, ()),
@@ -87,6 +88,7 @@ pub(super) fn write_one(
             }
             AggValue::Terms(t) => t.write(date, out)?,
             AggValue::DateHistogram(h) => h.write(out)?,
+            AggValue::Histogram(h) => h.write(date, out)?,
             AggValue::Range(r) => r.write(date, out)?,
             AggValue::Rare(r) => r.write(out)?,
             AggValue::Multi(m) => m.write(out)?,

@@ -11,13 +11,14 @@ use super::Refusal;
 pub use super::aggs_answer::write_answers;
 pub(super) use super::aggs_answer::write_one;
 use super::aggs_geo::{self, GeoDistanceRequest};
-use super::aggs_histogram::{self, DateHistogramAnswer, DateHistogramRequest};
-use super::aggs_multi::{self, MultiAnswer, MultiRequest};
+use super::aggs_histogram::{self, DateHistogramRequest};
+use super::aggs_multi::{self, MultiRequest};
+use super::aggs_num_histogram::{self, HistogramRequest};
 use super::aggs_percentiles::{self, PercentilesRequest};
 use super::aggs_pipeline::{self, MAX_PIPELINES, PipelinePlace};
-use super::aggs_range::{self, RangeAnswer, RangesRequest};
-use super::aggs_rare::{self, RareAnswer, RareRequest};
-use super::aggs_terms::{self, TermsAnswer, TermsRequest};
+use super::aggs_range::{self, RangesRequest};
+use super::aggs_rare::{self, RareRequest};
+use super::aggs_terms::{self, TermsRequest};
 use crate::error::WireError;
 use crate::stream::{Input, Output};
 
@@ -25,6 +26,7 @@ use crate::stream::{Input, Output};
 pub const MAX_AGGREGATIONS: usize = 64;
 
 pub use super::aggs_kind::AggKind;
+pub use super::aggs_value::AggValue;
 
 /// One aggregation asked for.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +45,8 @@ pub struct AggRequest {
     pub terms: Option<TermsRequest>,
     /// A `date_histogram`'s options.
     pub histogram: Option<DateHistogramRequest>,
+    /// A numeric `histogram`'s options.
+    pub numeric_histogram: Option<HistogramRequest>,
     /// A `range`'s or `date_range`'s ranges.
     pub ranges: Option<RangesRequest>,
     /// A `geo_distance`'s origin, distance type and unit; its ranges are in `ranges`.
@@ -55,87 +59,6 @@ pub struct AggRequest {
     pub wrap_longitude: bool,
     /// The sub-aggregations of a bucket aggregation, in request order.
     pub subs: Vec<AggRequest>,
-}
-
-/// One shard-level result.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AggValue {
-    /// `InternalMin`'s value; positive infinity when nothing matched.
-    Min(f64),
-    /// `InternalMax`'s value; negative infinity when nothing matched.
-    Max(f64),
-    /// `InternalSum`'s value.
-    Sum(f64),
-    /// `InternalAvg`'s sum and count.
-    Avg {
-        /// The sum.
-        sum: f64,
-        /// How many values.
-        count: i64,
-    },
-    /// `InternalValueCount`'s value.
-    ValueCount(i64),
-    /// `InternalCardinality`: the sketch as `AbstractHyperLogLogPlusPlus`
-    /// writes it, or none when no value was seen.
-    Cardinality(Option<Vec<u8>>),
-    /// `StringTerms` or `LongTerms`.
-    Terms(TermsAnswer),
-    /// `InternalDateHistogram`.
-    DateHistogram(DateHistogramAnswer),
-    /// `InternalRange` or `InternalDateRange`.
-    Range(RangeAnswer),
-    /// `StringRareTerms` or `LongRareTerms`.
-    Rare(RareAnswer),
-    /// `InternalMultiTerms`.
-    Multi(MultiAnswer),
-    /// `InternalTDigestPercentiles` or `InternalTDigestPercentileRanks`.
-    Percentiles {
-        /// Ranks rather than percentiles.
-        ranks: bool,
-        /// The percents or the values ranked.
-        keys: Vec<f64>,
-        /// The digest as `TDigestState.write` writes it.
-        digest: Vec<u8>,
-        /// `keyed`.
-        keyed: bool,
-    },
-    /// `InternalGeoCentroid`: the centroid and its point count.
-    GeoCentroid {
-        /// How many points; 0 for none, which has no centroid.
-        count: i64,
-        /// The centroid's latitude.
-        lat: f64,
-        /// The centroid's longitude.
-        lon: f64,
-    },
-    /// `InternalGeoBounds`: the six extremes and `wrap_longitude`.
-    GeoBounds {
-        /// The largest latitude.
-        top: f64,
-        /// The smallest latitude.
-        bottom: f64,
-        /// The smallest longitude at or above 0.
-        pos_left: f64,
-        /// The largest longitude at or above 0.
-        pos_right: f64,
-        /// The smallest longitude below 0.
-        neg_left: f64,
-        /// The largest longitude below 0.
-        neg_right: f64,
-        /// `wrap_longitude`.
-        wrap: bool,
-    },
-    /// `InternalStats`.
-    Stats {
-        /// How many values.
-        count: i64,
-        /// The smallest; positive infinity for none.
-        min: f64,
-        /// The largest; negative infinity for none.
-        max: f64,
-        /// The sum.
-        sum: f64,
-    },
 }
 
 /// A result with the name of its aggregation.
@@ -288,6 +211,7 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
             kind,
             AggKind::Terms
                 | AggKind::DateHistogram
+                | AggKind::Histogram
                 | AggKind::Range
                 | AggKind::DateRange
                 | AggKind::GeoDistance
@@ -307,6 +231,7 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
             percentiles: None,
             terms: None,
             histogram: None,
+            numeric_histogram: None,
             ranges: None,
             geo: None,
             rare: None,
@@ -361,6 +286,11 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
     } else {
         None
     };
+    let numeric_histogram = if kind == AggKind::Histogram {
+        Some(aggs_num_histogram::read(input)?)
+    } else {
+        None
+    };
     let mut geo = None;
     let ranges = if matches!(kind, AggKind::Range | AggKind::DateRange) {
         Some(aggs_range::read(input)?)
@@ -384,6 +314,7 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
         percentiles,
         terms,
         histogram,
+        numeric_histogram,
         ranges,
         geo,
         rare,
@@ -458,6 +389,9 @@ fn write_builder(
         }
         if let Some(h) = &agg.histogram {
             aggs_histogram::write(h, out)?;
+        }
+        if let Some(h) = &agg.numeric_histogram {
+            aggs_num_histogram::write(h, out)?;
         }
         match (&agg.geo, &agg.ranges) {
             (Some(g), Some(r)) => aggs_geo::write(g, r, out)?,

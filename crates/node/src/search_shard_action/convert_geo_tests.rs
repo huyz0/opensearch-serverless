@@ -51,6 +51,7 @@ fn a_geo_distance_becomes_the_body_the_reader_parses() {
         }),
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }];

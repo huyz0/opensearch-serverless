@@ -20,6 +20,7 @@ fn terms_free_sum() -> AggRequest {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }

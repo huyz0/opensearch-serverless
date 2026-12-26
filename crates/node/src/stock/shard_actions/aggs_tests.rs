@@ -40,6 +40,7 @@ pub(super) fn agg(name: &str, kind: AggKind) -> AggRequest {
         geo: None,
         rare: None,
         multi: None,
+        numeric_histogram: None,
         wrap_longitude: true,
         subs: Vec::new(),
     }

@@ -25,6 +25,8 @@ pub enum AggKind {
     Terms,
     /// `date_histogram`.
     DateHistogram,
+    /// `histogram`, over a number.
+    Histogram,
     /// `range`.
     Range,
     /// `date_range`.
@@ -56,6 +58,7 @@ impl AggKind {
             Self::PercentileRanks => "percentile_ranks",
             Self::Terms => "terms",
             Self::DateHistogram => "date_histogram",
+            Self::Histogram => "histogram",
             Self::Range => "range",
             Self::DateRange => "date_range",
             Self::GeoDistance => "geo_distance",
@@ -79,6 +82,7 @@ impl AggKind {
             Self::PercentileRanks,
             Self::Terms,
             Self::DateHistogram,
+            Self::Histogram,
             Self::Range,
             Self::DateRange,
             Self::GeoDistance,
