@@ -5,7 +5,7 @@ use oss_reader::search_sort_shape::{KeyFormat, KeyShape, MergeMissing, MergeType
 use oss_stock_wire::search::{MissingValue, SortField, SortValue};
 use oss_stock_wire::{DocValueFormat, GenericValue};
 
-use super::sorted;
+use super::{max_score, sorted};
 
 fn shape(field: Option<&str>, ty: MergeType, missing: MergeMissing, format: KeyFormat) -> KeyShape {
     KeyShape {
@@ -87,7 +87,7 @@ fn each_key_is_written_as_its_plain_field_format_and_typed_values() {
         Engine::Long(1_577_836_800_000),
         Engine::Long(4),
     ])];
-    let got = sorted(&shapes, &hits).expect("typed");
+    let got = sorted(&shapes, hits.to_vec()).expect("typed");
     assert_eq!(
         got.values,
         [vec![
@@ -143,16 +143,22 @@ fn a_value_of_another_type_or_count_is_refused() {
         MergeMissing::Long(0),
         KeyFormat::Raw,
     )];
-    assert!(sorted(&long, &[values(vec![Engine::Double(1.0)])]).is_err());
-    assert!(sorted(&long, &[values(vec![])]).is_err());
+    assert!(sorted(&long, vec![values(vec![Engine::Double(1.0)])]).is_err());
+    assert!(sorted(&long, vec![values(vec![])]).is_err());
     let int = [shape(
         Some("i"),
         MergeType::Int,
         MergeMissing::Int(0),
         KeyFormat::Raw,
     )];
-    assert!(sorted(&int, &[values(vec![Engine::Long(i64::from(i32::MAX) + 1)])]).is_err());
-    let empty = sorted(&int, &[]).expect("no hits");
+    assert!(
+        sorted(
+            &int,
+            vec![values(vec![Engine::Long(i64::from(i32::MAX) + 1)])]
+        )
+        .is_err()
+    );
+    let empty = sorted(&int, Vec::new()).expect("no hits");
     assert!(empty.values.is_empty());
     assert_eq!(empty.fields.len(), 1);
 }
@@ -170,7 +176,7 @@ fn a_boolean_without_a_value_answers_the_int_edge_its_long_stands_for() {
         values(vec![Engine::Long(i64::MAX)]),
         values(vec![Engine::Long(i64::MIN)]),
     ];
-    let got = sorted(&b, &hits).expect("typed");
+    let got = sorted(&b, hits.to_vec()).expect("typed");
     assert_eq!(
         got.values,
         [
@@ -178,4 +184,52 @@ fn a_boolean_without_a_value_answers_the_int_edge_its_long_stands_for() {
             vec![SortValue::Int(i32::MIN)]
         ]
     );
+}
+
+#[test]
+fn the_bytes_a_hits_values_hold_count_their_terms() {
+    let one = std::mem::size_of::<SortValue>();
+    assert_eq!(super::value_bytes(&[]), 0);
+    assert_eq!(super::value_bytes(&[SortValue::Long(1)]), one);
+    assert_eq!(
+        super::value_bytes(&[SortValue::Bytes(vec![0; 100]), SortValue::Null]),
+        100 + 2 * one
+    );
+}
+
+#[test]
+fn the_best_score_is_the_first_key_only_when_the_sort_starts_by_descending_score() {
+    let score = shape(None, MergeType::Score, MergeMissing::None, KeyFormat::Raw);
+    let n = shape(
+        Some("n"),
+        MergeType::Long,
+        MergeMissing::Long(0),
+        KeyFormat::Raw,
+    );
+    let hits = || vec![values(vec![Engine::Score(3.5), Engine::Long(1)])];
+    let first = sorted(&[score.clone(), n.clone()], hits()).expect("typed");
+    assert_eq!(max_score(&first), Some(3.5));
+    let ascending = KeyShape {
+        reverse: true,
+        ..score.clone()
+    };
+    let up = sorted(&[ascending, n.clone()], hits()).expect("typed");
+    assert_eq!(max_score(&up), None);
+    let by_field = sorted(
+        &[n, score],
+        vec![values(vec![Engine::Long(1), Engine::Score(3.5)])],
+    )
+    .expect("typed");
+    assert_eq!(max_score(&by_field), None);
+    let empty = sorted(
+        &[shape(
+            None,
+            MergeType::Score,
+            MergeMissing::None,
+            KeyFormat::Raw,
+        )],
+        Vec::new(),
+    )
+    .expect("none");
+    assert_eq!(max_score(&empty), None);
 }

@@ -57,7 +57,7 @@ pub fn run<S: BlobStore + 'static>(
     source: &SearchSource,
     reserve: &dyn Fn(usize) -> io::Result<()>,
 ) -> Result<Found, Box<SearchError>> {
-    let query = search.query_shard_reserving(index, shard, source, reserve)?;
+    let mut query = search.query_shard_reserving(index, shard, source, reserve)?;
     let shapes = if source.sort.is_empty() {
         None
     } else {
@@ -70,6 +70,18 @@ pub fn run<S: BlobStore + 'static>(
             Failure::plain("search_phase_execution_exception", e.to_string()),
         ))
     })?;
+    // The hits' values move out: the rows are already read.
+    let sort = if shapes.is_some() {
+        // ALLOC: one entry a hit of a sorted search, at most the window.
+        query
+            .hits
+            .hits
+            .iter_mut()
+            .map(|h| std::mem::take(&mut h.sort))
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Found {
         total: query.hits.total,
         exact: query.hits.exact,
@@ -78,12 +90,7 @@ pub fn run<S: BlobStore + 'static>(
         rows,
         // ALLOC: one result an aggregation, bounded by the request's.
         aggregations: query.hits.aggregations.clone(),
-        // ALLOC: one key list a hit of a sorted search, inline for two keys.
-        sort: if shapes.is_some() {
-            query.hits.hits.iter().map(|h| h.sort.clone()).collect()
-        } else {
-            Vec::new()
-        },
+        sort,
         shapes,
     })
 }

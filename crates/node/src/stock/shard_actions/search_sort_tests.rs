@@ -138,3 +138,17 @@ fn a_top_in_another_order_than_asked_fails_the_shard() {
     let e = query(&handlers, &asked).expect_err("unsorted");
     assert!(message(&e).contains("another order"), "{e:?}");
 }
+
+#[test]
+fn a_sorted_search_of_no_hits_answers_field_docs_without_formats() {
+    // `EmptyTopDocsCollectorContext` answers `size: 0` with no formats.
+    let (_stub, handlers, mut asked) = setup(3);
+    let recorded = request("query_request_sort");
+    let source = recorded.source.as_ref().unwrap();
+    let mut inner = source.source().clone();
+    inner.size = 0;
+    asked.source = Some(SearchSource::new(&inner, source.options()).unwrap());
+    let result = query(&handlers, &asked).expect("served");
+    assert!(matches!(result.top_docs.hits, TopHits::Fields { .. }));
+    assert_eq!(result.sort_value_formats, None);
+}

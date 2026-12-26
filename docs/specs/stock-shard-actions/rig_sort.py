@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Searches sorted by fields on a `hybrid` index held by Rust members,
 through a Java 3.10.0 coordinator, against the same searches on a stock
-index with the same documents (docs/specs/stock-shard-actions, AC-18b).
+index with the same documents (docs/specs/stock-shard-actions, AC-19b).
 
   rig_sort.py [--binary target/debug/oss-node]
 
@@ -57,6 +57,10 @@ SORTS = [
     [{"i": {"order": "asc", "numeric_type": "double"}}], [{"i": {"order": "desc", "numeric_type": "long"}}],
     [{"nope": {"order": "asc", "unmapped_type": "long"}}], [{"nope": {"unmapped_type": "keyword"}}],
     [{"b": "desc"}, {"k": "asc"}, {"d": "desc"}],
+    [{"b": {"order": "asc", "numeric_type": "long"}}], [{"nope": {"order": "desc", "unmapped_type": "boolean"}}],
+    [{"n": {"order": "asc", "mode": "avg"}}], [{"n": {"order": "desc", "mode": "sum"}}],
+    [{"d": {"order": "asc", "numeric_type": "long"}}], [{"h": {"order": "desc", "missing": "_first"}}],
+    [{"sf": {"order": "asc", "missing": 3}}],
 ]
 
 
@@ -131,6 +135,12 @@ def sort_values(index, body):
     return [hit.get("sort") for hit in answer["hits"]["hits"]], answer["_shards"]
 
 
+def failed_on(shards, index=None):
+    """The failed shards' (index, shard, reason type), of `index` alone when named."""
+    return sorted((f.get("index"), f.get("shard"), f.get("reason", {}).get("type"))
+                  for f in shards.get("failures", []) if index is None or f.get("index") == index)
+
+
 def run(binary, log_dir):
     out = subprocess.run([sys.executable, str(INSTALL), "--url", f"http://127.0.0.1:{JAVA[0]}"],
                          capture_output=True, text=True, check=False)
@@ -169,9 +179,14 @@ def run(binary, log_dir):
     for body in bodies():
         if body.get("size") == 0:
             continue
-        want, _ = sort_values(f"{STOCK},{STOCK_B}", body)
+        want, stock_shards = sort_values(f"{STOCK},{STOCK_B}", body)
         got, shards = sort_values(f"{STOCK},{HYBRID}", body)
-        if not shards.get("failed") and want != got and body in known:
+        if stock_shards.get("failed") and failed_on(shards) == failed_on(stock_shards, STOCK):
+            # Stock 3.10.0 fails `mode: avg` and `sum` over two indices on its
+            # own: the stock index's shards fail the same way beside the hybrid one.
+            print(f"stock fails the search over two stock indices too: {json.dumps(body)} "
+                  f"{failed_on(stock_shards)}", flush=True)
+        elif not shards.get("failed") and want != got and body in known:
             print(f"stock skips hits in the mixed search too: {json.dumps(body)}", flush=True)
         elif shards.get("failed") or want != got:
             mixed += 1

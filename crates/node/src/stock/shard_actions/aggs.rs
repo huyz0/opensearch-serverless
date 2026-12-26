@@ -42,7 +42,7 @@ const fn metric(kind: AggKind) -> bool {
 
 /// `DateFieldMapper.DEFAULT_DATE_TIME_FORMATTER` in UTC, at millisecond
 /// resolution: the format of a date field the engine renders by default.
-fn default_date() -> DocValueFormat {
+pub(crate) fn default_date() -> DocValueFormat {
     DocValueFormat::DateTime {
         // ALLOC: three short names, once a date metric.
         pattern: "strict_date_time_no_millis||strict_date_optional_time||epoch_millis".to_owned(),
