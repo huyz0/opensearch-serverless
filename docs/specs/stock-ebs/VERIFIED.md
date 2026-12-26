@@ -29,3 +29,12 @@
 - AC-12: `an_unnamed_take_declines_a_revoked_owners_head_for_the_named_take` (crates/cluster/tests/leases/unnamed_heads.rs) passes; seen red before the change. The other 248 tests of that binary pass.
 - Serverless ebs takeover suites after the head-store change: `cargo test -p oss-node --all-features --test ebs_takeover_boot --test ebs_quorum_writer_boot --test ebs_zone_loss_boot --test ebs_quorum_roll_boot --test takeover_budgets` pass (3, 4, 4, 1, 1).
 - AC-6 (slice 3): `a_members_replica_answers_signed_writers_and_refuses_others` checks the peer reads' and confirmations' lanes and handlers too.
+
+## Slice 4
+
+2026-12-26, on the branch of its PR, against `python3 scripts/stock-rig/rig.py up --nodes 3` (OpenSearch 3.10.0) and `target/debug/oss-node` built with `--all-features`.
+
+- AC-13: `a_member_knows_the_fleet_from_its_open` (crates/node/src/stock/data_plane/bucket_tests.rs) passes; seen red before the open read the fleet. The open's object and GET counts in `a_bucket_enrols_the_members_lease_and_writes_nothing_else` and `a_later_members_open_reads_the_record_once_and_writes_it_never` now include that read (the digest, 4 GETs).
+- AC-14: `docs/specs/stock-ebs/rig_ebs.py` printed PASS: 500 acknowledged writes, none lost, counts 200, 300, 400, 500 through a Java node; the member promoted 0.5 s after the writer's kill. With the slice 2 build (`2ab2ad4`) it failed: `ebs-rig not green`, the primary `ALLOCATION_FAILED` after 5 attempts. Before the fleet read at open, a member promoted a second after its restart logged `a commit cannot find enough holders` with `live: 1` and refused every write. Provisional: loopback, fs store.
+- `docs/specs/stock-shard-lifecycle/rig_lifecycle.py` printed PASS with its `ebs` step checking that no write is acknowledged.
+

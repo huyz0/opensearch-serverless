@@ -148,6 +148,15 @@ impl Bucket {
         readiness.stamp(&mut first);
         load.stamp(&mut first);
         leases::enrol(&membership, &first, Duration::ZERO).map_err(text)?;
+        // The fleet is read once now, as a serverless node's start does: a
+        // member promoted before its first period would otherwise know no
+        // holder but itself. A failed read waits for the lease tick.
+        if let Err(e) = membership.refresh() {
+            oss_obs::warn!(
+                "stock member fleet read failed",
+                why = e.to_string().as_str()
+            );
+        }
         Ok(Self {
             config,
             store,

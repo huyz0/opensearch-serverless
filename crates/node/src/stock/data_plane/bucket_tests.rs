@@ -70,13 +70,16 @@ fn a_bucket_enrols_the_members_lease_and_writes_nothing_else() {
     // The catalog is the projection: nothing of it is in the store, which
     // holds the lease and the members index that lists it,
     assert!(bucket.registers.catalog_elsewhere().is_some());
-    // docs/specs/stock-ebs AC-1: and the cluster register's record that the
-    // bucket is a stock cluster's.
-    assert_eq!(store.object_count(), 3);
+    // docs/specs/stock-ebs AC-1: the cluster register's record that the
+    // bucket is a stock cluster's, and the fleet's digest, which the open's
+    // fleet read writes as the only member (AC-13).
+    assert_eq!(store.object_count(), 4);
     let index = oss_format::members_index_key(&bucket.config.base).unwrap();
+    let digest = oss_format::lease_digest_key(&bucket.config.base).unwrap();
     let mut buf = vec![0u8; 1 << 16];
     let state = bucket.registers.lease_state(&bucket.store);
     assert!(state.read(&index, &mut buf).unwrap().is_some());
+    assert!(state.read(&digest, &mut buf).unwrap().is_some());
 }
 
 #[test]
@@ -219,9 +222,28 @@ fn a_later_members_open_reads_the_record_once_and_writes_it_never() {
         recorded,
         "the record is written once in the bucket's life"
     );
-    // The second open: the register once, then the three reads an open
-    // made before the record (its lease's epochs and the leases' index).
-    assert_eq!(store.meter().count(oss_blob::S3Op::Get) - gets, 4);
+    // The second open: the register once, the three reads an open made
+    // before the record (its lease's epochs and the leases' index), and the
+    // fleet read (AC-13).
+    assert_eq!(store.meter().count(oss_blob::S3Op::Get) - gets, 8);
+}
+
+// docs/specs/stock-ebs AC-13
+#[test]
+fn a_member_knows_the_fleet_from_its_open() {
+    let store = emulator();
+    let _other = over(&store, member_config("member-2", None), "e2");
+    let bucket = over(&store, member_config(ID, None), EPHEMERAL);
+    // Promoted before its first period, a writer that knew only itself
+    // would count no holder in another zone.
+    assert!(
+        bucket
+            .membership
+            .current()
+            .iter()
+            .any(|l| l.node_id == "member-2"),
+        "the fleet is read at the open"
+    );
 }
 
 // docs/specs/stock-ebs AC-4

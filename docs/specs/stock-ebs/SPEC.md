@@ -53,6 +53,14 @@ Two code reviews (both "merge after fixes", both judging the head-store change s
 
 Gaps beyond E6's: a member stops its transport before its data plane, so closing an ebs primary at stop cannot have holders read its last commit: the close waits out the gate's deadline (10 s a shard) and the shard stays held, so the successor replays its log (no write lost, a slower stop; slice 4 measures it on the rig); the member's lease reports no disk class and no degraded epoch (a serverless node sets them on its settings tick, which a member has none of), so writers may pick a holder whose disk is filling; a member whose holdings record another process owns confirms nothing until it restarts; a promoted member does not re-ask holders when the kept copies are below the rule (the next publish gates again); an open arriving before the holdings record is reconciled is refused as not ready (one allocation retry spent), which the rig measures; after a writer's zone is lost a member writes on only while two live members share one other zone (a degraded epoch keeps both peers there), so three members in three zones stop writing until the lost zone's member is back.
 
+## Change, slice 4 (the rig)
+
+- `rig_ebs.py` beside this spec runs the milestone's acceptance on the stock rig: three Java nodes and five members over one fs store, in zones az1, az2, az2, az3, az3 (a degraded epoch keeps both peers in one other zone, so whichever member is promoted after a zone's loss writes on). An `ebs` index created through a Java node, written and counted through Java, its writer killed after writes it acknowledged and never published, the killed member started again on its disk and name, then a holder killed.
+- A member reads the fleet once at its bucket's open, as a serverless node's start does. The rig found a member killed and started again, then promoted under a second, counting no holder but itself for a whole refresh period (20 s): every write refused, and Java moving the primary on. Cost: one fleet read at a member's start (the members index, the digest, the leases it does not hold), and the digest written there by the member that writes it, one period early.
+- `rig_lifecycle.py` (docs/specs/stock-shard-lifecycle) now checks that an `ebs` index on its one remaining member acknowledges no write: the member opens `ebs` since slice 3, and a single member has no peers for the quorum log.
+
+Gaps the rig found, owed by the next slice: a member's graceful stop (SIGTERM) of an `ebs` primary leaves the next primary unable to open (`cannot keep its commit from the nodes holding it: NoPeerCopy`), the head then held by the failed opener so others are refused (`is owned by node`); members started together refuse writes for up to a refresh period after the index goes green, since each read the fleet before the others enrolled (a serverless node announces itself to its peers at start; a member does not).
+
 ## Acceptance criteria
 
 - AC-1: the first stock member records `blob+stock`; a later member starts with one more GET than before and no write of the record; a serverless node is refused on that bucket and a member on a serverless one, each naming `serverless.node.coordination`. A member's open writes the lease, the members index and the record, nothing else.
@@ -66,6 +74,8 @@ Gaps beyond E6's: a member stops its transport before its data plane, so closing
 - AC-10: a member running the quorum log refuses an `ebs` copy only when the cluster's awareness names a zone attribute other than `zone`.
 - AC-11: a member whose local-copy disk is lost names no `search` role at its next renewal.
 - AC-12: an unnamed take declines a head whose owner's lease was revoked, writing nothing, and the named take then takes it naming the owner.
+- AC-13: a member opening a bucket another member enrolled in knows that member's lease at once.
+- AC-14: `rig_ebs.py` passes against a rig of three Java nodes: an `ebs` index on five members goes green, every write acknowledged through a Java node is found by get and counted through a Java node after the writer's kill, the killed member's restart and a holder's kill, the promoted member takes writes; run with the slice 2 build, it fails (the index never goes green).
 - AC-5: `scripts/tree-checks.sh` passes; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` is clean.
 
 Slice 4 adds the rig run's criteria here.

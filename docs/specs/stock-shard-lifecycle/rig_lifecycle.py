@@ -16,8 +16,9 @@ step:
   by get and by a search count;
 - the member holding the primary is killed (SIGKILL): the other takes the
   primary and every acknowledged write is still found;
-- an `ebs` index created through a Java node is not opened on a member: its
-  copy fails with the zones reason, shown by allocation explain.
+- an `ebs` index created through a Java node with one member left
+  acknowledges no write: its quorum log has no peers in other zones
+  (docs/specs/stock-ebs/rig_ebs.py runs `ebs` across zones).
 
 The members are stopped at the end; `rig.py down` stops the rest.
 """
@@ -248,12 +249,12 @@ def run(binary, docs, log_dir):
         "number_of_shards": 1, "auto_expand_replicas": "0-all",
         "index.routing.allocation.require.oss_storage_ebs": "true"}})
     time.sleep(5)
-    why = call("GET", "/_cluster/allocation/explain", {"index": EBS, "shard": 0, "primary": True}, ok=(200, 400))
-    details = why.get("unassigned_info", {}).get("details", "")
-    if "at least 3 zones" not in details or any(r.get("node") for r in shards(EBS)):
-        fail(f"{EBS} not refused with the zones reason: {shards(EBS)} {json.dumps(why)[:600]}")
-    step(f"{EBS} unassigned, refused by the member: {details[:240]}")
-
+    answer = call("POST", "/_bulk?timeout=10s",
+                  json.dumps({"index": {"_index": EBS, "_id": "1"}}) + "\n" + json.dumps({"n": 1}) + "\n")
+    item = answer["items"][0]["index"]
+    if item.get("status") in (200, 201):
+        fail(f"{EBS} acknowledged a write with one member in one zone: {item}")
+    step(f"{EBS} acknowledges nothing with one member left: {json.dumps(item)[:240]}")
 
 def main():
     parser = argparse.ArgumentParser()
