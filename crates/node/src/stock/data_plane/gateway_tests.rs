@@ -9,7 +9,7 @@ use oss_stock_wire::gateway::{
     NodeStoreFilesMetadata, NodeStoreFilesMetadataBatch, ShardRequest, actions,
 };
 use oss_stock_wire::shard::{Index, ShardId};
-use oss_transport::exception::RemoteException;
+use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::frame::VariableHeader;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::server::{Handlers, Request};
@@ -179,15 +179,8 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
         std::slice::from_ref(&s0),
     );
     assert_eq!(answer.shards, vec![(s0.clone(), Some(holds("x9", false)))]);
-    // While the manager recovers the state no copy is routed, and a
-    // shard unassigned has none here: the first in-sync id is answered.
-    let mut recovering = marked(&["x9", "a0"]);
-    recovering.routing_table.indices.remove(INDEX);
-    let answer = started(
-        &handlers(Some(recovering), Some(true)),
-        std::slice::from_ref(&s0),
-    );
-    assert_eq!(answer.shards, vec![(s0.clone(), Some(holds("x9", true)))]);
+    // After a full restart every copy is unassigned: the first in-sync id
+    // is answered.
     let mut unassigned = marked(&["x9", "a0"]);
     let mut table = unassigned.routing_table.indices.remove(INDEX).unwrap();
     let mut copies = table.shards.get(&0).unwrap().clone();
@@ -217,6 +210,34 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
 }
 
 #[test]
+fn a_member_answers_each_mode_it_serves() {
+    let mut state = marked(&["a0"]);
+    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    index.settings.0.remove(Storage::Hybrid.marker());
+    index.settings.0.insert(
+        Storage::Ebs.marker().to_owned(),
+        SettingValue::String("true".into()),
+    );
+    state.metadata.indices.insert(INDEX.to_owned(), index);
+    let s0 = shard(&state, 0);
+    for modes in ["ebs", "hybrid,ebs"] {
+        let answer = started(
+            &serving(modes, Some(state.clone()), Some(true)),
+            std::slice::from_ref(&s0),
+        );
+        assert_eq!(answer.shards, vec![(s0.clone(), Some(holds("a0", true)))]);
+    }
+    let answer = started(
+        &handlers(Some(state), Some(true)),
+        std::slice::from_ref(&s0),
+    );
+    assert_eq!(
+        answer.shards,
+        vec![(s0, Some(GatewayStartedShard::default()))]
+    );
+}
+
+#[test]
 fn what_the_member_cannot_open_is_answered_as_held_nowhere() {
     let nothing = Some(GatewayStartedShard::default());
     let state = marked(&["a0"]);
@@ -231,18 +252,13 @@ fn what_the_member_cannot_open_is_answered_as_held_nowhere() {
             vec![(s0.clone(), nothing.clone())]
         );
     }
-    // Another incarnation of the name; a shard with no in-sync copy.
-    let mut other = s0.clone();
-    other.index.uuid = "another-uuid".to_owned();
+    // A shard with no in-sync copy.
     let s7 = shard(&state, 7);
     let answer = started(
         &handlers(Some(state.clone()), Some(true)),
-        &[other.clone(), s7.clone()],
+        std::slice::from_ref(&s7),
     );
-    assert_eq!(
-        answer.shards,
-        vec![(other, nothing.clone()), (s7, nothing.clone())]
-    );
+    assert_eq!(answer.shards, vec![(s7, nothing.clone())]);
     // An index the state does not mark is a stock index.
     let mut stock = state;
     let mut index = stock.metadata.indices.remove(INDEX).unwrap();
@@ -292,22 +308,35 @@ fn a_member_whose_state_may_be_behind_refuses_so_it_is_asked_again() {
     let s0 = shard(&state, 0);
     let mut without = state.clone();
     without.metadata.indices.remove(INDEX);
-    for (state, why) in [
-        (None, "applied no cluster state"),
-        (Some(without), "metadata of [logs]"),
+    let mut other = s0.clone();
+    other.index.uuid = "another-uuid".to_owned();
+    for (state, asked, why) in [
+        (None, vec![s0.clone()], "applied no cluster state"),
+        (Some(without), vec![s0.clone()], "metadata of [logs]"),
+        // One shard the member cannot vouch for refuses the whole batch:
+        // the Java's own null for it would be kept, never asked again.
+        (
+            Some(state.clone()),
+            vec![s0.clone(), other],
+            "not [another-uuid]",
+        ),
     ] {
         let handlers = handlers(state, Some(true));
-        let refused = ask(
-            &handlers,
-            actions::STARTED_SHARDS_BATCH,
-            &batch(std::slice::from_ref(&s0)),
-        )
-        .unwrap_err();
+        let refused = ask(&handlers, actions::STARTED_SHARDS_BATCH, &batch(&asked)).unwrap_err();
+        // Never a retryable kind: the manager would wait for the member.
+        assert_eq!(refused.kind, Some(ExceptionKind::Jdk(14)), "{refused:?}");
         assert!(
             refused.message.as_deref().unwrap().contains(why),
             "{refused:?}"
         );
-        assert!(ask(&handlers, actions::STARTED_SHARDS, &one(&s0)).is_err());
+        assert!(
+            ask(
+                &handlers,
+                actions::STARTED_SHARDS,
+                &one(asked.last().unwrap())
+            )
+            .is_err()
+        );
         // The store listing needs no state.
         assert!(ask(&handlers, actions::SHARD_STORE, &one(&s0)).is_ok());
     }

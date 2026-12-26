@@ -4,17 +4,19 @@
 //! A `hybrid` or `ebs` copy lives in the bucket, not on a member's disk, so
 //! a member whose engine opens copies of a mode holds every in-sync copy
 //! of that mode alike. For an index its applied metadata marks with a mode
-//! it serves, of the asked uuid, it answers the in-sync allocation id
-//! routed to it, else the first in-sync id, primary when its writer holds
-//! the shard now. The routing table is not needed: the manager asks while
-//! it recovers the state, before any routing is published. An index the
-//! state does not mark, a mode not served here, another incarnation of
-//! the name, a shard with no in-sync copy and an engine that opens no copy
-//! are held nowhere. A state not yet applied, or one without the index,
-//! may be behind the manager's, and the manager keeps an answer until the
-//! shard starts: that request is refused instead, so the manager asks
-//! again on its next round. The store listing is always empty. No answer
-//! makes a request.
+//! it serves, it answers the in-sync allocation id routed to it, else the
+//! first in-sync id, primary when its writer holds the shard now. Where
+//! the copies are routed does not decide it: after a full restart every
+//! copy is unassigned, and after a node leaves the member's state may
+//! still route copies to it. An index the state does not mark, a mode not
+//! served here, a shard with no in-sync copy and an engine that opens no
+//! copy are held nowhere. The manager keeps a node's answer until the
+//! shard starts or fails, but asks a node again that refused, so what the
+//! member's state may be behind on is refused, for the whole request: no
+//! state applied, a state without the index, or another uuid of the name.
+//! The engine is set before the member joins, so it never answers held
+//! nowhere for want of its bucket. The store listing is always empty. No
+//! answer makes a request.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -136,8 +138,8 @@ impl Gateway {
     ///
     /// # Errors
     ///
-    /// No state applied, or one without the index: it may be behind the
-    /// manager's.
+    /// No state applied, one without the index, or one with another
+    /// incarnation of its name: it may be behind the manager's.
     fn started(
         &self,
         state: Option<&ClusterState>,
@@ -161,7 +163,17 @@ impl Gateway {
             Ok(Some(storage)) => self.placement.serves_mode(storage.name()),
             _ => false,
         };
-        if !served || metadata.settings.get(UUID_KEY) != Some(shard.index.uuid.as_str()) {
+        let uuid = metadata.settings.get(UUID_KEY);
+        if uuid != Some(shard.index.uuid.as_str()) {
+            return Err(refuse::illegal_state(format!(
+                "[{}] knows [{name}] as uuid [{}], not [{}] (state version {})",
+                self.local.name,
+                uuid.unwrap_or_default(),
+                shard.index.uuid,
+                state.version
+            )));
+        }
+        if !served {
             return Ok(nothing);
         }
         let Some(ids) = metadata.in_sync_allocation_ids.get(&shard.id) else {
