@@ -21,7 +21,9 @@
 mod aggs;
 mod aggs_tree;
 mod broadcast;
+pub(crate) mod cluster_growth;
 mod contexts;
+mod grow;
 mod mapping_put;
 mod read;
 pub(crate) mod refuse;
@@ -30,6 +32,9 @@ mod stats;
 mod write;
 
 use std::sync::Arc;
+
+pub(crate) use cluster_growth::grower;
+pub(crate) use grow::Grow;
 
 use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
 use oss_stock_wire::get::actions::{GET_SHARD, MGET_SHARD};
@@ -288,13 +293,15 @@ pub(crate) fn lanes() -> Vec<Lane> {
     vec![write_lane(cores, WRITE_QUEUE)]
 }
 
-/// Adds the shard-level actions' handlers, answering from `shards`.
-pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
-    let primary: Arc<dyn Handler> = Arc::new(write::Primary::new(Arc::clone(&shards)));
+/// Adds the shard-level actions' handlers, answering from `shards`, a
+/// write's new fields put in the cluster's mapping through `grow`.
+pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, grow: Option<Arc<dyn Grow>>) {
+    let primary: Arc<dyn Handler> =
+        Arc::new(write::Primary::new(Arc::clone(&shards), grow.clone()));
     handlers.insert(BULK_SHARD_PRIMARY.to_owned(), primary);
     handlers.insert(
         BULK_SHARD.to_owned(),
-        Arc::new(write::Reroute::new(Arc::clone(&shards))),
+        Arc::new(write::Reroute::new(Arc::clone(&shards), grow)),
     );
     handlers.insert(
         broadcast::REFRESH_SHARD.to_owned(),
@@ -320,6 +327,10 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>) {
     search::add(handlers, shards);
 }
 
+#[cfg(test)]
+mod cluster_growth_tests;
+#[cfg(test)]
+mod grow_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]

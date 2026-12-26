@@ -229,6 +229,17 @@ impl ShardSlot {
         })
     }
 
+    /// Takes a document's mapping update only once `gate` holds it.
+    pub(super) fn set_growth_gate(&mut self, gate: oss_writer::index::GrowthGate) {
+        self.cell
+            .with_dependent_mut(|_, shard| shard.set_growth_gate(gate));
+    }
+
+    /// Starts a group: a write the gate refused stopped only the last one.
+    pub(super) fn begin_group(&mut self) {
+        self.cell.with_dependent_mut(|_, shard| shard.begin_group());
+    }
+
     /// What the writes applied since the last call added to the shard's
     /// mapping, for the descriptor to hold.
     pub(super) fn take_growth(&mut self) -> Option<Mapping> {

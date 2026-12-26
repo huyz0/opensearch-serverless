@@ -10,21 +10,22 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oss_stock_wire::bulk::{
     BulkItemRequest, BulkItemResponse, BulkShardRequest, BulkShardResponse, DeleteRequest,
     DocWriteRequest, DocWriteResponse, IndexRequest, ItemFailure, RefreshPolicy, ResponseKind,
     ShardInfo, Target,
 };
+use oss_stock_wire::common::TimeValue;
 use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
-use oss_transport::actions::write::{
-    BulkOperation, BulkOutcome, BulkRequest, BulkResponse, UNASSIGNED_SEQ_NO,
-};
+use oss_transport::actions::write::{BulkOperation, BulkOutcome, UNASSIGNED_SEQ_NO};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
-use oss_transport::stream::{Input, Output, TaskId};
+use oss_transport::stream::{Input, Output};
 
+use super::grow::{self, Answer, Grow};
 use super::{Shards, refuse};
 
 /// `Versions.MATCH_ANY`: no version condition.
@@ -40,6 +41,10 @@ const OP_INDEX: u8 = 0;
 const OP_CREATE: u8 = 1;
 const OP_UPDATE: u8 = 2;
 const OP_DELETE: u8 = 3;
+/// The longest a write waits for its mapping update, whatever its
+/// request's timeout says, and the wait of a request with no timeout: the
+/// bulk's default. A waiting write holds one of the write lane's threads.
+const MAX_WAIT: Duration = Duration::from_secs(60);
 /// `DocWriteResponse.Result` ordinals.
 const CREATED: u8 = 0;
 const UPDATED: u8 = 1;
@@ -49,11 +54,12 @@ const NOT_FOUND: u8 = 3;
 /// The `[s][p]` handler.
 pub(super) struct Primary {
     shards: Arc<dyn Shards>,
+    grow: Option<Arc<dyn Grow>>,
 }
 
 impl Primary {
-    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
-        Self { shards }
+    pub(super) fn new(shards: Arc<dyn Shards>, grow: Option<Arc<dyn Grow>>) -> Self {
+        Self { shards, grow }
     }
 }
 
@@ -73,7 +79,11 @@ impl Handler for Primary {
                 copy.primary_term,
             ));
         }
-        let response = apply(self.shards.as_ref(), &shard, &concrete.request)?;
+        let response = apply(
+            (self.shards.as_ref(), self.grow.as_deref()),
+            &shard,
+            &concrete.request,
+        )?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
 }
@@ -89,11 +99,12 @@ impl Handler for Primary {
 /// fail where a Java node would have waited for the next state.
 pub(super) struct Reroute {
     shards: Arc<dyn Shards>,
+    grow: Option<Arc<dyn Grow>>,
 }
 
 impl Reroute {
-    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
-        Self { shards }
+    pub(super) fn new(shards: Arc<dyn Shards>, grow: Option<Arc<dyn Grow>>) -> Self {
+        Self { shards, grow }
     }
 }
 
@@ -106,7 +117,7 @@ impl Handler for Reroute {
             .map_err(|e| refuse::malformed(&e.into()))?;
         let shard = shard_of(&bulk)?;
         primary(self.shards.as_ref(), &shard)?;
-        let response = apply(self.shards.as_ref(), &shard, &bulk)?;
+        let response = apply((self.shards.as_ref(), self.grow.as_deref()), &shard, &bulk)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
 }
@@ -159,10 +170,11 @@ enum Slot {
     Answered(Box<BulkItemResponse>),
 }
 
-/// Applies `request` to `shard` through the writer and builds the stock
-/// answer, an item at a time in the request's order.
+/// Applies `request` to `shard` through the writer, putting new fields
+/// through `grow`, and builds the stock answer, an item at a time in the
+/// request's order.
 pub(super) fn apply(
-    shards: &dyn Shards,
+    (shards, grow): (&dyn Shards, Option<&dyn Grow>),
     shard: &ShardId,
     request: &BulkShardRequest,
 ) -> Result<BulkShardResponse, RemoteException> {
@@ -193,45 +205,36 @@ pub(super) fn apply(
         }
     }
     let refresh = request.refresh != RefreshPolicy::None;
-    // ALLOC: one id per operation, to check the writer's answer against.
-    let sent_ids: Vec<String> = operations.iter().map(|op| op.id.clone()).collect();
-    let answer = if operations.is_empty() {
-        None
-    } else {
-        Some(shards.bulk(BulkRequest {
-            parent: TaskId::EMPTY,
-            // ALLOC: the index name and uuid, once a request.
-            index: index.clone(),
-            shard: shard.id,
-            operations,
-            refresh,
-            // ALLOC: as above.
-            index_uuid: Some(shard.index.uuid.clone()),
-            steered: false,
-            tail_push: false,
-        })?)
-    };
-    if let Some(answer) = &answer {
-        check_outcomes(answer, &sent_ids)?;
-    }
-    let forced =
-        request.refresh == RefreshPolicy::Immediate && answer.as_ref().is_some_and(|a| a.refreshed);
+    let until = deadline(&request.header.timeout);
+    let applied = grow::bulk(shards, grow, shard, &operations, (refresh, until))?;
+    let forced = request.refresh == RefreshPolicy::Immediate && applied.refreshed;
     // ALLOC: one response per item.
     let mut items = Vec::with_capacity(slots.len());
     for slot in slots {
         items.push(match slot {
             Slot::Answered(done) => *done,
             Slot::Sent { item, op_type, at } => {
-                let outcome = answer
-                    .as_ref()
-                    .and_then(|a| a.outcomes.get(at))
-                    .ok_or_else(|| {
-                        refuse::illegal_state(format!(
-                            "the writer answered fewer operations than the {} sent",
-                            at.saturating_add(1)
-                        ))
-                    })?;
-                item_response(index, item, op_type, outcome, forced)
+                let answer = applied.answers.get(at).ok_or_else(|| {
+                    refuse::illegal_state(format!(
+                        "the writer answered fewer operations than the {} sent",
+                        at.saturating_add(1)
+                    ))
+                })?;
+                match answer {
+                    Answer::Applied(outcome) => {
+                        item_response(index, item, op_type, outcome, forced)
+                    }
+                    Answer::Failed(cause) => BulkItemResponse {
+                        id: item,
+                        op_type,
+                        response: None,
+                        failure: Some(failure(
+                            index,
+                            operations.get(at).map(|op| op.id.as_str()),
+                            cause.clone(),
+                        )),
+                    },
+                }
             }
         });
     }
@@ -244,18 +247,23 @@ pub(super) fn apply(
     })
 }
 
-/// The writer answered each operation sent, in order, by its id: anything
-/// else is refused rather than matched to the wrong item.
-fn check_outcomes(answer: &BulkResponse, sent: &[String]) -> Result<(), RemoteException> {
-    let answered = answer.outcomes.iter().map(|o| o.id.as_str());
-    if answer.outcomes.len() != sent.len() || !answered.eq(sent.iter().map(String::as_str)) {
-        return Err(refuse::illegal_state(format!(
-            "the writer answered {} outcomes for {} operations, or out of order",
-            answer.outcomes.len(),
-            sent.len()
-        )));
-    }
-    Ok(())
+/// When a write waiting for its mapping update gives up: the request's
+/// timeout from now, at most [`MAX_WAIT`].
+fn deadline(timeout: &TimeValue) -> Instant {
+    let nanos_per: u64 = match timeout.unit {
+        0 => 1,
+        1 => 1_000,
+        2 => 1_000_000,
+        3 => 1_000_000_000,
+        4 => 60_000_000_000,
+        5 => 3_600_000_000_000,
+        _ => 86_400_000_000_000,
+    };
+    let wait = u64::try_from(timeout.duration).map_or(MAX_WAIT, |count| {
+        Duration::from_nanos(count.saturating_mul(nanos_per)).min(MAX_WAIT)
+    });
+    let now = Instant::now();
+    now.checked_add(wait).unwrap_or(now)
 }
 
 /// An item a previous primary already failed as aborted: answered with

@@ -169,6 +169,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
             ledger: Arc::clone(&ledger),
             engine: Arc::clone(&engine),
         }),
+        Some(shard_actions::grower(&committed, &client, &settled)),
     );
     data_plane::add_handlers(&mut handlers, (&me, &config.placement), &committed, &engine);
     let mut server_config =

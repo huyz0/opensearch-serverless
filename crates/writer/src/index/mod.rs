@@ -17,6 +17,7 @@ mod versions;
 pub use plan::{
     Current, Expect, Plan, UNASSIGNED_SEQ_NO, plan, validate, validation_failed, version_errors,
 };
+pub use shard::growth::{DEFERRED_MARK, GROWTH_MARK, GrowthGate};
 pub use shard::{
     Fetched, FlushCredit, FlushGate, LOCAL_CHECKPOINT_KEY, MergeGate, MergeGuard, MergeSettings,
     MergeSource, NO_OPS_PERFORMED, Outcome, Refused, Shard, Written,
