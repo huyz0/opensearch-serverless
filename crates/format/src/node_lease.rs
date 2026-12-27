@@ -42,7 +42,8 @@ pub use read::java_order;
 const WHAT: &str = "node lease";
 
 /// The longest lease read or written: room for the required fields, every
-/// optional one and about twenty node-log epochs. A lease a Java node wrote
+/// optional one and about twenty node-log epochs numbered by the clock in
+/// milliseconds. A lease a Java node wrote
 /// longer than this is refused, which a refresh treats as not live and a
 /// liveness check as alive.
 pub const MAX_LEASE_BYTES: usize = 2048;

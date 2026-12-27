@@ -106,7 +106,7 @@ impl Bucket {
         let membership =
             leases::membership((&config, &registers), &store, &clock, MAX_MEMBERS).map_err(text)?;
         let inherited = leases::epochs(&config, &membership, Duration::ZERO).map_err(text)?;
-        let first_epoch = support::next_epoch(&inherited);
+        let first_epoch = support::next_epoch(&inherited, clock.now_millis());
         let mut lease = support::own_lease(&config, ephemeral, advertise, &inherited);
         // The Java manager routes to the member, and no serverless node
         // shares its bucket (`formed`). A member that holds copies names

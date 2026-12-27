@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_blob::{BlobStore, Emulator};
+use oss_cluster::{LeaseClock, SystemClock};
 use oss_format::{NodeLease, NodeLogEpoch, lease_key};
 
 use super::super::fence::{Fenced, Release};
@@ -59,6 +60,7 @@ fn stored(bucket: &Bucket) -> (NodeLease, u64) {
 #[test]
 fn a_bucket_enrols_the_members_lease_and_writes_only_its_registers() {
     let store = emulator();
+    let before = SystemClock.now_millis();
     let bucket = open(&store);
     let (lease, _) = stored(&bucket);
     assert_eq!(lease.node_id, ID);
@@ -66,7 +68,10 @@ fn a_bucket_enrols_the_members_lease_and_writes_only_its_registers() {
     assert_eq!(lease.address, ADVERTISE);
     assert!(lease.node_log.is_empty());
     assert!(lease.roles().is_empty(), "no serverless role");
-    assert_eq!(bucket.first_epoch, 1);
+    // Numbered from the clock, so a number is never used twice once a
+    // lease forgot its epochs or was pruned.
+    let after = u64::try_from(SystemClock.now_millis()).unwrap();
+    assert!((u64::try_from(before).unwrap()..=after).contains(&bucket.first_epoch));
     // The catalog is the projection: nothing of it is in the store, which
     // holds the lease and the members index that lists it,
     assert!(bucket.registers.catalog_elsewhere().is_some());
@@ -99,7 +104,7 @@ fn an_earlier_processs_epochs_are_kept_and_the_next_one_taken() {
         .create(&key, &buf[..len])
         .unwrap();
     let bucket = open(&store);
-    assert_eq!(bucket.first_epoch, 8);
+    assert!(bucket.first_epoch > 8, "the clock is far above epoch 7");
     let (lease, _) = stored(&bucket);
     assert_eq!(lease.ephemeral_id, EPHEMERAL);
     assert_eq!(
