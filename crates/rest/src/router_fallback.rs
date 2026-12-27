@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use super::{Handler, Route, Router};
+use crate::RestError;
 use crate::head::Head;
 use crate::method::Method;
 
@@ -67,7 +68,13 @@ impl<'a> Diverting<'a> {
 pub trait Divert: Send + Sync {
     /// Whether `req` goes to the divert's handler. Called for every request
     /// with a known method, so it must be cheap once warm.
-    fn diverts(&self, req: &Diverting<'_>) -> bool;
+    ///
+    /// # Errors
+    ///
+    /// The request cannot be placed now: the error is answered in its
+    /// place, before the guard, so it must never judge credentials (a load
+    /// refusal, a dependency that cannot be read).
+    fn diverts(&self, req: &Diverting<'_>) -> Result<bool, RestError>;
 }
 
 /// A route that passes its request through, as sent.
@@ -111,15 +118,23 @@ impl Router {
     }
 
     /// The divert's route when its divert claims the request.
+    ///
+    /// # Errors
+    ///
+    /// The divert's own, answered in the request's place.
     pub(crate) fn diverted(
         &self,
         method: Option<Method>,
         (path, query): (&str, &str),
         head: &Head,
         buf: &[u8],
-    ) -> Option<&Route> {
-        let (divert, route) = self.fallback.divert.as_ref()?;
-        let method = method?;
+    ) -> Result<Option<&Route>, RestError> {
+        let Some((divert, route)) = self.fallback.divert.as_ref() else {
+            return Ok(None);
+        };
+        let Some(method) = method else {
+            return Ok(None);
+        };
         let seen = Diverting {
             method,
             path,
@@ -127,7 +142,10 @@ impl Router {
             head,
             buf,
         };
-        (route.live() && divert.diverts(&seen)).then_some(route)
+        if !route.live() {
+            return Ok(None);
+        }
+        Ok(divert.diverts(&seen)?.then_some(route))
     }
 }
 

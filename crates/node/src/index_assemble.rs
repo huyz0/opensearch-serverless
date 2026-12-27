@@ -29,7 +29,10 @@ pub(crate) fn index_service(
         .registers
         .descriptors(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?
-        .record_changes_in(stripes);
+        .record_changes_in(stripes)
+        // A route node keeps names it does not hold until their stripe
+        // names a create, which it records only while it routes to Java.
+        .bump_creates_while(config.live.stock_upstream.switch());
     let mut indices = IndexService::new(descriptors, Arc::clone(clock), config.pit_buffer_bytes)
         .with_alias_lease(ALIAS_LEASE_TTL_MILLIS);
     // A cluster where every index is `ebs` joins none to a shared bucket.

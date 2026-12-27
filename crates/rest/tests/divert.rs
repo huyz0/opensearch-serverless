@@ -8,8 +8,8 @@ mod support;
 use std::sync::Arc;
 
 use oss_rest::{
-    Admission, Authorization, Authorizer, Denial, Divert, Diverting, Guard, JSON, Method, Request,
-    Response, RestError, Router, Verdict,
+    Admission, Authorization, Authorizer, Denial, Divert, Diverting, Exception, Guard, JSON,
+    Method, Request, Response, RestError, Router, Verdict,
 };
 use support::{Client, small, start};
 
@@ -38,10 +38,16 @@ fn local(_: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> 
 struct Stock;
 
 impl Divert for Stock {
-    fn diverts(&self, req: &Diverting<'_>) -> bool {
-        req.path().starts_with("/stock")
+    fn diverts(&self, req: &Diverting<'_>) -> Result<bool, RestError> {
+        if req.path().starts_with("/busy") {
+            return Err(RestError::exception(
+                429,
+                Exception::new("rejected_execution_exception", "busy"),
+            ));
+        }
+        Ok(req.path().starts_with("/stock")
             && (req.method() != Method::Put || req.header("authorization").is_some())
-            && !req.query().split('&').any(|p| p == "local")
+            && !req.query().split('&').any(|p| p == "local"))
     }
 }
 
@@ -170,6 +176,24 @@ fn a_diverted_request_never_meets_the_guard() {
     let mut c = Client::connect(server.local_addr());
     let r = c.request(b"GET /mine/_search HTTP/1.1\r\n\r\n");
     assert_eq!(r.status, 401);
+}
+
+#[test]
+fn a_divert_that_refuses_answers_before_the_guard() {
+    let router = routes()
+        .with_guard(Arc::new(Closed))
+        .with_divert(Arc::new(Stock), echo);
+    let server = start(small(), router);
+    let mut c = Client::connect(server.local_addr());
+    let r = c.request(&request(
+        "POST",
+        "/busy/_bulk",
+        "application/json",
+        b"{}\n",
+        "",
+    ));
+    assert_eq!(r.status, 429, "{:?}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["error"]["type"], "rejected_execution_exception");
 }
 
 #[test]

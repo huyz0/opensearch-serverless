@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use oss_rest::{Exception, Request, Response, RestError, Router};
 
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub mod divert;
 pub(crate) mod relay;
 
 /// The prefixes of the plugins whose endpoints live only in the Java shell.

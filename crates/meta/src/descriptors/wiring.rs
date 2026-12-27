@@ -80,6 +80,17 @@ impl DescriptorStore {
         self
     }
 
+    /// Records each index and alias create in its change stripe too, before
+    /// it is applied, while `on` is set, so a node that keeps a name as
+    /// absent sees it created within one confirmation. A create then costs
+    /// a stripe read and swap more, and is refused when the stripe cannot
+    /// be written. Unset, a create is recorded nowhere, as the Java's.
+    #[must_use]
+    pub fn bump_creates_while(mut self, on: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.create_bumps = Some(on);
+        self
+    }
+
     /// Tells `listener` the name of each record this store creates, updates
     /// or deletes, once the change applied, as the Java's `onChanged`: a
     /// node's routing cache forgets the name, so its next request reads
@@ -89,5 +100,21 @@ impl DescriptorStore {
     pub fn on_changed(mut self, listener: Listener) -> Self {
         self.on_changed = Some(listener);
         self
+    }
+
+    /// Records a create about to be applied, while create bumps are on. A
+    /// failure refuses the create: a route node keeping the name absent
+    /// would otherwise not see it. A name no stripe holds is not recorded.
+    pub(super) fn about_to_create(&self, name: &str) -> Result<(), crate::MetaError> {
+        let on = self
+            .create_bumps
+            .as_ref()
+            .is_some_and(|on| on.load(std::sync::atomic::Ordering::Relaxed));
+        match &self.stripes {
+            Some(stripes) if on && ChangeStripes::holds(name) => {
+                stripes.bump(name, crate::ChangeKind::Changed)
+            }
+            _ => Ok(()),
+        }
     }
 }

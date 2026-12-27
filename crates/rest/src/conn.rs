@@ -276,7 +276,10 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     let tenant = crate::tenant::requested(&raw);
     // A diverted request is judged by the node it is relayed to, so it
     // meets none of this node's guard, authorizer, gate or cost scope.
-    let diverted = shared.router.diverted(method, (path, query), head, buf);
+    let diverted = match shared.router.diverted(method, (path, query), head, buf) {
+        Ok(diverted) => diverted,
+        Err(e) => return refuse(&mut resp, &e, wants_open, has_body),
+    };
     if diverted.is_none()
         && let Some(guard) = shared.router.guard()
     {

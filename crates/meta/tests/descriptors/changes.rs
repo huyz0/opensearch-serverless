@@ -424,3 +424,60 @@ fn a_name_no_stripe_holds_is_not_recorded() {
         );
     }
 }
+
+#[test]
+fn a_create_is_recorded_only_while_create_bumps_are_on() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for b in all() {
+        let on = Arc::new(AtomicBool::new(false));
+        let d = b
+            .descriptors(DeleteMode::Tombstone)
+            .record_changes_in(stripes(&b))
+            .bump_creates_while(Arc::clone(&on));
+        let s = stripes(&b);
+        let mut buf = vec![0u8; 4096];
+        let before = read(&s, "alpha");
+        let (_, sent) = counted(b.meter(), || {
+            d.create(&IndexRecord::new("alpha", "u", 1), NOW, &mut buf)
+                .unwrap()
+        });
+        assert_eq!(
+            read(&s, "alpha").generation,
+            0,
+            "off: a create is not recorded"
+        );
+        let plain = b
+            .descriptors(DeleteMode::Tombstone)
+            .record_changes_in(stripes(&b));
+        let (_, plain_sent) = counted(b.meter(), || {
+            plain
+                .create(&IndexRecord::new("gamma", "u", 1), NOW, &mut buf)
+                .unwrap()
+        });
+        assert_eq!(
+            sent, plain_sent,
+            "off: a create costs what it did {:?}",
+            b.kind
+        );
+        on.store(true, Ordering::Relaxed);
+        d.create(&IndexRecord::new("beta", "u", 1), NOW, &mut buf)
+            .unwrap();
+        let after = read(&s, "beta");
+        assert!(!after.unchanged_since("beta", before.epoch, before.generation));
+        // An alias create is recorded too.
+        let unaliased = read(&s, "gamma-alias");
+        d.create_alias(
+            &oss_format::AliasRecord::new("gamma-alias", &["beta"]),
+            NOW,
+            &mut buf,
+        )
+        .unwrap();
+        let aliased = read(&s, "gamma-alias");
+        assert!(!aliased.unchanged_since("gamma-alias", unaliased.epoch, unaliased.generation));
+        // A create the store refuses still answers its own refusal.
+        assert!(matches!(
+            d.create(&IndexRecord::new("beta", "u", 1), NOW, &mut buf),
+            Err(MetaError::AlreadyExists)
+        ));
+    }
+}
