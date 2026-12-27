@@ -7,6 +7,7 @@
 //! reads it. A cancel or a signal reaches the run only on the node running
 //! it: elsewhere it is refused, naming that node's role.
 
+mod fields;
 mod runner;
 mod start;
 
@@ -124,6 +125,19 @@ impl MigrationService {
             running: Arc::clone(&self.running),
             id: id.clone(),
         };
+        // Counted once the start is reserved, so a start refused for the
+        // running limit or an overlap opens no target shard.
+        match start::target_held(&self.role, &checked.target_info) {
+            Ok(0) => {}
+            Ok(held) => {
+                return Err(RestError::illegal_argument(format!(
+                    "target [{}] is not empty, it holds {held} documents: a migration copies \
+                     into an empty index; delete and create it again, or name another",
+                    checked.target
+                )));
+            }
+            Err(e) => return Err(unavailable(e)),
+        }
         let record = Record {
             id: id.clone(),
             source: checked.source.name.clone(),

@@ -128,7 +128,7 @@ fn a_refused_start_names_its_reason_and_writes_nothing() {
     for (body, reason) in [
         (
             r#"{"source":"src","target":"capped","query":{"term":{"tenant":"a"}}}"#,
-            "field [tenant] is mapped differently",
+            "field [tenant] has ignore_above in the target",
         ),
         (
             r#"{"source":"src","target":"full"}"#,
@@ -176,6 +176,77 @@ fn a_refused_start_names_its_reason_and_writes_nothing() {
     }
     let r = call(&node, "POST", "/_serverless/migrations/a%2Fb", Some("{}"));
     assert_eq!(r.status, 400, "{}", r.text());
+}
+
+/// A query field the index and `_source` could read differently is
+/// refused at the start, before anything is copied.
+#[test]
+fn a_query_field_the_count_could_read_differently_is_refused() {
+    let dir = TempDir::new("migration-fields");
+    let node = boot(dir.path());
+    let mapping = |extra: &str| {
+        format!(
+            r#"{{"mappings":{{"properties":{{
+                "title":{{"type":"keyword","fields":{{"raw":{{"type":"keyword"}}}}}},
+                "nest":{{"type":"nested","properties":{{"t":{{"type":"keyword"}}}}}},
+                "from":{{"type":"keyword","copy_to":"dest"}},
+                "dest":{{"type":"keyword"}},
+                "f":{{"type":"float"}},
+                "d":{{"type":"date"}},
+                "e":{{"type":"date","format":"epoch_second"}}{extra}}}}}}}"#
+        )
+    };
+    let made = call(
+        &node,
+        "PUT",
+        "/odd",
+        Some(&mapping(r#","k":{"type":"keyword"}"#)),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let made = call(
+        &node,
+        "PUT",
+        "/odd2",
+        Some(&mapping(
+            r#","k":{"type":"long"},"only":{"type":"keyword"}"#,
+        )),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    for (query, reason) in [
+        (r#"{"term":{"title.raw":"x"}}"#, "is a multi-field"),
+        (r#"{"term":{"nest.t":"x"}}"#, "inside a nested object"),
+        (r#"{"term":{"dest":"x"}}"#, "filled by copy_to"),
+        (r#"{"term":{"f":1}}"#, "a float"),
+        (r#"{"range":{"d":{"lte":"2024-01-31"}}}"#, "gte and lt only"),
+        (
+            r#"{"bool":{"filter":[{"term":{"d":"2024-01-31"}}]}}"#,
+            "not a term",
+        ),
+        (r#"{"term":{"only":"x"}}"#, "is not mapped in the source"),
+        (
+            r#"{"term":{"k":"x"}}"#,
+            "mapped differently in the source and the target",
+        ),
+    ] {
+        let body = format!(r#"{{"source":"odd","target":"odd2","query":{query}}}"#);
+        let r = call(&node, "POST", "/_serverless/migrations/f1", Some(&body));
+        assert_eq!(r.status, 400, "{query}: {}", r.text());
+        assert!(r.text().contains(reason), "{query}: {}", r.text());
+    }
+    // A query this node cannot count on the source is refused too.
+    let body = r#"{"source":"odd","target":"odd2","query":{"exists":{"field":"e"}}}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/f1", Some(body));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text().contains("could not be counted on the source"),
+        "{}",
+        r.text()
+    );
+    // A date range by gte and lt is taken.
+    let body = r#"{"source":"odd","target":"odd2","query":{"range":{"d":{"gte":"2024-01-01","lt":"2024-02-01"}}}}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/f2", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for(&node, "f2", "cut_over");
 }
 
 #[test]

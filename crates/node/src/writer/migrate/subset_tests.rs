@@ -166,3 +166,14 @@ fn only_date_math_is_refused_and_keywords_compare_booleans() {
     assert!(hit(r#"{"term":{"tenant":true}}"#, r#"{"tenant":true}"#));
     assert!(hit(r#"{"term":{"tenant":"true"}}"#, r#"{"tenant":true}"#));
 }
+
+#[test]
+fn a_number_in_a_date_field_is_read_through_its_formats() {
+    let secs = |field: &str| {
+        (field == "s").then(|| Kind::Date(Formats::parse("epoch_second").expect("formats")))
+    };
+    let q = q(r#"{"range":{"s":{"gte":"1700000000"}}}"#).expect("query");
+    // 1,700,000,000 seconds, not milliseconds: the index reads seconds.
+    assert!(q.matches(&doc(r#"{"s":1700000001}"#), &secs));
+    assert!(!q.matches(&doc(r#"{"s":1699999999}"#), &secs));
+}

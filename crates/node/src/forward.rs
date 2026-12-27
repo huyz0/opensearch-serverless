@@ -106,6 +106,10 @@ pub const HANDED_TIMEOUT: Duration = Duration::from_secs(1);
 /// The size a prepare request is encoded into at first: names and numbers.
 const PREPARE_HINT_BYTES: usize = 256;
 
+/// The size a migration's count request is expected to stay within: the
+/// shard's index name and uuid, and a flag.
+const COUNT_HINT_BYTES: usize = 256;
+
 thread_local! {
     static CAP: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
@@ -295,7 +299,7 @@ impl<L: Leases> BulkForwarder<L> {
             COUNT_ACTION,
             (&lease, address),
             self.timeout.min(wait),
-            PREPARE_HINT_BYTES,
+            COUNT_HINT_BYTES,
             |out| request.write(out),
         )?;
         CountResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)

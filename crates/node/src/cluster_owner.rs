@@ -238,8 +238,9 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         index: &IndexInfo,
         shard: u32,
         wait: std::time::Duration,
+        open: bool,
     ) -> Result<u64, String> {
-        self.ask_count(node, index, shard, wait)
+        self.ask_count(node, index, shard, wait, open)
     }
 
     fn prepare_remote(

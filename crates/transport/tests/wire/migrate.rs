@@ -39,6 +39,7 @@ fn a_count_request_round_trips() {
             index_uuid: "u2".into(),
             shard: 4,
         },
+        open: true,
     };
     let bytes = encode(|out| request.write(out));
     assert_eq!(read_whole(&bytes, CountRequest::read), request);

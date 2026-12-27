@@ -45,6 +45,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
         index: &IndexInfo,
         shard: u32,
         wait: std::time::Duration,
+        open: bool,
     ) -> Result<u64, String> {
         let number = i32::try_from(shard).map_err(|_| "a shard number past the wire's range")?;
         let request = CountRequest {
@@ -55,6 +56,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
                 index_uuid: index.uuid.clone(),
                 shard: number,
             },
+            open,
         };
         match self.send.count(node, &request, wait) {
             Ok(CountResponse::Counted(n)) => Ok(n),

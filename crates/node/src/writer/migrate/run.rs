@@ -205,7 +205,13 @@ impl WriterRole {
             // ALLOC: one handle a source shard.
             slots: converged.iter().map(|c| Arc::clone(&c.slot)).collect(),
             deadline: std::cell::Cell::new(Instant::now()),
+            failed: std::cell::RefCell::new(None),
         });
+        // The target's shards here stay open and unmoved while it is counted.
+        let _target = plan
+            .check
+            .as_ref()
+            .map(|c| self.splits.guards.migrating(&c.target.uuid));
         let fence_hooks: &dyn RunHooks = match &checked {
             Some(c) => c,
             None => hooks,
@@ -218,6 +224,9 @@ impl WriterRole {
             // The shards converged one after another, and a fence that held
             // too long read none of its tail: each catches up first.
             self.catch_up(plan, jobs, sink, converged)?;
+            // Opened and refreshed before the hold, so the hold's count
+            // opens nothing; a failure is said if every try fails.
+            let warmed = checked.as_ref().map_or(Ok(()), Checked::warm);
             // One deadline for every shard's hold, the cutover's check
             // included, taken before the first shard is held.
             let deadline = Instant::now()
@@ -226,7 +235,11 @@ impl WriterRole {
             if let Some(c) = &checked {
                 c.deadline.set(deadline);
             }
-            match self.fence_from(0, jobs, sink, converged, &guard, fence_hooks, deadline) {
+            let fenced = match warmed {
+                Ok(()) => self.fence_from(0, jobs, sink, converged, &guard, fence_hooks, deadline),
+                Err(_) => Ok(Fenced::TooLong),
+            };
+            match fenced {
                 Ok(Fenced::CutOver { .. }) => break,
                 Ok(Fenced::TooLong) => {}
                 Err(e) if e == HELD_TOO_LONG => {}
@@ -236,10 +249,17 @@ impl WriterRole {
             tries = tries.saturating_add(1);
             if tries >= plan.fence_tries {
                 // ALLOC: error path; one message.
-                return Err(format!(
-                    "the fence held the source's writes past {} ms on each of {tries} tries",
-                    plan.hold.as_millis()
-                ));
+                let why = checked.as_ref().and_then(Checked::last_failure).map_or_else(
+                    || {
+                        format!(
+                            "the fence held the source's writes past {} ms on each of {tries} tries",
+                            plan.hold.as_millis()
+                        )
+                    },
+                    // ALLOC: error path; one message.
+                    |e| format!("the check before the cutover could not count on each of {tries} tries: {e}"),
+                );
+                return Err(why);
             }
         }
         let (copied, tail) = totals(converged);

@@ -2,6 +2,9 @@
 //! it holds every source shard: the shard's live root documents after a
 //! refresh that publishes nothing.
 //!
+//! The count is cardinality only: it finds a lost or an extra document, not
+//! a changed one.
+//!
 //! The action exists only between Rust nodes; a Java node answers it with an
 //! unknown-action refusal, and the migration then fails rather than cut over
 //! unchecked.
@@ -13,13 +16,18 @@ use crate::stream::{Input, Output, TaskId};
 /// `internal:serverless/migrate/count`.
 pub const COUNT_ACTION: &str = "internal:serverless/migrate/count";
 
-/// The ask: one shard, with the index's uuid.
+/// The ask: one shard, with the index's uuid, and whether the holder may
+/// open it to count it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CountRequest {
     /// The parent task.
     pub parent: TaskId,
     /// The shard, with the index's uuid.
     pub shard: ShardRef,
+    /// Whether a shard that is not open may be opened to be counted;
+    /// without it, one that is not open is refused, so a count made while
+    /// a migration holds its source reads nothing from the store.
+    pub open: bool,
 }
 
 impl CountRequest {
@@ -30,7 +38,8 @@ impl CountRequest {
     /// [`WireError::TooLarge`] past the writer's limit.
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
         self.parent.write(out)?;
-        self.shard.write(out)
+        self.shard.write(out)?;
+        out.bool(self.open)
     }
 
     /// Reads the request.
@@ -42,7 +51,12 @@ impl CountRequest {
         const WHAT: &str = "a migration count request";
         let parent = TaskId::read(input)?;
         let shard = ShardRef::read(input, WHAT)?;
-        Ok(Self { parent, shard })
+        let open = input.bool(WHAT)?;
+        Ok(Self {
+            parent,
+            shard,
+            open,
+        })
     }
 }
 

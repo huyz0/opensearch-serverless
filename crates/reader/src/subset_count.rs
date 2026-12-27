@@ -51,6 +51,34 @@ impl MatchCount {
         })
     }
 
+    /// Builds the query over the mapping once, with no reader, so a query
+    /// this node cannot count is refused before anything is copied.
+    ///
+    /// # Errors
+    ///
+    /// The query does not build over the mapping.
+    pub fn check(&self) -> Result<(), String> {
+        let analyzer = Analyzer::standard(None);
+        to_lucene(&self.query, &self.context(&analyzer, 0))
+            .map(|_| ())
+            .map_err(|f| message(&f))
+    }
+
+    fn context<'a>(&'a self, analyzer: &'a Analyzer, max_doc: i32) -> QueryContext<'a> {
+        QueryContext {
+            mapping: &self.mapping,
+            analyzer,
+            max_doc,
+            knn: None,
+            pinned: None,
+            custom: None,
+            now_millis: None,
+            shard: None,
+            volatile: None,
+            unmapped: Unmapped::Refuse,
+        }
+    }
+
     /// The live root documents of `reader` the query matches: nested
     /// children are never counted.
     ///
@@ -59,21 +87,10 @@ impl MatchCount {
     /// The query does not build over the mapping, or the reader fails.
     pub fn count(&self, reader: &DirectoryReader) -> Result<u64, String> {
         let analyzer = Analyzer::standard(None);
-        let cx = QueryContext {
-            mapping: &self.mapping,
-            analyzer: &analyzer,
-            max_doc: reader.max_doc(),
-            knn: None,
-            pinned: None,
-            custom: None,
-            now_millis: None,
-            shard: None,
-            volatile: None,
-            unmapped: Unmapped::Refuse,
-        };
+        let cx = self.context(&analyzer, reader.max_doc());
         let built = to_lucene(&self.query, &cx).map_err(|f| message(&f))?;
         let built = skip_nested(built, &self.mapping);
-        // ALLOC: error path; one message.
+        // ALLOC: one open segment a segment of the reader; error path, one message.
         let mut opened = reader.open_segments().map_err(|e| e.to_string())?;
         if crate::search_query_fields::has_points(&built) {
             // ALLOC: error path; one message.
