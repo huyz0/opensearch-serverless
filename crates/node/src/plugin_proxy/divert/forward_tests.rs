@@ -7,7 +7,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::super::tests::{node, set_upstream};
+use super::super::tests::{node, set_upstream, set_upstream_with};
 
 /// What a stand-in stock node saw of one request: its bytes, and whether
 /// they made a whole request before the connection ended.
@@ -335,4 +335,106 @@ fn a_gzip_bulk_is_scanned_as_java_would_read_it() {
         "{text}"
     );
     assert!(!text.contains("other"), "{text}");
+}
+
+/// Sends `head` and the first `first` bytes of `body`, waits `pause`, then
+/// the rest, and reads until the node closes the connection.
+fn exchange_slowly(
+    addr: std::net::SocketAddr,
+    head: &str,
+    (body, first): (&str, usize),
+    pause: Duration,
+) -> String {
+    let mut socket = TcpStream::connect(addr).expect("connect");
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("timeout");
+    socket.write_all(head.as_bytes()).expect("head");
+    socket.write_all(&body.as_bytes()[..first]).expect("first");
+    socket.flush().expect("flush");
+    std::thread::sleep(pause);
+    // The node may already have answered and closed.
+    let _ = socket.write_all(&body.as_bytes()[first..]);
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = socket.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        got.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&got).into_owned()
+}
+
+/// The setting the deadline tests run under, and a pause well past it.
+const DEADLINE: &str = "2";
+const LATE: Duration = Duration::from_secs(3);
+
+#[test]
+fn a_forwarded_write_whose_body_ends_past_its_deadline_never_reaches_java_whole() {
+    let node = node();
+    let (origin, seen) = stock();
+    set_upstream_with(
+        &node,
+        &origin,
+        &[("serverless.stock.forward_write_seconds", DEADLINE)],
+    );
+    let body = "{\"index\":{\"_id\":\"1\"}}\n{\"a\":1}\n{\"index\":{\"_id\":\"2\"}}\n{\"a\":2}\n";
+    let head = bulk("/java-logs/_bulk", "application/x-ndjson", "", true);
+    let head = head.replace(
+        "Content-Length: 0",
+        &format!("Content-Length: {}", body.len()),
+    );
+    let answer = exchange_slowly(node.server.local_addr(), &head, (body, 32), LATE);
+    assert!(answer.starts_with("HTTP/1.1 504"), "{answer}");
+    assert!(answer.contains("forward_write_seconds"), "{answer}");
+    let sent = forwarded(&seen, 1);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(!sent[0].whole, "the bulk never ended at Java: {sent:?}");
+    let text = String::from_utf8_lossy(&sent[0].bytes);
+    assert!(
+        text.contains("{\"index\":{\"_id\":\"1\"}}"),
+        "it was cut short, not unsent: {text}"
+    );
+    // A document write is held to the same deadline.
+    let doc = "{\"a\":1}";
+    let head = format!(
+        "PUT /java-logs/_doc/1 HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        doc.len()
+    );
+    let answer = exchange_slowly(node.server.local_addr(), &head, (doc, 3), LATE);
+    assert!(answer.starts_with("HTTP/1.1 504"), "{answer}");
+    let sent = forwarded(&seen, 2);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(!sent[1].whole, "{sent:?}");
+    // Within the deadline the same write reaches Java whole.
+    let answer = exchange_slowly(
+        node.server.local_addr(),
+        &head,
+        (doc, 3),
+        Duration::from_millis(100),
+    );
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let sent = forwarded(&seen, 3);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[2].whole, "{sent:?}");
+}
+
+#[test]
+fn a_chunked_write_whose_terminator_comes_past_its_deadline_never_gets_it_to_java() {
+    let node = node();
+    let (origin, seen) = stock();
+    set_upstream_with(
+        &node,
+        &origin,
+        &[("serverless.stock.forward_write_seconds", DEADLINE)],
+    );
+    let head = "PUT /java-logs/_doc/1 HTTP/1.1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+    let body = "7\r\n{\"a\":1}\r\n0\r\n\r\n";
+    // Every byte of the document arrives in time; only the end is late.
+    let answer = exchange_slowly(node.server.local_addr(), head, (body, 12), LATE);
+    assert!(answer.starts_with("HTTP/1.1 504"), "{answer}");
+    let sent = forwarded(&seen, 1);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(!sent[0].whole, "no terminator reached Java: {sent:?}");
 }

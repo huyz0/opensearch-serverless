@@ -1,0 +1,152 @@
+//! The relay of an upstream's answer back to the client, whole or after
+//! the caller has looked at its first bytes.
+
+use std::io::{Read, Write};
+
+use oss_rest::{Length, Response, RestError};
+use ureq::http;
+
+use super::HOP_BY_HOP;
+
+/// Writes the upstream's answer to the client: its status and headers, then
+/// its body a chunk at a time.
+pub(crate) fn relay(
+    answer: http::Response<ureq::Body>,
+    resp: &mut Response<'_>,
+    chunk: &mut [u8],
+) -> Result<(), RestError> {
+    let (parts, body) = answer.into_parts();
+    relay_after(&parts, &[], body.into_reader(), resp, chunk)
+}
+
+/// An answer's head and its first bytes, read by the caller to look at it.
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
+pub(crate) struct Peeked {
+    pub(crate) parts: http::response::Parts,
+    /// Its first bytes: all of it when within the bound asked, else the
+    /// bound and one byte more.
+    pub(crate) read: Vec<u8>,
+    /// Whether that is all of it.
+    pub(crate) whole: bool,
+    rest: ureq::BodyReader<'static>,
+}
+
+/// Reads at most `most` bytes of `answer`'s body, to look at before it is
+/// relayed or dropped.
+///
+/// # Errors
+///
+/// The upstream failing mid-answer.
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
+pub(crate) fn peek(answer: http::Response<ureq::Body>, most: usize) -> Result<Peeked, RestError> {
+    let (parts, body) = answer.into_parts();
+    let mut rest = body.into_reader();
+    let limit = most.saturating_add(1);
+    // ALLOC: at most `most` bytes and one more, the caller's bound, reserved by it.
+    let mut read = vec![0u8; limit];
+    let mut len = 0;
+    while len < limit {
+        let n = rest.read(&mut read[len..]).map_err(RestError::from)?;
+        if n == 0 {
+            break;
+        }
+        len = len.saturating_add(n);
+    }
+    read.truncate(len);
+    let whole = len <= most;
+    Ok(Peeked {
+        parts,
+        read,
+        whole,
+        rest,
+    })
+}
+
+/// Relays an answer the caller has peeked at: its head, the bytes read,
+/// then the rest.
+///
+/// # Errors
+///
+/// As [`relay`].
+#[allow(
+    dead_code,
+    reason = "its one caller, the stock member's REST forward, is built only with that mode"
+)]
+pub(crate) fn relay_peeked(
+    peeked: Peeked,
+    resp: &mut Response<'_>,
+    chunk: &mut [u8],
+) -> Result<(), RestError> {
+    relay_after(&peeked.parts, &peeked.read, peeked.rest, resp, chunk)
+}
+
+fn relay_after(
+    parts: &http::response::Parts,
+    read: &[u8],
+    mut reader: impl Read,
+    resp: &mut Response<'_>,
+    chunk: &mut [u8],
+) -> Result<(), RestError> {
+    let mut content_type = None;
+    // ALLOC: one entry a header of the answer, bounded by the upstream's head limit.
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let named: Vec<String> = parts
+        .headers
+        .get_all("connection")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|t| t.trim().to_ascii_lowercase())
+        .collect();
+    for (name, value) in &parts.headers {
+        let lower = name.as_str();
+        let Ok(value) = value.to_str() else { continue };
+        if HOP_BY_HOP.contains(&lower)
+            || lower.starts_with("proxy-")
+            || named.iter().any(|n| n == lower)
+        {
+            continue;
+        }
+        if value.contains(['\r', '\n']) {
+            continue;
+        }
+        if lower == "content-type" {
+            content_type = Some(value.to_owned());
+        } else {
+            headers.push((lower.to_owned(), value.to_owned()));
+        }
+    }
+    let length = parts
+        .headers
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(Length::Chunked, Length::Known);
+    let slice: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    let mut out = resp.start(
+        parts.status.as_u16(),
+        content_type.as_deref(),
+        length,
+        &slice,
+    )?;
+    if !read.is_empty() {
+        out.write_all(read).map_err(RestError::from)?;
+    }
+    loop {
+        let n = reader.read(chunk).map_err(RestError::from)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&chunk[..n]).map_err(RestError::from)?;
+    }
+    out.finish()
+}

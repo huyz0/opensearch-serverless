@@ -3,13 +3,16 @@
 //! ways through one small buffer and drops the headers a hop must not pass
 //! on, or that would let a client speak for this node.
 
-use std::io::{self, Read, Write};
+use std::io;
+use std::time::Instant;
 
-use oss_rest::{Length, Request, Response, RestError};
+use oss_rest::Request;
 use ureq::http;
 
 #[path = "relay_agent.rs"]
 mod agent;
+#[path = "relay_answer.rs"]
+mod answer;
 #[path = "relay_body.rs"]
 mod body;
 pub(crate) use agent::agent;
@@ -18,6 +21,12 @@ pub(crate) use agent::agent;
     reason = "its one caller, the stock member's REST forward, is built only with that mode"
 )]
 pub(crate) use agent::agent_over;
+pub(crate) use answer::relay;
+#[allow(
+    unused_imports,
+    reason = "their one caller, the stock member's REST forward, is built only with that mode"
+)]
+pub(crate) use answer::{Peeked, peek, relay_peeked};
 use body::BodyReader;
 pub(crate) use body::Gate;
 
@@ -100,7 +109,39 @@ pub(crate) fn send_after(
     read: (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
 ) -> Result<Answer, Failed> {
-    send_through(agent, base, req, read, max_request_bytes, None)
+    send_through(agent, base, req, read, max_request_bytes, (None, None))
+}
+
+/// As [`send`], no byte of the body, nor its end, handed to the transport
+/// after `by`: past it the upstream connection is dropped before the body
+/// ends. The connect and each transport write are also capped at the time
+/// left at the start, a best effort only: a write the kernel took may
+/// still reach the upstream later, and a slow reader stretches a write
+/// made of several sends. Fails with [`Failed::Timeout`].
+///
+/// # Errors
+///
+/// As [`send`].
+#[allow(
+    dead_code,
+    reason = "its one caller, a route node's divert, is built only on a full node"
+)]
+pub(crate) fn send_by(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
+    declared: Option<u64>,
+    max_request_bytes: u64,
+    by: Instant,
+) -> Result<Answer, Failed> {
+    send_through(
+        agent,
+        base,
+        req,
+        (Vec::new(), declared),
+        max_request_bytes,
+        (None, Some(by)),
+    )
 }
 
 /// As [`send`], the body passed through `gate` as it streams: only what
@@ -108,7 +149,7 @@ pub(crate) fn send_after(
 /// connection is dropped before the body ends (no pooled connection, no
 /// chunked terminator), so the upstream never holds the whole body; the
 /// error is then unspecified, and the caller reads the refusal from its
-/// gate.
+/// gate. The body is bounded by `by` as in [`send_by`].
 ///
 /// # Errors
 ///
@@ -124,6 +165,7 @@ pub(crate) fn send_gated(
     declared: Option<u64>,
     max_request_bytes: u64,
     gate: &mut dyn Gate,
+    by: Instant,
 ) -> Result<Answer, Failed> {
     send_through(
         agent,
@@ -131,7 +173,7 @@ pub(crate) fn send_gated(
         req,
         (Vec::new(), declared),
         max_request_bytes,
-        Some(gate),
+        (Some(gate), Some(by)),
     )
 }
 
@@ -141,8 +183,15 @@ fn send_through(
     req: &mut Request<'_>,
     (read, declared): (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
-    gate: Option<&mut dyn Gate>,
+    (gate, by): (Option<&mut dyn Gate>, Option<Instant>),
 ) -> Result<Answer, Failed> {
+    let left = match by {
+        Some(by) => match by.checked_duration_since(Instant::now()) {
+            Some(left) if !left.is_zero() => Some(left),
+            _ => return Err(Failed::Timeout),
+        },
+        None => None,
+    };
     let mut builder = head(base, req, None)?;
     if let Some(n) = declared {
         builder = builder.header("content-length", n);
@@ -156,13 +205,28 @@ fn send_through(
         max_request_bytes.saturating_sub(held),
         read,
         gate,
+        by,
     );
-    let request = builder
+    let mut request = builder
         .body(ureq::SendBody::from_reader(&mut reader))
         .map_err(|e| Failed::Other(e.to_string()))?;
+    if let Some(left) = left {
+        request = agent
+            .configure_request(request)
+            .timeout_per_write(Some(left))
+            .timeout_connect(Some(
+                agent
+                    .config()
+                    .timeouts()
+                    .connect
+                    .map_or(left, |c| c.min(left)),
+            ))
+            .build();
+    }
     match agent.run(request) {
         Ok(answer) => Ok(answer),
         Err(_) if reader.over() => Err(Failed::TooLarge),
+        Err(_) if reader.late() => Err(Failed::Timeout),
         Err(e) => Err(classify(&e)),
     }
 }
@@ -289,149 +353,6 @@ fn classify(e: &ureq::Error) -> Failed {
         }
         other => Failed::Other(other.to_string()),
     }
-}
-
-/// Writes the upstream's answer to the client: its status and headers, then
-/// its body a chunk at a time.
-pub(crate) fn relay(
-    answer: http::Response<ureq::Body>,
-    resp: &mut Response<'_>,
-    chunk: &mut [u8],
-) -> Result<(), RestError> {
-    let (parts, body) = answer.into_parts();
-    relay_after(&parts, &[], body.into_reader(), resp, chunk)
-}
-
-/// An answer's head and its first bytes, read by the caller to look at it.
-#[allow(
-    dead_code,
-    reason = "its one caller, the stock member's REST forward, is built only with that mode"
-)]
-pub(crate) struct Peeked {
-    pub(crate) parts: http::response::Parts,
-    /// Its first bytes: all of it when within the bound asked, else the
-    /// bound and one byte more.
-    pub(crate) read: Vec<u8>,
-    /// Whether that is all of it.
-    pub(crate) whole: bool,
-    rest: ureq::BodyReader<'static>,
-}
-
-/// Reads at most `most` bytes of `answer`'s body, to look at before it is
-/// relayed or dropped.
-///
-/// # Errors
-///
-/// The upstream failing mid-answer.
-#[allow(
-    dead_code,
-    reason = "its one caller, the stock member's REST forward, is built only with that mode"
-)]
-pub(crate) fn peek(answer: http::Response<ureq::Body>, most: usize) -> Result<Peeked, RestError> {
-    let (parts, body) = answer.into_parts();
-    let mut rest = body.into_reader();
-    let limit = most.saturating_add(1);
-    // ALLOC: at most `most` bytes and one more, the caller's bound, reserved by it.
-    let mut read = vec![0u8; limit];
-    let mut len = 0;
-    while len < limit {
-        let n = rest.read(&mut read[len..]).map_err(RestError::from)?;
-        if n == 0 {
-            break;
-        }
-        len = len.saturating_add(n);
-    }
-    read.truncate(len);
-    let whole = len <= most;
-    Ok(Peeked {
-        parts,
-        read,
-        whole,
-        rest,
-    })
-}
-
-/// Relays an answer the caller has peeked at: its head, the bytes read,
-/// then the rest.
-///
-/// # Errors
-///
-/// As [`relay`].
-#[allow(
-    dead_code,
-    reason = "its one caller, the stock member's REST forward, is built only with that mode"
-)]
-pub(crate) fn relay_peeked(
-    peeked: Peeked,
-    resp: &mut Response<'_>,
-    chunk: &mut [u8],
-) -> Result<(), RestError> {
-    relay_after(&peeked.parts, &peeked.read, peeked.rest, resp, chunk)
-}
-
-fn relay_after(
-    parts: &http::response::Parts,
-    read: &[u8],
-    mut reader: impl Read,
-    resp: &mut Response<'_>,
-    chunk: &mut [u8],
-) -> Result<(), RestError> {
-    let mut content_type = None;
-    // ALLOC: one entry a header of the answer, bounded by the upstream's head limit.
-    let mut headers: Vec<(String, String)> = Vec::new();
-    let named: Vec<String> = parts
-        .headers
-        .get_all("connection")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(|t| t.trim().to_ascii_lowercase())
-        .collect();
-    for (name, value) in &parts.headers {
-        let lower = name.as_str();
-        let Ok(value) = value.to_str() else { continue };
-        if HOP_BY_HOP.contains(&lower)
-            || lower.starts_with("proxy-")
-            || named.iter().any(|n| n == lower)
-        {
-            continue;
-        }
-        if value.contains(['\r', '\n']) {
-            continue;
-        }
-        if lower == "content-type" {
-            content_type = Some(value.to_owned());
-        } else {
-            headers.push((lower.to_owned(), value.to_owned()));
-        }
-    }
-    let length = parts
-        .headers
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or(Length::Chunked, Length::Known);
-    let slice: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .collect();
-    let mut out = resp.start(
-        parts.status.as_u16(),
-        content_type.as_deref(),
-        length,
-        &slice,
-    )?;
-    if !read.is_empty() {
-        out.write_all(read).map_err(RestError::from)?;
-    }
-    loop {
-        let n = reader.read(chunk).map_err(RestError::from)?;
-        if n == 0 {
-            break;
-        }
-        out.write_all(&chunk[..n]).map_err(RestError::from)?;
-    }
-    out.finish()
 }
 
 /// `base`'s scheme and authority with `path` and `query`. The authority is

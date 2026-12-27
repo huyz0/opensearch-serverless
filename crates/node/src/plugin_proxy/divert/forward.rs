@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use oss_rest::{Exception, Request, Response, RestError};
 
@@ -24,6 +25,7 @@ impl Forward {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
+        let start = Instant::now();
         let origin = self
             .upstream
             .origin()
@@ -53,8 +55,12 @@ impl Forward {
         if written {
             refuse_pipeline(req)?;
         }
+        // A write's body is sent until this, never after.
+        let by = start
+            .checked_add(self.upstream.forward_write())
+            .unwrap_or(start);
         let answer = if written && is_bulk(req.raw_path()) {
-            match self.send_bulk(&origin, req, declared)? {
+            match self.send_bulk(&origin, req, declared, (start, by))? {
                 Ok(answer) => answer,
                 Err(why) => {
                     // The slot is given back before the client's body is
@@ -70,7 +76,12 @@ impl Forward {
         } else {
             // ALLOC: one chunk buffer a forwarded read, CHUNK bytes, reserved first.
             req.body().reserve(relay::CHUNK)?;
-            relay::send(&self.agent, &origin, req, declared, self.max_body).map_err(failed)?
+            if written {
+                relay::send_by(&self.agent, &origin, req, declared, self.max_body, by)
+            } else {
+                relay::send(&self.agent, &origin, req, declared, self.max_body)
+            }
+            .map_err(|e| late(e, written.then_some((start, by))))?
         };
         // ALLOC: the chunk reserved above.
         let mut chunk = vec![0u8; relay::CHUNK];
@@ -88,6 +99,7 @@ impl Forward {
         origin: &str,
         req: &mut Request<'_>,
         declared: Option<u64>,
+        (start, by): (Instant, Instant),
     ) -> Result<Result<relay::Answer, String>, RestError> {
         refuse_media(req)?;
         // ALLOC: one name, the request line's.
@@ -99,11 +111,19 @@ impl Forward {
         req.body()
             .reserve(relay::CHUNK.saturating_add(MAX_LINE.saturating_mul(2)))?;
         let mut scan = BulkScan::new(&index);
-        let sent = relay::send_gated(&self.agent, origin, req, declared, self.max_body, &mut scan);
+        let sent = relay::send_gated(
+            &self.agent,
+            origin,
+            req,
+            declared,
+            self.max_body,
+            &mut scan,
+            by,
+        );
         match (sent, scan.refused()) {
             // ALLOC: error path; one message.
             (_, Some(why)) => Ok(Err(why.to_owned())),
-            (sent, None) => sent.map(Ok).map_err(failed),
+            (sent, None) => sent.map(Ok).map_err(|e| late(e, Some((start, by)))),
         }
     }
 }
@@ -173,6 +193,27 @@ struct Held<'a>(&'a AtomicUsize);
 impl Drop for Held<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// What a relay failure of a write sent until `by` answers: a timeout
+/// past `by` is the body's deadline, logged, not the stock cluster's.
+fn late(e: Failed, by: Option<(Instant, Instant)>) -> RestError {
+    match (e, by) {
+        (Failed::Timeout, Some((start, by))) if Instant::now() >= by => {
+            oss_obs::info!(
+                "a forwarded write's body was cut short at its deadline",
+                elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+            );
+            RestError::exception(
+                504,
+                Exception::new(
+                    "stock_forward_timeout_exception",
+                    "the request body was not sent to the stock cluster within serverless.stock.forward_write_seconds",
+                ),
+            )
+        }
+        (e, _) => failed(e),
     }
 }
 

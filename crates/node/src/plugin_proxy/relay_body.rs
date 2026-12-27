@@ -2,6 +2,7 @@
 //! its limit, and passing it through a [`Gate`] when the caller gives one.
 
 use std::io::{self, Read};
+use std::time::Instant;
 
 /// What a relayed body passes through on its way out: it gives out only
 /// the bytes it has checked, and refuses the body by failing.
@@ -32,15 +33,23 @@ pub(super) struct BodyReader<'b, 'a, 'g> {
     gate: Option<&'g mut dyn Gate>,
     /// Whether the body's end went through the gate.
     ended: bool,
+    /// When the last byte may be given out, if ever.
+    by: Option<Instant>,
+    /// Whether the body was refused for going past `by`.
+    late: bool,
+    /// Whether its end was given out.
+    given_end: bool,
 }
 
 impl<'b, 'a, 'g> BodyReader<'b, 'a, 'g> {
-    /// A reader of `body`, at most `left` bytes of it, `carry` first.
+    /// A reader of `body`, at most `left` bytes of it, `carry` first, none
+    /// of it, nor its end, given out after `by`.
     pub(super) fn new(
         body: &'b mut oss_rest::Body<'a>,
         left: u64,
         carry: Vec<u8>,
         gate: Option<&'g mut dyn Gate>,
+        by: Option<Instant>,
     ) -> Self {
         Self {
             body,
@@ -49,7 +58,15 @@ impl<'b, 'a, 'g> BodyReader<'b, 'a, 'g> {
             carry,
             gate,
             ended: false,
+            by,
+            late: false,
+            given_end: false,
         }
+    }
+
+    /// Whether the body was refused for going past its deadline.
+    pub(super) fn late(&self) -> bool {
+        self.late
     }
 
     /// Whether the body went past its limit.
@@ -91,10 +108,23 @@ impl<'b, 'a, 'g> BodyReader<'b, 'a, 'g> {
 
 impl Read for BodyReader<'_, '_, '_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.given_end {
+            return Ok(0);
+        }
         self.fill()?;
+        // Checked after the client's bytes arrive and before any is given
+        // out, the end included: a body that ends late never ends.
+        if self.by.is_some_and(|by| Instant::now() >= by) {
+            self.late = true;
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the request body went past its deadline",
+            ));
+        }
         let n = self.carry.len().min(out.len());
         out[..n].copy_from_slice(&self.carry[..n]);
         self.carry.drain(..n);
+        self.given_end = self.ended && self.carry.is_empty();
         Ok(n)
     }
 }

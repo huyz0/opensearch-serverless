@@ -220,7 +220,8 @@ src/security_setting.rs	new		serverless.security.enabled
 src/writer/tenancy.rs	new		the billing settings of an index in its descriptor: bucket group, cost tier and cost budget, read when a writer opens a shard of it
 src/plugin_proxy.rs	new		the proxy of requests for plugins not ported to a Java node (ADR 0046); the Java shell runs those plugins itself
 src/plugin_proxy/relay.rs	new		the HTTP relay of a request to a Java node and its answer back, shared by the plugin proxy and the stock member's forwarding
-src/plugin_proxy/relay_body.rs	new		a relayed request body as a reader, bounded, through a caller's gate
+src/plugin_proxy/relay_body.rs	new		a relayed request body as a reader, bounded, through a caller's gate, by a deadline
+src/plugin_proxy/relay_answer.rs	new		the relay of an upstream's answer back to the client, whole or after a peek
 src/plugin_proxy/relay_agent.rs	new		the HTTP agent a relay sends with, over plain TCP or a TLS connector of the caller's
 src/plugin_proxy/divert/mod.rs	new		a route node's divert of reads of names its catalog does not hold, and writes to such names the stock cluster holds, to the stock cluster (ADR 0218 section 9); the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/bulk_scan.rs	new		the check of a forwarded bulk's action lines as they stream: no other index, no pipeline
