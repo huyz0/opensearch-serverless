@@ -36,9 +36,9 @@ impl Holdings {
     /// on disk, before the record is shared and before it confirms
     /// anything: takes the summary over (AC-10: one read, one swap), reads
     /// once each chunk it marks, or every chunk when it is not trusted,
-    /// [`PARALLEL`](super::each::PARALLEL) at a time (no listing; a chunk
+    /// 16 at a time (no listing; a chunk
     /// already read by an earlier call is not read again), deletes each
-    /// chunk read empty that holds no held shard, and writes each chunk whose set
+    /// chunk another process wrote naming nothing, and writes each chunk whose set
     /// differs, or that names a shard and an earlier process wrote, so that
     /// process can no longer change it. A process that crashed between
     /// dropping a copy and recording it, or between keeping one and
