@@ -23,12 +23,17 @@ use super::{Member, copy, held, hybrid, member, write};
 
 /// `state` with a close's block on `logs`, of `uuid`.
 fn blocked(state: &ClusterState, uuid: &str) -> ClusterState {
+    blocked_by(state, INDEX_CLOSED_BLOCK_ID, Some(uuid), &[1, 3])
+}
+
+/// `state` with block `id` on `logs`, of `uuid`.
+fn blocked_by(state: &ClusterState, id: i32, uuid: Option<&str>, levels: &[i32]) -> ClusterState {
     let mut state = state.clone();
     let block = ClusterBlock {
-        id: INDEX_CLOSED_BLOCK_ID,
-        uuid: Some(uuid.to_owned()),
-        description: "index preparing to close".to_owned(),
-        levels: vec![1],
+        id,
+        uuid: uuid.map(str::to_owned),
+        description: "a test's block".to_owned(),
+        levels: levels.to_vec(),
         retryable: false,
         disable_state_persistence: false,
         status: "FORBIDDEN".to_owned(),
@@ -97,6 +102,8 @@ fn ask(state: &ClusterState, uuid: &str, phase1: bool) -> CloseAsk {
         block_id: INDEX_CLOSED_BLOCK_ID,
         block_uuid: Some(uuid.to_owned()),
         phase1,
+        closing: true,
+        writes: true,
     }
 }
 
@@ -402,4 +409,83 @@ fn a_copy_held_open_is_closed_and_opened_again_when_its_index_closes_and_opens()
     assert!(apply(&shut(33)).is_empty());
     // Opened again, still the same allocation id.
     assert_eq!(apply(&open(34)), ["close", "open closed=false a0"]);
+}
+
+#[test]
+fn an_index_block_is_verified_under_its_own_uuid_and_publishes_every_write() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = closer(member(&store, "member-1"));
+    one.engine.open(&state, &copy(&state, true)).unwrap();
+    one.apply(&state);
+    assert!(write(&one.writers, "a").failure.is_none());
+    let ask = CloseAsk {
+        block_id: 8,
+        phase1: false,
+        closing: false,
+        writes: true,
+        ..ask(&state, "this block", false)
+    };
+    // The block not applied, or another of its uuid: refused, by name.
+    for applied in [
+        state.clone(),
+        blocked_by(&state, 8, Some("another"), &[1, 3]),
+    ] {
+        one.apply(&applied);
+        let refused = one.engine.verify_close(&ask).unwrap_err();
+        assert!(
+            refused
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("must be blocked by [8] before verifying the block"),
+            "{refused:?}"
+        );
+    }
+    one.apply(&blocked_by(&state, 8, Some("this block"), &[1, 3]));
+    let puts = store.meter().count(S3Op::Put);
+    one.engine.verify_close(&ask).unwrap();
+    assert!(
+        store.meter().count(S3Op::Put) > puts,
+        "the verify publishes the acknowledged write"
+    );
+    assert!(
+        held(&one.writers, &state),
+        "verified, the primary stays held"
+    );
+}
+
+#[test]
+fn a_write_is_refused_under_the_write_and_read_only_blocks_however_set() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let state = hybrid();
+    let one = closer(member(&store, "member-1"));
+    one.engine.open(&state, &copy(&state, true)).unwrap();
+    one.apply(&state);
+    bulk(&one.engine, "a").unwrap();
+    // The API block's uuid while it verifies, none once set, or set by
+    // the index setting; read_only and read_only_allow_delete too.
+    for (id, uuid) in [(8, Some("verifying")), (8, None), (5, None), (12, None)] {
+        one.apply(&blocked_by(&state, id, uuid, &[1, 3]));
+        let refused = bulk(&one.engine, "b").unwrap_err();
+        assert!(refused.contains(&format!("blocked by [{id}]")), "{refused}");
+    }
+    // A cluster-wide read-only block refuses too.
+    let mut global = state.clone();
+    global.blocks.global = Set::from_vec(vec![ClusterBlock {
+        id: 6,
+        uuid: None,
+        description: "cluster read-only (api)".to_owned(),
+        levels: vec![1, 3],
+        retryable: false,
+        disable_state_persistence: false,
+        status: "FORBIDDEN".to_owned(),
+        allow_release_resources: false,
+    }]);
+    one.apply(&global);
+    let refused = bulk(&one.engine, "b").unwrap_err();
+    assert!(refused.contains("blocked by [6]"), "{refused}");
+    // A read block (7) leaves writes alone.
+    one.apply(&blocked_by(&state, 7, None, &[0]));
+    bulk(&one.engine, "c").unwrap();
 }

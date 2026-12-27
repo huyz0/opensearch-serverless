@@ -20,6 +20,7 @@
 
 pub(crate) mod aggs;
 mod aggs_tree;
+mod block;
 mod broadcast;
 mod close;
 pub(crate) mod cluster_growth;
@@ -302,7 +303,7 @@ impl Shards for NoShards {
 
 /// The actions [`add`] serves, by name.
 #[cfg(test)]
-pub(crate) const ACTIONS: [&str; 13] = [
+pub(crate) const ACTIONS: [&str; 14] = [
     BULK_SHARD,
     BULK_SHARD_PRIMARY,
     BULK_SHARD_REPLICA,
@@ -315,6 +316,7 @@ pub(crate) const ACTIONS: [&str; 13] = [
     broadcast::REFRESH_SHARD,
     broadcast::FLUSH_SHARD,
     close::CLOSE_SHARD,
+    block::BLOCK_SHARD,
     stats::STATS_NODE,
 ];
 
@@ -373,6 +375,10 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Memb
     handlers.insert(
         close::CLOSE_SHARD.to_owned(),
         Arc::new(close::Close::new(Arc::clone(&shards))),
+    );
+    handlers.insert(
+        block::BLOCK_SHARD.to_owned(),
+        Arc::new(block::Block::new(Arc::clone(&shards))),
     );
     handlers.insert(
         stats::STATS_NODE.to_owned(),

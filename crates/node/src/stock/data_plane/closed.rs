@@ -20,13 +20,19 @@
 //! operation permit: a write counted after the block was applied finds
 //! the block and is refused, so none is acknowledged after the verify.
 //!
+//! An index block (`PUT /<index>/_block/write`) is verified the same way:
+//! `indices:admin/block/add[s]` is a verify pass under the block's own
+//! uuid, and writes are refused under the write and read-only API blocks
+//! as under a close's, so a verified write block leaves every acknowledged
+//! write in the published commit.
+//!
 //! A closed index's copies are routed again, each reported started: a
 //! Java data node opens them on a `NoOpEngine`, which takes no write and
 //! answers no search. Here a closed copy opens nothing, so its writer's
 //! head stays given back (the open copy's close gave it back), and the
 //! copy reopens from the bucket like any other when the index opens.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -43,10 +49,21 @@ use super::plan::Assigned;
 
 /// `MetadataIndexStateService.INDEX_CLOSED_BLOCK_ID`: the id of the block
 /// a close puts on an index, before it closes and after.
+#[cfg(test)]
 pub(crate) const INDEX_CLOSED_BLOCK_ID: i32 = 4;
 
+/// `ClusterBlockLevel.WRITE`'s id: a block at this level refuses writes,
+/// as a Java primary refuses them (`TransportWriteAction` checks the
+/// index's and the cluster's blocks at this level): a close's (4), the
+/// API blocks `read_only` (5), `write` (8), `read_only_allow_delete` (12)
+/// and the like, however they were set, and a cluster-wide read-only.
+/// Here a write that raced the block's apply is refused too, so once a
+/// block is verified no write is acknowledged after it.
+pub(crate) const WRITE_LEVEL: i32 = 1;
+
 /// How long the verify pass waits for the writes in flight, on the close
-/// lane's thread: Java's `ReplicationRequest` default timeout is a minute.
+/// lane's thread: within a block's request timeout (its `ackTimeout`, 30 s
+/// by default) and a close's (a minute).
 const DRAIN: Duration = Duration::from_secs(30);
 
 /// The state this member applied last, if any.
@@ -65,48 +82,71 @@ pub(crate) struct Closing {
     flight: InFlight,
 }
 
-/// The writes in flight, by index name.
+/// The writes in flight, by index name, each with a ticket in the order
+/// it entered: a verify waits only for the writes that entered before it,
+/// so writes refused after the block cannot starve it.
 #[derive(Default)]
 struct InFlight {
-    counts: Mutex<HashMap<String, usize>>,
+    state: Mutex<Tickets>,
     idle: Condvar,
+}
+
+#[derive(Default)]
+struct Tickets {
+    next: u64,
+    by_index: HashMap<String, BTreeSet<u64>>,
 }
 
 /// One write counted in flight until it is dropped.
 struct Flying<'a> {
     flight: &'a InFlight,
     index: &'a str,
+    ticket: u64,
 }
 
 impl InFlight {
     fn enter<'a>(&'a self, index: &'a str) -> Flying<'a> {
-        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-        match counts.get_mut(index) {
-            Some(count) => *count = count.saturating_add(1),
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let ticket = state.next;
+        state.next = state.next.saturating_add(1);
+        match state.by_index.get_mut(index) {
+            Some(tickets) => {
+                // ALLOC: one ticket while a write is in flight.
+                tickets.insert(ticket);
+            }
             None => {
                 // ALLOC: the index name, while a write of it is in flight.
-                counts.insert(index.to_owned(), 1);
+                state
+                    .by_index
+                    .insert(index.to_owned(), BTreeSet::from([ticket]));
             }
         }
         Flying {
             flight: self,
             index,
+            ticket,
         }
     }
 
-    /// Waits until no write of `index` is in flight, at most `bound`:
-    /// whether none is.
+    /// Waits until no write of `index` that entered before now is in
+    /// flight, at most `bound`: whether none is.
     fn wait_idle(&self, index: &str, bound: Duration) -> bool {
         let until = Instant::now().checked_add(bound);
-        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-        while counts.contains_key(index) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = state.next;
+        while state
+            .by_index
+            .get(index)
+            .and_then(|tickets| tickets.first())
+            .is_some_and(|first| *first < before)
+        {
             let left = until.map_or(bound, |u| u.saturating_duration_since(Instant::now()));
             if left.is_zero() {
                 return false;
             }
-            counts = self
+            state = self
                 .idle
-                .wait_timeout(counts, left)
+                .wait_timeout(state, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -116,18 +156,18 @@ impl InFlight {
 
 impl Drop for Flying<'_> {
     fn drop(&mut self) {
-        let mut counts = self
+        let mut state = self
             .flight
-            .counts
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = counts.get_mut(self.index) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                counts.remove(self.index);
-                self.flight.idle.notify_all();
+        if let Some(tickets) = state.by_index.get_mut(self.index) {
+            tickets.remove(&self.ticket);
+            if tickets.is_empty() {
+                state.by_index.remove(self.index);
             }
         }
+        self.flight.idle.notify_all();
     }
 }
 
@@ -161,6 +201,19 @@ impl Closing {
                     .any(|block| block.id == id && uuid.is_none_or(|u| block.uuid.as_deref() == u))
             })
         })
+    }
+
+    /// The id of a block the applied state holds on `index`, or on the
+    /// whole cluster, at the write level, if any.
+    fn write_blocked(&self, index: &str) -> Option<i32> {
+        let state = (self.applied)()?;
+        let on_index = state.blocks.indices.get(index).map(|set| set.as_slice());
+        on_index
+            .into_iter()
+            .flatten()
+            .chain(state.blocks.global.as_slice())
+            .find(|block| block.levels.contains(&WRITE_LEVEL))
+            .map(|block| block.id)
     }
 }
 
@@ -218,11 +271,10 @@ impl Engine for Closing {
         // ALLOC: the index name, once a bulk.
         let index = request.index.clone();
         let _flying = self.flight.enter(&index);
-        if self.blocked(&index, INDEX_CLOSED_BLOCK_ID, None) {
+        if let Some(id) = self.write_blocked(&index) {
             // ALLOC: one message per refused request.
             return Err(refuse::retry_after_next_state(format!(
-                "index [{}] is blocked by [{INDEX_CLOSED_BLOCK_ID}]: it is closing or closed",
-                index
+                "index [{index}] is blocked by [{id}]: it takes no writes"
             )));
         }
         self.inner.bulk(request)
@@ -247,20 +299,33 @@ impl Engine for Closing {
             ask.block_id,
             Some(ask.block_uuid.as_deref()),
         ) {
+            let before = if ask.closing {
+                "closing"
+            } else {
+                "verifying the block"
+            };
             // ALLOC: one message per refused request.
             return Err(refuse::illegal_state(format!(
-                "Index shard [{}][{}] must be blocked by [{}] before closing",
+                "Index shard [{}][{}] must be blocked by [{}] before {before}",
                 shard.index.name, shard.id, ask.block_id
             )));
         }
-        if ask.phase1 {
-            // Every write acknowledged here is already durable.
+        if ask.phase1 || !ask.writes {
+            // Every write acknowledged here is already durable, and a
+            // block that takes writes away is the only one whose verify
+            // must leave them all published (Java takes the operation
+            // permits for any block).
             return Ok(());
         }
+        let what = if ask.closing {
+            "close"
+        } else {
+            "verify its block"
+        };
         if !self.flight.wait_idle(&shard.index.name, DRAIN) {
             // ALLOC: one message per refused request.
             return Err(refuse::illegal_state(format!(
-                "index shard [{}][{}] cannot close: writes still in flight after {} s",
+                "index shard [{}][{}] cannot {what}: writes still in flight after {} s",
                 shard.index.name,
                 shard.id,
                 DRAIN.as_secs()
@@ -270,7 +335,7 @@ impl Engine for Closing {
         (self.publish)(&shard.index.uuid, number).map_err(|why| {
             // ALLOC: one message per refused request.
             refuse::illegal_state(format!(
-                "index shard [{}][{}] cannot close: {why}",
+                "index shard [{}][{}] cannot {what}: {why}",
                 shard.index.name, shard.id
             ))
         })
