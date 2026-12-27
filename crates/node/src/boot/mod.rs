@@ -165,7 +165,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Duration::ZERO
     };
     let inherited = leases::epochs(config, &membership, patience)?;
-    let first_epoch = support::next_epoch(&inherited);
+    let first_epoch = support::next_epoch(&inherited, clock.now_millis());
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
     let catalog = || {

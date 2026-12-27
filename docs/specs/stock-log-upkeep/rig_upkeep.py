@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A member restarted after writes keeps no earlier process's write-log
-epoch in its lease once its shards publish (docs/specs/stock-log-upkeep,
-AC-6).
+epoch in its lease once its shards publish, and never numbers an epoch
+below one used (docs/specs/stock-log-upkeep, AC-6).
 
   rig_upkeep.py [--binary target/debug/oss-node] [--restarts 3]
 
@@ -9,11 +9,12 @@ Needs a rig of 3 nodes that is up (`scripts/stock-rig/rig.py up --nodes 3`)
 and the node binary built with the `stock` feature. Two members share one fs
 bucket. Each round writes to one hybrid index through Java, then stops and
 starts both members; the lease must name an earlier process's epoch right
-after a restart, and at most the emptied highest once the pass settles them
-(its first look is a minute after the start, a later one ten minutes after
-one that waited). An idle restart after that must not number epochs below
-the highest used, and the index must count every document at the end. The members are stopped at the
-end; `rig.py down` stops the rest.
+after a restart, and none once the pass settles them (its first look is a
+minute after the start, a later one ten minutes after one that waited).
+After a restart with nothing left to inherit, a write must open an epoch
+numbered above every one used before, and the index must count every
+document at the end. The members are stopped at the end; `rig.py down`
+stops the rest.
 """
 import argparse
 import atexit
@@ -68,6 +69,7 @@ def run(binary, restarts, log_dir):
     rig_delete.make(INDEX, 100)
     total = 100
     most = 0
+    used = {name: 0 for name in MEMBERS}
     for round_ in range(restarts):
         write(total, 100)
         total += 100
@@ -82,26 +84,31 @@ def run(binary, restarts, log_dir):
             fail(f"{INDEX} {status} after restart {round_ + 1}")
         named = {name: epochs(root, name) for name in MEMBERS}
         most = max(most, *(len(e) for e in named.values()))
+        used = {n: max([used[n], *named[n]]) for n in MEMBERS}
         step(f"restart {round_ + 1}: leases name {named}")
     if most < 2:
         fail("no restart left an earlier process's epoch in a lease")
     start = time.monotonic()
-    wait("each lease naming one epoch at most, the emptied highest",
-         lambda: all(len(epochs(root, name)) <= 1 for name in MEMBERS), 15 * 60)
-    step(f"settled {int(time.monotonic() - start)} s after the last restart: "
-         f"{ {name: epochs(root, name) for name in MEMBERS} }")
-    highest = {name: max(epochs(root, name), default=0) for name in MEMBERS}
+    wait("each lease naming no epoch",
+         lambda: all(not epochs(root, name) for name in MEMBERS), 15 * 60)
+    step(f"settled {int(time.monotonic() - start)} s after the last restart")
     for m in members.values():
         m.stop()
     wait("both members gone", lambda: not any(n in nodes() for n in MEMBERS), 60)
     for name, p in MEMBERS.items():
         members[name] = Member(binary, name, p, root, log_dir)
     wait("both members back", lambda: all(n in nodes() for n in MEMBERS), 60)
-    time.sleep(90)
-    again = {name: epochs(root, name) for name in MEMBERS}
-    if any(max(again[n], default=0) < highest[n] for n in MEMBERS):
-        fail(f"epoch numbering went back: {highest} then {again}")
-    step(f"restarted idle: leases name {again}, never below {highest}")
+    status, _ = rig_delete.health(INDEX, "green", 120)
+    if status != "green":
+        fail(f"{INDEX} {status} after the restart with nothing inherited")
+    write(total, 100)
+    total += 100
+    opened = {name: epochs(root, name) for name in MEMBERS}
+    if not any(opened.values()):
+        fail("no member opened an epoch for the last write")
+    if any(e <= used[n] for n in MEMBERS for e in opened[n]):
+        fail(f"an epoch number went back: used {used}, then {opened}")
+    step(f"after a restart with nothing inherited: {opened}, above {used}")
     count = call("GET", f"/{INDEX}/_count")
     if count.get("count") != total:
         fail(f"{INDEX} counts {count}, wrote {total}")

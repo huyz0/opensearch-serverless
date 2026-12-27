@@ -33,9 +33,10 @@ const EVERY: Duration = Duration::from_secs(60);
 /// the longest; each doubles the last.
 const FIRST_WAIT: Duration = Duration::from_secs(600);
 const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
-/// Inherited epochs past which a warning is logged: about three quarters
-/// of what a lease of `MAX_LEASE_BYTES` holds beside a member's fields.
-const WARN_EPOCHS: usize = 24;
+/// Inherited epochs past which a warning is logged: at most three quarters
+/// of what a lease of `MAX_LEASE_BYTES` holds beside a member's fields, with
+/// epoch numbers taken from the clock (pinned by a test).
+pub(crate) const WARN_EPOCHS: usize = 20;
 
 /// Slots `from..to` of one epoch: (epoch, from, to).
 type Range = (u64, u64, u64);
@@ -55,9 +56,6 @@ struct Upkeep {
     due: Option<Instant>,
     wait: Option<Duration>,
     owed: Option<Owed>,
-    /// The emptied epoch this process left named so numbering stays above
-    /// it: not judged again.
-    marker: Option<NodeLogEpoch>,
 }
 
 /// The pass: its reads and the member's lease keeper.
@@ -137,8 +135,7 @@ impl LogUpkeep {
             return;
         }
         let inherited = self.keeper.inherited();
-        let only_marker = upkeep.marker.is_some_and(|m| inherited == [m]);
-        if inherited.is_empty() || only_marker || upkeep.due.is_some_and(|due| now < due) {
+        if inherited.is_empty() || upkeep.due.is_some_and(|due| now < due) {
             return;
         }
         if inherited.len() >= WARN_EPOCHS {
@@ -150,9 +147,7 @@ impl LogUpkeep {
         let gone = |uuid: &str| deleted(&state, uuid);
         match self.judge(&inherited, &gone) {
             Ok(Some(ranges)) => {
-                let marker = emptied(&ranges);
-                let after = self.keeper.forget_inherited(&inherited, marker);
-                upkeep.marker = marker;
+                let after = self.keeper.forget_inherited(&inherited);
                 upkeep.owed = Some(Owed { after, ranges });
                 upkeep.due = None;
                 upkeep.wait = None;
@@ -232,21 +227,6 @@ impl LogUpkeep {
         }
         None
     }
-}
-
-/// The highest of the epochs whose slots `ranges` are, named with nothing
-/// left in it: from past the last slot deleted. The next process numbers
-/// its epochs above the highest its lease names, so dropping them all would
-/// let it reuse a number whose slots a fence or a slot below the trim point
-/// still holds.
-fn emptied(ranges: &[Range]) -> Option<NodeLogEpoch> {
-    let &(epoch, _, to) = ranges.iter().max_by_key(|r| r.0)?;
-    let past = i64::try_from(to).unwrap_or(i64::MAX);
-    Some(NodeLogEpoch {
-        epoch: i64::try_from(epoch).unwrap_or(i64::MAX),
-        trim: past,
-        landed: past,
-    })
 }
 
 /// This member's earlier processes' epochs, fenced.

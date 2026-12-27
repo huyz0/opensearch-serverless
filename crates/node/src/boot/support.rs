@@ -63,9 +63,17 @@ pub(crate) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootE
         .map_err(|e| BootError::Config(format!("store: {e}")))
 }
 
-pub(crate) fn next_epoch(epochs: &[NodeLogEpoch]) -> u64 {
+/// A process's first write-log epoch: above every epoch its lease names and
+/// no lower than the clock in milliseconds, so no number is used twice once
+/// a lease forgot its epochs or was pruned (a leftover blob at a reused
+/// number reads as a taken slot, and a successor could fence above it and
+/// miss writes below). A process uses at most one number a millisecond, so
+/// a clash needs this clock behind by more than the earlier process lived
+/// plus the gap since.
+pub(crate) fn next_epoch(epochs: &[NodeLogEpoch], clock_millis: i64) -> u64 {
     let highest = epochs.iter().map(|e| e.epoch).max().unwrap_or(0);
-    u64::try_from(highest).unwrap_or(0).saturating_add(1)
+    let above = u64::try_from(highest).unwrap_or(0).saturating_add(1);
+    above.max(u64::try_from(clock_millis).unwrap_or(0))
 }
 
 /// The write-log epochs the lease register of `node_id` names; none when
@@ -485,3 +493,7 @@ fn node_io(
         }
     }))
 }
+
+#[cfg(test)]
+#[path = "support_tests.rs"]
+mod tests;

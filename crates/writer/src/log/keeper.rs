@@ -127,16 +127,13 @@ impl LeaseKeeper {
     }
 
     /// Stops naming the inherited epochs numbered as in `epochs` in every
-    /// later lease, naming `keep` in their place when given, and answers how
-    /// many lease writes had landed by then: once [`Self::landed`] passes
-    /// it, a lease without them has landed and their slots may go. `keep`
-    /// is how the highest epoch stays named, emptied, so a later process of
-    /// the node still numbers its epochs above it.
-    pub fn forget_inherited(&self, epochs: &[NodeLogEpoch], keep: Option<NodeLogEpoch>) -> u64 {
+    /// later lease, and answers how many lease writes had landed by then:
+    /// once [`Self::landed`] passes it, a lease without them has landed and
+    /// their slots may go.
+    pub fn forget_inherited(&self, epochs: &[NodeLogEpoch]) -> u64 {
         let mut trim = self.lock();
         trim.inherited
             .retain(|kept| !epochs.iter().any(|gone| gone.epoch == kept.epoch));
-        trim.inherited.extend(keep);
         trim.landed
     }
 
