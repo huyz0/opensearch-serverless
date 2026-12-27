@@ -47,7 +47,8 @@ pub struct StockPass {
     /// its lease lapses, so no pass runs meanwhile; deleting nothing is the
     /// safe side.
     pub gate: Box<dyn Fn() -> bool + Send + Sync>,
-    /// What else holds an incarnation: the stock snapshots in progress.
+    /// What else holds an incarnation: the stock snapshots and releases in
+    /// progress.
     pub holds: Arc<dyn IndexHolds + Send + Sync>,
 }
 

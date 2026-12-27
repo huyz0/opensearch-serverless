@@ -141,6 +141,12 @@ pub(crate) fn marked(settings: &Settings) -> Result<Option<Storage>, MarkerError
 /// version and tells every node to read the new record.
 pub(crate) const RECORD_KEY: &str = "index.routing.allocation.exclude.oss_settings_record";
 
+/// The index setting a release in progress marks its index with,
+/// `<index uuid>:<release id>`: while an index carries it, a member collects
+/// none of its packs. No node carries the attribute it names, so it moves
+/// no shard. A create may not set it.
+pub(crate) const RELEASE_MARK: &str = "index.routing.allocation.exclude.oss_release";
+
 /// A create's settings, split for a stock cluster: what the Java manager is
 /// sent, and the record its creator writes first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -179,7 +185,7 @@ pub(crate) fn create_settings(
             // ALLOC: one key of a create's settings, once a create.
             format!("index.{key}")
         };
-        if key.starts_with(MARKER_PREFIX) || key == RECORD_KEY {
+        if key.starts_with(MARKER_PREFIX) || key == RECORD_KEY || key == RELEASE_MARK {
             return Err(MarkerError::MarkerInCreate(key));
         }
         if key == STORAGE_MODE_KEY {
