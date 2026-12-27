@@ -31,6 +31,7 @@ mod each;
 pub mod pending;
 mod prune;
 mod reconcile;
+mod summary;
 
 pub use clear::Cleared;
 
@@ -109,7 +110,13 @@ pub struct Holdings {
     base: String,
     node: String,
     ephemeral: String,
+    /// The process whose record this one took over, when the claim knows
+    /// it: the summary it left is trusted only then.
+    previous: Option<String>,
     chunks: Mutex<HashMap<usize, Chunk>>,
+    /// The summary register once this process has taken it over; locked
+    /// after `chunks` when both are held.
+    summary: Mutex<Option<summary::Mine>>,
 }
 
 impl Holdings {
@@ -139,7 +146,9 @@ impl Holdings {
         for _ in 0..ATTEMPTS {
             let (generation, owner) = read_owner(&*state, &key)?;
             if owner.as_deref() == Some(ephemeral) {
-                return Ok(Self::new(state, base, node, ephemeral));
+                // Claimed already (or a swap whose answer was lost): whom
+                // it took over from is not known.
+                return Ok(Self::new(state, (base, node, ephemeral), None));
             }
             // An owner that appeared after the first read is a newer
             // process: this one stands down rather than take it back.
@@ -151,7 +160,9 @@ impl Holdings {
                 Some(_) => {}
             }
             match state.swap(&key, generation, ephemeral.as_bytes()) {
-                Ok(SwapOutcome::Applied(_)) => return Ok(Self::new(state, base, node, ephemeral)),
+                Ok(SwapOutcome::Applied(_)) => {
+                    return Ok(Self::new(state, (base, node, ephemeral), owner));
+                }
                 Ok(SwapOutcome::Conflict(_)) => last = BlobError::Conflict,
                 Err(e) if definite(&e) => return Err(HoldingsError::Store(e)),
                 Err(e) => last = e,
@@ -160,7 +171,11 @@ impl Holdings {
         Err(HoldingsError::Store(last))
     }
 
-    fn new(state: Arc<dyn StateStore>, base: &str, node: &str, ephemeral: &str) -> Self {
+    fn new(
+        state: Arc<dyn StateStore>,
+        (base, node, ephemeral): (&str, &str, &str),
+        previous: Option<String>,
+    ) -> Self {
         Self {
             state,
             // ALLOC: the record's base, once.
@@ -169,8 +184,10 @@ impl Holdings {
             node: node.to_owned(),
             // ALLOC: the ephemeral id, once.
             ephemeral: ephemeral.to_owned(),
+            previous,
             // ALLOC: the chunks touched, at most the record's own bytes.
             chunks: Mutex::new(HashMap::new()),
+            summary: Mutex::new(None),
         }
     }
 
@@ -258,9 +275,12 @@ impl Holdings {
         let key =
             holdings_chunk_key(&self.base, &self.node, chunk).map_err(HoldingsError::Refused)?;
         let mut last = BlobError::Conflict;
-        for _ in 0..ATTEMPTS {
+        for attempt in 0..ATTEMPTS {
             let current = match chunks.remove(&chunk) {
                 Some(current) => current,
+                // Absent by the summary: created with no read; a wrong
+                // guess conflicts and the chunk is read.
+                None if attempt == 0 && self.known_absent(chunk) => Chunk::default(),
                 // ALLOC: one read buffer, at most the store's `max_value`.
                 None => load(&*self.state, &key, &mut Vec::new())?,
             };
@@ -284,6 +304,11 @@ impl Holdings {
             if before.as_mut().is_some_and(|before| !before(&current)) {
                 chunks.insert(chunk, current);
                 return Ok(false);
+            }
+            // Its summary bit before the chunk can name a shard.
+            if let Err(e) = self.mark(&summary::bit(chunk)) {
+                chunks.insert(chunk, current);
+                return Err(e);
             }
             match self.state.swap(&key, current.generation, value.as_bytes()) {
                 Ok(SwapOutcome::Applied(generation)) => {
@@ -362,66 +387,6 @@ impl Holdings {
             &self.ephemeral,
             shards.values().copied(),
         )))
-    }
-
-    /// Visits every shard `node`'s record names, by its name alone, for its
-    /// repair: one read a chunk (two for a chunk past 64 KiB), no listing,
-    /// several reads at once, a buffer each, in the order the reads end.
-    ///
-    /// # Errors
-    ///
-    /// [`HoldingsError::Refused`] for a bad base or node id; the store's
-    /// error; a corrupt chunk.
-    pub fn read(
-        state: &dyn StateStore,
-        base: &str,
-        node: &str,
-        visit: &mut dyn FnMut(&str),
-    ) -> HoldingsResult<()> {
-        Self::read_lines(state, base, node, &mut |key, _| visit(key))
-    }
-
-    /// Visits every line `node`'s record holds, as [`Holdings::read`]: each
-    /// shard's name, with its index's name when recorded.
-    ///
-    /// # Errors
-    ///
-    /// As [`Holdings::read`].
-    pub fn read_lines(
-        state: &dyn StateStore,
-        base: &str,
-        node: &str,
-        visit: &mut dyn FnMut(&str, Option<&str>),
-    ) -> HoldingsResult<()> {
-        Self::read_lines_of(state, base, node, 0..HOLDINGS_CHUNKS, visit)
-    }
-
-    /// [`Holdings::read_lines`] over `chunks` alone: one read a chunk,
-    /// several at once, visited in the order the reads end.
-    ///
-    /// # Errors
-    ///
-    /// As [`Holdings::read`]; [`HoldingsError::Refused`] for a chunk past
-    /// the record's.
-    pub fn read_lines_of(
-        state: &dyn StateStore,
-        base: &str,
-        node: &str,
-        chunks: impl IntoIterator<Item = usize>,
-        visit: &mut dyn FnMut(&str, Option<&str>),
-    ) -> HoldingsResult<()> {
-        // ALLOC: one key a chunk, at most HOLDINGS_CHUNKS.
-        let keys = chunks
-            .into_iter()
-            .map(|chunk| holdings_chunk_key(base, node, chunk).map_err(HoldingsError::Refused))
-            .collect::<HoldingsResult<Vec<String>>>()?;
-        each::read_each(state, &keys, &mut |_, current| {
-            for line in decode(&current)?.1 {
-                visit(holding_key(line), holding_index(line));
-            }
-            Ok(())
-        })?;
-        Ok(())
     }
 }
 

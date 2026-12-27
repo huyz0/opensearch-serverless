@@ -15,6 +15,7 @@ mod parallel;
 mod pending;
 mod prune;
 mod reconcile;
+mod summary;
 
 use counted::Counted;
 

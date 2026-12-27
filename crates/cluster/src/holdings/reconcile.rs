@@ -1,12 +1,13 @@
 //! A restarted process's reconcile of its node's record with the shards it
 //! holds on disk (docs/specs/ebs-holdings).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use oss_format::{
-    HOLDINGS_CHUNKS, check_holding_line, holding_index, holding_key, holdings_chunk_key,
-};
+use oss_blob::register::ABSENT_GENERATION;
+use oss_format::{check_holding_line, holding_index, holding_key, holdings_chunk_key};
 
+use super::each::read_each;
+use super::summary::{self, NONE};
 use super::{Chunk, Holdings, HoldingsError, HoldingsResult, chunk_of, decode, load};
 
 /// What a reconcile changed.
@@ -25,13 +26,19 @@ pub struct Reconciled {
     pub skipped: usize,
     /// Held names the record cannot hold, left out.
     pub refused: usize,
+    /// Chunks read empty and deleted, so no process writes them again
+    /// without the owner check, and their summary bits cleared.
+    pub deleted: usize,
 }
 
 impl Holdings {
     /// Makes the record name exactly `held`, the shards this process holds
     /// on disk, before the record is shared and before it confirms
-    /// anything: reads every chunk once (no listing; a chunk already read
-    /// by an earlier call is not read again) and writes each chunk whose set
+    /// anything: takes the summary over (AC-10: one read, one swap), reads
+    /// once each chunk it marks, or every chunk when it is not trusted,
+    /// [`PARALLEL`](super::each::PARALLEL) at a time (no listing; a chunk
+    /// already read by an earlier call is not read again), deletes each
+    /// chunk read empty that holds no held shard, and writes each chunk whose set
     /// differs, or that names a shard and an earlier process wrote, so that
     /// process can no longer change it. A process that crashed between
     /// dropping a copy and recording it, or between keeping one and
@@ -82,20 +89,73 @@ impl Holdings {
                 chunk.insert(key, line);
             }
         }
+        let mut wanted_bits = NONE;
+        for &chunk in wanted.keys() {
+            summary::set(&mut wanted_bits, chunk);
+        }
+        let mine = self.take_over(&wanted_bits)?;
         // ALLOC: none: an empty map does not allocate.
         let none = BTreeMap::new();
         // ALLOC: one read buffer, at most the store's `max_value`.
         let mut buf = Vec::new();
         let mut chunks = std::mem::take(self.chunks.get_mut().unwrap_or_else(|p| p.into_inner()));
+        // Bits to clear once the chunks are settled.
+        let mut drop = NONE;
         let result = (|| {
-            for chunk in 0..HOLDINGS_CHUNKS {
+            // ALLOC: one number a chunk marked or held, at most HOLDINGS_CHUNKS.
+            let visit: BTreeSet<usize> = summary::chunks(&mine.before)
+                .chain(wanted.keys().copied())
+                .collect();
+            // ALLOC: as above.
+            let unread: Vec<usize> = summary::chunks(&mine.before)
+                .filter(|chunk| !chunks.contains_key(chunk))
+                .collect();
+            // ALLOC: one key a chunk unread, at most HOLDINGS_CHUNKS.
+            let keys = unread
+                .iter()
+                .map(|&c| holdings_chunk_key(&self.base, &self.node, c))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(HoldingsError::Refused)?;
+            read_each(&*self.state, &keys, &mut |at, current| {
+                if let Some(&chunk) = unread.get(at) {
+                    chunks.insert(chunk, current);
+                }
+                Ok(())
+            })?;
+            for chunk in visit {
                 let key = holdings_chunk_key(&self.base, &self.node, chunk)
                     .map_err(HoldingsError::Refused)?;
                 let current = match chunks.remove(&chunk) {
                     Some(current) => current,
+                    // Unmarked when this process took over: absent.
+                    None if !summary::has(&mine.before, chunk) => Chunk::default(),
                     None => load(&*self.state, &key, &mut buf)?,
                 };
                 let want = wanted.get(&chunk).unwrap_or(&none);
+                if want.is_empty() {
+                    match self.settle_empty(&key, &current) {
+                        Settled::Named => {}
+                        Settled::Deleted => {
+                            summary::set(&mut drop, chunk);
+                            done.deleted = done.deleted.saturating_add(1);
+                            chunks.insert(chunk, Chunk::default());
+                            continue;
+                        }
+                        Settled::Absent => {
+                            // Cleared only after a read of every chunk: a
+                            // trusted bit of an absent chunk stays, as an
+                            // older process may still create it.
+                            if !mine.trusted() {
+                                summary::set(&mut drop, chunk);
+                            }
+                            chunks.insert(chunk, current);
+                            continue;
+                        }
+                        // Changed since its read: read again next time.
+                        Settled::Moved => continue,
+                        Settled::Failed(e) => return Err(e),
+                    }
+                }
                 let (added, removed, theirs) = match decode(&current) {
                     Ok((owner, recorded)) => {
                         // ALLOC: the names of one chunk, at most `max_value` bytes.
@@ -170,6 +230,35 @@ impl Holdings {
             Ok(())
         })();
         *self.chunks.get_mut().unwrap_or_else(|p| p.into_inner()) = chunks;
-        result.map(|()| done)
+        result?;
+        self.unmark(&drop)?;
+        Ok(done)
     }
+
+    /// A chunk holding no held shard: absent, deleted at the generation
+    /// read when another process wrote it naming nothing, or one kept.
+    fn settle_empty(&self, key: &str, current: &Chunk) -> Settled {
+        if current.generation == ABSENT_GENERATION {
+            return Settled::Absent;
+        }
+        // Only another process's: one this process wrote is fenced already.
+        match decode(current) {
+            Ok((owner, recorded)) if recorded.is_empty() && owner != Some(self.ephemeral()) => {}
+            _ => return Settled::Named,
+        }
+        match self.state.delete(key, current.generation) {
+            Ok(true) => Settled::Deleted,
+            Ok(false) => Settled::Moved,
+            Err(e) => Settled::Failed(HoldingsError::Store(e)),
+        }
+    }
+}
+
+/// What [`Holdings::settle_empty`] found.
+enum Settled {
+    Absent,
+    Deleted,
+    Moved,
+    Named,
+    Failed(HoldingsError),
 }

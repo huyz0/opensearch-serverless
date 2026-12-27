@@ -1,0 +1,214 @@
+//! docs/specs/ebs-holdings AC-10: a restart reads the chunks the summary
+//! marks, not all 1,024.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use oss_blob::StateStore;
+use oss_cluster::holdings::{CHUNKS, Holdings, HoldingsError};
+use oss_format::{
+    CHUNK_WORDS, decode_holdings_summary, encode_holdings_chunk, encode_holdings_summary,
+    holdings_summary_key,
+};
+use oss_testkit::budget;
+
+use crate::counted::Counted;
+use crate::{chunk_key, claim, in_chunk, read, sorted};
+
+/// Reads, swaps and deletes so far.
+fn requests(state: &Counted) -> usize {
+    let (reads, swaps, _) = state.calls();
+    reads
+        .saturating_add(swaps)
+        .saturating_add(state.deletes.load(Ordering::Relaxed))
+}
+
+fn summary_key() -> String {
+    holdings_summary_key("b/", "node-1").unwrap()
+}
+
+/// The summary's writer and the chunks it marks.
+fn summary(state: &Counted) -> (String, Vec<usize>) {
+    let mut buf = [0u8; 512];
+    let read = state.inner.read(&summary_key(), &mut buf).unwrap().unwrap();
+    let (writer, bits) = decode_holdings_summary(&buf[..read.len]).unwrap();
+    let marked = (0..CHUNKS)
+        .filter(|c| bits[c / 64] & (1 << (c % 64)) != 0)
+        .collect();
+    (writer.to_owned(), marked)
+}
+
+/// A process `e1` that reconciled holding `held`, and the store.
+fn reconciled(held: &[&str]) -> (Arc<Counted>, Holdings) {
+    let state = Counted::new();
+    let mut first = claim(&state, "e1");
+    first.reconcile(held).unwrap();
+    (state, first)
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_restart_holding_nothing_reads_the_summary_and_no_chunk() {
+    let (state, _first) = reconciled(&[]);
+    assert_eq!(summary(&state), ("e1".to_owned(), vec![]));
+    let before = requests(&state);
+    let mut second = claim(&state, "e2");
+    second.reconcile(&[]).unwrap();
+    let measured = requests(&state) - before;
+    assert_eq!(state.calls().2, 0, "no listing");
+    assert_eq!(summary(&state), ("e2".to_owned(), vec![]));
+    budget::check(
+        "ebs.holdings.start_idle.requests",
+        measured as u64,
+        "owner read and swap, summary read and swap",
+    );
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_restart_reads_only_the_chunks_marked_and_records_exactly_what_it_holds() {
+    let a = in_chunk("u-a", 3, 0);
+    let b = in_chunk("u-b", 3, 1);
+    let c = in_chunk("u-c", 9, 0);
+    let (state, first) = reconciled(&[&a]);
+    first.add(&b).unwrap();
+    first.add(&c).unwrap();
+    assert_eq!(
+        summary(&state).1,
+        vec![3, 9],
+        "each bit set before its chunk"
+    );
+    drop(first);
+    let before = requests(&state);
+    let mut second = claim(&state, "e2");
+    second.reconcile(&[&a, &b, &c]).unwrap();
+    let measured = requests(&state) - before;
+    assert_eq!(read(&state), sorted(&[&a, &b, &c]));
+    budget::check(
+        "ebs.holdings.start_held.requests",
+        measured as u64,
+        "owner read and swap, summary read and swap, two chunk reads, and for each chunk the earlier process wrote an owner read and a rewrite",
+    );
+
+    // A held shard in an unmarked chunk: its bit set at the takeover, the
+    // chunk created with no read.
+    let d = in_chunk("u-d", 20, 0);
+    let mut third = claim(&state, "e3");
+    let reads = state.calls().0;
+    third.reconcile(&[&a, &b, &c, &d]).unwrap();
+    assert_eq!(summary(&state).1, vec![3, 9, 20]);
+    assert_eq!(
+        state.calls().0 - reads,
+        1 + 2 + 3,
+        "the summary, chunks 3 and 9, and an owner read before each chunk written"
+    );
+    assert_eq!(read(&state), sorted(&[&a, &b, &c, &d]));
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_summary_not_written_by_the_previous_owner_is_not_trusted() {
+    let gone = in_chunk("u-gone", 40, 0);
+    let (state, first) = reconciled(&[]);
+    // An older binary, or a process that died before its reconcile, writes
+    // a chunk the summary does not mark.
+    drop(first);
+    let blind = claim(&state, "e2");
+    blind.add(&gone).unwrap();
+    let mut third = claim(&state, "e3");
+    let reads = state.calls().0;
+    let done = third.reconcile(&[]).unwrap();
+    assert_eq!(done.removed, 1);
+    assert!(state.calls().0 - reads > CHUNKS, "every chunk read");
+    assert!(read(&state).is_empty());
+    // Every other bit cleared; chunk 40, emptied by this process, keeps
+    // its bit until a later start deletes it.
+    assert_eq!(summary(&state), ("e3".to_owned(), vec![40]));
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_an_empty_chunk_another_process_wrote_is_deleted_and_its_writer_fenced() {
+    let name = in_chunk("u-e", 5, 0);
+    let (state, first) = reconciled(&[]);
+    first.add(&name).unwrap();
+    first.remove(&name).unwrap();
+    assert_eq!(summary(&state).1, vec![5], "an empty chunk keeps its bit");
+    let mut second = claim(&state, "e2");
+    let done = second.reconcile(&[]).unwrap();
+    assert_eq!(done.deleted, 1);
+    assert_eq!(
+        summary(&state).1,
+        Vec::<usize>::new(),
+        "deleted: bit cleared"
+    );
+    // The older process's next write into its own chunk finds it gone and
+    // is fenced by the owner check.
+    assert!(matches!(first.add(&name), Err(HoldingsError::Fenced)));
+    assert!(read(&state).is_empty());
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_trusted_bit_of_an_absent_chunk_stays_until_a_full_read() {
+    let (state, first) = reconciled(&[]);
+    drop(first);
+    // `e1` crashed after marking chunk 7 and before creating it.
+    let mut bits = [0u64; CHUNK_WORDS];
+    bits[0] = 1 << 7;
+    let mut buf = [0u8; 512];
+    let at = state.inner.read(&summary_key(), &mut buf).unwrap().unwrap();
+    state
+        .inner
+        .swap(
+            &summary_key(),
+            at.generation,
+            encode_holdings_summary("e1", &bits).as_bytes(),
+        )
+        .unwrap();
+    let mut second = claim(&state, "e2");
+    second.reconcile(&[]).unwrap();
+    assert_eq!(
+        summary(&state).1,
+        vec![7],
+        "an older process may still create it"
+    );
+    // A chunk that process creates late is found by the next start.
+    let late = in_chunk("u-late", 7, 0);
+    state
+        .inner
+        .create(
+            &chunk_key(7),
+            encode_holdings_chunk("e1", [late.as_str()].into_iter()).as_bytes(),
+        )
+        .unwrap();
+    let mut third = claim(&state, "e3");
+    let done = third.reconcile(&[]).unwrap();
+    assert_eq!(done.removed, 1);
+    assert!(read(&state).is_empty());
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_an_older_process_marking_a_chunk_after_the_takeover_is_fenced() {
+    let (state, first) = reconciled(&[]);
+    let mut second = claim(&state, "e2");
+    second.reconcile(&[]).unwrap();
+    let late = first.add(&in_chunk("u-late", 11, 0));
+    assert!(matches!(late, Err(HoldingsError::Fenced)), "{late:?}");
+    assert!(read(&state).is_empty());
+    assert_eq!(summary(&state), ("e2".to_owned(), vec![]));
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_takeover_whose_answer_is_lost_reads_its_own_summary_back() {
+    let name = in_chunk("u-n", 2, 0);
+    let (state, first) = reconciled(&[&name]);
+    drop(first);
+    let mut second = claim(&state, "e2");
+    state.lose_next.store(true, Ordering::Relaxed);
+    second.reconcile(&[&name]).unwrap();
+    assert_eq!(summary(&state), ("e2".to_owned(), vec![2]));
+    assert_eq!(read(&state), sorted(&[&name]));
+}

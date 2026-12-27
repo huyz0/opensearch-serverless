@@ -44,11 +44,13 @@ fn ac9_a_restart_records_exactly_what_it_holds_with_one_read_a_chunk() {
         read(&state),
         "the record names exactly what is held"
     );
-    // One read a chunk, an owner read before each chunk written that this
-    // process did not write (three another wrote, one new), and one swap a
-    // chunk written.
-    assert_eq!(after.0 - before.0, CHUNKS + 4);
-    assert_eq!(after.1 - before.1, 4);
+    // The first process never took the summary over, so it is not trusted:
+    // the summary read, one read a chunk, an owner read before each chunk
+    // written that this process did not write (three another wrote, one
+    // new), one swap a chunk written, and the summary's takeover (every
+    // bit) and its exact bits once every chunk is read.
+    assert_eq!(after.0 - before.0, 1 + CHUNKS + 4);
+    assert_eq!(after.1 - before.1, 4 + 2);
     assert_eq!(after.2, 0, "no listing");
 
     let again = state.calls();
@@ -125,13 +127,17 @@ fn ac9_a_reconcile_that_failed_midway_runs_again_to_the_exact_set() {
 
 // docs/specs/ebs-holdings AC-9
 #[test]
-fn ac9_an_empty_record_and_nothing_held_write_nothing() {
+fn ac9_an_empty_record_and_nothing_held_write_the_summary_alone() {
     let state = Counted::new();
     let mut holdings = claim(&state, "e1");
     let before = state.calls();
     assert_eq!(holdings.reconcile(&[]).unwrap(), Reconciled::default());
     let after = state.calls();
-    assert_eq!((after.0 - before.0, after.1 - before.1), (CHUNKS, 0));
+    assert_eq!(
+        (after.0 - before.0, after.1 - before.1),
+        (1 + CHUNKS, 2),
+        "no summary to trust: every chunk read; the summary taken over, then its exact bits"
+    );
 }
 
 // docs/specs/ebs-holdings AC-9
@@ -171,7 +177,8 @@ fn dropping_rig() -> (Arc<Counted>, Holdings, String, Vec<String>) {
 fn a_reconcile_hands_the_lines_it_drops_with_their_index_before_the_write() {
     let (state, mut second, kept, want) = dropping_rig();
     let mut dropped = Vec::new();
-    let swaps = state.swaps.load(Ordering::Relaxed);
+    // The summary's takeover comes first.
+    let swaps = state.swaps.load(Ordering::Relaxed) + 1;
     second
         .reconcile_dropping(&[&kept], &mut |lines| {
             assert_eq!(

@@ -8,6 +8,7 @@
 //! | key | what |
 //! |---|---|
 //! | `cluster/holdings/v2/<node id>/owner` | the ephemeral id of the process that owns the record |
+//! | `cluster/holdings/v2/<node id>/summary` | which chunks may name a shard (`holdings_summary`) |
 //! | `cluster/holdings/v2/<node id>/<chunk>` | chunk `0000` to `1023`: a line `owner <ephemeral id>`, then one line a shard in byte order of its name: the name (`<uuid>/<n>`), then ` <index>` once the holder knows the index's name (docs/specs/ebs-repair-walk) |
 //!
 //! `v2` names the layout, so a later chunk count is a new prefix, not a
