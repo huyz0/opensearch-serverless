@@ -332,9 +332,8 @@ pub fn assemble(
         };
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
-        let aliases = crate::index_assemble::alias_service(config, &store, &clock)?;
-        let router = crate::alias_route::routes(router, Arc::clone(&aliases))
-            .map_err(AssembleError::Route)?;
+        let (router, aliases) =
+            crate::index_assemble::alias_routes(router, config, &store, &clock, &role)?;
         let deletes = delete_service(&role, config, &store, &clock, bucket_wiring.as_ref(), &bus)?;
         let (router, restores) = restore_routes(router, config, &store, &clock, &deletes, budget)?;
         let drain = index_delete::DrainTimer::spawn_gated(

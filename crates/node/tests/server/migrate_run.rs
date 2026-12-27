@@ -50,7 +50,7 @@ impl RunHooks for Hooks<'_> {
     }
 
     fn cutover(&self) -> Result<(), String> {
-        self.cutovers.set(self.cutovers.get() + 1);
+        self.cutovers.set(self.cutovers.get().saturating_add(1));
         (self.on_cutover)()
     }
 }

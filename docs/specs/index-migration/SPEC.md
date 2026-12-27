@@ -6,7 +6,7 @@
 
 ## Change
 
-New: `crates/node/src/migration/` (route, record, runner, per-shard worker, subset matcher, cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`. Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
+New: `crates/node/src/writer/migrate/` (record, run, per-shard worker, subset matcher, source guard), `crates/node/src/migration_route/` (route, start checks, runner thread), `crates/node/src/alias_route/cutover.rs` (cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`. Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
 
 Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/stock/rest/`, `scripts/stock-switch/`.
 
