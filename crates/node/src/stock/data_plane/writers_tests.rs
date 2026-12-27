@@ -306,6 +306,7 @@ fn ask<'a>(
         shard,
         source,
         now_millis: 0,
+        sort: &[],
     }
 }
 
@@ -404,11 +405,7 @@ fn a_replica_searches_what_its_primary_published() {
     one.writers.role.refresh(&info, 0).unwrap();
     let source = match_all();
     let shard = copy(&state, false).shard;
-    let ask = super::super::super::shard_actions::SearchAsk {
-        shard: &shard,
-        source: &source,
-        now_millis: 0,
-    };
+    let ask = self::ask(&shard, &source);
     for searcher in [&one.writers, &two.writers] {
         let answer = searcher.search(&ask).unwrap();
         assert_eq!(answer.top().total, 2);
@@ -426,11 +423,7 @@ fn a_replica_searches_what_its_primary_published() {
     // Another incarnation of the name is not read.
     let mut other = shard.clone();
     other.index.uuid = "another".into();
-    let ask = super::super::super::shard_actions::SearchAsk {
-        shard: &other,
-        source: &source,
-        now_millis: 0,
-    };
+    let ask = self::ask(&other, &source);
     assert!(two.writers.search(&ask).is_err());
 }
 

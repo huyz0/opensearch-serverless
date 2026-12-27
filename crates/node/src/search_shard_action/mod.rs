@@ -10,6 +10,7 @@
 
 mod answer_value;
 pub(crate) mod convert;
+mod convert_sort;
 mod convert_text;
 mod histogram;
 mod local;
@@ -53,6 +54,11 @@ pub struct Found {
     pub rows: Vec<Row>,
     /// The aggregations' shard-level results, in request order.
     pub aggregations: Vec<oss_reader::aggs::partial::Partial>,
+    /// Each hit's sort values, in the order of [`Self::rows`]; empty when
+    /// the search was by score.
+    pub sort: Vec<oss_reader::search::SortValues>,
+    /// How each sort key merges across shards; `None` by score.
+    pub shapes: Option<Vec<oss_reader::search_sort_shape::KeyShape>>,
 }
 
 /// The shards this node writes, and the search of one.
@@ -334,6 +340,9 @@ mod convert_geo_tests;
 mod convert_histogram_tests;
 #[cfg(test)]
 mod convert_tests;
+
+#[cfg(test)]
+mod convert_sort_tests;
 #[cfg(test)]
 mod convert_text_tests;
 #[cfg(test)]

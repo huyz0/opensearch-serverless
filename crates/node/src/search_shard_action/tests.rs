@@ -113,6 +113,8 @@ impl Shards for Fake {
             terminated_early: None,
             aggregations: self.aggs.clone(),
             rows,
+            sort: Vec::new(),
+            shapes: None,
         })
     }
 }

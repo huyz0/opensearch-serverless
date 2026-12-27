@@ -53,6 +53,21 @@ impl<S: BlobStore + 'static> ShardQuery<S> {
         oss_reader::response::fetch_rows(shard, &self.hits, reserve)
     }
 
+    /// How each key of `keys`, the sort this query ran, merges across
+    /// shards, as a stock shard answers its coordinator; `None` for no sort.
+    ///
+    /// # Errors
+    ///
+    /// A key whose merge is not modelled, by name.
+    pub fn sort_shapes(
+        &self,
+        keys: &[oss_reader::dsl::SortKey],
+    ) -> Result<Option<Vec<oss_reader::search_sort_shape::KeyShape>>, Box<SearchError>> {
+        let shard = self.view.as_deref().unwrap_or(&self.held.shard);
+        oss_reader::search_sort_shape::shapes(keys, shard, &self.index)
+            .map_err(|e| Box::new(SearchError::request(e.status, e.failure)))
+    }
+
     /// Each hit at `positions` of [`Self::hits`] written as the shard's own
     /// response writes it, in the order given; `reserve` grants the buffers
     /// a hit's fields are read into.

@@ -2,13 +2,14 @@
 //! runs: the query as the JSON a REST search would carry, read by the same
 //! parser, so a query means here what it means on a REST search.
 
-use oss_reader::dsl::{DslError, MAX_RECORDED_BYTES, Recorder, SearchSource, source};
+use oss_reader::dsl::{DslError, SearchSource};
 use oss_transport::actions::search_shard::{
     AggKind, AggRequest, DateHistogramRequest, HistogramRequest, IntervalType, Node, OrderSpec,
     Query, RangesRequest, Source, Value,
 };
 use serde_json::{Map, Number, Value as Json, json};
 
+pub use super::convert_sort::search_source_sorted;
 use super::convert_text::{match_body, text_body};
 
 /// Why a decoded source could not become a search source.
@@ -189,7 +190,7 @@ fn node(n: &Node) -> Result<Json, ConvertError> {
 /// `source` as the JSON of a search body. Every shard's own size and sort are
 /// the request's: `_source` is fetched with the document's version, sequence
 /// number and primary term so the answer carries them.
-fn body(source: &Source) -> Result<Json, ConvertError> {
+pub(super) fn body(source: &Source) -> Result<Json, ConvertError> {
     let mut top = Map::new();
     if let Some(q) = &source.query {
         top.insert("query".to_owned(), node(q)?);
@@ -383,7 +384,7 @@ fn multi_options(
 
 /// The aggregations as a body's `aggs` object, in request order, with each
 /// bucket aggregation's own sub-aggregations after its options.
-fn write_aggs(aggs: &[AggRequest], text: &mut Vec<u8>) -> Result<(), ConvertError> {
+pub(super) fn write_aggs(aggs: &[AggRequest], text: &mut Vec<u8>) -> Result<(), ConvertError> {
     text.push(b'{');
     for (i, a) in aggs.iter().enumerate() {
         if i > 0 {
@@ -478,21 +479,5 @@ fn write_aggs(aggs: &[AggRequest], text: &mut Vec<u8>) -> Result<(), ConvertErro
 /// [`ConvertError`] for a number JSON cannot hold, or a source the reader's
 /// parser refuses.
 pub fn search_source(source: &Source) -> Result<SearchSource, ConvertError> {
-    let mut text =
-        serde_json::to_vec(&body(source)?).map_err(|_| ConvertError::Number("the body"))?;
-    if !source.aggregations.is_empty() {
-        // Written by hand after the rest of the body: a JSON map would sort
-        // the aggregations, and the answer lists them in the request's order.
-        text.pop(); // the closing brace
-        text.extend_from_slice(b",\"aggs\":");
-        write_aggs(&source.aggregations, &mut text)?;
-        text.push(b'}');
-    }
-    let mut rec = Recorder::new(MAX_RECORDED_BYTES);
-    let mut tokenizer = source::tokenizer();
-    tokenizer
-        .feed(&text, &mut rec)
-        .map_err(ConvertError::Parse)?;
-    tokenizer.finish(&mut rec).map_err(ConvertError::Parse)?;
-    SearchSource::parse(&rec).map_err(ConvertError::Parse)
+    search_source_sorted(source, &[])
 }
