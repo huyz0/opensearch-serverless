@@ -16,7 +16,18 @@ The options brief is `/mnt/project-files/stock-mode/m3-member-log-upkeep-options
 - **Epoch numbers never go back:** a process numbers its first epoch above the highest its lease names and no lower than the clock in milliseconds at its start (`boot::support::next_epoch`, every node). Without the floor, a lease that forgot its epochs, or was pruned, would let the next process reuse a number whose slots below the recorded trim point, or a fence (a barrier up to 1,024 slots above the lowest one included), may remain; a leftover blob reads as a taken slot, so the writer is fenced, and a successor probing for the log's end can fence above it and miss the new writer's acknowledged slots below. A clash needs the new process's clock behind the earlier one's by more than the time since it started. The first version of this slice kept the highest epoch named instead; the clock floor replaced it (design brief m3-member-dead-log-options.md, two reviews).
 - **Only while the member follows the manager:** a pass runs only while the fence holds and a state is applied.
 - **Costs:** nothing is read while nothing is inherited, the steady state. A judgment fences each epoch once, reads the headers of its unpublished range, and reads one commit register and one head per shard named. One that finds something still needed waits ten minutes, doubling to six hours. Requests scale with epochs and shards, not with time or indices.
-- **A warning** is logged while the lease names 24 or more inherited epochs (about three quarters of what fits), as settling can stall: a shard that never publishes, or a deleted index whose tombstone the graveyard (500 by default) already dropped.
+- **A warning** is logged while the lease names 20 or more inherited epochs (about 60% of the 33 clock-numbered epochs that fit beside a member's fields), as settling can stall: a shard that never publishes, or a deleted index whose tombstone the graveyard (500 by default) already dropped.
+
+## Departed members
+
+A member that leaves for good (decommissioned, renamed) leaves its lease naming its epochs: the fleet read keeps that lease forever (a lease naming epochs is never pruned) and the log's blobs stay. Decided in `/mnt/project-files/stock-mode/m3-member-dead-log-options.md` ("Decision": two reviews, a tie-break on who collects).
+
+- **Departed:** the fleet read the lease's renewal already makes found its lease run out or revoked with epochs named, and the applied state lists no node of its `node.name`. A member still listed is left to its own restart settle, so a member cut off from the bucket is not fenced out of writes.
+- **One collector:** the lowest `node.name` among the nodes the applied state lists whose lease the fleet view holds live. A designee cut off from the bucket has no live lease and is passed over. Two members that briefly both think so are safe: the fence and the lease's forget are conditional writes.
+- **The same rule:** the collector fences the epochs and judges each shard as above, a head the departed member holds (any process of it) waiting for its takeover.
+- **Forget, then delete:** the lease forgets the epochs by one swap, only while it names exactly those and is still not live, so a member back under the name wins; then the slots from each trim point through its fence are deleted. A failed delete is tried again ten minutes later, and dropped once a member is back under the name (its epochs are numbered apart). A collected log is not judged again while the fleet view still shows the lease naming it.
+- **A warning** is logged once a departed member's log has waited six hours.
+- **Costs:** nothing is read while no member is departed. A judgment fences each epoch once and reads what the restart settle reads; one that keeps the log waits ten minutes, doubling to six hours, a departed member at a time. The pass runs on the restart settle's thread.
 
 ## Acceptance criteria
 
@@ -26,6 +37,8 @@ The options brief is `/mnt/project-files/stock-mode/m3-member-log-upkeep-options
 - AC-4: an unpublished write keeps the epoch, under a state that lists the index, one that only lacks it and one that tombstones it while the earlier process holds its head; once the new process takes the head, replays and publishes, the epoch is dropped.
 - AC-5: a pass with the fence not holding or no applied state, or with nothing inherited, sends no request; a judgment that keeps the epochs is not repeated for ten minutes.
 - AC-6: in the stock rig, a member restarted several times after writes names no earlier process's epoch once its shards publish, and after a restart with nothing inherited a write opens an epoch numbered above every one used.
+- AC-8: a departed member's published log is forgotten by its lease and deleted by the lowest live member, unless a member is back under the name; a collected log is not judged again and a failed delete is tried again ten minutes later; an unpublished one waits while the departed member holds the head, even for a tombstoned index, and with no head goes only once its index is tombstoned; a member the state still lists, a collector that is not the lowest live name, or no departed member reads nothing; a judgment that keeps the log is not repeated for ten minutes.
+- AC-9: in the stock rig, a member that writes and then leaves for good has its lease name no epoch and its log slots deleted while the index keeps every document.
 - AC-7: once the epochs are dropped the slots from the recorded trim point through the fence are deleted; a later process numbers its first epoch above every one its lease names and no lower than the clock in milliseconds, even when its lease names none.
 
 ## Not in this slice
@@ -35,6 +48,12 @@ The options brief is `/mnt/project-files/stock-mode/m3-member-log-upkeep-options
 - A unit a split retired never publishes again; members never split an index, so the judge has no case for it, unlike the dead-node collector.
 - Commits are read from each shard's own register, not a bucket manifest: members never put an index in a compact bucket.
 
-- Members that leave for good: their logs are judged by a dead-log pass on members, the next slice, with the same standing rule.
+- A departed member's quorum log (ebs indices on members) is not collected here.
+- The fence comes before the lease is read again: a member the state dropped after a long pause that renews before the next fleet read can have its current epoch fenced. It is out of the state and its shards moved, so it writes nothing more; the serverless collector has the same order.
+- A takeover that read the departed lease before the forget can place fence blobs after the delete in a log no lease names; they cost storage only.
+- A departed member's log whose index tombstone the graveyard (500 by default) dropped, or whose head it holds on a shard that never publishes, is never collected; it is judged every six hours, with a warning.
+- If the lowest live name is a member not running this pass (its fence not holding, an older build), nothing collects until it changes.
+- Deletes owed after a forget are kept in memory: a collector that stops first leaves those slots.
+- A departed member whose lease names no epochs is pruned by the fleet read as before; a member back under the name after that numbers its epochs from the clock.
 - Serverless nodes restarted under a stable `OSS_NODE_ID` have the same growth; the judge and the keeper are shared code, and wiring the pass there is a follow-up.
 - Another member taking a head an earlier process of this member holds reads this member's lease, which names its live epochs too; whether that takeover fences a live epoch is unchanged here and left to check.

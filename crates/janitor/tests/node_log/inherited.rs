@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use oss_format::ShardKey;
-use oss_janitor::node_log::{Committed, inherited_settled};
+use oss_janitor::node_log::{Committed, settled_by_proof};
 
 use super::{DEAD, Fenced, Published, Rig};
 
@@ -18,7 +18,11 @@ fn log(uuid: &str, held: i64) -> Fenced {
 }
 
 fn settled(rig: &Rig, log: &Fenced, commits: &Published, deleted: bool) -> bool {
-    inherited_settled(log, &rig.heads, commits, &|_| deleted, (DEAD, "e-now")).expect("reads")
+    let earlier = |head: &oss_format::ShardHead| {
+        head.owner_node_id.as_deref() == Some(DEAD)
+            && head.owner_ephemeral_id.as_deref() != Some("e-now")
+    };
+    settled_by_proof(log, &rig.heads, commits, &|_| deleted, &earlier).expect("reads")
 }
 
 fn committed(uuid: &str, c: Committed) -> Published {

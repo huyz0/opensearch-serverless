@@ -69,7 +69,7 @@ pub(super) fn member_as(store: &Arc<Emulator>, id: &str, ephemeral: &str) -> Mem
 
 /// The recorded state, its `logs` index marked hybrid and the recording's
 /// write block lifted, listing the member `local`.
-fn hybrid_on(local: &str) -> ClusterState {
+pub(super) fn hybrid_on(local: &str) -> ClusterState {
     let mut state = test_state(20, local, &[]);
     let mut index = state.metadata.indices.remove(INDEX).unwrap();
     index.settings.0.remove("index.blocks.write");
@@ -492,3 +492,6 @@ mod closed;
 
 #[path = "log_upkeep_tests.rs"]
 mod log_upkeep;
+
+#[path = "departed_tests.rs"]
+mod departed;

@@ -7,7 +7,7 @@ mod own;
 mod quorum;
 mod seams;
 
-pub use inherited::inherited_settled;
+pub use inherited::settled_by_proof;
 pub use own::OwnJudged;
 pub use seams::{Commits, Committed, FencedLog, FencedQuorumLog, NodeLogs, QuorumLogs};
 

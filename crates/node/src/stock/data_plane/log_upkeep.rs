@@ -16,14 +16,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use oss_format::{NodeLogEpoch, ShardKey};
+use oss_format::{NodeLogEpoch, ShardHead, ShardKey};
 use oss_janitor::JanitorError;
-use oss_janitor::node_log::{Commits, FencedLog, inherited_settled};
+use oss_janitor::node_log::{Commits, FencedLog, settled_by_proof};
 use oss_writer::log::{LeaseKeeper, NodeLogStore, NodeLogTakeover};
 
 use super::bucket::Bucket;
 use super::closed::Applied;
 use super::deleted::deleted;
+use super::departed::Departed;
 use crate::boot::renew::Renewal;
 use crate::writer::StoreCommits;
 
@@ -39,7 +40,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
 pub(crate) const WARN_EPOCHS: usize = 20;
 
 /// Slots `from..to` of one epoch: (epoch, from, to).
-type Range = (u64, u64, u64);
+pub(crate) type Range = (u64, u64, u64);
 
 /// The slots of the epochs dropped from the lease, deleted once a lease
 /// written after the drop landed.
@@ -73,8 +74,8 @@ pub(crate) struct LogUpkeep {
 }
 
 /// Starts the bucket's upkeep threads, once: the node pack collector on
-/// `budget` and this pass, both open while `holding` and a state is
-/// `applied`.
+/// `budget`, and this pass with the departed members' ([`Departed`]) on one
+/// thread, all open while `holding` and a state is `applied`.
 pub(crate) fn start_upkeep(
     bucket: &Bucket,
     budget: &oss_mem::MemoryBudget,
@@ -87,7 +88,12 @@ pub(crate) fn start_upkeep(
         let _ = bucket.collector.set(thread);
     }
     let pass = LogUpkeep::over(bucket, Arc::clone(holding), Arc::clone(applied));
-    let thread = Renewal::spawn_named("log-upkeep", EVERY, move || pass.tick(Instant::now()));
+    let departed = Departed::over(bucket, Arc::clone(holding), Arc::clone(applied));
+    let thread = Renewal::spawn_named("log-upkeep", EVERY, move || {
+        let now = Instant::now();
+        pass.tick(now);
+        departed.tick(now);
+    });
     match thread {
         Ok(thread) => {
             let _ = bucket.log_upkeep.set(thread);
@@ -183,30 +189,17 @@ impl LogUpkeep {
             self.term,
         ));
         log.0.fence_all().map_err(text)?;
-        let settled = inherited_settled(
-            &log,
-            &self.heads,
-            self.commits.as_ref(),
-            gone,
-            (&self.node, &self.ephemeral),
-        )?;
+        // A head an earlier process of this member still holds waits for
+        // the takeover that replays it.
+        let earlier = |head: &ShardHead| {
+            head.owner_node_id.as_deref() == Some(self.node.as_str())
+                && head.owner_ephemeral_id.as_deref() != Some(self.ephemeral.as_str())
+        };
+        let settled = settled_by_proof(&log, &self.heads, self.commits.as_ref(), gone, &earlier)?;
         if !settled {
             return Ok(None);
         }
-        let ends = log.ends()?;
-        // ALLOC: one range an inherited epoch.
-        let mut ranges = Vec::with_capacity(inherited.len());
-        for epoch in inherited {
-            let number = lease_slot(epoch.epoch);
-            // From the trim point the lease recorded through the fence.
-            let from = lease_slot(epoch.trim);
-            let end = ends
-                .get(&number)
-                .copied()
-                .unwrap_or_else(|| lease_slot(epoch.landed));
-            ranges.push((number, from, end.saturating_add(1)));
-        }
-        Ok(Some(ranges))
+        Ok(Some(ranges(inherited, &log.ends()?)))
     }
 
     /// Deletes `owed` once a lease written after the drop landed; what is
@@ -227,6 +220,26 @@ impl LogUpkeep {
         }
         None
     }
+}
+
+/// The slots to delete of `epochs` once a lease no longer names them, from
+/// the trim point the lease recorded (the writer deleted below it itself)
+/// through the fence's end in `ends`, or the landed hint where the fence
+/// names none. Settled before the lease forgets them: a lease that no
+/// longer names them leaves nothing to compute them from.
+pub(crate) fn ranges(epochs: &[NodeLogEpoch], ends: &BTreeMap<u64, u64>) -> Vec<Range> {
+    epochs
+        .iter()
+        .map(|epoch| {
+            let number = lease_slot(epoch.epoch);
+            let end = ends
+                .get(&number)
+                .copied()
+                .unwrap_or_else(|| lease_slot(epoch.landed));
+            (number, lease_slot(epoch.trim), end.saturating_add(1))
+        })
+        // ALLOC: one range an epoch, at most a lease's worth.
+        .collect()
 }
 
 /// This member's earlier processes' epochs, fenced.
