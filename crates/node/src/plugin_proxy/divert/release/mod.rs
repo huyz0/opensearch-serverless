@@ -1,0 +1,12 @@
+//! The release of a listed index from the stock cluster to this cluster's
+//! catalog (ADR 0218 section 9): what Java holds of the index, the create
+//! request that keeps it, and the check that lets only the released name
+//! be created while Java still holds it.
+
+pub mod check;
+pub mod java_index;
+pub mod plan;
+
+pub use check::ReleaseOf;
+pub use java_index::{JavaIndex, look};
+pub use plan::{Refused, plan};

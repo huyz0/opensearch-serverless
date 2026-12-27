@@ -2,7 +2,6 @@
 //! holds a name (`HEAD /<name>`, with the client's credentials) and whether
 //! it runs the security plugin (`GET /_nodes/_local/plugins`, without any).
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,13 +24,7 @@ impl Ask for HeadOfName {
         };
         // ALLOC: one URL a name asked, at most once a window.
         let mut url = format!("{origin}/");
-        for b in name.bytes() {
-            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+') {
-                url.push(char::from(b));
-            } else {
-                let _ = write!(url, "%{b:02X}");
-            }
-        }
+        super::release::java_index::push_name(&mut url, name);
         let mut head = self.agent.head(&url);
         if let Some(value) = authorization {
             head = head.header("authorization", value);
