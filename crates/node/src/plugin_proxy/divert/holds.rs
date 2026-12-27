@@ -51,6 +51,10 @@ pub(crate) enum Place {
 pub(crate) trait Ask: Send + Sync {
     /// Java's answer for `name`, asked with `authorization`.
     fn ask(&self, name: &str, authorization: Option<&str>) -> Says;
+
+    /// Whether the stock cluster runs the security plugin, or `None` when
+    /// it did not say.
+    fn secured(&self) -> Option<bool>;
 }
 
 /// Java's answers, kept for a window.
@@ -62,6 +66,20 @@ pub(crate) struct Holds {
     /// came from.
     kept: Mutex<HashMap<String, (bool, Instant, u64)>>,
     asking: AtomicUsize,
+    /// The last look at Java's plugins: whether it runs the security
+    /// plugin (`None`: it did not say), when, and the origin generation
+    /// asked.
+    secured: Mutex<Option<(Option<bool>, Instant, u64)>>,
+    /// Whether a look is in flight: one at a time a node.
+    looking: std::sync::atomic::AtomicBool,
+}
+
+impl std::fmt::Debug for Holds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Holds")
+            .field("window", &self.window)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Holds {
@@ -77,7 +95,41 @@ impl Holds {
             now,
             kept: Mutex::default(),
             asking: AtomicUsize::new(0),
+            secured: Mutex::new(None),
+            looking: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Whether the stock cluster of origin generation `origin` runs the
+    /// security plugin, from a look at most `period` old; `None` when Java
+    /// did not say, which is kept for one window, or while another look is
+    /// in flight: one look at a time, so a burst of creates against a
+    /// stock cluster that does not answer holds one request, not each.
+    pub(crate) fn secured(&self, origin: u64, period: Duration) -> Option<bool> {
+        let now = (self.now)();
+        if let Some((secured, at, from)) =
+            *self.secured.lock().unwrap_or_else(PoisonError::into_inner)
+        {
+            let trusted = if secured.is_some() {
+                period
+            } else {
+                self.window
+            };
+            if from == origin && now.saturating_duration_since(at) < trusted {
+                return secured;
+            }
+        }
+        if self
+            .looking
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return None;
+        }
+        let secured = self.ask.secured();
+        *self.secured.lock().unwrap_or_else(PoisonError::into_inner) = Some((secured, now, origin));
+        self.looking.store(false, Ordering::Release);
+        secured
     }
 
     /// Where a write to `name` goes, asked of the origin numbered `origin`

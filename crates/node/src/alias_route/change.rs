@@ -35,6 +35,11 @@ fn meta_failed(e: &MetaError, change: &Change) -> RestError {
                 change.alias
             ),
         ),
+        MetaError::Refused {
+            status,
+            kind,
+            reason,
+        } => refuse(*status, kind, reason.as_str()),
         other => refuse(500, "alias_update_failure", other.to_string()),
     }
 }

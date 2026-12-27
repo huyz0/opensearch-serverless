@@ -102,7 +102,7 @@ pub use cluster_config::{ClusterConfig, ConfigValue};
 pub use commit_bytes::CommitCounts;
 pub use commit_segments::{CommitSegments, SegmentSummary};
 pub use descriptors::{
-    BUCKET_MILLIS, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, Listener,
+    BUCKET_MILLIS, CreateCheck, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, Listener,
     REAP_DEADLINE_MILLIS, REAP_HANDOFF_MILLIS, Resolution, Target,
 };
 pub use directory::{DEFAULT_MAX_AGE_MILLIS, Directory, Page};

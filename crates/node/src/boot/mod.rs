@@ -288,7 +288,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     };
     let mut node_config = config::apply::assembly(config, partitions.is_some());
     node_config.quorum_writes = config.quorum_log.is_some_and(|q| q.writes);
-    node_config.registers = registers.clone();
+    node_config.registers = registers.clone().routing_creates(&node_config.live);
     // The secret front and server share: its preface vouches for the client's address and name.
     let edge_secret = edge::wants_secret(config)
         .then(edge::fresh_secret)

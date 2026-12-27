@@ -14,6 +14,7 @@ struct Fake {
     says: Mutex<HashMap<String, Says>>,
     asked: AtomicUsize,
     auth: Mutex<Vec<Option<String>>>,
+    unanswered: std::sync::atomic::AtomicBool,
 }
 
 impl Fake {
@@ -30,6 +31,11 @@ impl Ask for Arc<Fake> {
             .unwrap()
             .push(authorization.map(str::to_owned));
         *self.says.lock().unwrap().get(name).unwrap_or(&Says::Lacks)
+    }
+
+    fn secured(&self) -> Option<bool> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        (!self.unanswered.load(Ordering::SeqCst)).then_some(false)
     }
 }
 
@@ -144,4 +150,44 @@ fn kept_answers_never_grow_past_their_bound() {
         fake.asked.load(Ordering::SeqCst),
         MAX_KEPT.saturating_add(2)
     );
+}
+
+#[test]
+fn a_look_at_the_plugins_is_kept_a_period_and_an_origin() {
+    let (h, fake, clock) = holds();
+    let period = Duration::from_secs(60);
+    assert_eq!(h.secured(1, period), Some(false));
+    assert_eq!(h.secured(1, period), Some(false));
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        h.secured(2, period),
+        Some(false),
+        "a new origin is looked at"
+    );
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
+    clock.advance(period);
+    assert_eq!(h.secured(2, period), Some(false));
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        3,
+        "looked at again after the period"
+    );
+}
+
+#[test]
+fn an_unanswered_look_is_kept_a_window_and_one_look_runs_at_a_time() {
+    let (h, fake, clock) = holds();
+    let period = Duration::from_secs(60);
+    fake.unanswered.store(true, Ordering::SeqCst);
+    assert_eq!(h.secured(1, period), None);
+    assert_eq!(h.secured(1, period), None);
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 1, "kept a window");
+    fake.unanswered.store(false, Ordering::SeqCst);
+    clock.advance(WINDOW);
+    h.looking.store(true, Ordering::SeqCst);
+    assert_eq!(h.secured(1, period), None, "another look is in flight");
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 1);
+    h.looking.store(false, Ordering::SeqCst);
+    assert_eq!(h.secured(1, period), Some(false));
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
 }

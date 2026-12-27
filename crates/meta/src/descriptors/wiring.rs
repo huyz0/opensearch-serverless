@@ -91,6 +91,15 @@ impl DescriptorStore {
         self
     }
 
+    /// Asks `check` before each index and alias create, before anything is
+    /// recorded or written: its refusal refuses the create. Unset, nothing
+    /// is asked.
+    #[must_use]
+    pub fn check_creates_with(mut self, check: Arc<dyn CreateCheck>) -> Self {
+        self.create_check = Some(check);
+        self
+    }
+
     /// Tells `listener` the name of each record this store creates, updates
     /// or deletes, once the change applied, as the Java's `onChanged`: a
     /// node's routing cache forgets the name, so its next request reads
@@ -102,10 +111,27 @@ impl DescriptorStore {
         self
     }
 
+    /// Whether the create check would let `name` be created now, asked
+    /// before the work a create does ahead of its register, so a refusal
+    /// costs nothing more. The create asks again.
+    ///
+    /// # Errors
+    ///
+    /// The check's refusal.
+    pub fn check_create(&self, name: &str) -> Result<(), crate::MetaError> {
+        match &self.create_check {
+            Some(check) => check.check(name),
+            None => Ok(()),
+        }
+    }
+
     /// Records a create about to be applied, while create bumps are on. A
     /// failure refuses the create: a route node keeping the name absent
     /// would otherwise not see it. A name no stripe holds is not recorded.
     pub(super) fn about_to_create(&self, name: &str) -> Result<(), crate::MetaError> {
+        if let Some(check) = &self.create_check {
+            check.check(name)?;
+        }
         let on = self
             .create_bumps
             .as_ref()
@@ -117,4 +143,14 @@ impl DescriptorStore {
             _ => Ok(()),
         }
     }
+}
+
+/// A check a store asks before it creates an index or alias of a name.
+pub trait CreateCheck: Send + Sync {
+    /// Whether `name` may be created here.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, as [`crate::MetaError::Refused`] or any other.
+    fn check(&self, name: &str) -> Result<(), crate::MetaError>;
 }

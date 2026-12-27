@@ -44,9 +44,25 @@ pub(crate) const CATALOG_READS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.security_check_seconds`: how long a route node trusts
+/// its last look at whether the stock cluster runs the security plugin,
+/// asked again at the first create after. While it does, no serverless
+/// index is created (ADR 0218 section 9: security clusters wait for native
+/// evaluation of its configuration).
+pub(crate) const SECURITY_CHECK: IntSetting = IntSetting::new(
+    "serverless.stock.security_check_seconds",
+    300,
+    10,
+    86_400,
+    Scope::Node,
+    "Seconds a route node trusts its last look at whether the stock cluster runs the security plugin, while which no serverless index is created.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
     MAX_FORWARDS.setting(),
     CATALOG_READS.setting(),
+    SECURITY_CHECK.setting(),
 ];

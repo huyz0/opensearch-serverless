@@ -13,14 +13,15 @@
 //! `serverless.stock.upstream` unset nothing is looked up, nothing is sent,
 //! and a create records nothing more in its stripe.
 
+mod ask;
+pub(crate) mod creates;
 pub(crate) mod holds;
 pub(crate) mod misses;
 pub(crate) mod names;
 pub(crate) mod setting;
 
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use oss_meta::{ChangeStripes, DescriptorStore, Snapshot, Target};
@@ -28,7 +29,8 @@ use oss_rest::{Diverting, Exception, Request, Response, RestError, Router};
 use oss_types::settings::Source;
 
 use super::relay::{self, Failed};
-use holds::{Ask, Holds, Place, Says};
+use ask::{ASK_TIMEOUT, HeadOfName};
+use holds::{Holds, Place};
 use misses::{Catalog, Found, Misses, Unread};
 
 /// The wait for a connect to the stock cluster.
@@ -51,6 +53,11 @@ pub struct Upstream {
     /// Counts origin changes, so an answer kept from one origin is not
     /// taken for another's.
     generation: AtomicU64,
+    /// Java's answers, shared by the divert and the create check once the
+    /// divert is mounted.
+    holds: OnceLock<Arc<Holds>>,
+    /// How long a look at the stock cluster's plugins is trusted.
+    security_check: AtomicU64,
 }
 
 impl Default for Upstream {
@@ -64,6 +71,10 @@ impl Default for Upstream {
             ),
             catalog_reads: Arc::new(AtomicU64::new(u64::try_from(reads).unwrap_or(1))),
             generation: AtomicU64::new(0),
+            holds: OnceLock::new(),
+            security_check: AtomicU64::new(
+                u64::try_from(setting::SECURITY_CHECK.default()).unwrap_or(300),
+            ),
         }
     }
 }
@@ -85,6 +96,10 @@ impl Upstream {
         if let Ok(n) = setting::CATALOG_READS.get(held) {
             self.catalog_reads
                 .store(u64::try_from(n).unwrap_or(1), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::SECURITY_CHECK.get(held) {
+            self.security_check
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
         }
         if let Ok(n) = setting::MAX_FORWARDS.get(held) {
             self.max_forwards
@@ -172,48 +187,12 @@ impl Catalog for Registers {
     }
 }
 
-/// The wait for Java's answer to whether it holds a name.
-const ASK_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// `HEAD /<name>` to the stock cluster, with the client's credentials.
-struct HeadOfName {
-    upstream: Arc<Upstream>,
-    agent: ureq::Agent,
-}
-
-impl Ask for HeadOfName {
-    fn ask(&self, name: &str, authorization: Option<&str>) -> Says {
-        let Some(origin) = self.upstream.origin() else {
-            return Says::Unsure;
-        };
-        // ALLOC: one URL a name asked, at most once a window.
-        let mut url = format!("{origin}/");
-        for b in name.bytes() {
-            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+') {
-                url.push(char::from(b));
-            } else {
-                let _ = write!(url, "%{b:02X}");
-            }
-        }
-        let mut head = self.agent.head(&url);
-        if let Some(value) = authorization {
-            head = head.header("authorization", value);
-        }
-        match head.call().map(|answer| answer.status().as_u16()) {
-            Ok(200) => Says::Holds,
-            Ok(404) => Says::Lacks,
-            Ok(status @ (401 | 403)) => Says::Denied(status),
-            _ => Says::Unsure,
-        }
-    }
-}
-
 /// The divert: reads naming only names the catalog does not hold, and
 /// writes to a name the catalog does not hold and Java does.
 struct Unheld {
     upstream: Arc<Upstream>,
     misses: Misses,
-    holds: Holds,
+    holds: Arc<Holds>,
 }
 
 impl oss_rest::Divert for Unheld {
@@ -222,12 +201,18 @@ impl oss_rest::Divert for Unheld {
             return Ok(false);
         }
         if let Some(names) = names::named(req.method(), req.path()) {
+            let (mut here, mut there) = (None, None);
             for name in &names {
-                if self.misses.look(name).map_err(unread)? == Found::Present {
-                    return Ok(false);
+                match self.misses.look(name).map_err(unread)? {
+                    Found::Present => here = here.or(Some(name)),
+                    Found::Absent => there = there.or(Some(name)),
                 }
             }
-            return Ok(true);
+            return match (here, there) {
+                (Some(here), Some(there)) => Err(mixed(here, there)),
+                (None, _) => Ok(true),
+                (Some(_), None) => Ok(false),
+            };
         }
         let Some(name) = names::written(req.method(), req.path()) else {
             return Ok(false);
@@ -265,6 +250,21 @@ impl oss_rest::Divert for Unheld {
             )),
         }
     }
+}
+
+/// What a read naming one name of each home answers: neither home can
+/// serve it whole.
+fn mixed(here: &str, there: &str) -> RestError {
+    // ALLOC: error path; one message.
+    RestError::exception(
+        400,
+        Exception::new(
+            "illegal_argument_exception",
+            format!(
+                "[{here}] is a serverless index and [{there}] is not; a request names the indices of one home: send one request to each"
+            ),
+        ),
+    )
 }
 
 /// What a name whose state is not known answers.
@@ -393,8 +393,14 @@ pub(crate) fn mount(
         // ALLOC: once a node.
         misses: Misses::new(Box::new(catalog), window, Box::new(std::time::Instant::now))
             .with_reads_per_second(Arc::clone(&upstream.catalog_reads)),
-        // ALLOC: once a node.
-        holds: Holds::new(Box::new(ask), window, Box::new(std::time::Instant::now)),
+        holds: Arc::clone(upstream.holds.get_or_init(|| {
+            // ALLOC: once a node.
+            Arc::new(Holds::new(
+                Box::new(ask),
+                window,
+                Box::new(std::time::Instant::now),
+            ))
+        })),
     };
     let forward = Forward {
         upstream: Arc::clone(upstream),

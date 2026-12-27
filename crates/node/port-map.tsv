@@ -222,6 +222,9 @@ src/plugin_proxy.rs	new		the proxy of requests for plugins not ported to a Java 
 src/plugin_proxy/relay.rs	new		the HTTP relay of a request to a Java node and its answer back, shared by the plugin proxy and the stock member's forwarding
 src/plugin_proxy/relay_agent.rs	new		the HTTP agent a relay sends with, over plain TCP or a TLS connector of the caller's
 src/plugin_proxy/divert/mod.rs	new		a route node's divert of reads of names its catalog does not hold, and writes to such names the stock cluster holds, to the stock cluster (ADR 0218 section 9); the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/ask.rs	new		the HTTP questions a route node asks the stock cluster: whether it holds a name, whether it runs the security plugin
+src/plugin_proxy/divert/creates.rs	new		the catalog's create check on a route node: no name the stock cluster holds is created here
+src/plugin_proxy/divert/creates_tests.rs	new		tests of the create check
 src/plugin_proxy/divert/holds.rs	new		whether the stock cluster holds a written name, asked by HEAD and kept a window
 src/plugin_proxy/divert/holds_tests.rs	new		tests of the kept answers of the stock cluster
 src/plugin_proxy/divert/misses.rs	new		names the catalog holds or not, kept and confirmed by the change stripes as the index cache confirms indices

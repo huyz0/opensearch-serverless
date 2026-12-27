@@ -67,6 +67,11 @@ fn text(value: &Scalar) -> String {
 fn failed(e: &MetaError) -> RestError {
     match e {
         MetaError::Blob(_) => unavailable(e),
+        MetaError::Refused {
+            status,
+            kind,
+            reason,
+        } => refuse(*status, kind, reason.as_str()),
         // ALLOC: error path; the failure's words.
         other => refuse(500, "restore_failure", other.to_string()),
     }
