@@ -89,7 +89,7 @@ impl MigrationService {
         let max = MAX_RUNNING.get(&*values).unwrap_or(MAX_RUNNING.default());
         let control = Arc::new(Control::new(
             &checked.source.uuid,
-            &checked.target_uuid,
+            &checked.target_info.uuid,
             checked.wait_for_signal.as_deref(),
         ));
         {
@@ -149,6 +149,8 @@ impl MigrationService {
             base: self.base.clone(),
             node: self.node.clone(),
             source: checked.source,
+            target: checked.target_info,
+            matching: checked.matching,
             subset: checked.subset,
             kinds: checked.kinds,
             record: record.clone(),

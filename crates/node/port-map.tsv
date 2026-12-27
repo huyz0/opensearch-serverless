@@ -1659,6 +1659,7 @@ src/writer/migrate/plan.rs	new		the subset rule: what a source document or tail 
 src/writer/migrate/plan_tests.rs	new		tests of the subset rule
 src/writer/migrate/shard.rs	new		one source shard of a migration on its writer: pin, copy a commit through the subset rule, tail rounds until converged (ADR 0220 item 4)
 src/writer/migrate/sink.rs	new		writes a migration's target operations through the bulk path, retrying 429s
+src/writer/migrate/count.rs	new		the count a migration checks inside its fence before the cutover, and the handler that counts a target shard for another node; no Java equivalent
 src/writer/migrate/guard.rs	new		the source guard of ADR 0220 items 7 and 8: where a write to a cut-over source goes; no Java counterpart
 src/writer/migrate/guard_tests.rs	new		tests of the source guard's routing and registry
 src/writer/migrate/record.rs	new		the migration record, one register under the cluster's base moved by compare-and-swap; no Java counterpart

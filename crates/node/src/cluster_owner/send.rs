@@ -1,5 +1,6 @@
 //! The call a forward makes to a shard's owner, and the transport's.
 
+use oss_transport::actions::migrate::{CountRequest, CountResponse};
 use oss_transport::actions::placement::{
     HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
 };
@@ -44,6 +45,21 @@ pub trait BulkSend: Send + Sync {
     ) -> Result<HandedResponse, ForwardError> {
         Err(ForwardError::NoPeer)
     }
+
+    /// Asks node `node_id` for the live documents of a shard it holds,
+    /// waiting at most `wait`. A sender with no transport asks no one.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    fn count(
+        &self,
+        _node_id: &str,
+        _request: &CountRequest,
+        _wait: std::time::Duration,
+    ) -> Result<CountResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
 }
 
 impl<L: Leases> BulkSend for BulkForwarder<L> {
@@ -65,5 +81,14 @@ impl<L: Leases> BulkSend for BulkForwarder<L> {
         request: &HandedRequest,
     ) -> Result<HandedResponse, ForwardError> {
         BulkForwarder::handed(self, node_id, request)
+    }
+
+    fn count(
+        &self,
+        node_id: &str,
+        request: &CountRequest,
+        wait: std::time::Duration,
+    ) -> Result<CountResponse, ForwardError> {
+        BulkForwarder::count(self, node_id, request, wait)
     }
 }

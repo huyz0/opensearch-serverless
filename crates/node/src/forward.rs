@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oss_cluster::{EarlyRevoke, LeaseClock, Verdict};
+use oss_transport::actions::migrate::{COUNT_ACTION, CountRequest, CountResponse};
 use oss_transport::actions::placement::{
     HANDED_ACTION, HandedRequest, HandedResponse, PREPARE_ACTION, PrepareRequest, PrepareResponse,
 };
@@ -273,6 +274,31 @@ impl<L: Leases> BulkForwarder<L> {
             |out| request.write(out),
         )?;
         HandedResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
+    }
+
+    /// Asks node `node_id` for the live documents of a shard it holds, as
+    /// a migration's check, waiting at most `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    pub fn count(
+        &self,
+        node_id: &str,
+        request: &CountRequest,
+        wait: Duration,
+    ) -> Result<CountResponse, ForwardError> {
+        let (lease, address) = owner_of(&self.leases, node_id)?;
+        let answer = signed_call(
+            &self.client,
+            &self.auth,
+            COUNT_ACTION,
+            (&lease, address),
+            self.timeout.min(wait),
+            PREPARE_HINT_BYTES,
+            |out| request.write(out),
+        )?;
+        CountResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
     }
 }
 

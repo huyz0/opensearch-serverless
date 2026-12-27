@@ -38,6 +38,10 @@ SITES = {
     # Visits and validates vector clauses without building lexical queries.
     "crates/reader/src/knn/effort.rs",
     "crates/reader/src/pinned.rs",
+    # Builds with no pinned tokens, so a query on a pinned field is refused;
+    # a migration's subset names only keyword, numeric, date and boolean
+    # fields.
+    "crates/reader/src/subset_count.rs",
     # Highlights percolated documents only on an index that pins no
     # analyzer: one that does is refused before the response starts.
     "crates/reader/src/percolate_highlight.rs",

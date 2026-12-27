@@ -293,6 +293,21 @@ impl ShardSlot {
         }
     }
 
+    /// Counts the shard's writes so far with `count`, or its live root
+    /// documents without one, after a refresh that commits to the slot's
+    /// own directory and publishes nothing.
+    pub(in crate::writer) fn count_now(
+        &mut self,
+        count: Option<&super::migrate::count::MatchCounter<'_>>,
+    ) -> Result<u64, String> {
+        let counted = self.cell.with_dependent_mut(|_, shard| match count {
+            Some(count) => shard.count_with(count),
+            None => shard.refreshed_live_docs(),
+        });
+        self.recharge();
+        counted
+    }
+
     /// Commits the engine and takes the files of that commit, with the term
     /// to publish them under, the commit's pruning digest and its live
     /// document count, so the upload

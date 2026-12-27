@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use oss_writer::bulk::IndexInfo;
 
 use super::super::WriterRole;
+use super::count::{Check, Checked};
 use super::guard::Guard;
 use super::shard::{Converged, Fenced, ShardJob};
 use super::sink::Sink;
@@ -17,7 +18,7 @@ use super::subset::{Kind, Subset};
 
 /// The error a nested fence returns when a shard inside it held too long:
 /// the whole fence is tried again.
-const HELD_TOO_LONG: &str = "a shard of the fence held its writes too long";
+pub(super) const HELD_TOO_LONG: &str = "a shard of the fence held its writes too long";
 
 /// The error the innermost fence returns when the run was cancelled while
 /// every shard was held: nothing is cut over.
@@ -48,6 +49,9 @@ pub struct RunPlan<'a> {
     pub guard: Duration,
     /// How many times a fence held too long is tried again.
     pub fence_tries: u32,
+    /// The check made inside the fence before the cutover; none cuts over
+    /// unchecked.
+    pub check: Option<Check<'a>>,
 }
 
 /// What a run tells its caller, and asks of it.
@@ -193,6 +197,19 @@ impl WriterRole {
             plan.kinds.clone(),
             plan.guard,
         ));
+        let checked = plan.check.as_ref().map(|check| Checked {
+            hooks,
+            role: self,
+            check,
+            source: &plan.source.name,
+            // ALLOC: one handle a source shard.
+            slots: converged.iter().map(|c| Arc::clone(&c.slot)).collect(),
+            deadline: std::cell::Cell::new(Instant::now()),
+        });
+        let fence_hooks: &dyn RunHooks = match &checked {
+            Some(c) => c,
+            None => hooks,
+        };
         let mut tries = 0u32;
         loop {
             if hooks.cancelled() {
@@ -206,7 +223,10 @@ impl WriterRole {
             let deadline = Instant::now()
                 .checked_add(plan.hold)
                 .unwrap_or_else(Instant::now);
-            match self.fence_from(0, jobs, sink, converged, &guard, hooks, deadline) {
+            if let Some(c) = &checked {
+                c.deadline.set(deadline);
+            }
+            match self.fence_from(0, jobs, sink, converged, &guard, fence_hooks, deadline) {
                 Ok(Fenced::CutOver { .. }) => break,
                 Ok(Fenced::TooLong) => {}
                 Err(e) if e == HELD_TOO_LONG => {}

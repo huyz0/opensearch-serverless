@@ -113,7 +113,27 @@ fn a_refused_start_names_its_reason_and_writes_nothing() {
     let dir = TempDir::new("migration-refusals");
     let node = boot(dir.path());
     indices(&node);
+    // `capped` maps `tenant` with an `ignore_above` the source lacks;
+    // `full` holds a document already.
+    let capped = r#"{"mappings":{"properties":{"tenant":{"type":"keyword","ignore_above":4}}}}"#;
+    assert_eq!(call(&node, "PUT", "/capped", Some(capped)).status, 200);
+    assert_eq!(call(&node, "PUT", "/full", Some(MAPPING)).status, 200);
+    let w = call(
+        &node,
+        "PUT",
+        "/full/_doc/x?refresh=true",
+        Some(r#"{"tenant":"a"}"#),
+    );
+    assert_eq!(w.status, 201, "{}", w.text());
     for (body, reason) in [
+        (
+            r#"{"source":"src","target":"capped","query":{"term":{"tenant":"a"}}}"#,
+            "field [tenant] is mapped differently",
+        ),
+        (
+            r#"{"source":"src","target":"full"}"#,
+            "target [full] is not empty, it holds 1 documents",
+        ),
         (
             r#"{"source":"nope","target":"dst"}"#,
             "no such index [nope]",
@@ -236,7 +256,19 @@ fn a_run_waits_for_its_signal_and_a_cancel_leaves_the_source_as_it_was() {
     );
     assert_eq!(count(&node, "src", "{}"), 31);
 
+    // The cancelled run left its copies in `dst`: a new run takes an empty
+    // target.
     let body = r#"{"source":"src","target":"dst","wait_for_signal":"go"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/held2", Some(body));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text().contains("is not empty, it holds 30 documents"),
+        "{}",
+        r.text()
+    );
+    let r = call(&node, "PUT", "/dst2", Some(MAPPING));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let body = r#"{"source":"src","target":"dst2","wait_for_signal":"go"}"#;
     let r = call(&node, "POST", "/_serverless/migrations/held2", Some(body));
     assert_eq!(r.status, 200, "{}", r.text());
     wait_for(&node, "held2", "catching_up");
@@ -247,9 +279,9 @@ fn a_run_waits_for_its_signal_and_a_cancel_leaves_the_source_as_it_was() {
         None,
     );
     assert_eq!(s.status, 200, "{}", s.text());
-    wait_for(&node, "held2", "cut_over");
-    assert_eq!(count(&node, "dst", "{}"), 31);
-    assert_eq!(alias_members(&node), ["dst"]);
+    let done = wait_for(&node, "held2", "cut_over");
+    assert_eq!(count(&node, "dst2", "{}"), 31, "{done}");
+    assert_eq!(alias_members(&node), ["dst2"]);
 }
 
 /// The members of alias `name`, and its write index.

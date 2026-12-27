@@ -8,6 +8,7 @@ pub mod held;
 pub mod insights;
 pub mod lease;
 pub mod meta;
+pub mod migrate;
 pub mod placement;
 pub mod probe;
 pub mod push;

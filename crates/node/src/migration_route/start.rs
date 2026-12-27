@@ -2,10 +2,13 @@
 //! anything is written.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use oss_doc::mapping::json::{Json, parse};
 use oss_doc::mapping::{DEFAULT_DATE_FORMAT, FieldType, Formats, Leaf, Mapping, NumType};
 use oss_writer::bulk::{IndexInfo, Owner};
+
+use oss_reader::subset_count::MatchCount;
 
 use crate::alias_route::AliasService;
 use crate::writer::WriterRole;
@@ -18,8 +21,9 @@ pub(super) const MAX_ID_BYTES: usize = 128;
 pub(super) struct Start {
     pub source: IndexInfo,
     pub target: String,
-    pub target_uuid: String,
+    pub target_info: IndexInfo,
     pub query: Option<Json>,
+    pub matching: Option<MatchCount>,
     pub subset: Option<Subset>,
     pub kinds: HashMap<String, Kind>,
     pub wait_for_signal: Option<String>,
@@ -110,29 +114,102 @@ pub(super) fn check(
         check_id(signal).map_err(|e| format!("[wait_for_signal]: {e}"))?;
     }
     let query = body.get("query").filter(|q| **q != Json::Null).cloned();
-    let (subset, kinds) = match &query {
-        None => (None, HashMap::new()),
+    let (subset, kinds, matching) = match &query {
+        None => (None, HashMap::new(), None),
         Some(q) => {
             let subset = Subset::parse(q)?;
-            let meta = aliases
-                .index_meta(target)?
-                // ALLOC: error path; one message.
-                .ok_or_else(|| format!("no such index [{target}]"))?;
-            let mapping = Mapping::from_descriptor(meta.mapping.as_deref())
-                .map_err(|e| format!("the target's mapping could not be read: {e}"))?;
-            let kinds = kinds_of(&subset, &mapping)?;
-            (Some(subset), kinds)
+            let target_mapping = mapping_of(aliases, target)?;
+            let source_mapping = mapping_of(aliases, &source.name)?;
+            let kinds = kinds_of(&subset, &target_mapping)?;
+            same_fields(&subset, &source_mapping, &target_mapping)?;
+            let matching = match_count(q, &source_mapping)?;
+            (Some(subset), kinds, Some(matching))
         }
     };
+    // The check before the cutover compares the target's live documents
+    // with the source's moved ones, so the target starts empty.
+    let deadline = Instant::now()
+        .checked_add(START_COUNT_WAIT)
+        .unwrap_or_else(Instant::now);
+    let held = role
+        .migrate_count_target(&target_info, deadline)
+        .map_err(|e| format!("target [{target}] could not be counted: {e}"))?;
+    if held > 0 {
+        // ALLOC: error path; one message.
+        return Err(format!(
+            "target [{target}] is not empty, it holds {held} documents: a migration copies into an empty index"
+        ));
+    }
     Ok(Start {
         source,
         target: target.to_owned(),
-        target_uuid: target_info.uuid,
+        target_info,
         query,
+        matching,
         subset,
         kinds,
         wait_for_signal,
     })
+}
+
+/// How long the start waits for a node to count a target shard.
+const START_COUNT_WAIT: Duration = Duration::from_secs(30);
+
+/// The mapping of index `name`, as its descriptor holds it.
+fn mapping_of(aliases: &AliasService, name: &str) -> Result<Mapping, String> {
+    let meta = aliases
+        .index_meta(name)?
+        // ALLOC: error path; one message.
+        .ok_or_else(|| format!("no such index [{name}]"))?;
+    Mapping::from_descriptor(meta.mapping.as_deref())
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("the mapping of [{name}] could not be read: {e}"))
+}
+
+/// The parameters that never change which documents a value matches.
+const INERT: [&str; 4] = ["meta", "store", "boost", "eager_global_ordinals"];
+
+/// Refuses a field the subset names unless the source maps it as the
+/// target does: the source's documents are counted by an indexed search,
+/// and the target's took what `_source` says, so `ignore_above`,
+/// `ignore_malformed`, `null_value`, a normalizer, `index` or a format that
+/// differ would let the two disagree.
+fn same_fields(subset: &Subset, source: &Mapping, target: &Mapping) -> Result<(), String> {
+    // ALLOC: one entry a field the query names, bounded by MAX_CLAUSES.
+    let mut fields = Vec::new();
+    subset.fields(&mut fields);
+    let (from, to) = (source.leaves(), target.leaves());
+    for field in fields {
+        let differ = || -> String {
+            // ALLOC: error path; one message.
+            format!("field [{field}] is mapped differently in the source and the target")
+        };
+        let a = find(&from, field)
+            // ALLOC: error path; one message.
+            .ok_or_else(|| format!("field [{field}] is not mapped in the source"))?;
+        let b = find(&to, field).ok_or_else(differ)?;
+        if a.type_name() != b.type_name() {
+            return Err(differ());
+        }
+        for def in a.ty().defs() {
+            if !INERT.contains(&def.name) && a.get(def.name) != b.get(def.name) {
+                return Err(differ());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The count of the source documents `query` matches, over `mapping`.
+fn match_count(query: &Json, mapping: &Mapping) -> Result<MatchCount, String> {
+    let mut pins = mapping.ext_analyzer_names();
+    pins.extend(mapping.custom_analyzer_names());
+    let reader = oss_reader::mapping::Mapping::from_json_pinned(&mapping.to_json(), &pins)
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("the source's mapping could not be read for its count: {e}"))?;
+    MatchCount::new(&query.to_json(), reader)
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("[query] could not be counted: {e}"))
 }
 
 /// Refuses a source a migration cannot copy yet: one on the quorum log, with units,

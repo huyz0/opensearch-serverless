@@ -1,13 +1,14 @@
 //! docs/specs/index-migration on one writer: a whole run of a quiet
 //! three-shard source, every shard fenced around one cutover, a refused
 //! cutover, a cancel while waiting for a signal and while every shard is
-//! held, and a fence past its hold.
+//! held, a fence past its hold, and the count checked before the cutover.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 
 use oss_node::writer::WriterRole;
+use oss_node::writer::migrate::count::{Check, MatchCounter};
 use oss_node::writer::migrate::run::{Ran, RunHooks, RunPlan};
 use oss_node::writer::migrate::sink::RoleSink;
 use oss_node::writer::migrate::subset::{Kind, Subset};
@@ -104,6 +105,7 @@ fn plan<'a>(
         hold,
         guard: Duration::from_secs(600),
         fence_tries: 2,
+        check: None,
     }
 }
 
@@ -349,4 +351,107 @@ fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_docu
         let want = last.as_deref().filter(|s| s.contains("\"tenant\":\"a\""));
         assert_eq!(tenant(&role, "dst", id).as_deref(), want, "{id}");
     }
+}
+
+/// The count of the documents of tenant a, over the sources' mapping.
+fn tenant_a_count() -> oss_reader::subset_count::MatchCount {
+    let mapping =
+        oss_reader::mapping::Mapping::from_json(r#"{"properties":{"tenant":{"type":"keyword"}}}"#)
+            .expect("mapping");
+    oss_reader::subset_count::MatchCount::new(r#"{"term":{"tenant":"a"}}"#, mapping).expect("query")
+}
+
+#[test]
+fn a_checked_subset_run_counts_both_sides_equal_and_cuts_over() {
+    let role = role();
+    load(&role);
+    let src = info("src3");
+    let dst = info("dst");
+    let subset = tenant_a();
+    let kinds = kinds();
+    let count = tenant_a_count();
+    let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
+    let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
+    plan.check = Some(Check {
+        target: &dst,
+        matching: Some(&counter as &MatchCounter<'_>),
+    });
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let ok = || Ok(());
+    let hooks = Hooks::new(&ok);
+    let ran = role.migrate_run(&plan, &mut sink, &hooks).expect("runs");
+    assert!(matches!(ran, Ran::CutOver { copied: 30, .. }), "{ran:?}");
+    assert_eq!(hooks.cutovers.get(), 1);
+    assert_eq!(
+        role.migrate_count_target(&dst, std::time::Instant::now()),
+        Ok(15)
+    );
+}
+
+#[test]
+fn a_target_holding_more_than_the_source_moved_fails_the_check_and_cuts_nothing_over() {
+    let role = role();
+    load(&role);
+    // A document the source never held, written to the target directly.
+    assert_eq!(
+        bulk(&role, &[op_in("dst", OpKind::Index, "stray", A)]),
+        [201]
+    );
+    let src = info("src3");
+    let dst = info("dst");
+    let subset = tenant_a();
+    let kinds = kinds();
+    let count = tenant_a_count();
+    let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
+    let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
+    plan.check = Some(Check {
+        target: &dst,
+        matching: Some(&counter as &MatchCounter<'_>),
+    });
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let ok = || Ok(());
+    let hooks = Hooks::new(&ok);
+    let err = role
+        .migrate_run(&plan, &mut sink, &hooks)
+        .expect_err("refused");
+    assert!(
+        err.contains("holds 16 documents") && err.contains("15"),
+        "{err}"
+    );
+    assert_eq!(hooks.cutovers.get(), 0, "nothing cut over");
+    assert!(
+        !role.migration_holds("src3-uuid"),
+        "the source is not guarded"
+    );
+}
+
+#[test]
+fn a_checked_whole_run_counts_every_live_document() {
+    let role = role();
+    load(&role);
+    // A deleted source document is not moved, and not counted.
+    assert_eq!(
+        bulk(&role, &[op_in("src3", OpKind::Delete, "d1", B)]),
+        [200]
+    );
+    let src = info("src3");
+    let dst = info("dst");
+    let kinds = HashMap::new();
+    let mut plan = plan(&src, None, &kinds, Duration::from_secs(30));
+    plan.check = Some(Check {
+        target: &dst,
+        matching: None,
+    });
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let ok = || Ok(());
+    let hooks = Hooks::new(&ok);
+    let ran = role.migrate_run(&plan, &mut sink, &hooks).expect("runs");
+    assert!(matches!(ran, Ran::CutOver { .. }), "{ran:?}");
+    assert_eq!(
+        role.migrate_count_target(&dst, std::time::Instant::now()),
+        Ok(29)
+    );
 }

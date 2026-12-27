@@ -22,6 +22,7 @@ mod lanes;
 mod loopback;
 mod mac_rotation;
 mod macs;
+mod migrate;
 mod nodes;
 mod placement;
 mod push;

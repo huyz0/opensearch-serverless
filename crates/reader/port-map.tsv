@@ -417,6 +417,7 @@ src/aggs/pipeline/nested_tests.rs	new		tests of parent pipelines in aggregations
 src/aggs/pipeline/sort_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/BucketSortPipelineAggregationBuilder.java@429b4cbc	the bucket_sort body parser and its error chains
 src/aggs/pipeline/parent_parse_tests.rs	new		tests of the parent pipelines bodies and validation against the recorded Java
 src/stored_scripts.rs	new		re-export of the resolver trait, which lives in oss-types
+src/subset_count.rs	new		the live root documents a query matches on a writer's shard reader, the count a migration checks its target against
 src/aggs/pipeline/serial_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/SerialDiffPipelineAggregationBuilder.java@429b4cbc	the builder parse; serial_diff compute is in parent.rs after SerialDiffPipelineAggregator.reduce
 src/aggs/pipeline/serial_tests.rs	new		serial_diff computed, parsed and validated against the bytes Java wrote
 src/search_named.rs	new		the named queries of a search and which of them match each hit, scored at the hits only
