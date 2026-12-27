@@ -1654,6 +1654,7 @@ src/stock/data_plane/log_upkeep.rs	new		the write-log epochs a member's earlier 
 src/stock/data_plane/log_upkeep_tests.rs	new		tests: earlier processes' epochs dropped once published, kept while unpublished and unproven deleted
 src/stock/data_plane/departed.rs	new		the write logs of members that left for good: judged by the lowest live member, forgotten by their lease, then deleted
 src/stock/data_plane/departed_tests.rs	new		tests: a departed member's log collected once published or tombstoned, kept while its head waits, unread by others
+src/stock/data_plane/departed_quorum_tests.rs	new		tests of collecting a departed member's quorum log (docs/specs/stock-log-upkeep AC-11)
 src/stock/data_plane/reclaim_tests.rs	new		tests: who files, the delay, the purge, what is left, no request at idle
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/block.rs	port	server/src/main/java/org/opensearch/action/admin/indices/readonly/TransportVerifyShardIndexBlockAction.java@3.10.0	the block/add[s] hop: ShardRequest read (replication fields, ClusterBlock), the primary checked, asked as a close's verify pass, one copy answered

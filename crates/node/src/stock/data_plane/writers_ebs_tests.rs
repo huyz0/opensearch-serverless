@@ -113,7 +113,7 @@ fn member(store: &Arc<Emulator>, id: &str, zone: &str) -> Member {
         .keep(
             &config,
             (&bucket.registers, &bucket.store),
-            writers.quorum_committer(),
+            writers.ebs().map(|ebs| Arc::clone(&ebs.committer)),
         )
         .unwrap();
     let lease = bucket

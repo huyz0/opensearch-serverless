@@ -60,12 +60,14 @@ pub(crate) struct LogUpkeep {
 
 /// Starts the bucket's upkeep threads, once: the node pack collector on
 /// `budget`, and this pass with the departed members' ([`Departed`]) on one
-/// thread, all open while `holding` and a state is `applied`.
+/// thread, all open while `holding` and a state is `applied`; departed
+/// members' quorum logs read through `quorum`, the takeover's readers on a
+/// member serving `ebs`.
 pub(crate) fn start_upkeep(
     bucket: &Bucket,
     budget: &oss_mem::MemoryBudget,
-    holding: &Arc<AtomicBool>,
-    applied: &Applied,
+    (holding, applied): (&Arc<AtomicBool>, &Applied),
+    quorum: Option<Arc<oss_writer::takeover::Predecessors>>,
 ) {
     let collector = super::collect_packs(bucket, budget, Arc::clone(holding), Arc::clone(applied));
     if let Some(thread) = collector {
@@ -73,7 +75,10 @@ pub(crate) fn start_upkeep(
         let _ = bucket.collector.set(thread);
     }
     let pass = LogUpkeep::over(bucket, Arc::clone(holding), Arc::clone(applied));
-    let departed = Departed::over(bucket, Arc::clone(holding), Arc::clone(applied));
+    let mut departed = Departed::over(bucket, Arc::clone(holding), Arc::clone(applied));
+    if let Some(quorum) = quorum {
+        departed = departed.with_quorum(bucket, quorum);
+    }
     let thread = Renewal::spawn_named("log-upkeep", EVERY, move || {
         let now = Instant::now();
         pass.tick(now);
