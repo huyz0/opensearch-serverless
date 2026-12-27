@@ -76,6 +76,18 @@ pub(crate) const FORWARD_WRITE: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.base`: the base path (ending in `/`) under which the
+/// stock cluster's members keep their catalog, shards and settings records
+/// in this cluster's object store, read by a release of a listed index.
+/// Empty, the default: no index is released.
+pub(crate) const STOCK_BASE: StrSetting = StrSetting::new(
+    "serverless.stock.base",
+    "",
+    Scope::Node,
+    "Base path, ending in /, of the stock cluster's members in this cluster's object store, from which a listed index is released; empty releases none.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
@@ -83,4 +95,5 @@ pub static SETTINGS: &[&Setting] = &[
     CATALOG_READS.setting(),
     SECURITY_CHECK.setting(),
     FORWARD_WRITE.setting(),
+    STOCK_BASE.setting(),
 ];

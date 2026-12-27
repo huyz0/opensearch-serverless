@@ -123,3 +123,18 @@ fn nothing_is_created_beside_a_stock_cluster_that_runs_the_security_plugin() {
         "not known is not created"
     );
 }
+
+#[test]
+fn the_stock_base_is_kept_only_when_it_ends_in_a_slash() {
+    let upstream = Upstream::default();
+    assert_eq!(upstream.stock_base(), None);
+    for (given, kept) in [
+        ("stock/", Some("stock/")),
+        (" members/a/ ", Some("members/a/")),
+        ("stock", None),
+        ("", None),
+    ] {
+        upstream.apply(&Held([("serverless.stock.base", given.to_owned())].into()));
+        assert_eq!(upstream.stock_base().as_deref(), kept, "{given:?}");
+    }
+}

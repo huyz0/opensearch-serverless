@@ -260,6 +260,20 @@ impl MetaRegisters {
         Ok(apply(made, &self.config, ClusterConfig::with_state))
     }
 
+    /// The cluster config register of a stock cluster's members under
+    /// `base`, read by a release from that cluster: the object store's own,
+    /// where stock members keep their registers, whatever this node's home.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] for a base that cannot prefix a key.
+    pub fn stock_cluster_config(
+        store: Arc<dyn BlobStore>,
+        base: &str,
+    ) -> Result<ClusterConfig, MetaError> {
+        ClusterConfig::new(store, base)
+    }
+
     /// The points in time under `base`.
     ///
     /// # Errors

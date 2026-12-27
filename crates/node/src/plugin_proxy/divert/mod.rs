@@ -64,6 +64,8 @@ pub struct Upstream {
     security_check: AtomicU64,
     /// Seconds a forwarded write's body may be sent for.
     forward_write: AtomicU64,
+    /// The stock members' base path, when one is set.
+    stock_base: RwLock<Option<Arc<str>>>,
 }
 
 impl Default for Upstream {
@@ -84,6 +86,7 @@ impl Default for Upstream {
             forward_write: AtomicU64::new(
                 u64::try_from(setting::FORWARD_WRITE.default()).unwrap_or(300),
             ),
+            stock_base: RwLock::new(None),
         }
     }
 }
@@ -114,6 +117,19 @@ impl Upstream {
             self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
         }
+        let base = setting::STOCK_BASE.get(held).trim();
+        if !base.is_empty() && !base.ends_with('/') {
+            oss_obs::warn!(
+                "serverless.stock.base refused, no index is released",
+                why = "a base path ends in /"
+            );
+        }
+        // ALLOC: one base a settings change.
+        let base = base.ends_with('/').then(|| Arc::from(base));
+        *self
+            .stock_base
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = base;
         if let Ok(n) = setting::MAX_FORWARDS.get(held) {
             self.max_forwards
                 .store(usize::try_from(n).unwrap_or(1), Ordering::Relaxed);
@@ -129,6 +145,14 @@ impl Upstream {
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
         self.on.store(slot.is_some(), Ordering::Relaxed);
+    }
+
+    /// The stock members' base path, when one is set.
+    pub fn stock_base(&self) -> Option<Arc<str>> {
+        self.stock_base
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The origin, when one is set.
