@@ -72,15 +72,15 @@ fn read_request(socket: &mut TcpStream) -> Vec<u8> {
     }
 }
 
-struct Node {
+pub(super) struct Node {
     store: Arc<dyn BlobStore>,
-    server: Server,
+    pub(super) server: Server,
     upstream: Arc<Upstream>,
     descriptors: DescriptorStore,
     _budget: MemoryBudget,
 }
 
-fn node() -> Node {
+pub(super) fn node() -> Node {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 24, 3));
     let descriptors = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Tombstone);
     let stripes = ChangeStripes::new(Arc::clone(&store), "").expect("stripes");
@@ -138,7 +138,7 @@ fn send(node: &Node, raw: &str) -> String {
     String::from_utf8_lossy(&got).into_owned()
 }
 
-fn set_upstream(node: &Node, origin: &str) {
+pub(super) fn set_upstream(node: &Node, origin: &str) {
     node.upstream.apply(&Held(
         [("serverless.stock.upstream", origin.to_owned())].into(),
     ));
