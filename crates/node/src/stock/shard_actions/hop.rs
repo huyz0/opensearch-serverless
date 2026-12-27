@@ -1,5 +1,5 @@
-//! The wait of a shard bulk's reroute hop (`bulk[s]`) for this node's
-//! settled state, when the hop finds no primary here.
+//! The wait of a shard hop (`bulk[s]`, `refresh[s]`, `flush[s]`) for this
+//! node's settled state, when the hop finds no primary here.
 //!
 //! A Java coordinator routes a shard bulk to the node its cluster state
 //! names as the primary's, and says which state version it routed with. A
@@ -13,18 +13,18 @@
 //! `UnavailableShardsException`; a node stopping ends it with
 //! `NodeClosedException`, which the coordinator retries.
 //!
-//! The hop runs on the write lane's thread, not a shared transport worker,
-//! so a waiting hop never holds back the publications that end its wait;
-//! it does hold one of the lane's threads. The data plane settles a state
-//! once its shards are opened or promoted, so the wait is that of one
-//! state reaching this node and its copies opening.
+//! The hop runs on a lane's thread (the write lane's, or the broadcast
+//! lane's), not a shared transport worker, so a waiting hop never holds
+//! back the publications that end its wait; it does hold one of the lane's
+//! threads. The data plane settles a state once its shards are opened or
+//! promoted, so the wait is that of one state reaching this node and its
+//! copies opening.
 
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_stock_wire::bulk::ReplicationHeader;
 use oss_stock_wire::common::TimeValue;
-
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::RemoteException;
 
