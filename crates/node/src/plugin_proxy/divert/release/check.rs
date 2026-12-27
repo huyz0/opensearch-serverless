@@ -15,21 +15,21 @@ use oss_meta::{CreateCheck, MetaError};
 use super::java_index::JavaIndex;
 
 /// A fresh look at the released index in Java.
-pub type Look = Box<dyn Fn() -> Result<Option<JavaIndex>, String> + Send + Sync>;
+pub type Look<'a> = Box<dyn Fn() -> Result<Option<JavaIndex>, String> + Send + Sync + 'a>;
 
 /// The check of the release of `name`, as Java held it when planned.
-pub struct ReleaseOf {
+pub struct ReleaseOf<'a> {
     name: String,
     uuid: String,
     versions: [i64; 3],
-    look: Look,
+    look: Look<'a>,
 }
 
-impl ReleaseOf {
+impl<'a> ReleaseOf<'a> {
     /// The check of the release of `name` as `planned`, looking at Java
     /// with `look`.
     #[must_use]
-    pub fn new(name: &str, planned: &JavaIndex, look: Look) -> Self {
+    pub fn new(name: &str, planned: &JavaIndex, look: Look<'a>) -> Self {
         Self {
             name: name.to_owned(),
             uuid: planned.uuid.clone(),
@@ -39,7 +39,7 @@ impl ReleaseOf {
     }
 }
 
-impl CreateCheck for ReleaseOf {
+impl CreateCheck for ReleaseOf<'_> {
     fn check(&self, name: &str) -> Result<(), MetaError> {
         if name != self.name {
             return Err(refused(format!(

@@ -47,6 +47,15 @@ fn a_write_block_is_the_applied_block_not_the_setting() {
     );
     let java = read("logs", other.as_bytes()).unwrap().unwrap();
     assert!(!java.write_block, "another index's block");
+    let verifying = LOGS.replace(
+        r#""8":{"description""#,
+        r#""8":{"uuid":"tmp","description""#,
+    );
+    let java = read("logs", verifying.as_bytes()).unwrap().unwrap();
+    assert!(
+        !java.write_block,
+        "a block still being verified carries a uuid"
+    );
 }
 
 #[test]

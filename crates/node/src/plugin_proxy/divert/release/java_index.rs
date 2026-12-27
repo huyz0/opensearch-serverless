@@ -103,7 +103,9 @@ pub fn read(name: &str, body: &[u8]) -> Result<Option<JavaIndex>, String> {
         .and_then(|b| b.get("indices"))
         .and_then(|i| i.get(name))
         .and_then(|blocks| blocks.get(WRITE_BLOCK_ID))
-        .is_some();
+        // A block still being verified, or whose verification failed,
+        // carries a uuid; the applied one has none.
+        .is_some_and(|block| block.get("uuid").is_none());
     Ok(Some(JavaIndex {
         uuid,
         open,
