@@ -94,6 +94,7 @@ fn a_released_index_keeps_javas_uuid_and_shards_and_is_created_write_blocked() {
     let released = Released {
         uuid: "java-uuid-1",
         check: &check,
+        dry: false,
     };
     service
         .create_released(
@@ -140,6 +141,7 @@ fn a_release_asks_only_its_own_check_and_refuses_before_writing() {
     let released = Released {
         uuid: "u",
         check: &check,
+        dry: false,
     };
     let refused = service
         .create_released(&mut scratch(), "other", asked(&[]), &released)
@@ -186,4 +188,64 @@ fn an_ordinary_create_still_asks_the_stores_check() {
         .create_as(&mut caller, "logs", asked(&[]))
         .expect_err("held by Java");
     assert_eq!(refused.status(), 400, "{refused:?}");
+}
+
+#[test]
+fn a_dry_release_refuses_what_the_create_refuses_and_writes_nothing() {
+    let store = Arc::new(Emulator::new(1 << 24, 5));
+    let service = service(&store);
+    let check = ReleaseOf(AtomicUsize::new(0));
+    let dry = Released {
+        uuid: "u",
+        check: &check,
+        dry: true,
+    };
+    service
+        .create_released(&mut scratch(), "logs", asked(&[]), &dry)
+        .expect("would be created");
+    let mut bad = asked(&[]);
+    bad.mapping = Some(r#"{"properties":{"a":{"type":"no_such_type"}}}"#.to_owned());
+    let refused = service
+        .create_released(&mut scratch(), "logs", bad, &dry)
+        .expect_err("a mapping the create refuses");
+    assert_eq!(refused.status(), 400, "{refused:?}");
+    let routing = service
+        .create_released(
+            &mut scratch(),
+            "logs",
+            asked(&[("index.number_of_routing_shards", "4")]),
+            &dry,
+        )
+        .expect_err("not a multiple of 3 shards");
+    assert_eq!(routing.status(), 400, "{routing:?}");
+    assert_eq!(
+        check.0.load(Ordering::Relaxed),
+        0,
+        "a dry create asks nothing"
+    );
+    let mut buf = vec![0u8; BUF];
+    assert!(
+        descriptors(&store)
+            .get("logs", &mut buf)
+            .expect("read")
+            .is_none()
+    );
+}
+
+#[test]
+fn an_ebs_only_node_releases_nothing() {
+    let store = Arc::new(Emulator::new(1 << 24, 5));
+    let mut service = service(&store);
+    service.ebs_only = true;
+    let check = ReleaseOf(AtomicUsize::new(0));
+    let released = Released {
+        uuid: "u",
+        check: &check,
+        dry: false,
+    };
+    let refused = service
+        .create_released(&mut scratch(), "logs", asked(&[]), &released)
+        .expect_err("ebs only");
+    assert_eq!(refused.status(), 400, "{refused:?}");
+    assert_eq!(check.0.load(Ordering::Relaxed), 0);
 }

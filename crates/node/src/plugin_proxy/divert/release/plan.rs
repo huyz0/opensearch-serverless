@@ -1,6 +1,10 @@
 //! The create request a release makes of what Java holds of an index and
-//! its settings record, and every reason a release of it is refused, found
-//! before anything is blocked or copied (a dry run).
+//! its settings record, and every reason a release of it is refused that
+//! Java's metadata shows, found before anything is blocked or copied. The
+//! release then asks a dry create (`IndexService::create_released`) for
+//! what the create itself refuses. What the metadata cannot show (an index
+//! state management policy kept in the plugin's own index, a snapshot or
+//! resize in progress, the security plugin) the release asks Java itself.
 
 use oss_coordinator::indices::create::CreateRequest;
 use oss_format::EngineCaps;
@@ -22,7 +26,7 @@ const REFUSED_RECORD_PREFIXES: [&str; 2] =
 
 /// The settings Java sets or keeps itself, which a create does not take:
 /// counts and identity the release carries otherwise, placement and blocks.
-const JAVA_OWN: [&str; 9] = [
+const JAVA_OWN: [&str; 10] = [
     "index.creation_date",
     "index.number_of_shards",
     "index.number_of_replicas",
@@ -32,16 +36,43 @@ const JAVA_OWN: [&str; 9] = [
     "index.version.created",
     "index.version.upgraded",
     "index.auto_expand_replicas",
+    "index.replication.type",
 ];
-/// Java's own settings by prefix.
-const JAVA_OWN_PREFIXES: [&str; 2] = ["index.routing.allocation.", "index.blocks."];
-/// `index.replication.type` and the one value a release keeps the meaning of.
-const REPLICATION: (&str, &str) = ("index.replication.type", "DOCUMENT");
+/// Java's own settings by prefix, and `index.serverless.`, which Java
+/// refuses and the settings record holds.
+const JAVA_OWN_PREFIXES: [&str; 3] = [
+    "index.routing.allocation.",
+    "index.blocks.",
+    SERVERLESS_PREFIX,
+];
+/// The blocks a user sets that a release would lift with its own: refused.
+/// `read_only_allow_delete` is Java's own, set and lifted on disk pressure.
+const USER_BLOCKS: [&str; 4] = [
+    "index.blocks.write",
+    "index.blocks.read_only",
+    "index.blocks.read",
+    "index.blocks.metadata",
+];
+/// The write block, which a release itself sets once its dry run passed.
+const WRITE_BLOCK: &str = "index.blocks.write";
 
 /// The settings that name a pipeline: a pipeline may reroute a write.
 const PIPELINES: [&str; 2] = ["index.default_pipeline", "index.final_pipeline"];
-/// The index state management policy setting.
-const ISM_POLICY: &str = "index.plugins.index_state_management.policy_id";
+/// The index state management policy settings, current and legacy.
+const ISM_POLICIES: [&str; 2] = [
+    "index.plugins.index_state_management.policy_id",
+    "index.opendistro.index_state_management.policy_id",
+];
+
+/// When a plan is made: before the release blocks the index, when any
+/// block is the user's, or once the release's own write block is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Before the release's block: every user block refuses.
+    BeforeBlock,
+    /// After it: the write block is the release's own.
+    Blocked,
+}
 
 /// Every reason a release of an index is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,20 +84,23 @@ impl std::fmt::Display for Refused {
     }
 }
 
-/// The create a release of `name` makes: Java's shard count, mapping and
-/// settings, its routing count, and the settings record's
-/// `index.serverless.*` keys.
+/// The create a release of `name` makes at `stage`: Java's shard count,
+/// mapping and settings, its routing count (left to the create's default
+/// when Java's was that default, unset), and the settings
+/// record's `index.serverless.*` keys.
 ///
 /// # Errors
 ///
 /// Every reason found: a dot name, an index not open, not `hybrid` (or
 /// `ebs`, quorum-logged, with local copies or a shard mode), aliased,
-/// naming a pipeline or an index state management policy, or a settings
-/// record key outside `index.serverless.`.
+/// naming a pipeline or an index state management policy setting, a user
+/// block (the write block only before `stage` is [`Stage::Blocked`]), or a
+/// settings record key outside `index.serverless.`.
 pub fn plan(
     name: &str,
     java: &JavaIndex,
     record: &[(String, String)],
+    stage: Stage,
 ) -> Result<CreateRequest, Refused> {
     // ALLOC: the reasons of one refused release, a few short messages.
     let mut refused = Vec::new();
@@ -90,8 +124,17 @@ pub fn plan(
             refused.push(format!("[{name}] names a pipeline in [{key}]"));
         }
     }
-    if java.setting(ISM_POLICY).is_some_and(|p| !p.is_empty()) {
+    if ISM_POLICIES
+        .iter()
+        .any(|key| java.setting(key).is_some_and(|p| !p.is_empty()))
+    {
         refused.push(format!("[{name}] has an index state management policy"));
+    }
+    for key in USER_BLOCKS {
+        let ours = stage == Stage::Blocked && key == WRITE_BLOCK;
+        if !ours && java.setting(key) == Some("true") {
+            refused.push(format!("[{name}] has [{key}] set"));
+        }
     }
     refuse_record(name, record, &mut refused);
     if !refused.is_empty() {
@@ -101,10 +144,16 @@ pub fn plan(
     let mut settings: Vec<(String, Option<String>)> = java
         .settings
         .iter()
-        .filter(|(key, value)| carried(key, value))
+        .filter(|(key, _)| carried(key))
         .map(|(key, value)| (key.clone(), Some(value.clone())))
         .collect();
-    if java.shards > 1 {
+    // Java's implicit count is the create's own default, recorded as an
+    // ordinary create records it; any other count is carried as set.
+    let implicit = java
+        .setting(crate::create_settings::ROUTING_SHARDS)
+        .is_none()
+        && u64::from(java.routing_shards) == oss_format::stock_default_routing_shards(java.shards);
+    if java.shards > 1 && !implicit {
         settings.push((
             crate::create_settings::ROUTING_SHARDS.to_owned(),
             Some(java.routing_shards.to_string()),
@@ -121,11 +170,10 @@ pub fn plan(
 }
 
 /// Whether a Java setting is carried into the create: not one Java keeps
-/// itself, and not the default replication type.
-fn carried(key: &str, value: &str) -> bool {
-    !(JAVA_OWN.contains(&key)
-        || JAVA_OWN_PREFIXES.iter().any(|p| key.starts_with(p))
-        || (key == REPLICATION.0 && value == REPLICATION.1))
+/// itself (its replication type names how Java copies shards, which no
+/// copy here does).
+fn carried(key: &str) -> bool {
+    !(JAVA_OWN.contains(&key) || JAVA_OWN_PREFIXES.iter().any(|p| key.starts_with(p)))
 }
 
 /// The reasons the settings record refuses a release.

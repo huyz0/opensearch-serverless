@@ -21,8 +21,13 @@ const WRITE_BLOCK: &str = "index.blocks.write";
 pub struct Released<'a> {
     /// The uuid Java gave the index, kept so the copied shards are found.
     pub uuid: &'a str,
-    /// The check asked just before the register is created.
+    /// The check asked just before the register is created. Any check
+    /// passed here replaces the store's own, so only the release's
+    /// (`ReleaseOf` beside a stock cluster) belongs here.
     pub check: &'a dyn CreateCheck,
+    /// Whether the create only checks: everything a create refuses is
+    /// refused, and nothing is asked, recorded or written.
+    pub dry: bool,
 }
 
 impl IndexService {
@@ -30,12 +35,16 @@ impl IndexService {
     /// mapping and settings, and no alias. The settings must all be ones a
     /// create reads; the bucket setting is forced off, since the copied
     /// shards are under the index's own prefix. Only `released.check` is
-    /// asked, once, just before the register is created.
+    /// asked, once, just before the register is created; a dry create
+    /// stops before it. A node where every index is `ebs` releases none.
     ///
     /// # Errors
     ///
-    /// A name, setting or mapping a create refuses, an alias, the check's
-    /// refusal, or the create failing; nothing is written on a refusal.
+    /// A name, setting or mapping a create refuses, an alias, an
+    /// `ebs`-only node, the check's refusal, or the create failing. Nothing
+    /// is written on a refusal but the k-NN model references of the
+    /// mapping, recorded before the check as for any create and pruned by
+    /// the model's next delete.
     pub fn create_released(
         &self,
         scratch: &mut dyn Scratch,
@@ -50,6 +59,14 @@ impl IndexService {
                 "illegal_argument_exception",
                 // ALLOC: error path; one message.
                 format!("a release of [{index}] creates no alias"),
+            ));
+        }
+        if self.ebs_only {
+            return Err(refuse(
+                400,
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!("[{index}] cannot be released to a node where every index is ebs"),
             ));
         }
         crate::create_settings::refuse_others(&asked.settings, is_create_key)?;

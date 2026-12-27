@@ -2,8 +2,10 @@
 
 use super::*;
 
-/// Java 3.10's answer to `GET /_cluster/state/metadata,blocks/logs?flat_settings=true`
-/// for a write-blocked hybrid index of two shards.
+/// A hand-written answer in the shape of Java 3.10's to
+/// `GET /_cluster/state/metadata,blocks/logs?flat_settings=true` for a
+/// write-blocked hybrid index of two shards (unfiltered: the filtered
+/// answer is the same less the other members).
 const LOGS: &str = r#"{"cluster_name":"rig","cluster_uuid":"c",
 "metadata":{"cluster_uuid":"c","cluster_uuid_committed":true,"templates":{},
 "indices":{"logs":{"version":7,"mapping_version":1,"settings_version":3,"aliases_version":1,
@@ -24,6 +26,7 @@ fn an_index_is_read_with_its_counts_mapping_settings_and_write_block() {
     assert_eq!(java.uuid, "Uu1");
     assert!(java.open);
     assert_eq!((java.shards, java.routing_shards), (2, 1024));
+    assert_eq!(java.versions, [1, 3, 1]);
     assert_eq!(
         java.mapping.as_deref(),
         Some(r#"{"properties":{"a":{"type":"keyword"}}}"#)
@@ -98,17 +101,32 @@ fn an_absent_index_is_none_and_a_broken_one_is_refused() {
         "no index has no shard"
     );
     let no_routing = LOGS.replace(r#""routing_num_shards":1024,"#, "");
+    let refused = read("logs", no_routing.as_bytes()).unwrap_err();
+    assert!(refused.contains("routing count"), "{refused}");
+    let one = no_routing.replace(
+        r#""index.number_of_shards":"2""#,
+        r#""index.number_of_shards":"1""#,
+    );
     assert_eq!(
-        read("logs", no_routing.as_bytes())
+        read("logs", one.as_bytes())
             .unwrap()
             .unwrap()
             .routing_shards,
-        2
+        1
+    );
+    let versionless = LOGS.replace(r#""mapping_version":1,"#, "");
+    assert_eq!(
+        read("logs", versionless.as_bytes())
+            .unwrap()
+            .unwrap()
+            .versions[0],
+        -1
     );
 }
 
 #[test]
 fn a_name_is_escaped_into_a_path_segment() {
+    use super::super::super::names::push_name;
     let mut url = String::new();
     push_name(&mut url, "a-b_c.d+e/f g");
     assert_eq!(url, "a-b_c.d+e%2Ff%20g");
@@ -156,17 +174,25 @@ fn a_look_asks_for_one_index_with_the_callers_credentials() {
         std::time::Duration::from_secs(5),
         std::time::Duration::from_secs(5),
     );
-    let java = look(&agent, &origin, "logs", Some("Basic abc"))
+    let budget = oss_mem::MemoryBudget::new(
+        &oss_mem::BudgetConfig::new(64 << 20)
+            .with_pool(oss_mem::Pool::RequestBodies, 64 << 20)
+            .expect("pool"),
+    );
+    let java = look(&agent, &origin, "logs", Some("Basic abc"), &budget)
         .expect("looked")
         .expect("held");
     assert_eq!(java.uuid, "Uu1");
-    assert_eq!(look(&agent, &origin, "gone", None).expect("looked"), None);
-    let refused = look(&agent, &origin, "logs", None).expect_err("403");
+    assert_eq!(
+        look(&agent, &origin, "gone", None, &budget).expect("looked"),
+        None
+    );
+    let refused = look(&agent, &origin, "logs", None, &budget).expect_err("403");
     assert!(refused.contains("403"), "{refused}");
     let heads = served.join().expect("served");
     assert!(
         heads[0]
-            .starts_with("GET /_cluster/state/metadata,blocks/logs?flat_settings=true HTTP/1.1"),
+            .starts_with("GET /_cluster/state/metadata,blocks/logs?flat_settings=true&filter_path=metadata.indices.logs,blocks.indices.logs HTTP/1.1"),
         "{}",
         heads[0]
     );
@@ -176,6 +202,13 @@ fn a_look_asks_for_one_index_with_the_callers_credentials() {
             .contains("authorization: basic abc")
     );
     assert!(!heads[1].to_ascii_lowercase().contains("authorization"));
-    let gone = look(&agent, "http://127.0.0.1:1", "logs", None).expect_err("unreachable");
+    let gone = look(&agent, "http://127.0.0.1:1", "logs", None, &budget).expect_err("unreachable");
     assert!(gone.contains("[logs]"), "{gone}");
+    let small = oss_mem::MemoryBudget::new(
+        &oss_mem::BudgetConfig::new(1 << 20)
+            .with_pool(oss_mem::Pool::RequestBodies, 1 << 20)
+            .expect("pool"),
+    );
+    let full = look(&agent, "http://127.0.0.1:1", "logs", None, &small).expect_err("pool");
+    assert!(full.contains("cannot be read now"), "{full}");
 }

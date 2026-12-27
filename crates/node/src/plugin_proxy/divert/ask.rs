@@ -24,7 +24,7 @@ impl Ask for HeadOfName {
         };
         // ALLOC: one URL a name asked, at most once a window.
         let mut url = format!("{origin}/");
-        super::release::java_index::push_name(&mut url, name);
+        super::names::push_name(&mut url, name);
         let mut head = self.agent.head(&url);
         if let Some(value) = authorization {
             head = head.header("authorization", value);

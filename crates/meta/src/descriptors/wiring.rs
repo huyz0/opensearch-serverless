@@ -156,10 +156,27 @@ impl DescriptorStore {
         now_millis: i64,
         buf: &mut [u8],
     ) -> Result<u64, MetaError> {
+        self.create_asking(record, Some(check), now_millis, buf)
+    }
+
+    /// Creates the index `record` names, asking `check`, or the store's own
+    /// check when it is `None`, then bumping its change stripe.
+    pub(super) fn create_asking(
+        &self,
+        record: &IndexRecord<'_>,
+        check: Option<&dyn CreateCheck>,
+        now_millis: i64,
+        buf: &mut [u8],
+    ) -> Result<u64, MetaError> {
         let key = self.key(&record.name)?;
         let len = record.write(buf)?;
-        check.check(&record.name)?;
-        self.bump_create(&record.name)?;
+        match check {
+            Some(check) => {
+                check.check(&record.name)?;
+                self.bump_create(&record.name)?;
+            }
+            None => self.about_to_create(&record.name)?,
+        }
         let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
         self.applied(&record.name);
         Ok(generation)

@@ -12,6 +12,7 @@ fn held(uuid: &str, open: bool, write_block: bool) -> JavaIndex {
         open,
         shards: 1,
         routing_shards: 1,
+        versions: [1, 1, 1],
         mapping: None,
         settings: Vec::new(),
         aliases: Vec::new(),
@@ -26,7 +27,7 @@ fn check_with(answer: Result<Option<JavaIndex>, String>) -> (ReleaseOf, Arc<Atom
         counter.fetch_add(1, Ordering::Relaxed);
         answer.clone()
     });
-    (ReleaseOf::new("logs", "U", look), asked)
+    (ReleaseOf::new("logs", &held("U", true, true), look), asked)
 }
 
 fn status(result: Result<(), MetaError>) -> u16 {
@@ -52,8 +53,16 @@ fn another_name_is_refused_without_asking_java() {
 
 #[test]
 fn a_changed_index_in_java_is_refused() {
+    let moved = |at: usize| {
+        let mut java = held("U", true, true);
+        java.versions[at] += 1;
+        Some(java)
+    };
     for java in [
         None,
+        moved(0),
+        moved(1),
+        moved(2),
         Some(held("V", true, true)),
         Some(held("U", false, true)),
         Some(held("U", true, false)),
@@ -115,6 +124,7 @@ fn a_planned_release_is_created_through_its_check_beside_a_check_refusing_java_n
             "index.serverless.storage.mode".to_owned(),
             "hybrid".to_owned(),
         )],
+        super::super::plan::Stage::Blocked,
     )
     .expect("planned");
     let (check, looked) = check_with(Ok(Some(java)));
@@ -131,6 +141,7 @@ fn a_planned_release_is_created_through_its_check_beside_a_check_refusing_java_n
             &crate::index_route::Released {
                 uuid: "U",
                 check: &check,
+                dry: false,
             },
         )
         .expect("created");

@@ -381,6 +381,9 @@ impl IndexService {
                 .map_err(|e| refuse(500, "index_create_failure", format!("bucket: {e}")))?;
             record.bucket = Some(Cow::Owned(bucket));
         }
+        if released.is_some_and(|r| r.dry) {
+            return Ok(uuid);
+        }
         self.name_models(index, &models)?;
         if let Err(e) = self.create_record(&record, released, now, &mut buf) {
             // Best effort: a member left behind has no descriptor naming it.

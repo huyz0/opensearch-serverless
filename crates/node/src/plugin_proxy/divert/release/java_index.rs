@@ -3,12 +3,16 @@
 //! uuid, state, shard and routing counts, mapping, flat settings, aliases
 //! and whether its write block (id 8) is applied.
 
-use std::fmt::Write as _;
-
 use oss_doc::mapping::json::{Json, parse};
+use oss_mem::{MemoryBudget, Pool};
+
+use super::super::names::push_name;
 
 /// The most of one index's metadata a look reads.
-pub const METADATA_BYTES: u64 = 8 << 20;
+pub const METADATA_BYTES: usize = 2 << 20;
+/// What a look reserves for each byte it may read: the answer and the
+/// tree it parses into.
+const PARSED_PER_BYTE: usize = 4;
 
 /// The id of the index write block (`index.blocks.write`).
 const WRITE_BLOCK_ID: &str = "8";
@@ -24,6 +28,9 @@ pub struct JavaIndex {
     pub shards: u32,
     /// `routing_num_shards`.
     pub routing_shards: u32,
+    /// `mapping_version`, `settings_version` and `aliases_version`: a
+    /// metadata change Java's write block lets through moves one.
+    pub versions: [i64; 3],
     /// The mapping of its one type, as JSON, `None` when it has none.
     pub mapping: Option<String>,
     /// Every setting, flat, as text.
@@ -51,7 +58,8 @@ impl JavaIndex {
 /// # Errors
 ///
 /// An answer that is not a cluster state, or an index entry missing a
-/// field every index has.
+/// field every index has (the routing count of an index of more than one
+/// shard included: guessing it would route documents to other shards).
 pub fn read(name: &str, body: &[u8]) -> Result<Option<JavaIndex>, String> {
     let state = parse(body).map_err(|e| format!("the cluster state does not parse: {e}"))?;
     let Some(entry) = state
@@ -73,11 +81,13 @@ pub fn read(name: &str, body: &[u8]) -> Result<Option<JavaIndex>, String> {
         .to_owned();
     let shards = count(setting("index.number_of_shards"))
         .ok_or_else(|| format!("[{name}] has no shard count"))?;
-    let routing_shards = match entry.get("routing_num_shards") {
-        Some(Json::Num(n)) => n.parse().ok(),
-        _ => None,
-    }
-    .unwrap_or(shards);
+    let routing_shards = match number(entry.get("routing_num_shards")) {
+        Some(n) => u32::try_from(n).map_err(|_| format!("[{name}] has no routing count"))?,
+        None if shards == 1 => 1,
+        None => return Err(format!("[{name}] has no routing count")),
+    };
+    let versions = ["mapping_version", "settings_version", "aliases_version"]
+        .map(|key| number(entry.get(key)).unwrap_or(-1));
     let open = matches!(entry.get("state"), Some(Json::Str(s)) if s == "open");
     let mapping = match entry.get("mappings") {
         Some(Json::Obj(types)) => types.first().map(|(_, body)| body.to_json()),
@@ -99,6 +109,7 @@ pub fn read(name: &str, body: &[u8]) -> Result<Option<JavaIndex>, String> {
         open,
         shards,
         routing_shards,
+        versions,
         mapping,
         settings,
         aliases,
@@ -108,20 +119,33 @@ pub fn read(name: &str, body: &[u8]) -> Result<Option<JavaIndex>, String> {
 
 /// Asks Java for `name`, with the client's `authorization`, through an
 /// agent that answers every status: `None` when Java holds no such index.
+/// The answer is filtered to that index, and what reading and parsing it
+/// may take is reserved from `budget`'s request-body pool first.
 ///
 /// # Errors
 ///
-/// Java unreachable, refusing, or answering what [`read`] refuses.
+/// The pool full, Java unreachable, refusing, or answering what [`read`]
+/// refuses.
 pub fn look(
     agent: &ureq::Agent,
     origin: &str,
     name: &str,
     authorization: Option<&str>,
+    budget: &MemoryBudget,
 ) -> Result<Option<JavaIndex>, String> {
+    let _held = budget
+        .try_reserve(
+            Pool::RequestBodies,
+            METADATA_BYTES.saturating_mul(PARSED_PER_BYTE),
+        )
+        .map_err(|e| format!("the state of [{name}] cannot be read now: {e}"))?;
     // ALLOC: one URL a look.
     let mut url = format!("{origin}/_cluster/state/metadata,blocks/");
     push_name(&mut url, name);
-    url.push_str("?flat_settings=true");
+    url.push_str("?flat_settings=true&filter_path=metadata.indices.");
+    push_name(&mut url, name);
+    url.push_str(",blocks.indices.");
+    push_name(&mut url, name);
     let mut get = agent.get(&url);
     if let Some(value) = authorization {
         get = get.header("authorization", value);
@@ -138,26 +162,14 @@ pub fn look(
             ));
         }
     }
-    // ALLOC: one index's metadata, at most METADATA_BYTES, once a release step.
+    // ALLOC: one index's metadata, at most METADATA_BYTES, reserved above.
     let body = answer
         .body_mut()
         .with_config()
-        .limit(METADATA_BYTES)
+        .limit(u64::try_from(METADATA_BYTES).unwrap_or(u64::MAX))
         .read_to_vec()
         .map_err(|e| format!("the stock cluster's state of [{name}]: {e}"))?;
     read(name, &body)
-}
-
-/// Appends `name` to `url`, escaping every byte but those an index name
-/// keeps as written.
-pub(crate) fn push_name(url: &mut String, name: &str) {
-    for b in name.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+') {
-            url.push(char::from(b));
-        } else {
-            let _ = write!(url, "%{b:02X}");
-        }
-    }
 }
 
 /// The settings object's members as flat text, nested objects joined by
@@ -193,6 +205,13 @@ fn walk(members: &[(String, Json)], prefix: &str, out: &mut Vec<(String, String)
 fn text(value: &Json) -> Option<String> {
     match value {
         Json::Str(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn number(value: Option<&Json>) -> Option<i64> {
+    match value {
+        Some(Json::Num(n)) => n.parse().ok(),
         _ => None,
     }
 }

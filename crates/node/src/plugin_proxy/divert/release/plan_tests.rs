@@ -15,7 +15,7 @@ fn java(settings: &[(&str, &str)]) -> JavaIndex {
             "true",
         ),
         ("index.routing.allocation.exclude.oss_settings_record", "r1"),
-        ("index.blocks.write", "true"),
+        ("index.blocks.read_only_allow_delete", "true"),
         ("index.replication.type", "DOCUMENT"),
     ];
     all.extend_from_slice(settings);
@@ -24,6 +24,7 @@ fn java(settings: &[(&str, &str)]) -> JavaIndex {
         open: true,
         shards: 2,
         routing_shards: 1024,
+        versions: [1, 1, 1],
         mapping: Some(r#"{"properties":{}}"#.to_owned()),
         settings: all
             .into_iter()
@@ -55,6 +56,7 @@ fn a_release_carries_the_users_settings_the_routing_count_and_the_record() {
         "logs",
         &java(&[("index.refresh_interval", "5s")]),
         &record(&[("index.serverless.storage.mode", "hybrid")]),
+        Stage::BeforeBlock,
     )
     .expect("planned");
     assert_eq!(asked.shards, 2);
@@ -65,21 +67,33 @@ fn a_release_carries_the_users_settings_the_routing_count_and_the_record() {
         keys(&asked),
         [
             ("index.refresh_interval", "5s"),
-            ("index.number_of_routing_shards", "1024"),
             ("index.serverless.storage.mode", "hybrid"),
-        ]
+        ],
+        "Java's implicit routing count is the create's own default"
+    );
+    let mut odd = java(&[]);
+    odd.routing_shards = 8;
+    let asked = plan("logs", &odd, &[], Stage::BeforeBlock).expect("planned");
+    assert_eq!(keys(&asked), [("index.number_of_routing_shards", "8")]);
+    let set = java(&[("index.number_of_routing_shards", "1024")]);
+    let asked = plan("logs", &set, &[], Stage::BeforeBlock).expect("planned");
+    assert_eq!(
+        keys(&asked),
+        [("index.number_of_routing_shards", "1024")],
+        "a count the user set stays set"
     );
 }
 
 #[test]
-fn a_one_shard_index_carries_no_routing_count_and_another_replication_type_is_kept() {
+fn a_one_shard_index_carries_no_routing_count_and_no_replication_type() {
     let mut one = java(&[]);
     one.shards = 1;
     one.settings.retain(|(k, _)| k != "index.replication.type");
     one.settings
         .push(("index.replication.type".to_owned(), "SEGMENT".to_owned()));
-    let asked = plan("logs", &one, &[]).expect("planned");
-    assert_eq!(keys(&asked), [("index.replication.type", "SEGMENT")]);
+    one.routing_shards = 1024;
+    let asked = plan("logs", &one, &[], Stage::BeforeBlock).expect("planned");
+    assert!(keys(&asked).is_empty(), "{:?}", keys(&asked));
 }
 
 #[test]
@@ -89,6 +103,10 @@ fn every_reason_is_found_at_once() {
         ("index.final_pipeline", "q"),
         ("index.plugins.index_state_management.policy_id", "hot"),
         ("index.routing.allocation.require.oss_storage_ebs", "true"),
+        ("index.opendistro.index_state_management.policy_id", "old"),
+        ("index.blocks.read_only", "true"),
+        ("index.blocks.write", "true"),
+        ("index.serverless.storage.mode", "hybrid"),
     ]);
     bad.open = false;
     bad.aliases = vec!["a".to_owned(), "b".to_owned()];
@@ -102,6 +120,7 @@ fn every_reason_is_found_at_once() {
             ("index.serverless.shard_mode", "unit"),
             ("index.other", "x"),
         ]),
+        Stage::BeforeBlock,
     )
     .expect_err("refused");
     let text = refused.to_string();
@@ -118,10 +137,12 @@ fn every_reason_is_found_at_once() {
         "[index.serverless.copies.min]",
         "[index.serverless.shard_mode]",
         "holds [index.other]",
+        "[index.blocks.read_only] set",
+        "[index.blocks.write] set",
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
-    assert_eq!(refused.0.len(), 12, "{text}");
+    assert_eq!(refused.0.len(), 14, "{text}");
 }
 
 #[test]
@@ -130,14 +151,20 @@ fn an_unmarked_index_and_empty_pipelines_are_told_apart() {
     plain
         .settings
         .retain(|(k, _)| !k.ends_with("oss_storage_hybrid"));
-    assert!(plan("logs", &plain, &[]).is_err(), "no marker");
+    assert!(
+        plan("logs", &plain, &[], Stage::BeforeBlock).is_err(),
+        "no marker"
+    );
     let mut wrong = java(&[]);
     for (k, v) in &mut wrong.settings {
         if k.ends_with("oss_storage_hybrid") {
             *v = "false".to_owned();
         }
     }
-    assert!(plan("logs", &wrong, &[]).is_err(), "marker not true");
+    assert!(
+        plan("logs", &wrong, &[], Stage::BeforeBlock).is_err(),
+        "marker not true"
+    );
     let none = java(&[
         ("index.default_pipeline", "_none"),
         ("index.final_pipeline", ""),
@@ -147,6 +174,7 @@ fn an_unmarked_index_and_empty_pipelines_are_told_apart() {
         "logs",
         &none,
         &record(&[("index.serverless.write_log", "s3")]),
+        Stage::BeforeBlock,
     )
     .expect("no pipeline, no policy");
     assert!(
@@ -154,4 +182,27 @@ fn an_unmarked_index_and_empty_pipelines_are_told_apart() {
         "{:?}",
         keys(&asked)
     );
+}
+
+#[test]
+fn once_blocked_only_the_write_block_is_the_releases() {
+    let blocked = java(&[("index.blocks.write", "true")]);
+    assert!(plan("logs", &blocked, &[], Stage::BeforeBlock).is_err());
+    let asked = plan("logs", &blocked, &[], Stage::Blocked).expect("the release's block");
+    assert!(
+        keys(&asked).is_empty(),
+        "no block is carried: {:?}",
+        keys(&asked)
+    );
+    for key in [
+        "index.blocks.read_only",
+        "index.blocks.read",
+        "index.blocks.metadata",
+    ] {
+        let user = java(&[("index.blocks.write", "true"), (key, "true")]);
+        let refused = plan("logs", &user, &[], Stage::Blocked).expect_err(key);
+        assert!(refused.to_string().contains(key), "{refused}");
+    }
+    let off = java(&[("index.blocks.read_only", "false")]);
+    assert!(plan("logs", &off, &[], Stage::BeforeBlock).is_ok());
 }

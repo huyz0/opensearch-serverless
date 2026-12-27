@@ -206,12 +206,7 @@ impl DescriptorStore {
         now_millis: i64,
         buf: &mut [u8],
     ) -> Result<u64, MetaError> {
-        let key = self.key(&record.name)?;
-        let len = record.write(buf)?;
-        self.about_to_create(&record.name)?;
-        let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
-        self.applied(&record.name);
-        Ok(generation)
+        self.create_asking(record, None, now_millis, buf)
     }
 
     /// Creates the alias `record` names, as an index is created: the same

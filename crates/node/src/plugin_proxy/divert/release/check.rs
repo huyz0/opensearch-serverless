@@ -1,6 +1,14 @@
 //! The create check of a release: only the released name is created, and
-//! only while Java still holds that index, open, under the same uuid and
-//! with its write block applied, asked afresh just before the create.
+//! only while Java still holds that index as planned, open, under the same
+//! uuid, its mapping, settings and aliases unchanged (Java's write block
+//! lets those through), and with its write block applied, asked afresh
+//! just before the create.
+//!
+//! An applied write block does not show it was verified: one set through
+//! `PUT _settings` reads the same, and members do not honour it. The
+//! release must have set it with `_block/write` and seen every shard
+//! acknowledge. This check replaces the store's own, so the release asks
+//! about the security plugin itself.
 
 use oss_meta::{CreateCheck, MetaError};
 
@@ -9,20 +17,23 @@ use super::java_index::JavaIndex;
 /// A fresh look at the released index in Java.
 pub type Look = Box<dyn Fn() -> Result<Option<JavaIndex>, String> + Send + Sync>;
 
-/// The check of the release of `name`, Java's index `uuid`.
+/// The check of the release of `name`, as Java held it when planned.
 pub struct ReleaseOf {
     name: String,
     uuid: String,
+    versions: [i64; 3],
     look: Look,
 }
 
 impl ReleaseOf {
-    /// The check of the release of `name` under `uuid`, looking at Java with `look`.
+    /// The check of the release of `name` as `planned`, looking at Java
+    /// with `look`.
     #[must_use]
-    pub fn new(name: &str, uuid: &str, look: Look) -> Self {
+    pub fn new(name: &str, planned: &JavaIndex, look: Look) -> Self {
         Self {
             name: name.to_owned(),
-            uuid: uuid.to_owned(),
+            uuid: planned.uuid.clone(),
+            versions: planned.versions,
             look,
         }
     }
@@ -50,6 +61,11 @@ impl CreateCheck for ReleaseOf {
             return Err(refused(format!(
                 "[{name}] in the stock cluster is now [{}], not the released [{}]",
                 java.uuid, self.uuid
+            )));
+        }
+        if java.versions != self.versions {
+            return Err(refused(format!(
+                "[{name}] in the stock cluster changed its mapping, settings or aliases since the release planned it"
             )));
         }
         if !java.open {

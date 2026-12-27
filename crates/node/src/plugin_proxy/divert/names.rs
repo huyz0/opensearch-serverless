@@ -13,6 +13,7 @@
 //! than a stock one (ADR 0218 section 9).
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use oss_rest::{Method, decode_component};
 
@@ -121,6 +122,18 @@ pub(crate) fn written(method: Method, path: &str) -> Option<Cow<'_, str>> {
 }
 
 /// The parts of a comma list.
+/// Appends `name` to `url` as one path segment, escaping every byte but
+/// those an index name keeps as written.
+pub(crate) fn push_name(url: &mut String, name: &str) {
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+') {
+            url.push(char::from(b));
+        } else {
+            let _ = write!(url, "%{b:02X}");
+        }
+    }
+}
+
 fn split(list: &str) -> impl Iterator<Item = &str> {
     list.split(',')
 }
