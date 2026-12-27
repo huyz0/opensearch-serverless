@@ -15,6 +15,8 @@ mod shard;
 mod version;
 mod versions;
 
+/// The reader a shard's count runs over ([`Shard::count_with`]).
+pub use lucene_search::directory_reader::DirectoryReader;
 pub use plan::{
     Current, Expect, Plan, UNASSIGNED_SEQ_NO, plan, validate, validation_failed, version_errors,
 };

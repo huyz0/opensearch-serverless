@@ -1,8 +1,10 @@
 //! The placement handler slots (prepare, and the word that a head was
-//! handed over), and what fills them once the writer role exists.
+//! handed over), the slot of a migration's count of a target shard, and
+//! what fills them once the writer role exists.
 
 use std::sync::{Arc, OnceLock};
 
+use oss_transport::actions::migrate::COUNT_ACTION;
 use oss_transport::actions::placement::{HANDED_ACTION, PREPARE_ACTION};
 use oss_transport::server::Handler;
 
@@ -14,9 +16,11 @@ use crate::boot::transport::Late;
 pub(super) struct Slots {
     prepare: Arc<OnceLock<Arc<dyn Handler>>>,
     handed: Arc<OnceLock<Arc<dyn Handler>>>,
+    count: Arc<OnceLock<Arc<dyn Handler>>>,
 }
 
-/// Registers `PREPARE_ACTION` and `HANDED_ACTION` with empty slots.
+/// Registers `PREPARE_ACTION`, `HANDED_ACTION` and `COUNT_ACTION` with
+/// empty slots.
 pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots, BootError> {
     let mut slot = |action: &str| {
         let late = Late::default();
@@ -29,10 +33,12 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
     Ok(Slots {
         prepare: slot(PREPARE_ACTION)?,
         handed: slot(HANDED_ACTION)?,
+        count: slot(COUNT_ACTION)?,
     })
 }
 
-/// Answers placement prepares and hand-overs from the assembled writer role.
+/// Answers placement prepares, hand-overs and migration counts from the
+/// assembled writer role.
 pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots, node_id: &str) {
     slots
         .prepare
@@ -44,6 +50,12 @@ pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots, node_i
     slots
         .handed
         .set(Arc::new(crate::prepare_handler::HandedHandler::new(
+            Arc::clone(&assembled.role),
+        )))
+        .ok();
+    slots
+        .count
+        .set(Arc::new(crate::writer::migrate::count::CountHandler::new(
             Arc::clone(&assembled.role),
         )))
         .ok();

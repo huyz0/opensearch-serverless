@@ -100,6 +100,25 @@ pub trait Routes: Send + Sync {
             .map_err(RefreshFailure::Unavailable)
     }
 
+    /// Asks node `node` for the live root documents of `shard`, which it
+    /// holds, after a refresh that publishes nothing, waiting at most
+    /// `wait`; with `open`, the node may open the shard to count it. A
+    /// route that never names another owner has no one to ask.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached, not holding the shard, or its refresh failing.
+    fn count_remote(
+        &self,
+        _node: &str,
+        _index: &IndexInfo,
+        _shard: u32,
+        _wait: std::time::Duration,
+        _open: bool,
+    ) -> Result<u64, String> {
+        Err("the shard is held by another node".to_owned())
+    }
+
     /// Asks node `node` to prepare `shard` of the index named and of the
     /// uuid given, held here at `term` with its commit at `generation`,
     /// before it is handed over, naming the `readers` this node counts as

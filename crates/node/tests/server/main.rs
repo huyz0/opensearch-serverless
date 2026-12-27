@@ -189,6 +189,7 @@ mod meta_repair;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod migrate_check;
 mod migrate_guard;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod migrate_run;

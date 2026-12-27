@@ -2,10 +2,13 @@
 //! anything is written.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
+use oss_doc::mapping::Mapping;
 use oss_doc::mapping::json::{Json, parse};
-use oss_doc::mapping::{DEFAULT_DATE_FORMAT, FieldType, Formats, Leaf, Mapping, NumType};
 use oss_writer::bulk::{IndexInfo, Owner};
+
+use oss_reader::subset_count::MatchCount;
 
 use crate::alias_route::AliasService;
 use crate::writer::WriterRole;
@@ -18,8 +21,9 @@ pub(super) const MAX_ID_BYTES: usize = 128;
 pub(super) struct Start {
     pub source: IndexInfo,
     pub target: String,
-    pub target_uuid: String,
+    pub target_info: IndexInfo,
     pub query: Option<Json>,
+    pub matching: Option<MatchCount>,
     pub subset: Option<Subset>,
     pub kinds: HashMap<String, Kind>,
     pub wait_for_signal: Option<String>,
@@ -101,38 +105,78 @@ pub(super) fn check(
     }
     if role.migration_holds(&target_info.uuid) {
         // ALLOC: error path; one message.
-        return Err(format!(
-            "target [{target}] is the source of a running migration"
-        ));
+        return Err(format!("target [{target}] is migrating on this node"));
     }
     let wait_for_signal = text(&body, "wait_for_signal")?.map(str::to_owned);
     if let Some(signal) = &wait_for_signal {
         check_id(signal).map_err(|e| format!("[wait_for_signal]: {e}"))?;
     }
     let query = body.get("query").filter(|q| **q != Json::Null).cloned();
-    let (subset, kinds) = match &query {
-        None => (None, HashMap::new()),
+    let (subset, kinds, matching) = match &query {
+        None => (None, HashMap::new(), None),
         Some(q) => {
             let subset = Subset::parse(q)?;
-            let meta = aliases
-                .index_meta(target)?
-                // ALLOC: error path; one message.
-                .ok_or_else(|| format!("no such index [{target}]"))?;
-            let mapping = Mapping::from_descriptor(meta.mapping.as_deref())
-                .map_err(|e| format!("the target's mapping could not be read: {e}"))?;
-            let kinds = kinds_of(&subset, &mapping)?;
-            (Some(subset), kinds)
+            let target_mapping = mapping_of(aliases, target)?;
+            let source_mapping = mapping_of(aliases, &source.name)?;
+            let kinds = super::fields::kinds(&subset, &source_mapping, &target_mapping)?;
+            let matching = match_count(q, &source_mapping)?;
+            (Some(subset), kinds, Some(matching))
         }
     };
     Ok(Start {
         source,
         target: target.to_owned(),
-        target_uuid: target_info.uuid,
+        target_info,
         query,
+        matching,
         subset,
         kinds,
         wait_for_signal,
     })
+}
+
+/// The mapping of index `name`, as its descriptor holds it.
+fn mapping_of(aliases: &AliasService, name: &str) -> Result<Mapping, String> {
+    let meta = aliases
+        .index_meta(name)?
+        // ALLOC: error path; one message.
+        .ok_or_else(|| format!("no such index [{name}]"))?;
+    Mapping::from_descriptor(meta.mapping.as_deref())
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("the mapping of [{name}] could not be read: {e}"))
+}
+
+/// The count of the source documents `query` matches, over `mapping`.
+fn match_count(query: &Json, mapping: &Mapping) -> Result<MatchCount, String> {
+    let mut pins = mapping.ext_analyzer_names();
+    pins.extend(mapping.custom_analyzer_names());
+    let reader = oss_reader::mapping::Mapping::from_json_pinned(&mapping.to_json(), &pins)
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("the source's mapping could not be read for its count: {e}"))?;
+    let count = MatchCount::new(&query.to_json(), reader)
+        .and_then(|c| c.check().map(|()| c))
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("[query] could not be counted on the source: {e}"))?;
+    Ok(count)
+}
+
+/// How long the start waits for a node to count a target shard.
+const START_COUNT_WAIT: Duration = Duration::from_secs(30);
+
+/// The live documents target `target` holds, which a start requires to
+/// be none: the check before the cutover compares them with the source's
+/// moved documents. Opens a target shard owned but not open.
+///
+/// # Errors
+///
+/// A target shard not reached or counted.
+pub(super) fn target_held(role: &WriterRole, target: &IndexInfo) -> Result<u64, String> {
+    let deadline = Instant::now()
+        .checked_add(START_COUNT_WAIT)
+        .unwrap_or_else(Instant::now);
+    role.migrate_count_target(target, deadline, true)
+        // ALLOC: error path; one message.
+        .map_err(|e| format!("target [{}] could not be counted: {e}", target.name))
 }
 
 /// Refuses a source a migration cannot copy yet: one on the quorum log, with units,
@@ -151,7 +195,10 @@ fn check_source(role: &WriterRole, source: &IndexInfo) -> Result<(), String> {
     }
     if role.migration_holds(&source.uuid) {
         // ALLOC: error path; one message.
-        return Err(format!("source [{}] is already migrating", source.name));
+        return Err(format!(
+            "source [{}] is migrating on this node",
+            source.name
+        ));
     }
     for shard in 0..source.shards {
         if let Owner::Node(node) = role.owner(source, shard) {
@@ -163,67 +210,4 @@ fn check_source(role: &WriterRole, source: &IndexInfo) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// How the target compares each field `subset` names.
-fn kinds_of(subset: &Subset, mapping: &Mapping) -> Result<HashMap<String, Kind>, String> {
-    // ALLOC: one entry a field the query names, bounded by MAX_CLAUSES.
-    let mut fields = Vec::new();
-    subset.fields(&mut fields);
-    let leaves = mapping.leaves();
-    // ALLOC: one entry a field the query names.
-    let mut kinds = HashMap::new();
-    for field in fields {
-        let leaf = find(&leaves, field)
-            // ALLOC: error path; one message.
-            .ok_or_else(|| format!("field [{field}] is not mapped in the target"))?;
-        kinds.insert(field.to_owned(), kind_of(field, leaf)?);
-    }
-    Ok(kinds)
-}
-
-fn find<'a>(leaves: &[(String, &'a Leaf)], field: &str) -> Option<&'a Leaf> {
-    leaves.iter().find_map(|(name, leaf)| {
-        if name == field {
-            return Some(*leaf);
-        }
-        let sub = field.strip_prefix(name.as_str())?.strip_prefix('.')?;
-        leaf.multi_fields()
-            .iter()
-            .find(|(n, _)| n == sub)
-            .map(|(_, l)| l)
-    })
-}
-
-fn kind_of(field: &str, leaf: &Leaf) -> Result<Kind, String> {
-    let named = |what: &str| -> String {
-        // ALLOC: error path; one message.
-        format!(
-            "field [{field}] is {what}: a migration query compares keyword, numeric, date or boolean fields"
-        )
-    };
-    match leaf.ty() {
-        FieldType::Keyword => {
-            let normalizer = leaf.get("normalizer").and_then(|v| v.text());
-            if normalizer.is_some_and(|n| n != "default") {
-                return Err(named("a keyword with a normalizer"));
-            }
-            Ok(Kind::Keyword)
-        }
-        FieldType::Number(NumType::HalfFloat | NumType::ScaledFloat) => Err(named(
-            "a half_float or scaled_float, whose values are rounded",
-        )),
-        FieldType::Number(t) => Ok(Kind::of_number(t)),
-        FieldType::Date => {
-            let pattern = leaf
-                .get("format")
-                .and_then(|v| v.text())
-                .unwrap_or(DEFAULT_DATE_FORMAT);
-            Formats::parse(pattern)
-                .map(Kind::Date)
-                .ok_or_else(|| named("a date in formats this node cannot read"))
-        }
-        FieldType::Boolean => Ok(Kind::Boolean),
-        _ => Err(named(leaf.type_name())),
-    }
 }

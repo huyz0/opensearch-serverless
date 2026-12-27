@@ -56,3 +56,35 @@ impl Shard<'_> {
         )
     }
 }
+
+impl Shard<'_> {
+    /// What `count` reads from the shard's writes so far: a refresh first,
+    /// which commits to the shard's own directory and publishes nothing,
+    /// then `count` over the reader it opened. Zero for a shard with no
+    /// commit.
+    ///
+    /// # Errors
+    ///
+    /// The refresh's, or `count`'s.
+    pub fn count_with(
+        &mut self,
+        count: &dyn Fn(&lucene_search::directory_reader::DirectoryReader) -> Result<u64, String>,
+    ) -> Result<u64, String> {
+        self.refresh()?;
+        match self.reader.as_ref() {
+            Some(reader) => count(reader),
+            None => Ok(0),
+        }
+    }
+
+    /// The live root documents after a refresh: [`Shard::live_docs`] of the
+    /// shard's writes so far. Zero for a shard with no commit.
+    ///
+    /// # Errors
+    ///
+    /// The refresh's.
+    pub fn refreshed_live_docs(&mut self) -> Result<u64, String> {
+        self.refresh()?;
+        Ok(self.live_docs().unwrap_or(0))
+    }
+}

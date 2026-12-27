@@ -91,6 +91,7 @@ mod search_sort_field;
 mod search_sort_geo;
 mod search_window;
 pub mod stored_scripts;
+pub mod subset_count;
 pub mod suggest_phrase;
 pub mod suggest_phrase_channel;
 pub mod suggest_phrase_reduce;

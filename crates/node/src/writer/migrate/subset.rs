@@ -289,7 +289,12 @@ impl Subset {
                     && ok(lte, &[Less, Equal])
             }),
             Subset::Exists { field } => {
-                any_value(source, field, kind, |_, v| !matches!(v, Json::Null))
+                // An empty string in a number field is indexed as no value.
+                any_value(source, field, kind, |k, v| match (k, v) {
+                    (_, Json::Null) => false,
+                    (Kind::Integral | Kind::Floating, Json::Str(s)) => !s.is_empty(),
+                    _ => true,
+                })
             }
             Subset::Bool {
                 all,
@@ -406,10 +411,11 @@ fn integer(v: &Json) -> Option<i128> {
     }
 }
 
+/// A date's milliseconds as the index reads it: a number too goes through
+/// the field's formats, so `epoch_second` reads seconds.
 fn millis(formats: &Formats, v: &Json) -> Option<i64> {
     match v {
-        Json::Str(s) => formats.parse_millis(s),
-        Json::Num(s) => s.parse::<i64>().ok().or_else(|| formats.parse_millis(s)),
+        Json::Str(s) | Json::Num(s) => formats.parse_millis(s),
         _ => None,
     }
 }

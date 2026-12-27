@@ -1,13 +1,14 @@
 //! docs/specs/index-migration on one writer: a whole run of a quiet
 //! three-shard source, every shard fenced around one cutover, a refused
 //! cutover, a cancel while waiting for a signal and while every shard is
-//! held, and a fence past its hold.
+//! held, a fence past its hold, and a checked run under writes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 
 use oss_node::writer::WriterRole;
+use oss_node::writer::migrate::count::{Check, MatchCounter};
 use oss_node::writer::migrate::run::{Ran, RunHooks, RunPlan};
 use oss_node::writer::migrate::sink::RoleSink;
 use oss_node::writer::migrate::subset::{Kind, Subset};
@@ -16,8 +17,8 @@ use oss_writer::bulk::{IdGenerator, Kind as OpKind};
 use super::migrate_guard::{A, B, bulk, info, op_in, role, tenant, tenant_a};
 
 /// Hooks that cut over by calling `on_cutover`, and count.
-struct Hooks<'a> {
-    cutovers: Cell<u32>,
+pub(super) struct Hooks<'a> {
+    pub(super) cutovers: Cell<u32>,
     caught_up: RefCell<Option<(u64, u64)>>,
     cancel: Cell<bool>,
     /// The call of `cancelled` from which it answers true, counted from 1.
@@ -31,7 +32,7 @@ struct Hooks<'a> {
 }
 
 impl<'a> Hooks<'a> {
-    fn new(on_cutover: &'a dyn Fn() -> Result<(), String>) -> Self {
+    pub(super) fn new(on_cutover: &'a dyn Fn() -> Result<(), String>) -> Self {
         Self {
             cutovers: Cell::new(0),
             caught_up: RefCell::new(None),
@@ -82,11 +83,11 @@ impl RunHooks for Hooks<'_> {
     }
 }
 
-fn kinds() -> HashMap<String, Kind> {
+pub(super) fn kinds() -> HashMap<String, Kind> {
     HashMap::from([("tenant".to_owned(), Kind::Keyword)])
 }
 
-fn plan<'a>(
+pub(super) fn plan<'a>(
     source: &'a oss_writer::bulk::IndexInfo,
     subset: Option<&'a Subset>,
     kinds: &'a HashMap<String, Kind>,
@@ -104,11 +105,12 @@ fn plan<'a>(
         hold,
         guard: Duration::from_secs(600),
         fence_tries: 2,
+        check: None,
     }
 }
 
 /// Writes 30 documents, tenant a on even numbers, over `src3`'s shards.
-fn load(role: &WriterRole) {
+pub(super) fn load(role: &WriterRole) {
     let ops: Vec<_> = (0..30)
         .map(|n| {
             op_in(
@@ -308,8 +310,11 @@ fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_docu
     let role = role();
     load(&role);
     let src = info("src3");
+    let dst = info("dst");
     let subset = tenant_a();
     let kinds = kinds();
+    let count = super::migrate_check::tenant_a_count();
+    let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
     let stop = std::sync::atomic::AtomicBool::new(false);
     let ledger = std::sync::Mutex::new(HashMap::new());
     for n in 0..30 {
@@ -330,11 +335,13 @@ fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_docu
         }
         let mut ids = IdGenerator::new(0, [0; 6]);
         let mut sink = RoleSink::new(&role, &mut ids);
-        let ran = role.migrate_run(
-            &plan(&src, Some(&subset), &kinds, Duration::from_secs(30)),
-            &mut sink,
-            &hooks,
-        );
+        // Checked too: the counts agree under writes.
+        let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
+        plan.check = Some(Check {
+            target: &dst,
+            matching: Some(&counter as &MatchCounter<'_>),
+        });
+        let ran = role.migrate_run(&plan, &mut sink, &hooks);
         // Stopped at once: a write after the cutover would overwrite an
         // earlier one the run lost, and hide it.
         stop.store(true, std::sync::atomic::Ordering::Release);

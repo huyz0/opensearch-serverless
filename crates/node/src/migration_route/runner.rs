@@ -8,11 +8,13 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use oss_blob::BlobStore;
+use oss_reader::subset_count::MatchCount;
 use oss_types::settings::{LongSetting, Source};
 use oss_writer::bulk::{IdGenerator, IndexInfo};
 
 use crate::alias_route::AliasService;
 use crate::writer::WriterRole;
+use crate::writer::migrate::count::{Check, MatchCounter};
 use crate::writer::migrate::record::{self, Phase, Record};
 use crate::writer::migrate::run::{Ran, RunHooks, RunPlan};
 use crate::writer::migrate::settings as s;
@@ -100,6 +102,8 @@ pub(super) struct Job {
     pub base: String,
     pub node: String,
     pub source: IndexInfo,
+    pub target: IndexInfo,
+    pub matching: Option<MatchCount>,
     pub subset: Option<Subset>,
     pub kinds: HashMap<String, Kind>,
     pub record: Record,
@@ -254,6 +258,10 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         note: RefCell::new(None),
         copies: tuning.copies,
     };
+    let counter = job
+        .matching
+        .as_ref()
+        .map(|m| move |reader: &oss_writer::index::DirectoryReader| m.count(reader));
     let plan = RunPlan {
         source: &job.source,
         target: &job.record.target,
@@ -266,6 +274,10 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         hold: tuning.hold,
         guard: tuning.guard,
         fence_tries: FENCE_TRIES,
+        check: Some(Check {
+            target: &job.target,
+            matching: counter.as_ref().map(|c| c as &MatchCounter<'_>),
+        }),
     };
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut sink = RoleSink::new(&job.role, &mut ids);

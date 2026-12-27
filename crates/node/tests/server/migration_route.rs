@@ -113,7 +113,27 @@ fn a_refused_start_names_its_reason_and_writes_nothing() {
     let dir = TempDir::new("migration-refusals");
     let node = boot(dir.path());
     indices(&node);
+    // `capped` maps `tenant` with an `ignore_above` the source lacks;
+    // `full` holds a document already.
+    let capped = r#"{"mappings":{"properties":{"tenant":{"type":"keyword","ignore_above":4}}}}"#;
+    assert_eq!(call(&node, "PUT", "/capped", Some(capped)).status, 200);
+    assert_eq!(call(&node, "PUT", "/full", Some(MAPPING)).status, 200);
+    let w = call(
+        &node,
+        "PUT",
+        "/full/_doc/x?refresh=true",
+        Some(r#"{"tenant":"a"}"#),
+    );
+    assert_eq!(w.status, 201, "{}", w.text());
     for (body, reason) in [
+        (
+            r#"{"source":"src","target":"capped","query":{"term":{"tenant":"a"}}}"#,
+            "field [tenant] has ignore_above in the target",
+        ),
+        (
+            r#"{"source":"src","target":"full"}"#,
+            "target [full] is not empty, it holds 1 documents",
+        ),
         (
             r#"{"source":"nope","target":"dst"}"#,
             "no such index [nope]",
@@ -156,6 +176,88 @@ fn a_refused_start_names_its_reason_and_writes_nothing() {
     }
     let r = call(&node, "POST", "/_serverless/migrations/a%2Fb", Some("{}"));
     assert_eq!(r.status, 400, "{}", r.text());
+}
+
+/// A query field the index and `_source` could read differently is
+/// refused at the start, before anything is copied.
+#[test]
+fn a_query_field_the_count_could_read_differently_is_refused() {
+    let dir = TempDir::new("migration-fields");
+    let node = boot(dir.path());
+    let mapping = |extra: &str| {
+        format!(
+            r#"{{"mappings":{{"properties":{{
+                "title":{{"type":"keyword","fields":{{"raw":{{"type":"keyword"}}}}}},
+                "nest":{{"type":"nested","properties":{{"t":{{"type":"keyword"}}}}}},
+                "from":{{"type":"keyword","copy_to":"dest"}},
+                "dest":{{"type":"keyword"}},
+                "f":{{"type":"float"}},
+                "d":{{"type":"date"}},
+                "e":{{"type":"date","format":"epoch_second"}},
+                "ni":{{"type":"keyword","index":false}},
+                "nv":{{"type":"keyword","null_value":"z"}},
+                "im":{{"type":"long","ignore_malformed":true}},
+                "ia":{{"type":"keyword","ignore_above":3}}{extra}}}}}}}"#
+        )
+    };
+    let made = call(
+        &node,
+        "PUT",
+        "/odd",
+        Some(&mapping(r#","k":{"type":"keyword"}"#)),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let made = call(
+        &node,
+        "PUT",
+        "/odd2",
+        Some(&mapping(
+            r#","k":{"type":"long"},"only":{"type":"keyword"}"#,
+        )),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    for (query, reason) in [
+        (r#"{"term":{"title.raw":"x"}}"#, "is a multi-field"),
+        (r#"{"term":{"nest.t":"x"}}"#, "inside a nested object"),
+        (r#"{"term":{"dest":"x"}}"#, "filled by copy_to"),
+        (r#"{"term":{"f":1}}"#, "a float"),
+        (r#"{"range":{"d":{"lte":"2024-01-31"}}}"#, "gte and lt only"),
+        (
+            r#"{"bool":{"filter":[{"term":{"d":"2024-01-31"}}]}}"#,
+            "not a term",
+        ),
+        (r#"{"term":{"only":"x"}}"#, "is not mapped in the source"),
+        (r#"{"term":{"ni":"x"}}"#, "is not indexed in the source"),
+        (r#"{"term":{"nv":"x"}}"#, "has a null_value in the source"),
+        (
+            r#"{"term":{"im":1}}"#,
+            "ignores malformed values in the source",
+        ),
+        (r#"{"term":{"ia":"x"}}"#, "has ignore_above in the source"),
+        (
+            r#"{"term":{"k":"x"}}"#,
+            "mapped differently in the source and the target",
+        ),
+    ] {
+        let body = format!(r#"{{"source":"odd","target":"odd2","query":{query}}}"#);
+        let r = call(&node, "POST", "/_serverless/migrations/f1", Some(&body));
+        assert_eq!(r.status, 400, "{query}: {}", r.text());
+        assert!(r.text().contains(reason), "{query}: {}", r.text());
+    }
+    // A query this node cannot count on the source is refused too.
+    let body = r#"{"source":"odd","target":"odd2","query":{"exists":{"field":"e"}}}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/f1", Some(body));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text().contains("could not be counted on the source"),
+        "{}",
+        r.text()
+    );
+    // A date range by gte and lt is taken.
+    let body = r#"{"source":"odd","target":"odd2","query":{"range":{"d":{"gte":"2024-01-01","lt":"2024-02-01"}}}}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/f2", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for(&node, "f2", "cut_over");
 }
 
 #[test]
@@ -236,7 +338,19 @@ fn a_run_waits_for_its_signal_and_a_cancel_leaves_the_source_as_it_was() {
     );
     assert_eq!(count(&node, "src", "{}"), 31);
 
+    // The cancelled run left its copies in `dst`: a new run takes an empty
+    // target.
     let body = r#"{"source":"src","target":"dst","wait_for_signal":"go"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/held2", Some(body));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text().contains("is not empty, it holds 30 documents"),
+        "{}",
+        r.text()
+    );
+    let r = call(&node, "PUT", "/dst2", Some(MAPPING));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let body = r#"{"source":"src","target":"dst2","wait_for_signal":"go"}"#;
     let r = call(&node, "POST", "/_serverless/migrations/held2", Some(body));
     assert_eq!(r.status, 200, "{}", r.text());
     wait_for(&node, "held2", "catching_up");
@@ -247,9 +361,9 @@ fn a_run_waits_for_its_signal_and_a_cancel_leaves_the_source_as_it_was() {
         None,
     );
     assert_eq!(s.status, 200, "{}", s.text());
-    wait_for(&node, "held2", "cut_over");
-    assert_eq!(count(&node, "dst", "{}"), 31);
-    assert_eq!(alias_members(&node), ["dst"]);
+    let done = wait_for(&node, "held2", "cut_over");
+    assert_eq!(count(&node, "dst2", "{}"), 31, "{done}");
+    assert_eq!(alias_members(&node), ["dst2"]);
 }
 
 /// The members of alias `name`, and its write index.

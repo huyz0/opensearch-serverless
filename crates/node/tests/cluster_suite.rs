@@ -270,3 +270,62 @@ fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
     cluster.retire(slot);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// docs/specs/index-migration: a subset migration whose target's shards
+/// are spread over the three nodes, so the check before the cutover counts
+/// most of them over the transport, and passes.
+#[test]
+fn a_migration_counts_target_shards_held_by_other_nodes_and_cuts_over() {
+    let cluster = started(Cluster::new(TTL_MS, 4, false).expect("emulated"));
+    let mapping = |shards: u32| {
+        format!(
+            "{{\"settings\":{{\"index\":{{\"number_of_shards\":{shards}}}}},\
+             \"mappings\":{{\"properties\":{{\"tenant\":{{\"type\":\"keyword\"}}}}}}}}"
+        )
+    };
+    for (index, shards) in [("src", 1), ("dst", SHARDS)] {
+        let made = cluster.call(0, "PUT", &format!("/{index}"), Some(&mapping(shards)));
+        assert_eq!(made.status, 200, "{}", made.text());
+    }
+    let mut body = String::new();
+    for id in 0..40 {
+        let tenant = if id % 2 == 0 { "a" } else { "b" };
+        body.push_str(&format!(
+            "{{\"index\":{{\"_index\":\"src\",\"_id\":\"{id}\"}}}}\n{{\"tenant\":\"{tenant}\"}}\n"
+        ));
+    }
+    wait_for("the source's bulk never succeeded", 60, || {
+        let r = cluster.call(0, "POST", "/_bulk?refresh=true", Some(&body));
+        r.status == 200 && r.text().contains("\"errors\":false")
+    });
+    // A start on a node that does not hold the source is refused: it is
+    // tried until the holder takes it.
+    wait_for("the migration never started", 60, || {
+        let start = r#"{"source":"src","target":"dst","query":{"term":{"tenant":"a"}}}"#;
+        let Some(slot) = cluster.owner_slot("src", 0) else {
+            return false;
+        };
+        let r = cluster.call(slot, "POST", "/_serverless/migrations/spread", Some(start));
+        assert_ne!(r.status, 409, "{}", r.text());
+        r.status == 200
+    });
+    let slot = cluster.owner_slot("src", 0).expect("held");
+    let mut record = String::new();
+    wait_for("the migration never ended", 60, || {
+        record = cluster
+            .call(slot, "GET", "/_serverless/migrations/spread", None)
+            .text();
+        record.contains("\"phase\":\"cut_over\"") || record.contains("\"phase\":\"failed\"")
+    });
+    assert!(record.contains("\"phase\":\"cut_over\""), "{record}");
+    let owners: std::collections::BTreeSet<usize> = (0..SHARDS)
+        .filter_map(|s| cluster.owner_slot("dst", s))
+        .collect();
+    assert!(
+        owners.iter().any(|o| *o != slot),
+        "some target shard is held by another node: {owners:?}"
+    );
+    let r = cluster.call(slot, "POST", "/dst/_refresh", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(search_total(&cluster, slot, "dst"), 20);
+}

@@ -1,5 +1,8 @@
-//! Distinguishes failed refresh work from an owner that could not serve it.
+//! Distinguishes failed refresh work from an owner that could not serve it,
+//! and asks an owner for a migration's count.
 
+use oss_transport::actions::migrate::{CountRequest, CountResponse};
+use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::BulkRequest;
 use oss_transport::client::CallError;
 use oss_writer::bulk::IndexInfo;
@@ -32,6 +35,35 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
                 "the owner did not refresh the shard".to_owned(),
             )),
             Err(error) => Err(transport_failure(error)),
+        }
+    }
+
+    /// Asks `node` for the live root documents of a shard it holds.
+    pub(super) fn ask_count(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        wait: std::time::Duration,
+        open: bool,
+    ) -> Result<u64, String> {
+        let number = i32::try_from(shard).map_err(|_| "a shard number past the wire's range")?;
+        let request = CountRequest {
+            parent: oss_transport::stream::TaskId::default(),
+            shard: ShardRef {
+                // ALLOC: two bounded index identifiers.
+                index_name: index.name.clone(),
+                index_uuid: index.uuid.clone(),
+                shard: number,
+            },
+            open,
+        };
+        match self.send.count(node, &request, wait) {
+            Ok(CountResponse::Counted(n)) => Ok(n),
+            // ALLOC: error path; one message.
+            Ok(CountResponse::Refused(why)) => Err(format!("[{node}] did not count: {why}")),
+            // ALLOC: error path; one message.
+            Err(e) => Err(format!("[{node}] could not be asked to count: {e:?}")),
         }
     }
 }

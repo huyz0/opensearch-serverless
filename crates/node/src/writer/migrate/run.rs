@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use oss_writer::bulk::IndexInfo;
 
 use super::super::WriterRole;
+use super::count::{Check, Checked};
 use super::guard::Guard;
 use super::shard::{Converged, Fenced, ShardJob};
 use super::sink::Sink;
@@ -17,7 +18,7 @@ use super::subset::{Kind, Subset};
 
 /// The error a nested fence returns when a shard inside it held too long:
 /// the whole fence is tried again.
-const HELD_TOO_LONG: &str = "a shard of the fence held its writes too long";
+pub(super) const HELD_TOO_LONG: &str = "a shard of the fence held its writes too long";
 
 /// The error the innermost fence returns when the run was cancelled while
 /// every shard was held: nothing is cut over.
@@ -48,6 +49,9 @@ pub struct RunPlan<'a> {
     pub guard: Duration,
     /// How many times a fence held too long is tried again.
     pub fence_tries: u32,
+    /// The check made inside the fence before the cutover; none cuts over
+    /// unchecked.
+    pub check: Option<Check<'a>>,
 }
 
 /// What a run tells its caller, and asks of it.
@@ -107,6 +111,10 @@ impl Drop for Copied<'_> {
         self.0.copied();
     }
 }
+
+/// The wait after a try whose target could not be opened and counted,
+/// times the tries so far.
+const WARM_RETRY: Duration = Duration::from_millis(500);
 
 /// How often a run waiting for its signal looks again.
 const SIGNAL_POLL: Duration = Duration::from_millis(50);
@@ -193,6 +201,25 @@ impl WriterRole {
             plan.kinds.clone(),
             plan.guard,
         ));
+        let checked = plan.check.as_ref().map(|check| Checked {
+            hooks,
+            role: self,
+            check,
+            source: &plan.source.name,
+            // ALLOC: one handle a source shard.
+            slots: converged.iter().map(|c| Arc::clone(&c.slot)).collect(),
+            deadline: std::cell::Cell::new(Instant::now()),
+            failed: std::cell::RefCell::new(None),
+        });
+        // The target's shards here stay open and unmoved while it is counted.
+        let _target = plan
+            .check
+            .as_ref()
+            .map(|c| self.splits.guards.migrating(&c.target.uuid));
+        let fence_hooks: &dyn RunHooks = match &checked {
+            Some(c) => c,
+            None => hooks,
+        };
         let mut tries = 0u32;
         loop {
             if hooks.cancelled() {
@@ -201,12 +228,23 @@ impl WriterRole {
             // The shards converged one after another, and a fence that held
             // too long read none of its tail: each catches up first.
             self.catch_up(plan, jobs, sink, converged)?;
+            // Opened and refreshed before the hold, so the hold's count
+            // opens nothing; a failure is said if every try fails.
+            let warmed = checked.as_ref().map_or(Ok(()), Checked::warm);
             // One deadline for every shard's hold, the cutover's check
             // included, taken before the first shard is held.
             let deadline = Instant::now()
                 .checked_add(plan.hold)
                 .unwrap_or_else(Instant::now);
-            match self.fence_from(0, jobs, sink, converged, &guard, hooks, deadline) {
+            if let Some(c) = &checked {
+                c.deadline.set(deadline);
+            }
+            let warmed_failed = warmed.is_err();
+            let fenced = match warmed {
+                Ok(()) => self.fence_from(0, jobs, sink, converged, &guard, fence_hooks, deadline),
+                Err(_) => Ok(Fenced::TooLong),
+            };
+            match fenced {
                 Ok(Fenced::CutOver { .. }) => break,
                 Ok(Fenced::TooLong) => {}
                 Err(e) if e == HELD_TOO_LONG => {}
@@ -214,12 +252,24 @@ impl WriterRole {
                 Err(e) => return Err(e),
             }
             tries = tries.saturating_add(1);
+            if warmed_failed {
+                // A lease or a holder that moves settles in a moment: the
+                // next try waits for it rather than following at once.
+                std::thread::sleep(WARM_RETRY.saturating_mul(tries));
+            }
             if tries >= plan.fence_tries {
                 // ALLOC: error path; one message.
-                return Err(format!(
-                    "the fence held the source's writes past {} ms on each of {tries} tries",
-                    plan.hold.as_millis()
-                ));
+                let why = checked.as_ref().and_then(Checked::last_failure).map_or_else(
+                    || {
+                        format!(
+                            "the fence held the source's writes past {} ms on each of {tries} tries",
+                            plan.hold.as_millis()
+                        )
+                    },
+                    // ALLOC: error path; one message.
+                    |e| format!("the last of {tries} tries of the check before the cutover could not count: {e}"),
+                );
+                return Err(why);
             }
         }
         let (copied, tail) = totals(converged);

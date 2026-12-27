@@ -6,7 +6,7 @@
 
 ## Change
 
-New: `crates/node/src/writer/migrate/` (record, run, per-shard worker, subset matcher, source guard), `crates/node/src/migration_route/` (route, start checks, runner thread), `crates/node/src/alias_route/cutover.rs` (cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`. Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
+New: `crates/node/src/writer/migrate/` (record, run, per-shard worker, subset matcher, source guard, the count before the cutover), `crates/node/src/migration_route/` (route, start checks, runner thread), `crates/node/src/alias_route/cutover.rs` (cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`, the subset count `crates/reader/src/subset_count.rs`, and the Rust-only transport action `internal:serverless/migrate/count` (`crates/transport/src/actions/migrate.rs`) a target shard's holder answers. Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
 
 Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/stock/rest/`, `scripts/stock-switch/`.
 
@@ -20,7 +20,7 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 - AC-6: a target bulk carrying a migration generation the target's descriptor has sealed is refused, so a delete sent by a runner paused across cutover does not remove a document written after it.
 - AC-7: a takeover of a source shard mid-copy (the pin lapses) restarts that shard from the new writer's commit and the run still meets AC-2; a pin past `max_pinned_blobs` bridges to a newer commit or fails the migration naming the bound, never grows past it.
 - AC-8: `_cancel` before cutover leaves the source untouched and readable, the target kept, the record `cancelled`; `wait_for_signal` holds the run before the fence until `_signal/{name}` arrives.
-- AC-9: the validation compares the subset count with the target's and fails the migration before the alias moves when they differ (forced by deleting a target document behind the runner).
+- AC-9: the validation compares the subset count with the target's inside the fence, before the alias moves, and fails the migration when they differ (forced by a document written to the target behind the runner); a start into a target that holds documents, or whose mapping of a field the query names differs from the source's, is refused 400.
 - AC-10: the request counts are within the budget below, counted by the emulator's meter, and the run lists nothing.
 - AC-11: each `serverless.migration.*` setting is a dynamic persisted cluster setting with the stated default and bounds, refused out of bounds, and read with no environment variable.
 
