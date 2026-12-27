@@ -117,7 +117,7 @@ fn catalog_record(homes: &Homes<'_>) -> String {
 }
 
 /// Whether `record` was written by a stock cluster's member.
-fn stock_record(record: &str) -> bool {
+pub(crate) fn stock_record(record: &str) -> bool {
     record.split('+').any(|family| family == "stock")
 }
 

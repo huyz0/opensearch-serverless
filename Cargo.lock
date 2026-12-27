@@ -2174,6 +2174,7 @@ dependencies = [
  "oss-blob",
  "oss-format",
  "oss-testkit",
+ "serde_json",
  "sha2 0.11.1",
 ]
 

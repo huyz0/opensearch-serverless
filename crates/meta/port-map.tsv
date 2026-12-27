@@ -75,3 +75,5 @@ src/descriptors/wiring.rs	new		the descriptor store's register store, change str
 src/grow_buf.rs	new		a register buffer that starts small and grows, reserving first, only for a record that does not fit
 src/release_copy.rs	new		a release's copy of a hybrid shard from the stock members' base to this cluster's: every committed file whole into the first term, footer CRC checked, followed while the commit moves, manifest created from absent
 src/release_copy_tests.rs	new		tests of a release's shard copy
+src/stock_records.rs	new		the stock members' index.serverless.* settings records: key, bounded read and parse, shared by a stock member and a release
+src/stock_records_tests.rs	new		tests of the records' key, read and parse

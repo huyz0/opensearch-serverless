@@ -64,6 +64,8 @@ pub struct Upstream {
     security_check: AtomicU64,
     /// Seconds a forwarded write's body may be sent for.
     forward_write: AtomicU64,
+    /// The stock members' base path, when one is set.
+    stock_base: RwLock<Option<Arc<str>>>,
 }
 
 impl Default for Upstream {
@@ -84,6 +86,7 @@ impl Default for Upstream {
             forward_write: AtomicU64::new(
                 u64::try_from(setting::FORWARD_WRITE.default()).unwrap_or(300),
             ),
+            stock_base: RwLock::new(None),
         }
     }
 }
@@ -114,6 +117,22 @@ impl Upstream {
             self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
         }
+        let base = match stock_base_of(setting::STOCK_BASE.get(held)) {
+            Ok(base) => base,
+            Err(why) => {
+                oss_obs::warn!(
+                    "serverless.stock.base refused, no index is released",
+                    why = why
+                );
+                None
+            }
+        };
+        // ALLOC: one base a settings change.
+        let base = base.map(Arc::from);
+        *self
+            .stock_base
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = base;
         if let Ok(n) = setting::MAX_FORWARDS.get(held) {
             self.max_forwards
                 .store(usize::try_from(n).unwrap_or(1), Ordering::Relaxed);
@@ -129,6 +148,14 @@ impl Upstream {
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
         self.on.store(slot.is_some(), Ordering::Relaxed);
+    }
+
+    /// The stock members' base path, when one is set.
+    pub fn stock_base(&self) -> Option<Arc<str>> {
+        self.stock_base
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The origin, when one is set.
@@ -153,6 +180,25 @@ impl Upstream {
     pub(crate) fn switch(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.on)
     }
+}
+
+/// The stock base `text` names: `None` when empty; refused unless it ends
+/// in `/` and every segment before is a plain name (not empty, `.` or `..`).
+fn stock_base_of(text: &str) -> Result<Option<&str>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let Some(path) = text.strip_suffix('/') else {
+        return Err("a base path ends in /");
+    };
+    if path
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err("a base path's segments are names, not empty, . or ..");
+    }
+    Ok(Some(text))
 }
 
 /// `text` as an origin: `http` or `https`, a host, an optional port, and

@@ -35,6 +35,11 @@ RENAMED = re.compile(
     r"|CommitReferences|BlobState|PooledStore|ShardPublisher|Membership) as \w"
 )
 DEFAULT = re.compile(r"\bMetaRegisters::default\(\)")
+# Another cluster's registers: a release reads the stock members' cluster
+# configuration in the object store, whatever this node's homes, and only
+# the release's source may ask for it.
+STOCK_CONFIG = re.compile(r"\bstock_cluster_config\(")
+STOCK_CONFIG_SITES = {"crates/node/src/plugin_proxy/divert/release/source.rs"}
 # Where a node may name the object store's own registers: boot (until a
 # setting names another home), the read of the cluster configuration
 # before boot, the branch command line (run outside a node, it reads its
@@ -64,6 +69,8 @@ def main():
             if found or RENAMED.search(line):
                 hits.append(f"{rel}:{n}: builds a register store's defaulting constructor; "
                             "build it through crate::meta_registers::MetaRegisters")
+            if STOCK_CONFIG.search(line) and rel not in STOCK_CONFIG_SITES:
+                hits.append(f"{rel}:{n}: reads a stock cluster's registers outside a release's source")
             if DEFAULT.search(line) and rel not in DEFAULT_SITES:
                 hits.append(f"{rel}:{n}: names the object store's registers outside boot; "
                             "take the node's MetaRegisters instead")

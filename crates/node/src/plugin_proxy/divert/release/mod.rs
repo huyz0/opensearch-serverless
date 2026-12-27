@@ -6,7 +6,9 @@
 pub mod check;
 pub mod java_index;
 pub mod plan;
+pub mod source;
 
 pub use check::ReleaseOf;
 pub use java_index::{JavaIndex, look};
 pub use plan::{Refused, plan};
+pub use source::StockSource;

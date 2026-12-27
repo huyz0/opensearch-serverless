@@ -12,15 +12,13 @@
 
 use std::sync::Arc;
 
-use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource};
+use oss_blob::{BlobStore, SliceSource};
 use oss_stock_cluster_state::Settings;
 
 use super::marker::{SERVERLESS_PREFIX, Storage, mode_setting};
 
-/// Where the records are, under the cluster's base path.
-pub(crate) const RECORDS_PREFIX: &str = "stock-index-settings/";
 /// The largest record read or written.
-pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
+pub(crate) use oss_meta::MAX_STOCK_RECORD_BYTES as MAX_RECORD_BYTES;
 /// The GET and PUT buffer.
 const IO_BUF: usize = 16 * 1024;
 
@@ -104,16 +102,7 @@ impl ServerlessSettings {
     ///
     /// Not an object of string values under `index.serverless.`.
     pub(crate) fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let map: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_slice(bytes).map_err(|e| format!("not a settings record: {e}"))?;
-        let mut pairs = Vec::with_capacity(map.len()); // ALLOC: one record's keys, bounded by MAX_RECORD_BYTES.
-        for (key, value) in map {
-            let serde_json::Value::String(value) = value else {
-                return Err(format!("[{key}] is not a string"));
-            };
-            pairs.push((key, value));
-        }
-        Self::new(pairs)
+        Self::new(oss_meta::parse_stock_record(bytes)?)
     }
 }
 
@@ -194,39 +183,18 @@ impl BucketRecords {
     }
 
     fn key(&self, id: &str) -> Result<String, String> {
-        if id.is_empty()
-            || id.len() > 64
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Err(format!("[{id}] cannot name a record"));
-        }
-        // ALLOC: one key, once a read or write.
-        Ok(format!("{}{RECORDS_PREFIX}{id}", self.base))
+        oss_meta::stock_record_key(&self.base, id)
     }
 }
 
 impl RecordStore for BucketRecords {
     fn read(&self, id: &str) -> Result<Option<ServerlessSettings>, String> {
-        let key = self.key(id)?;
-        let mut buf = [0_u8; IO_BUF];
-        // ALLOC: one record, at most MAX_RECORD_BYTES; once an index's record id changes.
-        let mut body = Vec::new();
-        let mut sink = |chunk: &[u8]| {
-            if body.len().saturating_add(chunk.len()) > MAX_RECORD_BYTES {
-                return Err(BlobError::Corrupt("index settings record too large"));
-            }
-            body.extend_from_slice(chunk);
-            Ok(())
+        let Some(body) = oss_meta::read_stock_record(self.store.as_ref(), &self.base, id)? else {
+            return Ok(None);
         };
-        match self.store.get(&key, ByteRange::Full, &mut buf, &mut sink) {
-            Ok(_) => ServerlessSettings::from_json(&body)
-                .map(Some)
-                .map_err(|e| format!("{key}: {e}")),
-            Err(BlobError::NotFound) => Ok(None),
-            Err(e) => Err(format!("{key}: {e}")),
-        }
+        ServerlessSettings::from_json(&body)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", self.key(id).unwrap_or_default()))
     }
 
     fn write(&self, id: &str, settings: &ServerlessSettings) -> Result<(), String> {

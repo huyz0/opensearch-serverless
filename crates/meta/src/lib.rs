@@ -87,6 +87,7 @@ pub use stock_fan::fan_out;
 mod stock_delta;
 mod stock_plan;
 mod stock_read;
+mod stock_records;
 mod stock_restore;
 mod sweep;
 
@@ -159,5 +160,8 @@ pub use stock_plan::{
     StockPlanError, StockRules, load as stock_load, plan as stock_plan,
 };
 pub use stock_read::{MAX_BLOB_BYTES, MAX_INDEX_N_BYTES, StockReadError, StockRepo};
+pub use stock_records::{
+    MAX_STOCK_RECORD_BYTES, parse_stock_record, read_stock_record, stock_record_key,
+};
 pub use stock_restore::{Landed, StockShardCopy, StockSource};
 pub use sweep::{MARKERS_PREFIX, Sweep, Swept};
