@@ -139,9 +139,15 @@ fn send(node: &Node, raw: &str) -> String {
 }
 
 pub(super) fn set_upstream(node: &Node, origin: &str) {
-    node.upstream.apply(&Held(
-        [("serverless.stock.upstream", origin.to_owned())].into(),
-    ));
+    set_upstream_with(node, origin, &[]);
+}
+
+/// [`set_upstream`], with other `serverless.stock.*` settings.
+pub(super) fn set_upstream_with(node: &Node, origin: &str, more: &[(&'static str, &str)]) {
+    let mut held: BTreeMap<&'static str, String> =
+        [("serverless.stock.upstream", origin.to_owned())].into();
+    held.extend(more.iter().map(|(k, v)| (*k, (*v).to_owned())));
+    node.upstream.apply(&Held(held));
 }
 
 /// A search with a YAML body, which only the stock cluster takes.

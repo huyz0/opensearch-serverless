@@ -59,10 +59,28 @@ pub(crate) const SECURITY_CHECK: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.forward_write_seconds`: how long after a route node
+/// starts forwarding a write to the stock cluster it may still hand that
+/// write's body to the connection. Past it the connection is dropped
+/// before the body ends, and the client gets 504. This bounds what the
+/// route node sends, not when the stock cluster receives it (kernel send
+/// buffers, a slow reader): releasing an index does not rest on it alone.
+/// Read once a forward, when it starts.
+pub(crate) const FORWARD_WRITE: IntSetting = IntSetting::new(
+    "serverless.stock.forward_write_seconds",
+    300,
+    1,
+    3_600,
+    Scope::Node,
+    "Seconds after a route node starts forwarding a write to the stock cluster within which it may hand the write's body to the connection; past it the body is cut short and the client answered 504.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
     MAX_FORWARDS.setting(),
     CATALOG_READS.setting(),
     SECURITY_CHECK.setting(),
+    FORWARD_WRITE.setting(),
 ];

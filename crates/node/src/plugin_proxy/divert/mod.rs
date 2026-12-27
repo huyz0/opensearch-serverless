@@ -61,6 +61,8 @@ pub struct Upstream {
     holds: OnceLock<Arc<Holds>>,
     /// How long a look at the stock cluster's plugins is trusted.
     security_check: AtomicU64,
+    /// Seconds a forwarded write's body may be sent for.
+    forward_write: AtomicU64,
 }
 
 impl Default for Upstream {
@@ -77,6 +79,9 @@ impl Default for Upstream {
             holds: OnceLock::new(),
             security_check: AtomicU64::new(
                 u64::try_from(setting::SECURITY_CHECK.default()).unwrap_or(300),
+            ),
+            forward_write: AtomicU64::new(
+                u64::try_from(setting::FORWARD_WRITE.default()).unwrap_or(300),
             ),
         }
     }
@@ -102,6 +107,10 @@ impl Upstream {
         }
         if let Ok(n) = setting::SECURITY_CHECK.get(held) {
             self.security_check
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::FORWARD_WRITE.get(held) {
+            self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
         }
         if let Ok(n) = setting::MAX_FORWARDS.get(held) {
@@ -130,6 +139,12 @@ impl Upstream {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// How long a forwarded write's body may be sent for
+    /// (`serverless.stock.forward_write_seconds`).
+    pub(crate) fn forward_write(&self) -> Duration {
+        Duration::from_secs(self.forward_write.load(Ordering::Relaxed))
     }
 
     /// The flag that says an origin is set, for a catalog that records
