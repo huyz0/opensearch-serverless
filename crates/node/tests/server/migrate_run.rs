@@ -259,3 +259,94 @@ fn a_cancel_while_every_shard_is_held_cuts_nothing_over() {
     assert_eq!(bulk(&role, &[op_in("src3", OpKind::Index, "e1", A)]), [201]);
     assert_eq!(tenant(&role, "src3", "e1").as_deref(), Some(A));
 }
+
+/// One write at a time to `src3`, retried while refused 429, until `stop`;
+/// the ledger holds each id's last acknowledged source, none once deleted.
+fn writes(
+    role: &WriterRole,
+    stop: &std::sync::atomic::AtomicBool,
+    ledger: &std::sync::Mutex<HashMap<String, Option<String>>>,
+) -> u64 {
+    use std::sync::atomic::Ordering;
+    let mut n = 0u64;
+    while !stop.load(Ordering::Acquire) {
+        n = n.saturating_add(1);
+        let id = format!("d{}", n % 200);
+        // Each write is acknowledged before the next: a few milliseconds
+        // apart, so the run's copy and tail rounds see them arrive.
+        std::thread::sleep(Duration::from_micros(300));
+        let delete = n.is_multiple_of(7);
+        let tenant = if (n / 3).is_multiple_of(2) { "a" } else { "b" };
+        let source = format!("{{\"tenant\":\"{tenant}\",\"n\":{n}}}");
+        let (kind, body) = if delete {
+            (OpKind::Delete, "")
+        } else {
+            (OpKind::Index, source.as_str())
+        };
+        loop {
+            let status = bulk(role, &[op_in("src3", kind, &id, body)])[0];
+            match status {
+                200 | 201 => {
+                    let value = (!delete).then(|| source.clone());
+                    ledger.lock().expect("ledger").insert(id.clone(), value);
+                    break;
+                }
+                404 if delete => {
+                    ledger.lock().expect("ledger").insert(id.clone(), None);
+                    break;
+                }
+                429 => std::thread::sleep(Duration::from_millis(2)),
+                other => panic!("write {n} of {id}: {other}"),
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_documents() {
+    let role = role();
+    load(&role);
+    let src = info("src3");
+    let subset = tenant_a();
+    let kinds = kinds();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let ledger = std::sync::Mutex::new(HashMap::new());
+    for n in 0..30 {
+        let source = if n % 2 == 0 { A } else { B };
+        ledger
+            .lock()
+            .expect("ledger")
+            .insert(format!("d{n}"), Some(source.to_owned()));
+    }
+    let ok = || Ok(());
+    let hooks = Hooks::new(&ok);
+    let written = std::thread::scope(|scope| {
+        let writer = scope.spawn(|| writes(&role, &stop, &ledger));
+        // The run starts with writes already flowing, so its copies, tails
+        // and fence all meet them.
+        while ledger.lock().expect("ledger").len() < 40 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut ids = IdGenerator::new(0, [0; 6]);
+        let mut sink = RoleSink::new(&role, &mut ids);
+        let ran = role.migrate_run(
+            &plan(&src, Some(&subset), &kinds, Duration::from_secs(30)),
+            &mut sink,
+            &hooks,
+        );
+        // Stopped at once: a write after the cutover would overwrite an
+        // earlier one the run lost, and hide it.
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        let written = writer.join().expect("writer");
+        assert!(matches!(ran, Ok(Ran::CutOver { .. })), "{ran:?}");
+        written
+    });
+    assert!(written >= 40, "{written}");
+    assert_eq!(hooks.cutovers.get(), 1);
+    let ledger = ledger.into_inner().expect("ledger");
+    for (id, last) in &ledger {
+        let want = last.as_deref().filter(|s| s.contains("\"tenant\":\"a\""));
+        assert_eq!(tenant(&role, "dst", id).as_deref(), want, "{id}");
+    }
+}
