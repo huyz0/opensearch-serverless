@@ -93,6 +93,20 @@ impl Holdings {
         for &chunk in wanted.keys() {
             summary::set(&mut wanted_bits, chunk);
         }
+        // Chunks this process wrote before its first reconcile, which no
+        // bit marks yet.
+        for (&chunk, current) in self
+            .chunks
+            .get_mut()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+        {
+            if decode(current).is_ok_and(|(owner, lines)| {
+                owner == Some(self.ephemeral.as_str()) && !lines.is_empty()
+            }) {
+                summary::set(&mut wanted_bits, chunk);
+            }
+        }
         let mine = self.take_over(&wanted_bits)?;
         // ALLOC: none: an empty map does not allocate.
         let none = BTreeMap::new();
@@ -104,7 +118,7 @@ impl Holdings {
         let result = (|| {
             // ALLOC: one number a chunk marked or held, at most HOLDINGS_CHUNKS.
             let visit: BTreeSet<usize> = summary::chunks(&mine.before)
-                .chain(wanted.keys().copied())
+                .chain(summary::chunks(&wanted_bits))
                 .collect();
             // ALLOC: as above.
             let unread: Vec<usize> = summary::chunks(&mine.before)
@@ -142,10 +156,11 @@ impl Holdings {
                             continue;
                         }
                         Settled::Absent => {
-                            // Cleared only after a read of every chunk: a
-                            // trusted bit of an absent chunk stays, as an
-                            // older process may still create it.
-                            if !mine.trusted() {
+                            // Cleared only after a read of every chunk, and
+                            // only when the summary found did not mark it:
+                            // an older process may still create a chunk it
+                            // marked.
+                            if !mine.trusted && !summary::has(&mine.found, chunk) {
                                 summary::set(&mut drop, chunk);
                             }
                             chunks.insert(chunk, current);
@@ -230,8 +245,10 @@ impl Holdings {
             Ok(())
         })();
         *self.chunks.get_mut().unwrap_or_else(|p| p.into_inner()) = chunks;
+        // Kept for a reconcile run again when this one failed.
+        self.defer_unmark(&drop);
         result?;
-        self.unmark(&drop)?;
+        self.unmark(&NONE)?;
         Ok(done)
     }
 

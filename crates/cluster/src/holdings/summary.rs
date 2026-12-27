@@ -38,13 +38,14 @@ pub(super) struct Mine {
     /// The chunks that may have named a shard when this process took over
     /// ([`ALL`] when the summary it found was not trusted).
     pub(super) before: ChunkBits,
-}
-
-impl Mine {
     /// Whether the summary found at the takeover was trusted.
-    pub(super) fn trusted(&self) -> bool {
-        self.before != ALL
-    }
+    pub(super) trusted: bool,
+    /// The bits the summary found held, trusted or not: an absent chunk
+    /// among them keeps its bit, as an older process may still create it.
+    pub(super) found: ChunkBits,
+    /// Bits a reconcile decided to clear and has not cleared yet, so a
+    /// reconcile run again clears them too.
+    pending: ChunkBits,
 }
 
 /// `chunk`'s bit alone.
@@ -142,26 +143,34 @@ impl Holdings {
             return Ok(mine);
         }
         let key = self.summary_key()?;
-        let mut decided: Option<ChunkBits> = None;
+        // What the first read that was not this process's own decided.
+        let mut decided: Option<(ChunkBits, bool, ChunkBits)> = None;
         let mut last = BlobError::Conflict;
         for _ in 0..ATTEMPTS {
             let (generation, found) = read_summary(&*self.state, &key)?;
-            let before = match found {
+            let (before, trusted, found) = match found {
                 // This process's own takeover, its answer lost.
                 Some((writer, bits)) if writer == self.ephemeral => {
+                    let (before, trusted, found) = decided.unwrap_or((ALL, false, ALL));
                     let mine = Mine {
                         generation,
                         bits,
-                        before: decided.unwrap_or(ALL),
+                        before,
+                        trusted,
+                        found,
+                        pending: NONE,
                     };
                     *self.summary.lock().unwrap_or_else(|p| p.into_inner()) = Some(mine);
                     self.mark(wanted)?;
                     return Ok(mine);
                 }
-                Some((writer, bits)) if self.previous.as_deref() == Some(writer.as_str()) => bits,
-                _ => ALL,
+                Some((writer, bits)) if self.previous.as_deref() == Some(writer.as_str()) => {
+                    (bits, true, bits)
+                }
+                Some((_, bits)) => (ALL, false, bits),
+                None => (ALL, false, NONE),
             };
-            decided = Some(before);
+            decided = Some((before, trusted, found));
             let bits = or(&before, wanted);
             let value = encode_holdings_summary(&self.ephemeral, &bits);
             match self.state.swap(&key, generation, value.as_bytes()) {
@@ -170,6 +179,9 @@ impl Holdings {
                         generation,
                         bits,
                         before,
+                        trusted,
+                        found,
+                        pending: NONE,
                     };
                     *self.summary.lock().unwrap_or_else(|p| p.into_inner()) = Some(mine);
                     return Ok(mine);
@@ -213,8 +225,40 @@ impl Holdings {
     /// # Errors
     ///
     /// As [`Holdings::mark`].
+    /// Bits whose clear fails stay pending, cleared by the next call.
     pub(super) fn unmark(&self, bits: &ChunkBits) -> HoldingsResult<()> {
-        self.rewrite(&|now| without(now, bits))
+        self.defer_unmark(bits);
+        let Some(pending) = self
+            .summary
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .map(|mine| mine.pending)
+        else {
+            return Ok(());
+        };
+        self.rewrite(&|now| without(now, &pending))?;
+        if let Some(mine) = self
+            .summary
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
+            mine.pending = NONE;
+        }
+        Ok(())
+    }
+
+    /// Adds `bits` to those the next [`Holdings::unmark`] clears, with no
+    /// request.
+    pub(super) fn defer_unmark(&self, bits: &ChunkBits) {
+        if let Some(mine) = self
+            .summary
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_mut()
+        {
+            mine.pending = or(&mine.pending, bits);
+        }
     }
 
     fn rewrite(&self, next: &dyn Fn(&ChunkBits) -> ChunkBits) -> HoldingsResult<()> {

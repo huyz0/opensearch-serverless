@@ -212,3 +212,75 @@ fn ac10_a_takeover_whose_answer_is_lost_reads_its_own_summary_back() {
     assert_eq!(summary(&state), ("e2".to_owned(), vec![2]));
     assert_eq!(read(&state), sorted(&[&name]));
 }
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_chunk_written_before_the_first_reconcile_is_marked_and_reconciled() {
+    let (state, first) = reconciled(&[]);
+    drop(first);
+    let mut second = claim(&state, "e2");
+    let early = in_chunk("u-early", 30, 0);
+    second.add(&early).unwrap();
+    assert_eq!(summary(&state).1, Vec::<usize>::new(), "not taken over yet");
+    second.reconcile(&[]).unwrap();
+    assert!(read(&state).is_empty(), "not held: dropped");
+    let mut third = claim(&state, "e3");
+    third.reconcile(&[]).unwrap();
+    assert!(read(&state).is_empty());
+    assert_eq!(
+        summary(&state).1,
+        Vec::<usize>::new(),
+        "deleted at the third start"
+    );
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_full_read_keeps_the_bits_the_summary_it_found_marked() {
+    let (state, first) = reconciled(&[]);
+    drop(first);
+    // `e1` marked chunk 7; a process between never took the summary over.
+    let mut bits = [0u64; CHUNK_WORDS];
+    bits[0] = 1 << 7;
+    let mut buf = [0u8; 512];
+    let at = state.inner.read(&summary_key(), &mut buf).unwrap().unwrap();
+    state
+        .inner
+        .swap(
+            &summary_key(),
+            at.generation,
+            encode_holdings_summary("e1", &bits).as_bytes(),
+        )
+        .unwrap();
+    drop(claim(&state, "e2"));
+    let mut third = claim(&state, "e3");
+    third.reconcile(&[]).unwrap();
+    assert_eq!(summary(&state), ("e3".to_owned(), vec![7]));
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_bits_a_failed_reconcile_decided_to_clear_are_cleared_when_it_runs_again() {
+    let empty = in_chunk("u-e", 5, 0);
+    let dropped = in_chunk("u-d", 9, 0);
+    let (state, first) = reconciled(&[]);
+    first.add(&empty).unwrap();
+    first.remove(&empty).unwrap();
+    first.add(&dropped).unwrap();
+    let mut second = claim(&state, "e2");
+    // Chunk 5 is deleted, then chunk 9's write fails for good.
+    let failed = second.reconcile_dropping(&[], &mut |_| {
+        *state.swap_error.lock().unwrap() = Some(oss_blob::BlobError::Denied);
+        true
+    });
+    assert!(failed.is_err());
+    assert_eq!(summary(&state).1, vec![5, 9], "nothing cleared yet");
+    *state.swap_error.lock().unwrap() = None;
+    second.reconcile_dropping(&[], &mut |_| true).unwrap();
+    assert!(read(&state).is_empty());
+    assert_eq!(
+        summary(&state).1,
+        vec![9],
+        "5 deleted and cleared; 9 emptied by e2"
+    );
+}
