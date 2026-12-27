@@ -1,5 +1,6 @@
-//! A live node's own quorum log: whether the shards its earlier epochs
-//! name are all published (docs/specs/ebs-quorum-upkeep U3, own node).
+//! A live node's own logs: whether the shards its earlier epochs name are
+//! all published (docs/specs/ebs-quorum-upkeep U3, own node; and the S3
+//! epochs its lease inherited, docs/specs/node-inherited-epochs).
 
 use oss_format::{ShardHead, ShardKey};
 
@@ -34,6 +35,37 @@ impl Collector<'_> {
         log: &dyn FencedLog,
         buf: &mut [u8],
     ) -> Result<OwnJudged, JanitorError> {
+        self.judge_earlier(node, ephemeral, log, buf, false)
+    }
+
+    /// Judges the S3 write-log epochs an earlier process of the live node
+    /// `node` left in its lease, fenced as `log`, as [`Self::judge_own`]
+    /// does, except that a shard whose commit already holds what `log`
+    /// holds of it is published whoever holds its head: only a shard still
+    /// needed whose head an earlier process holds is to be taken first, so
+    /// an idle published shard costs no take.
+    ///
+    /// # Errors
+    ///
+    /// [`JanitorError`] for a failed read.
+    pub fn judge_inherited(
+        &self,
+        node: &str,
+        ephemeral: &str,
+        log: &dyn FencedLog,
+        buf: &mut [u8],
+    ) -> Result<OwnJudged, JanitorError> {
+        self.judge_earlier(node, ephemeral, log, buf, true)
+    }
+
+    fn judge_earlier(
+        &self,
+        node: &str,
+        ephemeral: &str,
+        log: &dyn FencedLog,
+        buf: &mut [u8],
+        commit_first: bool,
+    ) -> Result<OwnJudged, JanitorError> {
         let earlier = |head: &ShardHead| {
             head.owner_node_id.as_deref() == Some(node)
                 && head.owner_ephemeral_id.as_deref() != Some(ephemeral)
@@ -43,7 +75,12 @@ impl Collector<'_> {
             take: Vec::new(),
         };
         for shard in log.named()? {
-            match self.standing(&shard, log, buf, &earlier)? {
+            let standing = if commit_first {
+                self.standing_commit_first(&shard, log, buf, &earlier)?
+            } else {
+                self.standing(&shard, log, buf, &earlier)?
+            };
+            match standing {
                 Standing::Published => {}
                 Standing::Needed => judged.published = false,
                 Standing::HeadHeld => {

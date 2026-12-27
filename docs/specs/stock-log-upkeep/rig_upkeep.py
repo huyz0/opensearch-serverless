@@ -41,7 +41,14 @@ def epochs(root, name):
     a register's generation ahead of its JSON value."""
     with open(os.path.join(root, "cluster", "members", f"lease-{name}"), "rb") as f:
         raw = f.read()
-    lease = json.loads(raw[raw.index(b"{"):].decode())
+    # The generation is binary and may hold a "{" byte itself.
+    at = raw.index(b"{")
+    while True:
+        try:
+            lease = json.loads(raw[at:].decode())
+            break
+        except ValueError:
+            at = raw.index(b"{", at + 1)
     return [e["epoch"] for e in lease.get("node_log", [])]
 
 

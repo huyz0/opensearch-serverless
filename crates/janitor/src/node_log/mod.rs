@@ -7,7 +7,7 @@ mod own;
 mod quorum;
 mod seams;
 
-pub use inherited::inherited_settled;
+pub use inherited::settled_by_proof;
 pub use own::OwnJudged;
 pub use seams::{Commits, Committed, FencedLog, FencedQuorumLog, NodeLogs, QuorumLogs};
 
@@ -184,19 +184,8 @@ impl<'a> Collector<'a> {
         let Some(name) = shard.index_name.as_deref() else {
             return Ok(Standing::Needed);
         };
-        let bucket = match self.descriptors.get(name, buf)? {
-            // Deleted, or recreated under the name: nothing of this
-            // incarnation is read again.
-            None => return Ok(Standing::Published),
-            Some(record) if *record.uuid != *shard.index_uuid => return Ok(Standing::Published),
-            // A unit a split retired: the switch landed only once its halves
-            // published every record it acknowledged, so nothing of it is
-            // read again.
-            Some(record) if retired(record.unit_layout, shard.shard) => {
-                return Ok(Standing::Published);
-            }
-            // ALLOC: one id, once a shard judged.
-            Some(record) => record.bucket.as_deref().map(str::to_owned),
+        let Some(bucket) = self.live_bucket(name, shard, buf)? else {
+            return Ok(Standing::Published);
         };
         // A head still the log writer's own: settled or taken first, and
         // judged then.
@@ -207,6 +196,64 @@ impl<'a> Collector<'a> {
         {
             return Ok(Standing::HeadHeld);
         }
+        self.by_commit(name, shard, bucket.as_deref(), log)
+    }
+
+    /// As [`Self::standing`], but a shard whose commit already holds what
+    /// `log` holds of it is published whoever holds its head: only a shard
+    /// still needed is to be taken first.
+    fn standing_commit_first(
+        &self,
+        shard: &ShardKey,
+        log: &dyn FencedLog,
+        buf: &mut [u8],
+        held_by: &dyn Fn(&ShardHead) -> bool,
+    ) -> Result<Standing, JanitorError> {
+        let Some(name) = shard.index_name.as_deref() else {
+            return Ok(Standing::Needed);
+        };
+        let Some(bucket) = self.live_bucket(name, shard, buf)? else {
+            return Ok(Standing::Published);
+        };
+        let standing = self.by_commit(name, shard, bucket.as_deref(), log)?;
+        if standing == Standing::Needed
+            && self
+                .heads
+                .read(name, shard.shard)?
+                .is_some_and(|head| held_by(&head))
+        {
+            return Ok(Standing::HeadHeld);
+        }
+        Ok(standing)
+    }
+
+    /// The bucket of `shard`'s index incarnation, or `None` when nothing of
+    /// it is read again: deleted, recreated under the name, or a unit a
+    /// split retired (the switch landed only once its halves published
+    /// every record it acknowledged).
+    fn live_bucket(
+        &self,
+        name: &str,
+        shard: &ShardKey,
+        buf: &mut [u8],
+    ) -> Result<Option<Option<String>>, JanitorError> {
+        Ok(match self.descriptors.get(name, buf)? {
+            None => None,
+            Some(record) if *record.uuid != *shard.index_uuid => None,
+            Some(record) if retired(record.unit_layout, shard.shard) => None,
+            // ALLOC: one id, once a shard judged.
+            Some(record) => Some(record.bucket.as_deref().map(str::to_owned)),
+        })
+    }
+
+    /// Whether `shard`'s published commit holds everything `log` holds of it.
+    fn by_commit(
+        &self,
+        name: &str,
+        shard: &ShardKey,
+        bucket: Option<&str>,
+        log: &dyn FencedLog,
+    ) -> Result<Standing, JanitorError> {
         let held = log.max_seq_no_of(shard)?;
         if held < 0 {
             return Ok(Standing::Published);
@@ -214,7 +261,7 @@ impl<'a> Collector<'a> {
         let published =
             match self
                 .commits
-                .committed(name, &shard.index_uuid, bucket.as_deref(), shard.shard)?
+                .committed(name, &shard.index_uuid, bucket, shard.shard)?
             {
                 Committed::Absent | Committed::Commit(None) => false,
                 Committed::Commit(Some(checkpoint)) => checkpoint >= held,

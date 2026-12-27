@@ -350,6 +350,26 @@ impl NodeLogStore {
         body.get(start..end).ok_or(LogError::OutOfRange("slice"))
     }
 
+    /// Deletes a fenced, settled epoch's blobs from `from` through `end`
+    /// (its fence) while a lease may still name it, in an order a crash
+    /// leaves readable: first the [`super::MAX_FENCE_GAP`] slots above
+    /// `end` (barrier fences, and blobs an earlier attempt's unordered batch
+    /// left above a later fence), then `from..end` in batches from the top
+    /// down, so what stays is a prefix from `from`, and the fence last, so
+    /// a writer not as dead as it looked meets it as long as possible. One
+    /// unbilled batch delete a thousand slots, no LIST.
+    ///
+    /// # Errors
+    ///
+    /// [`LogError::Blob`] if a delete fails; what went before is gone.
+    pub fn delete_settled(&self, epoch: u64, from: u64, end: u64) -> Result<(), LogError> {
+        let above = end.saturating_add(1);
+        let past = above.saturating_add(super::MAX_FENCE_GAP);
+        self.delete_each(epoch, (above..past).rev())?;
+        self.delete_each(epoch, (from..end).rev())?;
+        self.delete_range(epoch, end, above)
+    }
+
     /// Deletes the blobs in `[from, to)`, fences included; empty slots are
     /// skipped by the store. One unbilled batch delete a thousand slots,
     /// sent one after another, no LIST.
@@ -358,7 +378,16 @@ impl NodeLogStore {
     ///
     /// [`LogError::Blob`] if a delete fails; the batches before it are gone.
     pub fn delete_range(&self, epoch: u64, from: u64, to: u64) -> Result<(), LogError> {
-        let mut ordinals = from..to;
+        self.delete_each(epoch, from..to)
+    }
+
+    /// Deletes the blobs at `ordinals`, a batch of a thousand at a time in
+    /// the order given.
+    fn delete_each(
+        &self,
+        epoch: u64,
+        mut ordinals: impl Iterator<Item = u64>,
+    ) -> Result<(), LogError> {
         loop {
             let keys = ordinals
                 .by_ref()

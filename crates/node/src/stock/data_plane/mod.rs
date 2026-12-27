@@ -19,6 +19,7 @@ mod deleted;
 mod delta_head;
 mod ebs;
 pub(crate) use closed::{Applied, Closing};
+mod departed;
 mod engine;
 mod fence;
 mod gate;

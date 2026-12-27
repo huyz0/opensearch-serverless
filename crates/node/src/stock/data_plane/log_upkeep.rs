@@ -8,24 +8,28 @@
 //! applied, fences exactly those epochs, and drops them once every shard
 //! they hold records of is published past them or its index is gone and
 //! tombstoned in the applied state ([`super::deleted`]); never because a
-//! descriptor is missing. A lease without them lands first, then their
-//! slots are deleted. Nothing is read while nothing is inherited.
+//! descriptor is missing. Their slots are deleted while the lease still
+//! names them, then the lease drops them: a stop in between leaves them
+//! named for the next judgment. Nothing is read while nothing is inherited.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use oss_format::{NodeLogEpoch, ShardKey};
+use oss_format::{NodeLogEpoch, ShardHead, ShardKey};
 use oss_janitor::JanitorError;
-use oss_janitor::node_log::{Commits, FencedLog, inherited_settled};
+use oss_janitor::node_log::{Commits, FencedLog, settled_by_proof};
 use oss_writer::log::{LeaseKeeper, NodeLogStore, NodeLogTakeover};
 
 use super::bucket::Bucket;
 use super::closed::Applied;
 use super::deleted::deleted;
+use super::departed::Departed;
 use crate::boot::renew::Renewal;
 use crate::writer::StoreCommits;
+pub(crate) use crate::writer::dead_log_pass::WARN_EPOCHS;
+use crate::writer::dead_log_pass::{SettledRange, delete_settled, settled_ranges};
 
 /// How often the thread looks.
 const EVERY: Duration = Duration::from_secs(60);
@@ -33,29 +37,11 @@ const EVERY: Duration = Duration::from_secs(60);
 /// the longest; each doubles the last.
 const FIRST_WAIT: Duration = Duration::from_secs(600);
 const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
-/// Inherited epochs past which a warning is logged: at most three quarters
-/// of what a lease of `MAX_LEASE_BYTES` holds beside a member's fields, with
-/// epoch numbers taken from the clock (pinned by a test).
-pub(crate) const WARN_EPOCHS: usize = 20;
-
-/// Slots `from..to` of one epoch: (epoch, from, to).
-type Range = (u64, u64, u64);
-
-/// The slots of the epochs dropped from the lease, deleted once a lease
-/// written after the drop landed.
-struct Owed {
-    /// [`LeaseKeeper::landed`] when they were dropped.
-    after: u64,
-    /// The slot ranges.
-    ranges: Vec<Range>,
-}
-
 /// What the pass keeps between ticks.
 #[derive(Default)]
 struct Upkeep {
     due: Option<Instant>,
     wait: Option<Duration>,
-    owed: Option<Owed>,
 }
 
 /// The pass: its reads and the member's lease keeper.
@@ -73,8 +59,8 @@ pub(crate) struct LogUpkeep {
 }
 
 /// Starts the bucket's upkeep threads, once: the node pack collector on
-/// `budget` and this pass, both open while `holding` and a state is
-/// `applied`.
+/// `budget`, and this pass with the departed members' ([`Departed`]) on one
+/// thread, all open while `holding` and a state is `applied`.
 pub(crate) fn start_upkeep(
     bucket: &Bucket,
     budget: &oss_mem::MemoryBudget,
@@ -87,7 +73,12 @@ pub(crate) fn start_upkeep(
         let _ = bucket.collector.set(thread);
     }
     let pass = LogUpkeep::over(bucket, Arc::clone(holding), Arc::clone(applied));
-    let thread = Renewal::spawn_named("log-upkeep", EVERY, move || pass.tick(Instant::now()));
+    let departed = Departed::over(bucket, Arc::clone(holding), Arc::clone(applied));
+    let thread = Renewal::spawn_named("log-upkeep", EVERY, move || {
+        let now = Instant::now();
+        pass.tick(now);
+        departed.tick(now);
+    });
     match thread {
         Ok(thread) => {
             let _ = bucket.log_upkeep.set(thread);
@@ -120,8 +111,8 @@ impl LogUpkeep {
         }
     }
 
-    /// One look at `now`: deletes what a landed lease no longer names, or
-    /// judges the inherited epochs when due.
+    /// One look at `now`: judges the inherited epochs when due, and once
+    /// nothing in them is needed deletes their slots, then drops them.
     pub(crate) fn tick(&self, now: Instant) {
         if !self.holding.load(Ordering::Acquire) {
             return;
@@ -130,10 +121,6 @@ impl LogUpkeep {
             return;
         };
         let mut upkeep = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(owed) = upkeep.owed.take() {
-            upkeep.owed = self.delete(owed);
-            return;
-        }
         let inherited = self.keeper.inherited();
         if inherited.is_empty() || upkeep.due.is_some_and(|due| now < due) {
             return;
@@ -147,8 +134,18 @@ impl LogUpkeep {
         let gone = |uuid: &str| deleted(&state, uuid);
         match self.judge(&inherited, &gone) {
             Ok(Some(ranges)) => {
-                let after = self.keeper.forget_inherited(&inherited);
-                upkeep.owed = Some(Owed { after, ranges });
+                // The lease names the epochs until their slots are gone: a
+                // stop in between leaves them for the next judgment.
+                if let Err(e) = delete_settled(&self.log, &ranges) {
+                    upkeep.due = now.checked_add(FIRST_WAIT);
+                    oss_obs::warn!(
+                        "write-log upkeep delete failed",
+                        // ALLOC: error path; one message.
+                        why = e.to_string().as_str()
+                    );
+                    return;
+                }
+                self.keeper.forget_inherited(&inherited);
                 upkeep.due = None;
                 upkeep.wait = None;
                 oss_obs::info!(
@@ -175,7 +172,7 @@ impl LogUpkeep {
         &self,
         inherited: &[NodeLogEpoch],
         gone: &dyn Fn(&str) -> bool,
-    ) -> Result<Option<Vec<Range>>, JanitorError> {
+    ) -> Result<Option<Vec<SettledRange>>, JanitorError> {
         let log = Own(NodeLogTakeover::new(
             self.log.clone(),
             inherited.to_vec(),
@@ -183,49 +180,17 @@ impl LogUpkeep {
             self.term,
         ));
         log.0.fence_all().map_err(text)?;
-        let settled = inherited_settled(
-            &log,
-            &self.heads,
-            self.commits.as_ref(),
-            gone,
-            (&self.node, &self.ephemeral),
-        )?;
+        // A head an earlier process of this member still holds waits for
+        // the takeover that replays it.
+        let earlier = |head: &ShardHead| {
+            head.owner_node_id.as_deref() == Some(self.node.as_str())
+                && head.owner_ephemeral_id.as_deref() != Some(self.ephemeral.as_str())
+        };
+        let settled = settled_by_proof(&log, &self.heads, self.commits.as_ref(), gone, &earlier)?;
         if !settled {
             return Ok(None);
         }
-        let ends = log.ends()?;
-        // ALLOC: one range an inherited epoch.
-        let mut ranges = Vec::with_capacity(inherited.len());
-        for epoch in inherited {
-            let number = lease_slot(epoch.epoch);
-            // From the trim point the lease recorded through the fence.
-            let from = lease_slot(epoch.trim);
-            let end = ends
-                .get(&number)
-                .copied()
-                .unwrap_or_else(|| lease_slot(epoch.landed));
-            ranges.push((number, from, end.saturating_add(1)));
-        }
-        Ok(Some(ranges))
-    }
-
-    /// Deletes `owed` once a lease written after the drop landed; what is
-    /// left when it has not, or a delete failed.
-    fn delete(&self, mut owed: Owed) -> Option<Owed> {
-        if self.keeper.landed() <= owed.after {
-            return Some(owed);
-        }
-        while let Some(&(epoch, from, to)) = owed.ranges.first() {
-            if let Err(e) = self.log.delete_range(epoch, from, to) {
-                oss_obs::warn!(
-                    "write-log upkeep delete failed",
-                    why = e.to_string().as_str()
-                );
-                return Some(owed);
-            }
-            owed.ranges.remove(0);
-        }
-        None
+        Ok(Some(settled_ranges(inherited, &log.ends()?)))
     }
 }
 
@@ -244,11 +209,6 @@ impl FencedLog for Own {
     fn ends(&self) -> Result<BTreeMap<u64, u64>, JanitorError> {
         self.0.ends().map_err(text)
     }
-}
-
-/// A lease's epoch number or slot as the log numbers it; never negative.
-fn lease_slot(n: i64) -> u64 {
-    u64::try_from(n).unwrap_or(0)
 }
 
 fn text(e: impl std::fmt::Display) -> JanitorError {

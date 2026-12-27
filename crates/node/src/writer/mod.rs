@@ -13,7 +13,7 @@ mod close;
 mod committers;
 #[cfg(feature = "reader")]
 mod configure;
-mod dead_log_pass;
+pub mod dead_log_pass;
 mod dead_logs;
 mod delete_retention;
 mod fanout;

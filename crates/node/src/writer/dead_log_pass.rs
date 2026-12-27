@@ -25,8 +25,13 @@ use oss_writer::takeover::Predecessors;
 use super::{StoreCommits, StoreNodeLogs};
 use crate::meta_registers::MetaRegisters;
 
+mod inherited;
 mod own;
 
+pub use inherited::{
+    InheritedCover, InheritedParts, InheritedReport, SettledRange, WARN_EPOCHS, delete_settled,
+    settled_ranges,
+};
 pub use own::{OwnCover, OwnReport};
 
 /// How many live nodes reap each dead node's log.
@@ -84,6 +89,9 @@ pub struct DeadLogReport {
     pub skipped: Option<String>,
     /// What covering this node's own quorum log did, when a try was due.
     pub own: Option<OwnReport>,
+    /// What covering the S3 log epochs this node's lease inherited did,
+    /// when a try was due.
+    pub inherited: Option<InheritedReport>,
 }
 
 /// When a log may be tried again, and how long the last wait was.
@@ -106,6 +114,7 @@ pub struct DeadLogPass {
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     waits: Mutex<HashMap<String, Wait>>,
     own: Option<OwnCover>,
+    inherited: Option<InheritedCover>,
 }
 
 /// What a pass reads and writes through.
@@ -165,6 +174,7 @@ impl DeadLogPass {
             // ALLOC: one entry a dead node waiting, at most the members.
             waits: Mutex::new(HashMap::new()),
             own: None,
+            inherited: None,
         }
     }
 
@@ -175,6 +185,14 @@ impl DeadLogPass {
         self
     }
 
+    /// This pass, also covering the S3 log epochs this node's lease
+    /// inherited through `inherited`.
+    #[must_use]
+    pub fn with_inherited(mut self, inherited: InheritedCover) -> Self {
+        self.inherited = Some(inherited);
+        self
+    }
+
     /// Collects what this node reaps of `snapshot`, then covers this
     /// node's own quorum log when a try is due; a dry run finds what it
     /// would and deletes nothing (and leaves the own log alone).
@@ -182,6 +200,7 @@ impl DeadLogPass {
         let mut report = self.run_dead(snapshot, dry_run);
         if !dry_run {
             report.own = self.run_own();
+            report.inherited = self.run_inherited();
         }
         report
     }
@@ -204,7 +223,32 @@ impl DeadLogPass {
         };
         // ALLOC: one buffer a try, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let collector = Collector::new(
+        Some(own.run(&self.collector(), &mut buf, now))
+    }
+
+    /// One try at the inherited epochs, when one is due.
+    fn run_inherited(&self) -> Option<InheritedReport> {
+        let inherited = self.inherited.as_ref()?;
+        let now = (self.clock)();
+        if !inherited.due(now) {
+            return None;
+        }
+        let Ok(_reserved) = self
+            .budget
+            .try_reserve(Pool::RequestBodies, self.buffer_bytes)
+        else {
+            return Some(InheritedReport {
+                failed: Some("no memory for the pass's buffer".to_owned()),
+                ..InheritedReport::default()
+            });
+        };
+        // ALLOC: one buffer a try, buffer_bytes, reserved above.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        Some(inherited.run(&self.collector(), &mut buf, now))
+    }
+
+    fn collector(&self) -> Collector<'_> {
+        Collector::new(
             &self.membership,
             &self.heads,
             &self.descriptors,
@@ -212,8 +256,7 @@ impl DeadLogPass {
             &self.commits,
             &*self.clock,
             false,
-        );
-        Some(own.run(&collector, &mut buf, now))
+        )
     }
 
     fn run_dead(&self, snapshot: &DeadSnapshot, dry_run: bool) -> DeadLogReport {

@@ -81,6 +81,8 @@ pub(crate) struct Bucket {
     pub(crate) collector: std::sync::OnceLock<crate::boot::renew::Renewal>,
     /// The thread settling the epochs an earlier process left, once started.
     pub(crate) log_upkeep: std::sync::OnceLock<crate::boot::renew::Renewal>,
+    /// The dead leases naming epochs the lease's last fleet read found.
+    pub(crate) departed: Arc<super::departed::DeadSeen>,
     /// This process's first write-log epoch.
     pub(crate) first_epoch: u64,
 }
@@ -181,6 +183,7 @@ impl Bucket {
             load,
             collector: std::sync::OnceLock::new(),
             log_upkeep: std::sync::OnceLock::new(),
+            departed: Arc::default(),
             first_epoch,
         })
     }
@@ -204,6 +207,7 @@ impl Bucket {
             readiness: Arc::clone(&self.readiness),
             replica: None,
             members: None,
+            departed: Arc::clone(&self.departed),
         }
     }
 }
@@ -254,6 +258,8 @@ pub(crate) struct Lease {
     /// The members the applied cluster state lists, by `node.name` and
     /// ephemeral id, and the ones last found missing from the view.
     members: Option<(Members, Mutex<Vec<Member>>)>,
+    /// Where each fleet read leaves the dead leases naming epochs.
+    departed: Arc<super::departed::DeadSeen>,
 }
 
 /// A member as the cluster state lists it: `node.name` and ephemeral id.
@@ -354,7 +360,8 @@ impl Lease {
             }
         }
         match self.membership.refresh() {
-            Ok(_) => {
+            Ok(refreshed) => {
+                self.departed.set(refreshed.dead_with_epochs);
                 self.cadence
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
