@@ -35,9 +35,21 @@ impl Cadence {
 
     /// How often the thread ticks: as often as the shorter period, and at
     /// least every [`MAX_TICK`], so a renewal asked for waits no longer. A
-    /// tick that finds nothing due makes no request.
+    /// renewal period over [`MAX_TICK`] is split into equal ticks, so a
+    /// renewal lands at its period rather than at the next tick past it,
+    /// which can be most of a tick later. A tick that finds nothing due
+    /// makes no request.
     pub(crate) fn tick_every(&self) -> Duration {
-        self.renew_every.min(self.refresh_every).min(MAX_TICK)
+        let parts = self
+            .renew_every
+            .as_nanos()
+            .div_ceil(MAX_TICK.as_nanos().max(1))
+            .max(1);
+        let renew_tick = u32::try_from(parts)
+            .ok()
+            .and_then(|parts| self.renew_every.checked_div(parts))
+            .unwrap_or(MAX_TICK);
+        renew_tick.min(self.refresh_every).min(MAX_TICK)
     }
 
     /// Whether the lease is due for renewal at `now`; true once for each
