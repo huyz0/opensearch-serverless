@@ -1645,6 +1645,8 @@ src/stock/data_plane/reclaim_missed.rs	new		deletes no member saw: a watermark r
 src/stock/data_plane/reclaim_missed_tests.rs	new		tests of the missed-delete walk: probes, request counts, the watermark never passing an unfiled delete
 src/stock/data_plane/packs.rs	new		the node pack collector on a member: references from the commit registers alone, a pass only while the fence holds, stock snapshots in progress hold their indices
 src/stock/data_plane/packs_tests.rs	new		tests: a stock snapshot in progress holds its indices
+src/stock/data_plane/log_upkeep.rs	new		the write-log epochs a member's earlier process left: fenced, judged, dropped from the lease, then deleted; the bucket's upkeep threads started
+src/stock/data_plane/log_upkeep_tests.rs	new		tests: earlier processes' epochs dropped once published, kept while unpublished and unproven deleted
 src/stock/data_plane/reclaim_tests.rs	new		tests: who files, the delay, the purge, what is left, no request at idle
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	the close[s] hop: ShardRequest read (replication fields, ClusterBlock, phase1), the primary checked, one copy answered

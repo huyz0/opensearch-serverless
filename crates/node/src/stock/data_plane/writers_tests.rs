@@ -489,3 +489,6 @@ mod open;
 
 #[path = "closed_tests.rs"]
 mod closed;
+
+#[path = "log_upkeep_tests.rs"]
+mod log_upkeep;

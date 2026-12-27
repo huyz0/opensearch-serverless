@@ -70,6 +70,11 @@ struct Trim {
     completed: VecDeque<NodeLogEpoch>,
     /// Per epoch still named, the slot below which all is deleted.
     deleted_below: BTreeMap<u64, u64>,
+    /// The epochs an earlier process of this node left, named ahead of this
+    /// process's own until forgotten.
+    inherited: Vec<NodeLogEpoch>,
+    /// How many lease writes have landed.
+    landed: u64,
 }
 
 /// The committer's [`EpochLease`], and what renews the lease and deletes
@@ -77,14 +82,14 @@ struct Trim {
 pub struct LeaseKeeper {
     writer: Box<dyn LeaseWrite>,
     store: NodeLogStore,
-    inherited: Vec<NodeLogEpoch>,
     trim: Mutex<Trim>,
 }
 
 impl LeaseKeeper {
     /// A keeper writing through `writer`, deleting from `store`, and naming
     /// `inherited` (the epochs an earlier process of this node left, which
-    /// it never deletes) ahead of this process's own in every lease.
+    /// it never deletes) ahead of this process's own in every lease until
+    /// [`Self::forget_inherited`] drops them.
     #[must_use]
     pub fn new(
         writer: Box<dyn LeaseWrite>,
@@ -94,8 +99,10 @@ impl LeaseKeeper {
         Self {
             writer,
             store,
-            inherited,
-            trim: Mutex::new(Trim::default()),
+            trim: Mutex::new(Trim {
+                inherited,
+                ..Trim::default()
+            }),
         }
     }
 
@@ -103,12 +110,37 @@ impl LeaseKeeper {
         self.trim.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn with_inherited(&self, epochs: &[NodeLogEpoch]) -> Vec<NodeLogEpoch> {
+    fn with_inherited(trim: &Trim, epochs: &[NodeLogEpoch]) -> Vec<NodeLogEpoch> {
         // ALLOC: the inherited and open epochs, a handful.
-        let mut out = Vec::with_capacity(self.inherited.len().saturating_add(epochs.len()));
-        out.extend_from_slice(&self.inherited);
+        let mut out = Vec::with_capacity(trim.inherited.len().saturating_add(epochs.len()));
+        out.extend_from_slice(&trim.inherited);
         out.extend_from_slice(epochs);
         out
+    }
+
+    /// The epochs an earlier process of this node left that every lease
+    /// still names.
+    #[must_use]
+    pub fn inherited(&self) -> Vec<NodeLogEpoch> {
+        // ALLOC: the inherited epochs, a handful.
+        self.lock().inherited.clone()
+    }
+
+    /// Stops naming the inherited epochs numbered as in `epochs` in every
+    /// later lease, and answers how many lease writes had landed by then:
+    /// once [`Self::landed`] passes it, a lease without them has landed and
+    /// their slots may go.
+    pub fn forget_inherited(&self, epochs: &[NodeLogEpoch]) -> u64 {
+        let mut trim = self.lock();
+        trim.inherited
+            .retain(|kept| !epochs.iter().any(|gone| gone.epoch == kept.epoch));
+        trim.landed
+    }
+
+    /// How many lease writes have landed.
+    #[must_use]
+    pub fn landed(&self) -> u64 {
+        self.lock().landed
     }
 
     /// Writes the lease with the epochs as they stand, then deletes what it
@@ -134,8 +166,9 @@ impl LeaseKeeper {
         trim.completed.extend(committer.take_complete());
         let mine = committer.positions();
         self.writer
-            .write(&self.with_inherited(&mine), false)
+            .write(&Self::with_inherited(&trim, &mine), false)
             .map_err(RenewError::Lease)?;
+        trim.landed = trim.landed.saturating_add(1);
         self.delete_behind(&mut trim, &mine)
             .map_err(RenewError::Delete)
     }
@@ -163,7 +196,10 @@ impl LeaseKeeper {
 
 impl EpochLease for LeaseKeeper {
     fn record(&self, epochs: &[NodeLogEpoch]) -> Result<(), Refusal> {
-        let _trim = self.lock();
-        self.writer.write(&self.with_inherited(epochs), true)
+        let mut trim = self.lock();
+        self.writer
+            .write(&Self::with_inherited(&trim, epochs), true)?;
+        trim.landed = trim.landed.saturating_add(1);
+        Ok(())
     }
 }

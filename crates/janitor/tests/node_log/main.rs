@@ -19,6 +19,7 @@ use oss_janitor::JanitorError;
 use oss_janitor::node_log::{Collected, Collector, Commits, Committed, FencedLog, NodeLogs};
 use oss_meta::{DeleteMode, DescriptorStore};
 
+mod inherited;
 mod split;
 
 const BASE: &str = "d/";

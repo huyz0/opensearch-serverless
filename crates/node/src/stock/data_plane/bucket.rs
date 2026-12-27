@@ -79,6 +79,8 @@ pub(crate) struct Bucket {
     load: Arc<LoadReport>,
     /// The node pack collector's thread, once started.
     pub(crate) collector: std::sync::OnceLock<crate::boot::renew::Renewal>,
+    /// The thread settling the epochs an earlier process left, once started.
+    pub(crate) log_upkeep: std::sync::OnceLock<crate::boot::renew::Renewal>,
     /// This process's first write-log epoch.
     pub(crate) first_epoch: u64,
 }
@@ -178,6 +180,7 @@ impl Bucket {
             readiness,
             load,
             collector: std::sync::OnceLock::new(),
+            log_upkeep: std::sync::OnceLock::new(),
             first_epoch,
         })
     }
