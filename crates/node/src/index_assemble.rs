@@ -11,6 +11,11 @@ use crate::index_delete::{DeleteService, NoSnapshots, SnapshotPins, StoreSnapsho
 use crate::index_route::IndexService;
 use crate::index_templates::TemplateSets;
 
+// Declared here rather than in lib.rs, which is at its line limit: the
+// migration routes are mounted only beside the alias routes they move.
+#[path = "migration_route/mod.rs"]
+mod migration_route;
+
 pub(crate) fn index_service(
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
@@ -263,7 +268,24 @@ pub(crate) fn restore_routes(
 /// undo it.
 const ALIAS_LEASE_TTL_MILLIS: i64 = 30_000;
 
-/// The alias routes over the same descriptors and change stripes as the
+/// The alias routes, and the migration routes that move aliases at
+/// cutover, over one alias service.
+pub(crate) fn alias_routes(
+    router: oss_rest::Router,
+    config: &crate::assemble::Config,
+    store: &Arc<dyn BlobStore>,
+    clock: &PitClock,
+    role: &Arc<crate::writer::WriterRole>,
+) -> Result<(oss_rest::Router, Arc<crate::alias_route::AliasService>), crate::assemble::AssembleError>
+{
+    let aliases = alias_service(config, store, clock)?;
+    let router = crate::alias_route::routes(router, Arc::clone(&aliases))
+        .map_err(crate::assemble::AssembleError::Route)?;
+    let router = migration_route::mount(router, config, store, role, &aliases)?;
+    Ok((router, aliases))
+}
+
+/// The alias service over the same descriptors and change stripes as the
 /// index routes.
 pub(crate) fn alias_service(
     config: &crate::assemble::Config,

@@ -333,9 +333,9 @@ pub enum Fenced {
 
 impl WriterRole {
     /// Holds `converged`'s writes, reads the rest of its tail into `sink`,
-    /// and runs `cutover` while they are held, all within `hold`; then sets
-    /// `guard` on the source and lets the writes go, so the held writes, and
-    /// later ones, go where the subset rule sends them.
+    /// and runs `cutover` (lent the sink) while they are held, all before
+    /// `deadline`; then sets `guard` on the source and lets the writes go, so the
+    /// held writes, and later ones, go where the subset rule sends them.
     ///
     /// The guard covers the whole index on this node: a caller fences every
     /// source shard together, each one's `cutover` fencing the next and the
@@ -353,9 +353,9 @@ impl WriterRole {
         job: &ShardJob<'_>,
         sink: &mut dyn Sink,
         converged: &mut Converged,
-        hold: Duration,
+        deadline: std::time::Instant,
         guard: &Arc<Guard>,
-        cutover: &mut dyn FnMut() -> Result<(), String>,
+        cutover: &mut dyn FnMut(&mut dyn Sink) -> Result<(), String>,
     ) -> Result<Fenced, String> {
         let slot = Arc::clone(&converged.slot);
         let (held, quiet) = super::super::pipelined::quiet_slot(&slot);
@@ -365,21 +365,21 @@ impl WriterRole {
         // The slot's lock is let go so the tail read and the target's writes
         // (perhaps to a shard on this node) can run; the pipeline stays quiet.
         drop(held);
-        sink.set_deadline(holding.checked_add(hold));
+        sink.set_deadline(Some(deadline));
         let last = self.migrate_tail_round(job, sink, converged);
         sink.set_deadline(None);
         let last = match last {
             Err(e) if e == PAST_DEADLINE => None,
             other => Some(other?),
         };
-        let Some(last) = last.filter(|_| holding.elapsed() < hold) else {
+        let Some(last) = last.filter(|_| std::time::Instant::now() < deadline) else {
             drop(quiet);
             return Ok(Fenced::TooLong);
         };
         // Taken by no one while it was quiet: a takeover or a lapsed lease
         // would leave records this node's log never saw.
         self.still_mine(job, &lock(&slot), term)?;
-        cutover()?;
+        cutover(sink)?;
         self.splits.guards.add(&job.index.uuid, Arc::clone(guard));
         let held_millis = u64::try_from(holding.elapsed().as_millis()).unwrap_or(u64::MAX);
         drop(quiet);

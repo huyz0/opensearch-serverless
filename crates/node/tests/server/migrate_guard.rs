@@ -41,17 +41,19 @@ impl ShardAdmission for Admit {
     }
 }
 
-const A: &str = r#"{"tenant":"a"}"#;
-const B: &str = r#"{"tenant":"b"}"#;
+pub(super) const A: &str = r#"{"tenant":"a"}"#;
+pub(super) const B: &str = r#"{"tenant":"b"}"#;
 
-fn info(name: &str) -> IndexInfo {
+/// `src` and `dst` of one shard, `src3` of three.
+pub(super) fn info(name: &str) -> IndexInfo {
+    let shards = if name == "src3" { 3 } else { 1 };
     IndexInfo {
         name: name.into(),
         uuid: format!("{name}-uuid"),
-        shards: 1,
+        shards,
         layout: None,
         partition_size: 1,
-        routing_shards: 1,
+        routing_shards: shards,
         routing_required: false,
         write_block: Default::default(),
         read_block: false,
@@ -67,12 +69,12 @@ fn info(name: &str) -> IndexInfo {
     }
 }
 
-/// `src` and `dst`, one shard each, both held here.
+/// `src`, `src3` and `dst`, every shard held here.
 struct Local;
 
 impl Routes for Local {
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        matches!(name, "src" | "dst").then(|| info(name))
+        matches!(name, "src" | "src3" | "dst").then(|| info(name))
     }
 
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
@@ -84,7 +86,7 @@ impl Routes for Local {
     }
 }
 
-fn role() -> Arc<WriterRole> {
+pub(super) fn role() -> Arc<WriterRole> {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let log = NodeLogStore::new(store as Arc<dyn BlobStore>, "", "node-1").expect("names");
     let committer = Arc::new(NodeLogCommitter::new(
@@ -98,10 +100,16 @@ fn role() -> Arc<WriterRole> {
         },
     ));
     let role = Arc::new(WriterRole::new(committer, Arc::new(Local)));
-    for name in ["src", "dst"] {
+    for (name, shard) in [
+        ("src", 0),
+        ("dst", 0),
+        ("src3", 0),
+        ("src3", 1),
+        ("src3", 2),
+    ] {
         role.open_shard(
             &info(name),
-            0,
+            shard,
             3,
             Mapping::parse(br#"{"properties":{"tenant":{"type":"keyword"}}}"#).expect("mapping"),
         )
@@ -110,12 +118,17 @@ fn role() -> Arc<WriterRole> {
     role
 }
 
-/// One operation on `src`: an `index`, `update` or `delete` of `id`.
-fn op(kind: OpKind, id: &str, source: &str) -> Op {
+/// One operation on `src`: an `index` or `delete` of `id`.
+pub(super) fn op(kind: OpKind, id: &str, source: &str) -> Op {
+    op_in("src", kind, id, source)
+}
+
+/// [`op`] on `index`.
+pub(super) fn op_in(index: &str, kind: OpKind, id: &str, source: &str) -> Op {
     Op {
         action: Action {
             kind,
-            index: Some("src".into()),
+            index: Some(index.into()),
             id: Some(id.into()),
             routing: None,
             create: false,
@@ -135,7 +148,7 @@ fn conditional(mut op: Op) -> Op {
 }
 
 /// Runs `ops` as a bulk on `role`: each item's document status.
-fn bulk(role: &WriterRole, ops: &[Op]) -> Vec<u16> {
+pub(super) fn bulk(role: &WriterRole, ops: &[Op]) -> Vec<u16> {
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut target = RoleTarget::new(role);
     let mut run = Bulk::new(&mut target, &mut ids, 0, false);
@@ -147,17 +160,18 @@ fn bulk(role: &WriterRole, ops: &[Op]) -> Vec<u16> {
         .collect()
 }
 
-fn tenant(role: &WriterRole, index: &str, id: &str) -> Option<String> {
-    let doc = role.get(&info(index), 0, id, true).expect("get")?;
+pub(super) fn tenant(role: &WriterRole, index: &str, id: &str) -> Option<String> {
+    let info = info(index);
+    let doc = (0..info.shards).find_map(|shard| role.get(&info, shard, id, true).expect("get"))?;
     let json = String::from_utf8(doc.source).expect("utf-8");
     Some(json)
 }
 
-fn tenant_a() -> Subset {
+pub(super) fn tenant_a() -> Subset {
     Subset::parse(&parse(br#"{"term":{"tenant":"a"}}"#).expect("json")).expect("subset")
 }
 
-fn keyword(field: &str) -> Option<Kind> {
+pub(super) fn keyword(field: &str) -> Option<Kind> {
     (field == "tenant").then_some(Kind::Keyword)
 }
 
@@ -229,9 +243,9 @@ fn subset_guard_routes(depth: usize) {
             &job,
             &mut sink,
             &mut converged,
-            Duration::from_secs(30),
+            after(Duration::from_secs(30)),
             &guard,
-            &mut || {
+            &mut |_| {
                 let writer = Arc::clone(&role);
                 held = Some(std::thread::spawn(move || {
                     bulk(&writer, &[op(OpKind::Index, "a7", A)])
@@ -318,9 +332,9 @@ fn a_whole_index_guard_sends_every_write_to_the_target() {
             &job,
             &mut sink,
             &mut converged,
-            Duration::from_secs(30),
+            after(Duration::from_secs(30)),
             &guard(None),
-            &mut || Ok(()),
+            &mut |_| Ok(()),
         )
         .expect("fences");
     assert!(matches!(fenced, Fenced::CutOver { .. }), "{fenced:?}");
@@ -355,9 +369,9 @@ fn a_fence_past_its_hold_cuts_nothing_over() {
             &job,
             &mut sink,
             &mut converged,
-            Duration::ZERO,
+            after(Duration::ZERO),
             &guard(Some(subset.clone())),
-            &mut || {
+            &mut |_| {
                 cut = true;
                 Ok(())
             },
@@ -393,9 +407,9 @@ fn a_fence_refuses_once_the_lease_lapsed() {
         &job,
         &mut sink,
         &mut converged,
-        Duration::from_secs(30),
+        after(Duration::from_secs(30)),
         &guard(Some(subset.clone())),
-        &mut || {
+        &mut |_| {
             cut = true;
             Ok(())
         },
@@ -430,4 +444,9 @@ fn a_migrating_index_stays_held_until_the_migration_lets_go() {
     role.migrate_unpin(&converged);
     drop(converged);
     assert!(!role.migration_holds(&src.uuid));
+}
+
+/// The instant `d` from now.
+fn after(d: Duration) -> std::time::Instant {
+    std::time::Instant::now().checked_add(d).expect("in range")
 }
