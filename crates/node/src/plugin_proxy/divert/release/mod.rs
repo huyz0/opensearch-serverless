@@ -4,9 +4,11 @@
 //! be created while Java still holds it.
 
 pub mod check;
+mod give_up;
 pub mod java_calls;
 pub mod java_index;
 pub mod plan;
+pub mod ports;
 pub mod record;
 pub mod runner;
 pub mod source;

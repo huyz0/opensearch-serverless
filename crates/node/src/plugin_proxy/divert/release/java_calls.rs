@@ -9,7 +9,7 @@ use oss_mem::{MemoryBudget, Pool};
 
 use super::super::names::push_name;
 use super::java_index::{JavaIndex, look};
-use super::runner::{Java, Primary, RELEASE_MARK};
+use super::ports::{Java, Primary, RELEASE_MARK};
 
 /// The most of an answer other than the look read.
 const ANSWER_BYTES: usize = 1 << 20;
@@ -171,6 +171,12 @@ impl Java for JavaHttp<'_> {
         Ok(())
     }
 
+    fn unblock(&self) -> Result<(), String> {
+        let url = self.index_url("/_settings");
+        let answer = self.call(Verb::Put, &url, Some(br#"{"index.blocks.write":false}"#))?;
+        self.acknowledged("lifting the write block of", answer, &[])
+    }
+
     fn primaries(&self) -> Result<Vec<Primary>, String> {
         // ALLOC: one URL a call.
         let mut url = format!("{}/_cat/shards/", self.origin);
@@ -253,9 +259,11 @@ pub fn primaries_of(json: &Json) -> Result<Vec<Primary>, String> {
         .filter(|n| *n < rows.len())
         .ok_or("a shard of the stock cluster's has no number")?;
         let started = row.get("state") == Some(&Json::Str("STARTED".to_owned()));
+        // Unknown (an unassigned or initializing copy answers null) is
+        // never read as none.
         let docs = match row.get("docs") {
-            Some(Json::Str(n)) => n.parse::<u64>().unwrap_or(0),
-            _ => 0,
+            Some(Json::Str(n)) => n.parse::<u64>().ok(),
+            _ => None,
         };
         if out.len() <= shard {
             out.resize(shard.saturating_add(1), None);

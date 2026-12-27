@@ -165,11 +165,11 @@ fn primaries_are_read_in_shard_order_and_a_missing_one_is_refused() {
         Ok(vec![
             Primary {
                 started: true,
-                docs: 5
+                docs: Some(5)
             },
             Primary {
                 started: true,
-                docs: 0
+                docs: Some(0)
             },
         ])
     );
@@ -179,8 +179,9 @@ fn primaries_are_read_in_shard_order_and_a_missing_one_is_refused() {
         primaries_of(&unassigned),
         Ok(vec![Primary {
             started: false,
-            docs: 0
-        }])
+            docs: None
+        }]),
+        "an unknown count is never read as none"
     );
     for bad in [
         br#"[{"shard":"1","prirep":"p","state":"STARTED","docs":"0"}]"#.as_slice(),
@@ -307,4 +308,27 @@ fn a_call_reserves_first_and_reads_an_empty_answer() {
 
 fn java_at<'a>(agent: &'a ureq::Agent, budget: &'a oss_mem::MemoryBudget) -> JavaHttp<'a> {
     java(agent, "", budget, false)
+}
+
+#[test]
+fn the_block_is_lifted_only_when_acknowledged() {
+    let (origin, served) = stock(vec![
+        (200, r#"{"acknowledged":true}"#),
+        (200, r#"{"acknowledged":false}"#),
+    ]);
+    let (agent, budget) = (agent(), budget());
+    let java = java(&agent, &origin, &budget, false);
+    java.unblock().expect("lifted");
+    assert!(java.unblock().is_err());
+    let seen = served.join().expect("served");
+    assert!(
+        seen[0].starts_with("PUT /logs/_settings HTTP/1.1"),
+        "{}",
+        seen[0]
+    );
+    assert!(
+        seen[0].ends_with(r#"{"index.blocks.write":false}"#),
+        "{}",
+        seen[0]
+    );
 }

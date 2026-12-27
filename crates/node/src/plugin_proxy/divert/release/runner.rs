@@ -2,168 +2,39 @@
 //! cluster's write-blocked catalog entry, each behind a renewal of the
 //! release's record, and the give-up that undoes them.
 //!
-//! Java's side and this cluster's side are reached through [`Java`] and
-//! [`Local`], so the steps are tested without either. Every step is safe
-//! when a runner whose claim lapsed takes it too: setting or clearing the
-//! mark and the write block are idempotent, a shard copy lands only if no
-//! manifest is there (one already there is this uuid's, so landed), and
-//! the create asks Java afresh and fails when the name is in the catalog.
+//! A runner whose claim lapsed may still act. So: a copy stops once its
+//! claim ran out; a give-up lifts Java's write block and clears the mark
+//! before it reclaims anything, so a late create's check fails; a create
+//! that landed is found by uuid and never reclaimed; and shards an
+//! earlier, dead release left are reclaimed before the mark is set. A
+//! runner paused past all of that (between two requests) is not fenced:
+//! its one in-flight request may still land.
 //!
 //! A resize of the index needs a user write block, which the plan
 //! refuses, so a resize in progress is refused before anything changes.
 
-use oss_blob::BlobStore;
 use oss_coordinator::indices::create::CreateRequest;
 use oss_meta::CreateCheck;
 
 use super::check::ReleaseOf;
 use super::java_index::JavaIndex;
 use super::plan::{Stage, plan};
+pub use super::ports::{Java, Local, Ports, Primary, RECORD_KEY, RELEASE_MARK};
 use super::record::{Held, Lost, Record, Step, begin};
-
-/// The Java setting naming an index's settings record.
-pub const RECORD_KEY: &str = "index.routing.allocation.exclude.oss_settings_record";
-
-/// The Java setting a release in progress marks its index with.
-pub const RELEASE_MARK: &str = "index.routing.allocation.exclude.oss_release";
-
-/// One primary shard as Java shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Primary {
-    /// Whether it is started.
-    pub started: bool,
-    /// Its documents, as Java counts them.
-    pub docs: u64,
-}
-
-/// What a release asks of the stock cluster, with the caller's
-/// credentials.
-pub trait Java: Send + Sync {
-    /// The index as Java holds it now, `None` when it holds none.
-    ///
-    /// # Errors
-    ///
-    /// Java unreachable or refusing.
-    fn look(&self) -> Result<Option<JavaIndex>, String>;
-
-    /// Sets the release mark to `value`, or clears it, and waits for every
-    /// node to acknowledge it.
-    ///
-    /// # Errors
-    ///
-    /// Java refusing, or answering without `acknowledged: true`.
-    fn mark(&self, value: Option<&str>) -> Result<(), String>;
-
-    /// Sets the index's verified write block (`_block/write`) and requires
-    /// every shard to acknowledge it.
-    ///
-    /// # Errors
-    ///
-    /// Java refusing, or any shard not acknowledging.
-    fn block(&self) -> Result<(), String>;
-
-    /// The index's primaries in shard order.
-    ///
-    /// # Errors
-    ///
-    /// Java refusing, or an answer missing a primary.
-    fn primaries(&self) -> Result<Vec<Primary>, String>;
-
-    /// What else refuses the release: the security plugin, an index state
-    /// management policy held in the plugin's own index, a snapshot of the
-    /// index in progress. Empty when nothing does.
-    ///
-    /// # Errors
-    ///
-    /// Java refusing or unreachable.
-    fn refusals(&self) -> Result<Vec<String>, String>;
-}
-
-/// What a release asks of this cluster.
-pub trait Local {
-    /// The settings record `id` from the stock base `stock_base`, empty for
-    /// none.
-    ///
-    /// # Errors
-    ///
-    /// A base that is not a stock cluster's, or a record missing or
-    /// unreadable.
-    fn record(&self, stock_base: &str, id: Option<&str>) -> Result<Vec<(String, String)>, String>;
-
-    /// Whether this cluster's catalog holds `name`.
-    ///
-    /// # Errors
-    ///
-    /// The catalog unreadable.
-    fn holds(&self, name: &str) -> Result<bool, String>;
-
-    /// Creates `name` as released with `uuid`, asking only `check`; a dry
-    /// create writes nothing and asks nothing.
-    ///
-    /// # Errors
-    ///
-    /// Whatever the create refuses.
-    fn create(
-        &self,
-        name: &str,
-        request: CreateRequest,
-        uuid: &str,
-        check: &dyn CreateCheck,
-        dry: bool,
-    ) -> Result<(), String>;
-
-    /// Copies shard `shard` of `name` with `uuid` from `stock_base`:
-    /// whether it landed (a shard never published lands nothing). A shard
-    /// whose manifest is already here landed earlier.
-    ///
-    /// # Errors
-    ///
-    /// The copy failing.
-    fn copy(&self, stock_base: &str, at: (&str, &str, u32)) -> Result<bool, String>;
-
-    /// Removes what a release copied of `name` with `uuid`.
-    ///
-    /// # Errors
-    ///
-    /// The store failing.
-    fn reclaim(&self, name: &str, uuid: &str, shards: u32) -> Result<(), String>;
-}
-
-/// What a runner is given.
-pub struct Ports<'a> {
-    /// The stock cluster.
-    pub java: &'a dyn Java,
-    /// This cluster.
-    pub local: &'a dyn Local,
-    /// This cluster's store, holding the release's record.
-    pub store: &'a dyn BlobStore,
-    /// This cluster's base.
-    pub base: &'a str,
-    /// Milliseconds since the epoch.
-    pub now: &'a dyn Fn() -> u64,
-    /// How long a renewal claims the release for.
-    pub claim_millis: u64,
-}
-
-impl Ports<'_> {
-    fn until(&self) -> u64 {
-        (self.now)().saturating_add(self.claim_millis)
-    }
-}
 
 /// How a run ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ended {
     /// This cluster's catalog holds the index, write-blocked; Java still
-    /// holds it, write-blocked.
+    /// holds it, write-blocked. The record stays for the Java delete.
     Created,
-    /// The release gave up for the reason given: what it copied is
-    /// reclaimed, the mark cleared and the record deleted.
+    /// The release gave up for the reason given: Java's index is unblocked
+    /// and unmarked, what was copied is reclaimed and the record deleted.
     GaveUp(String),
     /// Another runner moved the record: this one stopped.
     Lost,
-    /// A step failed in a way the release cannot undo here; the record is
-    /// kept for a takeover.
+    /// A step failed in a way that may pass later; the record is kept for
+    /// a takeover.
     Stuck(String),
 }
 
@@ -183,27 +54,40 @@ pub fn start(
         .java
         .look()?
         .ok_or_else(|| format!("the stock cluster holds no index [{name}]"))?;
-    let record = ports.local.record(stock_base, java.setting(RECORD_KEY))?;
     // ALLOC: the reasons of one refused release.
     let mut refused = Vec::new();
-    let request = plan(name, &java, &record, Stage::BeforeBlock)
-        .map_err(|r| refused.extend(r.0))
-        .ok();
-    refused.extend(ports.java.refusals()?);
-    let primaries = ports.java.primaries()?;
-    if primaries.len() != usize::try_from(java.shards).unwrap_or(usize::MAX)
-        || primaries.iter().any(|p| !p.started)
+    let request = ports
+        .local
+        .record(stock_base, java.setting(RECORD_KEY))
+        .map_err(|e| refused.push(e))
+        .ok()
+        .and_then(|record| {
+            plan(name, &java, &record, Stage::BeforeBlock)
+                .map_err(|r| refused.extend(r.0))
+                .ok()
+        });
+    match ports.java.refusals() {
+        Ok(found) => refused.extend(found),
+        Err(e) => refused.push(e),
+    }
+    match ports.java.primaries() {
+        Ok(primaries)
+            if usize::try_from(java.shards).is_ok_and(|n| n == primaries.len())
+                && primaries.iter().all(|p| p.started) => {}
+        Ok(_) => refused.push(format!("[{name}] has a primary not started")),
+        Err(e) => refused.push(e),
+    }
+    match ports.local.holds(name) {
+        Ok(None) => {}
+        Ok(Some(_)) => refused.push(format!("[{name}] is already in this cluster's catalog")),
+        Err(e) => refused.push(e),
+    }
+    if let Some(request) = request
+        && let Err(e) = ports
+            .local
+            .create(name, request, &java.uuid, &NoCheck, true)
     {
-        refused.push(format!("[{name}] has a primary not started"));
-    }
-    if ports.local.holds(name)? {
-        refused.push(format!("[{name}] is already in this cluster's catalog"));
-    }
-    if let Some(request) = request {
-        let none = NoCheck;
-        if let Err(e) = ports.local.create(name, request, &java.uuid, &none, true) {
-            refused.push(e);
-        }
+        refused.push(e);
     }
     if !refused.is_empty() {
         return Err(refused.join("; "));
@@ -244,7 +128,7 @@ impl CreateCheck for NoCheck {
 }
 
 /// What a step ended in.
-enum Fault {
+pub(super) enum Fault {
     /// Give the release up for this reason.
     GiveUp(String),
     /// The record moved: stop.
@@ -269,7 +153,7 @@ pub fn run(ports: &Ports<'_>, mut held: Held) -> Ended {
         Ok(()) => Ended::Created,
         Err(Fault::Lost) => Ended::Lost,
         Err(Fault::Stuck(e)) => Ended::Stuck(e),
-        Err(Fault::GiveUp(why)) => give_up(ports, held, &why),
+        Err(Fault::GiveUp(why)) => super::give_up::give_up(ports, held, &why),
     }
 }
 
@@ -277,13 +161,24 @@ fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
     let name = held.record.name.clone();
     let mark = format!("{}:{}", held.record.uuid, held.record.id);
     loop {
-        let record = &held.record;
-        match record.step {
+        match held.record.step {
             Step::Planned => {
+                // Renewed before Java is changed, so a runner that lost the
+                // record changes nothing.
+                held.renew(ports.store, ports.base, (Step::Planned, 0), ports.until())?;
+                let java = same(ports, held)?;
+                super::give_up::reclaim_left_over(ports, held, java.shards)?;
                 ports.java.mark(Some(&mark)).map_err(Fault::GiveUp)?;
                 held.renew(ports.store, ports.base, (Step::Marked, 0), ports.until())?;
             }
             Step::Marked => {
+                held.renew(ports.store, ports.base, (Step::Marked, 0), ports.until())?;
+                // A block found here may be a user's, set unverified, or the
+                // release's own before its renewal was lost: Java skips an
+                // index already blocked, so lift it and block again.
+                if same(ports, held)?.write_block {
+                    ports.java.unblock().map_err(Fault::GiveUp)?;
+                }
                 ports.java.block().map_err(Fault::GiveUp)?;
                 let (java, _) = blocked(ports, held)?;
                 held.plan(ports.store, ports.base, java.versions, ports.until())?;
@@ -291,22 +186,29 @@ fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
             }
             Step::Blocked => copy(ports, held)?,
             Step::Copied => {
+                // A create whose renewal was lost landed: it wins over any
+                // later change in Java.
+                if let Some(uuid) = ports.local.holds(&name).map_err(Fault::Stuck)? {
+                    if uuid != held.record.uuid {
+                        return Err(Fault::GiveUp(format!(
+                            "[{name}] in this cluster's catalog is [{uuid}], not the released [{}]",
+                            held.record.uuid
+                        )));
+                    }
+                    let landed = held.record.landed;
+                    held.renew(
+                        ports.store,
+                        ports.base,
+                        (Step::Created, landed),
+                        ports.until(),
+                    )?;
+                    continue;
+                }
                 let (java, request) = blocked(ports, held)?;
                 if Some(java.versions) != held.record.versions {
                     return Err(Fault::GiveUp(format!(
                         "[{name}] changed its mapping, settings or aliases in the stock cluster during the release"
                     )));
-                }
-                // A create whose renewal was lost landed: only this release
-                // creates a name Java holds.
-                if ports.local.holds(&name).map_err(Fault::Stuck)? {
-                    held.renew(
-                        ports.store,
-                        ports.base,
-                        (Step::Created, java.shards),
-                        ports.until(),
-                    )?;
-                    continue;
                 }
                 let look = ports.java;
                 let check = ReleaseOf::new(&name, &java, Box::new(move || look.look()));
@@ -330,16 +232,15 @@ fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
             }
             Step::Deleting => return Ok(()),
             Step::GivingUp => {
-                let why = record.reason.clone().unwrap_or_default();
+                let why = held.record.reason.clone().unwrap_or_default();
                 return Err(Fault::GiveUp(why));
             }
         }
     }
 }
 
-/// Java's index, checked to be the released one, blocked, and planned as
-/// blocked.
-fn blocked(ports: &Ports<'_>, held: &Held) -> Result<(JavaIndex, CreateRequest), Fault> {
+/// Java's index, checked to be the released one.
+fn same(ports: &Ports<'_>, held: &Held) -> Result<JavaIndex, Fault> {
     let record = &held.record;
     let name = &record.name;
     let java = ports
@@ -353,6 +254,15 @@ fn blocked(ports: &Ports<'_>, held: &Held) -> Result<(JavaIndex, CreateRequest),
             java.uuid, record.uuid
         )));
     }
+    Ok(java)
+}
+
+/// Java's index, checked to be the released one, blocked, and planned as
+/// blocked.
+fn blocked(ports: &Ports<'_>, held: &Held) -> Result<(JavaIndex, CreateRequest), Fault> {
+    let java = same(ports, held)?;
+    let record = &held.record;
+    let name = &record.name;
     if !java.write_block {
         return Err(Fault::GiveUp(format!(
             "[{name}] in the stock cluster lost its write block"
@@ -361,38 +271,61 @@ fn blocked(ports: &Ports<'_>, held: &Held) -> Result<(JavaIndex, CreateRequest),
     let settings = ports
         .local
         .record(&record.stock_base, java.setting(RECORD_KEY))
-        .map_err(Fault::GiveUp)?;
+        .map_err(Fault::Stuck)?;
     let request =
         plan(name, &java, &settings, Stage::Blocked).map_err(|r| Fault::GiveUp(r.to_string()))?;
     Ok((java, request))
 }
 
-/// Copies every shard not yet landed, renewing before each, then moves
-/// the release to [`Step::Copied`]. A shard Java shows holding documents
-/// that the stock base never published gives the release up.
+/// Copies every shard not yet landed, renewing before each and stopping a
+/// copy once its claim ran out, then moves the release to
+/// [`Step::Copied`]. A shard the stock base never published passes only
+/// when its started primary counts no documents.
 fn copy(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
     let (java, _) = blocked(ports, held)?;
     let primaries = ports.java.primaries().map_err(Fault::Stuck)?;
-    let record = held.record.clone();
-    for shard in record.landed..java.shards {
+    let name = held.record.name.clone();
+    if usize::try_from(java.shards).ok() != Some(primaries.len()) {
+        return Err(Fault::Stuck(format!(
+            "the stock cluster lists {} primaries of [{name}], not {}",
+            primaries.len(),
+            java.shards
+        )));
+    }
+    let (uuid, stock_base) = (held.record.uuid.clone(), held.record.stock_base.clone());
+    for shard in held.record.landed..java.shards {
         held.renew(
             ports.store,
             ports.base,
             (Step::Blocked, shard),
             ports.until(),
         )?;
+        let expires = held.record.expires_millis;
+        let lapsed = || (ports.now)() >= expires;
         let landed = ports
             .local
-            .copy(&record.stock_base, (&record.name, &record.uuid, shard))
-            .map_err(Fault::GiveUp)?;
-        let docs = primaries
-            .get(usize::try_from(shard).unwrap_or(usize::MAX))
-            .map_or(0, |p| p.docs);
-        if !landed && docs > 0 {
-            return Err(Fault::GiveUp(format!(
-                "shard [{shard}] of [{}] holds {docs} documents in the stock cluster but the stock base [{}] never published it",
-                record.name, record.stock_base
-            )));
+            .copy(&stock_base, (&name, &uuid, shard), &lapsed)
+            .map_err(Fault::Stuck)?;
+        let primary = primaries.get(usize::try_from(shard).unwrap_or(usize::MAX));
+        match primary {
+            _ if landed => {}
+            Some(Primary {
+                started: true,
+                docs: Some(0),
+            }) => {}
+            Some(Primary {
+                started: true,
+                docs: Some(docs),
+            }) => {
+                return Err(Fault::GiveUp(format!(
+                    "shard [{shard}] of [{name}] holds {docs} documents in the stock cluster but the stock base [{stock_base}] never published it"
+                )));
+            }
+            _ => {
+                return Err(Fault::Stuck(format!(
+                    "shard [{shard}] of [{name}] was never published and the stock cluster does not count its documents now"
+                )));
+            }
         }
     }
     held.renew(
@@ -402,54 +335,6 @@ fn copy(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
         ports.until(),
     )?;
     Ok(())
-}
-
-/// Gives the release up: records why, reclaims what it copied, clears the
-/// mark and deletes the record. A failure keeps the record, giving up,
-/// for a takeover to finish.
-fn give_up(ports: &Ports<'_>, mut held: Held, why: &str) -> Ended {
-    if held.record.step != Step::GivingUp
-        && let Err(lost) = held.give_up(ports.store, ports.base, why, ports.until())
-    {
-        return match lost {
-            Lost::Moved => Ended::Lost,
-            Lost::Failed(e) => Ended::Stuck(format!("{why}; giving up failed: {e}")),
-        };
-    }
-    let record = &held.record;
-    // Never reclaim what the catalog holds: a create landed.
-    match ports.local.holds(&record.name) {
-        Ok(false) => {}
-        Ok(true) => {
-            return Ended::Stuck(format!(
-                "{why}; [{}] is in this cluster's catalog, so its copy is kept",
-                record.name
-            ));
-        }
-        Err(e) => return Ended::Stuck(format!("{why}; the catalog could not be read: {e}")),
-    }
-    let shards = ports
-        .java
-        .look()
-        .ok()
-        .flatten()
-        .filter(|java| java.uuid == record.uuid)
-        .map_or_else(
-            // While copying, the shard after those landed may hold a part.
-            || record.landed.saturating_add(1),
-            |java| java.shards,
-        );
-    if let Err(e) = ports.local.reclaim(&record.name, &record.uuid, shards) {
-        return Ended::Stuck(format!("{why}; reclaiming the copy failed: {e}"));
-    }
-    if let Err(e) = ports.java.mark(None) {
-        return Ended::Stuck(format!("{why}; clearing the mark failed: {e}"));
-    }
-    match held.finish(ports.store, ports.base) {
-        Ok(()) => Ended::GaveUp(why.to_owned()),
-        Err(Lost::Moved) => Ended::Lost,
-        Err(Lost::Failed(e)) => Ended::Stuck(format!("{why}; deleting the record failed: {e}")),
-    }
 }
 
 #[cfg(test)]
