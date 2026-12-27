@@ -102,16 +102,7 @@ impl ServerlessSettings {
     ///
     /// Not an object of string values under `index.serverless.`.
     pub(crate) fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let map: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_slice(bytes).map_err(|e| format!("not a settings record: {e}"))?;
-        let mut pairs = Vec::with_capacity(map.len()); // ALLOC: one record's keys, bounded by MAX_RECORD_BYTES.
-        for (key, value) in map {
-            let serde_json::Value::String(value) = value else {
-                return Err(format!("[{key}] is not a string"));
-            };
-            pairs.push((key, value));
-        }
-        Self::new(pairs)
+        Self::new(oss_meta::parse_stock_record(bytes)?)
     }
 }
 

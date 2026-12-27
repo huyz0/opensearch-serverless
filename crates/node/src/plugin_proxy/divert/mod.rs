@@ -117,15 +117,18 @@ impl Upstream {
             self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
         }
-        let base = setting::STOCK_BASE.get(held).trim();
-        if !base.is_empty() && !base.ends_with('/') {
-            oss_obs::warn!(
-                "serverless.stock.base refused, no index is released",
-                why = "a base path ends in /"
-            );
-        }
+        let base = match stock_base_of(setting::STOCK_BASE.get(held)) {
+            Ok(base) => base,
+            Err(why) => {
+                oss_obs::warn!(
+                    "serverless.stock.base refused, no index is released",
+                    why = why
+                );
+                None
+            }
+        };
         // ALLOC: one base a settings change.
-        let base = base.ends_with('/').then(|| Arc::from(base));
+        let base = base.map(Arc::from);
         *self
             .stock_base
             .write()
@@ -177,6 +180,25 @@ impl Upstream {
     pub(crate) fn switch(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.on)
     }
+}
+
+/// The stock base `text` names: `None` when empty; refused unless it ends
+/// in `/` and every segment before is a plain name (not empty, `.` or `..`).
+fn stock_base_of(text: &str) -> Result<Option<&str>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let Some(path) = text.strip_suffix('/') else {
+        return Err("a base path ends in /");
+    };
+    if path
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err("a base path's segments are names, not empty, . or ..");
+    }
+    Ok(Some(text))
 }
 
 /// `text` as an origin: `http` or `https`, a host, an optional port, and

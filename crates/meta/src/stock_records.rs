@@ -7,7 +7,7 @@
 use oss_blob::{BlobError, BlobStore, ByteRange};
 
 /// Where the records are, under the stock cluster's base path.
-pub const STOCK_RECORDS_PREFIX: &str = "stock-index-settings/";
+pub(crate) const STOCK_RECORDS_PREFIX: &str = "stock-index-settings/";
 /// The largest record read or written.
 pub const MAX_STOCK_RECORD_BYTES: usize = 64 * 1024;
 /// The longest record id.
@@ -65,3 +65,30 @@ pub fn read_stock_record(
         Err(e) => Err(format!("{key}: {e}")),
     }
 }
+
+/// The settings a record's bytes hold, as the stock member reads them: one
+/// JSON object whose every value is text, sorted by key. A number, a
+/// boolean, a null or a nested object is refused, not converted.
+///
+/// # Errors
+///
+/// Bytes that are not such an object.
+pub fn parse_stock_record(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
+    // ALLOC: one record's map, bounded by MAX_STOCK_RECORD_BYTES.
+    let map: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(bytes).map_err(|e| format!("not a settings record: {e}"))?;
+    // ALLOC: one record's keys, bounded by MAX_STOCK_RECORD_BYTES.
+    let mut pairs = Vec::with_capacity(map.len());
+    for (key, value) in map {
+        let serde_json::Value::String(value) = value else {
+            // ALLOC: error path; one message.
+            return Err(format!("[{key}] is not a string"));
+        };
+        pairs.push((key, value));
+    }
+    Ok(pairs)
+}
+
+#[cfg(test)]
+#[path = "stock_records_tests.rs"]
+mod tests;

@@ -161,7 +161,7 @@ pub use stock_plan::{
 };
 pub use stock_read::{MAX_BLOB_BYTES, MAX_INDEX_N_BYTES, StockReadError, StockRepo};
 pub use stock_records::{
-    MAX_STOCK_RECORD_BYTES, STOCK_RECORDS_PREFIX, read_stock_record, stock_record_key,
+    MAX_STOCK_RECORD_BYTES, parse_stock_record, read_stock_record, stock_record_key,
 };
 pub use stock_restore::{Landed, StockShardCopy, StockSource};
 pub use sweep::{MARKERS_PREFIX, Sweep, Swept};

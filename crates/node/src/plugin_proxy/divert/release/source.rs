@@ -8,8 +8,9 @@ use oss_blob::BlobStore;
 use oss_format::Setting;
 use oss_meta::ReleaseCopy;
 
-/// The cluster config register read to check the stock base.
-const CONFIG_BYTES: usize = 64 << 10;
+/// The cluster config register read to check the stock base: as much as a
+/// stock member reads it into.
+const CONFIG_BYTES: usize = 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 
 /// The stock members' base, checked.
 pub struct StockSource {
@@ -21,7 +22,11 @@ pub struct StockSource {
 impl StockSource {
     /// The stock members' base `stock_base` in `store`, beside this
     /// cluster's `own_base`: one read of the register under `stock_base`,
-    /// whose formation record must be a stock cluster's.
+    /// whose formation record must be a stock cluster's. This tells the
+    /// kind of cluster, not which one: a base left by another or a dropped
+    /// stock cluster passes, and the release refuses an index whose shards
+    /// Java shows holding documents but this base never published. Bases
+    /// may not overlap, so this cluster needs a base of its own.
     ///
     /// # Errors
     ///
@@ -65,26 +70,14 @@ impl StockSource {
     /// # Errors
     ///
     /// A named record that is missing, unreadable, or not an object of text
-    /// values.
+    /// values (read as a stock member reads it).
     pub fn record(&self, id: Option<&str>) -> Result<Vec<(String, String)>, String> {
         let Some(id) = id else {
             return Ok(Vec::new());
         };
         let body = oss_meta::read_stock_record(self.store.as_ref(), &self.stock_base, id)?
             .ok_or_else(|| format!("the settings record [{id}] is missing"))?;
-        let parsed = oss_format::ClusterSettings::parse(&body)
-            .map_err(|e| format!("the settings record [{id}]: {e}"))?;
-        parsed
-            .settings()
-            .iter()
-            .map(|(key, value)| match value {
-                // ALLOC: one record's keys, at most its 64 KiB.
-                Setting::Value(text) => Ok((key.clone(), text.clone())),
-                Setting::List(_) => Err(format!(
-                    "the settings record [{id}] holds a list in [{key}]"
-                )),
-            })
-            .collect()
+        oss_meta::parse_stock_record(&body).map_err(|e| format!("the settings record [{id}]: {e}"))
     }
 
     /// The copier of shards from the stock base to this cluster's.

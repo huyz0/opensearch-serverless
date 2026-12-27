@@ -133,6 +133,11 @@ fn the_stock_base_is_kept_only_when_it_ends_in_a_slash() {
         (" members/a/ ", Some("members/a/")),
         ("stock", None),
         ("", None),
+        ("/", None),
+        ("a//", None),
+        ("./x/", None),
+        ("x/../y/", None),
+        ("a/b/", Some("a/b/")),
     ] {
         upstream.apply(&Held([("serverless.stock.base", given.to_owned())].into()));
         assert_eq!(upstream.stock_base().as_deref(), kept, "{given:?}");
