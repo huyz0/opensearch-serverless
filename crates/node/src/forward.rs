@@ -14,7 +14,7 @@ use oss_transport::actions::migrate::{COUNT_ACTION, CountRequest, CountResponse}
 use oss_transport::actions::placement::{
     HANDED_ACTION, HandedRequest, HandedResponse, PREPARE_ACTION, PrepareRequest, PrepareResponse,
 };
-use oss_transport::actions::write::{BULK_ACTION, BulkRequest, BulkResponse};
+use oss_transport::actions::write::{BULK_ACTION, BULK_EXTENDED_ACTION, BulkRequest, BulkResponse};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::{CallError, Client};
 use oss_transport::stream::Input;
@@ -66,7 +66,7 @@ impl std::fmt::Display for ForwardError {
             Self::Gone => f.write_str("the owner refused the connection and its lease is gone"),
             Self::Lapsed => f.write_str("the owner's lease ran out"),
             Self::Unread => f.write_str(
-                "the owner is a Java node, which cannot apply a write's version or a migration run",
+                "the owner is not a Rust node, so it cannot apply a write's version or a migration run",
             ),
             Self::Failed(e) => write!(f, "the forward failed: {e:?}"),
         }
@@ -201,10 +201,17 @@ impl<L: Leases> BulkForwarder<L> {
         request: &BulkRequest<'_>,
     ) -> Result<BulkResponse, ForwardError> {
         let (lease, address) = owner_of(&self.leases, node_id)?;
-        // A Java peer refuses a message it did not read whole.
-        if request.extended() && !crate::read_forward::same_build(&lease) {
+        // A Java peer refuses a message it did not read whole; a Rust one
+        // too old to read the extension knows no action for it.
+        let extended = request.extended();
+        if extended && !crate::read_forward::same_build(&lease) {
             return Err(ForwardError::Unread);
         }
+        let action = if extended {
+            BULK_EXTENDED_ACTION
+        } else {
+            BULK_ACTION
+        };
         let on = self.give_up.unwrap_or_else(lapse::on);
         if on && lapse::lapsed(&lease, self.clock.now_millis()) {
             return Err(ForwardError::Lapsed);
@@ -215,7 +222,7 @@ impl<L: Leases> BulkForwarder<L> {
         match signed_call_until(
             &self.client,
             &self.auth,
-            (BULK_ACTION, &give_up),
+            (action, &give_up),
             (&lease, address),
             wait_for(self.timeout),
             request.encoded_size_hint(),

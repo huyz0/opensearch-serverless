@@ -74,7 +74,7 @@ pub(super) fn auth(who: &str) -> Arc<Authenticator> {
     ))
 }
 
-struct Fixed(Arc<[NodeLease]>);
+pub(super) struct Fixed(Arc<[NodeLease]>);
 
 impl Leases for Fixed {
     fn current(&self) -> Arc<[NodeLease]> {
@@ -124,7 +124,8 @@ fn closed() -> SocketAddr {
     address
 }
 
-struct Owner(Arc<Mutex<Vec<BulkRequest<'static>>>>);
+#[derive(Clone)]
+pub(super) struct Owner(pub(super) Arc<Mutex<Vec<BulkRequest<'static>>>>);
 
 impl Handler for Owner {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
@@ -142,7 +143,7 @@ impl Handler for Owner {
     }
 }
 
-fn owner() -> (Server, Arc<Mutex<Vec<BulkRequest<'static>>>>) {
+pub(super) fn owner() -> (Server, Arc<Mutex<Vec<BulkRequest<'static>>>>) {
     let taken = Arc::new(Mutex::new(Vec::new()));
     (serve(Owner(Arc::clone(&taken))), taken)
 }
@@ -175,6 +176,25 @@ pub(super) fn serve(handler: impl Handler + 'static) -> Server {
         BULK_ACTION.into(),
         Arc::new(Guarded::new(auth(&identity("owner", "eph")), handler)),
     );
+    bind(handlers)
+}
+
+/// A server answering each of `actions` with `handler`.
+pub(super) fn serve_all(handler: impl Handler + Clone + 'static, actions: &[&str]) -> Server {
+    let mut handlers: Handlers = HashMap::new();
+    for action in actions {
+        handlers.insert(
+            (*action).into(),
+            Arc::new(Guarded::new(
+                auth(&identity("owner", "eph")),
+                handler.clone(),
+            )),
+        );
+    }
+    bind(handlers)
+}
+
+fn bind(handlers: Handlers) -> Server {
     let node = DiscoveryNode {
         name: "owner".into(),
         id: "owner".into(),
@@ -200,20 +220,20 @@ pub(super) fn serve(handler: impl Handler + 'static) -> Server {
     .expect("binds")
 }
 
-struct World {
+pub(super) struct World {
     store: Arc<Emulator>,
     clock: Arc<Manual>,
     probe: Arc<Probe>,
-    forwarder: BulkForwarder<Fixed>,
+    pub(super) forwarder: BulkForwarder<Fixed>,
 }
 
-fn lease_at(address: &str) -> NodeLease {
+pub(super) fn lease_at(address: &str) -> NodeLease {
     NodeLease::new("owner", "eph", address, T0 + TTL)
 }
 
 /// The owner's lease is in the store (renewed at the start) and in the
 /// leases the forwarder holds, at `address`; early revoke is `early`.
-fn world(address: &str, early: bool, advance: i64) -> World {
+pub(super) fn world(address: &str, early: bool, advance: i64) -> World {
     let store = Arc::new(Emulator::new(64 << 20, 1));
     let clock = Arc::new(Manual(AtomicI64::new(T0)));
     let dynstore: Arc<dyn BlobStore> = store.clone();
@@ -250,7 +270,7 @@ fn world(address: &str, early: bool, advance: i64) -> World {
     }
 }
 
-fn settled() -> i64 {
+pub(super) fn settled() -> i64 {
     MIN_RENEWED_AGO_MILLIS + TTL / 32 + 1
 }
 
@@ -313,7 +333,7 @@ fn a_refusal_early_revoke_declines_is_a_failed_call() {
 }
 
 /// The world's forwarder over other leases, early revoke on, as before.
-fn over(world: &World, leases: Vec<NodeLease>) -> BulkForwarder<Fixed> {
+pub(super) fn over(world: &World, leases: Vec<NodeLease>) -> BulkForwarder<Fixed> {
     let detector = Membership::new(
         world.store.clone() as Arc<dyn BlobStore>,
         "",
@@ -432,28 +452,4 @@ fn the_forwarder_is_the_send_a_cluster_route_makes() {
     assert_eq!(taken.lock().expect("lock").len(), 1);
     let missing = BulkSend::bulk(&world.forwarder, "nobody", &request()).unwrap_err();
     assert!(matches!(missing, ForwardError::NoPeer));
-}
-
-/// docs/specs/index-migration AC-6: a bulk carrying a client version or a
-/// migration run goes only to an owner of this build; a Java owner, which
-/// refuses a message it did not read whole, is sent nothing.
-#[test]
-fn a_versioned_bulk_goes_only_to_an_owner_that_reads_it() {
-    let (server, taken) = owner();
-    let address = server.address().to_string();
-    let world = world(&address, true, settled());
-    let mut versioned = request();
-    versioned.migration = Some(3);
-    versioned.operations[0].version =
-        Some(oss_transport::actions::write::Versioned::ExternalGte(4));
-    assert!(matches!(
-        world.forwarder.bulk("owner", &versioned),
-        Err(ForwardError::Unread)
-    ));
-    assert!(taken.lock().expect("lock").is_empty(), "nothing was sent");
-    let mut rust = lease_at(&address);
-    rust.version = Some(format!("{}test", oss_node::read_forward::BUILD_PREFIX));
-    let forwarder = over(&world, vec![rust]);
-    forwarder.bulk("owner", &versioned).expect("answered");
-    assert_eq!(*taken.lock().expect("lock"), [versioned]);
 }

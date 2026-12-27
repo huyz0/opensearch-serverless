@@ -18,6 +18,11 @@ pub use extension::Versioned;
 /// `internal:serverless/document/bulk`.
 pub const BULK_ACTION: &str = "internal:serverless/document/bulk";
 
+/// A forwarded bulk with the extension ([`BulkRequest::extended`]), between
+/// Rust nodes of a build that reads it: a node that does not knows no such
+/// action and refuses it, rather than drop the extension unread.
+pub const BULK_EXTENDED_ACTION: &str = "internal:serverless/document/bulk_extended";
+
 /// `SequenceNumbers.UNASSIGNED_SEQ_NO`: no `if_seq_no` condition.
 pub const UNASSIGNED_SEQ_NO: i64 = -2;
 

@@ -150,12 +150,14 @@ impl RunHooks for Checked<'_> {
         }
         // Sealed before an alias moves, so no copy or tail bulk of this
         // run still on the wire lands once the target takes client
-        // writes. Once sealed, the fence is not tried again: its catch-up
-        // would be refused.
+        // writes. The fence is not tried again after a seal was tried: a
+        // seal whose answer was lost may have landed, and the run's own
+        // catch-up would then be refused. Its retries stop at the
+        // deadline; one begun before it may pass it by a request.
         if let Some(generation) = self.check.generation {
             match self
                 .role
-                .seal_migration(&self.check.target.uuid, generation)
+                .seal_migration(&self.check.target.uuid, generation, deadline)
             {
                 Ok(true) => {}
                 Ok(false) => {
@@ -165,10 +167,7 @@ impl RunHooks for Checked<'_> {
                         self.check.target.name
                     ));
                 }
-                Err(e) => {
-                    self.failed.replace(Some(e));
-                    return Err(HELD_TOO_LONG.to_owned());
-                }
+                Err(e) => return Err(e),
             }
         }
         self.hooks.cutover()

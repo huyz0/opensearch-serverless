@@ -365,7 +365,7 @@ fn a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed() {
     let open = send(&handler, &migrated(11, later)).expect("answered");
     assert_eq!(open.outcomes[0].version, 11, "{:?}", open.outcomes[0]);
     let before = requests();
-    assert!(seal::close(&*seals, "base/", "docs-uuid", later).expect("seals"));
+    assert!(seal::close(&*seals, ("base/", "docs-uuid"), later, None).expect("seals"));
     oss_testkit::budget::check(
         "migration.seal.cutover.requests",
         requests() - before,
@@ -388,4 +388,59 @@ fn a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed() {
     )
     .expect("answered");
     assert_eq!(client.outcomes[0].version, 20, "{:?}", client.outcomes[0]);
+}
+
+/// docs/specs/index-migration AC-6: a migration group reads its seal under
+/// the shard's lock, so a client write to the shard waits for it: once the
+/// cutover sealed the run, no group of it that read the seal open can land
+/// after a client write.
+#[test]
+fn a_client_write_waits_for_a_migration_group_reading_its_seal() {
+    use oss_blob::S3Op;
+    use oss_blob::emulator::hold::Release;
+    use oss_node::writer::migrate::seal;
+    use std::sync::mpsc;
+    let (handler, role) = handler();
+    let handler = Arc::new(handler);
+    let seals = Arc::new(Emulator::new(1 << 20, 3));
+    assert!(role.set_migration_seals(Arc::clone(&seals) as Arc<dyn BlobStore>, "base/".into()));
+    let run = seal::begin(&*seals, "base/", "docs-uuid").expect("starts");
+    let held = seals.hold_next(S3Op::Get, 1);
+    let migrated = BulkRequest {
+        migration: Some(run),
+        ..request(
+            0,
+            vec![BulkOperation {
+                version: Some(Versioned::ExternalGte(10)),
+                ..op("a", r#"{"n":1}"#)
+            }],
+        )
+    };
+    let (sent, migration) = mpsc::sync_channel(1);
+    let h = Arc::clone(&handler);
+    let a = std::thread::spawn(move || sent.send(send(&h, &migrated)).expect("sends"));
+    assert!(
+        held[0].wait_arrived(Duration::from_secs(5)),
+        "the group reads its seal"
+    );
+    let (sent, client) = mpsc::sync_channel(1);
+    let h = Arc::clone(&handler);
+    let b = std::thread::spawn(move || {
+        sent.send(send(&h, &request(0, vec![op("a", r#"{"n":2}"#)])))
+            .expect("sends")
+    });
+    assert!(
+        client.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the client write waits while the migration group reads its seal"
+    );
+    held[0].release(Release::Land);
+    let first = migration.recv().expect("answered").expect("answered");
+    assert_eq!(first.outcomes[0].version, 10, "{:?}", first.outcomes[0]);
+    let second = client.recv().expect("answered").expect("answered");
+    assert_eq!(
+        second.outcomes[0].version, 11,
+        "the client write came after it"
+    );
+    a.join().expect("joins");
+    b.join().expect("joins");
 }

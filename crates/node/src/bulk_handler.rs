@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use oss_rest::Exception;
 use oss_transport::actions::write::{
-    BulkOperation, BulkOutcome, BulkRequest, BulkResponse, Versioned,
+    BULK_ACTION, BULK_EXTENDED_ACTION, BulkOperation, BulkOutcome, BulkRequest, BulkResponse,
+    Versioned,
 };
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
@@ -37,6 +38,19 @@ impl BulkHandler {
             node_id: node_id.to_owned(),
         }
     }
+}
+
+/// Registers `handler` for forwarded bulks, with the extension and without.
+///
+/// # Errors
+///
+/// Either action registered already.
+pub(crate) fn register(
+    registry: &mut crate::handlers::Registry,
+    handler: impl Handler + Clone + 'static,
+) -> Result<(), crate::handlers::Duplicate> {
+    registry.add(BULK_EXTENDED_ACTION, handler.clone())?;
+    registry.add(BULK_ACTION, handler)
 }
 
 fn refuse(why: &str, status: &str) -> RemoteException {
@@ -117,9 +131,7 @@ fn outcome(id: &str, result: ItemResult) -> BulkOutcome {
         ItemResult::Failed { status, error } => BulkOutcome {
             id: id.to_owned(),
             failure: Some(crate::cluster_owner::wire_reason(status, error.reason())),
-            // A sealed migration run's refusal is a 409 too, but no
-            // version conflict: its sender must not count it superseded.
-            conflict: status == 409 && error.kind() == "version_conflict_engine_exception",
+            conflict: status == 409,
             retryable: status == 429,
             ..BulkOutcome::default()
         },

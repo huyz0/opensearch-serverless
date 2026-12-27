@@ -7,19 +7,26 @@
 //! target; its cutover seals its own generation before an alias moves, so
 //! none of its copy or tail bulks still on the wire lands after the
 //! target takes client writes. The holder of a target shard reads the
-//! seal after a migration bulk arrives and before it applies it.
+//! seal under the shard's lock, just before it applies a migration group.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
 use oss_blob::register::SwapOutcome;
+use oss_doc::mapping::MappingError;
 use oss_doc::mapping::json::{Json, parse};
-use oss_rest::Exception;
-use oss_writer::bulk::{IndexInfo, ItemResult, Planned};
+use oss_writer::bulk::{IndexInfo, Planned};
+use oss_writer::index::Refused;
 
-use super::super::{WriterRole, lock};
+use super::super::apply_group::{Applied, apply_group};
+use super::super::slot::ShardSlot;
+use super::super::{Failure, WriterRole, lock};
+
+/// The type a sealed run's write is refused with: neither a version
+/// conflict its sender would count superseded, nor a 429 it would retry.
+pub const SEALED: &str = "migration_sealed_exception";
 
 /// The most bytes of a seal register.
 const MAX_SEAL_BYTES: usize = 256;
@@ -89,17 +96,21 @@ pub fn read(store: &dyn BlobStore, base: &str, uuid: &str) -> Result<Option<(Sea
 }
 
 /// Moves the seal of target `uuid` by `change`, reading it again after a
-/// lost race: a GET and a conditional write a try. The seal written.
+/// lost race: a GET and a conditional write a try, none begun past
+/// `deadline`. The seal written.
 fn update(
     store: &dyn BlobStore,
-    base: &str,
-    uuid: &str,
+    (base, uuid): (&str, &str),
+    deadline: Option<Instant>,
     change: impl Fn(Seal) -> Result<Seal, String>,
 ) -> Result<Seal, String> {
     let key = key(base, uuid);
     let mut last = String::new();
     for attempt in 0..SWAP_TRIES {
         if attempt > 0 {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(
                 20u64.saturating_mul(u64::from(attempt)),
             ));
@@ -138,7 +149,7 @@ fn update(
 ///
 /// The store failing on every try.
 pub fn begin(store: &dyn BlobStore, base: &str, uuid: &str) -> Result<u64, String> {
-    update(store, base, uuid, |seal| {
+    update(store, (base, uuid), None, |seal| {
         Ok(Seal {
             epoch: seal.epoch.saturating_add(1),
             sealed: seal.epoch.max(seal.sealed),
@@ -147,20 +158,21 @@ pub fn begin(store: &dyn BlobStore, base: &str, uuid: &str) -> Result<u64, Strin
     .map(|seal| seal.epoch)
 }
 
-/// Seals run `generation` into target `uuid`, at its cutover. `false`
-/// when a later run started into the target, which ended this one.
+/// Seals run `generation` into target `uuid`, at its cutover, trying again
+/// until `deadline`. `false` when a later run started into the target,
+/// which ended this one.
 ///
 /// # Errors
 ///
 /// The store failing on every try.
 pub fn close(
     store: &dyn BlobStore,
-    base: &str,
-    uuid: &str,
+    (base, uuid): (&str, &str),
     generation: u64,
+    deadline: Option<Instant>,
 ) -> Result<bool, String> {
     let superseded = std::cell::Cell::new(false);
-    let closed = update(store, base, uuid, |seal| {
+    let closed = update(store, (base, uuid), deadline, |seal| {
         superseded.set(seal.epoch != generation);
         if superseded.get() {
             return Err(String::new());
@@ -227,58 +239,63 @@ impl WriterRole {
         &self,
         uuid: &str,
         generation: u64,
+        deadline: Instant,
     ) -> Result<bool, String> {
         match self.splits.guards.seals.store.get() {
-            Some((store, base)) => close(&**store, base, uuid, generation),
+            Some((store, base)) => close(&**store, (base, uuid), generation, Some(deadline)),
             None => Ok(true),
         }
     }
 
-    /// The results refusing `group`, when it is a migration run's bulk and
-    /// that run is sealed or its seal could not be read; none lets it on.
-    pub(in crate::writer) fn sealed_migration(
+    /// Applies `group` to `slot`, which the caller holds locked, unless it
+    /// is a migration run's bulk and that run is sealed (refused 400) or
+    /// its seal cannot be read (refused 429, to be tried again). Checked
+    /// under the shard's lock, so a client write after the cutover, which
+    /// takes the same lock, comes after every migration write let on.
+    pub(in crate::writer) fn apply_unsealed<'g>(
         &self,
+        slot: &mut ShardSlot,
         index: &IndexInfo,
-        group: &[Planned<'_>],
-    ) -> Option<Vec<ItemResult>> {
-        let generation = group.iter().find_map(|item| item.op.action.migration)?;
-        let (status, error) = match self.splits.guards.seals.sealed(&index.uuid, generation) {
-            Ok(false) => return None,
-            Ok(true) => (
-                409,
-                Exception::new(
-                    "illegal_state_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "migration run {generation} into [{}] is sealed: a later run or its \
-                         cutover ended it",
-                        index.name
-                    ),
-                ),
-            ),
-            // Told to try again: the bulk waits for a seal it can read.
-            Err(e) => (
-                429,
-                Exception::new(
-                    "es_rejected_execution_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "the migration seal of [{}] could not be read: {e}",
-                        index.name
-                    ),
-                ),
-            ),
+        group: &'g [Planned<'g>],
+    ) -> Applied<'g> {
+        let guard = self.splits.guards.get(&index.uuid);
+        let Some(generation) = group.iter().find_map(|item| item.op.action.migration) else {
+            return apply_group(slot, group, guard);
         };
-        Some(
-            group
-                .iter()
-                .map(|_| ItemResult::Failed {
-                    status,
-                    error: error.clone(),
+        // The sealed reason, or why the seal could not be read.
+        let refusal = match self.splits.guards.seals.sealed(&index.uuid, generation) {
+            Ok(false) => return apply_group(slot, group, guard),
+            // ALLOC: error path; one message.
+            Ok(true) => Ok(format!(
+                "migration run {generation} into [{}] is sealed: a later run or its cutover \
+                 ended it",
+                index.name
+            )),
+            // ALLOC: error path; one message.
+            Err(e) => Err(format!(
+                "the migration seal of [{}] could not be read: {e}",
+                index.name
+            )),
+        };
+        let outcomes = group
+            .iter()
+            .map(|_| {
+                Err(match &refusal {
+                    Ok(reason) => Failure::Refused(Refused::Mapping(MappingError {
+                        ty: SEALED,
+                        reason: reason.clone(),
+                        caused_by: None,
+                    })),
+                    Err(reason) => Failure::Throttled(reason.clone()),
                 })
-                // ALLOC: one result an item of the group.
-                .collect(),
-        )
+            })
+            // ALLOC: one outcome an item of the group.
+            .collect();
+        Applied {
+            outcomes,
+            records: Vec::new(),
+            staged: Vec::new(),
+        }
     }
 }
 
