@@ -10,7 +10,7 @@
 //! the serverless writer or reader serves, and writes that engine's answer
 //! back as the stock response. What the engines cannot answer is refused by
 //! name, an item at a time where stock fails an item, never answered wrong.
-//! The shard bulks run on a transport lane of their own ([`lanes`]), off
+//! The shard bulks run on a transport lane of their own ([`mod@lanes`]), off
 //! the shared workers, as a Java node runs them on its `write` pool.
 //!
 //! The engines are reached through [`Shards`], so the handlers neither open
