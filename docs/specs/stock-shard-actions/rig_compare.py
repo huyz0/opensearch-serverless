@@ -3,7 +3,7 @@
 held by a Rust member, compared with the same requests on a stock index
 (docs/specs/stock-shard-actions).
 
-  rig_compare.py [--binary target/debug/oss-node] [--docs 400]
+  rig_compare.py [--binary target/debug/oss-node] [--docs 400] [--count]
 
 Needs a rig of 3 nodes that is up (`scripts/stock-rig/rig.py up --nodes 3`)
 and the node binary built with the `stock` feature. One member joins; a
@@ -15,11 +15,14 @@ compared after masking what differs by design: `_shards.total` and
 replica phase), the index name and uuid (each must be there on both
 sides), `took`, and `_seq_no` and `_primary_term`, in answers and in the
 words of a conflict (the writer's own). Scores are compared to six
-significant digits. The member is stopped at the end; `rig.py down`
-stops the rest.
+significant digits. With `--count` the member's bucket is on RustFS behind
+the bench's counting proxy, and its store requests are counted per phase
+and checked against the serverless budget rows (`rig_count.py`). The
+member is stopped at the end; `rig.py down` stops the rest.
 """
 import argparse
 import atexit
+import contextlib
 import json
 import re
 import shutil
@@ -149,14 +152,14 @@ def bulk(lines_of):
     return answers
 
 
-def run(binary, docs, logs):
+def run(binary, docs, logs, meter):
     out = subprocess.run([sys.executable, str(INSTALL), "--url", f"http://127.0.0.1:{JAVA[0]}"],
                          capture_output=True, text=True, check=False)
     if out.returncode != 0:
         fail(f"install.py: {out.stdout} {out.stderr}")
     root = tempfile.mkdtemp(prefix="stock-compare-")
     atexit.register(shutil.rmtree, root, True)
-    member = Member(binary, "rust-1", 19310, root, logs)
+    member = Member(binary, "rust-1", 19310, root, logs, meter.env() if meter else None)
     atexit.register(member.stop)
     wait("the member in _cat/nodes", lambda: "rust-1" in nodes(), 60)
     step("placement installed, member rust-1 (hybrid) joined")
@@ -167,45 +170,72 @@ def run(binary, docs, logs):
     if {r["node"] for r in placed} != {"rust-1"}:
         fail(f"{HYBRID} copies not on the member: {placed}")
 
-    first = bulk(lambda: (({"index": {"_id": str(i)}}, doc(i)) for i in range(docs)))
+    phase = meter.phase if meter else (lambda _: contextlib.nullcontext())
+    if meter:
+        meter.settle()
+        meter.idle(10)
+    with phase("a bulk of new documents"):
+        first = bulk(lambda: (({"index": {"_id": str(i)}}, doc(i)) for i in range(docs)))
     same("a bulk of new documents", *first)
     step(f"_bulk of {docs} index items: equal answers")
-    second = bulk(lambda: [
-        ({"index": {"_id": "1"}}, {**doc(1), "n": 1}),
-        ({"create": {"_id": "2"}}, doc(2)),
-        ({"create": {"_id": "fresh"}}, doc(9999)),
-        ({"delete": {"_id": "3"}}, None),
-        ({"delete": {"_id": "absent"}}, None),
-        ({"index": {"_id": "4", "if_seq_no": 100000, "if_primary_term": 1}}, doc(4)),
-    ])
+    with phase("a next bulk"):
+        second = bulk(lambda: [
+            ({"index": {"_id": "1"}}, {**doc(1), "n": 1}),
+            ({"create": {"_id": "2"}}, doc(2)),
+            ({"create": {"_id": "fresh"}}, doc(9999)),
+            ({"delete": {"_id": "3"}}, None),
+            ({"delete": {"_id": "absent"}}, None),
+            ({"index": {"_id": "4", "if_seq_no": 100000, "if_primary_term": 1}}, doc(4)),
+        ])
     same("a bulk of overwrite, create conflicts and deletes", *second)
     step("_bulk with an overwrite, create conflicts, deletes, a seq-no conflict: equal answers")
 
-    for i in ("1", "2", "3", "fresh", "absent", "17"):
-        same(f"GET _doc/{i}", *both("GET", "/{}/_doc/" + i))
-    same("GET _doc with _source filter", *both("GET", "/{}/_doc/17?_source_includes=n,k"))
-    step("GET _doc (found, overwritten, deleted, absent, filtered): equal answers")
-    same("_mget", *both("POST", "/{}/_mget", {"ids": ["1", "3", "5", "absent", "fresh"]}))
-    step("_mget: equal answers")
-    same("_count", *both("GET", "/{}/_count"))
+    if meter:
+        meter.settle(quiet_s=2)
+    with phase("gets and an mget"):
+        for i in ("1", "2", "3", "fresh", "absent", "17"):
+            same(f"GET _doc/{i}", *both("GET", "/{}/_doc/" + i))
+        same("GET _doc with _source filter", *both("GET", "/{}/_doc/17?_source_includes=n,k"))
+        step("GET _doc (found, overwritten, deleted, absent, filtered): equal answers")
+        same("_mget", *both("POST", "/{}/_mget", {"ids": ["1", "3", "5", "absent", "fresh"]}))
+        step("_mget: equal answers")
+    with phase("a count, the first search of the shards"):
+        same("_count", *both("GET", "/{}/_count"))
     for name, body in SEARCHES.items():
-        hybrid, stock = both("POST", "/{}/_search", body)
+        with phase(f"search {name}"):
+            hybrid, stock = both("POST", "/{}/_search", body)
         if hybrid[1].get("_shards", {}).get("failed"):
             fail(f"{name} on {HYBRID}: {json.dumps(hybrid[1])[:800]}")
         same(f"search {name}", hybrid, stock)
+        if meter:
+            # The same search again: what its first run read is held.
+            with phase(f"warm search {name}"):
+                again = call("POST", f"/{HYBRID}/_search", body)
+            same(f"search {name} again", (200, again), hybrid)
         step(f"search {name}: equal ({stock[1]['hits']['total']['value']} hits)")
-    for name, (body, words) in REFUSED.items():
-        status, answer = cluster.http("POST", f"/{HYBRID}/_search", body, port=JAVA[0])
-        if status != 400 or words not in json.dumps(answer):
-            fail(f"{name} on {HYBRID}: {status} {json.dumps(answer)[:400]}")
-        call("POST", f"/{STOCK}/_search", body)
-        step(f"search {name}: refused by name on {HYBRID}, answered on {STOCK}")
-    same("_refresh", *both("POST", "/{}/_refresh"))
-    docs_stats = [call("GET", f"/{i}/_stats/docs")["_all"]["primaries"]["docs"]["count"]
-                  for i in (HYBRID, STOCK)]
+    with phase("refused searches"):
+        for name, (body, words) in REFUSED.items():
+            status, answer = cluster.http("POST", f"/{HYBRID}/_search", body, port=JAVA[0])
+            if status != 400 or words not in json.dumps(answer):
+                fail(f"{name} on {HYBRID}: {status} {json.dumps(answer)[:400]}")
+            call("POST", f"/{STOCK}/_search", body)
+            step(f"search {name}: refused by name on {HYBRID}, answered on {STOCK}")
+    with phase("a refresh"):
+        same("_refresh", *both("POST", "/{}/_refresh"))
+    with phase("index stats"):
+        docs_stats = [call("GET", f"/{i}/_stats/docs")["_all"]["primaries"]["docs"]["count"]
+                      for i in (HYBRID, STOCK)]
     if docs_stats[0] != docs_stats[1]:
         fail(f"_stats docs.count hybrid {docs_stats[0]} != stock {docs_stats[1]}")
     step(f"_refresh and _stats docs count: equal ({docs_stats[1]})")
+    if meter:
+        # The passes a write leaves behind (the shared packs' collector, each
+        # slept shard's head given back) are counted, then an idle member
+        # holding a written, published index asks nothing, its lease renewals
+        # apart.
+        with meter.phase("the passes after the writes"):
+            meter.settle(quiet_s=40, deadline_s=600)
+        meter.idle(60)
 
 
 def main():
@@ -213,9 +243,21 @@ def main():
     parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / "oss-node"))
     parser.add_argument("--docs", type=int, default=400)
     parser.add_argument("--logs", default=tempfile.mkdtemp(prefix="stock-compare-logs-"))
+    parser.add_argument("--count", action="store_true",
+                        help="put the member's bucket on RustFS and count its requests per phase")
     args = parser.parse_args()
     print(f"member logs in {args.logs}", flush=True)
-    run(args.binary, args.docs, args.logs)
+    meter = None
+    if args.count:
+        import rig_count
+        meter = rig_count.Meter(ROOT / "target" / "stock-rig" / "rustfs-dist")
+        atexit.register(meter.stop)
+    run(args.binary, args.docs, args.logs, meter)
+    if meter:
+        meter.report()
+        wrong = meter.check(SEARCHES)
+        if wrong:
+            fail("store requests differ from the budget rows: " + "; ".join(wrong))
     print("PASS", flush=True)
 
 

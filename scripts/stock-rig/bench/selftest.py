@@ -320,10 +320,48 @@ def s3count_checks():
         check("bytes up and down are counted", d["bytes_in"] == 3 and d["bytes_out"] == 10)
         check("the Host header and body reach the bucket unchanged", seen[0][2:] == ("signed.example:9000", b"abc"))
         check("describe names the total and kinds", s3count.describe(d).startswith("2 (head 1, put_if 1;"))
+        check("requests are counted by kind and key area", proxy.counts.areas() == {"put_if log": 1, "head log": 1})
+        check("a cluster key's area is its first two segments",
+              s3count.area("/b/cluster/members/lease-n1?x=1") == "cluster/members")
+        check("a bucket request has no area", s3count.area("/b?list-type=2") == "")
+        check("an area is read from the unquoted key",
+              s3count.area("/b/cluster%2Fmembers%2Flease") == "cluster/members")
     finally:
         proxy.stop()
         up.shutdown()
         up.server_close()
+
+
+def rig_count_checks():
+    """The rig comparison's budget checks (docs/specs/stock-shard-actions/rig_count.py)
+    over planted phases: a correct run passes, each planted fault is named."""
+    sys.path.insert(0, str(HERE.parents[2] / "docs" / "specs" / "stock-shard-actions"))
+    import rig_count
+    renewal = {"put_if cluster/members": 2, "get cluster/members": 3}
+    good = [("idle 10 s", {}, 10), ("a next bulk", {"put_if nodelog": 1, "put_if packs": 1,
+                                                     "put_if segments": 2, **renewal}, 1),
+            ("gets and an mget", {}, 0.1), ("warm search a", {"get cluster/members": 1}, 0.1),
+            ("refused searches", {}, 0), ("a refresh", {}, 0),
+            ("index stats", {"get shards": 2}, 0), ("idle 25 s", dict(renewal), 25)]
+    check("a run keeping the budget rows passes", rig_count.check(good, ["a"]) == [])
+
+    def fails(what, name, areas, took=1, searches=("a",), drop=None):
+        rows = [r for r in good if r[0] != drop]
+        rows = [(n, areas, took) if n == name else (n, a, t) for n, a, t in rows]
+        found = rig_count.check(rows, list(searches))
+        check(what, len(found) == 1)
+
+    fails("a second log PUT in a bulk is named", "a next bulk", {"put_if nodelog": 2})
+    fails("a read in a bulk is named", "a next bulk", {"put_if nodelog": 1, "get_range packs": 1})
+    fails("a publish past one pack is named", "a next bulk", {"put_if nodelog": 1, "put_if packs": 2})
+    fails("a read in a warm search is named", "warm search a", {"get_range packs": 1})
+    fails("a members LIST in a get phase is named", "gets and an mget", {"list cluster/members": 1})
+    fails("more renewals than the phase's length allows are named", "idle 10 s",
+          {"put_if cluster/members": 6}, took=10)
+    fails("an index stats past its row is named", "index stats", {"get shards": 4})
+    fails("a refresh that publishes is named", "a refresh", {"put_if packs": 1})
+    fails("a warm search not run is named", "a next bulk", good[1][1], searches=("a", "b"))
+    fails("a renamed phase is named", "x", {}, drop="gets and an mget")
 
 
 def main():
@@ -335,6 +373,7 @@ def main():
     sigv4_checks()
     rustfs_hash_checks()
     s3count_checks()
+    rig_count_checks()
     if FAILED:
         for what in FAILED:
             print(f"bench selftest: FAILED: {what}")
