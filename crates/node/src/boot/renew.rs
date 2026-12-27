@@ -178,12 +178,14 @@ impl Renewal {
                     let now = Instant::now();
                     let at = match pace {
                         Pace::AfterTick => now,
-                        // The instant it was due at, never later than now.
-                        Pace::StartToStart => due.map_or(now, |at| at.min(now)),
+                        // The instant it was due at, or now once it is a
+                        // whole interval past: a late or overrun tick is
+                        // followed at once by one tick, not one a slot.
+                        Pace::StartToStart => due
+                            .filter(|at| now.saturating_duration_since(*at) < every)
+                            .map_or(now, |at| at.min(now)),
                     };
-                    // A tick that overran its period is followed at once,
-                    // and the period counts again from then.
-                    due = at.checked_add(every).map(|next| next.max(now));
+                    due = at.checked_add(every);
                     tick(at);
                 }
             })?;

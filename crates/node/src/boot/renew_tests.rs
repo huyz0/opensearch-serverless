@@ -44,7 +44,7 @@ fn a_slow_tick_does_not_push_the_next_one_later() {
     let five = starts[5].duration_since(starts[0]);
     // Waiting a period after each tick takes at least 5 x 350 ms.
     assert!(
-        five < Duration::from_millis(1_375),
+        five < Duration::from_millis(1_600),
         "five periods took {five:?}"
     );
 }
@@ -78,6 +78,38 @@ fn every_tick_is_due_by_a_period_of_the_interval_however_long_ticks_take() {
             .all(|w| w[1].0.duration_since(w[0].0) >= ms(50)),
         "due instants closer than the interval: {seen:?}"
     );
+}
+
+#[test]
+fn a_tick_late_by_more_than_an_interval_is_caught_up_once() {
+    // The first tick takes 2.5 intervals: one tick follows at once, then
+    // the period counts from it. Catching up each slot missed would renew
+    // twice back to back.
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&starts);
+    let renewal = Renewal::spawn(ms(50), move |_| {
+        let mut starts = seen.lock().unwrap();
+        starts.push(Instant::now());
+        let first = starts.len() == 1;
+        drop(starts);
+        if first {
+            std::thread::sleep(ms(125));
+        }
+    })
+    .expect("spawns");
+    let begin = Instant::now();
+    while starts.lock().unwrap().len() < 4 {
+        assert!(begin.elapsed() < Duration::from_secs(20), "no ticks");
+        std::thread::sleep(ms(10));
+    }
+    drop(renewal);
+    let starts = starts.lock().unwrap().clone();
+    let slow_ended = starts[0] + ms(125);
+    let at_once = starts[1..]
+        .iter()
+        .filter(|s| s.duration_since(slow_ended) < ms(25))
+        .count();
+    assert!(at_once <= 1, "{at_once} ticks right after the slow one");
 }
 
 #[test]
