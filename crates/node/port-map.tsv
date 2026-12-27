@@ -252,6 +252,11 @@ src/plugin_proxy/divert/release/source.rs	new		the stock members' base a release
 src/plugin_proxy/divert/release/source_tests.rs	new		tests of the checked stock base and its records
 src/plugin_proxy/divert/release/record.rs	new		a release's record: one register per released name, moved by compare-and-swap under a runner's claim that another node takes over only once it ran out
 src/plugin_proxy/divert/release/record_tests.rs	new		tests of the release record
+src/plugin_proxy/divert/release/runner.rs	new		the release runner: start checks every refusal at once and records; run marks, blocks, copies, creates, or gives up and reclaims
+src/plugin_proxy/divert/release/runner_tests.rs	new		tests of the release runner against a fake stock cluster and catalog
+src/plugin_proxy/divert/release/runner_fakes.rs	new		a fake stock cluster and catalog for the runner's tests
+src/plugin_proxy/divert/release/java_calls.rs	new		the stock cluster's side of a release over REST: mark, verified block, primaries, policy, snapshot and security refusals
+src/plugin_proxy/divert/release/java_calls_tests.rs	new		tests of the release's stock cluster calls against a scripted server
 src/index_route/released.rs	new		the create of an index released from a stock cluster: its uuid kept, write-blocked, out of buckets, its own check asked
 src/index_route/released_tests.rs	new		tests of a released index's create
 src/boot/retire.rs	new		retiring a node on a stop signal: the shell leaves its lease to lapse

@@ -20,10 +20,10 @@ fn held(uuid: &str, open: bool, write_block: bool) -> JavaIndex {
     }
 }
 
-fn check_with(answer: Result<Option<JavaIndex>, String>) -> (ReleaseOf, Arc<AtomicUsize>) {
+fn check_with(answer: Result<Option<JavaIndex>, String>) -> (ReleaseOf<'static>, Arc<AtomicUsize>) {
     let asked = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&asked);
-    let look: Look = Box::new(move || {
+    let look: Look<'static> = Box::new(move || {
         counter.fetch_add(1, Ordering::Relaxed);
         answer.clone()
     });

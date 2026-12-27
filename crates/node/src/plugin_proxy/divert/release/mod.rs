@@ -4,9 +4,11 @@
 //! be created while Java still holds it.
 
 pub mod check;
+pub mod java_calls;
 pub mod java_index;
 pub mod plan;
 pub mod record;
+pub mod runner;
 pub mod source;
 
 pub use check::ReleaseOf;
