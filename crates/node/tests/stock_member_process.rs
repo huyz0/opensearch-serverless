@@ -78,33 +78,61 @@ fn listening(pid: u32) -> BTreeSet<u16> {
         .collect()
 }
 
+/// How many ports a start tries: a port is let go before the node binds it,
+/// so a test running beside this one may take it first.
+const STARTS: usize = 5;
+
+/// The node binary started as a stock member on a free port, once it has
+/// logged "stock member listening", and that port. A start whose port was taken
+/// between [`free_port`] and its bind is retried on another.
+fn start_member() -> (std::process::Child, u16) {
+    let mut last = String::new();
+    for _ in 0..STARTS {
+        let port = free_port();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
+            .env_clear()
+            .env("OSS_NODE_COORDINATION", "stock")
+            .env("OSS_CLUSTER", "c1")
+            .env("OSS_NODE_ID", "rust-1")
+            .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{port}"))
+            // A seed nobody answers: the member stays a candidate.
+            .env(
+                "OSS_DISCOVERY_SEED_HOSTS",
+                format!("127.0.0.1:{}", free_port()),
+            )
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the node binary starts");
+        let stderr = child.stderr.take().expect("stderr");
+        let mut lines = std::io::BufReader::new(stderr).lines();
+        let line = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find(|l| l.contains("stock member listening") || l.contains("\"ERROR\""))
+            .unwrap_or_default();
+        if line.contains("stock member listening") {
+            // The rest of the log is drained, so the member never blocks
+            // writing to a full pipe.
+            std::thread::spawn(move || lines.map_while(Result::ok).for_each(drop));
+            return (child, port);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            line.contains(&format!("transport bind 127.0.0.1:{port}"))
+                && line.contains("Address already in use"),
+            "{line}"
+        );
+        last = line;
+    }
+    panic!("no free port in {STARTS} starts: {last}");
+}
+
 #[test]
 fn a_stock_member_runs_only_its_own_threads_and_its_transport() {
-    let port = free_port();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
-        .env_clear()
-        .env("OSS_NODE_COORDINATION", "stock")
-        .env("OSS_CLUSTER", "c1")
-        .env("OSS_NODE_ID", "rust-1")
-        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{port}"))
-        // A seed nobody answers: the member stays a candidate.
-        .env(
-            "OSS_DISCOVERY_SEED_HOSTS",
-            format!("127.0.0.1:{}", free_port()),
-        )
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the node binary starts");
-    let stderr = child.stderr.take().expect("stderr");
-    let mut lines = std::io::BufReader::new(stderr).lines();
-    let listening_line = lines
-        .by_ref()
-        .map_while(Result::ok)
-        .find(|l| l.contains("stock member listening") || l.contains("\"ERROR\""));
+    let (mut child, port) = start_member();
     let pid = child.id();
-    let line = listening_line.unwrap_or_default();
-    assert!(line.contains("stock member listening"), "{line}");
     // The follower has asked its seed a few times by now.
     std::thread::sleep(Duration::from_secs(2));
     let names = thread_names(pid);
