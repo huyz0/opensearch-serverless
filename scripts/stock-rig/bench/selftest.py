@@ -320,6 +320,10 @@ def s3count_checks():
         check("bytes up and down are counted", d["bytes_in"] == 3 and d["bytes_out"] == 10)
         check("the Host header and body reach the bucket unchanged", seen[0][2:] == ("signed.example:9000", b"abc"))
         check("describe names the total and kinds", s3count.describe(d).startswith("2 (head 1, put_if 1;"))
+        check("requests are counted by kind and key area", proxy.counts.areas() == {"put_if log": 1, "head log": 1})
+        check("a cluster key's area is its first two segments",
+              s3count.area("/b/cluster/members/lease-n1?x=1") == "cluster/members")
+        check("a bucket request has no area", s3count.area("/b?list-type=2") == "")
     finally:
         proxy.stop()
         up.shutdown()

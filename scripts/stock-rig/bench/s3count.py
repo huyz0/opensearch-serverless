@@ -47,16 +47,32 @@ class Counts:
         self.by_kind = dict.fromkeys(KINDS, 0)
         self.bytes_in = 0
         self.bytes_out = 0
+        self.by_area = {}
 
-    def add(self, k, sent, got):
+    def add(self, k, sent, got, area=""):
         with self.lock:
             self.by_kind[k] += 1
             self.bytes_in += sent
             self.bytes_out += got
+            key = f"{k} {area}"
+            self.by_area[key] = self.by_area.get(key, 0) + 1
+
+    def areas(self):
+        """Counts by `<kind> <area>`, the area being the key's first segment
+        (`nodelog`, `packs`, `cluster/members`: two for `cluster/`)."""
+        with self.lock:
+            return dict(self.by_area)
 
     def snapshot(self):
         with self.lock:
             return dict(self.by_kind, bytes_in=self.bytes_in, bytes_out=self.bytes_out)
+
+
+def area(target):
+    """The first segment of the object key in a path-style `target`, two for
+    `cluster/...` keys; empty for a request on the bucket itself."""
+    parts = urlsplit(target).path.strip("/").split("/")[1:]
+    return "/".join(parts[:2] if parts[:1] == ["cluster"] else parts[:1])
 
 
 def delta(after, before):
@@ -102,7 +118,7 @@ class Proxy:
                     del self._up
                     self.send_error(502)
                     return
-                counts.add(kind(self.command, self.path, headers), length, len(data))
+                counts.add(kind(self.command, self.path, headers), length, len(data), area(self.path))
                 self.send_response_only(resp.status, resp.reason)
                 for k, v in resp.getheaders():
                     if k.lower() not in HOP and k.lower() != "content-length":
