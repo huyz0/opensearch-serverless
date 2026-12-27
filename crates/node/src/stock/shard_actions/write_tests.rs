@@ -111,15 +111,20 @@ fn a_writer_unavailable_for_its_zones_fails_the_item_as_unavailable_shards() {
         vec![item(0, index_item("a", r#"{"down":1}"#, 0))],
         RefreshPolicy::None,
     );
+    let (_, shard, _, _) = recorded_primary();
     let items = send(&stub, &body);
     let cause = &items[0].failure.as_ref().unwrap().cause.exception;
     // `UnavailableShardsException`: a Java coordinator reads the item's
     // status from the class, a 503.
     assert_eq!(kind(cause), Some(ExceptionKind::OpenSearch(131)));
+    // Java's words name the shard in front (`buildMessage`); the
+    // cluster's own mark is not the client's to read.
     assert_eq!(
         message(cause),
-        "fewer than 3 zones hold quorum log replicas",
-        "the cluster's own mark is not the client's to read"
+        format!(
+            "[{}][{}] fewer than 3 zones hold quorum log replicas",
+            shard.index.name, shard.id
+        )
     );
 }
 

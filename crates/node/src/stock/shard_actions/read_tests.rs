@@ -100,6 +100,12 @@ fn a_get_filters_the_source_and_checks_the_version_asked() {
     versioned.version = 9;
     let refused = get(&stub, &versioned).unwrap_err();
     assert_eq!(kind(&refused), Some(VERSION_CONFLICT));
+    // Set on its shard, as a Java engine's get sets it.
+    let set = refused.root().shard.as_deref().expect("set on its shard");
+    assert_eq!(
+        (set.index.as_str(), set.shard),
+        (shard.index.name.as_str(), shard.id)
+    );
     versioned.version = 1;
     assert!(get(&stub, &versioned).unwrap().found.is_some());
     let mut stored = get_shard(&shard, "1");

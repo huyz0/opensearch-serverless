@@ -70,10 +70,13 @@ pub(super) fn read_one(
     // As the engine's get: a version is compared only with a document that
     // exists; a missing one is not found whatever version was asked.
     if doc.found && ask.version != MATCH_ANY && doc.version != ask.version {
-        return Err(refuse::conflict(format!(
-            "[{}]: version conflict, current version [{}] is different than the one provided [{}]",
-            ask.id, doc.version, ask.version
-        )));
+        return Err(refuse::on(
+            refuse::conflict(format!(
+                "[{}]: version conflict, current version [{}] is different than the one provided [{}]",
+                ask.id, doc.version, ask.version
+            )),
+            shard,
+        ));
     }
     if !doc.found {
         return Ok(GetResult {

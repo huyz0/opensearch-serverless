@@ -10,6 +10,7 @@
 mod answers;
 mod async_search;
 mod deferred;
+mod exception_shard;
 mod exceptions;
 mod fake_peer;
 mod forwarding;
