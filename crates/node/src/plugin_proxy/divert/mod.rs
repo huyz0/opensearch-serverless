@@ -6,9 +6,9 @@
 //! The decision is the router's divert ([`oss_rest::Divert`]): taken before
 //! the guard and the content checks, from the method and the path alone,
 //! so the body stays unread and Java judges the credentials. Which reads
-//! are candidates is [`names`]; whether the catalog holds a name is
-//! [`misses`], kept and confirmed by the change stripes; whether Java holds
-//! a written name is [`holds`]. A name whose state cannot be read is
+//! are candidates is `names`; whether the catalog holds a name is
+//! `misses`, kept and confirmed by the change stripes; whether Java holds
+//! a written name is `holds`. A name whose state cannot be read is
 //! refused, never placed on a guess. With
 //! `serverless.stock.upstream` unset nothing is looked up, nothing is sent,
 //! and a create records nothing more in its stripe.
