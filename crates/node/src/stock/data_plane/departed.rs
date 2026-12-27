@@ -32,7 +32,7 @@ use oss_stock_cluster_state::ClusterState;
 use super::bucket::Bucket;
 use super::closed::Applied;
 use super::deleted::deleted;
-use super::log_upkeep::{delete_settled, ranges};
+use crate::writer::dead_log_pass::{delete_settled, settled_ranges};
 use crate::writer::{StoreCommits, StoreNodeLogs};
 use oss_writer::log::NodeLogStore;
 
@@ -206,7 +206,7 @@ impl Departed {
         if !settled_by_proof(log.as_ref(), &self.heads, &self.commits, &gone, &held_by)? {
             return Ok(false);
         }
-        let settled = ranges(epochs, &log.ends()?);
+        let settled = settled_ranges(epochs, &log.ends()?);
         // Deleted while the lease still names them, so a stop in between
         // leaves them for the next judgment.
         let store = NodeLogStore::new(Arc::clone(&self.store), &self.base, name).map_err(text)?;

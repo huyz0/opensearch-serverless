@@ -394,7 +394,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
     let edge = edge::start(config, &running, &budget, edge_secret.as_deref(), &certs)?;
-    // Dead nodes naming log epochs come from each renewal's refresh; a thread of its own collects them.
+    let covered = reaping::Covered::of(&keeper, &committer);
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);
     let renewing = Arc::clone(&membership);
@@ -441,7 +441,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             predecessors: Some(Arc::clone(&predecessors)),
         },
         &clock,
-        reaping::own_cover(config, role, predecessors, &ephemeral),
+        reaping::covers(config, (role, predecessors), covered, &ephemeral),
     );
     let dry_run = node_config.sweep.dry_run;
     let orphan_sweep = support::orphan_sweep(
