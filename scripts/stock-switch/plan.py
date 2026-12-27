@@ -7,6 +7,9 @@ import json
 
 META = "serverless_switch"
 MARKER = "index.routing.allocation.require.oss_storage_hybrid"
+EBS_MARKER = "index.routing.allocation.require.oss_storage_ebs"
+# The marker of each storage mode a target may take.
+MARKERS = {"hybrid": MARKER, "ebs": EBS_MARKER}
 REINDEX = "indices:data/write/reindex"
 # Settings the target takes from the source, as flat keys or key prefixes.
 COPIED = ("index.analysis.", "index.refresh_interval", "index.max_result_window",
@@ -28,6 +31,94 @@ RESTORE_IGNORED = ("index.blocks.", "index.routing.allocation.", "index.replicat
 # The settings that make a restored index a hybrid one on the members.
 HYBRID = {MARKER: "true", "index.auto_expand_replicas": "0-all",
           "index.unassigned.node_left.delayed_timeout": "0"}
+# The zone rule an ebs index's copies follow on the members, as
+# crates/node/src/stock/data_plane/zones.rs states it (selftest.py mirrors
+# its zones_tests.rs cases): Rust nodes serving ebs in this many zones.
+EBS_ZONES = 3
+# The attribute every Java node carries and no Rust node does.
+SENTINEL = "shard_indexing_pressure_enabled"
+AWARENESS = "cluster.routing.allocation.awareness.attributes"
+
+
+def marked(storage):
+    """The settings that make a target a `storage` index on the members."""
+    return {MARKERS[storage]: "true", "index.auto_expand_replicas": "0-all",
+            "index.unassigned.node_left.delayed_timeout": "0"}
+
+
+def listed(value):
+    """A list setting's items, as `_cluster/settings?flat_settings=true`
+    gives it (a comma-joined string or a JSON list), blanks dropped; None
+    when unset."""
+    if value is None:
+        return None
+    items = value if isinstance(value, list) else str(value).split(",")
+    return [str(t).strip() for t in items if str(t).strip()]
+
+
+def zone_attribute(cluster_settings):
+    """The node attribute naming a zone: the first awareness attribute
+    (transient over persistent), the sentinel aside, else `zone`."""
+    found = listed(cluster_settings.get("transient", {}).get(AWARENESS))
+    if found is None:
+        found = listed(cluster_settings.get("persistent", {}).get(AWARENESS)) or []
+    return next((name for name in found if name != SENTINEL), "zone")
+
+
+def by_node(attrs):
+    """`_cat/nodeattrs` rows as {node: {attribute: value}}, a node keyed
+    by its name and transport address (the `id` column is cut to four
+    characters, and `full_id` is refused there)."""
+    nodes = {}
+    for row in attrs:
+        key = (row["node"], row.get("ip"), row.get("port"))
+        nodes.setdefault(key, {})[row["attr"]] = row.get("value") or ""
+    return nodes
+
+
+def ebs_zones(attrs, cluster_settings):
+    """(the zone attribute, {zone: Rust nodes serving ebs there}, nodes
+    serving ebs with no zone)."""
+    attribute = zone_attribute(cluster_settings)
+    zones, unzoned = {}, 0
+    for node in by_node(attrs).values():
+        if node.get("oss_storage_ebs") != "true" or SENTINEL in node:
+            continue
+        zone = (node.get(attribute) or "").strip()
+        if zone:
+            zones[zone] = zones.get(zone, 0) + 1
+        else:
+            unzoned += 1
+    return attribute, zones, unzoned
+
+
+def ebs_refusals(attrs, cluster_settings):
+    """Why no ebs copy would open on the members, as the members judge it:
+    too few zones (zone_shortfall), or awareness naming another attribute
+    than `zone` (attribute_refusal)."""
+    why = []
+    attribute, zones, unzoned = ebs_zones(attrs, cluster_settings)
+    if len(zones) < EBS_ZONES:
+        none = f", {unzoned} with no zone" if unzoned else ""
+        why.append(f"an ebs index needs Rust nodes serving ebs in at least {EBS_ZONES} zones"
+                   f" (node attribute [{attribute}], set by [serverless.node.attributes] as {attribute}:<zone>);"
+                   f" found {len(zones)} [{', '.join(sorted(zones))}]{none}")
+    if attribute != "zone":
+        why.append("an ebs index's copies span the zones Rust members name in node attribute [zone],"
+                   f" but the cluster's awareness names [{attribute}]")
+    return why
+
+
+def ebs_fragile(attrs, cluster_settings):
+    """A warning when losing one zone would leave fewer than two members
+    in every other zone, so writes stop until it returns; None otherwise."""
+    _, zones, _ = ebs_zones(attrs, cluster_settings)
+    if len(zones) >= EBS_ZONES and not any(n >= 2 for n in zones.values()):
+        return (f"every zone holds one member serving ebs ({', '.join(sorted(zones))}): once the writer's zone is"
+                " lost, writes stop until it returns (two members in some zone keep them going, degraded)")
+    return None
+
+
 # Settings whose meaning the target would lose: the source is refused.
 REFUSED = {
     "index.sort.": "an index sort (the hybrid writer does not sort segments)",
@@ -60,11 +151,11 @@ def dynamic_objects(mapping, path="", off=False):
     return found
 
 
-def refusals(name, src, state, plugins, members, dynamic):
+def refusals(name, src, state, plugins, members, dynamic, storage="hybrid"):
     """Why `name` cannot be moved, in the order found; empty when it can.
     `src` is `GET /<name>?flat_settings=true`'s entry, `state` its cluster
     state metadata entry, `plugins` every node's plugin names, `members`
-    the nodes announcing `oss_storage_hybrid`."""
+    the nodes announcing `oss_storage_<storage>`."""
     why = []
     settings, mapping = src.get("settings", {}), src.get("mappings", {})
     if state.get("state") != "open":
@@ -73,7 +164,7 @@ def refusals(name, src, state, plugins, members, dynamic):
         why.append("a data stream backing index (move the data stream instead)")
     if str(settings.get("index.hidden", "false")).lower() == "true" or name.startswith("."):
         why.append("a hidden or system index")
-    if settings.get(MARKER) or settings.get("index.routing.allocation.require.oss_storage_ebs"):
+    if any(settings.get(m) for m in MARKERS.values()):
         why.append("already a serverless index")
     source = mapping.get("_source", {})
     if str(source.get("enabled", "true")).lower() == "false":
@@ -82,7 +173,7 @@ def refusals(name, src, state, plugins, members, dynamic):
         why.append("_source keeps only some fields, so a copy would lose the others")
     if dynamic is None and dynamic_objects(mapping):
         why.append("dynamic mapping at " + ", ".join(dynamic_objects(mapping))
-                   + " (new fields are not added to a hybrid mapping yet: pass --dynamic strict or false)")
+                   + f" (new fields are not added to a {storage} mapping yet: pass --dynamic strict or false)")
     for block in ("read", "metadata", "read_only", "read_only_allow_delete"):
         if str(settings.get(f"index.blocks.{block}", "false")).lower() == "true":
             why.append(f"index.blocks.{block} (the copy needs to read the source and set its write block)")
@@ -97,13 +188,17 @@ def refusals(name, src, state, plugins, members, dynamic):
     if "opensearch-security" in plugins:
         why.append("the security plugin is installed (not supported by this tool yet)")
     if not members:
-        why.append("no node announces oss_storage_hybrid (start a member with serverless.node.stock_storage)")
+        why.append(f"no node announces oss_storage_{storage} (start a member with serverless.node.stock_storage)")
     return why
 
 
-def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip, via="reindex", warm=False):
+def plan_refusals(src, dynamic, replace_source, snapshot_repo, stop_before_flip, via="reindex", warm=False,
+                  storage="hybrid"):
     """Why the run as asked cannot be done: refusals of the options, not of the index."""
     why = []
+    if storage == "ebs" and (via == "snapshot" or warm):
+        why.append("a snapshot restores only into a hybrid index: --storage ebs copies with --via reindex"
+                   " (no --warm, --delta or catch-up snapshots)")
     if via == "snapshot" and not snapshot_repo:
         why.append("--via snapshot restores from a snapshot: pass --snapshot-repo")
     if warm and via != "snapshot":
@@ -131,7 +226,7 @@ def templates_matching(name, composable, legacy):
     return found
 
 
-def target_body(src, state, src_name, src_uuid, dynamic, blocked):
+def target_body(src, state, src_name, src_uuid, dynamic, blocked, storage="hybrid"):
     """(the target's create body, the source settings it drops)."""
     settings = src.get("settings", {})
     kept = {k: v for k, v in settings.items() if starts(k, COPIED)}
@@ -140,20 +235,20 @@ def target_body(src, state, src_name, src_uuid, dynamic, blocked):
     kept.update({
         "index.number_of_shards": shards,
         "index.number_of_routing_shards": int(state.get("routing_num_shards", shards)),
-        **HYBRID,
+        **marked(storage),
     })
     mapping = json.loads(json.dumps(src.get("mappings", {})))
     if dynamic is not None:
         mapping["dynamic"] = dynamic
         strip_dynamic(mapping.get("properties") or {})
     meta = mapping.setdefault("_meta", {})
-    meta[META] = record(src_name, src_uuid, blocked)
+    meta[META] = record(src_name, src_uuid, blocked, storage)
     return {"settings": kept, "mappings": mapping}, dropped
 
 
-def record(src_name, src_uuid, blocked):
+def record(src_name, src_uuid, blocked, storage="hybrid"):
     """What the target's `_meta.serverless_switch` holds."""
-    return {"from": src_name, "from_uuid": src_uuid, "source_was_blocked": blocked}
+    return {"from": src_name, "from_uuid": src_uuid, "source_was_blocked": blocked, "storage": storage}
 
 
 def snapshot_name(src_name, src_uuid):
