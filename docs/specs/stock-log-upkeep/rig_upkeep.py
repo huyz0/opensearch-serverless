@@ -9,9 +9,10 @@ Needs a rig of 3 nodes that is up (`scripts/stock-rig/rig.py up --nodes 3`)
 and the node binary built with the `stock` feature. Two members share one fs
 bucket. Each round writes to one hybrid index through Java, then stops and
 starts both members; the lease must name an earlier process's epoch right
-after a restart, and none once the pass settles it (its first look is a
-minute after the start, a later one ten minutes after one that waited). The
-index must count every document at the end. The members are stopped at the
+after a restart, and at most the emptied highest once the pass settles them
+(its first look is a minute after the start, a later one ten minutes after
+one that waited). An idle restart after that must not number epochs below
+the highest used, and the index must count every document at the end. The members are stopped at the
 end; `rig.py down` stops the rest.
 """
 import argparse
@@ -85,10 +86,22 @@ def run(binary, restarts, log_dir):
     if most < 2:
         fail("no restart left an earlier process's epoch in a lease")
     start = time.monotonic()
-    wait("each lease naming its process's epochs only",
+    wait("each lease naming one epoch at most, the emptied highest",
          lambda: all(len(epochs(root, name)) <= 1 for name in MEMBERS), 15 * 60)
     step(f"settled {int(time.monotonic() - start)} s after the last restart: "
          f"{ {name: epochs(root, name) for name in MEMBERS} }")
+    highest = {name: max(epochs(root, name), default=0) for name in MEMBERS}
+    for m in members.values():
+        m.stop()
+    wait("both members gone", lambda: not any(n in nodes() for n in MEMBERS), 60)
+    for name, p in MEMBERS.items():
+        members[name] = Member(binary, name, p, root, log_dir)
+    wait("both members back", lambda: all(n in nodes() for n in MEMBERS), 60)
+    time.sleep(90)
+    again = {name: epochs(root, name) for name in MEMBERS}
+    if any(max(again[n], default=0) < highest[n] for n in MEMBERS):
+        fail(f"epoch numbering went back: {highest} then {again}")
+    step(f"restarted idle: leases name {again}, never below {highest}")
     count = call("GET", f"/{INDEX}/_count")
     if count.get("count") != total:
         fail(f"{INDEX} counts {count}, wrote {total}")

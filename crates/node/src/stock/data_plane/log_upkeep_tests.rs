@@ -39,19 +39,11 @@ fn upkeep(bucket: &Bucket, state: Option<ClusterState>, holding: bool) -> LogUpk
     )
 }
 
-/// The epochs member-1's lease register names below the second process's.
-fn earlier_named(bucket: &Bucket) -> usize {
-    let lease = bucket.membership.read("member-1").unwrap().unwrap();
-    let first = i64::try_from(bucket.first_epoch).unwrap();
-    lease.node_log.iter().filter(|e| e.epoch < first).count()
-}
-
-/// Whether slot 0 of each inherited epoch is still in the log.
-fn first_slots(bucket: &Bucket, epochs: &[i64]) -> Vec<bool> {
-    epochs
-        .iter()
-        .map(|&e| {
-            let key = bucket.log.key(u64::try_from(e).unwrap(), 0).unwrap();
+/// Whether each slot `from..to` of `epoch` is in the log.
+fn slots(bucket: &Bucket, epoch: i64, from: u64, to: u64) -> Vec<bool> {
+    (from..to)
+        .map(|slot| {
+            let key = bucket.log.key(u64::try_from(epoch).unwrap(), slot).unwrap();
             bucket.store.head(&key).unwrap().is_some()
         })
         .collect()
@@ -62,32 +54,67 @@ fn published_epochs_leave_the_lease_then_their_slots_go() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let (_old, back) = restarted(&store, true);
     let bucket = &back._bucket;
-    let inherited: Vec<i64> = bucket.keeper.inherited().iter().map(|e| e.epoch).collect();
-    assert!(
-        !inherited.is_empty(),
-        "the first process's epoch is inherited"
-    );
+    let inherited = bucket.keeper.inherited();
+    let [earlier] = inherited.as_slice() else {
+        panic!("the first process's one epoch is inherited: {inherited:?}");
+    };
     let pass = upkeep(bucket, Some(hybrid()), true);
     let now = Instant::now();
     pass.tick(now);
-    assert!(
-        bucket.keeper.inherited().is_empty(),
-        "dropped from later leases"
+    let left = bucket.keeper.inherited();
+    let [marker] = left.as_slice() else {
+        panic!("only the emptied epoch is named: {left:?}");
+    };
+    assert_eq!(marker.epoch, earlier.epoch, "the highest stays named");
+    assert_eq!(marker.trim, marker.landed);
+    let (from, to) = (
+        u64::try_from(earlier.trim).unwrap(),
+        u64::try_from(marker.trim).unwrap(),
     );
-    assert_eq!(first_slots(bucket, &inherited), vec![true; inherited.len()]);
+    assert!(to > from, "at least the fence");
+    assert!(slots(bucket, earlier.epoch, from, to).iter().all(|&s| s));
     pass.tick(now);
-    assert_eq!(
-        first_slots(bucket, &inherited),
-        vec![true; inherited.len()],
+    assert!(
+        slots(bucket, earlier.epoch, from, to).iter().all(|&s| s),
         "kept until a lease without them lands"
     );
     bucket.keeper.renew(&bucket.committer).unwrap();
-    assert_eq!(earlier_named(bucket), 0);
+    let lease = bucket.membership.read("member-1").unwrap().unwrap();
+    assert!(lease.node_log.contains(marker));
+    assert!(!lease.node_log.contains(earlier));
     pass.tick(now);
-    assert_eq!(
-        first_slots(bucket, &inherited),
-        vec![false; inherited.len()]
+    assert!(
+        slots(bucket, earlier.epoch, from, to + 1)
+            .iter()
+            .all(|&s| !s),
+        "the trim point through the fence, and nothing past it"
     );
+    pass.tick(now + Duration::from_secs(3 * 3600));
+    assert_eq!(
+        bucket.keeper.inherited(),
+        [*marker],
+        "the emptied epoch is not judged"
+    );
+}
+
+#[test]
+fn a_later_process_numbers_its_epochs_above_every_earlier_one() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let (_old, back) = restarted(&store, true);
+    let earlier = back._bucket.keeper.inherited()[0].epoch;
+    let pass = upkeep(&back._bucket, Some(hybrid()), true);
+    pass.tick(Instant::now());
+    back._bucket.keeper.renew(&back._bucket.committer).unwrap();
+    pass.tick(Instant::now());
+    // The second process wrote nothing: its lease names only the emptied
+    // epoch, and the third numbers above it.
+    let third = member_as(&store, "member-1", "process-3");
+    assert!(i64::try_from(third._bucket.first_epoch).unwrap() > earlier);
+    let pass = upkeep(&third._bucket, Some(hybrid()), true);
+    pass.tick(Instant::now());
+    let named = third._bucket.keeper.inherited();
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].epoch, earlier, "judged once, still the highest");
 }
 
 #[test]
@@ -123,7 +150,9 @@ fn an_unpublished_write_keeps_the_epochs_until_taken_and_published() {
     let bucket = &back._bucket;
     let pass = upkeep(bucket, Some(state), true);
     pass.tick(Instant::now());
-    assert!(bucket.keeper.inherited().is_empty());
+    let left = bucket.keeper.inherited();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].trim, left[0].landed, "only the emptied epoch");
 }
 
 #[test]

@@ -55,6 +55,9 @@ struct Upkeep {
     due: Option<Instant>,
     wait: Option<Duration>,
     owed: Option<Owed>,
+    /// The emptied epoch this process left named so numbering stays above
+    /// it: not judged again.
+    marker: Option<NodeLogEpoch>,
 }
 
 /// The pass: its reads and the member's lease keeper.
@@ -134,7 +137,8 @@ impl LogUpkeep {
             return;
         }
         let inherited = self.keeper.inherited();
-        if inherited.is_empty() || upkeep.due.is_some_and(|due| now < due) {
+        let only_marker = upkeep.marker.is_some_and(|m| inherited == [m]);
+        if inherited.is_empty() || only_marker || upkeep.due.is_some_and(|due| now < due) {
             return;
         }
         if inherited.len() >= WARN_EPOCHS {
@@ -146,7 +150,9 @@ impl LogUpkeep {
         let gone = |uuid: &str| deleted(&state, uuid);
         match self.judge(&inherited, &gone) {
             Ok(Some(ranges)) => {
-                let after = self.keeper.forget_inherited(&inherited);
+                let marker = emptied(&ranges);
+                let after = self.keeper.forget_inherited(&inherited, marker);
+                upkeep.marker = marker;
                 upkeep.owed = Some(Owed { after, ranges });
                 upkeep.due = None;
                 upkeep.wait = None;
@@ -226,6 +232,21 @@ impl LogUpkeep {
         }
         None
     }
+}
+
+/// The highest of the epochs whose slots `ranges` are, named with nothing
+/// left in it: from past the last slot deleted. The next process numbers
+/// its epochs above the highest its lease names, so dropping them all would
+/// let it reuse a number whose slots a fence or a slot below the trim point
+/// still holds.
+fn emptied(ranges: &[Range]) -> Option<NodeLogEpoch> {
+    let &(epoch, _, to) = ranges.iter().max_by_key(|r| r.0)?;
+    let past = i64::try_from(to).unwrap_or(i64::MAX);
+    Some(NodeLogEpoch {
+        epoch: i64::try_from(epoch).unwrap_or(i64::MAX),
+        trim: past,
+        landed: past,
+    })
 }
 
 /// This member's earlier processes' epochs, fenced.
