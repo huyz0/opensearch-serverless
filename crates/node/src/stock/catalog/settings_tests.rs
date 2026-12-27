@@ -207,6 +207,13 @@ fn a_create_splits_its_settings_for_the_manager_and_the_bucket() {
             super::marker::RECORD_KEY.to_owned()
         ))
     );
+    assert_eq!(
+        create_settings(&pairs(&[(super::marker::RELEASE_MARK, "u:r")]), "i"),
+        Err(MarkerError::MarkerInCreate(
+            super::marker::RELEASE_MARK.to_owned()
+        )),
+        "only a release marks an index"
+    );
     let stock = create_settings(&pairs(&[("index.number_of_shards", "3")]), "i").unwrap();
     assert_eq!(stock.storage, None);
     assert_eq!(stock.stock, pairs(&[("index.number_of_shards", "3")]));
