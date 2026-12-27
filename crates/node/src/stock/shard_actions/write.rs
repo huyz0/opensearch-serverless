@@ -21,7 +21,7 @@ use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::actions::write::{BulkOperation, BulkOutcome, UNASSIGNED_SEQ_NO};
 use oss_transport::exception::RemoteException;
-use oss_transport::server::{Handler, Request};
+use oss_transport::server::{Defer, Handler, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::grow::{self, Answer, Grow};
@@ -98,6 +98,7 @@ impl Handler for Primary {
 /// or term to check. It does not send on: a copy then not held or not
 /// primary is refused with `NodeClosedException`, which the coordinator
 /// retries on its next state, routed wherever that puts the primary.
+#[derive(Clone)]
 pub(super) struct Reroute {
     shards: Arc<dyn Shards>,
     member: Member,
@@ -111,6 +112,27 @@ impl Reroute {
 
 impl Handler for Reroute {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        self.serve(request, out, None)
+    }
+
+    fn handle_or_defer(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        mut defer: Defer<'_>,
+    ) -> Result<(), RemoteException> {
+        self.serve(request, out, Some(&mut defer))
+    }
+}
+
+impl Reroute {
+    /// Applies the hop, or parks it while it waits when `defer` is given.
+    fn serve(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        defer: Option<&mut Defer<'_>>,
+    ) -> Result<(), RemoteException> {
         let mut input = Input::new(request.message);
         let bulk = BulkShardRequest::read(&mut input).map_err(|e| refuse::malformed(&e))?;
         input
@@ -119,6 +141,12 @@ impl Handler for Reroute {
         let shard = shard_of(&bulk)?;
         let until = hop::deadline(&bulk.header.timeout);
         let hop = self.member.hop.as_deref();
+        let waiting = (self.shards.as_ref(), &shard, &bulk.header, until);
+        if let (Some(hop), Some(defer)) = (hop, defer)
+            && hop.park(waiting, request, defer, || Arc::new(self.clone()))
+        {
+            return Ok(());
+        }
         hop::primary_held((self.shards.as_ref(), hop), &shard, &bulk.header, until)?;
         let grow = self.member.grow.as_deref();
         let response = apply((self.shards.as_ref(), grow), &shard, &bulk, until)?;
