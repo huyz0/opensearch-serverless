@@ -13,6 +13,16 @@ use super::parse::refuse;
 /// Times one alias is swapped again when another writer moved it first.
 const ATTEMPTS: usize = 4;
 
+/// What a cutover did.
+#[derive(Debug, Default)]
+pub struct CutOver {
+    /// The aliases moved, in the hint's order.
+    pub moved: Vec<String>,
+    /// The first alias that could not be moved, and why; the aliases after
+    /// it were not tried.
+    pub failed: Option<(String, String)>,
+}
+
 /// What a cutover reads of an index's descriptor.
 pub struct IndexMeta {
     /// The mapping, as the descriptor holds it.
@@ -55,32 +65,33 @@ impl AliasService {
 
     /// Makes every alias that names `source` name `target` instead, the
     /// write index moving with it: one swap an alias, so no read through one
-    /// alias ever sees both indices or neither. The aliases moved, in the
-    /// order of `aliased_by`.
+    /// alias ever sees both indices or neither. It stops at the first alias
+    /// it cannot move; the caller decides what the aliases already moved
+    /// mean.
     ///
     /// # Errors
     ///
-    /// The reason an alias could not be moved; the aliases before it were.
+    /// The target holds the metadata block: no alias was tried.
     pub fn cut_over(
         &self,
         source: &str,
         target: &str,
         aliased_by: &[String],
-    ) -> Result<Vec<String>, String> {
-        // ALLOC: one name a moved alias, bounded by the hint.
-        let mut moved = Vec::new();
+    ) -> Result<CutOver, String> {
+        self.unblocked(&[target]).map_err(reason)?;
+        let mut done = CutOver::default();
         for alias in aliased_by {
-            let swapped = self
-                .mutate_unreserved(|m| {
-                    self.unblocked(&[target])?;
-                    swap_member(m, alias, source, target)
-                })
-                .map_err(reason)?;
-            if swapped {
-                moved.push(alias.clone());
+            match self.mutate_unreserved(|m| swap_member(m, alias, source, target)) {
+                // ALLOC: one name a moved alias, bounded by the hint.
+                Ok(true) => done.moved.push(alias.clone()),
+                Ok(false) => {}
+                Err(e) => {
+                    done.failed = Some((alias.clone(), reason(e)));
+                    break;
+                }
             }
         }
-        Ok(moved)
+        Ok(done)
     }
 }
 
@@ -115,11 +126,22 @@ fn swap_member(
         if before.write_member.as_deref() == Some(source) {
             after.write_member = Some(Cow::Owned(target.to_owned()));
         }
-        if m.update_alias(&before, &after, at.generation)
-            .map_err(failed)?
-            .is_some()
-        {
-            return Ok(true);
+        match m.update_alias(&before, &after, at.generation) {
+            Ok(Some(_)) => return Ok(true),
+            Ok(None) => {}
+            // The swap may have been published before a later step (a hint)
+            // failed: the alias as it reads now decides.
+            Err(e) => {
+                return match m.resolve_for_mutation(alias) {
+                    Ok(Some(now))
+                        if now.alias.indices.iter().any(|i| i == target)
+                            && !now.alias.indices.iter().any(|i| i == source) =>
+                    {
+                        Ok(true)
+                    }
+                    _ => Err(failed(e)),
+                };
+            }
         }
     }
     Err(refuse(

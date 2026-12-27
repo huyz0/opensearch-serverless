@@ -333,8 +333,8 @@ pub enum Fenced {
 
 impl WriterRole {
     /// Holds `converged`'s writes, reads the rest of its tail into `sink`,
-    /// and runs `cutover` (lent the sink) while they are held, all within
-    /// `hold`; then sets `guard` on the source and lets the writes go, so the
+    /// and runs `cutover` (lent the sink) while they are held, all before
+    /// `deadline`; then sets `guard` on the source and lets the writes go, so the
     /// held writes, and later ones, go where the subset rule sends them.
     ///
     /// The guard covers the whole index on this node: a caller fences every
@@ -353,7 +353,7 @@ impl WriterRole {
         job: &ShardJob<'_>,
         sink: &mut dyn Sink,
         converged: &mut Converged,
-        hold: Duration,
+        deadline: std::time::Instant,
         guard: &Arc<Guard>,
         cutover: &mut dyn FnMut(&mut dyn Sink) -> Result<(), String>,
     ) -> Result<Fenced, String> {
@@ -365,14 +365,14 @@ impl WriterRole {
         // The slot's lock is let go so the tail read and the target's writes
         // (perhaps to a shard on this node) can run; the pipeline stays quiet.
         drop(held);
-        sink.set_deadline(holding.checked_add(hold));
+        sink.set_deadline(Some(deadline));
         let last = self.migrate_tail_round(job, sink, converged);
         sink.set_deadline(None);
         let last = match last {
             Err(e) if e == PAST_DEADLINE => None,
             other => Some(other?),
         };
-        let Some(last) = last.filter(|_| holding.elapsed() < hold) else {
+        let Some(last) = last.filter(|_| std::time::Instant::now() < deadline) else {
             drop(quiet);
             return Ok(Fenced::TooLong);
         };

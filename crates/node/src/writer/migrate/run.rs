@@ -1,10 +1,11 @@
-//! One migration run on the node that writes every source shard (slice 1):
-//! each shard converges, the run waits for its signal, then every shard is
-//! fenced together around one cutover, and the pins are let go.
+//! One migration run on the node that writes every source shard: each shard
+//! converges, the run waits for its signal, catches every shard up again,
+//! then fences them all together around one cutover, and the pins are let
+//! go.
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oss_writer::bulk::IndexInfo;
 
@@ -17,6 +18,10 @@ use super::subset::{Kind, Subset};
 /// The error a nested fence returns when a shard inside it held too long:
 /// the whole fence is tried again.
 const HELD_TOO_LONG: &str = "a shard of the fence held its writes too long";
+
+/// The error the innermost fence returns when the run was cancelled while
+/// every shard was held: nothing is cut over.
+const CANCELLED: &str = "the migration was cancelled during its fence";
 
 /// What a run is asked to do.
 pub struct RunPlan<'a> {
@@ -58,15 +63,25 @@ pub trait RunHooks {
     /// Whether the run was cancelled.
     fn cancelled(&self) -> bool;
 
+    /// Waits until this node may copy one more source shard, and holds that
+    /// leave until `copied` is called; `false` when cancelled meanwhile.
+    fn may_copy(&self) -> bool {
+        true
+    }
+
+    /// The shard `may_copy` let start has converged or failed.
+    fn copied(&self) {}
+
     /// Whether the run may go on to its fence: its signal arrived, or it
     /// waits for none.
     fn may_fence(&self) -> bool;
 
     /// Moves the aliases to the target, while every source shard is held.
+    /// Once any alias moved it must answer `Ok`, so the source is guarded.
     ///
     /// # Errors
     ///
-    /// The change was refused: nothing is cut over.
+    /// No alias could be moved: nothing is cut over.
     fn cutover(&self) -> Result<(), String>;
 }
 
@@ -82,6 +97,15 @@ pub enum Ran {
     },
     /// Cancelled before its fence.
     Cancelled,
+}
+
+/// Tells the hooks a shard's copy ended when dropped, a panic included.
+struct Copied<'a>(&'a dyn RunHooks);
+
+impl Drop for Copied<'_> {
+    fn drop(&mut self) {
+        self.0.copied();
+    }
 }
 
 /// How often a run waiting for its signal looks again.
@@ -119,7 +143,11 @@ impl WriterRole {
             .collect();
         // ALLOC: one converged shard a source shard.
         let mut converged: Vec<Converged> = Vec::with_capacity(jobs.len());
-        let ran = self.converge_and_fence(plan, &jobs, sink, hooks, &mut converged);
+        // A panic still lets go of the pins taken so far.
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.converge_and_fence(plan, &jobs, sink, hooks, &mut converged)
+        }))
+        .unwrap_or_else(|_| Err("the migration panicked".to_owned()));
         for c in &converged {
             self.migrate_unpin(c);
         }
@@ -135,10 +163,13 @@ impl WriterRole {
         converged: &mut Vec<Converged>,
     ) -> Result<Ran, String> {
         for job in jobs {
-            if hooks.cancelled() {
+            if hooks.cancelled() || !hooks.may_copy() {
                 return Ok(Ran::Cancelled);
             }
-            converged.push(self.migrate_converge(job, sink)?);
+            let done = Copied(hooks);
+            let one = self.migrate_converge(job, sink);
+            drop(done);
+            converged.push(one?);
         }
         let totals = |converged: &[Converged]| {
             converged.iter().fold((0u64, 0u64), |(c, t), s| {
@@ -167,10 +198,19 @@ impl WriterRole {
             if hooks.cancelled() {
                 return Ok(Ran::Cancelled);
             }
-            match self.fence_from(0, plan, jobs, sink, converged, &guard, hooks) {
+            // The shards converged one after another, and a fence that held
+            // too long read none of its tail: each catches up first.
+            self.catch_up(plan, jobs, sink, converged)?;
+            // One deadline for every shard's hold, the cutover's check
+            // included, taken before the first shard is held.
+            let deadline = Instant::now()
+                .checked_add(plan.hold)
+                .unwrap_or_else(Instant::now);
+            match self.fence_from(0, jobs, sink, converged, &guard, hooks, deadline) {
                 Ok(Fenced::CutOver { .. }) => break,
                 Ok(Fenced::TooLong) => {}
                 Err(e) if e == HELD_TOO_LONG => {}
+                Err(e) if e == CANCELLED => return Ok(Ran::Cancelled),
                 Err(e) => return Err(e),
             }
             tries = tries.saturating_add(1);
@@ -186,18 +226,40 @@ impl WriterRole {
         Ok(Ran::CutOver { copied, tail })
     }
 
-    /// Fences shard `at` and, inside its hold, the shards after it; the
-    /// last one's cutover moves the aliases.
+    /// Tail rounds on every shard until each read at most the converged
+    /// count in a round, at most the plan's rounds.
+    fn catch_up(
+        &self,
+        plan: &RunPlan<'_>,
+        jobs: &[ShardJob<'_>],
+        sink: &mut dyn Sink,
+        converged: &mut [Converged],
+    ) -> Result<(), String> {
+        let (enough, rounds) = plan.converge;
+        for _ in 0..rounds.max(1) {
+            let mut most = 0u64;
+            for (job, shard) in jobs.iter().zip(converged.iter_mut()) {
+                most = most.max(self.migrate_tail_round(job, sink, shard)?);
+            }
+            if most <= enough {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fences shard `at` and, inside its hold, the shards after it, all by
+    /// `deadline`; the last one's cutover moves the aliases.
     #[allow(clippy::too_many_arguments)]
     fn fence_from(
         &self,
         at: usize,
-        plan: &RunPlan<'_>,
         jobs: &[ShardJob<'_>],
         sink: &mut dyn Sink,
         converged: &mut [Converged],
         guard: &Arc<Guard>,
         hooks: &dyn RunHooks,
+        deadline: Instant,
     ) -> Result<Fenced, String> {
         let (Some(job), Some((here, rest))) = (jobs.get(at), converged.split_first_mut()) else {
             return Err("a migration has no shard to fence".to_owned());
@@ -205,13 +267,19 @@ impl WriterRole {
         // The fence lends its sink to the cutover, for the inner fences.
         let mut inner = |sink: &mut dyn Sink| -> Result<(), String> {
             if rest.is_empty() {
+                // The last point a cancel stops the run: every shard is held
+                // and nothing moved yet.
+                if hooks.cancelled() {
+                    return Err(CANCELLED.to_owned());
+                }
                 return hooks.cutover();
             }
-            match self.fence_from(at.saturating_add(1), plan, jobs, sink, rest, guard, hooks)? {
+            let next = at.saturating_add(1);
+            match self.fence_from(next, jobs, sink, rest, guard, hooks, deadline)? {
                 Fenced::CutOver { .. } => Ok(()),
                 Fenced::TooLong => Err(HELD_TOO_LONG.to_owned()),
             }
         };
-        self.migrate_fence(job, sink, here, plan.hold, guard, &mut inner)
+        self.migrate_fence(job, sink, here, deadline, guard, &mut inner)
     }
 }

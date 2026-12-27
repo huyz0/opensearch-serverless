@@ -251,3 +251,96 @@ fn a_run_waits_for_its_signal_and_a_cancel_leaves_the_source_as_it_was() {
     assert_eq!(count(&node, "dst", "{}"), 31);
     assert_eq!(alias_members(&node), ["dst"]);
 }
+
+/// The members of alias `name`, and its write index.
+fn alias_of(node: &Node, name: &str) -> (Vec<String>, Option<String>) {
+    let r = call(node, "GET", &format!("/_alias/{name}"), None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    let body = json(&r);
+    let mut members: Vec<String> = body.as_object().expect("object").keys().cloned().collect();
+    members.sort();
+    let write = members
+        .iter()
+        .find(|m| body[m.as_str()]["aliases"][name]["is_write_index"] == true)
+        .cloned();
+    (members, write)
+}
+
+#[test]
+fn the_cutover_moves_every_alias_and_its_write_index() {
+    let dir = TempDir::new("migration-aliases");
+    let node = boot(dir.path());
+    indices(&node);
+    assert_eq!(call(&node, "PUT", "/old", None).status, 200);
+    let actions = r#"{"actions":[
+        {"add":{"index":"old","alias":"both"}},
+        {"add":{"index":"src","alias":"both","is_write_index":true}},
+        {"add":{"index":"src","alias":"already"}},
+        {"add":{"index":"dst","alias":"already"}}]}"#;
+    let r = call(&node, "POST", "/_aliases", Some(actions));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let body = r#"{"source":"src","target":"dst"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/all", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let record = wait_for(&node, "all", "cut_over");
+    assert!(record.get("reason").is_none(), "{record}");
+    assert_eq!(alias_members(&node), ["dst"]);
+    assert_eq!(
+        alias_of(&node, "both"),
+        (
+            vec!["dst".to_owned(), "old".to_owned()],
+            Some("dst".to_owned())
+        )
+    );
+    assert_eq!(alias_of(&node, "already").0, ["dst"]);
+}
+
+#[test]
+fn a_start_is_refused_past_the_running_limit_or_on_an_index_already_migrating() {
+    let dir = TempDir::new("migration-limits");
+    let node = boot(dir.path());
+    indices(&node);
+    for index in ["src2", "dst2"] {
+        assert_eq!(call(&node, "PUT", &format!("/{index}"), None).status, 200);
+    }
+    let held = r#"{"source":"src","target":"dst","wait_for_signal":"go"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/one", Some(held));
+    assert_eq!(r.status, 200, "{}", r.text());
+    // The same source, or its target as a source, under another id.
+    for body in [
+        r#"{"source":"src","target":"dst2"}"#,
+        r#"{"source":"dst","target":"dst2"}"#,
+    ] {
+        let r = call(&node, "POST", "/_serverless/migrations/two", Some(body));
+        // 409 while the first run is reserved, 400 once its shards are
+        // counted as migrating: either refuses before writing.
+        assert!(matches!(r.status, 400 | 409), "{body}: {}", r.text());
+        assert!(r.text().contains("migrat"), "{body}: {}", r.text());
+        let read = call(&node, "GET", "/_serverless/migrations/two", None);
+        assert_eq!(read.status, 404, "{}", read.text());
+    }
+    let limit = r#"{"persistent":{"serverless.migration.max_running":1}}"#;
+    let r = call(&node, "PUT", "/_cluster/settings", Some(limit));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let other = r#"{"source":"src2","target":"dst2"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/three", Some(other));
+    assert_eq!(r.status, 429, "{}", r.text());
+    let wrong = call(
+        &node,
+        "POST",
+        "/_serverless/migrations/one/_signal/stop",
+        None,
+    );
+    assert_eq!(wrong.status, 400, "{}", wrong.text());
+    let go = call(
+        &node,
+        "POST",
+        "/_serverless/migrations/one/_signal/go",
+        None,
+    );
+    assert_eq!(go.status, 200, "{}", go.text());
+    wait_for(&node, "one", "cut_over");
+    let r = call(&node, "POST", "/_serverless/migrations/three", Some(other));
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for(&node, "three", "cut_over");
+}

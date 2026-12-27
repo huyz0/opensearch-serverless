@@ -1,5 +1,5 @@
 //! What `POST /_serverless/migrations/{id}` asks for, checked before
-//! anything is written (docs/specs/index-migration AC-1).
+//! anything is written.
 
 use std::collections::HashMap;
 
@@ -18,6 +18,7 @@ pub(super) const MAX_ID_BYTES: usize = 128;
 pub(super) struct Start {
     pub source: IndexInfo,
     pub target: String,
+    pub target_uuid: String,
     pub query: Option<Json>,
     pub subset: Option<Subset>,
     pub kinds: HashMap<String, Kind>,
@@ -105,7 +106,10 @@ pub(super) fn check(
         ));
     }
     let wait_for_signal = text(&body, "wait_for_signal")?.map(str::to_owned);
-    let query = body.get("query").cloned();
+    if let Some(signal) = &wait_for_signal {
+        check_id(signal).map_err(|e| format!("[wait_for_signal]: {e}"))?;
+    }
+    let query = body.get("query").filter(|q| **q != Json::Null).cloned();
     let (subset, kinds) = match &query {
         None => (None, HashMap::new()),
         Some(q) => {
@@ -123,6 +127,7 @@ pub(super) fn check(
     Ok(Start {
         source,
         target: target.to_owned(),
+        target_uuid: target_info.uuid,
         query,
         subset,
         kinds,
@@ -130,7 +135,7 @@ pub(super) fn check(
     })
 }
 
-/// Refuses a source slice 1 cannot copy: one on the quorum log, with units,
+/// Refuses a source a migration cannot copy yet: one on the quorum log, with units,
 /// or with a shard another node writes.
 fn check_source(role: &WriterRole, source: &IndexInfo) -> Result<(), String> {
     if source.quorum_logged || !source.caps.segments_in_bucket {

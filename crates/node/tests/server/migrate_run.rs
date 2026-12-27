@@ -1,6 +1,7 @@
-//! docs/specs/index-migration AC-2, AC-3, AC-4 and AC-8 on one writer: a
-//! whole run of a three-shard source, every shard fenced around one
-//! cutover.
+//! docs/specs/index-migration on one writer: a whole run of a quiet
+//! three-shard source, every shard fenced around one cutover, a refused
+//! cutover, a cancel while waiting for a signal and while every shard is
+//! held, and a fence past its hold.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -19,7 +20,13 @@ struct Hooks<'a> {
     cutovers: Cell<u32>,
     caught_up: RefCell<Option<(u64, u64)>>,
     cancel: Cell<bool>,
+    /// The call of `cancelled` from which it answers true, counted from 1.
+    cancel_from: Cell<u32>,
+    asked: Cell<u32>,
+    cancel_when_caught_up: Cell<bool>,
     signal: Cell<bool>,
+    /// Copies let start, and copies ended.
+    copies: Cell<(u32, u32)>,
     on_cutover: &'a dyn Fn() -> Result<(), String>,
 }
 
@@ -29,7 +36,11 @@ impl<'a> Hooks<'a> {
             cutovers: Cell::new(0),
             caught_up: RefCell::new(None),
             cancel: Cell::new(false),
+            cancel_from: Cell::new(u32::MAX),
+            asked: Cell::new(0),
+            cancel_when_caught_up: Cell::new(false),
             signal: Cell::new(true),
+            copies: Cell::new((0, 0)),
             on_cutover,
         }
     }
@@ -38,11 +49,27 @@ impl<'a> Hooks<'a> {
 impl RunHooks for Hooks<'_> {
     fn caught_up(&self, copied: u64, tail: u64) -> Result<(), String> {
         *self.caught_up.borrow_mut() = Some((copied, tail));
+        if self.cancel_when_caught_up.get() {
+            self.cancel.set(true);
+        }
         Ok(())
     }
 
     fn cancelled(&self) -> bool {
-        self.cancel.get()
+        self.asked.set(self.asked.get().saturating_add(1));
+        self.cancel.get() || self.asked.get() >= self.cancel_from.get()
+    }
+
+    fn may_copy(&self) -> bool {
+        let (started, ended) = self.copies.get();
+        assert_eq!(started, ended, "one shard copied at a time");
+        self.copies.set((started.saturating_add(1), ended));
+        true
+    }
+
+    fn copied(&self) {
+        let (started, ended) = self.copies.get();
+        self.copies.set((started, ended.saturating_add(1)));
     }
 
     fn may_fence(&self) -> bool {
@@ -114,6 +141,7 @@ fn a_subset_run_fences_every_shard_around_one_cutover() {
         )
         .expect("runs");
     assert_eq!(hooks.cutovers.get(), 1, "one cutover for the three shards");
+    assert_eq!(hooks.copies.get(), (3, 3), "each copy let start and ended");
     assert!(matches!(ran, Ran::CutOver { copied: 30, .. }), "{ran:?}");
     assert_eq!(*hooks.caught_up.borrow(), Some((30, 0)));
     for n in 0..30 {
@@ -162,9 +190,9 @@ fn a_run_cancelled_before_its_fence_cuts_nothing_over() {
     let mut sink = RoleSink::new(&role, &mut ids);
     let ok = || Ok(());
     let hooks = Hooks::new(&ok);
-    // Waits for a signal that never comes, until cancelled.
+    // Waits for a signal that never comes, until cancelled once caught up.
     hooks.signal.set(false);
-    hooks.cancel.set(true);
+    hooks.cancel_when_caught_up.set(true);
     let ran = role
         .migrate_run(
             &plan(&src, None, &kinds, Duration::from_secs(30)),
@@ -173,6 +201,10 @@ fn a_run_cancelled_before_its_fence_cuts_nothing_over() {
         )
         .expect("runs");
     assert_eq!(ran, Ran::Cancelled);
+    assert!(
+        hooks.caught_up.borrow().is_some(),
+        "cancelled while waiting"
+    );
     assert_eq!(hooks.cutovers.get(), 0);
     assert!(!role.migration_holds("src3-uuid"));
 }
@@ -198,4 +230,32 @@ fn a_fence_too_long_on_every_try_fails_the_run() {
         Some(A),
         "the source is untouched"
     );
+}
+
+#[test]
+fn a_cancel_while_every_shard_is_held_cuts_nothing_over() {
+    let role = role();
+    load(&role);
+    let src = info("src3");
+    let kinds = kinds();
+    let mut ids = IdGenerator::new(0, [0; 6]);
+    let mut sink = RoleSink::new(&role, &mut ids);
+    let ok = || Ok(());
+    let hooks = Hooks::new(&ok);
+    // Asked before each of the three converges, before the fence, then by
+    // the innermost fence: the fifth call is inside every hold.
+    hooks.cancel_from.set(5);
+    let ran = role
+        .migrate_run(
+            &plan(&src, None, &kinds, Duration::from_secs(30)),
+            &mut sink,
+            &hooks,
+        )
+        .expect("runs");
+    assert_eq!(ran, Ran::Cancelled);
+    assert_eq!(hooks.asked.get(), 5, "cancelled at the innermost fence");
+    assert_eq!(hooks.cutovers.get(), 0);
+    assert!(!role.migration_holds("src3-uuid"), "no guard");
+    assert_eq!(bulk(&role, &[op_in("src3", OpKind::Index, "e1", A)]), [201]);
+    assert_eq!(tenant(&role, "src3", "e1").as_deref(), Some(A));
 }

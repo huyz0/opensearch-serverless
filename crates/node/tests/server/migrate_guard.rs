@@ -243,7 +243,7 @@ fn subset_guard_routes(depth: usize) {
             &job,
             &mut sink,
             &mut converged,
-            Duration::from_secs(30),
+            after(Duration::from_secs(30)),
             &guard,
             &mut |_| {
                 let writer = Arc::clone(&role);
@@ -332,7 +332,7 @@ fn a_whole_index_guard_sends_every_write_to_the_target() {
             &job,
             &mut sink,
             &mut converged,
-            Duration::from_secs(30),
+            after(Duration::from_secs(30)),
             &guard(None),
             &mut |_| Ok(()),
         )
@@ -369,7 +369,7 @@ fn a_fence_past_its_hold_cuts_nothing_over() {
             &job,
             &mut sink,
             &mut converged,
-            Duration::ZERO,
+            after(Duration::ZERO),
             &guard(Some(subset.clone())),
             &mut |_| {
                 cut = true;
@@ -407,7 +407,7 @@ fn a_fence_refuses_once_the_lease_lapsed() {
         &job,
         &mut sink,
         &mut converged,
-        Duration::from_secs(30),
+        after(Duration::from_secs(30)),
         &guard(Some(subset.clone())),
         &mut |_| {
             cut = true;
@@ -444,4 +444,9 @@ fn a_migrating_index_stays_held_until_the_migration_lets_go() {
     role.migrate_unpin(&converged);
     drop(converged);
     assert!(!role.migration_holds(&src.uuid));
+}
+
+/// The instant `d` from now.
+fn after(d: Duration) -> std::time::Instant {
+    std::time::Instant::now().checked_add(d).expect("in range")
 }

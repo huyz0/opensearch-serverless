@@ -12,7 +12,7 @@ mod start;
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
 use oss_blob::BlobStore;
 use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
@@ -25,7 +25,7 @@ use crate::writer::WriterRole;
 use crate::writer::migrate::record::{self, Phase, Record};
 use crate::writer::migrate::settings::MAX_RUNNING;
 
-use runner::{Control, Job, Tuning};
+use runner::{Control, Job, Leave, Running, Tuning};
 
 /// The most bytes of a start body.
 const MAX_BODY_BYTES: usize = 64 << 10;
@@ -39,7 +39,9 @@ pub(crate) struct MigrationService {
     node: String,
     cluster: ClusterFeed,
     /// The migrations running here, by id.
-    running: Arc<Mutex<HashMap<String, Arc<Control>>>>,
+    running: Running,
+    /// The source shards being copied here now, across migrations.
+    copies: Arc<runner::Copies>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -85,18 +87,43 @@ impl MigrationService {
         self.cluster.read().map_err(unavailable)?;
         let values = self.cluster.live().current();
         let max = MAX_RUNNING.get(&*values).unwrap_or(MAX_RUNNING.default());
-        let mut running = self.running();
-        if i64::try_from(running.len()).unwrap_or(i64::MAX) >= max {
-            return Err(refuse(
-                429,
-                "rejected_execution_exception",
-                // ALLOC: error path; one message.
-                format!(
-                    "{max} migrations already run on this node ({})",
-                    MAX_RUNNING.key()
-                ),
-            ));
+        let control = Arc::new(Control::new(
+            &checked.source.uuid,
+            &checked.target_uuid,
+            checked.wait_for_signal.as_deref(),
+        ));
+        {
+            // Reserved before the record is written, so two starts racing on
+            // one index (as source or target) cannot both run.
+            let mut running = self.running();
+            if i64::try_from(running.len()).unwrap_or(i64::MAX) >= max {
+                return Err(refuse(
+                    429,
+                    "rejected_execution_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "{max} migrations already run on this node ({})",
+                        MAX_RUNNING.key()
+                    ),
+                ));
+            }
+            if let Some(other) = running.iter().find(|(_, c)| c.overlaps(&control)) {
+                return Err(refuse(
+                    409,
+                    "illegal_state_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "migration [{}] already reads or writes one of these indices",
+                        other.0
+                    ),
+                ));
+            }
+            running.insert(id.clone(), Arc::clone(&control));
         }
+        let leave = Leave {
+            running: Arc::clone(&self.running),
+            id: id.clone(),
+        };
         let record = Record {
             id: id.clone(),
             source: checked.source.name.clone(),
@@ -115,9 +142,6 @@ impl MigrationService {
         else {
             return Err(exists(&id));
         };
-        let control = Arc::new(Control::default());
-        running.insert(id.clone(), Arc::clone(&control));
-        drop(running);
         let job = Job {
             role: Arc::clone(&self.role),
             aliases: Arc::clone(&self.aliases),
@@ -127,23 +151,22 @@ impl MigrationService {
             source: checked.source,
             subset: checked.subset,
             kinds: checked.kinds,
-            record,
+            record: record.clone(),
             generation,
             control,
+            copies: Arc::clone(&self.copies),
         };
         let tuning = Tuning::of(&*values);
-        let registry = Arc::clone(&self.running);
         let spawned = std::thread::Builder::new()
             .name("oss-migration".to_owned())
             .spawn(move || {
+                let _leave = leave;
                 runner::run(&job, &tuning);
-                registry
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&job.record.id);
             });
         if let Err(e) = spawned {
-            self.running().remove(&id);
+            // The closure, and with it the reservation, was dropped.
+            let why = e.to_string();
+            runner::never_ran(&*self.store, &self.base, record, generation, &why);
             return Err(unavailable(e));
         }
         resp.send(200, JSON, br#"{"accepted":true}"#)
@@ -174,7 +197,7 @@ impl MigrationService {
         &self,
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
-        tell: impl FnOnce(&Control),
+        tell: impl FnOnce(&Control) -> Result<(), RestError>,
     ) -> Result<(), RestError> {
         let id = Self::id(req)?;
         let control = self.running().get(&id).cloned();
@@ -192,22 +215,29 @@ impl MigrationService {
             };
             return Err(refuse(409, "illegal_state_exception", why));
         };
-        tell(&control);
+        tell(&control)?;
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 
     fn cancel(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        self.tell(req, resp, |c| c.cancel.store(true, Ordering::Release))
+        self.tell(req, resp, |c| {
+            c.cancel.store(true, Ordering::Release);
+            Ok(())
+        })
     }
 
     fn signal(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let name = req.path_param("name").unwrap_or_default().into_owned();
         start::check_id(&name).map_err(RestError::illegal_argument)?;
         self.tell(req, resp, move |c| {
-            c.signals
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(name);
+            if c.signal.as_deref() != Some(name.as_str()) {
+                // ALLOC: error path; one message.
+                return Err(RestError::illegal_argument(format!(
+                    "the migration waits for no signal [{name}]"
+                )));
+            }
+            c.signalled.store(true, Ordering::Release);
+            Ok(())
         })
     }
 }
@@ -279,6 +309,7 @@ pub(crate) fn mount(
         node: config.node_id.clone(),
         cluster,
         running: Arc::default(),
+        copies: Arc::default(),
     };
     routes(router, Arc::new(service)).map_err(crate::assemble::AssembleError::Route)
 }

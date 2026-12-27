@@ -23,7 +23,7 @@ mod cutover;
 mod parse;
 mod read_selector;
 pub(crate) use change::add_alias;
-pub use cutover::IndexMeta;
+pub use cutover::{CutOver, IndexMeta};
 /// What an alias read takes: `local`, which asks for the node's own copy and
 /// means nothing here, where every node reads the same register.
 const READ_PARAMS: &[&str] = &["local"];

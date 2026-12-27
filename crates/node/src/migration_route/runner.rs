@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use oss_blob::BlobStore;
@@ -22,22 +22,73 @@ use crate::writer::migrate::subset::{Kind, Subset};
 /// How many times a fence held too long is tried again.
 const FENCE_TRIES: u32 = 3;
 
-/// What a running migration is told from outside.
-#[derive(Default)]
+/// Times the aliases are swapped before an alias left over is reported.
+const CUTOVER_TRIES: u32 = 3;
+
+/// Times the run's last record write is tried.
+const END_TRIES: u32 = 3;
+
+/// A migration started here, and what it is told from outside.
 pub(super) struct Control {
+    /// The source index's uuid.
+    pub source_uuid: String,
+    /// The target index's uuid.
+    pub target_uuid: String,
+    /// The signal the run waits for, if any.
+    pub signal: Option<String>,
     /// `_cancel` arrived.
     pub cancel: AtomicBool,
-    /// The signals that arrived, by name.
-    pub signals: Mutex<Vec<String>>,
+    /// The run's signal arrived.
+    pub signalled: AtomicBool,
 }
 
 impl Control {
-    fn signalled(&self, name: &str) -> bool {
-        self.signals
+    /// A control for a run of `source_uuid` into `target_uuid`.
+    pub(super) fn new(source_uuid: &str, target_uuid: &str, signal: Option<&str>) -> Self {
+        Self {
+            source_uuid: source_uuid.to_owned(),
+            target_uuid: target_uuid.to_owned(),
+            signal: signal.map(str::to_owned),
+            cancel: AtomicBool::new(false),
+            signalled: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether this run reads or writes an index `other` reads or writes.
+    pub(super) fn overlaps(&self, other: &Control) -> bool {
+        [&self.source_uuid, &self.target_uuid]
+            .iter()
+            .any(|u| **u == other.source_uuid || **u == other.target_uuid)
+    }
+}
+
+/// How long a run waiting to copy a shard sleeps before it looks at its
+/// cancel again.
+const COPY_WAIT: Duration = Duration::from_millis(100);
+
+/// The source shards copied on this node now, bounded by
+/// `serverless.migration.max_shards_per_node`.
+#[derive(Default)]
+pub(super) struct Copies {
+    now: Mutex<u64>,
+    freed: Condvar,
+}
+
+/// The migrations started here, by id.
+pub(super) type Running = Arc<Mutex<HashMap<String, Arc<Control>>>>;
+
+/// Takes migration `id` out of `running` when dropped, a panic included.
+pub(super) struct Leave {
+    pub running: Running,
+    pub id: String,
+}
+
+impl Drop for Leave {
+    fn drop(&mut self) {
+        self.running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|s| s == name)
+            .remove(&self.id);
     }
 }
 
@@ -54,6 +105,7 @@ pub(super) struct Job {
     pub record: Record,
     pub generation: u64,
     pub control: Arc<Control>,
+    pub copies: Arc<Copies>,
 }
 
 /// The run's settings, as the cluster register held them at start.
@@ -63,6 +115,7 @@ pub(super) struct Tuning {
     converge: (u64, u64),
     hold: Duration,
     guard: Duration,
+    copies: u64,
 }
 
 impl Tuning {
@@ -78,6 +131,7 @@ impl Tuning {
             converge: (unsigned(&s::CONVERGE_OPS), unsigned(&s::MAX_ROUNDS)),
             hold: millis(&s::HOLD_MILLIS),
             guard: millis(&s::GUARD_MILLIS),
+            copies: unsigned(&s::MAX_SHARDS_PER_NODE),
         }
     }
 }
@@ -86,6 +140,10 @@ impl Tuning {
 struct Kept<'a> {
     job: &'a Job,
     at: RefCell<(Record, u64)>,
+    /// An alias the cutover could not move, said in the final record.
+    note: RefCell<Option<String>>,
+    /// The most source shards copied on this node at once.
+    copies: u64,
 }
 
 impl Kept<'_> {
@@ -114,11 +172,32 @@ impl RunHooks for Kept<'_> {
         self.job.control.cancel.load(Ordering::Acquire)
     }
 
+    fn may_copy(&self) -> bool {
+        let copies = &self.job.copies;
+        let mut now = copies.now.lock().unwrap_or_else(PoisonError::into_inner);
+        while *now >= self.copies {
+            if self.cancelled() {
+                return false;
+            }
+            now = copies
+                .freed
+                .wait_timeout(now, COPY_WAIT)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        *now = now.saturating_add(1);
+        true
+    }
+
+    fn copied(&self) {
+        let copies = &self.job.copies;
+        let mut now = copies.now.lock().unwrap_or_else(PoisonError::into_inner);
+        *now = now.saturating_sub(1);
+        copies.freed.notify_one();
+    }
+
     fn may_fence(&self) -> bool {
-        let at = self.at.borrow();
-        at.0.wait_for_signal
-            .as_deref()
-            .is_none_or(|name| self.job.control.signalled(name))
+        self.job.control.signal.is_none() || self.job.control.signalled.load(Ordering::Acquire)
     }
 
     fn cutover(&self) -> Result<(), String> {
@@ -129,11 +208,41 @@ impl RunHooks for Kept<'_> {
             .index_meta(source)?
             // ALLOC: error path; one message.
             .ok_or_else(|| format!("source [{source}] was deleted"))?;
-        let target = self.at.borrow().0.target.clone();
-        self.job
-            .aliases
-            .cut_over(source, &target, &meta.aliased_by)
-            .map(|_| ())
+        let target = &self.job.record.target;
+        let mut moved = 0usize;
+        let mut failed = None;
+        // An alias moved is the commit point: once one names the target the
+        // source must be guarded, so the rest are tried again, and an alias
+        // left over is said in the record rather than failing the run.
+        for _ in 0..CUTOVER_TRIES {
+            let done = self
+                .job
+                .aliases
+                .cut_over(source, target, &meta.aliased_by)?;
+            moved = moved.saturating_add(done.moved.len());
+            failed = done.failed;
+            if failed.is_none() {
+                return Ok(());
+            }
+        }
+        let Some((alias, why)) = failed else {
+            return Ok(());
+        };
+        if moved == 0 {
+            // ALLOC: error path; one message.
+            return Err(format!("alias [{alias}] could not be moved: {why}"));
+        }
+        oss_obs::warn!(
+            "migration cut over with an alias left on its source",
+            id = self.job.record.id.as_str(),
+            alias = alias.as_str(),
+            reason = why.as_str()
+        );
+        // ALLOC: one message.
+        *self.note.borrow_mut() = Some(format!(
+            "cut over, but alias [{alias}] still names the source: {why}"
+        ));
+        Ok(())
     }
 }
 
@@ -142,6 +251,8 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     let kept = Kept {
         job,
         at: RefCell::new((job.record.clone(), job.generation)),
+        note: RefCell::new(None),
+        copies: tuning.copies,
     };
     let plan = RunPlan {
         source: &job.source,
@@ -158,33 +269,64 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     };
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut sink = RoleSink::new(&job.role, &mut ids);
-    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        job.role.migrate_run(&plan, &mut sink, &kept)
-    }))
-    .unwrap_or_else(|_| Err("the migration's thread panicked".to_owned()));
-    let end = match ran {
-        Ok(Ran::CutOver { copied, tail }) => kept.advance(|r| {
+    let ran = job.role.migrate_run(&plan, &mut sink, &kept);
+    if let Err(reason) = &ran {
+        oss_obs::warn!(
+            "migration failed",
+            id = job.record.id.as_str(),
+            reason = reason.as_str()
+        );
+    }
+    let note = kept.note.borrow_mut().take();
+    let end = |r: &mut Record| match &ran {
+        Ok(Ran::CutOver { copied, tail }) => {
             r.phase = Phase::CutOver;
-            r.copied = copied;
-            r.tail = tail;
-        }),
-        Ok(Ran::Cancelled) => kept.advance(|r| r.phase = Phase::Cancelled),
+            r.copied = *copied;
+            r.tail = *tail;
+            r.reason.clone_from(&note);
+        }
+        Ok(Ran::Cancelled) => r.phase = Phase::Cancelled,
         Err(reason) => {
-            oss_obs::warn!(
-                "migration failed",
-                id = job.record.id.as_str(),
-                reason = reason.as_str()
-            );
-            kept.advance(|r| {
-                r.phase = Phase::Failed;
-                r.reason = Some(reason);
-            })
+            r.phase = Phase::Failed;
+            r.reason = Some(reason.clone());
         }
     };
-    if let Err(e) = end {
+    let mut last = Ok(());
+    for attempt in 0..END_TRIES {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(
+                200u64.saturating_mul(u64::from(attempt)),
+            ));
+        }
+        last = kept.advance(end);
+        if last.is_ok() {
+            break;
+        }
+    }
+    if let Err(e) = last {
         oss_obs::warn!(
             "migration record not moved to its end",
             id = job.record.id.as_str(),
+            reason = e.as_str()
+        );
+    }
+}
+
+/// Moves the record of a migration whose thread never started to `failed`.
+pub(super) fn never_ran(
+    store: &dyn BlobStore,
+    base: &str,
+    mut record: Record,
+    generation: u64,
+    why: &str,
+) {
+    record.phase = Phase::Failed;
+    // ALLOC: error path; one message.
+    record.reason = Some(format!("the migration's thread did not start: {why}"));
+    if let Err(e) = record::swap(store, base, generation, &record) {
+        oss_obs::warn!(
+            "migration record not moved to its end",
+            id = record.id.as_str(),
             reason = e.as_str()
         );
     }
