@@ -265,7 +265,7 @@ fn a_forgotten_inherited_epoch_is_left_out_of_every_later_lease() {
     let r = rig(inherited.clone());
     assert_eq!(r.keeper.inherited(), inherited);
     r.keeper.renew(&r.committer).expect("renews");
-    let landed = r.keeper.forget_inherited(&[epoch(2, 0, 0)], None);
+    let landed = r.keeper.forget_inherited(&[epoch(2, 0, 0)]);
     assert_eq!(landed, r.keeper.landed(), "nothing landed since");
     assert_eq!(r.keeper.inherited(), [epoch(4, 1, 2)]);
     r.keeper.renew(&r.committer).expect("renews");
@@ -273,9 +273,6 @@ fn a_forgotten_inherited_epoch_is_left_out_of_every_later_lease() {
     let last = r.writes().pop().expect("written").0;
     assert_eq!(last.first(), Some(&epoch(4, 1, 2)), "{last:?}");
     assert!(last.iter().all(|e| e.epoch != 2), "{last:?}");
-    r.keeper
-        .forget_inherited(&[epoch(4, 0, 0)], Some(epoch(4, 9, 9)));
-    assert_eq!(r.keeper.inherited(), [epoch(4, 9, 9)], "kept, emptied");
     r.lease.fail.store(true, Ordering::SeqCst);
     let before = r.keeper.landed();
     assert!(r.keeper.renew(&r.committer).is_err());

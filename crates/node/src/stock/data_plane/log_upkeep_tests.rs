@@ -12,7 +12,7 @@ use oss_stock_cluster_state::ClusterState;
 
 use super::super::super::Bucket;
 use super::super::super::engine::Engine;
-use super::super::super::log_upkeep::LogUpkeep;
+use super::super::super::log_upkeep::{LogUpkeep, WARN_EPOCHS};
 use super::super::super::support::without_logs;
 use super::{Member, copy, found, hybrid, member_as, write};
 
@@ -61,18 +61,17 @@ fn published_epochs_leave_the_lease_then_their_slots_go() {
     let pass = upkeep(bucket, Some(hybrid()), true);
     let now = Instant::now();
     pass.tick(now);
-    let left = bucket.keeper.inherited();
-    let [marker] = left.as_slice() else {
-        panic!("only the emptied epoch is named: {left:?}");
-    };
-    assert_eq!(marker.epoch, earlier.epoch, "the highest stays named");
-    assert_eq!(marker.trim, marker.landed);
-    let (from, to) = (
-        u64::try_from(earlier.trim).unwrap(),
-        u64::try_from(marker.trim).unwrap(),
-    );
+    assert!(bucket.keeper.inherited().is_empty());
+    // The fence closed the log: the slots from the trim point through it
+    // are there, nothing past it.
+    let from = u64::try_from(earlier.trim).unwrap();
+    let held = slots(bucket, earlier.epoch, from, from + 64);
+    let to = from + u64::try_from(held.iter().take_while(|&&s| s).count()).unwrap();
     assert!(to > from, "at least the fence");
-    assert!(slots(bucket, earlier.epoch, from, to).iter().all(|&s| s));
+    assert!(
+        !slots(bucket, earlier.epoch, to, to + 1)[0],
+        "nothing past the fence"
+    );
     pass.tick(now);
     assert!(
         slots(bucket, earlier.epoch, from, to).iter().all(|&s| s),
@@ -80,20 +79,11 @@ fn published_epochs_leave_the_lease_then_their_slots_go() {
     );
     bucket.keeper.renew(&bucket.committer).unwrap();
     let lease = bucket.membership.read("member-1").unwrap().unwrap();
-    assert!(lease.node_log.contains(marker));
     assert!(!lease.node_log.contains(earlier));
     pass.tick(now);
     assert!(
-        slots(bucket, earlier.epoch, from, to + 1)
-            .iter()
-            .all(|&s| !s),
-        "the trim point through the fence, and nothing past it"
-    );
-    pass.tick(now + Duration::from_secs(3 * 3600));
-    assert_eq!(
-        bucket.keeper.inherited(),
-        [*marker],
-        "the emptied epoch is not judged"
+        slots(bucket, earlier.epoch, from, to).iter().all(|&s| !s),
+        "the trim point through the fence"
     );
 }
 
@@ -106,15 +96,11 @@ fn a_later_process_numbers_its_epochs_above_every_earlier_one() {
     pass.tick(Instant::now());
     back._bucket.keeper.renew(&back._bucket.committer).unwrap();
     pass.tick(Instant::now());
-    // The second process wrote nothing: its lease names only the emptied
-    // epoch, and the third numbers above it.
+    // The second process wrote nothing and its lease names no earlier
+    // epoch: the third still numbers above every one used.
     let third = member_as(&store, "member-1", "process-3");
     assert!(i64::try_from(third._bucket.first_epoch).unwrap() > earlier);
-    let pass = upkeep(&third._bucket, Some(hybrid()), true);
-    pass.tick(Instant::now());
-    let named = third._bucket.keeper.inherited();
-    assert_eq!(named.len(), 1, "{named:?}");
-    assert_eq!(named[0].epoch, earlier, "judged once, still the highest");
+    assert!(third._bucket.keeper.inherited().is_empty());
 }
 
 #[test]
@@ -150,9 +136,7 @@ fn an_unpublished_write_keeps_the_epochs_until_taken_and_published() {
     let bucket = &back._bucket;
     let pass = upkeep(bucket, Some(state), true);
     pass.tick(Instant::now());
-    let left = bucket.keeper.inherited();
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert_eq!(left[0].trim, left[0].landed, "only the emptied epoch");
+    assert!(bucket.keeper.inherited().is_empty());
 }
 
 #[test]
@@ -193,4 +177,25 @@ fn a_member_that_inherited_nothing_reads_nothing() {
         store.meter().count(S3Op::Get) + store.meter().count(S3Op::Head),
         before
     );
+}
+
+#[test]
+fn the_warning_comes_well_before_a_members_lease_is_full() {
+    use oss_format::{MAX_LEASE_BYTES, NodeLogEpoch};
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let (_old, back) = restarted(&store, true);
+    let mut lease = back._bucket.membership.read("member-1").unwrap().unwrap();
+    lease.node_log.clear();
+    let mut buf = vec![0u8; MAX_LEASE_BYTES];
+    let clock = 1_798_366_437_212_i64;
+    let mut fits = 0;
+    while lease.write(&mut buf).is_ok() {
+        fits = lease.node_log.len();
+        lease.node_log.push(NodeLogEpoch {
+            epoch: clock + i64::try_from(fits).unwrap(),
+            trim: 1_000_000,
+            landed: 1_000_000,
+        });
+    }
+    assert!(WARN_EPOCHS * 4 <= fits * 3, "{fits} fit");
 }
