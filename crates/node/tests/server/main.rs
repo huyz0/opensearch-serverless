@@ -191,6 +191,8 @@ mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod migrate_guard;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod migrate_run;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod ml_agent_chat;
 mod ml_agent_mcp;
 mod ml_agent_plan;

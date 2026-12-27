@@ -333,9 +333,9 @@ pub enum Fenced {
 
 impl WriterRole {
     /// Holds `converged`'s writes, reads the rest of its tail into `sink`,
-    /// and runs `cutover` while they are held, all within `hold`; then sets
-    /// `guard` on the source and lets the writes go, so the held writes, and
-    /// later ones, go where the subset rule sends them.
+    /// and runs `cutover` (lent the sink) while they are held, all within
+    /// `hold`; then sets `guard` on the source and lets the writes go, so the
+    /// held writes, and later ones, go where the subset rule sends them.
     ///
     /// The guard covers the whole index on this node: a caller fences every
     /// source shard together, each one's `cutover` fencing the next and the
@@ -355,7 +355,7 @@ impl WriterRole {
         converged: &mut Converged,
         hold: Duration,
         guard: &Arc<Guard>,
-        cutover: &mut dyn FnMut() -> Result<(), String>,
+        cutover: &mut dyn FnMut(&mut dyn Sink) -> Result<(), String>,
     ) -> Result<Fenced, String> {
         let slot = Arc::clone(&converged.slot);
         let (held, quiet) = super::super::pipelined::quiet_slot(&slot);
@@ -379,7 +379,7 @@ impl WriterRole {
         // Taken by no one while it was quiet: a takeover or a lapsed lease
         // would leave records this node's log never saw.
         self.still_mine(job, &lock(&slot), term)?;
-        cutover()?;
+        cutover(sink)?;
         self.splits.guards.add(&job.index.uuid, Arc::clone(guard));
         let held_millis = u64::try_from(holding.elapsed().as_millis()).unwrap_or(u64::MAX);
         drop(quiet);

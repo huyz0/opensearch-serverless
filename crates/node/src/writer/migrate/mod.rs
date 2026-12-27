@@ -5,6 +5,8 @@
 mod divert;
 pub mod guard;
 pub mod plan;
+pub mod record;
+pub mod run;
 pub mod settings;
 pub mod shard;
 pub mod sink;
