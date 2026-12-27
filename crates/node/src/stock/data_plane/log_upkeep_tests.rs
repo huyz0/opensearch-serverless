@@ -50,7 +50,7 @@ fn slots(bucket: &Bucket, epoch: i64, from: u64, to: u64) -> Vec<bool> {
 }
 
 #[test]
-fn published_epochs_leave_the_lease_then_their_slots_go() {
+fn published_epochs_lose_their_slots_then_leave_the_lease() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let (_old, back) = restarted(&store, true);
     let bucket = &back._bucket;
@@ -58,33 +58,27 @@ fn published_epochs_leave_the_lease_then_their_slots_go() {
     let [earlier] = inherited.as_slice() else {
         panic!("the first process's one epoch is inherited: {inherited:?}");
     };
+    let from = u64::try_from(earlier.trim).unwrap();
+    let held = slots(bucket, earlier.epoch, from, from + 64);
+    let written = u64::try_from(held.iter().take_while(|&&s| s).count()).unwrap();
+    assert!(written > 0);
+    // A delete that fails leaves the epoch named, for the next judgment.
+    store.fail_next(S3Op::Delete, 1);
     let pass = upkeep(bucket, Some(hybrid()), true);
     let now = Instant::now();
     pass.tick(now);
+    assert_eq!(bucket.keeper.inherited(), inherited, "named while owed");
+    pass.tick(now + Duration::from_secs(601));
     assert!(bucket.keeper.inherited().is_empty());
-    // The fence closed the log: the slots from the trim point through it
-    // are there, nothing past it.
-    let from = u64::try_from(earlier.trim).unwrap();
-    let held = slots(bucket, earlier.epoch, from, from + 64);
-    let to = from + u64::try_from(held.iter().take_while(|&&s| s).count()).unwrap();
-    assert!(to > from, "at least the fence");
+    // The trim point through the fence (one past what was written) went.
     assert!(
-        !slots(bucket, earlier.epoch, to, to + 1)[0],
-        "nothing past the fence"
-    );
-    pass.tick(now);
-    assert!(
-        slots(bucket, earlier.epoch, from, to).iter().all(|&s| s),
-        "kept until a lease without them lands"
+        slots(bucket, earlier.epoch, from, from + written + 2)
+            .iter()
+            .all(|&s| !s)
     );
     bucket.keeper.renew(&bucket.committer).unwrap();
     let lease = bucket.membership.read("member-1").unwrap().unwrap();
     assert!(!lease.node_log.contains(earlier));
-    pass.tick(now);
-    assert!(
-        slots(bucket, earlier.epoch, from, to).iter().all(|&s| !s),
-        "the trim point through the fence"
-    );
 }
 
 #[test]

@@ -14,6 +14,7 @@ use oss_stock_cluster_state::ClusterState;
 use super::super::super::Bucket;
 use super::super::super::departed::Departed;
 use super::super::super::engine::Engine;
+use super::super::super::log_upkeep::LogUpkeep;
 use super::super::super::support::without_logs;
 use super::{Member, copy, hybrid, hybrid_on, member_as, write};
 
@@ -200,14 +201,24 @@ fn a_member_back_under_the_name_keeps_its_log() {
     let bucket = &zero._bucket;
     let epochs = named(bucket);
     // Back between the fleet read and the look, before the state lists it.
-    let _back = member_as(&store, "member-1", "process-2");
+    let back = member_as(&store, "member-1", "process-2");
     pass(bucket, hybrid_on("member-0")).tick(Instant::now());
+    // Its slots were settled and are deleted; the lease keeps naming the
+    // epochs for the member's own restart settle, which drops them.
     assert_eq!(named(bucket), epochs, "the forget lost to the live lease");
-    assert!(first_slots(bucket, &epochs).iter().all(|&s| s));
+    assert!(first_slots(bucket, &epochs).iter().all(|&s| !s));
+    let state = Some(Arc::new(hybrid()));
+    let settle = LogUpkeep::over(
+        &back._bucket,
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(move || state.clone()),
+    );
+    settle.tick(Instant::now());
+    assert!(back._bucket.keeper.inherited().is_empty());
 }
 
 #[test]
-fn a_collected_log_is_not_judged_again_and_a_failed_delete_is_retried_later() {
+fn a_failed_delete_leaves_the_log_named_and_a_collected_one_is_not_judged_again() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let zero = member_as(&store, "member-0", "process-0");
     let _gone = departed(&store, true, &zero);
@@ -217,18 +228,17 @@ fn a_collected_log_is_not_judged_again_and_a_failed_delete_is_retried_later() {
     let pass = pass(bucket, hybrid_on("member-0"));
     let now = Instant::now();
     pass.tick(now);
-    assert!(named(bucket).is_empty(), "forgotten");
-    assert!(
-        first_slots(bucket, &epochs).iter().all(|&s| s),
-        "delete failed"
-    );
-    // The fleet view still names the epochs: not judged again, and the
-    // delete waits ten minutes.
+    assert_eq!(named(bucket), epochs, "named while owed");
     let before = requests(&store);
     pass.tick(now + Duration::from_secs(60));
-    assert_eq!(requests(&store), before);
+    assert_eq!(requests(&store), before, "judged again in ten minutes");
     pass.tick(now + Duration::from_secs(601));
+    assert!(named(bucket).is_empty());
     assert!(first_slots(bucket, &epochs).iter().all(|&s| !s), "deleted");
+    // The fleet view still names the epochs: not judged again.
+    let before = requests(&store);
+    pass.tick(now + Duration::from_secs(1300));
+    assert_eq!(requests(&store), before);
 }
 
 #[test]
