@@ -3,14 +3,14 @@
 //! far it went (ADR 0218 section 9; spec `docs/specs/unlisted-indices`).
 //!
 //! A start checks everything first and records the release; a repeat
-//! once the runner's claim ran out takes it over, the new caller's
-//! credentials carried to Java from then on. No node scans for releases:
-//! one resumes only when a caller asks again. The run goes on in a thread
-//! of its own unless `wait_for_completion=true`. Both routes are
-//! `all_access`, and the release asks Java with the caller's
-//! `authorization` header, so Java judges what it changes.
+//! once the runner's claim ran out takes it over. No node scans for
+//! releases: one resumes only when a caller asks again. The run goes on in
+//! a thread of its own unless `wait_for_completion=true`, which holds the
+//! request, and an HTTP worker, until the run ends. Both routes are
+//! `all_access`, the only gate: a stock cluster running the security
+//! plugin is refused, and no caller's credentials are sent to Java.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +27,7 @@ use super::ports::Ports;
 use super::record::{self, Held};
 use super::runner::{self, Ended};
 use super::source::StockSource;
+use crate::doc_route::scratch::{Detached, Scratch};
 use crate::index_route::IndexService;
 use crate::plugin_proxy::relay;
 
@@ -52,7 +53,7 @@ pub(crate) struct Releases {
     /// The names released here now.
     running: Mutex<HashSet<String>>,
     /// How releases run here ended, by name, in the order they ended.
-    ended: Mutex<(HashMap<String, String>, Vec<String>)>,
+    ended: Mutex<VecDeque<(String, String)>>,
 }
 
 /// A name's place among the releases running here, given back on drop.
@@ -71,14 +72,12 @@ impl Drop for Slot {
     }
 }
 
-/// What a run is given: the release held, and the stock cluster asked as
-/// the caller.
+/// What a run is given: the release held, and the stock cluster.
 struct Job {
     slot: Slot,
     held: Held,
     origin: Arc<str>,
     source: StockSource,
-    authorization: Option<String>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -155,10 +154,12 @@ impl Releases {
     }
 
     /// Calls `body` with the ports of a release of `name` asking Java at
-    /// `origin` as `authorization`.
+    /// `origin`. No credentials are sent: a stock cluster running the
+    /// security plugin is refused, so this cluster's `all_access` is the
+    /// only gate, and its callers' credentials are not Java's to see.
     fn with_ports<R>(
         &self,
-        (name, origin, authorization): (&str, &str, Option<&str>),
+        (name, origin): (&str, &str),
         source: &StockSource,
         body: impl FnOnce(&Ports<'_>) -> R,
     ) -> R {
@@ -167,7 +168,7 @@ impl Releases {
             agent: &self.agent,
             origin,
             name,
-            authorization,
+            authorization: None,
             budget: &self.budget,
             secured: Box::new(move || upstream.secured()),
         };
@@ -187,68 +188,97 @@ impl Releases {
         })
     }
 
-    /// Starts or takes over the release of `name`.
-    fn hold(self: &Arc<Self>, req: &Request<'_>, name: &str) -> Result<Job, RestError> {
+    /// Starts the release of `name`, or takes it over. A new release
+    /// reads the stock base set now; one recorded reads the base it
+    /// recorded, so a base changed or cleared since never strands it.
+    fn hold(self: &Arc<Self>, name: &str) -> Result<Job, RestError> {
         let origin = self.upstream.origin().ok_or_else(|| {
-            RestError::illegal_argument("serverless.stock.upstream is not set: nothing is released")
-        })?;
-        let stock_base = self.upstream.stock_base().ok_or_else(|| {
-            RestError::illegal_argument("serverless.stock.base is not set: nothing is released")
+            RestError::illegal_argument(
+                "serverless.stock.upstream is not set: no release is started or resumed",
+            )
         })?;
         let slot = self.slot(name)?;
-        let source = StockSource::open(Arc::clone(&self.store), &self.base, &stock_base)
-            .map_err(RestError::illegal_argument)?;
-        let authorization = req.header("authorization");
         let unavailable = |e: String| refuse(503, "unavailable", e);
-        let held = match record::read(self.store.as_ref(), &self.base, name).map_err(unavailable)? {
-            None => {
-                let id = oss_meta::new_id().map_err(|e| unavailable(e.to_string()))?;
-                self.with_ports((name, &origin, authorization), &source, |ports| {
-                    runner::start(ports, name, (&self.runner, &id, &stock_base))
-                })
-                .map_err(|why| refuse(400, "illegal_argument_exception", why))?
-            }
-            Some(found) => {
-                // A release this process ran and no longer runs is resumed
-                // at once: no other runner can hold its claim.
-                let now = if found.runner == self.runner {
-                    found.expires_millis.max(now_millis())
-                } else {
-                    now_millis()
-                };
-                let until = now.saturating_add(
-                    u64::try_from(self.upstream.release_claim().as_millis()).unwrap_or(u64::MAX),
-                );
-                record::take_over(
-                    self.store.as_ref(),
-                    &self.base,
-                    name,
-                    &self.runner,
-                    now,
-                    until,
-                )
-                .map_err(unavailable)?
-                .ok_or_else(|| {
-                    refuse(
-                        409,
-                        "illegal_state_exception",
-                        // ALLOC: error path; one message.
-                        format!(
-                            "release [{}] of [{name}] is run by [{}] until {}; ask again once that claim runs out",
-                            found.id, found.runner, found.expires_millis
-                        ),
-                    )
-                })?
-            }
+        let mut scratch = Detached::new(self.budget.clone());
+        scratch.reserve(super::source::CONFIG_BYTES)?;
+        let held =
+            match record::read_held(self.store.as_ref(), &self.base, name).map_err(unavailable)? {
+                None => {
+                    let stock_base = self.upstream.stock_base().ok_or_else(|| {
+                        RestError::illegal_argument(
+                            "serverless.stock.base is not set: no release is started",
+                        )
+                    })?;
+                    let source = self.open(&stock_base)?;
+                    let id = oss_meta::new_id().map_err(|e| unavailable(e.to_string()))?;
+                    let held = self
+                        .with_ports((name, &origin), &source, |ports| {
+                            runner::start(ports, name, (&self.runner, &id, &stock_base))
+                        })
+                        .map_err(|why| {
+                            oss_obs::info!("release refused", index = name, reason = why.as_str());
+                            refuse(400, "illegal_argument_exception", why)
+                        })?;
+                    oss_obs::info!(
+                        "release started",
+                        index = name,
+                        release = id.as_str(),
+                        runner = self.runner.as_str()
+                    );
+                    return Ok(Job {
+                        slot,
+                        held,
+                        origin,
+                        source,
+                    });
+                }
+                Some(found) => found,
+            };
+        let source = self.open(&held.record.stock_base)?;
+        // A release this process ran and no longer runs is resumed at
+        // once: no other runner holds its claim, which only ever grows.
+        let now = if held.record.runner == self.runner {
+            held.record.expires_millis.max(now_millis())
+        } else {
+            now_millis()
         };
+        let until = now.saturating_add(
+            u64::try_from(self.upstream.release_claim().as_millis()).unwrap_or(u64::MAX),
+        );
+        let (id, was) = (held.record.id.clone(), held.record.runner.clone());
+        let expires = held.record.expires_millis;
+        let held = record::claim(self.store.as_ref(), &self.base, held, &self.runner, now, until)
+            .map_err(unavailable)?
+            .ok_or_else(|| {
+                refuse(
+                    409,
+                    "illegal_state_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "release [{id}] of [{name}] was run by [{was}] until {expires} and is claimed or moved; ask again once that claim runs out"
+                    ),
+                )
+            })?;
+        oss_obs::info!(
+            "release taken over",
+            index = name,
+            release = id.as_str(),
+            from = was.as_str(),
+            runner = self.runner.as_str(),
+            takeovers = held.record.takeovers
+        );
         Ok(Job {
             slot,
             held,
             origin,
             source,
-            // ALLOC: the caller's header, carried for the run.
-            authorization: authorization.map(str::to_owned),
         })
+    }
+
+    /// The stock base `stock_base`, checked.
+    fn open(&self, stock_base: &str) -> Result<StockSource, RestError> {
+        StockSource::open(Arc::clone(&self.store), &self.base, stock_base)
+            .map_err(RestError::illegal_argument)
     }
 
     /// Runs `job` to its end, remembering how it ended.
@@ -258,14 +288,11 @@ impl Releases {
             held,
             origin,
             source,
-            authorization,
         } = job;
         let id = held.record.id.clone();
-        let ended = self.with_ports(
-            (&slot.name, &origin, authorization.as_deref()),
-            &source,
-            |ports| runner::run(ports, held),
-        );
+        let ended = self.with_ports((&slot.name, &origin), &source, |ports| {
+            runner::run(ports, held)
+        });
         let (status, body) = answer(&slot.name, &id, &ended);
         oss_obs::info!(
             "release ended",
@@ -280,15 +307,13 @@ impl Releases {
     /// Keeps `body` as how the release of `name` ended here.
     fn remember(&self, name: &str, body: &str) {
         let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
-        let (by_name, order) = &mut *ended;
-        // ALLOC: one entry an ended release, at most MAX_ENDED.
-        if by_name.insert(name.to_owned(), body.to_owned()).is_none() {
-            order.push(name.to_owned());
+        ended.retain(|(n, _)| n != name);
+        if ended.len() >= MAX_ENDED {
+            ended.pop_front();
         }
-        if order.len() > MAX_ENDED {
-            let oldest = order.remove(0);
-            by_name.remove(&oldest);
-        }
+        // ALLOC: one entry an ended release, at most MAX_ENDED of one
+        // answer each, a reason cut as the record cuts it.
+        ended.push_back((name.to_owned(), body.to_owned()));
     }
 
     fn release(
@@ -298,8 +323,13 @@ impl Releases {
     ) -> Result<(), RestError> {
         let name = req.path_param("index").unwrap_or_default().into_owned();
         check_name(&name, true).map_err(crate::route_util::refused)?;
+        if name.starts_with('.') {
+            return Err(RestError::illegal_argument(format!(
+                "[{name}] is a dot name: it is never released"
+            )));
+        }
         let wait = waits(req)?;
-        let job = self.hold(req, &name)?;
+        let job = self.hold(&name)?;
         if wait {
             let (status, body) = self.run(job);
             return resp.send(status, JSON, body.as_bytes());
@@ -323,7 +353,7 @@ impl Releases {
                     503,
                     "unavailable",
                     // ALLOC: error path; one message.
-                    format!("the release is recorded but its run did not start ({e}); ask again once its claim runs out"),
+                    format!("the release is recorded but its run did not start ({e}); ask again"),
                 )
             })?;
         resp.send(202, JSON, started.as_bytes())
@@ -337,14 +367,34 @@ impl Releases {
         {
             return resp.send(200, JSON, found.to_json().as_bytes());
         }
-        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
-        match ended.0.get(&name) {
-            Some(body) => resp.send(200, JSON, body.as_bytes()),
-            None => Err(refuse(
+        let ended = {
+            let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+            ended
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, b)| b.clone())
+        };
+        if let Some(body) = ended {
+            return resp.send(200, JSON, body.as_bytes());
+        }
+        // Another node ran it, or this one restarted: a release that
+        // finished leaves its index in the catalog.
+        let mut scratch = Detached::new(self.budget.clone());
+        match self.indices.held_uuid(&mut scratch, &name)? {
+            Some(uuid) if !uuid.is_empty() => {
+                // ALLOC: one answer.
+                let mut out = String::from("{\"index\":");
+                write_str(&mut out, &name);
+                out.push_str(",\"ended\":\"in_catalog\",\"uuid\":");
+                write_str(&mut out, &uuid);
+                out.push('}');
+                resp.send(200, JSON, out.as_bytes())
+            }
+            _ => Err(refuse(
                 404,
                 "resource_not_found_exception",
                 // ALLOC: error path; one message.
-                format!("no release of [{name}] is recorded"),
+                format!("no release of [{name}] is recorded and the catalog holds no such index"),
             )),
         }
     }

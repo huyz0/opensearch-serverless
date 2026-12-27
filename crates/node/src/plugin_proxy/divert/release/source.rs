@@ -10,7 +10,7 @@ use oss_meta::ReleaseCopy;
 
 /// The cluster config register read to check the stock base: as much as a
 /// stock member reads it into.
-const CONFIG_BYTES: usize = 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES;
+pub(super) const CONFIG_BYTES: usize = 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 
 /// The stock members' base, checked.
 pub struct StockSource {
@@ -43,7 +43,7 @@ impl StockSource {
             stock_base,
         )
         .map_err(|e| e.to_string())?;
-        // ALLOC: one register read, CONFIG_BYTES, once a release.
+        // ALLOC: one register read, CONFIG_BYTES, once a release; the route reserves it.
         let mut buf = vec![0_u8; CONFIG_BYTES];
         let read = config
             .read(&mut buf)

@@ -1,6 +1,7 @@
 //! Tests of the release runner against a fake stock cluster and a fake
 //! catalog. A test file under `#[cfg(test)]`.
 
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 use oss_blob::{BlobStore, S3Op};
@@ -334,6 +335,25 @@ fn a_copy_is_cancelled_once_its_claim_ran_out() {
     };
     assert_eq!(run(&ports, held), Ended::Created);
     assert_eq!(rig.local.cancelled.borrow().as_slice(), [true, true]);
+}
+
+#[test]
+fn a_copy_longer_than_half_a_claim_renews_it_and_lands() {
+    let rig = Rig::new();
+    let held = left_at(&rig, Step::Blocked, 0);
+    // Each look at the clock is 40 s on: by each file, less than half of
+    // the claim made before the shard is left.
+    let clock = Cell::new(1_000_u64);
+    let now = || {
+        clock.set(clock.get() + 40_000);
+        clock.get()
+    };
+    let ports = rig.ports(&now);
+    let puts = rig.store.meter().count(S3Op::Put);
+    assert_eq!(run(&ports, held), Ended::Created);
+    assert_eq!(rig.local.cancelled.borrow().as_slice(), [false, false]);
+    // A renewal before each shard, one more during each, copied, created.
+    assert_eq!(rig.store.meter().count(S3Op::Put) - puts, 6);
 }
 
 #[test]

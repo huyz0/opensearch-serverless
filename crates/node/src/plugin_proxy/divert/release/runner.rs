@@ -13,6 +13,8 @@
 //! A resize of the index needs a user write block, which the plan
 //! refuses, so a resize in progress is refused before anything changes.
 
+use std::cell::RefCell;
+
 use oss_coordinator::indices::create::CreateRequest;
 use oss_meta::CreateCheck;
 
@@ -279,7 +281,8 @@ fn blocked(ports: &Ports<'_>, held: &Held) -> Result<(JavaIndex, CreateRequest),
 
 /// Copies every shard not yet landed, renewing before each and stopping a
 /// copy once its claim ran out, then moves the release to
-/// [`Step::Copied`]. A shard the stock base never published passes only
+/// [`Step::Copied`], the claim renewed while a copy runs. A shard the
+/// stock base never published passes only
 /// when its started primary counts no documents.
 fn copy(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
     let (java, _) = blocked(ports, held)?;
@@ -300,12 +303,17 @@ fn copy(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
             (Step::Blocked, shard),
             ports.until(),
         )?;
-        let expires = held.record.expires_millis;
-        let lapsed = || (ports.now)() >= expires;
-        let landed = ports
-            .local
-            .copy(&stock_base, (&name, &uuid, shard), &lapsed)
-            .map_err(Fault::Stuck)?;
+        let landed = {
+            let claim = RefCell::new((&mut *held, None::<Lost>));
+            let cancel = || renew_while_copying(ports, &claim, shard);
+            let landed = ports
+                .local
+                .copy(&stock_base, (&name, &uuid, shard), &cancel);
+            if let Some(lost) = claim.into_inner().1 {
+                return Err(lost.into());
+            }
+            landed.map_err(Fault::Stuck)?
+        };
         let primary = primaries.get(usize::try_from(shard).unwrap_or(usize::MAX));
         match primary {
             _ if landed => {}
@@ -335,6 +343,38 @@ fn copy(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
         ports.until(),
     )?;
     Ok(())
+}
+
+/// Asked before each file a copy writes: whether to stop. Renews the
+/// claim, one conditional PUT, once less than half of it is left, so a
+/// shard longer to copy than a claim still lands; stops once the claim ran
+/// out or a renewal failed, keeping why.
+fn renew_while_copying(
+    ports: &Ports<'_>,
+    claim: &RefCell<(&mut Held, Option<Lost>)>,
+    shard: u32,
+) -> bool {
+    let mut claim = claim.borrow_mut();
+    let (held, lost) = &mut *claim;
+    if lost.is_some() {
+        return true;
+    }
+    let left = held.left((ports.now)());
+    if left == 0 {
+        return true;
+    }
+    if left < ports.claim_millis / 2
+        && let Err(e) = held.renew(
+            ports.store,
+            ports.base,
+            (Step::Blocked, shard),
+            ports.until(),
+        )
+    {
+        *lost = Some(e);
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]

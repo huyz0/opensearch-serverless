@@ -90,7 +90,7 @@ impl Default for Upstream {
             ),
             stock_base: RwLock::new(None),
             release_claim: AtomicU64::new(
-                u64::try_from(setting::RELEASE_CLAIM.default()).unwrap_or(60),
+                u64::try_from(setting::RELEASE_CLAIM.default()).unwrap_or(300),
             ),
         }
     }
@@ -120,7 +120,7 @@ impl Upstream {
         }
         if let Ok(n) = setting::RELEASE_CLAIM.get(held) {
             self.release_claim
-                .store(u64::try_from(n).unwrap_or(60), Ordering::Relaxed);
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
         }
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write

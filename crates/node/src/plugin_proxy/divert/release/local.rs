@@ -90,8 +90,14 @@ impl Local for Here<'_> {
     ) -> Result<bool, String> {
         let copier = self.copier(stock_base)?;
         let mut scratch = Detached::new(self.budget.clone());
+        // The copy also reads the source commit twice a pass beside the
+        // manifest buffer.
         scratch
-            .reserve(MANIFEST_BYTES.saturating_add(COPY_BYTES.saturating_mul(2)))
+            .reserve(
+                MANIFEST_BYTES
+                    .saturating_mul(3)
+                    .saturating_add(COPY_BYTES.saturating_mul(2)),
+            )
             .map_err(|e| said(&e))?;
         // ALLOC: three buffers a shard copied, reserved above.
         let (mut manifest, mut read, mut write) = (
@@ -99,25 +105,30 @@ impl Local for Here<'_> {
             vec![0u8; COPY_BYTES],
             vec![0u8; COPY_BYTES],
         );
-        let copied = copier.copy_shard(
-            at,
-            &mut manifest,
-            &mut CopyBuffers {
-                read: &mut read,
-                write: &mut write,
-            },
-            cancel,
-        );
-        match copied {
+        let mut buffers = CopyBuffers {
+            read: &mut read,
+            write: &mut write,
+        };
+        match copier.copy_shard(at, &mut manifest, &mut buffers, cancel) {
             Ok(done) => Ok(done.landed),
-            // A manifest already here landed earlier in this release.
-            Err(RestoreError::Conflict { .. }) => Ok(true),
+            // A manifest already here is not trusted: it may be this
+            // release's own landing whose renewal was lost, or a lapsed
+            // runner's of an earlier, given-up release, naming files since
+            // reclaimed. It is reclaimed and the shard copied again.
+            Err(RestoreError::Conflict { .. }) => {
+                copier.reclaim(at).map_err(|e| e.to_string())?;
+                copier
+                    .copy_shard(at, &mut manifest, &mut buffers, cancel)
+                    .map(|done| done.landed)
+                    .map_err(|e| e.to_string())
+            }
             Err(e) => Err(e.to_string()),
         }
     }
 
     fn left_over(&self, name: &str, uuid: &str, shards: u32) -> Result<bool, String> {
         let copier = self.source.copier()?;
+        // A small stack buffer: a larger manifest is there.
         let mut buf = [0u8; LOOK_BYTES];
         for shard in 0..shards {
             if copier

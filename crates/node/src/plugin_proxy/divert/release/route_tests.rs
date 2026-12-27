@@ -65,8 +65,12 @@ fn java(primary: &'static str) -> Java {
                 if reader.read_line(&mut header).is_err() || header == "\r\n" || header.is_empty() {
                     break;
                 }
-                if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                let lower = header.to_ascii_lowercase();
+                if let Some(n) = lower.strip_prefix("content-length:") {
                     length = n.trim().parse().unwrap_or(0);
+                }
+                if lower.starts_with("authorization:") {
+                    kept.lock().unwrap().push("credentials".to_owned());
                 }
             }
             let mut body = vec![0; length];
@@ -273,7 +277,7 @@ fn nothing_is_released_without_an_upstream_and_a_stock_base() {
 }
 
 #[test]
-fn a_release_runs_to_the_catalog_create_with_the_callers_credentials() {
+fn a_release_runs_to_the_catalog_create_sending_java_no_credentials() {
     let node = node();
     let java = java(STARTED_EMPTY);
     set(&node, &java.origin, "stock/");
@@ -303,6 +307,7 @@ fn a_release_runs_to_the_catalog_create_with_the_callers_credentials() {
         .count();
     assert_eq!(marked, 2, "marked, then cleared: {seen:?}");
     assert!(seen.iter().any(|l| l.starts_with("PUT /logs/_block/write")));
+    assert!(!seen.iter().any(|l| l == "credentials"), "{seen:?}");
     assert!(
         record::read(node.store.as_ref(), "own/", "logs")
             .expect("read")
@@ -310,6 +315,8 @@ fn a_release_runs_to_the_catalog_create_with_the_callers_credentials() {
     );
     // A repeat finds the record: this process no longer runs it, so it
     // takes it over at once, and a created release only clears its mark.
+    // It reads the base it recorded, whatever the setting says now.
+    set(&node, &java.origin, "");
     let (status, body) = send(
         &node,
         "POST",
@@ -396,4 +403,70 @@ fn a_release_another_runner_holds_is_refused_until_its_claim_runs_out() {
     let got = read_all(&mut socket);
     assert!(got.starts_with("HTTP/1.1 409"), "{got}");
     assert!(got.contains("n1/p1"), "{got}");
+}
+
+#[test]
+fn a_shard_left_here_is_reclaimed_before_the_release_starts() {
+    let node = node();
+    let java = java(STARTED_EMPTY);
+    set(&node, &java.origin, "stock/");
+    let at = oss_format::ShardRef {
+        index: "logs",
+        uuid: "Uu1",
+        shard: 0,
+    };
+    let key = at.manifest_key("own/").expect("key");
+    // A landing left by a lapsed runner of a release given up since.
+    node.store.create_register(&key, b"{}").expect("planted");
+    let (status, body) = send(
+        &node,
+        "POST",
+        "/logs/_serverless/release?wait_for_completion=true",
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""ended":"created""#), "{body}");
+    let mut buf = vec![0u8; 4096];
+    assert!(
+        node.store
+            .read_register(&key, &mut buf)
+            .expect("read")
+            .is_none(),
+        "the stale manifest is gone; the stock base never published the shard"
+    );
+}
+
+#[test]
+fn a_copy_finding_a_manifest_here_reclaims_it_and_copies_again() {
+    use super::super::ports::Local;
+    let node = node();
+    let at = oss_format::ShardRef {
+        index: "logs",
+        uuid: "Uu1",
+        shard: 0,
+    };
+    let key = at.manifest_key("own/").expect("key");
+    node.store.create_register(&key, b"{}").expect("planted");
+    let source = StockSource::open(Arc::clone(&node.store), "own/", "stock/").expect("source");
+    let here = super::super::local::Here {
+        indices: &node.service.indices,
+        source: &source,
+        budget: &node.service.budget,
+    };
+    assert!(here.left_over("logs", "Uu1", 1).expect("looks"));
+    let landed = here
+        .copy("stock/", ("logs", "Uu1", 0), &|| false)
+        .expect("copied");
+    assert!(!landed, "the stock base never published the shard");
+    let mut buf = vec![0u8; 4096];
+    assert!(
+        node.store
+            .read_register(&key, &mut buf)
+            .expect("read")
+            .is_none()
+    );
+    assert!(!here.left_over("logs", "Uu1", 1).expect("looks"));
+    let other = here
+        .copy("elsewhere/", ("logs", "Uu1", 0), &|| false)
+        .expect_err("another base");
+    assert!(other.contains("serverless.stock.base"), "{other}");
 }
