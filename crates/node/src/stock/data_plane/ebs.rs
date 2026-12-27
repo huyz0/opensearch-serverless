@@ -43,6 +43,11 @@ pub(crate) struct Ebs {
     /// The takeover's readers, the quorum log's among them: what departed
     /// members' quorum logs are read through.
     pub(crate) predecessors: Arc<Predecessors>,
+    /// The writer role the quorum log was installed on.
+    pub(crate) role: Arc<WriterRole>,
+    /// The local copies: commits of shards on node disks are read through
+    /// them.
+    pub(crate) copies: Arc<LocalCopies>,
     /// Set when the writers stop: a holdings reconcile still running fills
     /// no slot and lets nothing go after.
     stopped: Arc<AtomicBool>,
@@ -118,6 +123,8 @@ impl Ebs {
         Ok(Some(Self {
             committer,
             predecessors,
+            role: Arc::clone(role),
+            copies: Arc::clone(copies),
             stopped,
             _threads: threads,
         }))

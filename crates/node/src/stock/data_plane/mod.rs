@@ -26,6 +26,7 @@ mod gate;
 mod gateway;
 mod log_upkeep;
 mod opens;
+mod own_quorum;
 mod packs;
 mod plan;
 mod projection;

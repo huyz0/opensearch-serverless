@@ -77,6 +77,11 @@ fn config(id: &str, zone: &str, dir: &std::path::Path) -> Arc<NodeConfig> {
 }
 
 fn member(store: &Arc<Emulator>, id: &str, zone: &str) -> Member {
+    member_as(store, id, zone, &format!("{id}-ephemeral"))
+}
+
+/// As [`member`], its process named `ephemeral`.
+fn member_as(store: &Arc<Emulator>, id: &str, zone: &str, ephemeral: &str) -> Member {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("stock-ebs-{}-{n}", std::process::id()));
@@ -85,19 +90,18 @@ fn member(store: &Arc<Emulator>, id: &str, zone: &str) -> Member {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let config = config(id, zone, &dir);
-    let ephemeral = format!("{id}-ephemeral");
     let shared = Arc::clone(store) as Arc<dyn BlobStore>;
     let mut handlers = Handlers::new();
-    let me = crate::boot::transport::describe(id, &ephemeral, "127.0.0.1:0".parse().unwrap());
+    let me = crate::boot::transport::describe(id, ephemeral, "127.0.0.1:0".parse().unwrap());
     let mut server = ServerConfig::new(me, "cluster", 8);
-    let signed = Signed::add((&mut handlers, &mut server), &config, (&shared, &ephemeral))
+    let signed = Signed::add((&mut handlers, &mut server), &config, (&shared, ephemeral))
         .unwrap()
         .unwrap();
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), server, budget(), handlers).unwrap();
     let bucket = Bucket::over(
         Arc::clone(&config),
         shared,
-        (&ephemeral, &server.address().to_string()),
+        (ephemeral, &server.address().to_string()),
     )
     .unwrap();
     let holding = Arc::new(AtomicBool::new(true));
@@ -397,3 +401,6 @@ fn a_writer_lost_after_a_publish_its_holders_could_not_read_leaves_the_next_one_
         );
     }
 }
+
+#[path = "own_quorum_tests.rs"]
+mod own_quorum;
