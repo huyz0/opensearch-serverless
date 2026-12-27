@@ -419,7 +419,11 @@ impl Engine for Writers {
 
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         if !self.assigned(&request.index, request.shard) {
-            return Err(refuse::not_held_named(&request.index, request.shard));
+            return Err(refuse::not_held_named(
+                &request.index,
+                request.index_uuid.as_deref(),
+                request.shard,
+            ));
         }
         // Shards held here past the writer_shards pool: only deletes, which
         // a merge then reclaims, until merges, deletes or a copy moved away
@@ -440,7 +444,11 @@ impl Engine for Writers {
         // A replica holds no writer, and a realtime get is the primary's:
         // the coordinator tries the next copy.
         if !self.assigned(&request.index, request.shard) {
-            return Err(refuse::not_held_named(&request.index, request.shard));
+            return Err(refuse::not_held_named(
+                &request.index,
+                request.index_uuid.as_deref(),
+                request.shard,
+            ));
         }
         self.get.answer(request.clone())
     }

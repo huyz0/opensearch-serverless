@@ -1,7 +1,9 @@
 //! The shard an OpenSearch exception is set on (`OpenSearchException.setShard`),
 //! carried in its metadata map as `opensearch.index`, `opensearch.shard` and
 //! `opensearch.index_uuid`. A Java coordinator's REST answer shows them as
-//! the error's `index`, `shard` and `index_uuid`.
+//! the error's `index`, `shard` and `index_uuid`. An exception set on an
+//! index alone (`setIndex`: an index not found) and the
+//! `opensearch.resource.*` keys are read past, not kept.
 
 use crate::error::WireError;
 use crate::stream::{Input, Output};
@@ -44,8 +46,8 @@ pub(crate) fn write(shard: Option<&ExceptionShard>, out: &mut Output<'_>) -> Res
 }
 
 /// Reads the metadata map (`readMapOfLists`), keeping the shard when all
-/// three keys name one value each and the number is one; other keys are
-/// read past.
+/// three keys name a value and the number is one, the first value of each
+/// as Java's `getShardId` takes it; other keys are read past.
 pub(crate) fn read(input: &mut Input<'_>) -> Result<Option<ExceptionShard>, WireError> {
     let (mut index, mut uuid, mut shard) = (None, None, None);
     let entries = input.count(2, WHAT)?;

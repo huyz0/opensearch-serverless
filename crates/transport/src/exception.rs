@@ -87,7 +87,8 @@ pub struct RemoteException {
     pub action: Option<String>,
     /// The address a transport exception names.
     pub address: Option<Box<TransportAddress>>,
-    /// The shard an OpenSearch exception is set on, from its metadata.
+    /// The shard an OpenSearch exception is set on, from its metadata; not
+    /// written for a JDK kind, which carries no metadata.
     pub shard: Option<Box<ExceptionShard>>,
     /// Whether every byte of it was understood; false when an exception
     /// whose own fields this reader does not know stopped the read. True

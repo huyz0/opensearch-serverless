@@ -57,25 +57,34 @@ const NODE_CLOSED: i32 = 9;
 /// `ShardNotFoundException(shardId)`: no copy of the shard here, its
 /// message Java's and the shard set on it.
 pub(crate) fn not_held(shard: &ShardId) -> RemoteException {
-    on(
-        // ALLOC: one message per refused request.
-        exception(
-            ExceptionKind::OpenSearch(SHARD_NOT_FOUND),
-            "no such shard".to_owned(),
-        ),
-        shard,
-    )
+    // ALLOC: one message per refused request.
+    let e = exception(
+        ExceptionKind::OpenSearch(SHARD_NOT_FOUND),
+        "no such shard".to_owned(),
+    );
+    on(e, shard)
 }
 
-/// As [`not_held`], from the index name and shard number alone: with no
-/// uuid to set, the message names the shard.
-pub(crate) fn not_held_named(index: &str, shard: i32) -> RemoteException {
-    exception(
+/// As [`not_held`], from a request's index name, uuid and shard number; a
+/// request with no uuid sets Java's unknown one (`_na_`).
+pub(crate) fn not_held_named(index: &str, uuid: Option<&str>, shard: i32) -> RemoteException {
+    let mut e = exception(
         ExceptionKind::OpenSearch(SHARD_NOT_FOUND),
         // ALLOC: one message per refused request.
-        format!("no such shard [{index}][{shard}]"),
-    )
+        "no such shard".to_owned(),
+    );
+    e.shard = Some(Box::new(ExceptionShard {
+        // ALLOC: one index name and uuid a refused request.
+        index: index.to_owned(),
+        // ALLOC: as above.
+        uuid: uuid.unwrap_or(UNKNOWN_UUID).to_owned(),
+        shard,
+    }));
+    e
 }
+
+/// `Index.UNKNOWN_INDEX_UUID`.
+const UNKNOWN_UUID: &str = "_na_";
 
 /// `ShardNotFoundException` for a request sent to another copy, or under
 /// another primary term, than the one held: the words of
@@ -151,12 +160,14 @@ const UNAVAILABLE_SHARDS: i32 = 131;
 /// The stream's key for `OpenSearchRejectedExecutionException`.
 const REJECTED: i32 = 18;
 
-/// `UnavailableShardsException`, a shard's request that found no primary
-/// before its timeout.
-pub(crate) fn unavailable(shard: &ShardId, message: String) -> RemoteException {
-    on(
-        exception(ExceptionKind::OpenSearch(UNAVAILABLE_SHARDS), message),
-        shard,
+/// `UnavailableShardsException(shardId, message)`, a shard's request that
+/// found no primary before its timeout: Java names the shard in front of
+/// the message (`buildMessage`) and sets none on it.
+pub(crate) fn unavailable(shard: &ShardId, message: &str) -> RemoteException {
+    exception(
+        ExceptionKind::OpenSearch(UNAVAILABLE_SHARDS),
+        // ALLOC: one message per refused request.
+        format!("[{}][{}] {message}", shard.index.name, shard.id),
     )
 }
 

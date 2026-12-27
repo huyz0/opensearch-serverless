@@ -79,10 +79,8 @@ impl Hop {
                 // ALLOC: one message a hop that timed out.
                 return Err(refuse::unavailable(
                     shard,
-                    format!(
-                        "[{}][{}] failed to find primary as current cluster state with version [{}] is stale (expected at least [{routed}] Timeout: [{}ms]",
-                        shard.index.name,
-                        shard.id,
+                    &format!(
+                        "failed to find primary as current cluster state with version [{}] is stale (expected at least [{routed}] Timeout: [{}ms]",
                         *seen,
                         waited.as_millis()
                     ),

@@ -279,7 +279,11 @@ impl Engine for Held {
     }
 
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
-        Err(refuse::not_held_named(&request.index, request.shard))
+        Err(refuse::not_held_named(
+            &request.index,
+            request.index_uuid.as_deref(),
+            request.shard,
+        ))
     }
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {

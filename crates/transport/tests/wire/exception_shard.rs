@@ -77,7 +77,7 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         w.bool(true).unwrap();
         out
     };
-    let cases: [&[(&str, &[&str])]; 4] = [
+    let cases: [&[(&str, &[&str])]; 3] = [
         // The uuid missing.
         &[
             ("opensearch.index", &["logs"]),
@@ -87,12 +87,6 @@ fn metadata_naming_no_whole_shard_sets_none_and_is_read_past() {
         &[
             ("opensearch.index", &["logs"]),
             ("opensearch.shard", &["one"]),
-            ("opensearch.index_uuid", &["u"]),
-        ],
-        // Two values under a key.
-        &[
-            ("opensearch.index", &["logs", "more"]),
-            ("opensearch.shard", &["1"]),
             ("opensearch.index_uuid", &["u"]),
         ],
         // Other keys alone.

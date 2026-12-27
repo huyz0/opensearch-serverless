@@ -414,13 +414,22 @@ fn no_shards_refuses_an_engine_call_naming_the_shard() {
         })
         .unwrap_err();
     assert_eq!(kind(&bulk), Some(SHARD_NOT_FOUND));
-    assert!(message(&bulk).contains("[logs][2]"), "{bulk:?}");
+    // Java's words, the shard set with Java's unknown uuid when the
+    // request names none.
+    assert_eq!(message(&bulk), "no such shard");
+    let set = bulk.shard.as_deref().expect("set on its shard");
+    assert_eq!(
+        (set.index.as_str(), set.uuid.as_str(), set.shard),
+        ("logs", "_na_", 2)
+    );
     let get = NoShards
         .get(&EngineGet {
             index: "logs".to_owned(),
+            index_uuid: Some("uuid-logs".to_owned()),
             shard: 2,
             ..EngineGet::default()
         })
         .unwrap_err();
     assert_eq!(kind(&get), Some(SHARD_NOT_FOUND));
+    assert_eq!(get.shard.map(|s| s.uuid).as_deref(), Some("uuid-logs"));
 }
