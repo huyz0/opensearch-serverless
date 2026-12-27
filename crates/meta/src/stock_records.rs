@@ -9,11 +9,11 @@ use oss_blob::{BlobError, BlobStore, ByteRange};
 /// Where the records are, under the stock cluster's base path.
 pub(crate) const STOCK_RECORDS_PREFIX: &str = "stock-index-settings/";
 /// The largest record read or written.
-pub const MAX_STOCK_RECORD_BYTES: usize = 64 * 1024;
+pub const MAX_STOCK_RECORD_BYTES: usize = 64 << 10;
 /// The longest record id.
 const MAX_ID_BYTES: usize = 64;
 /// The read buffer.
-const IO_BUF: usize = 16 * 1024;
+const IO_BUF: usize = 16 << 10;
 
 /// The key of the record `id` under `base` (empty or ending in `/`).
 ///

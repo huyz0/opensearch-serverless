@@ -38,7 +38,8 @@ fn a_record_is_read_whole_absent_as_none_and_refused_past_its_bound() {
         read_stock_record(store.as_ref(), "s/", "r1").expect("read"),
         Some(br#"{"a":"b"}"#.to_vec())
     );
-    let fits = vec![b' '; MAX_STOCK_RECORD_BYTES];
+    // A stock member writes records of up to 64 KiB.
+    let fits = vec![b' '; 65_536];
     put(store.as_ref(), "s/stock-index-settings/r2", &fits);
     assert!(read_stock_record(store.as_ref(), "s/", "r2").is_ok());
     let over = vec![b' '; MAX_STOCK_RECORD_BYTES + 1];
