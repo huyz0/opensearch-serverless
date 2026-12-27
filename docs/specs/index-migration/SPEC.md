@@ -6,7 +6,7 @@
 
 ## Change
 
-New: `crates/node/src/writer/migrate/` (record, run, per-shard worker, subset matcher, source guard, the count before the cutover), `crates/node/src/migration_route/` (route, start checks, runner thread), `crates/node/src/alias_route/cutover.rs` (cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`, the subset count `crates/reader/src/subset_count.rs`, and the Rust-only transport action `internal:serverless/migrate/count` (`crates/transport/src/actions/migrate.rs`) a target shard's holder answers. Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
+New: `crates/node/src/writer/migrate/` (record, run, per-shard worker, subset matcher, source guard, the count before the cutover), `crates/node/src/migration_route/` (route, start checks, runner thread), `crates/node/src/alias_route/cutover.rs` (cutover), the record in the catalog registers through `oss-meta`, settings under `serverless.migration.*`, the subset count `crates/reader/src/subset_count.rs`, and the Rust-only transport action `internal:serverless/migrate/count` (`crates/transport/src/actions/migrate.rs`) a target shard's holder answers, the target seal `crates/node/src/writer/migrate/seal.rs`, and the forwarded bulk's Rust-only trailing extension (`crates/transport/src/actions/write_extension.rs`: client versions and the run's generation, written only when set). Reused, not changed in behaviour: the node-log pin and tail reader the split mover uses (`crates/writer/src/split/tail.rs`, `log/committer/pin.rs`), made callable with the pin's time and byte bound as arguments; the writer's hold (quiet guard) and item re-planning; `_aliases`.
 
 Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/stock/rest/`, `scripts/stock-switch/`.
 
@@ -17,7 +17,7 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 - AC-3: a subset copy (`term: {tenant: a}`) under writes in which documents enter and leave the subset ends with the target holding exactly the source's live documents matching the query at the fence, and none that left it.
 - AC-4: writes held during the fence are acknowledged once released, none is refused, each lands where the subset rule sends it, and the hold is at most `hold_millis` plus one tail round; a hold that passes `hold_millis` (forced by a stalled tail) abandons the cutover with every held write applied to the source and the record back in `catching_up`.
 - AC-5: after cutover the alias names the target only (a filtered alias loses its filter), and a write through the source that matches the query within the guard window is refused retryable (or forwarded), never silently applied to the source alone.
-- AC-6: a target bulk carrying a migration generation the target's descriptor has sealed is refused, so a delete sent by a runner paused across cutover does not remove a document written after it.
+- AC-6: a target bulk carrying a migration generation the target's seal has sealed is refused, so a delete sent by a runner paused across cutover does not remove a document written after it. A start seals every earlier run into the target; a cutover seals its own run before an alias moves; a forwarded copy keeps its version. (The seal is its own register, not the descriptor the Java shell shares: ADR 0220 item 6, as built.)
 - AC-7: a takeover of a source shard mid-copy (the pin lapses) restarts that shard from the new writer's commit and the run still meets AC-2; a pin past `max_pinned_blobs` bridges to a newer commit or fails the migration naming the bound, never grows past it.
 - AC-8: `_cancel` before cutover leaves the source untouched and readable, the target kept, the record `cancelled`; `wait_for_signal` holds the run before the fence until `_signal/{name}` arrives.
 - AC-9: the validation compares the subset count with the target's inside the fence, before the alias moves, and fails the migration when they differ (forced by a document written to the target behind the runner); a start into a target that holds documents, or whose mapping of a field the query names differs from the source's, is refused 400.
@@ -38,7 +38,9 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 | per shard copy | about `s`+3 GETs to restore C, target writes as any bulk |
 | tail | the split mover's tail row: 1 header GET per log blob holding the shard's records, 1 slice GET when it holds records past the checkpoint |
 | record | 1 conditional PUT per phase change and per `checkpoint_bytes` copied |
-| cutover | alias change as `_aliases`, 1 descriptor CAS (seal) on the target |
+| start seal | 1 GET and 1 conditional create or swap of the target's seal (`migration.seal.start.requests`) |
+| cutover | alias change as `_aliases`, 1 GET and 1 conditional swap of the target's seal (`migration.seal.cutover.requests`) |
+| per migration group at a target holder | 1 GET of the seal while the run is open, 0 once seen sealed (`migration.seal.bulk.requests`, `.sealed_bulk.requests`) |
 | measured, a quiet 200-document 1-shard copy | `migration.copy.gets`, `.puts`, `.lists` (0, exact) |
 
 ## Switch

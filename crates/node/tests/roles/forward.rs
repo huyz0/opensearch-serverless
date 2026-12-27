@@ -433,3 +433,27 @@ fn the_forwarder_is_the_send_a_cluster_route_makes() {
     let missing = BulkSend::bulk(&world.forwarder, "nobody", &request()).unwrap_err();
     assert!(matches!(missing, ForwardError::NoPeer));
 }
+
+/// docs/specs/index-migration AC-6: a bulk carrying a client version or a
+/// migration run goes only to an owner of this build; a Java owner, which
+/// refuses a message it did not read whole, is sent nothing.
+#[test]
+fn a_versioned_bulk_goes_only_to_an_owner_that_reads_it() {
+    let (server, taken) = owner();
+    let address = server.address().to_string();
+    let world = world(&address, true, settled());
+    let mut versioned = request();
+    versioned.migration = Some(3);
+    versioned.operations[0].version =
+        Some(oss_transport::actions::write::Versioned::ExternalGte(4));
+    assert!(matches!(
+        world.forwarder.bulk("owner", &versioned),
+        Err(ForwardError::Unread)
+    ));
+    assert!(taken.lock().expect("lock").is_empty(), "nothing was sent");
+    let mut rust = lease_at(&address);
+    rust.version = Some(format!("{}test", oss_node::read_forward::BUILD_PREFIX));
+    let forwarder = over(&world, vec![rust]);
+    forwarder.bulk("owner", &versioned).expect("answered");
+    assert_eq!(*taken.lock().expect("lock"), [versioned]);
+}

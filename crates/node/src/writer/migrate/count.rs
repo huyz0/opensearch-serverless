@@ -37,6 +37,9 @@ const WARM_WAIT: Duration = Duration::from_secs(30);
 pub struct Check<'a> {
     /// The target index.
     pub target: &'a IndexInfo,
+    /// The run's generation, sealed into the target at the cutover; none
+    /// seals nothing.
+    pub generation: Option<u64>,
     /// Counts the documents the subset matches on a source shard; none
     /// counts every live root document, for a whole-index run.
     pub matching: Option<&'a MatchCounter<'a>>,
@@ -144,6 +147,29 @@ impl RunHooks for Checked<'_> {
         }
         if Instant::now() >= deadline {
             return Err(HELD_TOO_LONG.to_owned());
+        }
+        // Sealed before an alias moves, so no copy or tail bulk of this
+        // run still on the wire lands once the target takes client
+        // writes. Once sealed, the fence is not tried again: its catch-up
+        // would be refused.
+        if let Some(generation) = self.check.generation {
+            match self
+                .role
+                .seal_migration(&self.check.target.uuid, generation)
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    // ALLOC: error path; one message.
+                    return Err(format!(
+                        "another migration into [{}] started, which ended this one",
+                        self.check.target.name
+                    ));
+                }
+                Err(e) => {
+                    self.failed.replace(Some(e));
+                    return Err(HELD_TOO_LONG.to_owned());
+                }
+            }
         }
         self.hooks.cutover()
     }

@@ -273,7 +273,8 @@ fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
 
 /// docs/specs/index-migration: a subset migration whose target's shards
 /// are spread over the three nodes, so the check before the cutover counts
-/// most of them over the transport, and passes.
+/// most of them over the transport, and passes; the copies forwarded to
+/// those nodes carry their run's generation (AC-6) and their versions.
 #[test]
 fn a_migration_counts_target_shards_held_by_other_nodes_and_cuts_over() {
     let cluster = started(Cluster::new(TTL_MS, 4, false).expect("emulated"));
@@ -328,4 +329,20 @@ fn a_migration_counts_target_shards_held_by_other_nodes_and_cuts_over() {
     let r = cluster.call(slot, "POST", "/dst/_refresh", None);
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(search_total(&cluster, slot, "dst"), 20);
+    // Each copy kept the version the subset rule gave it, the source's
+    // sequence number plus one, on the shards other nodes hold too: a
+    // forwarded copy is applied with its version, not the engine's own.
+    let field = |index: &str, id: u32, key: &str| {
+        let r = cluster.call(slot, "GET", &format!("/{index}/_doc/{id}"), None);
+        assert_eq!(r.status, 200, "{index}/{id}: {}", r.text());
+        let doc: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+        doc[key].as_u64().expect(key)
+    };
+    for id in (0..40).step_by(2) {
+        assert_eq!(
+            field("dst", id, "_version"),
+            field("src", id, "_seq_no") + 1,
+            "document {id}"
+        );
+    }
 }

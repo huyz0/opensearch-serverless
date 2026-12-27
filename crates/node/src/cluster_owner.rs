@@ -378,12 +378,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         }
         let sent = operations.len();
         let mut outcomes = Vec::new();
+        let migration = match wire::migration_of(group) {
+            Ok(migration) => migration,
+            Err(why) => return failed_all(group, 500, "illegal_state_exception", why),
+        };
         if !operations.is_empty() {
             let request = BulkRequest {
                 index: index.name.clone(),
                 shard: i32::try_from(shard).unwrap_or(i32::MAX),
                 operations,
                 index_uuid: Some(index.uuid.clone()),
+                migration,
                 ..BulkRequest::default()
             };
             match self.send.bulk(node, &request) {
@@ -396,6 +401,9 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                     );
                 }
                 Ok(response) => outcomes = response.outcomes,
+                Err(e @ ForwardError::Unread) => {
+                    return failed_all(group, 400, "illegal_argument_exception", &e.to_string());
+                }
                 Err(ForwardError::TooLarge) => {
                     return failed_all(
                         group,

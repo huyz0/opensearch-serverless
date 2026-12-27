@@ -8,7 +8,9 @@
 use std::sync::Arc;
 
 use oss_rest::Exception;
-use oss_transport::actions::write::{BulkOperation, BulkOutcome, BulkRequest, BulkResponse};
+use oss_transport::actions::write::{
+    BulkOperation, BulkOutcome, BulkRequest, BulkResponse, Versioned,
+};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
@@ -42,7 +44,7 @@ fn refuse(why: &str, status: &str) -> RemoteException {
 }
 
 /// The engine's input for one wire operation.
-fn op(index: &str, wire: &mut BulkOperation<'_>) -> Op {
+fn op(index: &str, migration: Option<u64>, wire: &mut BulkOperation<'_>) -> Op {
     let kind = if wire.deletion {
         Kind::Delete
     } else {
@@ -60,14 +62,28 @@ fn op(index: &str, wire: &mut BulkOperation<'_>) -> Op {
             expect: Expect {
                 if_seq_no: wire.if_seq_no,
                 if_primary_term: wire.if_primary_term,
-                version_type: VersionType::Internal,
-                ..Expect::default()
+                ..versioned(wire.version)
             },
             pipeline: None,
             require_alias: false,
+            migration,
         },
         // The decoded source moves into the engine's input: held once.
         source: std::mem::take(&mut wire.source).into_owned().into_bytes(),
+    }
+}
+
+/// The version conditions of an operation the sender gave a version.
+fn versioned(version: Option<Versioned>) -> Expect {
+    let (version, version_type) = match version {
+        None => return Expect::default(),
+        Some(Versioned::External(v)) => (v, VersionType::External),
+        Some(Versioned::ExternalGte(v)) => (v, VersionType::ExternalGte),
+    };
+    Expect {
+        version,
+        version_type,
+        ..Expect::default()
     }
 }
 
@@ -101,7 +117,9 @@ fn outcome(id: &str, result: ItemResult) -> BulkOutcome {
         ItemResult::Failed { status, error } => BulkOutcome {
             id: id.to_owned(),
             failure: Some(crate::cluster_owner::wire_reason(status, error.reason())),
-            conflict: status == 409,
+            // A sealed migration run's refusal is a 409 too, but no
+            // version conflict: its sender must not count it superseded.
+            conflict: status == 409 && error.kind() == "version_conflict_engine_exception",
             retryable: status == 429,
             ..BulkOutcome::default()
         },
@@ -185,7 +203,7 @@ impl BulkHandler {
         let ops: Vec<Op> = bulk
             .operations
             .iter_mut()
-            .map(|w| op(&bulk.index, w))
+            .map(|w| op(&bulk.index, bulk.migration, w))
             .collect();
         let group: Vec<Planned<'_>> = ops
             .iter()

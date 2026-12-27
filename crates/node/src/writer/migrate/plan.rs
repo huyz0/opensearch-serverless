@@ -80,6 +80,7 @@ pub fn plan(
         // The source's pipelines ran on it already.
         pipeline: Some("_none".to_owned()), // ALLOC: as the id.
         require_alias: false,
+        migration: None,
     };
     Ok(Op {
         action,

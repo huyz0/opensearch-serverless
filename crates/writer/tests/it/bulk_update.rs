@@ -107,6 +107,7 @@ impl Updates for Fake {
 fn update(id: &str, body: &str) -> Op {
     Op {
         action: Action {
+            migration: None,
             kind: Kind::Update,
             index: Some("docs".into()),
             id: Some(id.into()),

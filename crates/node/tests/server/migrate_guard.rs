@@ -135,6 +135,7 @@ pub(super) fn op_in(index: &str, kind: OpKind, id: &str, source: &str) -> Op {
             expect: Expect::default(),
             pipeline: None,
             require_alias: false,
+            migration: None,
         },
         source: source.as_bytes().to_vec(),
     }

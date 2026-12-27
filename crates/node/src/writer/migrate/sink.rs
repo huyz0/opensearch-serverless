@@ -59,6 +59,9 @@ pub struct RoleSink<'a> {
     role: &'a WriterRole,
     ids: &'a mut IdGenerator,
     deadline: Option<std::time::Instant>,
+    /// The run's generation, which every operation carries; none for a
+    /// write no seal ends.
+    generation: Option<u64>,
     /// What was written so far.
     pub written: Written,
 }
@@ -71,8 +74,17 @@ impl<'a> RoleSink<'a> {
             role,
             ids,
             deadline: None,
+            generation: None,
             written: Written::default(),
         }
+    }
+
+    /// The same, each operation carrying run `generation`, which the
+    /// target refuses once it is sealed.
+    #[must_use]
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = Some(generation);
+        self
     }
 }
 
@@ -92,6 +104,10 @@ impl Sink for RoleSink<'_> {
             let sending: Vec<Op> = pending
                 .iter()
                 .filter_map(|n| ops.get(*n).cloned())
+                .map(|mut op| {
+                    op.action.migration = self.generation;
+                    op
+                })
                 .collect();
             let mut target = RoleTarget::new(self.role);
             let mut run = Bulk::new(&mut target, self.ids, super::super::now_millis(), false);
@@ -103,7 +119,9 @@ impl Sink for RoleSink<'_> {
                     (ItemResult::Written { .. } | ItemResult::Noop { .. }, _) => {
                         self.written.applied = self.written.applied.saturating_add(1);
                     }
-                    (_, 409) => {
+                    (ItemResult::Failed { error, .. }, 409)
+                        if error.kind() == "version_conflict_engine_exception" =>
+                    {
                         self.written.superseded = self.written.superseded.saturating_add(1);
                     }
                     (_, 429) => again.push(*n),

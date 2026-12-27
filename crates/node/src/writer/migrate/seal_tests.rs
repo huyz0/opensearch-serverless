@@ -1,0 +1,113 @@
+use std::sync::Arc;
+
+use oss_blob::{BlobStore, Emulator, S3Op};
+
+use super::{Seal, Seals, begin, close, key, read};
+
+const BASE: &str = "base/";
+
+#[test]
+fn a_seal_reads_back_as_written_and_refuses_what_is_not_one() {
+    let seal = Seal {
+        epoch: 7,
+        sealed: 6,
+    };
+    assert_eq!(Seal::parse(seal.to_json().as_bytes()), Ok(seal));
+    assert!(Seal::parse(br#"{"epoch":1}"#).is_err());
+    assert!(Seal::parse(br#"{"epoch":-1,"sealed":0}"#).is_err());
+    assert!(Seal::parse(b"not json").is_err());
+}
+
+#[test]
+fn each_start_seals_every_earlier_run() {
+    let store = Emulator::new(1 << 20, 3);
+    assert_eq!(read(&store, BASE, "t"), Ok(None));
+    assert_eq!(begin(&store, BASE, "t"), Ok(1));
+    let first = read(&store, BASE, "t").expect("reads").map(|(s, _)| s);
+    assert_eq!(
+        first,
+        Some(Seal {
+            epoch: 1,
+            sealed: 0
+        })
+    );
+    assert_eq!(begin(&store, BASE, "t"), Ok(2));
+    let second = read(&store, BASE, "t").expect("reads").map(|(s, _)| s);
+    assert_eq!(
+        second,
+        Some(Seal {
+            epoch: 2,
+            sealed: 1
+        }),
+        "the second start seals the first run"
+    );
+    assert_eq!(begin(&store, BASE, "other"), Ok(1), "a seal is per target");
+    assert_eq!(store.meter().count(S3Op::List), 0, "a seal is never listed");
+}
+
+#[test]
+fn a_cutover_seals_its_own_run_once_and_a_replaced_run_cannot() {
+    let store = Emulator::new(1 << 20, 3);
+    assert_eq!(begin(&store, BASE, "t"), Ok(1));
+    assert_eq!(begin(&store, BASE, "t"), Ok(2));
+    assert_eq!(close(&store, BASE, "t", 1), Ok(false), "run 1 was replaced");
+    assert_eq!(close(&store, BASE, "t", 2), Ok(true));
+    assert_eq!(
+        close(&store, BASE, "t", 2),
+        Ok(true),
+        "a try whose answer was lost seals again"
+    );
+    assert_eq!(
+        read(&store, BASE, "t").expect("reads").map(|(s, _)| s),
+        Some(Seal {
+            epoch: 2,
+            sealed: 2
+        })
+    );
+    assert_eq!(begin(&store, BASE, "t"), Ok(3));
+    assert_eq!(close(&store, BASE, "t", 2), Ok(false), "run 3 replaced it");
+}
+
+#[test]
+fn a_seal_that_is_not_one_fails_the_start() {
+    let store = Emulator::new(1 << 20, 3);
+    let created = store.create_register(&key(BASE, "t"), b"garbage");
+    assert!(created.is_ok());
+    assert!(begin(&store, BASE, "t").is_err());
+    assert!(close(&store, BASE, "t", 1).is_err());
+}
+
+#[test]
+fn a_holder_reads_a_seal_until_it_sees_it_sealed_then_reads_no_more() {
+    let store = Arc::new(Emulator::new(1 << 20, 3));
+    let seals = Seals::default();
+    assert_eq!(
+        seals.sealed("t", 1),
+        Ok(false),
+        "no store set: nothing is checked"
+    );
+    assert!(
+        seals
+            .store
+            .set((Arc::clone(&store) as Arc<dyn BlobStore>, BASE.to_owned()))
+            .is_ok()
+    );
+    assert_eq!(seals.sealed("t", 1), Ok(false), "no run started yet");
+    assert_eq!(begin(&*store, BASE, "t"), Ok(1));
+    assert_eq!(seals.sealed("t", 1), Ok(false));
+    let gets = store.meter().count(S3Op::Get);
+    assert_eq!(seals.sealed("t", 1), Ok(false));
+    assert_eq!(
+        store.meter().count(S3Op::Get),
+        gets.saturating_add(1),
+        "an open run is read again for each bulk"
+    );
+    assert_eq!(begin(&*store, BASE, "t"), Ok(2));
+    assert_eq!(seals.sealed("t", 1), Ok(true), "run 2 sealed run 1");
+    let gets = store.meter().count(S3Op::Get);
+    assert_eq!(seals.sealed("t", 1), Ok(true));
+    assert_eq!(store.meter().count(S3Op::Get), gets, "a seal seen is kept");
+    assert_eq!(seals.sealed("t", 2), Ok(false), "run 2 is open");
+    assert!(close(&*store, BASE, "t", 2).expect("closes"));
+    assert_eq!(seals.sealed("t", 2), Ok(true), "its cutover sealed run 2");
+}

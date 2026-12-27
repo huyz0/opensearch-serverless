@@ -23,6 +23,7 @@ fn action(kind: OpKind, if_seq_no: Option<i64>) -> Action {
         expect,
         pipeline: None,
         require_alias: false,
+        migration: None,
     }
 }
 

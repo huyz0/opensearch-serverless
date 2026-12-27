@@ -297,6 +297,9 @@ impl WriterRole {
         if !self.lease_standing() {
             return Self::lapsed_results(group);
         }
+        if let Some(refused) = self.sealed_migration(index, group) {
+            return refused;
+        }
         // A unit a split here retired: its halves take the group.
         if let Some(split) = self.splits.get(&index.uuid, shard) {
             return self.apply_split(index, split, group);

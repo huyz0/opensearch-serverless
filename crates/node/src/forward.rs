@@ -50,6 +50,9 @@ pub enum ForwardError {
     /// margin, and the view has not dropped it yet: nothing was sent, and
     /// the normal takeover applies.
     Lapsed,
+    /// The request carries what the owner's build cannot read (a client
+    /// version or a migration run, to a Java node): nothing was sent.
+    Unread,
     /// The call failed.
     Failed(CallError),
 }
@@ -62,6 +65,9 @@ impl std::fmt::Display for ForwardError {
             Self::BadAnswer => f.write_str("the owner's answer did not decode"),
             Self::Gone => f.write_str("the owner refused the connection and its lease is gone"),
             Self::Lapsed => f.write_str("the owner's lease ran out"),
+            Self::Unread => f.write_str(
+                "the owner is a Java node, which cannot apply a write's version or a migration run",
+            ),
             Self::Failed(e) => write!(f, "the forward failed: {e:?}"),
         }
     }
@@ -195,6 +201,10 @@ impl<L: Leases> BulkForwarder<L> {
         request: &BulkRequest<'_>,
     ) -> Result<BulkResponse, ForwardError> {
         let (lease, address) = owner_of(&self.leases, node_id)?;
+        // A Java peer refuses a message it did not read whole.
+        if request.extended() && !crate::read_forward::same_build(&lease) {
+            return Err(ForwardError::Unread);
+        }
         let on = self.give_up.unwrap_or_else(lapse::on);
         if on && lapse::lapsed(&lease, self.clock.now_millis()) {
             return Err(ForwardError::Lapsed);
