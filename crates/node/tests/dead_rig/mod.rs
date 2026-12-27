@@ -51,6 +51,7 @@ pub fn membership(store: &Arc<Emulator>, clock: Arc<dyn LeaseClock>) -> Arc<Memb
     )
 }
 
+#[allow(dead_code, reason = "each test binary uses the parts it needs")]
 pub fn node(
     store: &Arc<Emulator>,
     descriptors: &Arc<DescriptorStore>,
@@ -59,14 +60,50 @@ pub fn node(
     later: bool,
     takeover: Option<Takeover>,
 ) -> Arc<WriterRole> {
-    let clock: Arc<dyn LeaseClock> = if later {
+    let eph = format!("e{}", &id[5..]);
+    let process = Process {
+        id,
+        eph: &eph,
+        term,
+        later,
+        inherited: Vec::new(),
+    };
+    process_of(store, descriptors, &process, takeover).role
+}
+
+/// One process of a node: its id, ephemeral id, first epoch, clock, and the
+/// epochs its lease inherited.
+pub struct Process<'a> {
+    pub id: &'a str,
+    pub eph: &'a str,
+    pub term: u64,
+    pub later: bool,
+    pub inherited: Vec<oss_format::NodeLogEpoch>,
+}
+
+/// A running process's writer role, lease keeper and committer.
+#[allow(dead_code, reason = "each test binary reads the parts it needs")]
+pub struct Running {
+    pub role: Arc<WriterRole>,
+    pub keeper: Arc<LeaseKeeper>,
+    pub committer: Arc<NodeLogCommitter>,
+    pub membership: Arc<Membership>,
+}
+
+pub fn process_of(
+    store: &Arc<Emulator>,
+    descriptors: &Arc<DescriptorStore>,
+    process: &Process<'_>,
+    takeover: Option<Takeover>,
+) -> Running {
+    let (id, eph, term) = (process.id, process.eph, process.term);
+    let clock: Arc<dyn LeaseClock> = if process.later {
         Arc::new(Later)
     } else {
         Arc::new(SystemClock)
     };
     let members = membership(store, Arc::clone(&clock));
     let dynstore: Arc<dyn BlobStore> = store.clone();
-    let eph = format!("e{}", &id[5..]);
     let heads = Arc::new(
         ShardHeadStore::new(
             Arc::clone(&dynstore),
@@ -79,12 +116,12 @@ pub fn node(
     );
     let log = NodeLogStore::new(Arc::clone(&dynstore), "", id).expect("names");
     let names = Arc::new(ShardNames::default());
-    let mut lease = NodeLease::new(id, &eph, "a1", 0);
+    let mut lease = NodeLease::new(id, eph, "a1", 0);
     lease.set_roles(["ingest".to_owned()]);
     let keeper = Arc::new(LeaseKeeper::new(
-        Box::new(MembershipLeaseWrite::new(members, lease)),
+        Box::new(MembershipLeaseWrite::new(Arc::clone(&members), lease)),
         log.clone(),
-        Vec::new(),
+        process.inherited.clone(),
     ));
     let committer = Arc::new(NodeLogCommitter::new(
         log,
@@ -94,7 +131,7 @@ pub fn node(
             Arc::clone(&heads),
             Arc::clone(&names),
             id,
-            &eph,
+            eph,
         )),
         CommitterConfig {
             window: Duration::ZERO,
@@ -111,7 +148,7 @@ pub fn node(
         Arc::clone(&dynstore),
         "",
         id,
-        &eph,
+        eph,
         1 << 16,
     );
     if let Some(takeover) = takeover {
@@ -125,8 +162,8 @@ pub fn node(
         Policy::new(0, 0, 250),
         Box::new(|| 1_000),
     );
-    Arc::new(
-        WriterRole::new(committer, routes)
+    let role = Arc::new(
+        WriterRole::new(Arc::clone(&committer), routes)
             .with_names(names)
             .with_incarnation(
                 Arc::new(DescriptorIncarnation::new(Arc::clone(descriptors))),
@@ -134,7 +171,13 @@ pub fn node(
             )
             .with_publishing(publishing)
             .with_opener(Arc::new(opener)),
-    )
+    );
+    Running {
+        role,
+        keeper,
+        committer,
+        membership: members,
+    }
 }
 
 pub fn info() -> IndexInfo {

@@ -285,6 +285,10 @@ name = "dead_log_pass"
 required-features = ["writer"]
 
 [[test]]
+name = "inherited_epochs"
+required-features = ["writer"]
+
+[[test]]
 name = "virtual_soak"
 required-features = ["writer"]
 

@@ -28,6 +28,8 @@ use super::deleted::deleted;
 use super::departed::Departed;
 use crate::boot::renew::Renewal;
 use crate::writer::StoreCommits;
+pub(crate) use crate::writer::dead_log_pass::WARN_EPOCHS;
+use crate::writer::dead_log_pass::{SettledRange, delete_settled, settled_ranges};
 
 /// How often the thread looks.
 const EVERY: Duration = Duration::from_secs(60);
@@ -35,14 +37,6 @@ const EVERY: Duration = Duration::from_secs(60);
 /// the longest; each doubles the last.
 const FIRST_WAIT: Duration = Duration::from_secs(600);
 const LONGEST_WAIT: Duration = Duration::from_secs(6 * 3600);
-/// Inherited epochs past which a warning is logged: at most three quarters
-/// of what a lease of `MAX_LEASE_BYTES` holds beside a member's fields, with
-/// epoch numbers taken from the clock (pinned by a test).
-pub(crate) const WARN_EPOCHS: usize = 20;
-
-/// Slots `from` through `end` (its fence) of one epoch: (epoch, from, end).
-pub(crate) type Range = (u64, u64, u64);
-
 /// What the pass keeps between ticks.
 #[derive(Default)]
 struct Upkeep {
@@ -178,7 +172,7 @@ impl LogUpkeep {
         &self,
         inherited: &[NodeLogEpoch],
         gone: &dyn Fn(&str) -> bool,
-    ) -> Result<Option<Vec<Range>>, JanitorError> {
+    ) -> Result<Option<Vec<SettledRange>>, JanitorError> {
         let log = Own(NodeLogTakeover::new(
             self.log.clone(),
             inherited.to_vec(),
@@ -196,39 +190,8 @@ impl LogUpkeep {
         if !settled {
             return Ok(None);
         }
-        Ok(Some(ranges(inherited, &log.ends()?)))
+        Ok(Some(settled_ranges(inherited, &log.ends()?)))
     }
-}
-
-/// The slots to delete of `epochs`, from the trim point the lease recorded
-/// (the writer deleted below it itself) through the fence's slot in
-/// `ends`, or the landed hint where the fence names none.
-pub(crate) fn ranges(epochs: &[NodeLogEpoch], ends: &BTreeMap<u64, u64>) -> Vec<Range> {
-    epochs
-        .iter()
-        .map(|epoch| {
-            let number = lease_slot(epoch.epoch);
-            let end = ends
-                .get(&number)
-                .copied()
-                .unwrap_or_else(|| lease_slot(epoch.landed));
-            (number, lease_slot(epoch.trim), end)
-        })
-        // ALLOC: one range an epoch, at most a lease's worth.
-        .collect()
-}
-
-/// Deletes the slots `ranges` name, each epoch from above its fence down
-/// and the fence last ([`NodeLogStore::delete_settled`]), while the lease
-/// still names them: the lease is the record of what is owed.
-pub(crate) fn delete_settled(
-    log: &NodeLogStore,
-    ranges: &[Range],
-) -> Result<(), oss_writer::log::LogError> {
-    for &(epoch, from, end) in ranges {
-        log.delete_settled(epoch, from, end)?;
-    }
-    Ok(())
 }
 
 /// This member's earlier processes' epochs, fenced.
@@ -246,11 +209,6 @@ impl FencedLog for Own {
     fn ends(&self) -> Result<BTreeMap<u64, u64>, JanitorError> {
         self.0.ends().map_err(text)
     }
-}
-
-/// A lease's epoch number or slot as the log numbers it; never negative.
-fn lease_slot(n: i64) -> u64 {
-    u64::try_from(n).unwrap_or(0)
 }
 
 fn text(e: impl std::fmt::Display) -> JanitorError {

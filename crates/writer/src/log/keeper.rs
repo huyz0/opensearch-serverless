@@ -118,6 +118,12 @@ impl LeaseKeeper {
         out
     }
 
+    /// The log the keeper deletes from.
+    #[must_use]
+    pub fn log(&self) -> &NodeLogStore {
+        &self.store
+    }
+
     /// The epochs an earlier process of this node left that every lease
     /// still names.
     #[must_use]
