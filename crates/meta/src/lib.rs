@@ -68,6 +68,7 @@ mod plugin_state;
 mod probe;
 mod ranged_source;
 mod registry_rev;
+mod release_copy;
 mod repositories;
 mod routing;
 mod schedule_registry;
@@ -126,6 +127,7 @@ pub use plugin_jobs::PluginJobStore;
 pub use plugin_state::{PluginStateGuard, install_plugin_state, plugin_state};
 pub use probe::PROBE_PREFIX;
 pub use registry_rev::set_revs_default;
+pub use release_copy::{CopiedShard, ReleaseCopy};
 pub use repositories::{
     MAX_SNAPSHOT_MARKERS, Removal, RepositoryCleanup, RepositoryWriteError, RepositoryWriter,
 };
