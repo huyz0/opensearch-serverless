@@ -196,7 +196,7 @@ fn a_count_that_cannot_be_made_tries_the_fence_again_then_fails_naming_why() {
         .migrate_run(&plan, &mut sink, &hooks)
         .expect_err("refused");
     assert!(
-        err.contains("could not count on each of 2 tries") && err.contains("gone"),
+        err.contains("the last of 2 tries") && err.contains("gone"),
         "{err}"
     );
     assert_eq!(hooks.cutovers.get(), 0);

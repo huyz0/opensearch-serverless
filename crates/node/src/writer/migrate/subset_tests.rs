@@ -177,3 +177,10 @@ fn a_number_in_a_date_field_is_read_through_its_formats() {
     assert!(q.matches(&doc(r#"{"s":1700000001}"#), &secs));
     assert!(!q.matches(&doc(r#"{"s":1699999999}"#), &secs));
 }
+
+#[test]
+fn an_empty_string_in_a_number_field_does_not_exist() {
+    assert!(!hit(r#"{"exists":{"field":"n"}}"#, r#"{"n":""}"#));
+    assert!(hit(r#"{"exists":{"field":"n"}}"#, r#"{"n":"0"}"#));
+    assert!(hit(r#"{"exists":{"field":"tenant"}}"#, r#"{"tenant":""}"#));
+}

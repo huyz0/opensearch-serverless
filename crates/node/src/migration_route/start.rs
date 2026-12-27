@@ -105,9 +105,7 @@ pub(super) fn check(
     }
     if role.migration_holds(&target_info.uuid) {
         // ALLOC: error path; one message.
-        return Err(format!(
-            "target [{target}] is the source of a running migration"
-        ));
+        return Err(format!("target [{target}] is migrating on this node"));
     }
     let wait_for_signal = text(&body, "wait_for_signal")?.map(str::to_owned);
     if let Some(signal) = &wait_for_signal {
@@ -197,7 +195,10 @@ fn check_source(role: &WriterRole, source: &IndexInfo) -> Result<(), String> {
     }
     if role.migration_holds(&source.uuid) {
         // ALLOC: error path; one message.
-        return Err(format!("source [{}] is already migrating", source.name));
+        return Err(format!(
+            "source [{}] is migrating on this node",
+            source.name
+        ));
     }
     for shard in 0..source.shards {
         if let Owner::Node(node) = role.owner(source, shard) {

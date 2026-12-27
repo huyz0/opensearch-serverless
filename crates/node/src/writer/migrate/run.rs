@@ -112,6 +112,10 @@ impl Drop for Copied<'_> {
     }
 }
 
+/// The wait after a try whose target could not be opened and counted,
+/// times the tries so far.
+const WARM_RETRY: Duration = Duration::from_millis(500);
+
 /// How often a run waiting for its signal looks again.
 const SIGNAL_POLL: Duration = Duration::from_millis(50);
 
@@ -235,6 +239,7 @@ impl WriterRole {
             if let Some(c) = &checked {
                 c.deadline.set(deadline);
             }
+            let warmed_failed = warmed.is_err();
             let fenced = match warmed {
                 Ok(()) => self.fence_from(0, jobs, sink, converged, &guard, fence_hooks, deadline),
                 Err(_) => Ok(Fenced::TooLong),
@@ -247,6 +252,11 @@ impl WriterRole {
                 Err(e) => return Err(e),
             }
             tries = tries.saturating_add(1);
+            if warmed_failed {
+                // A lease or a holder that moves settles in a moment: the
+                // next try waits for it rather than following at once.
+                std::thread::sleep(WARM_RETRY.saturating_mul(tries));
+            }
             if tries >= plan.fence_tries {
                 // ALLOC: error path; one message.
                 let why = checked.as_ref().and_then(Checked::last_failure).map_or_else(
@@ -257,7 +267,7 @@ impl WriterRole {
                         )
                     },
                     // ALLOC: error path; one message.
-                    |e| format!("the check before the cutover could not count on each of {tries} tries: {e}"),
+                    |e| format!("the last of {tries} tries of the check before the cutover could not count: {e}"),
                 );
                 return Err(why);
             }

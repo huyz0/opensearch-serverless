@@ -193,7 +193,11 @@ fn a_query_field_the_count_could_read_differently_is_refused() {
                 "dest":{{"type":"keyword"}},
                 "f":{{"type":"float"}},
                 "d":{{"type":"date"}},
-                "e":{{"type":"date","format":"epoch_second"}}{extra}}}}}}}"#
+                "e":{{"type":"date","format":"epoch_second"}},
+                "ni":{{"type":"keyword","index":false}},
+                "nv":{{"type":"keyword","null_value":"z"}},
+                "im":{{"type":"long","ignore_malformed":true}},
+                "ia":{{"type":"keyword","ignore_above":3}}{extra}}}}}}}"#
         )
     };
     let made = call(
@@ -223,6 +227,13 @@ fn a_query_field_the_count_could_read_differently_is_refused() {
             "not a term",
         ),
         (r#"{"term":{"only":"x"}}"#, "is not mapped in the source"),
+        (r#"{"term":{"ni":"x"}}"#, "is not indexed in the source"),
+        (r#"{"term":{"nv":"x"}}"#, "has a null_value in the source"),
+        (
+            r#"{"term":{"im":1}}"#,
+            "ignores malformed values in the source",
+        ),
+        (r#"{"term":{"ia":"x"}}"#, "has ignore_above in the source"),
         (
             r#"{"term":{"k":"x"}}"#,
             "mapped differently in the source and the target",
