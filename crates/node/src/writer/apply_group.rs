@@ -1,6 +1,7 @@
 //! Applying one admitted group to a shard's engine and building the log
 //! records of what it took.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use oss_format::WalRecord;
@@ -32,25 +33,37 @@ pub(super) fn apply_group<'g>(
     let mut records: Vec<WalRecord<'_>> = Vec::with_capacity(group.len());
     let mut staged: Vec<usize> = Vec::with_capacity(group.len());
     slot.begin_group();
+    // The window is read once: every item of the group is routed alike.
+    let guard = guard.filter(|g| g.live());
+    // ALLOC: one id an item while a guard routes the group, at most the group.
+    let mut seen: HashSet<&str> = HashSet::new();
     for item in group {
         let a = &item.op.action;
         let route = guard
             .as_ref()
             .filter(|_| item.position != UNGUARDED)
-            .map(|g| g.route(a, &item.op.source));
-        match route {
-            Some(route @ (Route::Target | Route::SourceAndDelete)) => {
-                outcomes.push(Err(Failure::Diverted(route)));
+            .map(|g| {
+                // A later write of an id the group already wrote cannot be
+                // carried out in order across the two indices: retried.
+                if seen.insert(item.id) {
+                    g.rule(a, &item.op.source)
+                } else {
+                    Route::Refuse
+                }
+            });
+        match (route, &guard) {
+            (Some(route @ (Route::Target | Route::SourceAndDelete)), Some(g)) => {
+                outcomes.push(Err(Failure::Diverted(route, Arc::clone(g))));
                 continue;
             }
-            Some(Route::Refuse) => {
+            (Some(Route::Refuse), _) => {
                 outcomes.push(Err(Failure::Throttled(
                     // ALLOC: error path; one message.
                     "the index is migrating: read and write it through its alias again".to_owned(),
                 )));
                 continue;
             }
-            Some(Route::Source) | None => {}
+            _ => {}
         }
         let source = match std::str::from_utf8(&item.op.source) {
             Ok(s) => s,

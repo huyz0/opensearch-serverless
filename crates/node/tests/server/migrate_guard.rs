@@ -275,6 +275,15 @@ fn subset_guard_routes(depth: usize) {
     assert_eq!(statuses, [201, 201, 200, 200, 429, 429, 201]);
     assert_eq!(tenant(&role, "dst", "b1").as_deref(), Some(A));
     assert_eq!(tenant(&role, "src", "b1"), None);
+    // An id written twice in one group: the first write as routed, the
+    // second refused, retryable, as the two cannot be ordered across indices.
+    let statuses = bulk(
+        &role,
+        &[op(OpKind::Index, "c1", B), op(OpKind::Index, "c1", A)],
+    );
+    assert_eq!(statuses, [201, 429]);
+    assert_eq!(tenant(&role, "src", "c1").as_deref(), Some(B));
+    assert_eq!(tenant(&role, "dst", "c1"), None);
     assert_eq!(
         tenant(&role, "dst", "a3").as_deref(),
         Some(r#"{"tenant":"a"}"#)

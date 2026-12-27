@@ -4,6 +4,8 @@
 //! for the source applied there in one group, unguarded, and their ids
 //! deleted in the target. Each step is one bulk or one group.
 
+use std::sync::Arc;
+
 use oss_rest::Exception;
 use oss_writer::bulk::{
     Bulk, IdGenerator, IndexInfo, ItemResult, Kind as OpKind, Op, Planned, doc_status,
@@ -58,13 +60,13 @@ impl WriterRole {
         group: &[Planned<'_>],
         outcomes: Vec<Result<Written, Failure>>,
     ) -> Vec<ItemResult> {
-        let routed = outcomes
-            .iter()
-            .any(|o| matches!(o, Err(Failure::Diverted(_))));
-        match self.splits.guards.get(&index.uuid).filter(|_| routed) {
+        // The guard each item was routed under, carried with it.
+        let routed = outcomes.iter().find_map(|o| match o {
+            Err(Failure::Diverted(_, guard)) => Some(Arc::clone(guard)),
+            _ => None,
+        });
+        match routed {
             Some(guard) => self.divert(&guard, index, shard, group, outcomes),
-            // Not routed, or the guard gone since: a routed item is answered
-            // retryable, unapplied.
             None => items_of(outcomes, index, shard),
         }
     }
@@ -78,7 +80,7 @@ impl WriterRole {
         outcomes: Vec<Result<Written, Failure>>,
     ) -> Vec<ItemResult> {
         let route = |n: usize| match outcomes.get(n) {
-            Some(Err(Failure::Diverted(r))) => Some(*r),
+            Some(Err(Failure::Diverted(r, _))) => Some(*r),
             _ => None,
         };
         // ALLOC: one place an item routed, at most the group.
@@ -98,7 +100,7 @@ impl WriterRole {
             .collect();
         // 2. The source's: the writes it keeps, and the ids the target took
         // from a subset.
-        // ALLOC: one operation a source write, at most twice the group.
+        // ALLOC: one operation a source write, at most the group.
         let mut source_ops: Vec<(usize, Op, bool)> = Vec::new();
         for (n, (status, result)) in to_target.iter().zip(self.write_target(&ops)) {
             if let Some(answer) = answers.get_mut(*n) {

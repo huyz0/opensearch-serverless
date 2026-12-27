@@ -147,7 +147,7 @@ enum Failure {
     /// takes the write instead.
     Moved(String),
     /// Nothing was applied yet: a migration's source guard routed it so.
-    Diverted(migrate::guard::Route),
+    Diverted(migrate::guard::Route, Arc<migrate::guard::Guard>),
 }
 
 /// A group refused before anything was applied because the shard went to `node`.
