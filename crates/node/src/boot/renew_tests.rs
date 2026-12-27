@@ -197,6 +197,67 @@ fn a_read_that_failed_is_due_again_at_the_next_tick() {
 }
 
 #[test]
+fn a_renewal_period_over_the_longest_tick_renews_on_time() {
+    // A 15.1 s lifetime renews every 5,033 ms. Ticks of 5 s would renew
+    // every second tick, 10 s apart, past the 9.6 s the node holds its
+    // lease good for; ticks that divide the period renew at each period.
+    let renew = 5_033;
+    let start = Instant::now();
+    let mut cadence = Cadence::new(ms(renew), ms(renew), start);
+    let every = cadence.tick_every();
+    assert!(every <= Duration::from_secs(5), "{every:?}");
+    let mut renewed = Vec::new();
+    let mut n = 1u32;
+    while every.saturating_mul(n) <= ms(renew * 10) {
+        let now = start + every.saturating_mul(n);
+        if cadence.renew_due(now, false) {
+            renewed.push(now);
+        }
+        n += 1;
+    }
+    assert_eq!(renewed.len(), 10, "{renewed:?}");
+    assert!(
+        renewed
+            .windows(2)
+            .all(|w| w[1].duration_since(w[0]) < ms(renew + 10)),
+        "{renewed:?}"
+    );
+}
+
+#[test]
+fn a_period_split_into_ticks_renews_on_its_last_tick() {
+    // 10,001 ms in three ticks: truncated to the nanosecond, three ticks
+    // fall short of the period and the renewal waits a fourth.
+    for renew in [10_001, 30_001, 20_000] {
+        let start = Instant::now();
+        let mut cadence = Cadence::new(ms(renew), ms(renew), start);
+        let every = cadence.tick_every();
+        let parts = u32::try_from(renew.div_ceil(5_000)).expect("small");
+        let due: Vec<u32> = (1..=parts * 3)
+            .filter(|&n| cadence.renew_due(start + every.saturating_mul(n), false))
+            .collect();
+        assert_eq!(due, vec![parts, parts * 2, parts * 3], "{renew} ms");
+    }
+}
+
+#[test]
+fn every_split_covers_its_period_in_ticks_of_at_most_five_seconds() {
+    for renew in (1..=600_000u64).step_by(7) {
+        let tick = split_tick(ms(renew));
+        let parts = u32::try_from(renew.div_ceil(5_000)).expect("small");
+        assert!(tick <= MAX_TICK, "{renew} ms: {tick:?}");
+        assert!(
+            tick.saturating_mul(parts) >= ms(renew),
+            "{renew} ms: {tick:?}"
+        );
+        assert!(
+            tick.saturating_mul(parts) < ms(renew) + Duration::from_micros(1),
+            "{renew} ms: {tick:?}"
+        );
+    }
+}
+
+#[test]
 fn a_long_period_still_ticks_every_five_seconds_so_an_asked_renewal_is_prompt() {
     let long = Cadence::new(
         Duration::from_secs(100),

@@ -35,9 +35,16 @@ impl Cadence {
 
     /// How often the thread ticks: as often as the shorter period, and at
     /// least every [`MAX_TICK`], so a renewal asked for waits no longer. A
-    /// tick that finds nothing due makes no request.
+    /// renewal period over [`MAX_TICK`] is split into equal ticks (rounded
+    /// up to the nanosecond, so the last of them is not short of the
+    /// period), so a renewal lands at its period rather than at the next
+    /// tick past it, which can be most of a tick later. A refresh period
+    /// shorter than that tick sets the tick as before. The tick is read
+    /// when the thread starts: a period that the lease's stamp later
+    /// lengthens is not split again. A tick that finds nothing due makes
+    /// no request.
     pub(crate) fn tick_every(&self) -> Duration {
-        self.renew_every.min(self.refresh_every).min(MAX_TICK)
+        split_tick(self.renew_every).min(self.refresh_every)
     }
 
     /// Whether the lease is due for renewal at `now`; true once for each
@@ -91,6 +98,17 @@ impl Cadence {
     pub(crate) fn refreshed(&mut self, now: Instant) {
         self.refreshed = now;
     }
+}
+
+/// `period` split into the fewest equal ticks of at most [`MAX_TICK`],
+/// each rounded up to the nanosecond so that the ticks add up to at least
+/// the period.
+pub(crate) fn split_tick(period: Duration) -> Duration {
+    let nanos = period.as_nanos();
+    let parts = nanos.div_ceil(MAX_TICK.as_nanos()).max(1);
+    u64::try_from(nanos.div_ceil(parts))
+        .map_or(MAX_TICK, Duration::from_nanos)
+        .min(MAX_TICK)
 }
 
 /// How a [`Renewal`] spaces its ticks.
