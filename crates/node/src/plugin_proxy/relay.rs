@@ -10,12 +10,16 @@ use ureq::http;
 
 #[path = "relay_agent.rs"]
 mod agent;
+#[path = "relay_body.rs"]
+mod body;
 pub(crate) use agent::agent;
 #[allow(
     unused_imports,
     reason = "its one caller, the stock member's REST forward, is built only with that mode"
 )]
 pub(crate) use agent::agent_over;
+use body::BodyReader;
+pub(crate) use body::Gate;
 
 /// The bytes copied from an upstream's answer at a time.
 pub(crate) const CHUNK: usize = 16 << 10;
@@ -93,8 +97,51 @@ pub(crate) fn send_after(
     agent: &ureq::Agent,
     base: &str,
     req: &mut Request<'_>,
+    read: (Vec<u8>, Option<u64>),
+    max_request_bytes: u64,
+) -> Result<Answer, Failed> {
+    send_through(agent, base, req, read, max_request_bytes, None)
+}
+
+/// As [`send`], the body passed through `gate` as it streams: only what
+/// the gate gives out is sent. When the gate refuses, the upstream
+/// connection is dropped before the body ends (no pooled connection, no
+/// chunked terminator), so the upstream never holds the whole body; the
+/// error is then unspecified, and the caller reads the refusal from its
+/// gate.
+///
+/// # Errors
+///
+/// As [`send`].
+#[allow(
+    dead_code,
+    reason = "its one caller, a route node's divert, is built only on a full node"
+)]
+pub(crate) fn send_gated(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
+    declared: Option<u64>,
+    max_request_bytes: u64,
+    gate: &mut dyn Gate,
+) -> Result<Answer, Failed> {
+    send_through(
+        agent,
+        base,
+        req,
+        (Vec::new(), declared),
+        max_request_bytes,
+        Some(gate),
+    )
+}
+
+fn send_through(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
     (read, declared): (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
+    gate: Option<&mut dyn Gate>,
 ) -> Result<Answer, Failed> {
     let mut builder = head(base, req, None)?;
     if let Some(n) = declared {
@@ -104,18 +151,18 @@ pub(crate) fn send_after(
     if held > max_request_bytes {
         return Err(Failed::TooLarge);
     }
-    let mut reader = BodyReader {
-        body: req.body(),
-        left: max_request_bytes.saturating_sub(held),
-        over: false,
-        carry: read,
-    };
+    let mut reader = BodyReader::new(
+        req.body(),
+        max_request_bytes.saturating_sub(held),
+        read,
+        gate,
+    );
     let request = builder
         .body(ureq::SendBody::from_reader(&mut reader))
         .map_err(|e| Failed::Other(e.to_string()))?;
     match agent.run(request) {
         Ok(answer) => Ok(answer),
-        Err(_) if reader.over => Err(Failed::TooLarge),
+        Err(_) if reader.over() => Err(Failed::TooLarge),
         Err(e) => Err(classify(&e)),
     }
 }
@@ -241,39 +288,6 @@ fn classify(e: &ureq::Error) -> Failed {
             Failed::Connect(e.to_string())
         }
         other => Failed::Other(other.to_string()),
-    }
-}
-
-/// A request body as a reader, refusing a body past its limit.
-struct BodyReader<'b, 'a> {
-    body: &'b mut oss_rest::Body<'a>,
-    left: u64,
-    over: bool,
-    /// What of the last chunk the caller's buffer had no room for.
-    carry: Vec<u8>,
-}
-
-impl Read for BodyReader<'_, '_> {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if self.carry.is_empty() {
-            let chunk = self
-                .body
-                .next_chunk()
-                .map_err(|e| io::Error::other(format!("{e:?}")))?;
-            let Some(chunk) = chunk else { return Ok(0) };
-            let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
-            if len > self.left {
-                self.over = true;
-                return Err(io::Error::other("the request body is over the limit"));
-            }
-            self.left = self.left.saturating_sub(len);
-            // ALLOC: at most one body chunk, the body buffer's size.
-            self.carry.extend_from_slice(chunk);
-        }
-        let n = self.carry.len().min(out.len());
-        out[..n].copy_from_slice(&self.carry[..n]);
-        self.carry.drain(..n);
-        Ok(n)
     }
 }
 

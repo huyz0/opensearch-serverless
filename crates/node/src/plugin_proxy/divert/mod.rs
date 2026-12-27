@@ -14,7 +14,9 @@
 //! and a create records nothing more in its stripe.
 
 mod ask;
+mod bulk_scan;
 pub(crate) mod creates;
+mod forward;
 pub(crate) mod holds;
 pub(crate) mod misses;
 pub(crate) mod names;
@@ -28,8 +30,9 @@ use oss_meta::{ChangeStripes, DescriptorStore, Snapshot, Target};
 use oss_rest::{Diverting, Exception, Request, Response, RestError, Router};
 use oss_types::settings::Source;
 
-use super::relay::{self, Failed};
+use super::relay;
 use ask::{ASK_TIMEOUT, HeadOfName};
+use forward::Forward;
 use holds::{Holds, Place};
 use misses::{Catalog, Found, Misses, Unread};
 
@@ -281,87 +284,7 @@ fn unread(why: Unread) -> RestError {
     }
 }
 
-/// Sends a diverted request to the stock cluster and its answer back.
-struct Forward {
-    upstream: Arc<Upstream>,
-    agent: ureq::Agent,
-    in_flight: AtomicUsize,
-    max_body: u64,
-}
-
-impl Forward {
-    fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let origin = self
-            .upstream
-            .origin()
-            .ok_or_else(|| unavailable("serverless.stock.upstream was cleared; retry"))?;
-        let max = self.upstream.max_forwards.load(Ordering::Relaxed).max(1);
-        let held = self
-            .in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < max).then(|| n.saturating_add(1))
-            });
-        if held.is_err() {
-            // ALLOC: error path; one message.
-            return Err(RestError::exception(
-                429,
-                Exception::new(
-                    "rejected_execution_exception",
-                    format!("more than [{max}] requests are being sent to the stock cluster"),
-                ),
-            ));
-        }
-        let _held = Held(&self.in_flight);
-        let declared = req.body().declared_length();
-        if declared.is_some_and(|n| n > self.max_body) {
-            return Err(RestError::too_large());
-        }
-        // ALLOC: one chunk buffer a forwarded read, CHUNK bytes, reserved first.
-        req.body().reserve(relay::CHUNK)?;
-        let answer =
-            relay::send(&self.agent, &origin, req, declared, self.max_body).map_err(failed)?;
-        // ALLOC: the chunk reserved above.
-        let mut chunk = vec![0u8; relay::CHUNK];
-        relay::relay(answer, resp, &mut chunk)
-    }
-}
-
-/// One read in flight, given back on drop.
-struct Held<'a>(&'a AtomicUsize);
-
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// What a relay failure answers.
-fn failed(e: Failed) -> RestError {
-    match e {
-        Failed::Connect(e) => unavailable(&format!("the stock cluster took no connection: {e}")),
-        Failed::Target(e) => {
-            RestError::exception(400, Exception::new("illegal_argument_exception", e))
-        }
-        Failed::TooLarge => RestError::too_large(),
-        Failed::Timeout => RestError::exception(
-            504,
-            Exception::new(
-                "stock_forward_timeout_exception",
-                "the stock cluster did not answer in time",
-            ),
-        ),
-        // ALLOC: error path; one message.
-        Failed::Other(e) => RestError::exception(
-            502,
-            Exception::new(
-                "stock_forward_failed_exception",
-                format!("sending the request to the stock cluster failed: {e}"),
-            ),
-        ),
-    }
-}
-
-fn unavailable(why: &str) -> RestError {
+pub(super) fn unavailable(why: &str) -> RestError {
     // ALLOC: error path; one message.
     RestError::exception(
         503,
