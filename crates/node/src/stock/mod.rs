@@ -305,10 +305,7 @@ fn open_bucket(
     }
     let applied = Arc::clone(committed);
     let applied: data_plane::Applied = Arc::new(move || applied.get());
-    if let Some(c) = data_plane::collect_packs(&bucket, writers.budget(), holding, applied) {
-        // The bucket is new: nothing set the collector before.
-        let _ = bucket.collector.set(c);
-    }
+    data_plane::start_upkeep(&bucket, writers.budget(), &holding, &applied);
     let snapshots = &data.snapshots;
     let sources = data_plane::Sources {
         roots: oss_blob::SourceRoots::parse(&snapshots.stock_fs_roots, &snapshots.stock_s3_roots),
