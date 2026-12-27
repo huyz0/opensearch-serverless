@@ -18,6 +18,7 @@
 mod admission;
 mod wiring;
 use std::sync::Arc;
+pub use wiring::CreateCheck;
 
 use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobError, BlobStore, SwapOutcome};
@@ -103,6 +104,7 @@ pub struct DescriptorStore {
     stripes: Option<ChangeStripes>,
     /// While set, a create is recorded in its stripe too.
     create_bumps: Option<Arc<std::sync::atomic::AtomicBool>>,
+    create_check: Option<Arc<dyn CreateCheck>>,
     on_changed: Option<Listener>,
 }
 
@@ -136,6 +138,7 @@ impl DescriptorStore {
             deletes,
             stripes: None,
             create_bumps: None,
+            create_check: None,
             on_changed: None,
         })
     }

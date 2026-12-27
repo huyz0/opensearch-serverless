@@ -302,6 +302,7 @@ impl IndexService {
         mut asked: oss_coordinator::indices::create::CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
     ) -> Result<String, RestError> {
+        self.check_create(index)?;
         ebs_only::settle(self.ebs_only, &mut asked.settings)?;
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
@@ -433,6 +434,11 @@ fn create_failure(index: &str, uuid: &str, e: &MetaError) -> RestError {
         // ALLOC: error path; one message.
         MetaError::Format(f) => refuse(400, "illegal_argument_exception", f.to_string()),
         MetaError::BeingReclaimed => refuse(409, "name_being_reclaimed_exception", e.to_string()),
+        MetaError::Refused {
+            status,
+            kind,
+            reason,
+        } => refuse(*status, kind, reason.as_str()),
         MetaError::InvalidName(_) => {
             // ALLOC: error path; one message.
             refuse(

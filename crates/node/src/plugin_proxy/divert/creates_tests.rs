@@ -1,0 +1,125 @@
+//! The create check over a fake stock cluster.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use oss_meta::{CreateCheck, MetaError};
+
+use super::super::Upstream;
+use super::super::holds::{Ask, Holds, Says};
+use super::NotHeldThere;
+
+struct Fake {
+    says: Mutex<BTreeMap<String, Says>>,
+    asked: AtomicUsize,
+    secured: Mutex<Option<bool>>,
+}
+
+impl Ask for Arc<Fake> {
+    fn ask(&self, name: &str, _: Option<&str>) -> Says {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        *self.says.lock().unwrap().get(name).unwrap_or(&Says::Lacks)
+    }
+
+    fn secured(&self) -> Option<bool> {
+        *self.secured.lock().unwrap()
+    }
+}
+
+struct Held(BTreeMap<&'static str, String>);
+
+impl oss_types::settings::Source for Held {
+    fn value(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+}
+
+fn check(says: &[(&str, Says)], origin: &str) -> (NotHeldThere, Arc<Fake>) {
+    let fake = Arc::new(Fake {
+        says: Mutex::new(says.iter().map(|(n, s)| ((*n).to_owned(), *s)).collect()),
+        asked: AtomicUsize::new(0),
+        secured: Mutex::new(Some(false)),
+    });
+    let upstream = Arc::new(Upstream::default());
+    upstream.apply(&Held(
+        [("serverless.stock.upstream", origin.to_owned())].into(),
+    ));
+    let holds = Holds::new(
+        Box::new(Arc::clone(&fake)),
+        Duration::from_secs(5),
+        Box::new(Instant::now),
+    );
+    upstream.holds.set(Arc::new(holds)).expect("first");
+    (NotHeldThere::new(upstream), fake)
+}
+
+fn status(r: Result<(), MetaError>) -> Option<u16> {
+    match r {
+        Ok(()) => None,
+        Err(MetaError::Refused { status, .. }) => Some(status),
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_name_java_holds_is_never_created_here() {
+    let (c, fake) = check(
+        &[
+            ("java-logs", Says::Holds),
+            ("locked", Says::Denied(401)),
+            ("down", Says::Unsure),
+        ],
+        "http://stock:9200",
+    );
+    assert_eq!(status(c.check("java-logs")), Some(400));
+    assert_eq!(status(c.check("new-logs")), None);
+    assert_eq!(status(c.check("locked")), Some(503));
+    assert_eq!(status(c.check("down")), Some(503));
+    assert_eq!(
+        status(c.check(".kibana")),
+        None,
+        "a dot name is this cluster's"
+    );
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 4);
+    assert_eq!(status(c.check("new-logs")), None);
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 4, "an answer is kept");
+}
+
+#[test]
+fn without_an_upstream_nothing_is_asked() {
+    let (c, fake) = check(&[("java-logs", Says::Holds)], "");
+    assert_eq!(status(c.check("java-logs")), None);
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_unmounted_divert_refuses_rather_than_guesses() {
+    let upstream = Arc::new(Upstream::default());
+    upstream.apply(&Held(
+        [("serverless.stock.upstream", "http://stock:9200".to_owned())].into(),
+    ));
+    let c = NotHeldThere::new(upstream);
+    assert_eq!(status(c.check("logs")), Some(503));
+}
+
+#[test]
+fn nothing_is_created_beside_a_stock_cluster_that_runs_the_security_plugin() {
+    let (c, fake) = check(&[], "http://stock:9200");
+    *fake.secured.lock().unwrap() = Some(true);
+    assert_eq!(status(c.check("new-logs")), Some(400));
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 0, "no name is asked");
+    assert_eq!(
+        status(c.check(".kibana")),
+        None,
+        "a dot name is this cluster's"
+    );
+    let (c, fake) = check(&[], "http://stock:9200");
+    *fake.secured.lock().unwrap() = None;
+    assert_eq!(
+        status(c.check("new-logs")),
+        Some(503),
+        "not known is not created"
+    );
+}

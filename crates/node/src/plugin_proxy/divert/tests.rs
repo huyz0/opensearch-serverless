@@ -428,3 +428,24 @@ fn a_write_java_will_not_place_is_refused_and_never_sent() {
     let _ = send(&node, &put("busy", ""));
     assert_eq!(lines(&seen).len(), 3);
 }
+
+#[test]
+fn a_read_naming_one_index_of_each_home_is_refused_and_sends_nothing() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[]);
+    set_upstream(&node, &origin);
+    let mut buf = vec![0u8; 4096];
+    node.descriptors
+        .create(&IndexRecord::new("own-logs", "u", 1), 1, &mut buf)
+        .expect("create");
+    let answer = send(
+        &node,
+        "GET /own-logs,java-logs/_search HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    assert!(
+        answer.contains("[own-logs]") && answer.contains("[java-logs]"),
+        "names both: {answer}"
+    );
+    assert!(lines(&seen).is_empty());
+}

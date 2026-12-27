@@ -71,6 +71,11 @@ pub(crate) fn restore_failed(e: RestoreError, index: &str) -> RestError {
         RestoreError::Unsupported(why) => refused(unsupported_content(index, why)),
         RestoreError::Conflict { shard } => refused(restore_conflict(index, shard)),
         RestoreError::Meta(MetaError::AlreadyExists) => refused(target_exists(index)),
+        RestoreError::Meta(MetaError::Refused {
+            status,
+            kind,
+            reason,
+        }) => refuse(status, kind, reason),
         RestoreError::Meta(MetaError::Blob(ref b)) | RestoreError::Blob(ref b) => unavailable(b),
         // ALLOC: error path; the failure's words.
         other => refuse(500, "restore_failure", other.to_string()),

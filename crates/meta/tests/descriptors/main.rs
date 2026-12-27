@@ -18,6 +18,7 @@ mod catalog_on_state;
 mod changes;
 mod cluster_config;
 mod counts;
+mod create_check;
 mod directory;
 mod doc_cache;
 mod doc_sets;

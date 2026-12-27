@@ -43,6 +43,8 @@ pub struct MetaRegisters {
     config: Option<Arc<dyn StateStore>>,
     members: Option<Arc<dyn StateStore>>,
     shards: Option<Arc<dyn StateStore>>,
+    /// Asked by every catalog these registers make before it creates a name.
+    creates: Option<Arc<dyn oss_meta::CreateCheck>>,
 }
 
 impl fmt::Debug for MetaRegisters {
@@ -73,6 +75,7 @@ impl MetaRegisters {
             config: Some(Arc::clone(&state)),
             members: Some(Arc::clone(&state)),
             shards: Some(state),
+            creates: None,
         }
     }
 
@@ -169,11 +172,42 @@ impl MetaRegisters {
     ) -> Result<DescriptorStore, MetaError> {
         let made = DescriptorStore::new(store, base, deletes)?;
         let made = apply(made, &self.catalog, DescriptorStore::with_state);
+        let made = match &self.creates {
+            Some(check) => made.check_creates_with(Arc::clone(check)),
+            None => made,
+        };
         // The shards' registers it names live in their own home.
         Ok(match &self.shards {
             Some(held) => made.with_shard_registers(Arc::clone(held)),
             None => made.with_shard_registers_in_the_object_store(),
         })
+    }
+
+    /// These registers, with every catalog they make asking `check` before
+    /// it creates an index or alias.
+    #[must_use]
+    pub fn checking_creates(mut self, check: Arc<dyn oss_meta::CreateCheck>) -> Self {
+        self.creates = Some(check);
+        self
+    }
+
+    /// These registers, with every catalog they make refusing a name the
+    /// stock cluster holds while `live` names one (a route node, ADR 0218
+    /// section 9). A node without every role routes nothing.
+    #[must_use]
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub(crate) fn routing_creates(self, live: &crate::plugin_gates::PluginGates) -> Self {
+        #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+        return self.checking_creates(Arc::new(
+            crate::plugin_proxy::divert::creates::NotHeldThere::new(Arc::clone(
+                &live.stock_upstream,
+            )),
+        ));
+        #[cfg(not(all(feature = "reader", feature = "writer", feature = "coordinator")))]
+        {
+            let _ = live;
+            self
+        }
     }
 
     /// The change stripes under `base`.

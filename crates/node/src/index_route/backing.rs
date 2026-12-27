@@ -8,6 +8,19 @@ use super::{IndexService, is_bucket_key, refusal, refuse};
 use crate::doc_route::scratch::{Caller, Scratch};
 
 impl IndexService {
+    /// Whether the catalog's create check lets `name` be created, asked
+    /// before any work a create does ahead of its register, so a refused
+    /// name costs nothing (a route node beside a stock cluster).
+    ///
+    /// # Errors
+    ///
+    /// The check's refusal, with its own status.
+    pub(crate) fn check_create(&self, name: &str) -> Result<(), RestError> {
+        self.descriptors
+            .check_create(name)
+            .map_err(|e| super::create_failure(name, "", &e))
+    }
+
     /// Creates the first backing index of the data stream `stream`
     /// (`.ds-<stream>-000001`), layering the template that wins the
     /// stream's name, and mapping `timestamp` as a date unless the template

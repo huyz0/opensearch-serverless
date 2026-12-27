@@ -122,6 +122,7 @@ mod boot_security_token_lists;
 mod boot_seeds;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
+mod boot_stock_creates;
 mod boot_templates_ingest;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_usage;

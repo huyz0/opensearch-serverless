@@ -78,6 +78,7 @@ impl IndexService {
         // ALLOC: one buffer a create, buffer_bytes, reserved with the alias steps'.
         let mut buf = vec![0u8; self.buffer_bytes];
         for (alias, write) in plan {
+            self.check_create(alias)?;
             let same = || {
                 refuse(
                     400,

@@ -67,6 +67,16 @@ pub enum MetaError {
     /// A set made to be created first (learning to rank's stores) has no
     /// marker: it was never created, or was removed.
     NoSuchSet,
+    /// The create check the store was given refused the name, before
+    /// anything was written ([`crate::CreateCheck`]); the answer is its own.
+    Refused {
+        /// The HTTP status to answer.
+        status: u16,
+        /// The exception type to name.
+        kind: &'static str,
+        /// Why.
+        reason: String,
+    },
 }
 
 impl fmt::Display for MetaError {
@@ -97,6 +107,7 @@ impl fmt::Display for MetaError {
             }
             Self::NoSuchSet => f.write_str("the set does not exist"),
             Self::Moved => f.write_str("the set moved to shards"),
+            Self::Refused { reason, .. } => f.write_str(reason),
         }
     }
 }
@@ -119,7 +130,8 @@ impl std::error::Error for MetaError {
             | Self::TooManyDocs
             | Self::MissingContent(_)
             | Self::NoSuchSet
-            | Self::Moved => None,
+            | Self::Moved
+            | Self::Refused { .. } => None,
         }
     }
 }

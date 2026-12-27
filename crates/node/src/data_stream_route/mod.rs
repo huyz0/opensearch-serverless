@@ -85,6 +85,9 @@ impl DataStreamService {
         if self.is_taken(&name)? {
             return Err(already_exists(&name));
         }
+        // A name the catalog may not create is refused before its backing
+        // index is made.
+        self.index.check_create(&name)?;
         let (uuid, timestamp) = self.index.create_backing(req, &backing, &name)?;
         let mut record = AliasRecord::new(&name, &[&backing]);
         record.data_stream = true;
@@ -98,6 +101,11 @@ impl DataStreamService {
             return Err(match e {
                 MetaError::AlreadyExists => already_exists(&name),
                 MetaError::Superseded | MetaError::Contended => contended(&name),
+                MetaError::Refused {
+                    status,
+                    kind,
+                    reason,
+                } => refuse(status, kind, reason),
                 other => refuse(
                     500,
                     "data_stream_create_failure",
