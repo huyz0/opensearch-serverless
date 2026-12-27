@@ -302,18 +302,25 @@ pub(crate) const WRITE_QUEUE: usize = 1_024;
 /// memory than the queue already may.
 pub(crate) const WRITE_WORKERS: usize = 128;
 
-/// The shard bulks' transport lane: `workers` threads and `queue` waiting,
-/// apart from the shared workers. A write may wait on the cluster manager
-/// (a dynamic mapping update is acknowledged by the manager, then seen in
-/// a newer state, before its writes are logged), and the manager's
-/// publications reach the member through the shared workers: a write
-/// waiting there could hold back the state it waits for. A full lane
+/// The shard bulks', refreshes' and flushes' transport lane: `workers`
+/// threads and `queue` waiting, apart from the shared workers. A write may
+/// wait on the cluster manager (a dynamic mapping update is acknowledged by
+/// the manager, then seen in a newer state, before its writes are logged),
+/// and any of them reaching a node that holds no primary yet waits for the
+/// state it was routed with; the manager's publications reach the member
+/// through the shared workers, so a request waiting there could hold back
+/// the state it waits for. A full lane
 /// rejects a write (`EsRejectedExecutionException`, 429), as a full Java
 /// `write` queue does.
 pub(crate) fn write_lane(workers: usize, queue: usize) -> Lane {
     Lane {
-        // ALLOC: two action names, once a member.
-        actions: vec![BULK_SHARD.to_owned(), BULK_SHARD_PRIMARY.to_owned()],
+        // ALLOC: four action names, once a member.
+        actions: vec![
+            BULK_SHARD.to_owned(),
+            BULK_SHARD_PRIMARY.to_owned(),
+            broadcast::REFRESH_SHARD.to_owned(),
+            broadcast::FLUSH_SHARD.to_owned(),
+        ],
         workers,
         queue,
         header: None,
@@ -383,15 +390,21 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Memb
     handlers.insert(BULK_SHARD_PRIMARY.to_owned(), primary);
     handlers.insert(
         BULK_SHARD.to_owned(),
-        Arc::new(write::Reroute::new(Arc::clone(&shards), member)),
+        Arc::new(write::Reroute::new(Arc::clone(&shards), member.clone())),
     );
     handlers.insert(
         broadcast::REFRESH_SHARD.to_owned(),
-        Arc::new(broadcast::Refresh::new(Arc::clone(&shards))),
+        Arc::new(broadcast::Refresh::new(
+            Arc::clone(&shards),
+            member.hop.clone(),
+        )),
     );
     handlers.insert(
         broadcast::FLUSH_SHARD.to_owned(),
-        Arc::new(broadcast::Flush::new(Arc::clone(&shards))),
+        Arc::new(broadcast::Flush::new(
+            Arc::clone(&shards),
+            member.hop.clone(),
+        )),
     );
     handlers.insert(
         close::CLOSE_SHARD.to_owned(),

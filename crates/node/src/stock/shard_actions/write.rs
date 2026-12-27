@@ -10,14 +10,13 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use oss_stock_wire::bulk::{
     BulkItemRequest, BulkItemResponse, BulkShardRequest, BulkShardResponse, DeleteRequest,
     DocWriteRequest, DocWriteResponse, IndexRequest, ItemFailure, RefreshPolicy, ResponseKind,
     ShardInfo, Target,
 };
-use oss_stock_wire::common::TimeValue;
 use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::actions::write::{BulkOperation, BulkOutcome, UNASSIGNED_SEQ_NO};
@@ -42,10 +41,6 @@ const OP_INDEX: u8 = 0;
 const OP_CREATE: u8 = 1;
 const OP_UPDATE: u8 = 2;
 const OP_DELETE: u8 = 3;
-/// The longest a write waits for its mapping update, whatever its
-/// request's timeout says, and the wait of a request with no timeout: the
-/// bulk's default. A waiting write holds one of the write lane's threads.
-const MAX_WAIT: Duration = Duration::from_secs(60);
 /// `DocWriteResponse.Result` ordinals.
 const CREATED: u8 = 0;
 const UPDATED: u8 = 1;
@@ -83,7 +78,7 @@ impl Handler for Primary {
                 copy.primary_term,
             ));
         }
-        let until = deadline(&concrete.request.header.timeout);
+        let until = hop::deadline(&concrete.request.header.timeout);
         let response = apply(
             (self.shards.as_ref(), self.grow.as_deref()),
             &shard,
@@ -123,14 +118,9 @@ impl Handler for Reroute {
             .finish("a shard bulk")
             .map_err(|e| refuse::malformed(&e.into()))?;
         let shard = shard_of(&bulk)?;
-        let until = deadline(&bulk.header.timeout);
-        if let Err(refused) = primary(self.shards.as_ref(), &shard) {
-            let Some(hop) = &self.member.hop else {
-                return Err(refused);
-            };
-            hop.settled(&shard, bulk.header.routed_version, until)?;
-            primary(self.shards.as_ref(), &shard).map_err(|_| hop::closed(&shard))?;
-        }
+        let until = hop::deadline(&bulk.header.timeout);
+        let hop = self.member.hop.as_deref();
+        hop::primary_held((self.shards.as_ref(), hop), &shard, &bulk.header, until)?;
         let grow = self.member.grow.as_deref();
         let response = apply((self.shards.as_ref(), grow), &shard, &bulk, until)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
@@ -260,25 +250,6 @@ pub(super) fn apply(
         service_time_ewma_nanos: 0,
         node_queue_size: 0,
     })
-}
-
-/// When a write waiting for its mapping update gives up: the request's
-/// timeout from now, at most [`MAX_WAIT`].
-fn deadline(timeout: &TimeValue) -> Instant {
-    let nanos_per: u64 = match timeout.unit {
-        0 => 1,
-        1 => 1_000,
-        2 => 1_000_000,
-        3 => 1_000_000_000,
-        4 => 60_000_000_000,
-        5 => 3_600_000_000_000,
-        _ => 86_400_000_000_000,
-    };
-    let wait = u64::try_from(timeout.duration).map_or(MAX_WAIT, |count| {
-        Duration::from_nanos(count.saturating_mul(nanos_per)).min(MAX_WAIT)
-    });
-    let now = Instant::now();
-    now.checked_add(wait).unwrap_or(now)
 }
 
 /// An item a previous primary already failed as aborted: answered with

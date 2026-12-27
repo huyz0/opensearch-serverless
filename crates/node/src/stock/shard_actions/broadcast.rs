@@ -7,7 +7,9 @@
 //! every write durable in the bucket (or its quorum log) before it is
 //! acknowledged, which is what a stock flush's Lucene commit gives a Java
 //! shard. Replica copies read the primary's writes from the bucket, so each
-//! answer says one copy, one successful, as a bulk's does.
+//! answer says one copy, one successful, as a bulk's does. A hop that finds
+//! no primary here waits for the state it was routed with, as a bulk's
+//! does, on the same lane.
 
 use std::sync::Arc;
 
@@ -17,7 +19,8 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output, TaskId};
 
-use super::write::{one_copy, primary};
+use super::hop::{self, Hop};
+use super::write::one_copy;
 use super::{Shards, refuse};
 
 /// `RefreshAction.NAME` + `[s]`: `TransportShardRefreshAction`'s hop.
@@ -59,7 +62,7 @@ pub(super) fn broadcast_request(
 /// `ShardFlushRequest` when `flush`: the replication fields, then a
 /// flush's `FlushRequest`, which a flush answered without the engines reads
 /// only to check the request is whole.
-fn shard_of(message: &[u8], flush: bool) -> Result<ShardId, RemoteException> {
+fn shard_of(message: &[u8], flush: bool) -> Result<(ShardId, ReplicationHeader), RemoteException> {
     let what = if flush {
         "a shard flush"
     } else {
@@ -76,10 +79,10 @@ fn shard_of(message: &[u8], flush: bool) -> Result<ShardId, RemoteException> {
         input.bool(what).map_err(malformed)?;
     }
     input.finish(what).map_err(malformed)?;
-    match header.target {
+    match &header.target {
         Target::Full {
             shard: Some(shard), ..
-        } => Ok(shard),
+        } => Ok((shard.clone(), header)),
         // ALLOC: one message per refused request.
         _ => Err(refuse::unsupported(format!("{what} that names no shard"))),
     }
@@ -92,18 +95,21 @@ fn answer(out: &mut Output<'_>) -> Result<(), RemoteException> {
 /// The `refresh[s]` handler.
 pub(super) struct Refresh {
     shards: Arc<dyn Shards>,
+    hop: Option<Arc<Hop>>,
 }
 
 impl Refresh {
-    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
-        Self { shards }
+    pub(super) fn new(shards: Arc<dyn Shards>, hop: Option<Arc<Hop>>) -> Self {
+        Self { shards, hop }
     }
 }
 
 impl Handler for Refresh {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let shard = shard_of(request.message, false)?;
-        primary(self.shards.as_ref(), &shard)?;
+        let (shard, header) = shard_of(request.message, false)?;
+        let until = hop::deadline(&header.timeout);
+        let hop = self.hop.as_deref();
+        hop::primary_held((self.shards.as_ref(), hop), &shard, &header, until)?;
         self.shards.refresh(&shard)?;
         answer(out)
     }
@@ -112,18 +118,21 @@ impl Handler for Refresh {
 /// The `flush[s]` handler.
 pub(super) struct Flush {
     shards: Arc<dyn Shards>,
+    hop: Option<Arc<Hop>>,
 }
 
 impl Flush {
-    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
-        Self { shards }
+    pub(super) fn new(shards: Arc<dyn Shards>, hop: Option<Arc<Hop>>) -> Self {
+        Self { shards, hop }
     }
 }
 
 impl Handler for Flush {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let shard = shard_of(request.message, true)?;
-        primary(self.shards.as_ref(), &shard)?;
+        let (shard, header) = shard_of(request.message, true)?;
+        let until = hop::deadline(&header.timeout);
+        let hop = self.hop.as_deref();
+        hop::primary_held((self.shards.as_ref(), hop), &shard, &header, until)?;
         answer(out)
     }
 }
