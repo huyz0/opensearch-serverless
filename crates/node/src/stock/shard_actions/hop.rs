@@ -153,12 +153,18 @@ thread_local! {
 }
 
 /// Runs `serve` as a parked hop due by `until`: its deadlines are no later
-/// than the one it parked with.
+/// than the one it parked with. Only a resume thread serves one.
 pub(super) fn resumed<T>(until: Instant, serve: impl FnOnce() -> T) -> T {
+    /// Clears the deadline when `serve` ends, a panic included.
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            RESUMED.with(|resumed| resumed.set(None));
+        }
+    }
     RESUMED.with(|resumed| resumed.set(Some(until)));
-    let served = serve();
-    RESUMED.with(|resumed| resumed.set(None));
-    served
+    let _clear = Clear;
+    serve()
 }
 
 /// When a shard request waiting gives up: its timeout from now, at most

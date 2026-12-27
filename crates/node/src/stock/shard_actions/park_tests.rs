@@ -186,6 +186,21 @@ fn waiting_hops_hold_no_lane_thread_and_are_answered_once_the_state_settles() {
     }
     assert_eq!(rig.opening.stub.bulks().len(), 3);
     rig.parked(0);
+    // The parking thread ended with nothing held; the next hop that waits
+    // starts it again.
+    rig.opening.open.store(false, Ordering::SeqCst);
+    let next = rig.spawn(BULK_SHARD, &bytes_routed(&bytes, routed + 1));
+    rig.parked(1);
+    rig.open_and_settle(routed + 1);
+    next.join().unwrap().expect("parked again, then applied");
+    rig.parked(0);
+}
+
+/// `bytes`, a recorded hop, routed with `routed`.
+fn bytes_routed(bytes: &[u8], routed: i64) -> Vec<u8> {
+    let mut bulk = BulkShardRequest::read(&mut Input::new(bytes)).unwrap();
+    bulk.header.routed_version = routed;
+    encode(|out| bulk.write(out))
 }
 
 #[test]

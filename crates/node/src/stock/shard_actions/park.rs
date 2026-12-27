@@ -4,8 +4,12 @@
 //!
 //! One thread, started with the first parked hop and gone once none is
 //! left, wakes on each settled state, each deadline and every 100 ms for a
-//! stop, and hands each parked hop that is due to a resume thread of its
-//! own (at most [`RESUMERS`] at once). A resumed hop is served as one
+//! stop, and hands the parked hops that are due, in the order they were
+//! parked, to resume threads (at most [`RESUMERS`], each serving due hops
+//! until none is left). Resumed hops run beside the lane's threads, not in
+//! its queue: at most [`RESUMERS`] more shard requests at once. Their
+//! messages are copies the hop holds, bounded here, not in the transport's
+//! budget, whose reservation for the frame ends when the handler returns. A resumed hop is served as one
 //! arriving then: its primary is held by now, or it is refused with
 //! `NodeClosedException`; past its deadline it is
 //! `UnavailableShardsException`, at a stop `NodeClosedException`.
@@ -37,8 +41,8 @@ pub(super) const RESUMERS: usize = 32;
 /// How often the parking thread looks at whether the node is stopping.
 const STOP_POLL: Duration = Duration::from_millis(100);
 /// The bound of a resumed hop's answer: a shard bulk's answer is a few
-/// bytes an item.
-const ANSWER_BOUND: usize = 16 << 20;
+/// hundred bytes an item. Resume threads hold at most [`RESUMERS`] of them.
+const ANSWER_BOUND: usize = 4 << 20;
 
 /// How many hops, and how many bytes of their messages, may be parked.
 #[derive(Debug, Clone, Copy)]
@@ -162,6 +166,18 @@ impl Park {
         if state.held() >= self.bounds.count || bytes > self.bounds.bytes {
             return false;
         }
+        // The parking thread first: a hop parked with none to serve it
+        // would wait for the next one.
+        if !state.thread {
+            let park = Arc::clone(self);
+            let spawned = thread::Builder::new()
+                .name("stock-hop-park".to_owned())
+                .spawn(move || park.run());
+            if spawned.is_err() {
+                return false;
+            }
+            state.thread = true;
+        }
         let Some(later) = defer.take() else {
             return false;
         };
@@ -182,93 +198,121 @@ impl Park {
             later,
             handler: handler(),
         });
-        if !state.thread {
-            let park = Arc::clone(self);
-            let started = thread::Builder::new()
-                .name("stock-hop-park".to_owned())
-                .spawn(move || park.run());
-            state.thread = started.is_ok();
-        }
         self.wake.notify_all();
         true
     }
 
-    /// The parking thread: hands due hops to resume threads until none is
-    /// held.
+    /// The parking thread: moves due hops, in the order they were parked,
+    /// to the resume threads until none is held.
     fn run(self: Arc<Self>) {
         loop {
+            let mut state = self.lock();
+            // Read under `state`: a state settled since is noted before its
+            // wake, which waits for this thread's wait.
             let seen = *self.seen.lock();
             let stopping = (self.stopping)();
-            let mut state = self.lock();
             let now = Instant::now();
-            let mut at = 0;
-            while let Some(parked) = state.parked.get(at) {
+            let parked = std::mem::take(&mut state.parked);
+            for hop in parked {
                 let due = if stopping {
                     Some(Due::Stopping)
-                } else if parked.routed <= seen {
+                } else if hop.routed <= seen {
                     Some(Due::Settled)
-                } else if now >= parked.until {
+                } else if now >= hop.until {
                     Some(Due::Expired(seen))
                 } else {
                     None
                 };
                 match due {
-                    Some(due) => {
-                        let parked = state.parked.swap_remove(at);
-                        state.due.push_back((parked, due));
-                    }
-                    None => at = at.saturating_add(1),
+                    Some(due) => state.due.push_back((hop, due)),
+                    None => state.parked.push(hop),
                 }
             }
-            while state.running < RESUMERS {
-                let Some((parked, due)) = state.due.pop_front() else {
-                    break;
-                };
-                state.running = state.running.saturating_add(1);
-                let park = Arc::clone(&self);
-                let len = parked.request.message.len();
-                let spawned = thread::Builder::new()
-                    .name("stock-hop-resume".to_owned())
-                    .spawn(move || {
-                        let _done = Done { park, len };
-                        resume(parked, &due);
-                    });
-                if spawned.is_err() {
-                    // Its drop answered the caller; nothing runs it.
-                    state.running = state.running.saturating_sub(1);
-                    state.bytes = state.bytes.saturating_sub(len);
-                }
-            }
+            let wanted = state.due.len().min(RESUMERS.saturating_sub(state.running));
+            state.running = state.running.saturating_add(wanted);
             if state.held() == 0 {
                 state.thread = false;
                 return;
             }
             let next = state.parked.iter().map(|p| p.until).min();
+            drop(state);
+            let mut failed = false;
+            for _ in 0..wanted {
+                let park = Arc::clone(&self);
+                let spawned = thread::Builder::new()
+                    .name("stock-hop-resume".to_owned())
+                    .spawn(move || park.serve_due());
+                if spawned.is_err() {
+                    failed = true;
+                    self.not_spawned();
+                }
+            }
             let left = next.map_or(STOP_POLL, |until| {
                 until.saturating_duration_since(now).min(STOP_POLL)
             });
-            drop(
-                self.wake
-                    .wait_timeout(state, left)
-                    .unwrap_or_else(PoisonError::into_inner),
-            );
+            let state = self.lock();
+            // Due hops a new resume thread could take are handed on at
+            // once, unless a thread just failed to start.
+            if failed || state.due.is_empty() || state.running >= RESUMERS {
+                drop(
+                    self.wake
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            }
+        }
+    }
+
+    /// A resume thread: serves due hops until none is left.
+    fn serve_due(self: Arc<Self>) {
+        let _done = Done(Arc::clone(&self));
+        loop {
+            let Some((hop, due)) = self.lock().due.pop_front() else {
+                return;
+            };
+            let len = hop.request.message.len();
+            let _freed = Freed(Arc::clone(&self), len);
+            resume(hop, &due);
+        }
+    }
+
+    /// A resume thread that did not start: its slot is given back, and
+    /// with no resume thread left the due hops are refused as retryable.
+    fn not_spawned(&self) {
+        let mut state = self.lock();
+        state.running = state.running.saturating_sub(1);
+        if state.running > 0 {
+            return;
+        }
+        let due = std::mem::take(&mut state.due);
+        for (hop, _) in &due {
+            state.bytes = state.bytes.saturating_sub(hop.request.message.len());
+        }
+        drop(state);
+        for (hop, _) in due {
+            hop.later.fail(closed(&hop.shard));
         }
     }
 }
 
-/// Gives a resumed hop's slot and bytes back when its thread ends, a
-/// panic included.
-struct Done {
-    park: Arc<Park>,
-    len: usize,
-}
+/// Gives a resume thread's slot back when it ends, a panic included.
+struct Done(Arc<Park>);
 
 impl Drop for Done {
     fn drop(&mut self) {
-        let mut state = self.park.lock();
+        let mut state = self.0.lock();
         state.running = state.running.saturating_sub(1);
-        state.bytes = state.bytes.saturating_sub(self.len);
-        self.park.wake.notify_all();
+        self.0.wake.notify_all();
+    }
+}
+
+/// Gives a served hop's bytes back once it is answered, a panic included.
+struct Freed(Arc<Park>, usize);
+
+impl Drop for Freed {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.bytes = state.bytes.saturating_sub(self.1);
     }
 }
 
