@@ -12,10 +12,12 @@
 //! every shard they hold records of is published past them or its index is
 //! gone and tombstoned in the applied state, never because a descriptor is
 //! missing; a head the departed member still holds waits for its takeover.
-//! The lease forgets them by one swap a returning member wins, then their
-//! slots are deleted. Nothing is read while no member is departed.
+//! Their slots are deleted while the lease still names them (a stop in
+//! between leaves them for the next judgment), then the lease forgets them
+//! by one swap a returning member wins. Nothing is read while no member is
+//! departed.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -30,8 +32,9 @@ use oss_stock_cluster_state::ClusterState;
 use super::bucket::Bucket;
 use super::closed::Applied;
 use super::deleted::deleted;
-use super::log_upkeep::{Range, ranges};
+use super::log_upkeep::{delete_settled, ranges};
 use crate::writer::{StoreCommits, StoreNodeLogs};
+use oss_writer::log::NodeLogStore;
 
 /// The first wait after a judgment that kept a log, and the longest; each
 /// doubles the last.
@@ -68,10 +71,6 @@ struct Wait {
 #[derive(Default)]
 struct Kept {
     waits: HashMap<String, Wait>,
-    /// Slots of logs a lease already forgot, whose delete failed, and when
-    /// they are tried again.
-    owed: VecDeque<(String, Range)>,
-    owed_due: Option<Instant>,
     /// The epochs collected of each departed member, until a fleet read no
     /// longer finds its lease naming them: not judged again meanwhile.
     done: HashMap<String, Vec<NodeLogEpoch>>,
@@ -85,6 +84,8 @@ pub(crate) struct Departed {
     logs: StoreNodeLogs,
     commits: StoreCommits,
     seen: Arc<DeadSeen>,
+    store: Arc<dyn oss_blob::BlobStore>,
+    base: String,
     holding: Arc<AtomicBool>,
     applied: Applied,
     kept: Mutex<Kept>,
@@ -110,6 +111,9 @@ impl Departed {
             ),
             commits: StoreCommits::new(&bucket.registers, Arc::clone(&bucket.store), &config.base),
             seen: Arc::clone(&bucket.departed),
+            store: Arc::clone(&bucket.store),
+            // ALLOC: one name, once a member.
+            base: config.base.clone(),
             holding,
             applied,
             kept: Mutex::default(),
@@ -127,7 +131,6 @@ impl Departed {
             return;
         };
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        self.pay(&mut kept, &state, now);
         let seen = self.seen.get();
         let departed: Vec<NodeLease> = seen
             .iter()
@@ -151,19 +154,13 @@ impl Departed {
                 continue;
             }
             match self.collect(&lease, &state) {
-                Ok(Some(owed)) => {
+                Ok(true) => {
                     kept.waits.remove(name);
                     // ALLOC: one entry a departed member collected.
                     kept.done.insert(name.to_owned(), lease.node_log.clone());
-                    if !owed.is_empty() {
-                        kept.owed_due = now.checked_add(FIRST_WAIT);
-                    }
-                    // ALLOC: one entry a range left, error path.
-                    kept.owed
-                        .extend(owed.into_iter().map(|r| (name.to_owned(), r)));
                     oss_obs::info!("a departed member's write log collected", node = name);
                 }
-                Ok(None) => wait(&mut kept.waits, name, now),
+                Ok(false) => wait(&mut kept.waits, name, now),
                 Err(e) => {
                     wait(&mut kept.waits, name, now);
                     oss_obs::warn!(
@@ -192,14 +189,9 @@ impl Departed {
             == Some(self.node.as_str())
     }
 
-    /// Collects `lease`'s log when nothing in it is needed: the slots left
-    /// to delete, none when every delete went through. `None` while the
-    /// log is kept.
-    fn collect(
-        &self,
-        lease: &NodeLease,
-        state: &ClusterState,
-    ) -> Result<Option<Vec<Range>>, JanitorError> {
+    /// Collects `lease`'s log when nothing in it is needed: whether the
+    /// lease forgot it.
+    fn collect(&self, lease: &NodeLease, state: &ClusterState) -> Result<bool, JanitorError> {
         let name = lease.node_id.as_str();
         let epochs = &lease.node_log;
         if epochs
@@ -212,60 +204,23 @@ impl Departed {
         let held_by = |head: &ShardHead| head.owner_node_id.as_deref() == Some(name);
         let gone = |uuid: &str| deleted(state, uuid);
         if !settled_by_proof(log.as_ref(), &self.heads, &self.commits, &gone, &held_by)? {
-            return Ok(None);
+            return Ok(false);
         }
-        let owed = ranges(epochs, &log.ends()?);
+        let settled = ranges(epochs, &log.ends()?);
+        // Deleted while the lease still names them, so a stop in between
+        // leaves them for the next judgment.
+        let store = NodeLogStore::new(Arc::clone(&self.store), &self.base, name).map_err(text)?;
+        delete_settled(&store, &settled).map_err(text)?;
         // Only if the lease still names exactly these epochs and is still
-        // not live: a member back under the name wins.
-        if !self
-            .membership
-            .forget_node_log(name, epochs)
-            .map_err(|e| JanitorError::Log(e.to_string()))?
-        {
-            return Ok(None);
-        }
-        let mut left = owed.into_iter();
-        while let Some((epoch, from, to)) = left.next() {
-            if let Err(e) = self.logs.delete_range(name, epoch, from, to) {
-                oss_obs::warn!(
-                    "a departed member's write-log delete failed",
-                    node = name,
-                    // ALLOC: error path; one message.
-                    why = e.to_string().as_str()
-                );
-                // ALLOC: the ranges left, error path.
-                return Ok(Some([(epoch, from, to)].into_iter().chain(left).collect()));
-            }
-        }
-        Ok(Some(Vec::new()))
+        // not live: a member back under the name keeps them named, and its
+        // own restart settle drops them.
+        self.membership.forget_node_log(name, epochs).map_err(text)
     }
+}
 
-    /// Deletes what earlier collections owe, when due. A member back under
-    /// a name (listed, or holding a live lease) is owed nothing more: its
-    /// new epochs are numbered apart, and its own restart settle deletes
-    /// what it inherits.
-    fn pay(&self, kept: &mut Kept, state: &ClusterState, now: Instant) {
-        if kept.owed.is_empty() || kept.owed_due.is_some_and(|due| now < due) {
-            return;
-        }
-        let live = self.membership.current();
-        kept.owed
-            .retain(|(name, _)| !listed(state, name) && !live.iter().any(|l| &l.node_id == name));
-        while let Some((name, (epoch, from, to))) = kept.owed.front() {
-            if let Err(e) = self.logs.delete_range(name, *epoch, *from, *to) {
-                oss_obs::warn!(
-                    "a departed member's write-log delete failed",
-                    node = name.as_str(),
-                    // ALLOC: error path; one message.
-                    why = e.to_string().as_str()
-                );
-                kept.owed_due = now.checked_add(FIRST_WAIT);
-                return;
-            }
-            kept.owed.pop_front();
-        }
-        kept.owed_due = None;
-    }
+fn text(e: impl std::fmt::Display) -> JanitorError {
+    // ALLOC: error path; one message.
+    JanitorError::Log(e.to_string())
 }
 
 /// Whether the state lists a node named `name`.
