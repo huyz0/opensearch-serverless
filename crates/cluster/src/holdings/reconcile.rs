@@ -8,7 +8,7 @@ use oss_format::{check_holding_line, holding_index, holding_key, holdings_chunk_
 
 use super::each::read_each;
 use super::summary::{self, NONE};
-use super::{Chunk, Holdings, HoldingsError, HoldingsResult, chunk_of, decode, load};
+use super::{Chunk, Holdings, HoldingsError, HoldingsResult, chunk_of, decode};
 
 /// What a reconcile changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,8 +110,6 @@ impl Holdings {
         let mine = self.take_over(&wanted_bits)?;
         // ALLOC: none: an empty map does not allocate.
         let none = BTreeMap::new();
-        // ALLOC: one read buffer, at most the store's `max_value`.
-        let mut buf = Vec::new();
         let mut chunks = std::mem::take(self.chunks.get_mut().unwrap_or_else(|p| p.into_inner()));
         // Bits to clear once the chunks are settled.
         let mut drop = NONE;
@@ -139,12 +137,9 @@ impl Holdings {
             for chunk in visit {
                 let key = holdings_chunk_key(&self.base, &self.node, chunk)
                     .map_err(HoldingsError::Refused)?;
-                let current = match chunks.remove(&chunk) {
-                    Some(current) => current,
-                    // Unmarked when this process took over: absent.
-                    None if !summary::has(&mine.before, chunk) => Chunk::default(),
-                    None => load(&*self.state, &key, &mut buf)?,
-                };
+                // Every chunk marked at the takeover was read above (or is
+                // cached); any other is absent.
+                let current = chunks.remove(&chunk).unwrap_or_default();
                 let want = wanted.get(&chunk).unwrap_or(&none);
                 if want.is_empty() {
                     match self.settle_empty(&key, &current) {

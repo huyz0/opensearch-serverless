@@ -284,3 +284,35 @@ fn ac10_bits_a_failed_reconcile_decided_to_clear_are_cleared_when_it_runs_again(
         "5 deleted and cleared; 9 emptied by e2"
     );
 }
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_after_a_takeover_an_add_into_an_unmarked_chunk_reads_no_chunk() {
+    let (state, first) = reconciled(&[]);
+    let (reads, swaps, _) = state.calls();
+    first.add(&in_chunk("u-new", 12, 0)).unwrap();
+    let (r, s, _) = state.calls();
+    assert_eq!(
+        (r - reads, s - swaps),
+        (1, 2),
+        "the owner read, the bit's swap and the chunk's: no read of the chunk"
+    );
+    assert_eq!(summary(&state).1, vec![12]);
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_chunk_emptied_before_the_first_reconcile_gets_no_bit() {
+    let (state, first) = reconciled(&[]);
+    drop(first);
+    let mut second = claim(&state, "e2");
+    let name = in_chunk("u-x", 14, 0);
+    second.add(&name).unwrap();
+    second.remove(&name).unwrap();
+    second.reconcile(&[]).unwrap();
+    assert_eq!(
+        summary(&state).1,
+        Vec::<usize>::new(),
+        "its own empty chunk"
+    );
+}
