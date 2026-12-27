@@ -35,16 +35,17 @@ use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
 use oss_format::{NodeLease, NodeLogEpoch, ShardHead};
 use oss_janitor::JanitorError;
-use oss_janitor::node_log::{FencedQuorumLog, NodeLogs, QuorumLogs, settled_by_proof};
+use oss_janitor::node_log::{Commits, FencedQuorumLog, NodeLogs, QuorumLogs, settled_by_proof};
 use oss_stock_cluster_state::ClusterState;
 
 use super::bucket::Bucket;
 use super::closed::Applied;
 use super::deleted::deleted;
+use super::ebs::Ebs;
+use super::own_quorum::Unread;
 use crate::writer::dead_log_pass::{delete_settled, settled_ranges};
 use crate::writer::{StoreCommits, StoreNodeLogs};
 use oss_writer::log::NodeLogStore;
-use oss_writer::takeover::Predecessors;
 
 /// The first wait after a judgment that kept a log, and the longest; each
 /// doubles the last.
@@ -144,6 +145,8 @@ pub(crate) struct Departed {
     applied: Applied,
     kept: Mutex<Kept>,
     quorum: Option<Box<dyn QuorumReads>>,
+    /// The commits a quorum log's shards are judged by: on node disks.
+    quorum_commits: Option<Unread<StoreCommits>>,
 }
 
 impl Departed {
@@ -174,13 +177,14 @@ impl Departed {
             applied,
             kept: Mutex::default(),
             quorum: None,
+            quorum_commits: None,
         }
     }
 
     /// This pass, also collecting departed members' quorum logs read
-    /// through `predecessors`, the takeover's readers on a member that
-    /// writes a quorum log.
-    pub(crate) fn with_quorum(self, bucket: &Bucket, predecessors: Arc<Predecessors>) -> Self {
+    /// through `ebs`'s takeover readers, their shards' commits through its
+    /// local copies.
+    pub(crate) fn with_quorum(mut self, bucket: &Bucket, ebs: &Ebs) -> Self {
         let config = &bucket.config;
         let logs = StoreNodeLogs::new(
             &bucket.registers,
@@ -189,7 +193,8 @@ impl Departed {
             &config.node_id,
             i64::try_from(bucket.first_epoch).unwrap_or(i64::MAX),
         )
-        .sharing(predecessors);
+        .sharing(Arc::clone(&ebs.predecessors));
+        self.quorum_commits = Some(Unread::over(bucket, ebs));
         // ALLOC: one reader, once a member.
         self.with_quorum_reads(Box::new(logs))
     }
@@ -328,7 +333,11 @@ impl Departed {
         let log = quorum.fence(name)?;
         let held_by = |head: &ShardHead| head.owner_node_id.as_deref() == Some(name);
         let gone = |uuid: &str| deleted(state, uuid);
-        if !settled_by_proof(log.as_ref(), &self.heads, &self.commits, &gone, &held_by)? {
+        let commits: &dyn Commits = match &self.quorum_commits {
+            Some(on_disks) => on_disks,
+            None => &self.commits,
+        };
+        if !settled_by_proof(log.as_ref(), &self.heads, commits, &gone, &held_by)? {
             return Ok(false);
         }
         // An epoch opened or closed since the judgment refuses the swap:

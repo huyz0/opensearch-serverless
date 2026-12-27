@@ -1661,6 +1661,8 @@ src/stock/data_plane/packs.rs	new		the node pack collector on a member: referenc
 src/stock/data_plane/packs_tests.rs	new		tests: a stock snapshot in progress holds its indices
 src/stock/data_plane/log_upkeep.rs	new		the write-log epochs a member's earlier process left: fenced, judged, dropped from the lease, then deleted; the bucket's upkeep threads started
 src/stock/data_plane/log_upkeep_tests.rs	new		tests: earlier processes' epochs dropped once published, kept while unpublished and unproven deleted
+src/stock/data_plane/own_quorum.rs	new		the member's own quorum log: closed epochs an earlier process left, judged by commit or tombstone, forgotten once published, warned of near the register's bound
+src/stock/data_plane/own_quorum_tests.rs	new		tests: a restarted member forgets its earlier process's closed quorum epoch once published, only when due and while holding
 src/stock/data_plane/departed.rs	new		the write logs of members that left for good: judged by the lowest live member, forgotten by their lease, then deleted
 src/stock/data_plane/departed_tests.rs	new		tests: a departed member's log collected once published or tombstoned, kept while its head waits, unread by others
 src/stock/data_plane/departed_quorum_tests.rs	new		tests of collecting a departed member's quorum log (docs/specs/stock-log-upkeep AC-11)

@@ -26,6 +26,7 @@ use super::bucket::Bucket;
 use super::closed::Applied;
 use super::deleted::deleted;
 use super::departed::Departed;
+use super::own_quorum::OwnQuorum;
 use crate::boot::renew::Renewal;
 use crate::writer::StoreCommits;
 pub(crate) use crate::writer::dead_log_pass::WARN_EPOCHS;
@@ -60,14 +61,14 @@ pub(crate) struct LogUpkeep {
 
 /// Starts the bucket's upkeep threads, once: the node pack collector on
 /// `budget`, and this pass with the departed members' ([`Departed`]) on one
-/// thread, all open while `holding` and a state is `applied`; departed
-/// members' quorum logs read through `quorum`, the takeover's readers on a
-/// member serving `ebs`.
+/// thread, all open while `holding` and a state is `applied`; on a member
+/// serving `ebs`, departed members' quorum logs read through its takeover's
+/// readers, and its own quorum log covered ([`OwnQuorum`]).
 pub(crate) fn start_upkeep(
     bucket: &Bucket,
     budget: &oss_mem::MemoryBudget,
     (holding, applied): (&Arc<AtomicBool>, &Applied),
-    quorum: Option<Arc<oss_writer::takeover::Predecessors>>,
+    ebs: Option<&super::ebs::Ebs>,
 ) {
     let collector = super::collect_packs(bucket, budget, Arc::clone(holding), Arc::clone(applied));
     if let Some(thread) = collector {
@@ -76,13 +77,23 @@ pub(crate) fn start_upkeep(
     }
     let pass = LogUpkeep::over(bucket, Arc::clone(holding), Arc::clone(applied));
     let mut departed = Departed::over(bucket, Arc::clone(holding), Arc::clone(applied));
-    if let Some(quorum) = quorum {
-        departed = departed.with_quorum(bucket, quorum);
+    let mut own = None;
+    if let Some(ebs) = ebs {
+        departed = departed.with_quorum(bucket, ebs);
+        own = Some(OwnQuorum::over(
+            bucket,
+            ebs,
+            Arc::clone(holding),
+            Arc::clone(applied),
+        ));
     }
     let thread = Renewal::spawn_named("log-upkeep", EVERY, move || {
         let now = Instant::now();
         pass.tick(now);
         departed.tick(now);
+        if let Some(own) = &own {
+            own.tick();
+        }
     });
     match thread {
         Ok(thread) => {

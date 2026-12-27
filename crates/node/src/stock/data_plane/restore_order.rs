@@ -6,6 +6,7 @@ use oss_stock_cluster_state::customs::repositories::Repositories;
 use oss_stock_cluster_state::routing::recovery::{RecoverySource, SnapshotSource};
 use oss_stock_wire::shard::ShardId;
 
+use super::super::super::catalog::marker::{Storage, marked};
 use super::super::plan::Assigned;
 
 /// What a copy reads and where it lands.
@@ -57,6 +58,27 @@ pub(super) fn order(
     assigned: &Assigned,
     source: &SnapshotSource,
 ) -> Result<Order, String> {
+    // An ebs index keeps its files on node disks, published once holders in
+    // other zones keep them; a copy lands files in the bucket.
+    let name = &assigned.shard.index.name;
+    match state
+        .metadata
+        .indices
+        .get(name)
+        .map(|index| marked(&index.settings))
+    {
+        Some(Ok(Some(Storage::Ebs))) => {
+            return Err(format!(
+                "a snapshot restores only into a hybrid index, and [{name}] is ebs"
+            ));
+        }
+        Some(Err(why)) => {
+            return Err(format!(
+                "a snapshot restores only into a hybrid index, and [{name}]'s storage marker is unreadable: {why}"
+            ));
+        }
+        _ => {}
+    }
     if source.searchable || source.remote_store_shallow_copy {
         return Err(format!(
             "a hybrid copy restores only a full snapshot, and [{}] of [{}] is searchable or a remote-store shallow copy",

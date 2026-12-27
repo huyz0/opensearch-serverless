@@ -101,10 +101,83 @@ def body():
     m = made["mappings"]
     check("dynamic", (m["dynamic"], "dynamic" in m["properties"]["o"]), ("strict", False))
     check("meta kept", m["_meta"]["team"], "x")
-    check("record", m["_meta"][switch.META], {"from": "logs", "from_uuid": "u1", "source_was_blocked": True})
+    check("record", m["_meta"][switch.META],
+          {"from": "logs", "from_uuid": "u1", "source_was_blocked": True, "storage": "hybrid"})
     check("source untouched", src["mappings"]["dynamic"], "true")
     unsplit, _ = switch.target_body(source(), {"state": "open"}, "logs", "u1", None, False)
     check("routing default", unsplit["settings"]["index.number_of_routing_shards"], 2)
+
+
+def ebs_body():
+    made, _ = switch.target_body(source(), OPEN, "logs", "u1", None, False, "ebs")
+    s = made["settings"]
+    check("ebs marked", (s[switch.EBS_MARKER], switch.MARKER in s), ("true", False))
+    check("ebs expands", (s["index.auto_expand_replicas"], s["index.unassigned.node_left.delayed_timeout"]),
+          ("0-all", "0"))
+    check("ebs record", made["mappings"]["_meta"][switch.META]["storage"], "ebs")
+    check("ebs already moved", why(source({switch.EBS_MARKER: "true"})), ["already a serverless index"])
+    no_member = switch.refusals("logs", source(), OPEN, set(), [], None, "ebs")
+    check("no ebs member", no_member, ["no node announces oss_storage_ebs (start a member with"
+                                       " serverless.node.stock_storage)"])
+    aliased = source()
+    aliased["aliases"] = {"a": {}}
+    check("ebs reindex", switch.plan_refusals(aliased, None, False, None, False, "reindex", False, "ebs"), [])
+    for via, warm in (("snapshot", False), ("snapshot", True)):
+        refused = switch.plan_refusals(aliased, None, False, "repo", False, via, warm, "ebs")
+        check(f"ebs {via} warm={warm}", refused[0].startswith("a snapshot restores only into a hybrid index"), True)
+
+
+def nodeattrs(attribute, zones):
+    """crates/node/src/stock/data_plane/zones_tests.rs `with_ebs`: one Rust
+    node serving ebs in each of `zones` (by `attribute`), a Rust node in
+    zone `z` not serving ebs, and a Java node serving ebs in zone `j`."""
+    rows = []
+    for at, zone in enumerate(zones):
+        node = f"rust-{at}-ebs"
+        rows.append({"node": node, "ip": "127.0.0.1", "port": str(9300 + at), "attr": "oss_storage_ebs", "value": "true"})
+        if zone is not None:
+            rows.append({"node": node, "ip": "127.0.0.1", "port": str(9300 + at), "attr": attribute, "value": zone})
+    rows.append({"node": "rust-other", "ip": "127.0.0.1", "port": "9400", "attr": attribute, "value": "z"})
+    for attr, value in (("oss_storage_ebs", "true"), (switch.SENTINEL, "true"), (attribute, "j")):
+        rows.append({"node": "java-ebs", "ip": "127.0.0.1", "port": "9401", "attr": attr, "value": value})
+    return rows
+
+
+def aware(persistent=None, transient=None):
+    return {"persistent": {} if persistent is None else {switch.AWARENESS: persistent},
+            "transient": {} if transient is None else {switch.AWARENESS: transient}}
+
+
+def zones():
+    """Each case of zones_tests.rs, the same rule in Python."""
+    # ebs_refuses_fewer_than_three_zones_naming_them
+    why_ = switch.ebs_refusals(nodeattrs("zone", ["a", "b", "a"]), aware())
+    check("two zones", ("at least 3 zones" in why_[0], "found 2 [a, b]" in why_[0]), (True, True))
+    why_ = switch.ebs_refusals(nodeattrs("zone", ["a", " ", None]), aware())
+    check("unzoned", "found 1 [a], 2 with no zone" in why_[0], True)
+    check("none", "found 0 []" in switch.ebs_refusals(nodeattrs("zone", []), aware())[0], True)
+    check("three", switch.ebs_refusals(nodeattrs("zone", ["a", "b", "c"]), aware()), [])
+    # the_zone_is_the_first_awareness_attribute_but_the_sentinel
+    az = nodeattrs("az", ["a", "b", "c"])
+    unset = switch.ebs_refusals(az, aware())
+    check("unset is zone", ("[zone]" in unset[0], "3 with no zone" in unset[0]), (True, True))
+    check("sentinel only", "[zone]" in switch.ebs_refusals(az, aware(switch.SENTINEL))[0], True)
+    listed = switch.ebs_refusals(az, aware(f"{switch.SENTINEL}, az"))
+    check("sentinel then az: zones pass", any("at least 3 zones" in w for w in listed), False)
+    rack = switch.ebs_refusals(az, aware(f"{switch.SENTINEL}, az", "rack"))
+    check("transient wins", ("[rack]" in rack[0], "rack:<zone>" in rack[0]), (True, True))
+    check("as a list", switch.zone_attribute(aware([switch.SENTINEL, "az"])), "az")
+    check("blank transient", switch.zone_attribute(aware(f"{switch.SENTINEL},az", " ")), "zone")
+    # a_member_running_the_quorum_log_refuses_ebs_only_when_awareness_names_another_attribute
+    three = nodeattrs("zone", ["a", "b", "c"])
+    check("zone named", switch.ebs_refusals(three, aware(f"{switch.SENTINEL},zone")), [])
+    other = switch.ebs_refusals(nodeattrs("rack", ["a", "b", "c"]), aware(f"{switch.SENTINEL},rack"))
+    check("another attribute", other, ["an ebs index's copies span the zones Rust members name in node attribute"
+                                       " [zone], but the cluster's awareness names [rack]"])
+    # One member a zone: warned, not refused.
+    check("fragile", switch.ebs_fragile(three, aware()) is not None, True)
+    check("two in a zone", switch.ebs_fragile(nodeattrs("zone", ["a", "b", "b", "c"]), aware()), None)
+    check("short is not fragile", switch.ebs_fragile(nodeattrs("zone", ["a", "a"]), aware()), None)
 
 
 def restore():
@@ -143,7 +216,8 @@ def restore():
         "p": {"dynamic": "runtime", "properties": {}}}}, "k": {"type": "keyword"}}}
     marked = switch.marked_mapping({"mappings": mapping}, "logs", "u1", "false", True)
     check("meta kept and recorded", marked["_meta"],
-          {"team": "x", switch.META: {"from": "logs", "from_uuid": "u1", "source_was_blocked": True}})
+          {"team": "x", switch.META: {"from": "logs", "from_uuid": "u1", "source_was_blocked": True,
+                                       "storage": "hybrid"}})
     check("dynamic set", (marked["dynamic"], marked["properties"]["o"]["dynamic"],
                           marked["properties"]["o"]["properties"]["p"]["dynamic"]), ("false", "false", "false"))
     check("source mapping untouched", mapping["properties"]["o"]["dynamic"], "true")
@@ -205,6 +279,9 @@ class Clock:
     def monotonic(self):
         return self.now
 
+    def sleep(self, seconds):
+        self.now += seconds
+
 
 clock = Clock()
 
@@ -218,8 +295,8 @@ def catch_ups():
     src = {"settings": {"index.uuid": "u1"}}
 
     def go(repo, **flags):
-        args = types.SimpleNamespace(source="logs", target=None, snapshot_repo="rig", warm=False, delta=True,
-                                     catch_up_seconds=5.0, catch_up_rounds=4, **flags)
+        args = types.SimpleNamespace(source="logs", target=None, storage="hybrid", snapshot_repo="rig", warm=False,
+                                     delta=True, catch_up_seconds=5.0, catch_up_rounds=4, **flags)
         run.Switch(repo, args).catch_up(src)
         return repo
     repo = go(Repo({c0: "SUCCESS", c1: "SUCCESS"}, slow={c0}))
@@ -247,13 +324,176 @@ def catch_ups():
     check("another run's catch-up being taken is left alone", (busy.calls, busy.states[c0]), ([], "IN_PROGRESS"))
 
 
+class Target:
+    """An Api whose only index is a target holding `record`."""
+
+    def __init__(self, record):
+        self.record = record
+
+    def get(self, path, ok=(200,)):
+        return {"logs-t": {"mappings": {"_meta": {switch.META: self.record}}}}
+
+
+def resumes():
+    """A resume finds the target only with the storage it was made with;
+    a record without one was made for hybrid."""
+    import types
+    import switch as run  # noqa: N813
+    src = {"settings": {"index.uuid": "u1"}}
+    made = {"from": "logs", "from_uuid": "u1"}
+    for record, storage, want in ((made, "hybrid", None), ({**made, "storage": "ebs"}, "ebs", None),
+                                  (made, "ebs", "--storage hybrid"), ({**made, "storage": "ebs"}, "hybrid",
+                                                                       "--storage ebs")):
+        args = types.SimpleNamespace(source="logs", target="logs-t", storage=storage)
+        try:
+            got = run.Switch(Target(record), args).ours(src)
+            check(f"resume {record} as {storage}", (want, got), (None, record))
+        except switch.Refused as e:
+            check(f"resume {record} as {storage}", want is not None and f"with {want}: pass it again" in str(e), True)
+
+
+class Scripted:
+    """An Api answering each call with `answer(method, path)`, which gives
+    (status, body); a status outside the call's `ok` raises as Api does."""
+
+    def __init__(self, answer):
+        self.answer, self.calls = answer, []
+
+    def call(self, method, path, body=None, ok=(200, 201), timeout=60):
+        self.calls.append(f"{method} {path}")
+        status, got = self.answer(method, path)
+        if status not in ok:
+            raise switch.Refused(f"{method} {path}: {status} {got}")
+        return status, got
+
+    def get(self, path, ok=(200,)):
+        return self.call("GET", path, ok=ok)[1]
+
+
+def ebs_run(api, **flags):
+    import types
+    import switch as run  # noqa: N813
+    run.time = clock
+    run.step = lambda what: None
+    args = types.SimpleNamespace(source="logs", target=None, storage="ebs", open_timeout=10, copies_timeout=10,
+                                 **flags)
+    return run.Switch(api, args)
+
+
+SRC = {"settings": {"index.uuid": "u1"}}
+
+
+def probes():
+    """The probe's id and routing are the source incarnation's; it is
+    retried while refused as unavailable, refused at once otherwise, and
+    a delete finding nothing is done."""
+    answers = [503, 429, 201, 404]
+    api = Scripted(lambda method, path: (answers.pop(0), {}))
+    ebs_run(api).probe(SRC)
+    want = "/logs-ebs/_doc/serverless-switch-probe-u1?routing=serverless-switch-probe-u1&refresh=true"
+    check("probe calls", api.calls, [f"PUT {want}"] * 3 + [f"DELETE {want}"])
+    api = Scripted(lambda method, path: (400, {"error": "routing_missing_exception"}))
+    try:
+        ebs_run(api).probe(SRC)
+        check("probe 400", "passed", "refused")
+    except switch.Refused as e:
+        check("probe 400 at once", (len(api.calls), "does not take writes" in str(e)), (1, True))
+    clock.now = 0.0
+    api = Scripted(lambda method, path: (503, {}))
+    try:
+        ebs_run(api).probe(SRC)
+        check("probe unavailable", "passed", "refused")
+    except switch.Refused as e:
+        check("probe unavailable past the bound", "does not take writes after 10 s" in str(e), True)
+
+
+def caught_up():
+    """Every copy is started and counts the source's shard, re-read on
+    each pass; a copy not started, moved (400) or behind is waited for."""
+    passes = iter([
+        [{"shard": "0", "prirep": "p", "node": "a", "state": "STARTED"},
+         {"shard": "0", "prirep": "r", "node": "b", "state": "INITIALIZING"}],
+    ] + [[{"shard": "0", "prirep": "p", "node": "a", "state": "STARTED"},
+           {"shard": "0", "prirep": "r", "node": "c", "state": "STARTED"}]] * 3)
+    counts = {"a": [5] * 4, "c": [(400, None), 4, 5]}
+
+    def answer(method, path):
+        if path.startswith("/_cat/shards/"):
+            return 200, next(passes)
+        if path.startswith("/logs/_count"):
+            return 200, {"count": 5}
+        node = path.rsplit("%3A", 1)[1]
+        got = counts[node].pop(0)
+        return (got[0], {}) if isinstance(got, tuple) else (200, {"count": got})
+    clock.now = 0.0
+    api = Scripted(answer)
+    ebs_run(api).copies_caught_up()
+    check("caught up after 4 passes", sum(c.startswith("GET /_cat/shards") for c in api.calls), 4)
+    check("source counted once a shard", sum(c.startswith("GET /logs/_count") for c in api.calls), 1)
+    clock.now = 0.0
+    api = Scripted(lambda method, path: (200, [{"shard": "0", "prirep": "r", "node": "b", "state": "INITIALIZING"}]))
+    try:
+        ebs_run(api).copies_caught_up()
+        check("never started", "passed", "refused")
+    except switch.Refused as e:
+        check("never started", "[0] INITIALIZING on b" in str(e), True)
+
+
+def unavailable():
+    """A copy whose failures are all 503 is named as one that may pass."""
+    for failures, words in (([{"status": 503}, {"status": 503}], "unavailable during the copy (a member"),
+                            ([{"status": 503}, {"status": 400}], "reindex failures")):
+        def answer(method, path, failures=failures):
+            if path.startswith("/_tasks?"):
+                return 200, {"nodes": {}}
+            if path.startswith("/_reindex"):
+                return 200, {"task": "n:1"}
+            return 200, {"completed": True, "response": {"failures": failures}}
+        try:
+            ebs_run(Scripted(answer)).copy()
+            check(words, "passed", "refused")
+        except switch.Refused as e:
+            check(words, words in str(e), True)
+
+
+def other_storage():
+    """By default names, a target the other storage made from this source
+    refuses the run; one from another source, or a named --target, does
+    not."""
+    def target(record):
+        def answer(method, path):
+            if path == "/logs-hybrid":
+                return 200, {"logs-hybrid": {"mappings": {"_meta": {switch.META: record}}}}
+            return 404, {}
+        return Scripted(answer)
+    mine = {"from": "logs", "from_uuid": "u1"}
+    try:
+        ebs_run(target(mine)).other_run(SRC)
+        check("other storage", "passed", "refused")
+    except switch.Refused as e:
+        check("other storage", "pass --storage hybrid" in str(e), True)
+    ebs_run(target({"from": "logs", "from_uuid": "u0"})).other_run(SRC)
+    api = target(mine)
+    named = ebs_run(api)
+    named.args.target = "logs-t"
+    named.other_run(SRC)
+    check("named target asks nothing", api.calls, [])
+
+
 def main():
     catch_ups()
+    resumes()
+    probes()
+    caught_up()
+    unavailable()
+    other_storage()
     refusals()
     plan_refusals()
     restore()
     templates()
     body()
+    ebs_body()
+    zones()
     flip()
     compare()
     print("selftest: ok")
