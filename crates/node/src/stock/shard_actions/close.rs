@@ -36,6 +36,12 @@ pub(crate) struct CloseAsk {
     pub(crate) block_uuid: Option<String>,
     /// The sync pass (`phase1`) rather than the verify pass.
     pub(crate) phase1: bool,
+    /// A close's verify, rather than an index block's
+    /// (`indices:admin/block/add[s]`), which has only the verify pass.
+    pub(crate) closing: bool,
+    /// Whether the block refuses writes (`ClusterBlockLevel.WRITE` among
+    /// its levels): only then must the verify publish every write.
+    pub(crate) writes: bool,
 }
 
 /// `ShardRequest(StreamInput)`: the replication fields, the closing
@@ -61,6 +67,8 @@ pub(super) fn read(message: &[u8]) -> Result<CloseAsk, RemoteException> {
         block_id: block.id,
         block_uuid: block.uuid,
         phase1,
+        closing: true,
+        writes: true,
     })
 }
 

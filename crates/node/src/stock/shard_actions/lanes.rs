@@ -69,12 +69,15 @@ pub(crate) fn broadcast_lane(queue: usize) -> Lane {
 /// then find none.
 pub(crate) const CLOSE_WORKERS: usize = 2;
 
-/// The lane `close[s]` runs on, `CLOSE_WORKERS` threads and `queue`
-/// waiting.
+/// The lane `close[s]` and `block/add[s]` run on, `CLOSE_WORKERS` threads
+/// and `queue` waiting: both verify passes wait for writes in flight.
 pub(crate) fn close_lane(queue: usize) -> Lane {
     Lane {
-        // ALLOC: one action name, once a member.
-        actions: vec![close::CLOSE_SHARD.to_owned()],
+        // ALLOC: two action names, once a member.
+        actions: vec![
+            close::CLOSE_SHARD.to_owned(),
+            super::block::BLOCK_SHARD.to_owned(),
+        ],
         workers: CLOSE_WORKERS,
         queue,
         header: None,

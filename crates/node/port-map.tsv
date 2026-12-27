@@ -1647,6 +1647,8 @@ src/stock/data_plane/packs.rs	new		the node pack collector on a member: referenc
 src/stock/data_plane/packs_tests.rs	new		tests: a stock snapshot in progress holds its indices
 src/stock/data_plane/reclaim_tests.rs	new		tests: who files, the delay, the purge, what is left, no request at idle
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
+src/stock/shard_actions/block.rs	port	server/src/main/java/org/opensearch/action/admin/indices/readonly/TransportVerifyShardIndexBlockAction.java@3.10.0	the block/add[s] hop: ShardRequest read (replication fields, ClusterBlock), the primary checked, asked as a close's verify pass, one copy answered
+src/stock/shard_actions/block_tests.rs	new		tests of the block/add[s] hop
 src/stock/shard_actions/close.rs	port	server/src/main/java/org/opensearch/action/admin/indices/close/TransportVerifyShardBeforeCloseAction.java@3.10.0	the close[s] hop: ShardRequest read (replication fields, ClusterBlock, phase1), the primary checked, one copy answered
 src/stock/shard_actions/close_tests.rs	new		tests of the close[s] hop's reading, refusals and answer
 src/stock/data_plane/stop.rs	new		a stopping stock member's copy closes, several at once and none started past the stop's deadline; a Java data node closes its shards in IndicesClusterStateService.doStop with no deadline but the supervisor's

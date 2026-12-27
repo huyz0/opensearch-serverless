@@ -98,6 +98,21 @@ pub(crate) fn test_state(version: i64, local: &str, placed: &[Placed<'_>]) -> Cl
         );
     }
     state.routing_table.indices.insert(INDEX.to_owned(), index);
+    // The recording ends with `index.blocks.write` on `logs` (block 8):
+    // lifted, as the tests write to it, and a member refuses writes under
+    // it.
+    if let Some(set) = state.blocks.indices.remove(INDEX) {
+        let kept: Vec<_> = set
+            .as_slice()
+            .iter()
+            .filter(|b| b.id != 8)
+            .cloned()
+            .collect();
+        if !kept.is_empty() {
+            let kept = oss_stock_cluster_state::map::Set::from_vec(kept);
+            state.blocks.indices.insert(INDEX.to_owned(), kept);
+        }
+    }
     state
 }
 

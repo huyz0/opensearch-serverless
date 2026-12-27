@@ -146,6 +146,8 @@ fn both_phases_reach_the_engine_with_the_closes_block_and_answer_one_copy() {
         block_id: 4,
         block_uuid: Some("block-uuid".to_owned()),
         phase1,
+        closing: true,
+        writes: true,
     };
     assert_eq!(asked, vec![expect(true), expect(false)]);
 }
@@ -230,6 +232,9 @@ fn a_close_runs_on_its_own_lane_never_on_the_shared_workers() {
         .filter(|lane| lane.actions.iter().any(|a| a == CLOSE_SHARD))
         .collect();
     assert_eq!(serving.len(), 1);
-    assert_eq!(serving[0].actions, vec![CLOSE_SHARD.to_owned()]);
+    assert_eq!(
+        serving[0].actions,
+        vec![CLOSE_SHARD.to_owned(), super::block::BLOCK_SHARD.to_owned()]
+    );
     assert_eq!(serving[0].workers, super::CLOSE_WORKERS);
 }
