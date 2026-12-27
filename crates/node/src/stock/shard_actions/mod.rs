@@ -28,6 +28,7 @@ mod grow;
 mod hop;
 mod lanes;
 mod mapping_put;
+mod park;
 mod read;
 pub(crate) mod refuse;
 mod search;
@@ -399,6 +400,8 @@ mod hop_tests;
 mod lane_tests;
 #[cfg(test)]
 mod mapping_put_tests;
+#[cfg(test)]
+mod park_tests;
 #[cfg(test)]
 mod refuse_tests;
 #[cfg(test)]

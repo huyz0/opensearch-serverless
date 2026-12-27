@@ -9,14 +9,14 @@
 //! shard. Replica copies read the primary's writes from the bucket, so each
 //! answer says one copy, one successful, as a bulk's does. A hop that finds
 //! no primary here waits for the state it was routed with, as a bulk's
-//! does, on the same lane.
+//! does: parked, or on its lane's thread when it cannot be.
 
 use std::sync::Arc;
 
 use oss_stock_wire::bulk::{ReplicationHeader, Target};
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::RemoteException;
-use oss_transport::server::{Handler, Request};
+use oss_transport::server::{Defer, Handler, Request};
 use oss_transport::stream::{Input, Output, TaskId};
 
 use super::hop::{self, Hop};
@@ -92,7 +92,31 @@ fn answer(out: &mut Output<'_>) -> Result<(), RemoteException> {
     one_copy().write(out).map_err(|e| refuse::malformed(&e))
 }
 
+/// Serves a refresh or flush hop (a flush when `flush`) for `this`: parks
+/// it while it waits when `defer` is given, then acts on the primary held
+/// with `act` and answers one copy.
+fn serve<H: Handler + Clone + 'static>(
+    this: &H,
+    (shards, hop, flush): (&dyn Shards, Option<&Hop>, bool),
+    (request, out, defer): (&Request<'_>, &mut Output<'_>, Option<&mut Defer<'_>>),
+    act: impl FnOnce(&ShardId) -> Result<(), RemoteException>,
+) -> Result<(), RemoteException> {
+    let (shard, header) = shard_of(request.message, flush)?;
+    let until = hop::deadline(&header.timeout);
+    if let (Some(hop), Some(defer)) = (hop, defer)
+        && hop.park((shards, &shard, &header, until), request, defer, || {
+            Arc::new(this.clone())
+        })
+    {
+        return Ok(());
+    }
+    hop::primary_held((shards, hop), &shard, &header, until)?;
+    act(&shard)?;
+    answer(out)
+}
+
 /// The `refresh[s]` handler.
+#[derive(Clone)]
 pub(super) struct Refresh {
     shards: Arc<dyn Shards>,
     hop: Option<Arc<Hop>>,
@@ -102,20 +126,37 @@ impl Refresh {
     pub(super) fn new(shards: Arc<dyn Shards>, hop: Option<Arc<Hop>>) -> Self {
         Self { shards, hop }
     }
+
+    fn serve(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        defer: Option<&mut Defer<'_>>,
+    ) -> Result<(), RemoteException> {
+        let waits = (self.shards.as_ref(), self.hop.as_deref(), false);
+        serve(self, waits, (request, out, defer), |shard| {
+            self.shards.refresh(shard)
+        })
+    }
 }
 
 impl Handler for Refresh {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let (shard, header) = shard_of(request.message, false)?;
-        let until = hop::deadline(&header.timeout);
-        let hop = self.hop.as_deref();
-        hop::primary_held((self.shards.as_ref(), hop), &shard, &header, until)?;
-        self.shards.refresh(&shard)?;
-        answer(out)
+        self.serve(request, out, None)
+    }
+
+    fn handle_or_defer(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        mut defer: Defer<'_>,
+    ) -> Result<(), RemoteException> {
+        self.serve(request, out, Some(&mut defer))
     }
 }
 
 /// The `flush[s]` handler.
+#[derive(Clone)]
 pub(super) struct Flush {
     shards: Arc<dyn Shards>,
     hop: Option<Arc<Hop>>,
@@ -125,14 +166,29 @@ impl Flush {
     pub(super) fn new(shards: Arc<dyn Shards>, hop: Option<Arc<Hop>>) -> Self {
         Self { shards, hop }
     }
+
+    fn serve(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        defer: Option<&mut Defer<'_>>,
+    ) -> Result<(), RemoteException> {
+        let waits = (self.shards.as_ref(), self.hop.as_deref(), true);
+        serve(self, waits, (request, out, defer), |_| Ok(()))
+    }
 }
 
 impl Handler for Flush {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let (shard, header) = shard_of(request.message, true)?;
-        let until = hop::deadline(&header.timeout);
-        let hop = self.hop.as_deref();
-        hop::primary_held((self.shards.as_ref(), hop), &shard, &header, until)?;
-        answer(out)
+        self.serve(request, out, None)
+    }
+
+    fn handle_or_defer(
+        &self,
+        request: &Request<'_>,
+        out: &mut Output<'_>,
+        mut defer: Defer<'_>,
+    ) -> Result<(), RemoteException> {
+        self.serve(request, out, Some(&mut defer))
     }
 }
