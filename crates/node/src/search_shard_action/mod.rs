@@ -10,6 +10,7 @@
 
 mod answer_value;
 pub(crate) mod convert;
+mod convert_sort;
 mod convert_text;
 mod histogram;
 mod local;

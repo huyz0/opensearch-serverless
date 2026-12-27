@@ -31,8 +31,8 @@ mod mapping_put;
 mod read;
 pub(crate) mod refuse;
 mod search;
-mod settled_wait;
 mod search_top;
+mod settled_wait;
 mod stats;
 mod write;
 
