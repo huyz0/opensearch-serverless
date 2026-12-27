@@ -19,7 +19,7 @@ The options brief is `/mnt/project-files/stock-mode/m3-stock-pack-collect-option
 - AC-1: a stock member's pass reads a shard's commit register with no descriptor. A register names its pack whatever the member's projection holds, and a removed register names nothing.
 - AC-2: a member whose gate is shut (its fence does not hold, or it has applied no state) runs no pass and sends no request.
 - AC-3: a pack that nothing names is kept while a stock snapshot or clone in progress covers its index, and deleted otherwise.
-- AC-4: in the stock rig, the node packs of a hybrid index deleted through Java are collected after its commit registers are reclaimed.
+- AC-4: in the stock rig, the node packs of a hybrid index deleted through Java are collected after its commit registers are reclaimed and the members restart, and the packs of an index kept beside it stay, with its documents counted.
 - AC-5: a copy whose writer is elsewhere reads its commit at least every 30 seconds, at any `index.refresh_interval`, and 30 seconds is at most half the collector's sighting gap.
 
 ## Costs
@@ -32,4 +32,5 @@ These are the serverless collector's costs, and they scale with nodes, not indic
 - Packs of members that left the cluster are retired as on serverless nodes, once their leases lapse.
 - The snapshot hold is read from the collecting member's own applied state. A member lagging the primary's member by more than the sighting gap while its fence still holds could miss a snapshot that started meanwhile; Java removes a member lagging past `cluster.follower_lag.timeout` (90 s by default), and the export must also have read a commit whose packs a merge then left unnamed in that window.
 - A pack is judged by the commit registers alone, which is right only because members never put an index in a compact bucket (the projection's descriptors carry no bucket, and the member refuses bucket configuration). A member that ever does must read the bucket manifest too.
+- As on serverless nodes, a live member's newest block of eight reserved ordinals is never judged, since an ordinal there may be reserved and not yet written. A member that wrote few packs since it started keeps them until it writes more or restarts.
 - A member's pass also lists points in time when a pack is due; stock members serve none, so that list is empty.

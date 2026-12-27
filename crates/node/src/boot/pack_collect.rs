@@ -167,10 +167,15 @@ fn spawn(
         // The pool bytes stay held while the thread runs.
         let _held = &held;
         // A failed pass is tried again at the next tick.
-        if let Ok(collected) = pass.run()
-            && let Some(line) = cap_line(&collected, cap)
-        {
-            oss_obs::warn!("pack collection", detail = &line);
+        match pass.run() {
+            Ok(collected) => {
+                if let Some(line) = cap_line(&collected, cap) {
+                    oss_obs::warn!("pack collection", detail = &line);
+                }
+            }
+            Err(error) => {
+                oss_obs::warn!("pack collection pass failed", error = &error.to_string());
+            }
         }
     })
     .ok()
