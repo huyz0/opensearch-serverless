@@ -190,6 +190,8 @@ def run(binary, docs, logs, meter):
     same("a bulk of overwrite, create conflicts and deletes", *second)
     step("_bulk with an overwrite, create conflicts, deletes, a seq-no conflict: equal answers")
 
+    if meter:
+        meter.settle(quiet_s=2)
     with phase("gets and an mget"):
         for i in ("1", "2", "3", "fresh", "absent", "17"):
             same(f"GET _doc/{i}", *both("GET", "/{}/_doc/" + i))
@@ -226,6 +228,14 @@ def run(binary, docs, logs, meter):
     if docs_stats[0] != docs_stats[1]:
         fail(f"_stats docs.count hybrid {docs_stats[0]} != stock {docs_stats[1]}")
     step(f"_refresh and _stats docs count: equal ({docs_stats[1]})")
+    if meter:
+        # The passes a write leaves behind (the shared packs' collector, each
+        # slept shard's head given back) are counted, then an idle member
+        # holding a written, published index asks nothing, its lease renewals
+        # apart.
+        with meter.phase("the passes after the writes"):
+            meter.settle(quiet_s=40, deadline_s=600)
+        meter.idle(60)
 
 
 def main():
@@ -245,7 +255,7 @@ def main():
     run(args.binary, args.docs, args.logs, meter)
     if meter:
         meter.report()
-        wrong = meter.check()
+        wrong = meter.check(SEARCHES)
         if wrong:
             fail("store requests differ from the budget rows: " + "; ".join(wrong))
     print("PASS", flush=True)

@@ -14,7 +14,7 @@ import http.client
 import http.server
 import socketserver
 import threading
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import parse_qs, unquote, urlsplit
 
 KINDS = ("get", "get_range", "head", "put", "put_if", "list", "delete", "other")
 # Headers http.client sets itself, or that must not be relayed hop to hop.
@@ -57,6 +57,12 @@ class Counts:
             key = f"{k} {area}"
             self.by_area[key] = self.by_area.get(key, 0) + 1
 
+    def both(self):
+        """`snapshot()` and `areas()`, read together."""
+        with self.lock:
+            return (dict(self.by_kind, bytes_in=self.bytes_in, bytes_out=self.bytes_out),
+                    dict(self.by_area))
+
     def areas(self):
         """Counts by `<kind> <area>`, the area being the key's first segment
         (`nodelog`, `packs`, `cluster/members`: two for `cluster/`)."""
@@ -71,7 +77,7 @@ class Counts:
 def area(target):
     """The first segment of the object key in a path-style `target`, two for
     `cluster/...` keys; empty for a request on the bucket itself."""
-    parts = urlsplit(target).path.strip("/").split("/")[1:]
+    parts = unquote(urlsplit(target).path).strip("/").split("/")[1:]
     return "/".join(parts[:2] if parts[:1] == ["cluster"] else parts[:1])
 
 

@@ -7,6 +7,7 @@ snapshots the counts around one phase of the comparison; `Meter.idle`
 counts a quiet window of the same length so a phase's count can be read
 net of the member's own background requests.
 """
+import math
 import sys
 import tempfile
 import time
@@ -21,8 +22,9 @@ import s3count  # noqa: E402
 BUCKET = "oss-stock-compare"
 
 
-def total(d):
-    return sum(d[k] for k in s3count.KINDS)
+def own(areas):
+    """The requests of `areas` but the lease renewals'."""
+    return sum(n for key, n in areas.items() if not key.endswith(" cluster/members"))
 
 
 class Meter:
@@ -49,21 +51,26 @@ class Meter:
     @contextmanager
     def phase(self, name):
         counts = self.proxy.counts
-        before, areas, start = counts.snapshot(), counts.areas(), time.monotonic()
-        yield
-        took = time.monotonic() - start
-        self.rows.append((name, s3count.delta(counts.snapshot(), before),
-                          s3count.delta(counts.areas(), areas), took))
+        (before, areas), start = counts.both(), time.monotonic()
+        try:
+            yield
+        finally:
+            took = time.monotonic() - start
+            after, after_areas = counts.both()
+            self.rows.append((name, s3count.delta(after, before),
+                              s3count.delta(after_areas, areas), took))
 
     def settle(self, quiet_s=5, deadline_s=180):
-        """Waits until the member sends nothing for `quiet_s`: its start's own
-        reads (an ebs-capable node reads its holdings record, one GET a chunk)
-        end before any phase is counted."""
+        """Waits until the member sends nothing but its lease renewals for
+        `quiet_s`: its start's own reads (an ebs-capable node reads its
+        holdings record, one GET a chunk) and the passes after a write (the
+        shared packs' collector, a slept shard's head given back) end before
+        a phase is counted."""
         end = time.monotonic() + deadline_s
         while time.monotonic() < end:
-            before = total(self.proxy.counts.snapshot())
+            before = own(self.proxy.counts.areas())
             time.sleep(quiet_s)
-            if total(self.proxy.counts.snapshot()) == before:
+            if own(self.proxy.counts.areas()) == before:
                 return
         raise RuntimeError(f"the member's store requests did not stop within {deadline_s} s")
 
@@ -77,30 +84,76 @@ class Meter:
             print(f"store requests, {name} ({took:.1f} s): {s3count.describe(d)} [{by_area}]",
                   flush=True)
 
-    def check(self):
-        """Each phase against the serverless budget rows (docs/request-budgets.md),
-        the lease renewals of `cluster/members` (once a node every 20 s, in
-        whatever phase they fall) set apart. Returns what differs."""
-        wrong = []
-        for name, _, areas, _ in self.rows:
-            own = {k: v for k, v in areas.items() if v and not k.endswith(" cluster/members")}
-            if name == "a next bulk":
-                # write.next.requests: one log PUT; the refresh timer's publish
-                # of the written shards (the shared pack and each manifest) may
-                # fall inside the phase.
-                logs = own.pop("put_if nodelog", 0)
-                rest = {k: v for k, v in own.items() if k.split(" ")[1] not in ("packs", "segments")}
-                if logs != 1 or rest:
-                    wrong.append(f"{name}: {logs} log PUTs, other {rest} (write.next.requests: 1)")
-            elif name.startswith(("idle", "gets", "warm search")) and own:
-                # search.warm.requests (a search run again), and
-                # search.shard_action.requests: none; a get is answered from
-                # the writer's memory; idle: none. A search's first run reads
-                # the files of the fields it touches, as on a serverless
-                # reader, and is reported, not checked.
-                wrong.append(f"{name}: {own} (none expected)")
-        return wrong
+    def check(self, searches):
+        """What differs from the serverless budget rows; see `check`."""
+        return check([(name, areas, took) for name, _, areas, took in self.rows], searches)
 
     def stop(self):
         self.proxy.stop()
         self.store.stop()
+
+
+# The serverless budget rows (docs/request-budgets.md) each checked phase is
+# held to. The member's lease renewal (`cluster/members`: the lease swap, the
+# members index, the lease, the digest read and swap; one a node every 20 s)
+# is set apart, up to one renewal a started 20 s of the phase.
+RENEWAL = {"put_if": 2, "get": 3}
+RENEW_S = 20
+WRITTEN_SHARDS = 2
+NONE_PHASES = ("idle", "gets and an mget", "refused searches", "a refresh")
+STATS_ROW = 3  # index.stats.requests: the descriptor and a commit register a shard
+
+
+def renewals(areas, took):
+    """`areas` less the lease renewals a phase of `took` seconds may hold, and
+    what of `cluster/members` is past them."""
+    allowed = math.ceil(took / RENEW_S) + 1
+    own, past = {}, {}
+    for key, n in areas.items():
+        kind, _, area = key.partition(" ")
+        if not n:
+            continue
+        if area == "cluster/members":
+            extra = n - RENEWAL.get(kind, 0) * allowed
+            if extra > 0:
+                past[key] = extra
+        else:
+            own[key] = n
+    return own, past
+
+
+def check(rows, searches):
+    """Each phase of `rows` (name, counts by `<kind> <area>`, seconds) against
+    the budget rows; what differs, as sentences. Every checked phase must be
+    there, so a renamed phase cannot turn its check off."""
+    wrong = []
+    names = [name for name, _, _ in rows]
+    needed = ["a next bulk", "gets and an mget", "refused searches", "a refresh", "index stats"]
+    needed += [f"warm search {s}" for s in searches]
+    missing = [n for n in needed if n not in names]
+    if sum(n.startswith("idle") for n in names) < 2:
+        missing.append("an idle window before the writes and one after")
+    if missing:
+        wrong.append(f"phases not run: {missing}")
+    for name, areas, took in rows:
+        own, past = renewals(areas, took)
+        if past:
+            wrong.append(f"{name}: {past} past the lease renewals")
+        if name == "a next bulk":
+            # write.next.requests: one log PUT. The bulk waits for its refresh
+            # (refresh=wait_for), so the publish of the written shards falls
+            # inside: one shared-pack PUT and a manifest PUT a shard.
+            limits = {"put_if nodelog": 1, "put_if packs": 1, "put_if segments": WRITTEN_SHARDS}
+            over = {k: v for k, v in own.items() if v > limits.get(k, 0)}
+            if own.get("put_if nodelog", 0) != 1 or over:
+                wrong.append(f"{name}: {own} (write.next.requests: one log PUT, then "
+                             f"its publish: {limits})")
+        elif name.startswith(NONE_PHASES + ("warm search",)) and own:
+            # search.warm.requests: a search run again, none; a get is answered
+            # from the writer's memory; a refused search reads nothing; a
+            # refresh after the bulk's own finds nothing to publish; an idle
+            # member, before and after its index is written, none.
+            wrong.append(f"{name}: {own} (none expected)")
+        elif name == "index stats" and sum(own.values()) > STATS_ROW:
+            wrong.append(f"{name}: {own} (index.stats.requests: at most {STATS_ROW})")
+    return wrong
