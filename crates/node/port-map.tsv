@@ -1534,6 +1534,8 @@ src/stock/shard_actions/grow.rs	port	server/src/main/java/org/opensearch/action/
 src/stock/shard_actions/grow_tests.rs	new		tests of a shard bulk growing the mapping against a gated scripted writer
 src/stock/shard_actions/hop.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the shard bulk hop's wait for a state as new as the one it was routed with, as ReroutePhase waits through its observer: UnavailableShardsException at the request's timeout, NodeClosedException when the node stops or holds no primary once settled
 src/stock/shard_actions/hop_tests.rs	new		tests of the hop wait over a recorded shard bulk
+src/stock/shard_actions/park.rs	new		hops that would wait for a settled state parked with their answers sent later, holding no thread, served on resume threads once due, bounded by count and bytes
+src/stock/shard_actions/park_tests.rs	new		tests of parked hops over a real transport server: no lane thread held, answered once settled, deadline, stop, bounds
 src/stock/shard_actions/mapping_put.rs	port	server/src/main/java/org/opensearch/cluster/action/index/MappingUpdatedAction.java@3.10.0	the dynamic mapping update a primary sends the manager, waited for until the settled state holds it, asked again as TransportShardBulkAction re-executes
 src/stock/shard_actions/mapping_put_tests.rs	new		tests of the mapping update request and grower against a scripted manager
 src/stock/shard_actions/write.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportReplicationAction.java@3.10.0	the reroute hop and the primary phase's checks (allocation id, term, primary) as AsyncPrimaryAction makes them, then the bulk items applied by the serverless writer and answered as TransportShardBulkAction answers them, with no replica phase
@@ -1645,6 +1647,8 @@ src/stock/data_plane/reclaim_missed.rs	new		deletes no member saw: a watermark r
 src/stock/data_plane/reclaim_missed_tests.rs	new		tests of the missed-delete walk: probes, request counts, the watermark never passing an unfiled delete
 src/stock/data_plane/packs.rs	new		the node pack collector on a member: references from the commit registers alone, a pass only while the fence holds, stock snapshots in progress hold their indices
 src/stock/data_plane/packs_tests.rs	new		tests: a stock snapshot in progress holds its indices
+src/stock/data_plane/log_upkeep.rs	new		the write-log epochs a member's earlier process left: fenced, judged, dropped from the lease, then deleted; the bucket's upkeep threads started
+src/stock/data_plane/log_upkeep_tests.rs	new		tests: earlier processes' epochs dropped once published, kept while unpublished and unproven deleted
 src/stock/data_plane/reclaim_tests.rs	new		tests: who files, the delay, the purge, what is left, no request at idle
 src/stock/data_plane/closed_tests.rs	new		tests of closing an index on a member's real writers over an emulated bucket
 src/stock/shard_actions/block.rs	port	server/src/main/java/org/opensearch/action/admin/indices/readonly/TransportVerifyShardIndexBlockAction.java@3.10.0	the block/add[s] hop: ShardRequest read (replication fields, ClusterBlock), the primary checked, asked as a close's verify pass, one copy answered

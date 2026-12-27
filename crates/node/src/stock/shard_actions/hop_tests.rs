@@ -28,7 +28,7 @@ const NODE_CLOSED: Option<ExceptionKind> = Some(ExceptionKind::OpenSearch(9));
 const UNAVAILABLE_SHARDS: Option<ExceptionKind> = Some(ExceptionKind::OpenSearch(131));
 
 /// A recorded hop, the version it was routed with, and a primary stub for it.
-fn recorded() -> (Vec<u8>, i64, Arc<Stub>) {
+pub(super) fn recorded() -> (Vec<u8>, i64, Arc<Stub>) {
     let set = live();
     let request = set.frames(BULK_SHARD, Kind::Request).next().expect("a hop");
     let bytes = message(&set, request);
@@ -42,9 +42,9 @@ fn recorded() -> (Vec<u8>, i64, Arc<Stub>) {
 
 /// A primary that is open only once `open` is set, as a copy the state
 /// moves here is open by the time the state is settled.
-struct Opening {
-    stub: Arc<Stub>,
-    open: AtomicBool,
+pub(super) struct Opening {
+    pub(super) stub: Arc<Stub>,
+    pub(super) open: AtomicBool,
 }
 
 impl Shards for Opening {
@@ -207,7 +207,7 @@ fn a_replica_held_once_the_state_is_settled_is_retried_by_the_coordinator() {
 
 /// A recorded refresh or flush hop, the version it was routed with, and its
 /// shard.
-fn recorded_broadcast(action: &str) -> (Vec<u8>, i64, ShardId) {
+pub(super) fn recorded_broadcast(action: &str) -> (Vec<u8>, i64, ShardId) {
     let set = live();
     let request = set.frames(action, Kind::Request).next().expect("a hop");
     let bytes = message(&set, request);
