@@ -60,6 +60,11 @@ fn an_earlier_processs_closed_epoch_goes_once_its_records_are_published() {
     let mut node = again.nodes.nodes.get("member-1").unwrap().clone();
     node.ephemeral_id = "member-1-second".to_owned();
     again.nodes.nodes.insert("member-1".to_owned(), node);
+    // The others let go of the earlier process's lease as a member's lease
+    // tick does once the applied state names the new process.
+    for m in [&two, &three, &four, &five] {
+        m.bucket.membership.forget_held_copy("member-1-ephemeral");
+    }
     announce(&[&back, &two, &three, &four, &five]);
     back.writers.open(&again, &copy(&again, false)).unwrap();
     // The holders read the new process's lease before they confirm.
@@ -73,6 +78,7 @@ fn an_earlier_processs_closed_epoch_goes_once_its_records_are_published() {
     }
     assert!(write(&back.writers, "c").failure.is_none());
     assert!(found(&back.writers, "b"), "b read back");
+    refreshed(&back.writers, &again);
     let role = &back.writers.ebs().unwrap().role;
     assert!(role.quorum_settling().is_some(), "the earlier epoch stays");
 
@@ -104,6 +110,7 @@ fn an_earlier_processs_closed_epoch_goes_once_its_records_are_published() {
     assert_eq!(report.taken, 0, "nothing taken");
     assert!(role.quorum_settling().is_none(), "the register forgot it");
     assert!(write(&back.writers, "d").failure.is_none(), "writes on");
+    refreshed(&back.writers, &again);
 }
 
 /// A fenced log holding records of the index's shard 0 up to `held`.

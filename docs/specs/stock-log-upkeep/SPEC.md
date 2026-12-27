@@ -65,7 +65,6 @@ A member writing `ebs` shards keeps one quorum log register; it keeps at most 64
 - Commits are read from each shard's own register, not a bucket manifest: members never put an index in a compact bucket.
 
 - A shard whose primary Java never assigns again, and whose index is never deleted, keeps a member's quorum epochs; the warning near the register's bound names it.
-- An `ebs` writer restarted under its node id and promoted again in the in-process test members does not publish again, with its disk kept or fresh (holders find no source for its new commit's files); the test checks the forget and the next write without a publish after the restart. Not yet tried in the rig.
 - A departed member's quorum log whose runs no peer still holds cannot be fenced: it is tried every six hours, with a warning.
 - If the lowest listed member whose lease says it writes a quorum log does not read one (its quorum log not wired: no signing or no local copies), no departed member's quorum log is collected until that changes; boot refuses a member that writes one without local copies.
 - The S3 epochs are fenced through a reader of the pass's own, not the takeover's shared one, as before; the quorum log through the shared one.
