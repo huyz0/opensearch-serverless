@@ -63,7 +63,10 @@ fn a_replaced_run_writes_no_more_into_its_target_and_never_cuts_over() {
     };
     assert_eq!(record["phase"], "failed", "{record}");
     let reason = record["reason"].as_str().unwrap_or_default();
-    assert!(reason.contains("sealed"), "{record}");
+    assert!(
+        reason.contains("(400): [migration_sealed_exception]"),
+        "refused, neither retried nor counted superseded: {record}"
+    );
     assert_eq!(alias_members(&node), ["src"], "no cutover");
     let r = call(&node, "POST", "/dst/_refresh", None);
     assert_eq!(r.status, 200, "{}", r.text());

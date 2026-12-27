@@ -32,7 +32,7 @@ fn a_versioned_bulk_goes_only_to_an_owner_that_reads_it() {
     };
     let refused = over(&world, vec![rust(&address)]).bulk("owner", &versioned);
     assert!(
-        matches!(refused, Err(ForwardError::Failed(_))),
+        matches!(refused, Err(ForwardError::Unread)),
         "an older build refuses the action: {refused:?}"
     );
     assert!(

@@ -65,9 +65,9 @@ impl std::fmt::Display for ForwardError {
             Self::BadAnswer => f.write_str("the owner's answer did not decode"),
             Self::Gone => f.write_str("the owner refused the connection and its lease is gone"),
             Self::Lapsed => f.write_str("the owner's lease ran out"),
-            Self::Unread => f.write_str(
-                "the owner is not a Rust node, so it cannot apply a write's version or a migration run",
-            ),
+            Self::Unread => {
+                f.write_str("the owner's build cannot apply a write's version or a migration run")
+            }
             Self::Failed(e) => write!(f, "the forward failed: {e:?}"),
         }
     }
@@ -243,6 +243,13 @@ impl<L: Leases> BulkForwarder<L> {
                         Err(ForwardError::Failed(CallError::Refused))
                     }
                 }
+            }
+            // An older build has no handler for the extended bulk: nothing
+            // was applied.
+            Err(ForwardError::Failed(CallError::Remote(e)))
+                if extended && e.is_action_not_found() =>
+            {
+                Err(ForwardError::Unread)
             }
             Err(e) => Err(e),
         }
