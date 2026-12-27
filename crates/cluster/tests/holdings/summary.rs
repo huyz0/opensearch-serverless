@@ -289,8 +289,12 @@ fn ac10_bits_a_failed_reconcile_decided_to_clear_are_cleared_when_it_runs_again(
 #[test]
 fn ac10_after_a_takeover_an_add_into_an_unmarked_chunk_reads_no_chunk() {
     let (state, first) = reconciled(&[]);
+    drop(first);
+    // A trusted start: no chunk read, so none cached.
+    let mut second = claim(&state, "e2");
+    second.reconcile(&[]).unwrap();
     let (reads, swaps, _) = state.calls();
-    first.add(&in_chunk("u-new", 12, 0)).unwrap();
+    second.add(&in_chunk("u-new", 12, 0)).unwrap();
     let (r, s, _) = state.calls();
     assert_eq!(
         (r - reads, s - swaps),
@@ -315,4 +319,105 @@ fn ac10_a_chunk_emptied_before_the_first_reconcile_gets_no_bit() {
         Vec::<usize>::new(),
         "its own empty chunk"
     );
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_summary_register_too_long_to_be_one_is_read_whole_and_replaced() {
+    let state = Counted::new();
+    state.inner.create(&summary_key(), &[b'x'; 2000]).unwrap();
+    let mut first = claim(&state, "e1");
+    first.reconcile(&[]).unwrap();
+    assert_eq!(summary(&state), ("e1".to_owned(), vec![]));
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_takeover_whose_answer_is_lost_is_not_sent_again() {
+    let name = in_chunk("u-n", 2, 0);
+    let (state, first) = reconciled(&[&name]);
+    drop(first);
+    let mut second = claim(&state, "e2");
+    let (reads, swaps, _) = state.calls();
+    state.lose_next.store(true, Ordering::Relaxed);
+    second.reconcile(&[&name]).unwrap();
+    let (r, s, _) = state.calls();
+    assert_eq!(
+        (r - reads, s - swaps),
+        (2 + 1 + 1, 1 + 1),
+        "the summary read twice, chunk 2 and the owner before its rewrite; the takeover and the rewrite"
+    );
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_takeover_refused_for_good_is_sent_once() {
+    let (state, first) = reconciled(&[]);
+    drop(first);
+    let mut second = claim(&state, "e2");
+    let swaps = state.calls().1;
+    *state.swap_error.lock().unwrap() = Some(oss_blob::BlobError::Denied);
+    assert!(second.reconcile(&[]).is_err());
+    assert_eq!(state.calls().1 - swaps, 1);
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_takeover_that_conflicts_while_this_process_owns_the_record_tries_again() {
+    let (state, first) = reconciled(&[]);
+    drop(first);
+    let mut second = claim(&state, "e2");
+    // The summary moves right after the takeover reads it.
+    let value = encode_holdings_summary("e1", &[0; CHUNK_WORDS]);
+    *state.rewrite_after_read.lock().unwrap() = Some((summary_key(), Some(value.into_bytes())));
+    second.reconcile(&[]).unwrap();
+    assert_eq!(summary(&state), ("e2".to_owned(), vec![]));
+}
+
+/// Overwrites the summary with `writer`'s, bits clear.
+fn overwrite_summary(state: &Counted, writer: &str) {
+    let mut buf = [0u8; 512];
+    let at = state.inner.read(&summary_key(), &mut buf).unwrap().unwrap();
+    state
+        .inner
+        .swap(
+            &summary_key(),
+            at.generation,
+            encode_holdings_summary(writer, &[0; CHUNK_WORDS]).as_bytes(),
+        )
+        .unwrap();
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_mark_whose_answer_is_lost_reads_its_own_summary_back() {
+    let (state, first) = reconciled(&[]);
+    state.lose_next.store(true, Ordering::Relaxed);
+    let name = in_chunk("u-m", 33, 0);
+    first.add(&name).unwrap();
+    assert_eq!(summary(&state).1, vec![33]);
+    assert_eq!(read(&state), sorted(&[&name]));
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_mark_refused_for_good_is_sent_once_and_writes_no_chunk() {
+    let (state, first) = reconciled(&[]);
+    let swaps = state.calls().1;
+    *state.swap_error.lock().unwrap() = Some(oss_blob::BlobError::Denied);
+    assert!(first.add(&in_chunk("u-m", 33, 0)).is_err());
+    assert_eq!(state.calls().1 - swaps, 1);
+    *state.swap_error.lock().unwrap() = None;
+    assert!(read(&state).is_empty());
+}
+
+// docs/specs/ebs-holdings AC-10
+#[test]
+fn ac10_a_mark_over_a_summary_another_process_wrote_fails_fenced() {
+    let (state, first) = reconciled(&[]);
+    overwrite_summary(&state, "e9");
+    let late = first.add(&in_chunk("u-m", 33, 0));
+    assert!(matches!(late, Err(HoldingsError::Fenced)), "{late:?}");
+    assert!(read(&state).is_empty());
+    assert_eq!(summary(&state), ("e9".to_owned(), vec![]));
 }
