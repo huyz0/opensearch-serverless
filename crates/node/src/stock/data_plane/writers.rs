@@ -209,9 +209,10 @@ impl Writers {
         })
     }
 
-    /// The quorum log's committer, on a member serving `ebs`.
-    pub(crate) fn quorum_committer(&self) -> Option<Arc<oss_writer::log::NodeLogCommitter>> {
-        self.ebs.as_ref().map(|ebs| Arc::clone(&ebs.committer))
+    /// What runs for `ebs` shards (the quorum log's committer and readers),
+    /// on a member serving them.
+    pub(crate) fn ebs(&self) -> Option<&Ebs> {
+        self.ebs.as_ref()
     }
 
     /// The member's memory budget.

@@ -40,6 +40,9 @@ use crate::writer::WriterRole;
 pub(crate) struct Ebs {
     /// The quorum log's committer, for the replica's upkeep.
     pub(crate) committer: Arc<NodeLogCommitter>,
+    /// The takeover's readers, the quorum log's among them: what departed
+    /// members' quorum logs are read through.
+    pub(crate) predecessors: Arc<Predecessors>,
     /// Set when the writers stop: a holdings reconcile still running fills
     /// no slot and lets nothing go after.
     stopped: Arc<AtomicBool>,
@@ -86,7 +89,7 @@ impl Ebs {
         let auth = &signed.auth;
         wire_copy_gates(role, (client, auth), membership, config);
         let committer = quorum_writer::install(
-            parts.reading(predecessors),
+            parts.reading(Arc::clone(&predecessors)),
             &signed.replica,
             (role, budget),
             config,
@@ -114,6 +117,7 @@ impl Ebs {
         hold(bucket, (role, copies), (signed, &gc), &stopped)?;
         Ok(Some(Self {
             committer,
+            predecessors,
             stopped,
             _threads: threads,
         }))

@@ -299,13 +299,14 @@ fn open_bucket(
         .map_err(|e| format!("the writers: {e}"))?;
     let mut lease = bucket.lease(writers.releaser(), Arc::clone(&holding));
     if let Some((signed, _)) = signing {
-        let committer = writers.quorum_committer();
+        let committer = writers.ebs().map(|ebs| Arc::clone(&ebs.committer));
         signed.keep(data, (&bucket.registers, &bucket.store), committer)?;
         lease = lease.advertising(Arc::clone(&signed.replica));
     }
     let applied = Arc::clone(committed);
     let applied: data_plane::Applied = Arc::new(move || applied.get());
-    data_plane::start_upkeep(&bucket, writers.budget(), &holding, &applied);
+    let quorum = writers.ebs().map(|ebs| Arc::clone(&ebs.predecessors));
+    data_plane::start_upkeep(&bucket, writers.budget(), (&holding, &applied), quorum);
     let snapshots = &data.snapshots;
     let sources = data_plane::Sources {
         roots: oss_blob::SourceRoots::parse(&snapshots.stock_fs_roots, &snapshots.stock_s3_roots),
