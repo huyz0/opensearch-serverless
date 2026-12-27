@@ -30,6 +30,16 @@ A member that leaves for good (decommissioned, renamed) leaves its lease naming 
 - **A warning** is logged once a departed member's log has waited six hours.
 - **Costs:** nothing is read while no member is departed. A judgment fences each epoch once and reads what the restart settle reads (a quorum log's: one lease read, the register and the runs from peers, then two swaps); one that keeps the log waits ten minutes, doubling to six hours, a departed member at a time. The pass runs on the restart settle's thread.
 
+## A live member's own quorum log
+
+A member writing `ebs` shards keeps one quorum log register; it keeps at most 64 epochs and refuses to open one past them. This process's forgets settle only the epochs it opened, so each restart leaves a closed epoch behind. Decided in `/mnt/project-files/stock-mode/m3-member-own-quorum-options.md` (two reviews agree on A and A).
+
+- **The serverless coverage, the member's judgment:** the own-log coverage serverless runs (looked at only while the register, as last read, keeps a closed epoch below its highest that an earlier process opened, or any closed one once it keeps 32, past a wait; only while this process is still the member's current writer; fencing through the takeover's shared readers, never sealing the live epoch; forgetting the closed epochs by one swap as judged, refused if a take fenced afresh since) runs with the member's judgment: a shard settles by a commit at or past the log, or by its index's tombstone in the applied state unless a head an earlier process of this member holds waits for whichever member Java assigns the primary. Nothing is taken: Java places primaries.
+- **Commits on node disks:** an `ebs` shard's commit is read through the node's local copies and their peers, then the bucket; one that cannot be read (a shard this process never opened: moved away, or of an index deleted since) counts as absent, with a warning naming the shard, which settles nothing by itself, so the head and the tombstone still decide. The departed-member collector reads a quorum log's commits the same way.
+- **Where:** on the upkeep thread, on members that serve `ebs`, while the fence holds and a state is applied. A fence holds the shared reader of this node's own log while it reads the runs from peers, so a promotion taking from that log waits behind it.
+- **A warning** gives the epoch count and names up to four shards the log holds records of when a judgment keeps the log, or fails, while the fence read 48 or more epochs.
+- **Costs:** none while the register keeps no such epoch (in memory). A try: two or three register reads (still current, the reader's refresh, the fence's own), the fence (peer reads), per shard the commit register GET and a ranged read of the commit through the local copies or peers (else a bucket GET), a head GET only for a shard not published past the log, and one swap. A try that keeps the log waits ten minutes, doubling to six hours.
+
 ## Acceptance criteria
 
 - AC-1: the lease keeper leaves a forgotten inherited epoch out of every later lease and counts the lease writes that land.
@@ -42,6 +52,7 @@ A member that leaves for good (decommissioned, renamed) leaves its lease naming 
 - AC-11: a departed member's quorum log is collected only after its S3 epochs and a fresh fleet read, by the lowest listed member writing a quorum log that reads them: a settled log is forgotten and its marker cleared; a needed one stays until its index is tombstoned; a register that moved, a member back under the name, or a collector reading no quorum log leaves the marker.
 - AC-9: in the stock rig, a member that writes and then leaves for good has its lease name no epoch and its log slots deleted while the index keeps every document.
 - AC-10: a settled epoch's slots go from the 1,024 above its fence down to its trim point in descending batches and its fence last, so a stop between batches leaves a prefix from the trim point and the fence; slots below the trim point and past the widest barrier stay.
+- AC-12: a restarted member writing `ebs` forgets its earlier process's closed quorum epoch once that process's records are published, only once due and taking nothing, and writes on; a record past the commit is kept unless its index is tombstoned and no earlier process of the member holds its head; an unreadable commit counts as absent, with a warning; a member whose fence is not held, or with no applied state, reads nothing; a kept log is warned of from 48 epochs.
 - AC-7: the slots from the recorded trim point through the fence are deleted before the epochs are dropped; a later process numbers its first epoch above every one its lease names and no lower than the clock in milliseconds, even when its lease names none.
 
 ## Not in this slice
@@ -53,7 +64,8 @@ A member that leaves for good (decommissioned, renamed) leaves its lease naming 
 - A unit a split retired never publishes again; members never split an index, so the judge has no case for it, unlike the dead-node collector.
 - Commits are read from each shard's own register, not a bucket manifest: members never put an index in a compact bucket.
 
-- A live member's own quorum log (the closed epochs of its earlier processes) is not covered on members: the serverless coverage judges by descriptors. Its register holds at most 64 epochs.
+- A shard whose primary Java never assigns again, and whose index is never deleted, keeps a member's quorum epochs; the warning near the register's bound names it.
+- An `ebs` writer restarted under its node id and promoted again in the in-process test members does not publish again, with its disk kept or fresh (holders find no source for its new commit's files); the test checks the forget and the next write without a publish after the restart. Not yet tried in the rig.
 - A departed member's quorum log whose runs no peer still holds cannot be fenced: it is tried every six hours, with a warning.
 - If the lowest listed member whose lease says it writes a quorum log does not read one (its quorum log not wired: no signing or no local copies), no departed member's quorum log is collected until that changes; boot refuses a member that writes one without local copies.
 - The S3 epochs are fenced through a reader of the pass's own, not the takeover's shared one, as before; the quorum log through the shared one.

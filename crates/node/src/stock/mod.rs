@@ -305,8 +305,12 @@ fn open_bucket(
     }
     let applied = Arc::clone(committed);
     let applied: data_plane::Applied = Arc::new(move || applied.get());
-    let quorum = writers.ebs().map(|ebs| Arc::clone(&ebs.predecessors));
-    data_plane::start_upkeep(&bucket, writers.budget(), (&holding, &applied), quorum);
+    data_plane::start_upkeep(
+        &bucket,
+        writers.budget(),
+        (&holding, &applied),
+        writers.ebs(),
+    );
     let snapshots = &data.snapshots;
     let sources = data_plane::Sources {
         roots: oss_blob::SourceRoots::parse(&snapshots.stock_fs_roots, &snapshots.stock_s3_roots),

@@ -16,7 +16,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use oss_janitor::node_log::Collector;
+use oss_janitor::node_log::{Collector, FencedLog, OwnJudged};
 use oss_writer::takeover::{LogClass, Predecessors};
 
 use super::super::WriterRole;
@@ -104,8 +104,24 @@ impl OwnCover {
 
     /// One try at `now_millis`, judging through `collector` with `buf`.
     pub fn run(&self, collector: &Collector<'_>, buf: &mut [u8], now_millis: i64) -> OwnReport {
+        let (node, ephemeral) = (self.node_id.as_str(), self.ephemeral.as_str());
+        let judge = |log: &dyn FencedLog| {
+            collector
+                .judge_own(node, ephemeral, log, buf)
+                .map_err(|e| e.to_string())
+        };
+        self.run_judging(judge, now_millis)
+    }
+
+    /// One try at `now_millis`, each shard the fenced log names judged by
+    /// `judge`: what is published, and which shards to take first.
+    pub fn run_judging(
+        &self,
+        judge: impl FnOnce(&dyn FencedLog) -> Result<OwnJudged, String>,
+        now_millis: i64,
+    ) -> OwnReport {
         let mut report = OwnReport::default();
-        let progressed = match self.attempt(collector, buf, &mut report) {
+        let progressed = match self.attempt(judge, &mut report) {
             Ok(progressed) => progressed,
             Err(why) => {
                 report.failed = Some(why);
@@ -125,8 +141,7 @@ impl OwnCover {
     /// Whether the try made progress: a shard taken or epochs forgotten.
     fn attempt(
         &self,
-        collector: &Collector<'_>,
-        buf: &mut [u8],
+        judge: impl FnOnce(&dyn FencedLog) -> Result<OwnJudged, String>,
         report: &mut OwnReport,
     ) -> Result<bool, String> {
         // A newer process of this node id may be writing: then nothing is
@@ -149,9 +164,7 @@ impl OwnCover {
             return Err("the own quorum log fenced at no register read".to_owned());
         };
         let fenced = Fenced(Arc::clone(&log), Some(judged));
-        let judgment = collector
-            .judge_own(&self.node_id, &self.ephemeral, &fenced, buf)
-            .map_err(|e| e.to_string())?;
+        let judgment = judge(&fenced)?;
         report.published = judgment.published;
         for shard in judgment.take.iter().take(MAX_TAKES) {
             let info = shard
