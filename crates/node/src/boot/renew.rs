@@ -93,6 +93,15 @@ impl Cadence {
     }
 }
 
+/// How a [`Renewal`] spaces its ticks.
+#[derive(Clone, Copy)]
+enum Pace {
+    /// A wait of the interval after each tick ends.
+    AfterTick,
+    /// Ticks start an interval apart, however long one takes.
+    StartToStart,
+}
+
 /// Runs a tick every interval until dropped.
 pub struct Renewal {
     stop: Arc<(Mutex<bool>, Condvar)>,
@@ -100,12 +109,21 @@ pub struct Renewal {
 }
 
 impl Renewal {
-    /// Starts the thread: `tick` every `every`.
-    pub fn spawn(every: Duration, tick: impl FnMut() + Send + 'static) -> std::io::Result<Self> {
-        Self::spawn_named("lease-renewal", every, tick)
+    /// Starts the lease thread: `tick` every `every`, start to start. A
+    /// slow tick (a renewal PUT the store was slow to take) does not push
+    /// the next one later, so renewals keep their period and the margin a
+    /// node holds its lease good for after one stays whole.
+    /// `tick` is given the instant it was due at: due instants are at
+    /// least `every` apart, so a period of `every` measured on them is due
+    /// at every tick however late a tick wakes.
+    pub fn spawn(
+        every: Duration,
+        tick: impl FnMut(Instant) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::spawn_paced("lease-renewal", every, Pace::StartToStart, tick, || {})
     }
 
-    /// Starts a thread called `name`: `tick` every `every`.
+    /// Starts a thread called `name`: `tick`, then a wait of `every`.
     pub fn spawn_named(
         name: &str,
         every: Duration,
@@ -114,12 +132,23 @@ impl Renewal {
         Self::spawn_closing(name, every, tick, || {})
     }
 
-    /// Starts a thread called `name`: `tick` every `every`, and `last` once
-    /// on that thread when the renewal is dropped, before the drop returns.
+    /// Starts a thread called `name`: `tick`, then a wait of `every`, and
+    /// `last` once on that thread when the renewal is dropped, before the
+    /// drop returns.
     pub fn spawn_closing(
         name: &str,
         every: Duration,
         mut tick: impl FnMut() + Send + 'static,
+        last: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::spawn_paced(name, every, Pace::AfterTick, move |_| tick(), last)
+    }
+
+    fn spawn_paced(
+        name: &str,
+        every: Duration,
+        pace: Pace,
+        mut tick: impl FnMut(Instant) + Send + 'static,
         last: impl FnOnce() + Send + 'static,
     ) -> std::io::Result<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
@@ -128,10 +157,17 @@ impl Renewal {
             .name(name.to_owned())
             .spawn(move || {
                 let (flag, wake) = &*signal;
+                let mut due = Instant::now().checked_add(every);
                 loop {
+                    let wait = match pace {
+                        Pace::AfterTick => every,
+                        Pace::StartToStart => {
+                            due.map_or(every, |at| at.saturating_duration_since(Instant::now()))
+                        }
+                    };
                     let stopped = flag.lock().unwrap_or_else(PoisonError::into_inner);
                     let (stopped, _) = wake
-                        .wait_timeout_while(stopped, every, |stopped| !*stopped)
+                        .wait_timeout_while(stopped, wait, |stopped| !*stopped)
                         .unwrap_or_else(PoisonError::into_inner);
                     if *stopped {
                         drop(stopped);
@@ -139,7 +175,16 @@ impl Renewal {
                         return;
                     }
                     drop(stopped);
-                    tick();
+                    let now = Instant::now();
+                    let at = match pace {
+                        Pace::AfterTick => now,
+                        // The instant it was due at, never later than now.
+                        Pace::StartToStart => due.map_or(now, |at| at.min(now)),
+                    };
+                    // A tick that overran its period is followed at once,
+                    // and the period counts again from then.
+                    due = at.checked_add(every).map(|next| next.max(now));
+                    tick(at);
                 }
             })?;
         Ok(Self {

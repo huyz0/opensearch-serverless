@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 fn it_ticks_until_dropped_and_then_stops() {
     let ticks = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&ticks);
-    let renewal = Renewal::spawn(Duration::from_millis(5), move || {
+    let renewal = Renewal::spawn(Duration::from_millis(5), move |_| {
         seen.fetch_add(1, Ordering::SeqCst);
     })
     .expect("spawns");
@@ -20,6 +20,64 @@ fn it_ticks_until_dropped_and_then_stops() {
     let after = ticks.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(40));
     assert_eq!(ticks.load(Ordering::SeqCst), after);
+}
+
+#[test]
+fn a_slow_tick_does_not_push_the_next_one_later() {
+    // Ticks of 150 ms every 200 ms: started 200 ms apart, not 350 (a lease
+    // renewal period stretched by its own slow store write eats the
+    // margin the node holds its lease good for after it).
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&starts);
+    let renewal = Renewal::spawn(Duration::from_millis(200), move |_| {
+        seen.lock().unwrap().push(Instant::now());
+        std::thread::sleep(Duration::from_millis(150));
+    })
+    .expect("spawns");
+    let begin = Instant::now();
+    while starts.lock().unwrap().len() < 6 {
+        assert!(begin.elapsed() < Duration::from_secs(20), "no ticks");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(renewal);
+    let starts = starts.lock().unwrap().clone();
+    let five = starts[5].duration_since(starts[0]);
+    // Waiting a period after each tick takes at least 5 x 350 ms.
+    assert!(
+        five < Duration::from_millis(1_375),
+        "five periods took {five:?}"
+    );
+}
+
+#[test]
+fn every_tick_is_due_by_a_period_of_the_interval_however_long_ticks_take() {
+    // Ticks that take 0 to 80 ms every 50 ms: some overrun, some wake late.
+    // A renewal period of the interval, measured on the instants each tick
+    // is given, is due at every tick: none is skipped to the next.
+    let start = Instant::now();
+    let cadence = Arc::new(Mutex::new(Cadence::new(ms(50), ms(50), start)));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (checking, noting) = (Arc::clone(&cadence), Arc::clone(&seen));
+    let mut n = 0u64;
+    let renewal = Renewal::spawn(ms(50), move |at| {
+        let due = checking.lock().unwrap().renew_due(at, false);
+        noting.lock().unwrap().push((at, due));
+        n += 1;
+        std::thread::sleep(ms((n * 37) % 81));
+    })
+    .expect("spawns");
+    while seen.lock().unwrap().len() < 20 {
+        assert!(start.elapsed() < Duration::from_secs(20), "no ticks");
+        std::thread::sleep(ms(10));
+    }
+    drop(renewal);
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen.iter().all(|(_, due)| *due), "a tick not due: {seen:?}");
+    assert!(
+        seen.windows(2)
+            .all(|w| w[1].0.duration_since(w[0].0) >= ms(50)),
+        "due instants closer than the interval: {seen:?}"
+    );
 }
 
 #[test]
