@@ -2,8 +2,10 @@
 //! data node throws in the same case, so the coordinator retries, fails the
 //! item or reports the shard as it would for a Java copy.
 
+use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::{ExceptionKind, RemoteException, ids};
+use oss_transport::stream::Output;
 
 /// `ShardNotFoundException`'s registry id.
 const SHARD_NOT_FOUND: i32 = 11;
@@ -157,4 +159,53 @@ pub(crate) fn writable(e: &RemoteException) -> RemoteException {
         Some(ExceptionKind::Jdk(key)) => format!("JDK exception {key}: {message}"),
         None => format!("an exception: {message}"),
     })
+}
+
+/// The writer's version conflict `why` on `shard`, written as a Java
+/// engine writes its `VersionConflictEngineException`: the writer's words,
+/// which start `[id]: version conflict, ` as Java's do, and the shard set
+/// on it (`setShard`), whose metadata a Java coordinator's REST answer
+/// shows as `index`, `shard` and `index_uuid`.
+pub(crate) fn conflict_on(shard: &ShardId, why: &str) -> WireException {
+    // ALLOC: one message per failed item.
+    let e = conflict(why.to_owned());
+    // ALLOC: one exception's bytes a failed item, about its message's length.
+    let mut raw = Vec::new();
+    match conflict_bytes(&mut Output::new(&mut raw, usize::MAX), why, shard) {
+        Ok(()) => WireException { exception: e, raw },
+        Err(_) => WireException::new(e),
+    }
+}
+
+fn conflict_bytes(
+    out: &mut Output<'_>,
+    why: &str,
+    shard: &ShardId,
+) -> Result<(), oss_transport::WireError> {
+    out.bool(true)?;
+    out.vint(0)?;
+    out.vint(VERSION_CONFLICT)?;
+    out.optional_string(Some(why))?;
+    // No cause, stack frames (the Java exception fills none), suppressed
+    // exceptions or headers.
+    out.bool(false)?;
+    out.count(0)?;
+    out.count(0)?;
+    out.count(0)?;
+    // ALLOC: the shard's number as text, once a failed item.
+    let number = shard.id.to_string();
+    // In the order Java's HashMap gives these three keys, as Java 3.10.0
+    // wrote them.
+    let metadata = [
+        ("opensearch.index", shard.index.name.as_str()),
+        ("opensearch.shard", number.as_str()),
+        ("opensearch.index_uuid", shard.index.uuid.as_str()),
+    ];
+    out.count(metadata.len())?;
+    for (key, value) in metadata {
+        out.string(key)?;
+        out.count(1)?;
+        out.string(value)?;
+    }
+    Ok(())
 }

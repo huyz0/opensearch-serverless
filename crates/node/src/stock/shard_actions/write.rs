@@ -237,7 +237,7 @@ pub(super) fn apply(
                 })?;
                 match answer {
                     Answer::Applied(outcome) => {
-                        item_response(index, item, op_type, outcome, forced)
+                        item_response(shard, item, op_type, outcome, forced)
                     }
                     Answer::Failed(cause) => BulkItemResponse {
                         id: item,
@@ -246,7 +246,7 @@ pub(super) fn apply(
                         failure: Some(failure(
                             index,
                             operations.get(at).map(|op| op.id.as_str()),
-                            cause.clone(),
+                            WireException::new(cause.clone()),
                         )),
                     },
                 }
@@ -410,16 +410,20 @@ fn failed(index: &str, item: &BulkItemRequest, cause: RemoteException) -> BulkIt
         id: item.id,
         op_type: op_type_of(&item.request),
         response: None,
-        failure: Some(failure(index, id_of(&item.request), cause)),
+        failure: Some(failure(
+            index,
+            id_of(&item.request),
+            WireException::new(cause),
+        )),
     }
 }
 
-fn failure(index: &str, id: Option<&str>, cause: RemoteException) -> ItemFailure {
+fn failure(index: &str, id: Option<&str>, cause: WireException) -> ItemFailure {
     ItemFailure {
         // ALLOC: one index name and id per failed item.
         index: index.to_owned(),
         id: id.map(str::to_owned),
-        cause: WireException::new(cause),
+        cause,
         seq_no: UNASSIGNED_SEQ_NO,
         term: 0,
         aborted: false,
@@ -429,16 +433,22 @@ fn failure(index: &str, id: Option<&str>, cause: RemoteException) -> ItemFailure
 
 /// The stock answer to one operation the writer applied or refused.
 fn item_response(
-    index: &str,
+    shard: &ShardId,
     item: i32,
     op_type: u8,
     outcome: &BulkOutcome,
     forced_refresh: bool,
 ) -> BulkItemResponse {
+    let index = &shard.index.name;
     if let Some(why) = &outcome.failure {
         let cause = if outcome.conflict {
-            // ALLOC: one message per failed item.
-            refuse::conflict(format!("[{}]: version conflict, {why}", outcome.id))
+            let cause = refuse::conflict_on(shard, why);
+            return BulkItemResponse {
+                id: item,
+                op_type,
+                response: None,
+                failure: Some(failure(index, Some(&outcome.id), cause)),
+            };
         } else if outcome.retryable {
             RemoteException::rejected(why)
         } else if why.ends_with(crate::cluster_owner::UNAVAILABLE_MARK) {
@@ -454,7 +464,7 @@ fn item_response(
             id: item,
             op_type,
             response: None,
-            failure: Some(failure(index, Some(&outcome.id), cause)),
+            failure: Some(failure(index, Some(&outcome.id), WireException::new(cause))),
         };
     }
     let (kind, result) = if outcome.deletion {
