@@ -238,13 +238,15 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         );
     } else {
         // A holder's zone leaves the writer alone. A writer's zone: the write
-        // in flight at the kill fails once, as the writer's 500 (its replica
-        // closed under it) or the forwarder's 503 (the crash closed the
-        // connection; sent, so not held). Later writes wait for the takeover
-        // (owner-lost wait, docs/specs/zone-loss-takeover Z2), not refused.
+        // in flight at the kill fails once, as the writer's 500 or 503 (its
+        // replica closed, or reopened, under it) or the forwarder's 503 (the
+        // crash closed the connection; sent, so not held). Later writes wait
+        // for the takeover (owner-lost wait, docs/specs/zone-loss-takeover
+        // Z2), not refused.
         let last = &outage.last_refusal;
         let in_flight = outage.last_refused_sent.is_some_and(|at| at < dead_at)
             && (last.contains("replica was closed")
+                || last.contains("own replica was reopened")
                 || (last.starts_with("503") && last.contains("forward failed: Io(UnexpectedEof)")));
         assert!(
             (writer_zone || outage.refused == 0)
