@@ -10,6 +10,7 @@
 pub mod knn;
 mod lookup;
 mod plan;
+mod scan;
 mod shard;
 mod version;
 mod versions;
@@ -17,6 +18,7 @@ mod versions;
 pub use plan::{
     Current, Expect, Plan, UNASSIGNED_SEQ_NO, plan, validate, validation_failed, version_errors,
 };
+pub use scan::{Scanned, scan_live};
 pub use shard::growth::{DEFERRED_MARK, GROWTH_MARK, GrowthGate};
 pub use shard::{
     Fetched, FlushCredit, FlushGate, LOCAL_CHECKPOINT_KEY, MergeGate, MergeGuard, MergeSettings,

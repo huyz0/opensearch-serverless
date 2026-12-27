@@ -113,7 +113,7 @@ impl WriterRole {
             mut outcomes,
             records,
             staged,
-        } = apply_group(&mut slot, group);
+        } = apply_group(&mut slot, group, self.splits.guards.get(&index.uuid));
         if records.is_empty() {
             return outcomes;
         }

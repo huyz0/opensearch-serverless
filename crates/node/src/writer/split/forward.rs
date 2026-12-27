@@ -33,6 +33,8 @@ pub(in super::super) struct Forwards {
     moving: Mutex<HashSet<(String, u32)>>,
     /// What starts a split of a unit past its size.
     pub(in super::super) trigger: super::trigger::Trigger,
+    /// Cut-over migrations' sources, whose writes their targets may take.
+    pub(in super::super) guards: super::super::migrate::guard::Guards,
 }
 
 /// The units of one split marked as moving, unmarked when dropped.

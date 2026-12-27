@@ -18,7 +18,7 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 - AC-4: writes held during the fence are acknowledged once released, none is refused, each lands where the subset rule sends it, and the hold is at most `hold_millis` plus one tail round; a hold that passes `hold_millis` (forced by a stalled tail) abandons the cutover with every held write applied to the source and the record back in `catching_up`.
 - AC-5: after cutover the alias names the target only (a filtered alias loses its filter), and a write through the source that matches the query within the guard window is refused retryable (or forwarded), never silently applied to the source alone.
 - AC-6: a target bulk carrying a migration generation the target's descriptor has sealed is refused, so a delete sent by a runner paused across cutover does not remove a document written after it.
-- AC-7: a takeover of a source shard mid-copy (the pin lapses) restarts that shard from the new writer's commit and the run still meets AC-2; a pin past `max_pinned_bytes` bridges to a newer commit or fails the migration naming the bound, never grows past it.
+- AC-7: a takeover of a source shard mid-copy (the pin lapses) restarts that shard from the new writer's commit and the run still meets AC-2; a pin past `max_pinned_blobs` bridges to a newer commit or fails the migration naming the bound, never grows past it.
 - AC-8: `_cancel` before cutover leaves the source untouched and readable, the target kept, the record `cancelled`; `wait_for_signal` holds the run before the fence until `_signal/{name}` arrives.
 - AC-9: the validation compares the subset count with the target's and fails the migration before the alias moves when they differ (forced by deleting a target document behind the runner).
 - AC-10: the request counts are within the budget below, counted by the emulator's meter, and the run lists nothing.
@@ -47,6 +47,6 @@ None: the route does nothing until called ([ADR 0220](../../adr/0220-an-index-mo
 
 ## Risks
 
-- The pin keeps the whole node's log: a long copy on a busy node stores more; `max_pinned_bytes` bounds it and AC-7 checks the bound.
+- The pin keeps the whole node's log: a long copy on a busy node stores more; `max_pinned_blobs` bounds it and AC-7 checks the bound.
 - The one-document matcher could disagree with Lucene on an edge (dates, keyword normalizers): AC-3 runs both on the same documents; normalizers are refused in slice 1 if they disagree.
 - A client writing through a stale alias after the guard window lands in the source: stated in docs/compatibility.md as a limit, with the window a setting.

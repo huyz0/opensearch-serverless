@@ -33,7 +33,7 @@ use crate::takeover::{RestoreError, Restored, restore};
 mod keep;
 mod tail;
 
-pub use tail::{Half, TailError, read_tail};
+pub use tail::{Half, TailError, read_shard_tail, read_tail};
 
 /// The term the halves are first published at: the lowest a shard head
 /// holds, so the first writer to take a half publishes over this commit.

@@ -244,7 +244,7 @@ impl WriterRole {
             match self.slot_or_open(index, shard) {
                 Ok(slot) => {
                     let outcomes = self.group_on(slot, index, shard, group);
-                    return items_of(outcomes, index, shard);
+                    return self.answer(index, shard, group, outcomes);
                 }
                 Err(OpenRefused {
                     holder: Some(holder),
@@ -336,7 +336,7 @@ impl WriterRole {
                 Err(refused) => unavailable(group.len(), || refused.reason.clone()),
             }
         };
-        items_of(outcomes, index, shard)
+        self.answer(index, shard, group, outcomes)
     }
 }
 
@@ -397,7 +397,7 @@ fn unavailable_kind(reason: &str) -> &'static str {
 }
 
 /// The items of a group as a bulk answers them.
-fn items_of(
+pub(super) fn items_of(
     outcomes: Vec<Result<Written, Failure>>,
     index: &IndexInfo,
     shard: u32,
@@ -414,6 +414,14 @@ fn items_of(
                     .with_meta("index", Meta::Str(index.name.clone()))
                     .with_meta("shard", Meta::Str(shard.to_string()))
                     .with_meta("index_uuid", Meta::Str(index.uuid.clone())),
+            },
+            Err(Failure::Diverted(..)) => ItemResult::Failed {
+                status: 503,
+                // ALLOC: error path; one message.
+                error: Exception::new(
+                    NOT_OWNER,
+                    "the index is migrating: write through its alias again",
+                ),
             },
             Err(Failure::Moved(node)) => ItemResult::Failed {
                 status: 503,

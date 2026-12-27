@@ -1,0 +1,11 @@
+//! Online index migration (ADR 0220): a hybrid index, or the subset of it
+//! a query names, copied into another index while writes go on, then the
+//! aliases moved. Each source shard's worker runs on that shard's writer.
+
+mod divert;
+pub mod guard;
+pub mod plan;
+pub mod settings;
+pub mod shard;
+pub mod sink;
+pub mod subset;

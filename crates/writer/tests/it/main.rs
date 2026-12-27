@@ -34,6 +34,7 @@ mod lazy_publish;
 mod log_commit;
 mod log_commit_java;
 mod mapping_growth;
+mod migrate;
 mod nested_shard;
 mod node_log_ack_meter;
 mod node_log_budgets;
