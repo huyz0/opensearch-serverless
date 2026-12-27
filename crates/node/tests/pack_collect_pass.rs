@@ -14,8 +14,11 @@ use oss_format::{
 };
 use oss_meta::PointInTimeStore;
 use oss_node::pack_holds::HoldLimits;
-use oss_node::pack_pass::{PackPass, PackPassParts};
-use oss_writer::pack::{PackIndexStore, PackSidecarStore, WINDOW_MILLIS, collector_for, window_of};
+use oss_node::pack_pass::{PackPass, PackPassParts, StockPass};
+use oss_writer::pack::{
+    IndexHolds, PackError, PackIndexStore, PackSidecarStore, WINDOW_MILLIS, collector_for,
+    window_of,
+};
 
 const MIN: u64 = 60_000;
 const WRITER: &str = "writer";
@@ -56,6 +59,10 @@ impl Rig {
     }
 
     fn pass(&self, me: &str) -> PackPass {
+        self.pass_as(me, None)
+    }
+
+    fn pass_as(&self, me: &str, stock: Option<StockPass>) -> PackPass {
         let store = Arc::clone(&self.emulator) as Arc<dyn BlobStore>;
         let clock = Arc::clone(&self.clock);
         let pits = PointInTimeStore::new(Arc::clone(&store), "", Arc::new(|| 1_000)).expect("pits");
@@ -70,6 +77,7 @@ impl Rig {
             max_tracked: 1_000,
             members: Box::new(move || members.clone()),
             now: Box::new(move || clock.load(Ordering::SeqCst)),
+            stock,
         })
     }
 
@@ -247,4 +255,61 @@ fn a_pack_a_live_point_in_time_holds_is_kept() {
         assert_eq!(pass.run().expect("runs").deleted, 0);
     }
     assert!(rig.present(), "held by the view");
+}
+
+/// Holds `logs` when `held`.
+struct Snapshotting(bool);
+
+impl IndexHolds for Snapshotting {
+    fn holds(&self, index: &str, _: &str) -> Result<bool, PackError> {
+        Ok(self.0 && index == "logs")
+    }
+}
+
+fn stock(open: bool, held: bool) -> Option<StockPass> {
+    Some(StockPass {
+        gate: Box::new(move || open),
+        holds: Arc::new(Snapshotting(held)),
+    })
+}
+
+/// docs/specs/stock-pack-collect: a member that does not follow the
+/// manager, or has applied no state, runs no pass and sends nothing.
+#[test]
+fn a_stock_member_whose_gate_is_shut_runs_nothing() {
+    let rig = Rig::new();
+    real_pack(&rig, false);
+    rig.emulator.advance_clock(16 * MIN);
+    rig.at(100);
+    let pass = rig.pass_as(&rig.elected(100), stock(false, false));
+    let before = rig.emulator.meter().total();
+    assert!(!pass.run().expect("runs").ran);
+    assert_eq!(rig.emulator.meter().total(), before, "no request");
+}
+
+/// A member's descriptors are its own projection, so its passes read the
+/// commit registers alone: a register names its pack with no descriptor,
+/// a snapshot in progress holds one nothing names, and a pack nothing
+/// names or holds goes.
+#[test]
+fn a_stock_member_reads_the_registers_and_the_snapshots_in_progress() {
+    for (named, held, kept) in [
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+    ] {
+        let rig = Rig::new();
+        real_pack(&rig, named);
+        rig.emulator
+            .delete(&descriptor_key("", "logs").expect("key"))
+            .expect("no descriptor");
+        rig.emulator.advance_clock(16 * MIN);
+        let (first, second, me) = two_windows(&rig);
+        let pass = rig.pass_as(&me, stock(true, held));
+        for window in [first, second] {
+            rig.at(window);
+            pass.run().expect("runs");
+        }
+        assert_eq!(rig.present(), kept, "named {named}, held {held}");
+    }
 }

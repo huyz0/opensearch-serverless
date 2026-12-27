@@ -347,3 +347,26 @@ fn a_catalog_and_commits_in_different_stores_are_each_read_in_theirs() {
         .expect("commit");
     assert!(asks(&source(&e).with_shard_state(shards)).expect("names"));
 }
+
+#[test]
+fn by_shard_registers_a_commit_names_its_pack_with_no_descriptor_until_it_is_removed() {
+    let e = emulator();
+    pack(&e);
+    shard_register(&e, &commit(ORDINAL));
+    // No descriptor, or one of another incarnation: the register still names it.
+    assert!(asks(&source(&e).by_shard_registers()).expect("no descriptor"));
+    descriptor(&e, "u2", None);
+    assert!(asks(&source(&e).by_shard_registers()).expect("another uuid's descriptor"));
+    // The register removed (a reclaimed index): named by nothing.
+    let key = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    }
+    .manifest_key("")
+    .expect("key");
+    e.delete(&key).expect("delete");
+    let reads = e.meter().count(S3Op::Get);
+    assert!(!asks(&source(&e).by_shard_registers()).expect("removed"));
+    assert!(e.meter().count(S3Op::Get) > reads, "the register is read");
+}

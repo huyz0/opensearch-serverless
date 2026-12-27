@@ -214,6 +214,11 @@ impl Writers {
         self.ebs.as_ref().map(|ebs| Arc::clone(&ebs.committer))
     }
 
+    /// The member's memory budget.
+    pub(crate) fn budget(&self) -> &MemoryBudget {
+        &self.budget
+    }
+
     /// What lets go of every shard when the fence says so: off the fence's
     /// thread, so a slot held through a slow append does not hold up the
     /// renewal. Stopping lets go of nothing: the data plane closes every
@@ -450,13 +455,12 @@ impl Engine for Writers {
             return Err(refuse::not_held(ask.shard));
         }
         // A copy whose writer is elsewhere reads the register at most once
-        // a refresh interval; the writer's own member takes each commit.
+        // a refresh interval, and at least once a freshen ceiling; the
+        // writer's own member takes each commit.
         if !self.role.held(&ask.shard.index.uuid, shard) {
             let every = refresh_every(&self.catalog, &ask.shard.index.uuid);
-            if let Some(every) = every {
-                self.searcher
-                    .freshen((index, &ask.shard.index.uuid), shard, every);
-            }
+            self.searcher
+                .freshen((index, &ask.shard.index.uuid), shard, every);
         }
         self.searcher.search(index, shard, ask)
     }
