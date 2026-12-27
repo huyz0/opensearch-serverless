@@ -178,6 +178,10 @@ fn every_file_is_copied_whole_into_the_first_term_and_the_manifest_lands_with_no
     assert_eq!(manifest.term, 1);
     assert!(manifest.writer.is_none());
     assert_eq!(manifest.wal_ordinal, -1);
+    assert_eq!(
+        manifest.stage_sequence, -1,
+        "the member's staging is not carried"
+    );
     for file in manifest.files() {
         assert_eq!(file.location, FileLocation::Whole { term_dir: "t=1" });
     }
