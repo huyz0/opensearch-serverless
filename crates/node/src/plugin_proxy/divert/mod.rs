@@ -20,6 +20,7 @@ mod forward;
 pub(crate) mod holds;
 pub(crate) mod misses;
 pub(crate) mod names;
+pub mod release;
 pub(crate) mod setting;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

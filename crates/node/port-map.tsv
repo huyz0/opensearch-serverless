@@ -241,6 +241,15 @@ src/plugin_proxy/divert/names.rs	new		which requests name concrete indices a rou
 src/plugin_proxy/divert/names_tests.rs	new		tests of the candidate requests
 src/plugin_proxy/divert/setting.rs	new		the stock upstream, forward bound and catalog read bound cluster settings
 src/plugin_proxy/divert/tests.rs	new		tests of the divert through a real server and a stand-in stock node
+src/plugin_proxy/divert/release/mod.rs	new		the release of a listed index from the stock cluster to this cluster's catalog (ADR 0218 section 9); the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/release/java_index.rs	new		what the stock cluster holds of one index, read from its cluster state answer
+src/plugin_proxy/divert/release/java_index_tests.rs	new		tests of reading one index of the stock cluster's state, against a stand-in stock node
+src/plugin_proxy/divert/release/plan.rs	new		the create a release makes of the stock cluster's index, and the refusals found before any block
+src/plugin_proxy/divert/release/plan_tests.rs	new		tests of a release's create and refusals
+src/plugin_proxy/divert/release/check.rs	new		the create check of a release: only the released name, while the stock cluster holds it blocked under the same uuid
+src/plugin_proxy/divert/release/check_tests.rs	new		tests of the release check and a release's create through it
+src/index_route/released.rs	new		the create of an index released from a stock cluster: its uuid kept, write-blocked, out of buckets, its own check asked
+src/index_route/released_tests.rs	new		tests of a released index's create
 src/boot/retire.rs	new		retiring a node on a stop signal: the shell leaves its lease to lapse
 src/writer/retire.rs	new		publishing and giving back every held shard when the node stops
 src/search_slots.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/search/SearchAdmission.java@feature/serverlessshell	a bounded gate of search permits: a fair share while full, a bounded wait for a tenant over it, a level-2 lane, overflow runners instead of refusals

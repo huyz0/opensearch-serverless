@@ -10,7 +10,7 @@ use oss_coordinator::indices::create::parse;
 use oss_coordinator::route::resolve::Refusal;
 use oss_ext::pin::{Pin, ResolvedLimits, parse_pins, render};
 use oss_format::IndexRecord;
-use oss_meta::{DescriptorStore, MetaError, PitClock, Target, new_id};
+use oss_meta::{DescriptorStore, MetaError, PitClock, Target};
 use oss_rest::{
     Exception, Identity, JSON, Method, Request, Response, RestError, RouteError, Router,
 };
@@ -30,6 +30,7 @@ mod mapping;
 mod mapping_field;
 mod model_refs;
 mod options;
+mod released;
 mod shard_mode;
 mod tenancy;
 mod tenant;
@@ -46,6 +47,7 @@ use crate::route_util::read_body;
 pub use created::Created;
 pub(crate) use get::{settings_of, write_settings};
 pub use model_refs::ModelRefHooks;
+pub use released::Released;
 
 /// The most bytes of a create body.
 const MAX_CREATE_BYTES: usize = 1 << 20;
@@ -301,8 +303,9 @@ impl IndexService {
         index: &str,
         mut asked: oss_coordinator::indices::create::CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
+        released: Option<&Released<'_>>,
     ) -> Result<String, RestError> {
-        self.check_create(index)?;
+        self.check_unless_released(index, released)?;
         ebs_only::settle(self.ebs_only, &mut asked.settings)?;
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
@@ -323,6 +326,7 @@ impl IndexService {
         if mode.is_none() {
             crate::create_settings::record_routing_default(&mut read, asked.shards);
         }
+        released::block_if_released(&mut read, released);
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {
                 let knn = crate::create_settings::knn_of(&asked.settings)?;
@@ -335,7 +339,7 @@ impl IndexService {
         caller.scratch.reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a create, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let uuid = new_id().map_err(|e| refuse(500, "index_create_failure", e.to_string()))?;
+        let uuid = released::uuid_for(released)?;
         let now = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
         let (layout, slots) = shard_mode::initial(mode, asked.shards)?;
         let mut record = IndexRecord::new(index, &uuid, slots);
@@ -377,8 +381,11 @@ impl IndexService {
                 .map_err(|e| refuse(500, "index_create_failure", format!("bucket: {e}")))?;
             record.bucket = Some(Cow::Owned(bucket));
         }
+        if released.is_some_and(|r| r.dry) {
+            return Ok(uuid);
+        }
         self.name_models(index, &models)?;
-        if let Err(e) = self.descriptors.create(&record, now, &mut buf) {
+        if let Err(e) = self.create_record(&record, released, now, &mut buf) {
             // Best effort: a member left behind has no descriptor naming it.
             if let (Some(leave), Some(bucket)) = (&self.leave, record.bucket.as_deref()) {
                 let _ = leave(bucket, &uuid);

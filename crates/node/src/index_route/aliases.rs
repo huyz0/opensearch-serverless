@@ -126,7 +126,7 @@ impl IndexService {
         aliases: &Plan,
         held: usize,
     ) -> Result<String, RestError> {
-        let uuid = match self.build(caller, index, asked, pins) {
+        let uuid = match self.build(caller, index, asked, pins, None) {
             Ok(uuid) => uuid,
             Err(e) => {
                 caller.scratch.release(held);

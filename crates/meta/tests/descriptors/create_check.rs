@@ -69,3 +69,70 @@ fn a_create_the_check_refuses_writes_and_records_nothing() {
             .unwrap();
     }
 }
+
+/// Passes only `java-logs`, counting its questions.
+struct ReleaseOnly(std::sync::atomic::AtomicUsize);
+
+impl oss_meta::CreateCheck for ReleaseOnly {
+    fn check(&self, name: &str) -> Result<(), MetaError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if name == "java-logs" {
+            return Ok(());
+        }
+        Err(MetaError::Refused {
+            status: 409,
+            kind: "illegal_state_exception",
+            reason: format!("[{name}] is not this release's"),
+        })
+    }
+}
+
+#[test]
+fn a_checked_create_asks_its_own_check_in_place_of_the_stores_and_bumps_the_stripe() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    for b in all() {
+        let d = b
+            .descriptors(DeleteMode::Tombstone)
+            .record_changes_in(stripes(&b))
+            .bump_creates_while(Arc::new(AtomicBool::new(true)))
+            .check_creates_with(Arc::new(HeldElsewhere));
+        let s = stripes(&b);
+        let mut buf = vec![0u8; 4096];
+        let release = ReleaseOnly(AtomicUsize::new(0));
+        let (refused, sent) = counted(b.meter(), || {
+            d.create_checked(
+                &IndexRecord::new("java-other", "u", 1),
+                &release,
+                NOW,
+                &mut buf,
+            )
+        });
+        assert!(
+            matches!(refused, Err(MetaError::Refused { status: 409, .. })),
+            "{refused:?}"
+        );
+        assert!(sent.iter().all(|(_, n)| *n == 0), "{:?}: {sent:?}", b.kind);
+        let before = read(&s, "java-logs");
+        d.create_checked(
+            &IndexRecord::new("java-logs", "u", 1),
+            &release,
+            NOW,
+            &mut buf,
+        )
+        .unwrap();
+        assert_eq!(release.0.load(Ordering::Relaxed), 2, "asked once a create");
+        let after = read(&s, "java-logs");
+        assert!(
+            !after.unchanged_since("java-logs", before.epoch, before.generation),
+            "the stripe is bumped: {:?}",
+            b.kind
+        );
+        let taken = d.create_checked(
+            &IndexRecord::new("java-logs", "u", 1),
+            &release,
+            NOW,
+            &mut buf,
+        );
+        assert!(matches!(taken, Err(MetaError::AlreadyExists)), "{taken:?}");
+    }
+}

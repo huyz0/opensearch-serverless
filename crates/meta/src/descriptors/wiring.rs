@@ -5,8 +5,11 @@ use std::sync::Arc;
 
 use oss_blob::state::StateStore;
 
-use super::{DescriptorStore, Listener};
+use super::{DescriptorStore, Listener, prefix};
 use crate::changes::ChangeStripes;
+use oss_format::IndexRecord;
+
+use crate::MetaError;
 
 impl DescriptorStore {
     /// This store with its registers in `state`, not the object store's,
@@ -132,6 +135,56 @@ impl DescriptorStore {
         if let Some(check) = &self.create_check {
             check.check(name)?;
         }
+        self.bump_create(name)
+    }
+
+    /// Creates the index `record` names as [`DescriptorStore::create`]
+    /// does, asking `check` in place of the store's own create check: the
+    /// create of a name the store's check refuses by design, such as an
+    /// index released from a stock cluster, which that cluster still holds
+    /// while it is created here. The change stripe is bumped as for any
+    /// create, and the store's own check is not asked.
+    ///
+    /// # Errors
+    ///
+    /// As [`DescriptorStore::create`], and `check`'s refusal, before
+    /// anything is written.
+    pub fn create_checked(
+        &self,
+        record: &IndexRecord<'_>,
+        check: &dyn CreateCheck,
+        now_millis: i64,
+        buf: &mut [u8],
+    ) -> Result<u64, MetaError> {
+        self.create_asking(record, Some(check), now_millis, buf)
+    }
+
+    /// Creates the index `record` names, asking `check`, or the store's own
+    /// check when it is `None`, then bumping its change stripe.
+    pub(super) fn create_asking(
+        &self,
+        record: &IndexRecord<'_>,
+        check: Option<&dyn CreateCheck>,
+        now_millis: i64,
+        buf: &mut [u8],
+    ) -> Result<u64, MetaError> {
+        let key = self.key(&record.name)?;
+        let len = record.write(buf)?;
+        match check {
+            Some(check) => {
+                check.check(&record.name)?;
+                self.bump_create(&record.name)?;
+            }
+            None => self.about_to_create(&record.name)?,
+        }
+        let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
+        self.applied(&record.name);
+        Ok(generation)
+    }
+
+    /// Bumps `name`'s change stripe for a create about to be applied, while
+    /// create bumps are on.
+    fn bump_create(&self, name: &str) -> Result<(), crate::MetaError> {
         let on = self
             .create_bumps
             .as_ref()
