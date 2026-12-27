@@ -80,6 +80,11 @@ impl StockSource {
         oss_meta::parse_stock_record(&body).map_err(|e| format!("the settings record [{id}]: {e}"))
     }
 
+    /// The stock base this source reads.
+    pub fn base(&self) -> &str {
+        &self.stock_base
+    }
+
     /// The copier of shards from the stock base to this cluster's.
     ///
     /// # Errors

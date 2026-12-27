@@ -277,8 +277,6 @@ pub fn assemble(
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
     let router = crate::usage_metrics::trace_route::routes(router).map_err(AssembleError::Route)?;
     let router = crate::resolve_route::mount(router, &store, config)?;
-    #[cfg(feature = "coordinator")]
-    let router = crate::plugin_proxy::divert::assembled(router, &store, config)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
     #[cfg(all(feature = "reader", feature = "writer"))]
     let (router, state_admin_slot) =
@@ -330,8 +328,10 @@ pub fn assemble(
         use crate::index_assemble::{
             delete_service, index_service, pin_policy, restore_routes, stream_routes,
         };
+        use crate::plugin_proxy::divert::assembled as divert;
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
+        let router = divert(router, &store, config, (&indices, budget))?;
         let (router, aliases) =
             crate::index_assemble::alias_routes(router, config, &store, &clock, &role)?;
         let deletes = delete_service(&role, config, &store, &clock, bucket_wiring.as_ref(), &bus)?;

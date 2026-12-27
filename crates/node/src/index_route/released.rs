@@ -82,6 +82,34 @@ impl IndexService {
         Ok(())
     }
 
+    /// What `index` names in the catalog, for a release: the index's uuid,
+    /// an empty uuid for an alias or a data stream (never a released one),
+    /// `None` for nothing. One read, its buffer reserved from `scratch`.
+    ///
+    /// # Errors
+    ///
+    /// The buffer refused, or the register unreadable.
+    pub fn held_uuid(
+        &self,
+        scratch: &mut dyn Scratch,
+        index: &str,
+    ) -> Result<Option<String>, RestError> {
+        scratch.reserve(self.buffer_bytes)?;
+        // ALLOC: one buffer a look, buffer_bytes, reserved above.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        let found = self.descriptors.resolve_raw(index, &mut buf);
+        scratch.release(self.buffer_bytes);
+        match found
+            .map_err(|e| refuse(503, "unavailable", e.to_string()))?
+            .target
+        {
+            // ALLOC: one uuid a look.
+            oss_meta::Target::Index(record) => Ok(Some(record.uuid.into_owned())),
+            oss_meta::Target::Alias(_) => Ok(Some(String::new())),
+            oss_meta::Target::Absent => Ok(None),
+        }
+    }
+
     /// Asks the store's create check, unless the create is a release, whose
     /// own check is asked just before its register is created.
     pub(super) fn check_unless_released(

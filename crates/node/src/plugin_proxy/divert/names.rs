@@ -3,7 +3,8 @@
 //!
 //! Never a candidate: a path whose first segment starts with `_` (a root
 //! route), a name starting with `.` (system, hidden or tenant-mapped), an
-//! endpoint whose body may name other indices (`_msearch`, `_mget`), a
+//! endpoint whose body may name other indices (`_msearch`, `_mget`) or
+//! that is this cluster's own (`_serverless`), a
 //! pattern (`*`, `?`), date math (`<...>`), an exclusion
 //! (`-name`), a remote cluster (`cluster:name`), an empty name, a segment
 //! that does not percent-decode, and every write.
@@ -30,9 +31,10 @@ const POST_READS: &[(&str, bool)] = &[
     ("_rank_eval", false),
 ];
 
-/// Endpoints whose body may name other indices than the path: never sent
-/// elsewhere, whatever the method.
-const BODY_NAMES: &[&str] = &["_msearch", "_mget", "_mtermvectors"];
+/// Endpoints never sent elsewhere, whatever the method: those whose body
+/// may name other indices than the path, and this cluster's own
+/// (`_serverless`, a release of a name Java holds among them).
+const NEVER_SENT: &[&str] = &["_msearch", "_mget", "_mtermvectors", "_serverless"];
 
 /// The names a read's path names, in order, or `None` when the request is
 /// not one a route node may send elsewhere.
@@ -42,7 +44,7 @@ pub(crate) fn named(method: Method, path: &str) -> Option<Vec<Cow<'_, str>>> {
     let mut parts = after.split('/');
     let endpoint = parts.next().unwrap_or("");
     let more = parts.next().is_some_and(|p| !p.is_empty());
-    let read = !BODY_NAMES.contains(&endpoint)
+    let read = !NEVER_SENT.contains(&endpoint)
         && match method {
             Method::Get | Method::Head => true,
             Method::Post => {

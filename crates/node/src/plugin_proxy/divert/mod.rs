@@ -66,6 +66,8 @@ pub struct Upstream {
     forward_write: AtomicU64,
     /// The stock members' base path, when one is set.
     stock_base: RwLock<Option<Arc<str>>>,
+    /// Seconds a release's runner claims it for.
+    release_claim: AtomicU64,
 }
 
 impl Default for Upstream {
@@ -87,6 +89,9 @@ impl Default for Upstream {
                 u64::try_from(setting::FORWARD_WRITE.default()).unwrap_or(300),
             ),
             stock_base: RwLock::new(None),
+            release_claim: AtomicU64::new(
+                u64::try_from(setting::RELEASE_CLAIM.default()).unwrap_or(60),
+            ),
         }
     }
 }
@@ -112,6 +117,10 @@ impl Upstream {
         if let Ok(n) = setting::SECURITY_CHECK.get(held) {
             self.security_check
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::RELEASE_CLAIM.get(held) {
+            self.release_claim
+                .store(u64::try_from(n).unwrap_or(60), Ordering::Relaxed);
         }
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write
@@ -156,6 +165,30 @@ impl Upstream {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// How long a release's runner claims it for
+    /// (`serverless.stock.release_claim_seconds`).
+    pub(crate) fn release_claim(&self) -> Duration {
+        Duration::from_secs(self.release_claim.load(Ordering::Relaxed))
+    }
+
+    /// Whether the stock cluster runs the security plugin, as the divert
+    /// last looked, looking again when that look is too old.
+    ///
+    /// # Errors
+    ///
+    /// The divert not mounted, or Java not saying.
+    pub(crate) fn secured(&self) -> Result<bool, String> {
+        let holds = self
+            .holds
+            .get()
+            .ok_or("the divert to the stock cluster is not mounted")?;
+        let origin = self.generation.load(Ordering::Acquire);
+        let period = Duration::from_secs(self.security_check.load(Ordering::Relaxed));
+        holds.secured(origin, period).ok_or_else(|| {
+            "the stock cluster did not say whether it runs the security plugin".to_owned()
+        })
     }
 
     /// The origin, when one is set.
@@ -400,15 +433,21 @@ pub(crate) fn mount(
 }
 
 /// [`mount`] over the node's own catalog, confirmed as its index cache
-/// confirms, with the HTTP edge's body bound.
+/// confirms, with the HTTP edge's body bound, and the release routes over
+/// `indices`, reserving from `budget`.
 ///
 /// # Errors
 ///
-/// The catalog's base cannot prefix a key.
+/// The catalog's base cannot prefix a key, a route already registered, or
+/// no process nonce drawn.
 pub(crate) fn assembled(
     router: Router,
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &crate::assemble::Config,
+    (indices, budget): (
+        &Arc<crate::index_route::IndexService>,
+        &oss_mem::MemoryBudget,
+    ),
 ) -> Result<Router, crate::assemble::AssembleError> {
     let store_error = |e: oss_meta::MetaError| crate::assemble::AssembleError::Store(e.to_string());
     let descriptors = config
@@ -419,13 +458,20 @@ pub(crate) fn assembled(
         .registers
         .stripes(Arc::clone(store), &config.base)
         .map_err(store_error)?;
-    Ok(mount(
+    let router = mount(
         router,
         &config.live.stock_upstream,
         (descriptors, stripes),
         Duration::from_millis(config.index_confirm_millis),
         oss_rest::ServerConfig::default().max_content_length,
-    ))
+    );
+    release::route::mount(
+        router,
+        &config.live.stock_upstream,
+        (store, &config.base),
+        indices,
+        (&config.node_id, budget),
+    )
 }
 
 #[cfg(test)]
