@@ -1519,6 +1519,7 @@ src/stock/shard_actions/broadcast_tests.rs	new		tests of the shard bulk, refresh
 src/stock/shard_actions/stats.rs	port	server/src/main/java/org/opensearch/action/support/broadcast/node/TransportBroadcastByNodeAction.java@3.10.0	the index stats node request read and its NodeResponse of ShardStats written, the statistics from the engines
 src/stock/shard_actions/stats_tests.rs	new		tests of the index stats node request over a recorded three-node stock run
 src/stock/shard_actions/lane_tests.rs	new		tests of the shard bulks' write lane over a real transport server
+src/stock/shard_actions/lanes.rs	new		the transport lanes the shard actions run on apart from the shared workers: writes, refresh and flush hops, closes; Java's write, refresh and flush pools by another split
 src/stock/shard_actions/cluster_growth.rs	new		the member's cluster for the grower (manager and mapping from the committed state), its auto_put over the transport client, and the writer's growth gate
 src/stock/shard_actions/cluster_growth_tests.rs	new		tests of the member's cluster and growth gate against a recorded state
 src/stock/shard_actions/grow.rs	port	server/src/main/java/org/opensearch/action/bulk/TransportShardBulkAction.java@3.10.0	a shard bulk stopped at a write whose mapping update the cluster lacks, the update put through the grower and the bulk sent on from that write, as executeBulkItemRequest waits for the mapping and re-executes the item

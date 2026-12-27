@@ -16,6 +16,7 @@ use oss_transport::server::{Handler, Handlers, Request, Server, ServerConfig};
 use oss_transport::stream::Output;
 use oss_transport::version::WireVersion;
 
+use super::broadcast::{FLUSH_SHARD, REFRESH_SHARD};
 use super::{BULK_SHARD, BULK_SHARD_PRIMARY, write_lane};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -234,6 +235,25 @@ fn the_lane_holds_enough_writes_waiting_on_the_log_to_fill_a_window() {
     assert_eq!(lane.workers, super::WRITE_WORKERS);
     const { assert!(super::WRITE_WORKERS >= 64) };
     const { assert!(super::WRITE_QUEUE >= super::WRITE_WORKERS) };
+}
+
+#[test]
+fn every_hop_that_may_wait_runs_on_a_lane_and_refreshes_apart_from_the_bulks() {
+    // A hop that waits for the routed state on a shared worker could hold
+    // back that state; a refresh or flush on the write lane would be
+    // rejected when bulks fill it.
+    let lanes = super::lanes();
+    let lane_of = |action: &str| {
+        lanes
+            .iter()
+            .position(|lane| lane.actions.iter().any(|a| a == action))
+            .unwrap_or_else(|| panic!("{action} on no lane: {lanes:?}"))
+    };
+    let writes = lane_of(BULK_SHARD);
+    assert_eq!(lane_of(BULK_SHARD_PRIMARY), writes);
+    let broadcasts = lane_of(REFRESH_SHARD);
+    assert_eq!(lane_of(FLUSH_SHARD), broadcasts);
+    assert_ne!(broadcasts, writes);
 }
 
 /// The time a call or a wait may take from now.

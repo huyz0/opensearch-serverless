@@ -10,7 +10,7 @@
 //! the serverless writer or reader serves, and writes that engine's answer
 //! back as the stock response. What the engines cannot answer is refused by
 //! name, an item at a time where stock fails an item, never answered wrong.
-//! The shard bulks run on a transport lane of their own ([`lanes`]), off
+//! The shard bulks run on a transport lane of their own ([`mod@lanes`]), off
 //! the shared workers, as a Java node runs them on its `write` pool.
 //!
 //! The engines are reached through [`Shards`], so the handlers neither open
@@ -26,6 +26,7 @@ pub(crate) mod cluster_growth;
 mod contexts;
 mod grow;
 mod hop;
+mod lanes;
 mod mapping_put;
 mod read;
 pub(crate) mod refuse;
@@ -39,6 +40,9 @@ use std::sync::Arc;
 pub(crate) use close::CloseAsk;
 use cluster_growth::grower;
 pub(crate) use grow::Grow;
+pub(crate) use lanes::lanes;
+#[cfg(test)]
+use lanes::{CLOSE_WORKERS, WRITE_QUEUE, WRITE_WORKERS, write_lane};
 
 use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
 use oss_stock_wire::get::actions::{GET_SHARD, MGET_SHARD};
@@ -49,7 +53,7 @@ use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::search_shard::Source;
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
-use oss_transport::server::{Handler, Handlers, Lane};
+use oss_transport::server::{Handler, Handlers};
 
 /// The copy of a shard this node holds, as the applied routing table
 /// assigns it.
@@ -287,69 +291,9 @@ pub(crate) const ACTIONS: [&str; 13] = [
     stats::STATS_NODE,
 ];
 
-/// The write lane's threads waiting, at most: Java's `write` pool queues
-/// up to 10,000, but each waiting frame here is held whole in the
-/// transport budget, so fewer wait and the rest are rejected sooner.
-pub(crate) const WRITE_QUEUE: usize = 1_024;
-
-/// The write lane's threads: as many as the REST server's blocking workers.
-/// Java sizes its `write` pool one thread a core because a Java write blocks
-/// only for a translog fsync; a write here holds its thread until its log
-/// window is written (100 ms by default), so one thread a core let only that
-/// many shard bulks of the whole member share a window, and the member sat
-/// idle while bulks queued. A waiting write is already bounded by its frame
-/// in the transport budget, queued or running, so more threads hold no more
-/// memory than the queue already may.
-pub(crate) const WRITE_WORKERS: usize = 128;
-
-/// The shard bulks' transport lane: `workers` threads and `queue` waiting,
-/// apart from the shared workers. A write may wait on the cluster manager
-/// (a dynamic mapping update is acknowledged by the manager, then seen in
-/// a newer state, before its writes are logged), and the manager's
-/// publications reach the member through the shared workers: a write
-/// waiting there could hold back the state it waits for. A full lane
-/// rejects a write (`EsRejectedExecutionException`, 429), as a full Java
-/// `write` queue does.
-pub(crate) fn write_lane(workers: usize, queue: usize) -> Lane {
-    Lane {
-        // ALLOC: two action names, once a member.
-        actions: vec![BULK_SHARD.to_owned(), BULK_SHARD_PRIMARY.to_owned()],
-        workers,
-        queue,
-        header: None,
-    }
-}
-
-/// The close lane's threads: a close's verify pass may wait for an
-/// index's writes in flight, so it runs apart from the shared workers,
-/// which carry the publications and follower checks a write in flight may
-/// wait on. The first verify of an index waits for its writes; the others
-/// then find none.
-pub(crate) const CLOSE_WORKERS: usize = 2;
-
-/// The lane `close[s]` runs on, `CLOSE_WORKERS` threads and `queue`
-/// waiting.
-pub(crate) fn close_lane(queue: usize) -> Lane {
-    Lane {
-        // ALLOC: one action name, once a member.
-        actions: vec![close::CLOSE_SHARD.to_owned()],
-        workers: CLOSE_WORKERS,
-        queue,
-        header: None,
-    }
-}
-
-/// The lanes the shard actions run on: the write lane and the close lane.
-pub(crate) fn lanes() -> Vec<Lane> {
-    vec![
-        write_lane(WRITE_WORKERS, WRITE_QUEUE),
-        close_lane(WRITE_QUEUE),
-    ]
-}
-
-/// What a member gives the shard bulks beyond the engines: the grower a
-/// write's new fields go through, and the applied state a reroute hop
-/// waits for. Tests give neither.
+/// What a member gives the shard hops beyond the engines: the grower a
+/// write's new fields go through, and the applied state a hop finding no
+/// primary waits for. Tests give neither.
 #[derive(Default, Clone)]
 pub(crate) struct Member {
     pub(crate) grow: Option<Arc<dyn Grow>>,
@@ -383,15 +327,21 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Memb
     handlers.insert(BULK_SHARD_PRIMARY.to_owned(), primary);
     handlers.insert(
         BULK_SHARD.to_owned(),
-        Arc::new(write::Reroute::new(Arc::clone(&shards), member)),
+        Arc::new(write::Reroute::new(Arc::clone(&shards), member.clone())),
     );
     handlers.insert(
         broadcast::REFRESH_SHARD.to_owned(),
-        Arc::new(broadcast::Refresh::new(Arc::clone(&shards))),
+        Arc::new(broadcast::Refresh::new(
+            Arc::clone(&shards),
+            member.hop.clone(),
+        )),
     );
     handlers.insert(
         broadcast::FLUSH_SHARD.to_owned(),
-        Arc::new(broadcast::Flush::new(Arc::clone(&shards))),
+        Arc::new(broadcast::Flush::new(
+            Arc::clone(&shards),
+            member.hop.clone(),
+        )),
     );
     handlers.insert(
         close::CLOSE_SHARD.to_owned(),

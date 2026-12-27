@@ -1,5 +1,5 @@
-//! The wait of a shard bulk's reroute hop (`bulk[s]`) for this node's
-//! settled state, when the hop finds no primary here.
+//! The wait of a shard hop (`bulk[s]`, `refresh[s]`, `flush[s]`) for this
+//! node's settled state, when the hop finds no primary here.
 //!
 //! A Java coordinator routes a shard bulk to the node its cluster state
 //! names as the primary's, and says which state version it routed with. A
@@ -13,22 +13,26 @@
 //! `UnavailableShardsException`; a node stopping ends it with
 //! `NodeClosedException`, which the coordinator retries.
 //!
-//! The hop runs on the write lane's thread, not a shared transport worker,
-//! so a waiting hop never holds back the publications that end its wait;
-//! it does hold one of the lane's threads. The data plane settles a state
-//! once its shards are opened or promoted, so the wait is that of one
-//! state reaching this node and its copies opening.
+//! The hop runs on a lane's thread (the write lane's, or the broadcast
+//! lane's), not a shared transport worker, so a waiting hop never holds
+//! back the publications that end its wait; it does hold one of the lane's
+//! threads. The data plane settles a state once its shards are opened or
+//! promoted, so the wait is that of one state reaching this node and its
+//! copies opening.
 
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use oss_stock_wire::bulk::ReplicationHeader;
+use oss_stock_wire::common::TimeValue;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::RemoteException;
 
 use super::super::data_plane::Settled;
 use super::mapping_put::Stopping;
-use super::refuse;
 use super::settled_wait::Seen;
+use super::write::primary;
+use super::{Shards, refuse};
 
 /// How often a waiting hop looks at whether the node is stopping.
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -90,6 +94,58 @@ impl Hop {
         }
         Ok(())
     }
+}
+
+/// The longest a shard request waits, for its primary or a write for its
+/// mapping update, whatever its timeout says, and the wait of one with no
+/// timeout: the bulk's default. A waiting request holds one of the write
+/// lane's threads.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+
+/// When a shard request waiting gives up: its timeout from now, at most
+/// [`MAX_WAIT`].
+pub(super) fn deadline(timeout: &TimeValue) -> Instant {
+    let nanos_per: u64 = match timeout.unit {
+        0 => 1,
+        1 => 1_000,
+        2 => 1_000_000,
+        3 => 1_000_000_000,
+        4 => 60_000_000_000,
+        5 => 3_600_000_000_000,
+        _ => 86_400_000_000_000,
+    };
+    let wait = u64::try_from(timeout.duration).map_or(MAX_WAIT, |count| {
+        Duration::from_nanos(count.saturating_mul(nanos_per)).min(MAX_WAIT)
+    });
+    let now = Instant::now();
+    now.checked_add(wait).unwrap_or(now)
+}
+
+/// Returns once this node holds the primary of `shard`, waiting through
+/// `hop` for a state as new as the one `header` was routed with when it
+/// holds none: none held then is `NodeClosedException`, which the
+/// coordinator retries on its next state. With no `hop` (tests), a copy
+/// not held or not primary is refused at once, as a primary phase does.
+///
+/// # Errors
+///
+/// As above, and as [`Hop::settled`].
+pub(super) fn primary_held(
+    (shards, hop): (&dyn Shards, Option<&Hop>),
+    shard: &ShardId,
+    header: &ReplicationHeader,
+    until: Instant,
+) -> Result<(), RemoteException> {
+    let Err(refused) = primary(shards, shard) else {
+        return Ok(());
+    };
+    let Some(hop) = hop else {
+        return Err(refused);
+    };
+    hop.settled(shard, header.routed_version, until)?;
+    primary(shards, shard)
+        .map(|_| ())
+        .map_err(|_| closed(shard))
 }
 
 /// `NodeClosedException` for a hop this node cannot act on now: the

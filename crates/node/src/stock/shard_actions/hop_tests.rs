@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use oss_stock_wire::bulk::BulkShardRequest;
 use oss_stock_wire::bulk::actions::BULK_SHARD;
+use oss_stock_wire::bulk::{BulkShardRequest, ReplicationHeader};
 use oss_stock_wire::shard::ShardId;
 use oss_testkit::stock_fixtures::Kind;
 use oss_transport::actions::read::{GetRequest, GetResponse};
@@ -17,6 +17,7 @@ use oss_transport::server::Handlers;
 use oss_transport::stream::Input;
 
 use super::super::data_plane::Settled;
+use super::broadcast::{FLUSH_SHARD, REFRESH_SHARD};
 use super::broadcast_tests::{live, message, shard_named};
 use super::hop::Hop;
 use super::stub::Stub;
@@ -65,6 +66,10 @@ impl Shards for Opening {
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         self.stub.search(ask)
+    }
+
+    fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
+        self.stub.refresh(shard)
     }
 }
 
@@ -192,4 +197,60 @@ fn a_replica_held_once_the_state_is_settled_is_retried_by_the_coordinator() {
     let refused = call(&handlers(replica.clone(), &rig.hop), BULK_SHARD, &bytes).unwrap_err();
     assert_eq!(refused.kind, NODE_CLOSED, "{refused:?}");
     assert!(replica.bulks().is_empty());
+}
+
+/// A recorded refresh or flush hop, the version it was routed with, and its
+/// shard.
+fn recorded_broadcast(action: &str) -> (Vec<u8>, i64, ShardId) {
+    let set = live();
+    let request = set.frames(action, Kind::Request).next().expect("a hop");
+    let bytes = message(&set, request);
+    let header = ReplicationHeader::read(&mut Input::new(&bytes), false).unwrap();
+    let shard = shard_named(&bytes);
+    (bytes, header.routed_version, shard)
+}
+
+#[test]
+fn refresh_and_flush_hops_wait_for_the_routed_state_then_are_answered() {
+    for action in [REFRESH_SHARD, FLUSH_SHARD] {
+        let (bytes, routed, shard) = recorded_broadcast(action);
+        assert!(routed > 0, "{action}: the recording names its state");
+        let stub = primary_stub(&shard, "any-allocation", 1);
+        let rig = rig(routed - 1);
+        let opening = Arc::new(Opening {
+            stub: Arc::clone(&stub),
+            open: AtomicBool::new(false),
+        });
+        // Taken before the opener starts, so its 150 ms bound the wait.
+        let started = Instant::now();
+        let settled = Arc::clone(&rig.settled);
+        let opened = Arc::clone(&opening);
+        let later = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            opened.open.store(true, Ordering::SeqCst);
+            settled.set(routed);
+        });
+        call(&handlers(opening, &rig.hop), action, &bytes).expect(action);
+        assert!(
+            started.elapsed() >= Duration::from_millis(150),
+            "{action}: waited"
+        );
+        later.join().unwrap();
+        let refreshed = if action == REFRESH_SHARD {
+            vec![shard]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(stub.refreshes(), refreshed, "{action}");
+    }
+}
+
+#[test]
+fn refresh_and_flush_hops_finding_no_primary_once_settled_are_retried() {
+    for action in [REFRESH_SHARD, FLUSH_SHARD] {
+        let (bytes, routed, _) = recorded_broadcast(action);
+        let rig = rig(routed);
+        let refused = call(&handlers(Arc::new(NoShards), &rig.hop), action, &bytes).unwrap_err();
+        assert_eq!(refused.kind, NODE_CLOSED, "{action}: {refused:?}");
+    }
 }
