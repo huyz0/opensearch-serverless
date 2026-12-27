@@ -383,9 +383,14 @@ fn a_shard_not_held_is_not_found_in_every_phase_that_names_one() {
     let handlers = handlers(Arc::new(NoShards));
     let e = query(&handlers, &request("query_request_basic")).unwrap_err();
     assert_eq!(kind(&e), Some(SHARD_NOT_FOUND));
-    assert_eq!(message(&e), "no such shard [logs][2]");
+    // Java's words, and the shard set on it, which the coordinator's REST
+    // answer shows as `index` and `shard`.
+    assert_eq!(message(&e), "no such shard");
+    let set = e.shard.as_deref().expect("set on its shard");
+    assert_eq!((set.index.as_str(), set.shard), ("logs", 2));
     let e = call(&handlers, CAN_MATCH, &recorded("can_match_request")).unwrap_err();
     assert_eq!(kind(&e), Some(SHARD_NOT_FOUND));
+    assert!(e.shard.is_some(), "{e:?}");
 }
 
 #[test]

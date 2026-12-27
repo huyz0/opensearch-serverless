@@ -72,10 +72,9 @@ impl Handler for Primary {
             || copy.primary_term != concrete.primary_term
         {
             return Err(refuse::other_copy(
-                &concrete.target_allocation_id,
-                concrete.primary_term,
-                &copy.allocation_id,
-                copy.primary_term,
+                &shard,
+                (&concrete.target_allocation_id, concrete.primary_term),
+                (&copy.allocation_id, copy.primary_term),
             ));
         }
         let until = hop::deadline(&concrete.request.header.timeout);
@@ -426,7 +425,7 @@ fn item_response(
             // The writer's 503: no quorum of the shard's copies or zones,
             // as a Java primary answers a write it cannot replicate.
             // ALLOC: one message per failed item.
-            refuse::unavailable(crate::cluster_owner::without_marks(why).to_owned())
+            refuse::unavailable(shard, crate::cluster_owner::without_marks(why).to_owned())
         } else {
             // ALLOC: one message per failed item.
             refuse::unsupported(why.clone())

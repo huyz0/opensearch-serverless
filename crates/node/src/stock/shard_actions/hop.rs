@@ -77,13 +77,16 @@ impl Hop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 // ALLOC: one message a hop that timed out.
-                return Err(refuse::unavailable(format!(
-                    "[{}][{}] failed to find primary as current cluster state with version [{}] is stale (expected at least [{routed}] Timeout: [{}ms]",
-                    shard.index.name,
-                    shard.id,
-                    *seen,
-                    waited.as_millis()
-                )));
+                return Err(refuse::unavailable(
+                    shard,
+                    format!(
+                        "[{}][{}] failed to find primary as current cluster state with version [{}] is stale (expected at least [{routed}] Timeout: [{}ms]",
+                        shard.index.name,
+                        shard.id,
+                        *seen,
+                        waited.as_millis()
+                    ),
+                ));
             }
             seen = self
                 .seen

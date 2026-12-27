@@ -153,6 +153,7 @@ fn a_hop_whose_state_never_comes_is_unavailable_at_its_deadline() {
         .unwrap_err();
     assert!(started.elapsed() >= Duration::from_millis(200));
     assert_eq!(refused.kind, UNAVAILABLE_SHARDS);
+    assert_eq!(refused.shard.as_ref().map(|s| s.shard), Some(shard.id));
     let words = refused.message.unwrap_or_default();
     assert!(words.contains(&format!("[{routed}]")), "{words}");
 }

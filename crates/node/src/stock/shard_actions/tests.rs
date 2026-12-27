@@ -247,6 +247,16 @@ fn a_primary_bulk_for_another_copy_or_term_is_refused_as_java_refuses_it() {
         let refused = call(&handlers(shards), BULK_SHARD_PRIMARY, &bytes).unwrap_err();
         assert_eq!(kind(&refused), Some(expected), "{refused:?}");
         assert!(message(&refused).contains(words), "{refused:?}");
+        // Set on the shard asked, as Java sets each.
+        let set = refused.root().shard.as_deref().expect("set on its shard");
+        assert_eq!(
+            (set.index.as_str(), set.uuid.as_str(), set.shard),
+            (
+                shard.index.name.as_str(),
+                shard.index.uuid.as_str(),
+                shard.id
+            )
+        );
     }
 }
 

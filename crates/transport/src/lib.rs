@@ -14,6 +14,7 @@ pub mod client;
 pub mod error;
 pub mod exception;
 pub mod exception_fields;
+mod exception_shard;
 pub mod frame;
 pub mod handshake;
 pub mod node;
