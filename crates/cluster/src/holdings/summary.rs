@@ -13,7 +13,7 @@
 //! marks a chunk.
 
 use oss_blob::register::ABSENT_GENERATION;
-use oss_blob::{BlobError, StateStore, SwapOutcome};
+use oss_blob::{BlobError, RegisterRead, StateStore, SwapOutcome};
 use oss_format::{
     CHUNK_WORDS, ChunkBits, decode_holdings_summary, encode_holdings_summary, holdings_summary_key,
 };
@@ -95,29 +95,34 @@ fn read_summary(
     state: &dyn StateStore,
     key: &str,
 ) -> HoldingsResult<(u64, Option<(String, ChunkBits)>)> {
-    // ALLOC: one read buffer, grown to the store's `max_value` only for a
-    // value longer than any summary.
-    let mut buf = vec![0u8; SUMMARY_READ.min(state.max_value())];
-    loop {
-        match state.read(key, &mut buf) {
-            Ok(None) => return Ok((ABSENT_GENERATION, None)),
-            Ok(Some(read)) => {
-                let bytes = buf.get(..read.len).unwrap_or(&[]);
-                return Ok((
-                    read.generation,
-                    decode_holdings_summary(bytes)
-                        .ok()
-                        // ALLOC: one ephemeral id, at most 128 bytes.
-                        .map(|(writer, bits)| (writer.to_owned(), bits)),
-                ));
-            }
-            // Longer than any summary: read whole for its generation.
-            Err(BlobError::InvalidArgument(_)) if buf.len() < state.max_value() => {
-                buf.resize(state.max_value(), 0);
-            }
-            Err(e) => return Err(HoldingsError::Store(e)),
+    let mut small = [0u8; SUMMARY_READ];
+    match state.read(key, &mut small) {
+        Ok(read) => Ok(summary_of(read.as_ref().map(|r| (r, &small[..])))),
+        // Longer than any summary: read whole for its generation.
+        Err(BlobError::InvalidArgument(_)) => {
+            // ALLOC: one read buffer of the store's `max_value`, only for a
+            // register that is not a summary.
+            let mut whole = vec![0u8; state.max_value()];
+            let read = state.read(key, &mut whole).map_err(HoldingsError::Store)?;
+            Ok(summary_of(read.as_ref().map(|r| (r, &whole[..]))))
         }
+        Err(e) => Err(HoldingsError::Store(e)),
     }
+}
+
+/// A read's generation, and its writer and bits when it is a summary.
+fn summary_of(read: Option<(&RegisterRead, &[u8])>) -> (u64, Option<(String, ChunkBits)>) {
+    let Some((read, buf)) = read else {
+        return (ABSENT_GENERATION, None);
+    };
+    let bytes = buf.get(..read.len).unwrap_or(&[]);
+    (
+        read.generation,
+        decode_holdings_summary(bytes)
+            .ok()
+            // ALLOC: one ephemeral id, at most 128 bytes.
+            .map(|(writer, bits)| (writer.to_owned(), bits)),
+    )
 }
 
 impl Holdings {
