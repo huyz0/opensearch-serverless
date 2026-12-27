@@ -250,3 +250,6 @@ fn no_departed_member_reads_nothing() {
     pass(&zero._bucket, hybrid_on("member-0")).tick(Instant::now());
     assert_eq!(requests(&store), before);
 }
+
+#[path = "departed_quorum_tests.rs"]
+mod quorum;
