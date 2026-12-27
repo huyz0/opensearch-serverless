@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Moves a stock index to a `hybrid` index on the Rust members of a stock
-OpenSearch cluster, then points its aliases at it (ADR 0218 section 4,
+"""Moves a stock index to a `hybrid` or `ebs` index on the Rust members of a
+stock OpenSearch cluster, then points its aliases at it (ADR 0218 section 4,
 docs/specs/stock-switch). plan.py holds the decisions, this file the calls.
 
-  switch.py --url http://java-node:9200 SOURCE [--target NAME]
+  switch.py --url http://java-node:9200 SOURCE [--storage hybrid|ebs] [--target NAME]
             [--via reindex|snapshot] [--dynamic strict|false]
             [--replace-source] [--snapshot-repo REPO] [--warm | --delta]
             [--stop-before-flip] [--resume] [--rollback] [--sample 200]
@@ -50,6 +50,14 @@ until one takes at most `--catch-up-seconds` (or stops getting faster, or
 `--catch-up-rounds` are taken), so the snapshot under the block copies
 only what the last of them missed; they are deleted with the warm one.
 
+`--storage ebs` makes an `ebs` target (segments on the members' disks,
+writes on their quorum log) and copies with `_reindex` only: a snapshot
+restores only into a hybrid index. Its preflight also applies the members'
+zone rule (Rust nodes serving ebs in three zones, the cluster's awareness
+naming `zone`), which a create through a Java node skips; it waits for
+every copy to open, makes one probe write before the block, and before the
+flip waits until every copy counts what the source does.
+
 Writes through the alias are refused (403, `cluster_block_exception`) from
 step 3 until step 6; a run that stops in between says so. The source is
 left read-only unless replaced; a rollback after step 6 is a reindex the
@@ -74,8 +82,8 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plan import (AFTER_COPY, META, REINDEX, Refused, alias_actions, catch_up_done,  # noqa: E402
-                  catch_up_snapshot_name, differences, marked_mapping, plan_refusals, refusals, restore_body,
-                  snapshot_name, target_body, templates_matching, warm_snapshot_name)
+                  catch_up_snapshot_name, differences, ebs_fragile, ebs_refusals, marked_mapping, plan_refusals,
+                  refusals, restore_body, snapshot_name, target_body, templates_matching, warm_snapshot_name)
 from delta import DeltaRefused, land_delta, warm_target  # noqa: E402
 
 
@@ -125,7 +133,7 @@ class Switch:
     def __init__(self, api, args):
         self.api, self.args = api, args
         self.src = args.source
-        self.target = args.target or f"{args.source}-hybrid"
+        self.target = args.target or f"{args.source}-{args.storage}"
         self.ours_made = False
 
     def read_source(self):
@@ -144,24 +152,47 @@ class Switch:
         record = found[self.target].get("mappings", {}).get("_meta", {}).get(META)
         if not record or record.get("from") != self.src or record.get("from_uuid") != src["settings"]["index.uuid"]:
             raise Refused(f"{self.target} exists and was not made from this {self.src} by this tool")
+        storage = record.get("storage", "hybrid")
+        if storage != self.args.storage:
+            raise Refused(f"{self.target} was made by an earlier run with --storage {storage}: pass it again")
         return record
+
+    def other_run(self, src):
+        """Refuses when, by default names, an earlier run of this source
+        made a target with the other storage: rerun with that one."""
+        if self.args.target:
+            return
+        other = "ebs" if self.args.storage == "hybrid" else "hybrid"
+        name = f"{self.src}-{other}"
+        found = self.api.get(f"/{q(name)}", ok=(200, 404))
+        record = found.get(name, {}).get("mappings", {}).get("_meta", {}).get(META) if name in found else None
+        if record and record.get("from") == self.src and record.get("from_uuid") == src["settings"]["index.uuid"]:
+            raise Refused(f"an earlier run made {name} from {self.src} with --storage {other}: "
+                          f"pass --storage {other} (to --resume or --rollback)")
 
     def preflight(self):
         src, state = self.read_source()
         plugins = {p["component"] for p in self.api.get("/_cat/plugins?format=json")}
-        attrs = self.api.get("/_cat/nodeattrs?format=json&h=node,attr,value")
-        members = [a["node"] for a in attrs if a["attr"] == "oss_storage_hybrid" and a["value"] == "true"]
+        attrs = self.api.get("/_cat/nodeattrs?format=json&h=node,ip,port,attr,value")
         a = self.args
-        why = refusals(self.src, src, state, plugins, members, a.dynamic)
+        members = [r["node"] for r in attrs if r["attr"] == f"oss_storage_{a.storage}" and r["value"] == "true"]
+        why = refusals(self.src, src, state, plugins, members, a.dynamic, a.storage)
         why += plan_refusals(src, a.dynamic, a.replace_source, a.snapshot_repo, a.stop_before_flip, a.via,
-                             a.warm or a.delta)
+                             a.warm or a.delta, a.storage)
+        if a.storage == "ebs" and members:
+            # The members' own rule; a create through a Java node skips it.
+            cluster = self.api.get("/_cluster/settings?flat_settings=true")
+            why += ebs_refusals(attrs, cluster)
+            fragile = ebs_fragile(attrs, cluster)
+            if fragile and not why:
+                step(f"warning: {fragile}")
         templates = [] if a.via == "snapshot" else templates_matching(
             self.target, self.api.get("/_index_template", ok=(200, 404)), self.api.get("/_template", ok=(200, 404)))
         if templates:
             why.append(f"index templates {templates} match {self.target} and would change it (pass --target)")
         if why:
             raise Refused(f"{self.src} cannot be moved: " + "; ".join(why))
-        step(f"preflight passed ({len(members)} hybrid member(s): {', '.join(members)})")
+        step(f"preflight passed ({len(members)} {a.storage} member(s): {', '.join(members)})")
         return src, state
 
     def create(self, src, state):
@@ -176,7 +207,7 @@ class Switch:
             self.api.call("DELETE", f"/{q(self.target)}")
             step(f"target {self.target} of an earlier run deleted: {self.src} was writable since")
         body, dropped = target_body(src, state, self.src, src["settings"]["index.uuid"], self.args.dynamic,
-                                    blocked(src["settings"]))
+                                    blocked(src["settings"]), self.args.storage)
         if dropped:
             step("source settings not carried: " + ", ".join(dropped))
         self.api.call("PUT", f"/{q(self.target)}?wait_for_active_shards=0", body)
@@ -186,17 +217,84 @@ class Switch:
         step(f"target {self.target} created")
 
     def opened(self):
+        # An ebs index's copies are its durability: every one is waited for.
+        want = ("green",) if self.args.storage == "ebs" else ("green", "yellow")
         deadline = time.monotonic() + self.args.open_timeout
         while time.monotonic() < deadline:
-            health = self.api.get(f"/_cluster/health/{q(self.target)}?wait_for_status=yellow&timeout=5s",
+            health = self.api.get(f"/_cluster/health/{q(self.target)}?wait_for_status={want[-1]}&timeout=5s",
                                   ok=(200, 408))
-            if health.get("status") in ("green", "yellow") and not health.get("initializing_shards"):
+            if health.get("status") in want and not health.get("initializing_shards"):
                 return
             time.sleep(1)
+        if self.args.storage == "ebs":
+            # No body: the first unassigned copy, often a replica.
+            why = self.api.call("GET", "/_cluster/allocation/explain", ok=(200, 400))[1]
+            raise Refused(f"not every copy of {self.target} opened within {self.args.open_timeout} s (an ebs index"
+                          " waits for green): " + json.dumps(why.get("unassigned_info") or why)[:600])
         why = self.api.call("GET", "/_cluster/allocation/explain",
                             {"index": self.target, "shard": 0, "primary": True}, ok=(200, 400))[1]
         raise Refused(f"{self.target} did not open on a member within {self.args.open_timeout} s: "
                       + json.dumps(why.get("unassigned_info") or why.get("allocate_explanation") or why)[:600])
+
+    def probe(self, src):
+        """On an ebs target this run made, before the block: one write,
+        refresh and delete, so a first write or publish that fails (holders
+        not ready, too few zones) fails here, not under the block. The id
+        and routing are fixed by the source's incarnation, so a run that
+        died between the write and the delete leaves its probe to the next
+        run's delete."""
+        if self.args.storage != "ebs":
+            return
+        probe = f"serverless-switch-probe-{src['settings']['index.uuid']}"
+        doc = f"/{q(self.target)}/_doc/{q(probe)}?routing={q(probe)}&refresh=true"
+        deadline = time.monotonic() + self.args.open_timeout
+        # Members that just started may refuse writes as unavailable until
+        # they know their peers: that passes, anything else fails at once.
+        for method, body, ok in (("PUT", {}, (200, 201)), ("DELETE", None, (200, 404))):
+            while True:
+                try:
+                    status, answer = self.api.call(method, doc, body, ok=ok + (429, 503))
+                except Refused as e:
+                    raise Refused(f"{self.target} does not take writes: {e}") from e
+                if status in ok:
+                    break
+                if time.monotonic() > deadline:
+                    raise Refused(f"{self.target} does not take writes after {self.args.open_timeout} s: "
+                                  f"{status} {json.dumps(answer)[:400]}")
+                time.sleep(2)
+        step(f"{self.target} took a probe write, published and deleted it")
+
+    def copies_caught_up(self):
+        """On an ebs target, before the flip: every copy of every shard is
+        started and counts what the source's shard does. A replica re-reads
+        the commit at its refresh interval, at most every 30 s (also at
+        -1), so this waits up to --copies-timeout."""
+        if self.args.storage != "ebs":
+            return
+        deadline = time.monotonic() + self.args.copies_timeout
+        have = {}
+        while True:
+            behind = []
+            rows = self.api.get(f"/_cat/shards/{q(self.target)}?format=json&h=shard,prirep,node,state")
+            for row in rows:
+                shard = row["shard"]
+                if row.get("state") != "STARTED":
+                    behind.append(f"[{shard}] {row.get('state')} on {row.get('node')}")
+                    continue
+                if shard not in have:
+                    have[shard] = self.api.get(f"/{q(self.src)}/_count?preference=_shards:{shard}")["count"]
+                on = q(f"_shards:{shard}|_only_nodes:{row['node']}")
+                # 400: the copy moved since the rows were read.
+                status, got = self.api.call("GET", f"/{q(self.target)}/_count?preference={on}", ok=(200, 400))
+                if status != 200 or got["count"] != have[shard]:
+                    behind.append(f"[{shard}] on {row['node']}: {got.get('count')} of {have[shard]}")
+            if rows and not behind:
+                step(f"every copy of {self.target} counts what {self.src} does")
+                return
+            if time.monotonic() > deadline:
+                raise Refused(f"copies of {self.target} behind after {self.args.copies_timeout} s: "
+                              + ", ".join(behind[:5]))
+            time.sleep(2)
 
     def check_filters(self, aliases):
         for alias, spec in sorted(aliases.items()):
@@ -241,8 +339,13 @@ class Switch:
         if task.get("error"):
             raise Refused(f"reindex failed: {json.dumps(task['error'])[:600]}")
         answer = task.get("response", {})
-        if answer.get("failures"):
-            raise Refused(f"reindex failures: {json.dumps(answer['failures'][:3])[:600]}")
+        failures = answer.get("failures") or []
+        if failures and all(f.get("status") == 503 for f in failures):
+            hint = " (a member or a zone down?)" if self.args.storage == "ebs" else ""
+            raise Refused(f"the target was unavailable during the copy{hint}, which may pass:"
+                          f" {json.dumps(failures[:3])[:600]}")
+        if failures:
+            raise Refused(f"reindex failures: {json.dumps(failures[:3])[:600]}")
         step(f"reindex done: {answer.get('created', 0)} created, {answer.get('version_conflicts', 0)} already there")
 
     def verify(self, quiet=False):
@@ -514,6 +617,7 @@ class Switch:
 
     def rollback(self):
         src, _ = self.read_source()
+        self.other_run(src)
         name = snapshot_name(self.src, src["settings"]["index.uuid"])
         if self.args.snapshot_repo and self.unrecorded(name, src):
             # The run stopped before it recorded the target: the snapshot
@@ -543,6 +647,7 @@ class Switch:
         if self.args.rollback:
             return self.rollback()
         src, state = self.preflight()
+        self.other_run(src)
         if self.args.via == "snapshot":
             return self.run_snapshot(src)
         self.create(src, state)
@@ -550,6 +655,8 @@ class Switch:
             self.opened()
             step(f"{self.target} open on a member")
             self.check_filters(src.get("aliases", {}))
+            if self.ours_made:
+                self.probe(src)
         except Refused:
             if self.ours_made:
                 self.api.call("DELETE", f"/{q(self.target)}", ok=(200, 404))
@@ -561,6 +668,7 @@ class Switch:
                 self.copy()
                 self.verify()
             self.after_copy(src)
+            self.copies_caught_up()
             if self.args.stop_before_flip:
                 step("stopped before the flip: rerun with --resume to flip, or --rollback")
                 return
@@ -606,7 +714,9 @@ def main():
     p.add_argument("source")
     p.add_argument("--url", required=True, help="a Java node's HTTP address")
     p.add_argument("--user", help="name:password for basic auth")
-    p.add_argument("--target", help="the hybrid index's name (default SOURCE-hybrid)")
+    p.add_argument("--storage", choices=("hybrid", "ebs"), default="hybrid",
+                   help="the target's storage mode; ebs copies with --via reindex only")
+    p.add_argument("--target", help="the target's name (default SOURCE-hybrid or SOURCE-ebs)")
     p.add_argument("--via", choices=("reindex", "snapshot"), default="reindex",
                    help="copy with _reindex, or snapshot the source and restore it (needs --snapshot-repo)")
     p.add_argument("--dynamic", choices=("strict", "false"), help="the target's dynamic mapping")
@@ -629,6 +739,8 @@ def main():
     p.add_argument("--rollback", action="store_true")
     p.add_argument("--sample", type=int, default=200)
     p.add_argument("--open-timeout", type=int, default=120)
+    p.add_argument("--copies-timeout", type=int, default=90,
+                   help="with --storage ebs, how long every copy may take to count what the source does")
     args = p.parse_args()
     given = args.catch_up_seconds is not None or args.catch_up_rounds is not None
     if given and not (args.warm or args.delta):

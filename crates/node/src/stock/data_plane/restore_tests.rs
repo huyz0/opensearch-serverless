@@ -284,6 +284,32 @@ fn an_unknown_encrypted_or_shallow_source_fails_by_name_at_once() {
 }
 
 #[test]
+fn a_snapshot_into_an_ebs_or_unreadably_marked_index_fails_by_name_and_lands_nothing() {
+    let w = world(&fixtures());
+    let repo = repository("stock", &fixtures().join("repo"));
+    for (key, word) in [
+        ("oss_storage_ebs", "only into a hybrid index"),
+        ("oss_storage_other", "storage marker"),
+    ] {
+        let mut s = restoring_state(
+            RecoverySource::Snapshot(Box::new(source("stock"))),
+            repo.clone(),
+        );
+        let mut index = s.metadata.indices.get(INDEX).unwrap().clone();
+        index.settings.0.insert(
+            format!("index.routing.allocation.require.{key}"),
+            SettingValue::String("true".to_owned()),
+        );
+        s.metadata.indices.insert(INDEX.to_owned(), index);
+        match settle(&w.engine, &s, &assigned(&s)) {
+            Prepared::Failed(why) => assert!(why.contains(word), "{why}"),
+            other => panic!("{key}: {other:?}"),
+        }
+        assert!(!manifest(&w, &s), "{key}: nothing landed");
+    }
+}
+
+#[test]
 fn a_primary_of_another_recovery_or_a_replica_is_never_copied() {
     let w = world(&fixtures());
     let repo = repository("stock", &fixtures().join("repo"));
