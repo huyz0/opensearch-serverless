@@ -403,8 +403,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let proactive = reaping::takeover(config, &membership, Arc::clone(&role), &predecessors);
     let taking_clock = Arc::clone(&clock);
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());
-    let renewal = Renewal::spawn(cadence.tick_every(), move || {
-        let now = Instant::now();
+    let renewal = Renewal::spawn(cadence.tick_every(), move |now| {
         if renew::due(&mut cadence, now, &renewing) {
             fleet.renewing();
             renew::report(keeper.renew(&committer).map(|_| shard_action.age.mark()));
