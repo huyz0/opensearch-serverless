@@ -445,7 +445,7 @@ const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_MOST: Duration = Duration::from_secs(60);
 
 /// `holdings` once its record names exactly `held` (record lines of the
-/// shards the replayed pins hold, each with its index's name when known): one read a chunk, a write a chunk changed or inherited from
+/// shards the replayed pins hold, each with its index's name when known): one read a chunk its summary marks, a write a chunk changed or inherited from
 /// the previous process; the lines it drops are added to `dropped`. A failure is tried again, backing off, since
 /// chunks already read are not read again; `None` once another process
 /// owns the record, when this one never confirms.

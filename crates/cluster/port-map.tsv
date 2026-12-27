@@ -70,10 +70,12 @@ src/holdings/reconcile.rs	new		a restarted process makes its holdings record nam
 src/holdings/clear.rs	new		clears a lost process's holdings record for its repair, keeping chunks a live process relies on (docs/specs/ebs-repair); no Java counterpart
 src/holdings/each.rs	new		reads many chunks of a holdings record at once, so a repair's walk of a lost record takes a fraction of the serial time (docs/specs/ebs-recopy-time); no Java counterpart
 src/holdings/prune.rs	new		a running process takes the lines of shards it no longer holds off its record, deciding each chunk under the add's lock (docs/specs/ebs-node-gc); no Java counterpart
+src/holdings/summary.rs	new		the summary register of the chunks that may name a shard, so a restart reads those alone (docs/specs/ebs-holdings AC-10); no Java counterpart
 src/holdings/pending.rs	new		the pending repairs register of lost holders, by conditional swap (docs/specs/ebs-repair)
 tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
 tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
 tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
+tests/holdings/summary.rs	new		tests of the holdings summary register and a restart's reads
 tests/holdings/named.rs	new		tests of record lines naming the index, matched by shard name
 tests/holdings/parallel.rs	new		tests that a record's chunks are read several at once with the same requests
 tests/holdings/prune.rs	new		tests that a prune keeps a shard confirmed while it decides

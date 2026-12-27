@@ -50,6 +50,7 @@ mod field_bounds;
 mod geo_bounds;
 mod holdings;
 mod holdings_pending;
+mod holdings_summary;
 mod index_record;
 mod json;
 mod json_write;
@@ -140,6 +141,9 @@ pub use holdings::{
 };
 pub use holdings_pending::{
     MAX_PENDING, PendingRepair, decode_pending_repairs, encode_pending_repairs, pending_repairs_key,
+};
+pub use holdings_summary::{
+    CHUNK_WORDS, ChunkBits, decode_holdings_summary, encode_holdings_summary, holdings_summary_key,
 };
 pub use index_record::{
     EBS_FORMAT, EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, PLAIN_FORMAT, ROUTING_SHARDS,
