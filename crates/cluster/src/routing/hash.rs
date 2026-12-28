@@ -16,8 +16,8 @@ pub fn routing_hash(routing: &str) -> u64 {
 pub fn murmur3_x64_h1(key: &[u8]) -> u64 {
     let mut h1: u64 = 0;
     let mut h2: u64 = 0;
-    let mut blocks = key.chunks_exact(16);
-    for block in &mut blocks {
+    let (blocks, tail) = key.as_chunks::<16>();
+    for block in blocks {
         let (low, high) = block.split_at(8);
         let k1 = mix_k1(le(low));
         h1 ^= k1;
@@ -29,7 +29,6 @@ pub fn murmur3_x64_h1(key: &[u8]) -> u64 {
     }
     // The Java mixes a tail only when it has bytes; a missing part reads
     // as zero, which mixes to zero, so mixing it always is the same.
-    let tail = blocks.remainder();
     h2 ^= mix_k2(le(tail.get(8..).unwrap_or_default()));
     h1 ^= mix_k1(le(tail.get(..tail.len().min(8)).unwrap_or_default()));
     let len = key.len() as u64;

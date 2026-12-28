@@ -125,7 +125,7 @@ impl WriteHold {
     pub fn enter_for<'a>(&'a self, bulk: &'a BulkHold) -> Option<BulkPlace<'a>> {
         let share = (self.max_groups.load(Ordering::Relaxed) / 2).max(1);
         bulk.held
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < share).then(|| n.saturating_add(1))
             })
             .ok()?;
@@ -156,7 +156,7 @@ impl WriteHold {
         }
         let max = self.max_groups.load(Ordering::Relaxed);
         self.held
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < max).then(|| n.saturating_add(1))
             })
             .ok()

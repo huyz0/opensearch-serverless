@@ -104,7 +104,7 @@ pub(super) fn compile(config: &Json) -> Result<Grok, String> {
             .map(String::as_str)
             .or_else(|| builtin().get(name).copied())
     };
-    let expanded = expand(&combined, &bank).map_err(&invalid)?;
+    let expanded = expand(&combined, &bank).map_err(invalid)?;
     let regex = Regex::with_options(
         &expanded.pattern,
         RegexOptions::REGEX_OPTION_NONE,

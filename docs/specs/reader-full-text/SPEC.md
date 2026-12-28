@@ -6,7 +6,7 @@ Parity task R10.1 (search breadth), second part; invariant I-13 (REST matches Op
 
 ## Change
 
-`oss-reader` parses and runs `match_phrase` and `multi_match`, ported from their builders' `fromXContent` and from `MatchQuery.parse` (phrase type), `MultiMatchQuery.parse` and `QueryParserHelper.resolveMappingFields` at OpenSearch 3.10.0 (`crates/reader/src/dsl/queries/full_text.rs`, `full_text_build.rs`). A phrase on a text field is a Lucene phrase query with its slop; on any other field it is that field's term query. `multi_match` builds each resolved field's query (patterns expanded over the mapping, boosts multiplied for a field named twice) and combines them in a `dis_max` with the type's tie breaker.
+`oss-reader` parses and runs `match_phrase` and `multi_match`, ported from their builders' `fromXContent` and from `MatchQuery.parse` (phrase type), `MultiMatchQuery.parse` and `QueryParserHelper.resolveMappingFields` at OpenSearch 3.10.0 (`crates/search/src/dsl/queries/full_text.rs`, `full_text_build.rs`). A phrase on a text field is a Lucene phrase query with its slop; on any other field it is that field's term query. `multi_match` builds each resolved field's query (patterns expanded over the mapping, boosts multiplied for a field named twice) and combines them in a `dis_max` with the type's tie breaker.
 
 Not in this change: `multi_match` types `cross_fields`, `phrase_prefix` and `bool_prefix`, its fuzzy parameters, an `analyzer` other than `standard`, and `_name`: all refused as not served yet. A `multi_match` without `fields` was refused here too, and is now served (AC-4).
 

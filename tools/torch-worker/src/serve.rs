@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn a_request_before_the_handshake_and_another_version_end_the_session() {
         let (answers, end) = session(&[Request::Load("good".into())]);
-        assert!(answers.is_empty());
+        assert_eq!(answers, []);
         assert!(matches!(
             end,
             Err(ProtoError::Bad("a request before the handshake"))

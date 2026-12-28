@@ -1,0 +1,10 @@
+check_index clean=true
+commit history_uuid=<uuid 22>
+commit local_checkpoint=6
+commit max_seq_no=6
+commit max_unsafe_auto_id_timestamp=-1
+commit min_retained_seq_no=0
+commit translog_uuid=<uuid 22>
+live_docs 2
+doc a seq_no=3 term=1 version=3 routing=null source={"n":6}
+doc d seq_no=5 term=1 version=10 routing=null source={"n":7}

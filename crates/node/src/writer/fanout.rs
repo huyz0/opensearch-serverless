@@ -73,7 +73,7 @@ impl<'a> Taken<'a> {
     fn up_to(count: &'a AtomicUsize, cap: usize, want: usize) -> Self {
         let mut n = 0;
         // The closure always answers, so the update cannot fail.
-        let _ = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+        let _ = count.try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
             n = want.min(cap.saturating_sub(used));
             Some(used.saturating_add(n))
         });

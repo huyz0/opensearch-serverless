@@ -86,6 +86,12 @@ fn a_two_shard_index_sorts_through_the_coordinator() {
 // AC-4
 #[test]
 fn what_is_not_served_is_refused() {
+    // Painless source is refused only with the process-wide switch off; other
+    // tests of this binary turn it on.
+    let _switch = crate::support::PAINLESS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    oss_reader::painless_switch::set_native_compile(false);
     let node = start();
     let src = r#""script":{"lang":"expression","source":"doc['year'].value"}"#;
     for (sort, extra, reason) in [

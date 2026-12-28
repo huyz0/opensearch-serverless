@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds a `distance_feature` query (`crates/reader/src/dsl/queries/distance_feature.rs`), ported from `DistanceFeatureQueryBuilder`'s parser and `doToQuery`, `DateFieldType.distanceFeatureQuery` and `GeoPointFieldType.distanceFeatureQuery` at OpenSearch 3.10.0. It matches every document with a value in the field and scores it `boost * pivot / (pivot + distance)` with the engine's `LongDistanceFeatureQuery` or `LatLonPointDistanceFeatureQuery`, which skip documents that can no longer compete through the field's points.
+`oss-reader` reads and builds a `distance_feature` query (`crates/search/src/dsl/queries/distance_feature.rs`), ported from `DistanceFeatureQueryBuilder`'s parser and `doToQuery`, `DateFieldType.distanceFeatureQuery` and `GeoPointFieldType.distanceFeatureQuery` at OpenSearch 3.10.0. It matches every document with a value in the field and scores it `boost * pivot / (pivot + distance)` with the engine's `LongDistanceFeatureQuery` or `LatLonPointDistanceFeatureQuery`, which skip documents that can no longer compete through the field's points.
 
 On a `date` field the origin is read as the field reads a date in a query (its text, with date math at the request's instant, rounded up) and the pivot as a time value; on a `geo_point` field the origin is a point (an object, an array or a string) and the pivot a distance. The test index's `geo_point` field now carries points beside its doc values, as the writer indexes one.
 
@@ -22,7 +22,7 @@ On a `date` field the origin is read as the field reads a date in a query (its t
 
 ## Test plan
 
-AC-1 to AC-5 by `crates/reader/src/dsl/queries/distance_feature_tests.rs`: parse and build over a mapping, and searches of a three-segment shard on the emulator. Red before the query was dispatched: 6 of 6 failed. AC-5 was first seen red with the test index's geo field holding doc values only (no hits), which is why the test index now writes points as the writer does.
+AC-1 to AC-5 by `crates/search/src/dsl/queries/distance_feature_tests.rs`: parse and build over a mapping, and searches of a three-segment shard on the emulator. Red before the query was dispatched: 6 of 6 failed. AC-5 was first seen red with the test index's geo field holding doc values only (no hits), which is why the test index now writes points as the writer does.
 
 ## S3 request budget
 

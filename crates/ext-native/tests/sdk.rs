@@ -16,13 +16,13 @@ use oss_ext_native::trust::hash_reader;
 /// Where the fixture library is, built once with the profile this test uses.
 fn fixture() -> PathBuf {
     static BUILD: Once = Once::new();
-    let exe = std::env::current_exe().expect("test exe");
-    let profile = exe
-        .ancestors()
-        .nth(2)
-        .expect("target/<profile>")
+    // A plain `cargo build` puts the fixture in the target directory's dev
+    // profile; the test binary's own path depends on Cargo's build layout.
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .parent()
+        .expect("target dir")
         .to_path_buf();
-    let target = profile.parent().expect("target dir").to_path_buf();
+    let profile = target.join("debug");
     BUILD.call_once(|| {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let status = std::process::Command::new(cargo)

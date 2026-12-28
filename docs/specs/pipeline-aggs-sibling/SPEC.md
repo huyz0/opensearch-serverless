@@ -25,7 +25,7 @@ Not in this change, each refused as "not supported by this node yet": `format`; 
 
 ## Test plan
 
-`crates/reader/src/aggs/pipeline/pipeline_tests.rs` (AC-1 to AC-6), `crates/coordinator/tests/it/search.rs` (AC-7) and `crates/node/tests/it/search_pipelines.rs` (AC-8). The recorders `PipelineRecordings.java`, `PipelineValidation.java` and `PipelineParse.java` compile against the OpenSearch 3.10.0 jars as `fixtures/search-shard/CardRecordings.java` does, and run the real builders and aggregators.
+`crates/search/src/aggs/pipeline/pipeline_tests.rs` (AC-1 to AC-6), `crates/coordinator/tests/it/search.rs` (AC-7) and `crates/node/tests/it/search_pipelines.rs` (AC-8). The recorders `PipelineRecordings.java`, `PipelineValidation.java` and `PipelineParse.java` compile against the OpenSearch 3.10.0 jars as `fixtures/search-shard/CardRecordings.java` does, and run the real builders and aggregators.
 
 ## S3 request budget
 

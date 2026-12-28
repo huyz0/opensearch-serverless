@@ -44,4 +44,4 @@ None: a refusal becomes an answer, and a request without `suggest` is unchanged.
 
 ## Tests
 
-`crates/reader/src/dsl/suggest_tests.rs`, `crates/reader/src/suggest_term_tests.rs`, `crates/reader/src/suggest_reduce_tests.rs`, `crates/node/tests/it/term_suggest.rs`.
+`crates/search/src/dsl/suggest_tests.rs`, `crates/search/src/suggest_term_tests.rs`, `crates/search/src/suggest_reduce_tests.rs`, `crates/node/tests/it/term_suggest.rs`.

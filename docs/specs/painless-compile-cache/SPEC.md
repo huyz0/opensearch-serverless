@@ -6,7 +6,7 @@
 
 ## Change
 
-`crates/reader/src/painless_cache.rs`: a bounded cache of what `function_score_painless::encode` computes from the source: the fields a script reads (by source and context) and the engine blob (by context, source, params and the kind of each field it reads). Entries are oldest-out. The cache is process-wide, as the switch is, and is on only when the node installed it: at assembly, with `serverless.scripting.painless.native_compile` on, the node reserves the cache's bytes (4 MiB) from the query-execution pool and holds them. The engine's own per-segment compile of the blob is not cached here.
+`crates/search/src/painless_cache.rs`: a bounded cache of what `function_score_painless::encode` computes from the source: the fields a script reads (by source and context) and the engine blob (by context, source, params and the kind of each field it reads). Entries are oldest-out. The cache is process-wide, as the switch is, and is on only when the node installed it: at assembly, with `serverless.scripting.painless.native_compile` on, the node reserves the cache's bytes (4 MiB) from the query-execution pool and holds them. The engine's own per-segment compile of the blob is not cached here.
 
 ## Acceptance criteria
 

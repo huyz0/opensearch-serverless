@@ -183,7 +183,7 @@ impl SnapshotRestorer {
             };
             // Byte for byte this snapshot's first landing, with its record
             // or none yet (a crash between the create and the record).
-            let first = held.value == manifest && parsed.as_ref().is_none_or(&landed_mine);
+            let first = held.value == manifest && parsed.as_ref().is_none_or(landed_mine);
             // Its files, whoever published them since (a writer that opened
             // publishes them again, unchanged).
             let same = parsed.as_ref().is_some_and(|r| {

@@ -341,11 +341,8 @@ fn unhex(text: &str) -> Result<[u8; 16], FormatError> {
         return Err(corrupt(WHAT, "an id is 32 lowercase hex digits"));
     }
     let mut out = [0u8; 16];
-    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        let (Some(hi), Some(lo)) = (
-            pair.first().copied().and_then(digit),
-            pair.get(1).copied().and_then(digit),
-        ) else {
+    for (slot, &[hi, lo]) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let (Some(hi), Some(lo)) = (digit(hi), digit(lo)) else {
             return Err(corrupt(WHAT, "an id is 32 lowercase hex digits"));
         };
         *slot = (hi << 4) | lo;

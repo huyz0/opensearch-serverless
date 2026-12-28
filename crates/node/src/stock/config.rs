@@ -31,7 +31,8 @@ pub(crate) struct MemberConfig {
     /// `node.name`.
     pub(crate) name: String,
     /// The node id: new each start, as a non-voting member with no data
-    /// path may rejoin as a new node.
+    /// path may rejoin as a new node; kept with its state by a
+    /// cluster-manager-eligible one.
     pub(crate) id: String,
     /// The process's ephemeral id.
     pub(crate) ephemeral: String,
@@ -48,6 +49,8 @@ pub(crate) struct MemberConfig {
     /// The serverless node configuration its writers commit with, when the
     /// member serves a storage mode.
     pub(crate) data: Option<Arc<NodeConfig>>,
+    /// Where it keeps its term and state, when cluster-manager-eligible.
+    pub(crate) manager: Option<super::manager::Eligible>,
 }
 
 impl MemberConfig {
@@ -79,9 +82,14 @@ impl MemberConfig {
                     .to_owned(),
             );
         }
-        let id = random_id()?;
-        let ephemeral = random_id()?;
         let cluster = get("OSS_CLUSTER").unwrap_or_else(|| DEFAULT_CLUSTER.to_owned());
+        let manager = super::manager::Eligible::read(settings)?;
+        let fresh = random_id()?;
+        let id = match &manager {
+            Some(eligible) => eligible.open(&cluster, || fresh)?.node_id().to_owned(),
+            None => fresh,
+        };
+        let ephemeral = random_id()?;
         let tls = super::tls::read(settings, &cluster)?;
         let placement = super::placement::Placement::read(settings)?;
         let data = if placement.serves() {
@@ -105,6 +113,7 @@ impl MemberConfig {
             tls,
             placement,
             data,
+            manager,
         })
     }
 
@@ -130,6 +139,9 @@ impl MemberConfig {
             version: WireVersion::SHELL,
         };
         self.placement.announce(&mut node);
+        if self.manager.is_some() {
+            super::manager::announce(&mut node);
+        }
         node
     }
 }

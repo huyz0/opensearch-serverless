@@ -41,4 +41,4 @@ None: refusals become answers, and a search without `fields` writes as before.
 
 ## Tests
 
-`crates/reader/src/fetch/source_fields_tests.rs` and `crates/node/tests/it/search_fields.rs` through HTTP. No recording from stock OpenSearch exists for these cases (none can be made in the cloud sandbox), so the expected values are derived from the Java source named above and are provisional until a fixture is recorded.
+`crates/search/src/fetch/source_fields_tests.rs` and `crates/node/tests/it/search_fields.rs` through HTTP. No recording from stock OpenSearch exists for these cases (none can be made in the cloud sandbox), so the expected values are derived from the Java source named above and are provisional until a fixture is recorded.

@@ -6,7 +6,7 @@ Availability: a node must not abort on a request. ADR 0004 (bounded memory). Fou
 
 ## Change
 
-`check_depth` (`crates/reader/src/dsl/query.rs`), called by `parse_inner`, by the `intervals` rule parser (whose rules nest without `parse_inner`) and, through `check_depth_of` with its own message, by the aggregations parser before it reads sub-aggregations, refuses a query or rule that starts more than `MAX_QUERY_DEPTH` (128) objects and arrays deep from the body's root, counting the containers around a `wrapper` that holds it. The refusal is a 400 `illegal_argument_exception`: "the query is nested [<depth>] objects and arrays deep, past this node's limit of [128]"; a parent that wraps a field's failure, as Java wraps it (`bool`: `x_content_parse_exception` "[bool] failed to parse field [must]"), carries it as the cause.
+`check_depth` (`crates/search/src/dsl/query.rs`), called by `parse_inner`, by the `intervals` rule parser (whose rules nest without `parse_inner`) and, through `check_depth_of` with its own message, by the aggregations parser before it reads sub-aggregations, refuses a query or rule that starts more than `MAX_QUERY_DEPTH` (128) objects and arrays deep from the body's root, counting the containers around a `wrapper` that holds it. The refusal is a 400 `illegal_argument_exception`: "the query is nested [<depth>] objects and arrays deep, past this node's limit of [128]"; a parent that wraps a field's failure, as Java wraps it (`bool`: `x_content_parse_exception` "[bool] failed to parse field [must]"), carries it as the cause.
 
 Measured before the change (debug test build, 2 MiB thread stack, parse, build and search): nested `bool`, `constant_score` and `span_first` answered at 100 levels and aborted the process between 100 and 200 levels, `span_first` while parsing at 150. The only bound was the tokenizer's JSON depth of 1,000.
 
@@ -18,7 +18,7 @@ Measured before the change (debug test build, 2 MiB thread stack, parse, build a
 
 ## Test plan
 
-AC-1 by `crates/reader/src/dsl/query_depth_tests.rs`; AC-2 by `a_held_query_counts_toward_the_query_depth_limit` in `crates/reader/src/dsl/queries/wrapper_tests.rs`; AC-3 by `deep_aggregations_are_refused_without_overflowing_the_stack` in `query_depth_tests.rs` (red with the aggregations check disabled). Red with the check disabled: the test of AC-1 failed on the first kind, whose too-deep query was answered; with only the `intervals` check disabled, it failed on `intervals all_of`.
+AC-1 by `crates/search/src/dsl/query_depth_tests.rs`; AC-2 by `a_held_query_counts_toward_the_query_depth_limit` in `crates/search/src/dsl/queries/wrapper_tests.rs`; AC-3 by `deep_aggregations_are_refused_without_overflowing_the_stack` in `query_depth_tests.rs` (red with the aggregations check disabled). Red with the check disabled: the test of AC-1 failed on the first kind, whose too-deep query was answered; with only the `intervals` check disabled, it failed on `intervals all_of`.
 
 ## Decision
 

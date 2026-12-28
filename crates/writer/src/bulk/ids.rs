@@ -69,8 +69,7 @@ fn base64url(bytes: &[u8; 15]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     // ALLOC: one 20-character id an item without one.
     let mut out = String::with_capacity(20);
-    for chunk in bytes.chunks_exact(3) {
-        let [a, b, c] = [chunk[0], chunk[1], chunk[2]];
+    for &[a, b, c] in bytes.as_chunks::<3>().0 {
         let n = u32::from_be_bytes([0, a, b, c]);
         for shift in [18u32, 12, 6, 0] {
             let index = usize::try_from((n >> shift) & 63).unwrap_or(0);

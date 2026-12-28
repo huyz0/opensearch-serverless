@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds an `intervals` query (`crates/reader/src/dsl/queries/intervals.rs`), ported from `IntervalQueryBuilder` and `IntervalsSourceProvider` (its `match`, `any_of` and `all_of` rules and `IntervalFilter`) at OpenSearch 3.10.0, over the engine's `IntervalQuery` and `IntervalBuilder` (lucene-rust). A `match` rule analyses its text with the field's search analyzer (a pinned one through the pin, else the standard analyzer) and combines the terms in its mode (`ordered`, `unordered`, `unordered_no_overlap`) within `max_gaps`; `any_of` is a disjunction of its rules, `all_of` combines them as `IntervalBuilder.combineSources` does; a filter (`containing`, `contained_by`, `not_containing`, `not_contained_by`, `overlapping`, `not_overlapping`, `before`, `after`) applies another rule's intervals to a rule's. `use_field` analyses with that field and reads its positions in its place.
+`oss-reader` reads and builds an `intervals` query (`crates/search/src/dsl/queries/intervals.rs`), ported from `IntervalQueryBuilder` and `IntervalsSourceProvider` (its `match`, `any_of` and `all_of` rules and `IntervalFilter`) at OpenSearch 3.10.0, over the engine's `IntervalQuery` and `IntervalBuilder` (lucene-rust). A `match` rule analyses its text with the field's search analyzer (a pinned one through the pin, else the standard analyzer) and combines the terms in its mode (`ordered`, `unordered`, `unordered_no_overlap`) within `max_gaps`; `any_of` is a disjunction of its rules, `all_of` combines them as `IntervalBuilder.combineSources` does; a filter (`containing`, `contained_by`, `not_containing`, `not_contained_by`, `overlapping`, `not_overlapping`, `before`, `after`) applies another rule's intervals to a rule's. `use_field` analyses with that field and reads its positions in its place.
 
 A `script` filter and an `analyzer` other than `standard` are refused as not supported. The `prefix`, `wildcard`, `regexp` and `fuzzy` rules were refused here too; they are served since [query-intervals-terms](../query-intervals-terms/SPEC.md).
 
@@ -19,7 +19,7 @@ A `script` filter and an `analyzer` other than `standard` are refused as not sup
 
 ## Test plan
 
-AC-1 to AC-3 by `crates/reader/src/dsl/queries/intervals_tests.rs`, comparing each built tree with Lucene's printed form (`before` and `after` print as Lucene builds them, `containedBy` over an extended offset); AC-4 by `intervals_search_tests.rs` on a three-segment shard on the emulator, checked against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the query was dispatched: 9 of the 11 tests matching `intervals` failed. Highlighting is refused, as for `combined_fields`: the engine's highlighter does not read an interval query's terms.
+AC-1 to AC-3 by `crates/search/src/dsl/queries/intervals_tests.rs`, comparing each built tree with Lucene's printed form (`before` and `after` print as Lucene builds them, `containedBy` over an extended offset); AC-4 by `intervals_search_tests.rs` on a three-segment shard on the emulator, checked against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the query was dispatched: 9 of the 11 tests matching `intervals` failed. Highlighting is refused, as for `combined_fields`: the engine's highlighter does not read an interval query's terms.
 
 ## S3 request budget
 

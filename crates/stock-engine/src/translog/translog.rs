@@ -87,6 +87,30 @@ impl Translog {
         Ok(())
     }
 
+    /// Removes the translog `disk` holds, if any, before
+    /// [`Translog::create_empty`] makes a new one there (`IOUtils.rm` of the
+    /// translog directory in `createEmptyTranslog`): every `translog*` file,
+    /// read or not, so a damaged translog is no obstacle. The checkpoint goes
+    /// last, so a crash part way leaves either it or no translog.
+    ///
+    /// # Errors
+    ///
+    /// [`TranslogError::Io`] when the disk fails.
+    pub fn remove(disk: &dyn TranslogDisk) -> Result<(), TranslogError> {
+        // LIST: the shard's local translog directory, once per file-based
+        // recovery; no object store behind it.
+        let names = disk.list()?;
+        for name in names
+            .iter()
+            .filter(|n| n.starts_with("translog") && n.as_str() != CHECKPOINT_FILE_NAME)
+        {
+            disk.remove(name)?;
+        }
+        disk.remove(CHECKPOINT_FILE_NAME)?;
+        disk.sync_dir()?;
+        Ok(())
+    }
+
     /// `LocalTranslog`'s constructor: recovers every generation from the
     /// checkpoint's minimum to its generation, then opens the next one,
     /// written in `primary_term`.

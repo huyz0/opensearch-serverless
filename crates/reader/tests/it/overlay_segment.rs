@@ -174,7 +174,7 @@ fn nothing_above_the_checkpoint_is_an_empty_overlay() {
     let overlay = Overlay::build(&mapping(), &[index("a", "x", 3)], 3, usize::MAX).expect("build");
     assert_eq!(overlay.doc_count(), 0);
     assert!(overlay.ids().is_empty());
-    let overlay = Overlay::build(&mapping(), &[], 0, usize::MAX).expect("build");
+    let overlay = Overlay::build::<WalRecord<'_>>(&mapping(), &[], 0, usize::MAX).expect("build");
     assert_eq!(overlay.doc_count(), 0);
 }
 

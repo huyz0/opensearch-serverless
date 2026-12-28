@@ -6,7 +6,7 @@ Parity task R10.4 (hit features), last part; the request budget's round-trip dep
 
 ## Change
 
-Before it writes the first hit, the response announces every hit's stored-fields chunk to the engine, a segment at a time (`StoredFields.prefetch` of OpenSearch's fetch phase, `crates/reader/src/response.rs`). The chunks a cold segment must read arrive as one merged batch, in one round trip, instead of one call a chunk, one after another. A segment with no hit announces nothing; a segment held in memory or mapped makes no call.
+Before it writes the first hit, the response announces every hit's stored-fields chunk to the engine, a segment at a time (`StoredFields.prefetch` of OpenSearch's fetch phase, `crates/search/src/response.rs`). The chunks a cold segment must read arrive as one merged batch, in one round trip, instead of one call a chunk, one after another. A segment with no hit announces nothing; a segment held in memory or mapped makes no call.
 
 ## Acceptance criteria
 

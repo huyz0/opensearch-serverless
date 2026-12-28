@@ -14,7 +14,7 @@ Java skips the `MemoryIndex` verification of a candidate that the index marked `
 
 A candidate that also holds `<field>.extraction_result:complete` then matches without its stored query being read.
 
-The port, in `crates/reader/src/percolate.rs` and `percolate_candidates.rs`:
+The port, in `crates/search/src/percolate.rs` and `percolate_candidates.rs`:
 
 - **Where there are no scores.** A percolate node is unscored when it is reached through a `bool`'s `filter` or `must_not`, or a `constant_score`'s filter, at any depth. `must`, `should`, `dis_max`, `function_score`'s query, `nested` and a name keep the parent's mode, except that with `include_named_queries_score` a named query is scored, as `MatchedQueriesPhase` scores each named query on its own. The search's root counts as scored, and so is every hybrid sub-query. Java also drops scores for a search sorted without `_score`. The port verifies there, which costs reads, never matches.
 - **One document.** The in-memory segment holds exactly one document.
@@ -32,7 +32,7 @@ The port, in `crates/reader/src/percolate.rs` and `percolate_candidates.rs`:
 
 ## Test plan
 
-- Reader unit tests in `crates/reader/src/percolate_candidates_tests.rs` for the split, and in `crates/reader/src/percolate_tests.rs` for the context walk.
+- Reader unit tests in `crates/search/src/percolate_candidates_tests.rs` for the split, and in `crates/search/src/percolate_tests.rs` for the context walk.
 - End-to-end in `crates/node/tests/percolate.rs` for AC-1 and AC-2, written by the Rust writer.
 - `crates/node/tests/percolate_budget.rs` for AC-3 and AC-4.
 

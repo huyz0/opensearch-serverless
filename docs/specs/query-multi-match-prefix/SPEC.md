@@ -33,4 +33,4 @@ None: a refusal becomes an answer.
 
 ## Tests
 
-`crates/reader/src/dsl/queries/full_text_tests.rs`; `crates/node/tests/it/multi_match_prefix.rs`.
+`crates/search/src/dsl/queries/full_text_tests.rs`; `crates/node/tests/it/multi_match_prefix.rs`.

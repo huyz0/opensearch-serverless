@@ -55,7 +55,7 @@ fn seen(listed: bool, leader: Option<&str>) -> Seen {
     if !listed {
         state.nodes.nodes.remove(LOCAL);
     }
-    let leader = leader.map_or_else(|| None, |l| Some(l.replace("{manager}", &manager(&state))));
+    let leader = leader.map(|l| l.replace("{manager}", &manager(&state)));
     Seen {
         state: Some(Arc::new(state)),
         leader,

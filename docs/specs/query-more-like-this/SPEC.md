@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds a `more_like_this` query whose `like` and `unlike` are texts (`crates/reader/src/dsl/queries/more_like_this.rs`, `more_like_this_words.rs`), ported from `MoreLikeThisQueryBuilder.fromXContent`, `#parseLikeField` and `#doToQuery`, and the like-text half of `MoreLikeThisQuery.rewrite`, `#handleUnlike` and `XMoreLikeThis.addTermFrequencies`, at OpenSearch 3.10.0.
+`oss-reader` reads and builds a `more_like_this` query whose `like` and `unlike` are texts (`crates/search/src/dsl/queries/more_like_this.rs`, `more_like_this_words.rs`), ported from `MoreLikeThisQueryBuilder.fromXContent`, `#parseLikeField` and `#doToQuery`, and the like-text half of `MoreLikeThisQuery.rewrite`, `#handleUnlike` and `XMoreLikeThis.addTermFrequencies`, at OpenSearch 3.10.0.
 
 The texts are analysed when the query is built, with the first field's search analyzer (the standard analyzer, a pinned analyzer, or a `keyword` field's whole value) or `analyzer: standard`: each like text's first 5,000 tokens, less stop words, words outside the length bounds (UTF-16 units) and words of the unlike texts, counted in the order first seen and handed on in the order Java's `HashMap` iterates them. Which words are interesting depends on the shard's document frequencies, so the engine's `MoreLikeThisSearch` (lucene-rust, `crates/lucene-search/src/mlt_search.rs`) picks them when the searcher rewrites the query: `tf * idf` with `ClassicSimilarity` over the shard's live documents, the document frequency the highest of the fields, at most `max_query_terms`, boosted by `boost_terms`, and the disjunction takes `minimum_should_match` (default `30%`).
 
@@ -22,7 +22,7 @@ A liked or unliked document (an object in `like` or `unlike`, by `_id` or as an 
 
 ## Test plan
 
-AC-1 to AC-4 by `crates/reader/src/dsl/queries/more_like_this_tests.rs`: parse and build over a mapping, and searches of a three-segment shard on the emulator compared hit for hit and score for score with the equivalent `bool` query. Red before the query was dispatched: 7 of 7 failed; the limits test was written with the limits and seen red with the word limit removed. The engine's choice of words is tested in lucene-rust (`mlt_search_tests.rs`, against a brute-force oracle over an index with deletions).
+AC-1 to AC-4 by `crates/search/src/dsl/queries/more_like_this_tests.rs`: parse and build over a mapping, and searches of a three-segment shard on the emulator compared hit for hit and score for score with the equivalent `bool` query. Red before the query was dispatched: 7 of 7 failed; the limits test was written with the limits and seen red with the word limit removed. The engine's choice of words is tested in lucene-rust (`mlt_search_tests.rs`, against a brute-force oracle over an index with deletions).
 
 ## S3 request budget
 

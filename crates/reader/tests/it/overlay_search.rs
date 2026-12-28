@@ -134,7 +134,7 @@ fn a_sort_and_an_aggregation_see_the_overlay() {
 #[test]
 fn an_overlay_with_no_document_answers_as_the_commit() {
     let (_store, shard, mapping) = open();
-    let overlay = Overlay::build(&mapping, &[], 0, 4 << 20).expect("builds");
+    let overlay = Overlay::build::<WalRecord<'_>>(&mapping, &[], 0, 4 << 20).expect("builds");
     let copies = find_copies(&shard.reader, overlay.ids()).expect("copies");
     let view = shard.with_overlay(&overlay, &copies).expect("view");
     let body = r#"{"size":50,"sort":[{"n":"asc"}],"query":{"match_all":{}}}"#;

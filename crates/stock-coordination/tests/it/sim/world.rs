@@ -255,8 +255,8 @@ impl World {
                 self.follower_effect(effect);
             }
             for index in 0..self.managers.len() {
-                let replies: Vec<_> = self.managers[index].replies.drain(..).collect();
-                let outgoing: Vec<_> = self.managers[index].outgoing.drain(..).collect();
+                let replies: Vec<_> = std::mem::take(&mut self.managers[index].replies);
+                let outgoing: Vec<_> = std::mem::take(&mut self.managers[index].outgoing);
                 for (request, result) in replies {
                     moved = true;
                     let failure = self.reachable(index);
@@ -444,6 +444,9 @@ impl World {
                 let name = leader.map_or_else(|| "-".to_owned(), |l| l.name);
                 self.log.push(format!("{} r1 {mode:?} {name}", self.now));
                 self.modes.push((self.now, format!("{mode:?} {name}")));
+            }
+            Effect::Halted { reason } => {
+                self.log.push(format!("{} r1 halted: {reason}", self.now));
             }
         }
     }

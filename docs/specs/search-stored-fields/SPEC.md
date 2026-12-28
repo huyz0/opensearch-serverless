@@ -31,4 +31,4 @@ None: refusals become answers, and a search without the key writes as before.
 
 ## Tests
 
-`crates/reader/src/dsl/source_tests.rs` and `crates/node/tests/it/search_stored_fields.rs` through HTTP. No recording from stock OpenSearch exists for these cases, so the expected parts are derived from the Java named above and are provisional until a fixture is recorded.
+`crates/search/src/dsl/source_tests.rs` and `crates/node/tests/it/search_stored_fields.rs` through HTTP. No recording from stock OpenSearch exists for these cases, so the expected parts are derived from the Java named above and are provisional until a fixture is recorded.

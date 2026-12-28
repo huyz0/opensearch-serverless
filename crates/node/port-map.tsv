@@ -1524,6 +1524,9 @@ src/profile/mod.rs	new		the coordination seam: which coordination a node runs, c
 src/profile/tests.rs	new		tests of the coordination seam
 src/stock/ebs_member_tests.rs	new		tests of a member serving ebs started whole: its quorum log replica answers signed writers on its transport and reopens after a stop
 src/stock/mod.rs	new		the stock member profile: binds the transport with the coordination actions and starts the follower's thread; the Java's Node.start for a node with no role
+src/stock/manager/mod.rs	new		a cluster-manager-eligible member: the role, the node id kept with the state, and the voter the applier stores through; the Java's GatewayMetaState.start for an eligible node
+src/stock/manager/files.rs	new		the persisted state's files on local disk, each written to a temporary, synced, renamed and the directory synced; the Java's PersistedClusterStateService writes a Lucene index
+src/stock/manager/tests.rs	new		tests of the eligible member's setting, files, kept id, restored term and stores
 src/stock/config.rs	new		the member's configuration from node settings; the Java reads cluster.name, node.name, transport.port and discovery.seed_hosts from opensearch.yml
 src/stock/driver.rs	new		the thread owning the sans-IO Zen2 follower: transport calls, connects and the clock; the Java runs Coordinator on its generic threadpool
 src/stock/handlers.rs	new		hands each coordination request to the follower's thread, answered later; the Java registers request handlers in Coordinator and its helpers

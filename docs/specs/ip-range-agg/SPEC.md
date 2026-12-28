@@ -24,7 +24,7 @@ The `ip_range` aggregation, which was refused as not supported: documents counte
 
 ## Test plan
 
-`crates/node/tests/server/boot_ip_search.rs` (AC-1 to AC-3) and `crates/reader/src/aggs/bucket/ip_range_parse_tests.rs` (AC-1's order and keys, AC-4, AC-5).
+`crates/node/tests/server/boot_ip_search.rs` (AC-1 to AC-3) and `crates/search/src/aggs/bucket/ip_range_parse_tests.rs` (AC-1's order and keys, AC-4, AC-5).
 
 ## S3 request budget
 

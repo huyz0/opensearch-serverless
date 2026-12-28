@@ -29,7 +29,7 @@ pub const LEADER_CHECK: &str = "internal:coordination/fault_detection/leader_che
 pub const REQUEST_PRE_VOTE: &str = "internal:cluster/request_pre_vote";
 
 /// The actions a follower answers: the host registers exactly these.
-pub const ANSWERED: [&str; 8] = [
+pub const ANSWERED: [&str; 9] = [
     REQUEST_PEERS,
     VALIDATE_JOIN,
     VALIDATE_COMPRESSED_JOIN,
@@ -38,4 +38,5 @@ pub const ANSWERED: [&str; 8] = [
     COMMIT_STATE,
     FOLLOWER_CHECK,
     LEADER_CHECK,
+    REQUEST_PRE_VOTE,
 ];

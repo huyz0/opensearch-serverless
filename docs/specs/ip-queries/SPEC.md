@@ -26,7 +26,7 @@ Stock wraps each point query in an `IndexOrDocValuesQuery`; the reader runs the 
 
 ## Test plan
 
-`crates/reader/src/ip_query_tests.rs` (the corners each query builds) and `crates/node/tests/server/boot_ip_search.rs` (a booted node writes and searches an `ip` field).
+`crates/search/src/ip_query_tests.rs` (the corners each query builds) and `crates/node/tests/server/boot_ip_search.rs` (a booted node writes and searches an `ip` field).
 
 ## S3 request budget
 

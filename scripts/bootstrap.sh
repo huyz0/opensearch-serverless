@@ -5,15 +5,25 @@
 #
 #   scripts/bootstrap.sh          install what is missing, then run the gate
 #   scripts/bootstrap.sh --no-gate   install only
+#   --no-sccache                     leave sccache out (with either form)
 #
 # What it installs, each only when absent: rustup and the toolchain pinned in
-# rust-toolchain.toml (with rustfmt, clippy, llvm-tools), cargo-llvm-cov, and
-# the repo's git hooks.
+# rust-toolchain.toml (with rustfmt, clippy, llvm-tools), cargo-llvm-cov,
+# sccache as the user's rustc wrapper, and the repo's git hooks.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 . scripts/lib/py.sh
 
 say() { echo "bootstrap: $*"; }
+
+gate=1 sccache=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-gate) gate=0 ;;
+    --no-sccache) sccache=0 ;;
+    *) say "unknown argument: $arg"; exit 2 ;;
+  esac
+done
 
 if ! command -v cargo >/dev/null 2>&1; then
   if ! command -v rustup >/dev/null 2>&1; then
@@ -36,11 +46,28 @@ fi
 
 py -c 'pass' || { say "python 3.9+ is required for the check scripts"; exit 1; }
 
+# sccache keeps library compiles in a local cache by the hash of their
+# inputs, so a return to an earlier branch, or crates.io and git dependencies
+# in another target directory or worktree, reuse what was compiled before.
+# It is set in the user's Cargo config, not the repo's, so a machine without
+# it still builds. Local disk cache only: no remote backends compiled in.
+if [ "$sccache" = 1 ]; then
+  if ! command -v sccache >/dev/null 2>&1; then
+    say "installing sccache"
+    cargo install sccache --locked --no-default-features
+  fi
+  if [ -n "${RUSTC_WRAPPER:-}${CARGO_BUILD_RUSTC_WRAPPER:-}" ]; then
+    say "a rustc wrapper is already set in the environment; leaving it"
+  else
+    say "$(py scripts/lib/cargo-wrapper.py "${CARGO_HOME:-$HOME/.cargo}")"
+  fi
+fi
+
 if git rev-parse --git-dir >/dev/null 2>&1; then
   scripts/setup-hooks.sh
 fi
 
-if [ "${1:-}" != "--no-gate" ]; then
+if [ "$gate" = 1 ]; then
   say "running the gate"
   scripts/gate.sh
 fi

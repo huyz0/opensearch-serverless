@@ -39,7 +39,7 @@ impl Workers {
     pub(crate) fn submit(self: &Arc<Self>, job: Job) -> bool {
         if self
             .idle
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
             .is_ok()
         {
             return self.send.send(job).is_ok();
@@ -74,7 +74,7 @@ impl Workers {
                     // is on its way.
                     if self
                         .idle
-                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+                        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
                         .is_ok()
                     {
                         return;

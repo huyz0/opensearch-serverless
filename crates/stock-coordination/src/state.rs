@@ -33,6 +33,14 @@ pub struct CoordinationState {
 }
 
 impl CoordinationState {
+    /// The state a voter kept across a restart.
+    pub fn restored(current_term: i64, accepted: Accepted) -> Self {
+        Self {
+            current_term,
+            accepted,
+        }
+    }
+
     /// The current term.
     pub fn current_term(&self) -> i64 {
         self.current_term

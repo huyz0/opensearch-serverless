@@ -274,7 +274,7 @@ impl PushLink for AnswersThen {
         // One atomic step: a wave sends in parallel, and a load then a store
         // let two sends take the last answer.
         self.answers
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .map(|_| true)

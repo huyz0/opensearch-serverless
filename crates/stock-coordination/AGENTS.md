@@ -8,5 +8,5 @@ Local rules:
 - Sans-IO: no clock, no socket, no thread. Time is milliseconds the host passes in; the follower times its own calls out in `tick`, so a simulation replays exactly.
 - The follower never decodes a cluster state: it reads the few fields it needs through `Applier`. The state model is another stock crate's.
 - Rejection messages keep the Java's wording: operators and Java logs match on them.
-- Only the follower's side is ported. Leader-only parts (elections, pre-votes, quorums, the followers checker's sending side) belong to a later crate and must not leak in here.
+- Only the follower's side is ported. Leader-only parts (elections, pre-vote rounds, quorums, the followers checker's sending side) belong to `oss-stock-manager` and must not leak in here. Answering a pre-vote and storing a voter's term through the `Applier` are a follower's, as every Java node does both.
 - Depends only on core crates (`oss-transport`) and other stock crates.

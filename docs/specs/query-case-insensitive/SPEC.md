@@ -29,4 +29,4 @@ None: refusals become answers.
 
 ## Tests
 
-`crates/reader/src/dsl/queries/case_insensitive_tests.rs`, `parse_tests.rs` and `crates/node/tests/it/search_case_insensitive.rs`. No stock recording exists, so the expected parts are derived from the Java named above and are provisional. The refusals of `prefix` and `term` with the flag, pinned in `parse_tests.rs` and `query_tests.rs`, are replaced: the change makes them answers, and `regexp` keeps the refusal's check.
+`crates/search/src/dsl/queries/case_insensitive_tests.rs`, `parse_tests.rs` and `crates/node/tests/it/search_case_insensitive.rs`. No stock recording exists, so the expected parts are derived from the Java named above and are provisional. The refusals of `prefix` and `term` with the flag, pinned in `parse_tests.rs` and `query_tests.rs`, are replaced: the change makes them answers, and `regexp` keeps the refusal's check.

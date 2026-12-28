@@ -2,7 +2,7 @@
 
 Recorded on 2026-12-03.
 
-- AC-1: `a_terms_orders_by_a_multi_value_or_sketch_metric` (`crates/reader/src/aggs/bucket/sub_order_metrics_tests.rs`)
+- AC-1: `a_terms_orders_by_a_multi_value_or_sketch_metric` (`crates/search/src/aggs/bucket/sub_order_metrics_tests.rs`)
 - AC-2: `an_unknown_metric_name_is_refused_as_stock_refuses_it` (`sub_order_metrics_tests.rs`)
 - AC-3: `a_terms_ordered_by_a_percentile_ranks_by_the_reduced_value` (`crates/node/tests/it/coordinate.rs`)
 

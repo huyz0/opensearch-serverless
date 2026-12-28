@@ -56,7 +56,7 @@ impl ShedHeld for FakeShed {
 
     fn shed_hybrid(&self, _: Duration, _: Instant, _: Instant) -> bool {
         self.hybrid
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
     }
 

@@ -16,6 +16,9 @@ impl<A: Applier> Follower<A> {
     /// to a call already timed out is ignored.
     pub fn answered(&mut self, now: Millis, call: CallId, result: Result<&[u8], CallFailure>) {
         self.now = self.now.max(now);
+        if self.halted.is_some() {
+            return;
+        }
         let Some(purpose) = self.out.answered(call) else {
             return;
         };
@@ -76,7 +79,9 @@ impl<A: Applier> Follower<A> {
         if self.mode != Some(Mode::Candidate) {
             return;
         }
-        self.ensure_term_at_least(manager, term);
+        if self.ensure_term_at_least(manager, term).is_err() {
+            return;
+        }
         let join = self.join_for(manager, term);
         let current = self.state.current_term();
         self.send_join(manager, current, join);

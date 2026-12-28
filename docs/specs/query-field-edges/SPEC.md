@@ -25,7 +25,7 @@ The three gaps the review of [query-percolate-extract](../query-percolate-extrac
 
 ## Test plan
 
-- `crates/reader/src/unmapped_tests.rs` and `crates/reader/src/mapping_tests.rs`: each field mode.
+- `crates/search/src/unmapped_tests.rs` and `crates/search/src/mapping_tests.rs`: each field mode.
 - `crates/node/tests/percolator.rs`: end to end through the writer's check and a search.
 
 ## S3 request budget
