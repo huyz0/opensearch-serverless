@@ -88,3 +88,22 @@ impl Shard<'_> {
         Ok(self.live_docs().unwrap_or(0))
     }
 }
+
+impl Shard<'_> {
+    /// `read` over the reader a refresh opens, which commits to the
+    /// shard's own directory and publishes nothing; `None` for a shard
+    /// with no commit.
+    ///
+    /// # Errors
+    ///
+    /// The refresh's, or `read`'s.
+    pub fn refreshed_with<T>(
+        &mut self,
+        read: impl FnOnce(
+            Option<&lucene_search::directory_reader::DirectoryReader>,
+        ) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.refresh()?;
+        read(self.reader.as_ref())
+    }
+}

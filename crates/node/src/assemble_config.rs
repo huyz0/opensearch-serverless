@@ -51,6 +51,9 @@ pub struct Config {
     /// The live members as the node's lease thread last saw them, for a
     /// create that checks every node serves `ebs` indices; none refuses them.
     pub fleet: Option<std::sync::Arc<crate::writer::LiveLeases>>,
+    /// This process's ephemeral id, as its lease names it: changes on every
+    /// restart. Empty where no lease is kept.
+    pub ephemeral_id: String,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
     pub sql_size_limit: usize,
     /// `serverless.sql.max_request_bytes`: the largest request body.
@@ -249,6 +252,7 @@ impl Config {
             quorum_writes: false,
             ebs_only: false,
             fleet: None,
+            ephemeral_id: String::new(),
             geo_max_buckets: 64,
             geo_max_download_bytes: 512 << 20,
             geo_tick_secs: 3_600,

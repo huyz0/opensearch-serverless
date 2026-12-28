@@ -105,6 +105,7 @@ pub(super) fn plan<'a>(
         hold,
         guard: Duration::from_secs(600),
         fence_tries: 2,
+        sweep: None,
         check: None,
     }
 }

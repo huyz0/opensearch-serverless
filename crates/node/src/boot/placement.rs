@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use oss_transport::actions::migrate::COUNT_ACTION;
+use oss_transport::actions::migrate::{COUNT_ACTION, IDS_ACTION};
 use oss_transport::actions::placement::{HANDED_ACTION, PREPARE_ACTION};
 use oss_transport::server::Handler;
 
@@ -17,9 +17,10 @@ pub(super) struct Slots {
     prepare: Arc<OnceLock<Arc<dyn Handler>>>,
     handed: Arc<OnceLock<Arc<dyn Handler>>>,
     count: Arc<OnceLock<Arc<dyn Handler>>>,
+    ids: Arc<OnceLock<Arc<dyn Handler>>>,
 }
 
-/// Registers `PREPARE_ACTION`, `HANDED_ACTION` and `COUNT_ACTION` with
+/// Registers `PREPARE_ACTION`, `HANDED_ACTION`, `COUNT_ACTION` and `IDS_ACTION` with
 /// empty slots.
 pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots, BootError> {
     let mut slot = |action: &str| {
@@ -34,6 +35,7 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
         prepare: slot(PREPARE_ACTION)?,
         handed: slot(HANDED_ACTION)?,
         count: slot(COUNT_ACTION)?,
+        ids: slot(IDS_ACTION)?,
     })
 }
 
@@ -56,6 +58,12 @@ pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots, node_i
     slots
         .count
         .set(Arc::new(crate::writer::migrate::count::CountHandler::new(
+            Arc::clone(&assembled.role),
+        )))
+        .ok();
+    slots
+        .ids
+        .set(Arc::new(crate::writer::migrate::sweep::IdsHandler::new(
             Arc::clone(&assembled.role),
         )))
         .ok();

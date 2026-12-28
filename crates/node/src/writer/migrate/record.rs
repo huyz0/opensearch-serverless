@@ -84,6 +84,9 @@ pub struct Record {
     /// The node the run runs on, written as the run begins: a resume asks
     /// whether that run still can.
     pub node: Option<String>,
+    /// The ephemeral id of the run node's process, which its lease names:
+    /// a run whose process no lease names any more is not running.
+    pub ephemeral: Option<String>,
     /// The run's generation in its target's seal, written as the run
     /// begins: a resume refuses a run its target sealed (it passed its
     /// cutover) or a later run replaced.
@@ -120,6 +123,10 @@ impl Record {
         if let Some(node) = &self.node {
             out.push_str(",\"node\":");
             write_str(&mut out, node);
+        }
+        if let Some(ephemeral) = &self.ephemeral {
+            out.push_str(",\"node_ephemeral_id\":");
+            write_str(&mut out, ephemeral);
         }
         if let Some(seal) = self.seal {
             out.push_str(&format!(",\"seal_generation\":{seal}"));
@@ -167,6 +174,7 @@ impl Record {
             tail: number("tail").unwrap_or(0),
             started_millis: number("started_millis").unwrap_or(0),
             node: text_of("node"),
+            ephemeral: text_of("node_ephemeral_id"),
             seal: number("seal_generation"),
         })
     }
