@@ -203,11 +203,12 @@ impl Upstream {
             .clone()
     }
 
-    /// One tick of the health check's thread over the live nodes `live`
-    /// (see `watch::Watch::tick`); nothing before the divert is mounted.
-    pub fn health_tick(&self, live: &[&str], now_millis: i64) {
+    /// One tick of the health check over the live nodes' `leases`, on a
+    /// thread of its own (see `watch::Watch::tick`); nothing before the
+    /// divert is mounted.
+    pub fn health_tick(&self, leases: Arc<[oss_format::NodeLease]>, now_millis: i64) {
         if let Some(watch) = self.watch.get() {
-            watch.tick(live, now_millis);
+            watch.tick_apart(leases, now_millis);
         }
     }
 

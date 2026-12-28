@@ -5,6 +5,8 @@ use oss_doc::mapping::json::{Json, parse, write_str};
 
 /// The most names a warning keeps; the count is exact past it.
 pub(crate) const MAX_NAMES: usize = 256;
+/// The most bytes of names a warning keeps, so the register's kinds fit it.
+pub(crate) const NAME_BYTES: usize = 24 << 10;
 /// The most names a warning shows in `_cluster/health`.
 pub(crate) const SHOWN_NAMES: usize = 10;
 /// The most bytes a reason takes, cut past it.
@@ -22,12 +24,22 @@ pub(crate) struct Kind {
 }
 
 impl Kind {
-    /// The kind holding `names`, sorted and kept to [`MAX_NAMES`].
+    /// The kind holding `names`, sorted, the first of them kept up to
+    /// [`MAX_NAMES`] names and [`NAME_BYTES`] bytes.
     pub(crate) fn of(mut names: Vec<String>) -> Self {
         names.sort_unstable();
         names.dedup();
         let count = u64::try_from(names.len()).unwrap_or(u64::MAX);
-        names.truncate(MAX_NAMES);
+        let mut bytes = 0_usize;
+        let kept = names
+            .iter()
+            .take(MAX_NAMES)
+            .take_while(|name| {
+                bytes = bytes.saturating_add(name.len());
+                bytes <= NAME_BYTES
+            })
+            .count();
+        names.truncate(kept);
         Self { count, names }
     }
 

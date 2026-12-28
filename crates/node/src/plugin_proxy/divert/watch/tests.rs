@@ -5,12 +5,24 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU16, AtomicU64};
 
 use oss_blob::{Emulator, S3Op};
+use oss_format::NodeLease;
 
 use super::*;
 
 const NOW: i64 = 1_800_000_000_000;
 
 struct Held(BTreeMap<&'static str, String>);
+
+/// The live leases of `ids`, each naming the route check.
+fn leases(ids: &[&str]) -> Vec<NodeLease> {
+    ids.iter()
+        .map(|id| {
+            let mut lease = NodeLease::new(id, "e", "127.0.0.1:1", NOW + 60_000);
+            lease.caps.stock_route = true;
+            lease
+        })
+        .collect()
+}
 
 impl oss_types::settings::Source for Held {
     fn value(&self, key: &str) -> Option<&str> {
@@ -127,8 +139,13 @@ impl Rig {
         let body: Vec<String> = names
             .iter()
             .map(|n| {
+                let hybrid = if n.starts_with("hy") {
+                    r#","index.routing.allocation.require.oss_storage_hybrid":"true""#
+                } else {
+                    ""
+                };
                 format!(
-                    r#""{n}":{{"settings":{{"index.creation_date":"{}","index.uuid":"u-{n}"}}}}"#,
+                    r#""{n}":{{"settings":{{"index.creation_date":"{}","index.uuid":"u-{n}"{hybrid}}}}}"#,
                     NOW - 7_200_000
                 )
             })
@@ -151,28 +168,36 @@ fn owner_of_two() -> (&'static str, &'static str) {
     if owner == "a" { ("a", "b") } else { ("b", "a") }
 }
 
+fn later() {
+    std::thread::sleep(Duration::from_millis(1_100));
+}
+
 #[test]
 fn only_the_owner_asks_java_and_writes_only_when_the_warnings_change() {
     let rig = rig("1");
     let (mine, other) = owner_of_two();
+    let live = leases(&[mine, other]);
     let (owning, not) = (rig.node(mine), rig.node(other));
     rig.java_holds(&["logs", "stock"]);
     rig.names.0.lock().expect("names").insert("logs".to_owned());
-    not.tick(&[mine, other], NOW);
+    not.tick(&live, NOW);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 0, "not the owner");
     assert_eq!(rig.store.meter().total(), 0, "nothing read or written");
-    owning.tick(&[mine, other], NOW);
+    owning.tick(&live, NOW);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 1);
-    assert_eq!(rig.puts(), 1, "the first warning is written");
-    owning.tick(&[mine, other], NOW);
+    assert_eq!(rig.puts(), 0, "a shadow seen once is not shown yet");
+    owning.tick(&live, NOW);
     assert_eq!(
         rig.java.asked.load(Ordering::SeqCst),
         1,
         "not due within the period"
     );
-    std::thread::sleep(Duration::from_millis(1_100));
-    owning.tick(&[mine, other], NOW + 1_000);
+    later();
+    owning.tick(&live, NOW + 1_000);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.puts(), 1, "seen twice in a row, written");
+    later();
+    owning.tick(&live, NOW + 2_000);
     assert_eq!(rig.puts(), 1, "the same warnings are not written again");
 
     let gets = rig.gets();
@@ -185,11 +210,66 @@ fn only_the_owner_asks_java_and_writes_only_when_the_warnings_change() {
     assert_eq!(rig.gets(), gets + 1, "kept for the period");
 
     rig.names.0.lock().expect("names").clear();
-    std::thread::sleep(Duration::from_millis(1_100));
-    owning.tick(&[mine, other], NOW + 2_000);
+    later();
+    owning.tick(&live, NOW + 3_000);
     assert_eq!(rig.puts(), 2, "the cleared warning is written");
     assert_eq!(owning.warnings(), None, "the owner shows what it wrote");
     assert_eq!(rig.store.meter().count(S3Op::List), 0);
+}
+
+#[test]
+fn only_a_live_unrevoked_node_naming_the_route_check_owns_it() {
+    let rig = rig("1");
+    let node = rig.node("a");
+    rig.java_holds(&["stock"]);
+    // Whichever way rendezvous ranks them, every other lease is out: a
+    // Java or older lease without the capability, a revoked one, one
+    // expired.
+    let mut others = leases(&["java-1", "java-2", "revoked", "expired"]);
+    for lease in &mut others {
+        lease.caps.stock_route = false;
+    }
+    let mut revoked = leases(&["revoked-2"]);
+    revoked[0].revoked = true;
+    let mut expired = leases(&["expired-2"]);
+    expired[0].expires_at_millis = NOW - 1;
+    let mut live = leases(&["a"]);
+    live.extend(others.into_iter().chain(revoked).chain(expired));
+    node.tick(&live, NOW);
+    assert_eq!(rig.java.asked.load(Ordering::SeqCst), 1, "a owns the check");
+    let mut without = leases(&["a"]);
+    without[0].caps.stock_route = false;
+    later();
+    rig.node("a").tick(&without, NOW + 1_000);
+    assert_eq!(
+        rig.java.asked.load(Ordering::SeqCst),
+        1,
+        "no node names the check"
+    );
+}
+
+#[test]
+fn a_placeholder_past_the_bound_setting_is_shown_at_the_first_check() {
+    let rig = rig("1");
+    let node = rig.node("a");
+    rig.java_holds(&["hybrid-old"]);
+    node.tick(&leases(&["a"]), NOW);
+    assert_eq!(node.warnings(), None, "two hours is under the default day");
+    rig.upstream.apply(&Held(BTreeMap::from([
+        ("serverless.stock.upstream", rig.java.origin.clone()),
+        ("serverless.stock.health_check_seconds", "1".to_owned()),
+        (
+            "serverless.stock.placeholder_warn_seconds",
+            "3600".to_owned(),
+        ),
+    ])));
+    later();
+    node.tick(&leases(&["a"]), NOW + 1_000);
+    let shown = node.warnings().expect("warns");
+    assert!(
+        shown.contains(r#""placeholders":{"count":1,"names":["hybrid-old"]}"#),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -197,7 +277,7 @@ fn nothing_is_asked_with_no_upstream_or_the_check_off() {
     let rig = rig("0");
     let node = rig.node("a");
     rig.java_holds(&["logs"]);
-    node.tick(&["a"], NOW);
+    node.tick(&leases(&["a"]), NOW);
     assert_eq!(node.warnings(), None);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 0);
     assert_eq!(rig.store.meter().total(), 0);
@@ -205,7 +285,7 @@ fn nothing_is_asked_with_no_upstream_or_the_check_off() {
         "serverless.stock.health_check_seconds",
         "1".to_owned(),
     )])));
-    node.tick(&["a"], NOW);
+    node.tick(&leases(&["a"]), NOW);
     assert_eq!(node.warnings(), None);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 0, "no upstream");
     assert_eq!(rig.store.meter().total(), 0);
@@ -216,35 +296,78 @@ fn java_failing_twice_in_a_row_is_shown_and_its_recovery_clears_it() {
     let rig = rig("1");
     let node = rig.node("a");
     rig.java.status.store(503, Ordering::SeqCst);
-    node.tick(&["a"], NOW);
+    node.tick(&leases(&["a"]), NOW);
     assert_eq!(rig.puts(), 0, "one failure is not shown");
-    std::thread::sleep(Duration::from_millis(1_100));
-    node.tick(&["a"], NOW + 1_000);
+    later();
+    node.tick(&leases(&["a"]), NOW + 1_000);
     let shown = node.warnings().expect("warns");
     assert!(shown.contains("\"failed\""), "{shown}");
     rig.java.status.store(200, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(1_100));
-    node.tick(&["a"], NOW + 2_000);
+    later();
+    node.tick(&leases(&["a"]), NOW + 2_000);
     assert_eq!(node.warnings(), None);
 }
 
 #[test]
-fn a_new_owner_writes_over_what_another_wrote() {
+fn two_owners_at_once_write_in_turn_over_what_each_read() {
     let rig = rig("1");
     let (first, second) = (rig.node("a"), rig.node("b"));
-    rig.java_holds(&["logs"]);
-    rig.names.0.lock().expect("names").insert("logs".to_owned());
-    first.tick(&["a"], NOW);
-    assert_eq!(rig.puts(), 1);
-    rig.names.0.lock().expect("names").clear();
-    second.tick(&["b"], NOW + 1_000);
-    assert_eq!(
-        rig.puts(),
-        2,
-        "the second owner swaps over the first's register"
-    );
+    rig.java_holds(&["hybrid-old"]);
+    rig.upstream.apply(&Held(BTreeMap::from([
+        ("serverless.stock.upstream", rig.java.origin.clone()),
+        ("serverless.stock.health_check_seconds", "1".to_owned()),
+        ("serverless.stock.placeholder_warn_seconds", "60".to_owned()),
+    ])));
+    // Each read the register absent before the other wrote: the second's
+    // create meets the first's register and writes nothing.
+    first.tick(&leases(&["a"]), NOW);
+    *second.owning.lock().expect("owning") = Some(Owning {
+        known: Some((None, 0)),
+        ..Owning::default()
+    });
+    second.tick(&leases(&["b"]), NOW);
+    assert_eq!(rig.puts(), 2, "the create was tried and refused");
     assert_eq!(
         first.read().expect("reads").0.map(|r| r.owner),
+        Some("a".to_owned())
+    );
+    // A period on it reads the register again and, seeing the same
+    // warnings, leaves it.
+    later();
+    second.tick(&leases(&["b"]), NOW + 1_000);
+    assert_eq!(rig.puts(), 2);
+    rig.java_holds(&[]);
+    later();
+    second.tick(&leases(&["b"]), NOW + 2_000);
+    assert_eq!(
+        rig.puts(),
+        3,
+        "a change is swapped over the first's register"
+    );
+    assert_eq!(
+        second.read().expect("reads").0.map(|r| r.owner),
         Some("b".to_owned())
+    );
+}
+
+#[test]
+fn a_check_runs_apart_and_one_at_a_time() {
+    let rig = Arc::new(rig("1"));
+    let node = Arc::new(rig.node("a"));
+    rig.java_holds(&["logs"]);
+    let live: Arc<[NodeLease]> = leases(&["a"]).into();
+    node.tick_apart(Arc::clone(&live), NOW);
+    node.tick_apart(live, NOW);
+    for _ in 0..100 {
+        if !node.running.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!node.running.load(Ordering::Acquire));
+    assert_eq!(
+        rig.java.asked.load(Ordering::SeqCst),
+        1,
+        "the second waited for none"
     );
 }

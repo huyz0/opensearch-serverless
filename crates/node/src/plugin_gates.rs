@@ -174,7 +174,7 @@ impl PluginGates {
 
     /// What `_cluster/health` shows of a route node's check of the stock
     /// cluster (ADR 0218 section 9); none on a node without every role.
-    #[cfg(feature = "writer")]
+    #[cfg(all(feature = "reader", feature = "writer"))]
     pub(crate) fn stock_warnings(&self) -> Option<crate::health_route::Warnings> {
         #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
         {

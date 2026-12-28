@@ -91,13 +91,10 @@ fn watch_stock(node: &Config, members: &Arc<Membership>) -> Option<Renewal> {
         "stock-health",
         crate::plugin_proxy::divert::watch::TICK,
         move || {
-            let leases = members.current();
-            // ALLOC: one id a live node, once a tick.
-            let live: Vec<&str> = leases.iter().map(|lease| lease.node_id.as_str()).collect();
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-            upstream.health_tick(&live, now);
+            upstream.health_tick(members.current(), now);
         },
     )
     .ok()

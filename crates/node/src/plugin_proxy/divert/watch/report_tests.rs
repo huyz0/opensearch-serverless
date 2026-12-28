@@ -64,3 +64,24 @@ fn warnings_compare_whoever_checked_and_when() {
     assert!(a.same_warnings(&b));
     assert!(!a.same_warnings(&Report::default()));
 }
+
+#[test]
+fn the_longest_names_still_fit_the_register() {
+    let long: Vec<String> = (0..MAX_NAMES + 10)
+        .map(|i| format!("{i:04}{}", "x".repeat(251)))
+        .collect();
+    let report = Report {
+        owner: "route-1".to_owned(),
+        changed_millis: 1,
+        shadowed: Kind::of(long.clone()),
+        placeholders: Kind::of(long),
+        failed: Some("y".repeat(5_000)),
+    };
+    assert_eq!(report.shadowed.count, (MAX_NAMES + 10) as u64);
+    assert!(report.shadowed.names.iter().map(String::len).sum::<usize>() <= NAME_BYTES);
+    assert!(
+        report.to_json().len() <= 64 << 10,
+        "{}",
+        report.to_json().len()
+    );
+}

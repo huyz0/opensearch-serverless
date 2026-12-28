@@ -83,13 +83,13 @@ pub(crate) fn check(
     // indices.
     let mut next = HashMap::with_capacity(settled.uuids.len());
     for index in java {
-        // Dot names are never this cluster's (the divert never sends them).
-        if index.name.starts_with('.') {
-            continue;
-        }
         let age = now_millis.saturating_sub(index.created_millis);
         if index.hybrid && !index.releasing && age > bound_millis {
             found.placeholders.push(index.name.clone());
+        }
+        // Dot names are never this cluster's (the divert never sends them).
+        if index.name.starts_with('.') {
+            continue;
         }
         if settled.uuids.get(&index.name) == Some(&index.uuid) {
             next.insert(index.name.clone(), index.uuid.clone());
@@ -98,9 +98,12 @@ pub(crate) fn check(
         look.pace();
         found.reads = found.reads.saturating_add(1);
         if look.held(&index.name)? {
+            if index.releasing {
+                continue;
+            }
             look.pace();
             found.reads = found.reads.saturating_add(1);
-            if !index.releasing && !look.releasing(&index.name)? {
+            if !look.releasing(&index.name)? {
                 found.shadowed.push(index.name.clone());
             }
         } else if age >= SETTLE_MILLIS {

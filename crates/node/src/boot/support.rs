@@ -299,9 +299,8 @@ pub(crate) fn own_lease(
         env!("CARGO_PKG_VERSION")
     ));
     // A node serves `ebs` indices only where it writes the quorum log.
-    if config.quorum_log.is_some_and(|q| q.writes) {
-        lease.caps = oss_format::Caps::THIS_BUILD;
-    }
+    lease.caps.ebs = config.quorum_log.is_some_and(|q| q.writes);
+    lease.caps.stock_route = crate::role::ROUTES_STOCK;
     lease.set_roles(config.roles.iter().map(|r| (*r).to_owned()));
     lease.set_zone(config.zone.clone());
     lease.node_log = inherited.to_vec();

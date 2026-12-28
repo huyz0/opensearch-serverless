@@ -4,7 +4,7 @@
 //! `GET /_all/_settings/<those settings>` of metadata only.
 
 use oss_doc::mapping::json::{Json, parse};
-use oss_mem::{MemoryBudget, Pool};
+use oss_mem::{MemoryBudget, Pool, Reservation};
 
 /// The most of the answer a check reads: about 30,000 indices.
 pub(crate) const ANSWER_BYTES: usize = 8 << 20;
@@ -35,8 +35,9 @@ pub(crate) struct JavaIndex {
 }
 
 /// The indices the stock cluster at `origin` holds, hidden and closed
-/// included. What reading and parsing the answer takes is reserved from
-/// `budget`'s request-body pool first.
+/// included, with the reservation that holds them. What reading and
+/// parsing the answer takes is reserved from `budget`'s request-body pool
+/// first, and held while the caller keeps the reservation.
 ///
 /// # Errors
 ///
@@ -46,8 +47,8 @@ pub(crate) fn fetch(
     agent: &ureq::Agent,
     origin: &str,
     budget: &MemoryBudget,
-) -> Result<Vec<JavaIndex>, String> {
-    let _held = budget
+) -> Result<(Vec<JavaIndex>, Reservation), String> {
+    let held = budget
         .try_reserve(
             Pool::RequestBodies,
             ANSWER_BYTES.saturating_mul(PARSED_PER_BYTE),
@@ -77,7 +78,7 @@ pub(crate) fn fetch(
         .map_err(|e| {
             format!("the stock cluster's indices, past {ANSWER_BYTES} bytes or cut short: {e}")
         })?;
-    read(&body)
+    Ok((read(&body)?, held))
 }
 
 /// The indices `body`, an answer of `GET /_all/_settings?flat_settings=true`,

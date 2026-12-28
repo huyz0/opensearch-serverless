@@ -40,7 +40,7 @@ pub(crate) const CATALOG_READS: IntSetting = IntSetting::new(
     1,
     100_000,
     Scope::Node,
-    "Catalog registers a node reads a second to learn whether it holds a name a request names; past it a request naming a name not yet known is answered 429.",
+    "Catalog registers a node reads a second to learn whether it holds a name a request names; past it a request naming a name not yet known is answered 429. The node owning the stock cluster health check reads beside it at half this rate.",
 )
 .dynamic();
 
