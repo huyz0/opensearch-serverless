@@ -3,16 +3,16 @@
 //! given, and a halt from outside stops it as its own would.
 
 use oss_stock_coordination::actions::{
-    COMMIT_STATE, FOLLOWER_CHECK, PUBLISH_STATE, REQUEST_PRE_VOTE, START_JOIN,
+    COMMIT_STATE, FOLLOWER_CHECK, JOIN, PUBLISH_STATE, REQUEST_PEERS, REQUEST_PRE_VOTE, START_JOIN,
 };
 use oss_stock_coordination::state::Accepted;
 use oss_stock_coordination::wire::{
-    Join, PublishWithJoinResponse, RejectionKind, StartJoinRequest, decode, encode,
+    Join, PeersResponse, PublishWithJoinResponse, RejectionKind, StartJoinRequest, decode, encode,
 };
 use oss_stock_coordination::{Effect, Mode};
 use oss_transport::stream::TaskId;
 
-use crate::follower::{ask, effects, follower, node, publish_body, state};
+use crate::follower::{ask, effects, follower, node, publish_body, sends, state};
 
 fn accepted(term: i64, version: i64) -> Accepted {
     Accepted {
@@ -192,4 +192,26 @@ fn a_hand_back_with_no_vote_keeps_the_followers_own() {
         Some((2, "m1-id".to_owned())),
         "the vote for m1 still rides on the publish answer"
     );
+}
+
+#[test]
+fn a_suspended_follower_joins_no_manager_it_finds() {
+    let mut f = follower();
+    let m1 = node("m1", 1, true);
+    effects(&mut f);
+    f.suspend();
+    f.connected(1, &m1.address, m1.clone());
+    let peers = sends(&effects(&mut f), REQUEST_PEERS);
+    let answer = PeersResponse {
+        cluster_manager: Some(m1.clone()),
+        known_peers: Vec::new(),
+        term: 4,
+    };
+    let body = encode(1 << 20, |o| answer.write(o)).unwrap();
+    f.answered(2, peers[0].0, Ok(&body));
+    assert!(
+        sends(&effects(&mut f), JOIN).is_empty(),
+        "the stand holds the term"
+    );
+    assert_eq!(f.current_term(), 0);
 }
