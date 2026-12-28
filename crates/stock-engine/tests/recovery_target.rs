@@ -357,12 +357,14 @@ fn the_kept_files_must_be_the_sources() {
     }
     let refused = target.clean_files(&other, 9);
     assert!(
-        matches!(&refused, Err(EngineError::Corrupted(m)) if m.contains("_0.cfe")),
+        matches!(&refused, Err(EngineError::Recovery(m)) if m.contains("_0.cfe")),
         "{refused:?}"
     );
+    // Java's IllegalStateException: no file is corrupt, so the copy is not
+    // wiped; the next recovery compares it again.
     assert!(
-        target_dir.list_all().expect("lists").is_empty(),
-        "a corrupt copy is not kept"
+        !target_dir.list_all().expect("lists").is_empty(),
+        "a mismatched copy is kept"
     );
 }
 
@@ -438,4 +440,30 @@ fn index(shard: &mut LocalShard<'_>, seq_no: i64) {
             auto_generated_id_timestamp: -1,
         })
         .expect("applies");
+}
+
+#[test]
+fn operations_wait_for_the_files_to_be_cleaned() {
+    let tmp = TempDir::new("recovery-prepare-early");
+    let (source_dir, _) = java_written(&tmp);
+    let md = last_commit_metadata(&source_dir)
+        .expect("reads")
+        .expect("a commit");
+    let target_dir = ByteBuffersDirectory::new();
+    let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
+    let mut target = RecoveryTarget::new(
+        &target_dir,
+        disk,
+        mapping(),
+        1,
+        Box::new(|| 0),
+        "p",
+        1 << 20,
+    );
+    send_files(&mut target, &source_dir, &md, 4096).expect("files land");
+    let early = target.prepare_for_translog();
+    assert!(
+        matches!(&early, Err(EngineError::Recovery(m)) if m.contains("not cleaned")),
+        "{early:?}"
+    );
 }

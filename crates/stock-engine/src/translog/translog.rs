@@ -89,26 +89,24 @@ impl Translog {
 
     /// Removes the translog `disk` holds, if any, before
     /// [`Translog::create_empty`] makes a new one there (`IOUtils.rm` of the
-    /// translog directory in `createEmptyTranslog`): every generation the
-    /// checkpoint names, then the checkpoint, so a crash part way leaves
-    /// either the old translog's checkpoint or none. The first generation's
-    /// files go too, which the new translog creates again.
+    /// translog directory in `createEmptyTranslog`): every `translog*` file,
+    /// read or not, so a damaged translog is no obstacle. The checkpoint goes
+    /// last, so a crash part way leaves either it or no translog.
     ///
     /// # Errors
     ///
-    /// [`TranslogError::Io`] when the disk fails; a damaged checkpoint.
+    /// [`TranslogError::Io`] when the disk fails.
     pub fn remove(disk: &dyn TranslogDisk) -> Result<(), TranslogError> {
-        if disk.exists(CHECKPOINT_FILE_NAME)? {
-            let checkpoint = super::recovery::read_checkpoint(disk)?;
-            let first = checkpoint.min_translog_generation.max(1);
-            for generation in first..=checkpoint.generation {
-                disk.remove(&super::generation_file_name(generation))?;
-                disk.remove(&super::checkpoint_file_name(generation))?;
-            }
-            disk.remove(CHECKPOINT_FILE_NAME)?;
+        // LIST: the shard's local translog directory, once per file-based
+        // recovery; no object store behind it.
+        let names = disk.list()?;
+        for name in names
+            .iter()
+            .filter(|n| n.starts_with("translog") && n.as_str() != CHECKPOINT_FILE_NAME)
+        {
+            disk.remove(name)?;
         }
-        disk.remove(&super::generation_file_name(1))?;
-        disk.remove(&super::checkpoint_file_name(1))?;
+        disk.remove(CHECKPOINT_FILE_NAME)?;
         disk.sync_dir()?;
         Ok(())
     }

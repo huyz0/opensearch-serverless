@@ -88,45 +88,40 @@ impl LocalShard<'_> {
             .map_or(safe, |from| safe.min(from.saturating_sub(1)))
     }
 
-    /// Whether the translog holds every operation from `from_seq_no` to the
-    /// highest sequence number (`hasCompleteHistoryOperations`).
+    /// How many distinct sequence numbers the translog holds from
+    /// `from_seq_no` to the highest (`countNumberOfHistoryOperations`), and
+    /// whether that is every one of them (`hasCompleteHistoryOperations`).
+    /// One pass; the snapshot already reads each sequence number once.
     ///
     /// # Errors
     ///
     /// The translog failing, which fails the shard.
-    pub fn has_complete_history(&mut self, from_seq_no: i64) -> Result<bool, EngineError> {
+    pub fn history_from(&mut self, from_seq_no: i64) -> Result<(i32, bool), EngineError> {
         let max = self.tracker.max_seq_no();
         if from_seq_no > max {
-            return Ok(true);
+            return Ok((0, true));
         }
-        if from_seq_no < 0 {
-            return Ok(false);
-        }
-        let span = usize::try_from(max.saturating_sub(from_seq_no).saturating_add(1))
-            .unwrap_or(usize::MAX);
-        // ALLOC: one bit an operation from `from_seq_no` to the max, once a
-        // recovery's start.
-        let mut seen = vec![0u64; span.div_ceil(64)];
-        let mut missing = span;
-        let mut snapshot = self.translog_snapshot(from_seq_no, max)?;
+        let from = from_seq_no.max(0);
+        let mut snapshot = self.translog_snapshot(from, max)?;
+        let mut count: i64 = 0;
         loop {
-            let next = snapshot.next();
-            let op = match next {
-                Ok(Some(op)) => op,
+            match snapshot.next() {
+                Ok(Some(_)) => count = count.saturating_add(1),
                 Ok(None) => break,
                 Err(e) => return Err(self.fail(e.into())),
-            };
-            let Ok(at) = usize::try_from(op.seq_no().saturating_sub(from_seq_no)) else {
-                continue;
-            };
-            let (word, bit) = (at / 64, at % 64);
-            if let Some(w) = seen.get_mut(word)
-                && *w & (1u64 << bit) == 0
-            {
-                *w |= 1u64 << bit;
-                missing = missing.saturating_sub(1);
             }
         }
-        Ok(missing == 0)
+        let complete = from_seq_no >= 0 && count == max.saturating_sub(from).saturating_add(1);
+        Ok((i32::try_from(count).unwrap_or(i32::MAX), complete))
+    }
+
+    /// Whether the translog holds every operation from `from_seq_no` to the
+    /// highest sequence number.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalShard::history_from`].
+    pub fn has_complete_history(&mut self, from_seq_no: i64) -> Result<bool, EngineError> {
+        self.history_from(from_seq_no).map(|(_, complete)| complete)
     }
 }

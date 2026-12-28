@@ -21,15 +21,16 @@ Not in this slice: the transport handlers, the recovery settings' plumbing, thro
 - AC-1: `metadata` over a shard directory stock 3.10.0 wrote equals what Java's `Store.MetadataSnapshot.loadMetadata` gives for it, file by file (name, length, checksum, written by, hash), plus user data and document count.
 - AC-2: `recovery_diff` puts every file of a segment or of the commit in different when one of its group differs, and in missing those the target lacks (the cases of `StoreTests.testRecoveryDiff`).
 - AC-3: A shard's files sent through `MultiFileWriter` in chunks, out of order within the window, end byte-identical; a chunk that breaks the announced length or checksum is refused with the file named, and no temporary file is left after a refusal, a cancel or a drop.
-- AC-4: A file-based recovery into an empty target, of a shard stock 3.10.0 wrote with operations in its translog above the commit, ends with a target that holds the same live documents and checkpoints, whose commit names a new translog, and which Java's Lucene opens clean.
+- AC-4: A file-based recovery into an empty target, of a shard stock 3.10.0 wrote with operations in its translog above the commit, ends with a target that holds the same live documents and checkpoints, whose commit names a new translog, and whose segment files are the source's own bytes (the only Rust-written file is `segments_N`, which Java opens per the local engine's AC-4).
 - AC-5: The starting sequence number replays the local translog only up to the persisted global checkpoint, and is unassigned for an empty directory, a missing translog or a commit with no safe point.
 - AC-6: A Rust source and a Rust target, with the caller moving messages in memory, finish file based (empty target, target with another history) and sequence-number based (target behind by operations the source's translog holds), with writes on the source while operations are sent: both end with the same live documents and the target's local checkpoint at the source's highest sequence number; the sequence-number based one sends no file.
-- AC-7: Chunks in flight never exceed the limit, each is at most the chunk size, and operation batches are bounded in bytes; a cancel at any step releases the source's commit hold and leaves the target with no temporary file.
+- AC-7: Chunks in flight never exceed the limit, each is at most the chunk size, and operation batches are bounded in bytes; a cancel at any step (start, files, cleaned, operations; file based and sequence-number based) releases the source's commit and history holds and leaves the target with no temporary file.
+- AC-8: The operation step ends when the last batch closes on the size limit or nothing is left to send (one batch is always sent), and is refused when the operations sent do not cover the range from the starting sequence number to the highest one sampled.
 
 ## Test plan
 
-- AC-1: `tests/recovery_metadata.rs` against `tests/fixtures/engine/java-written` and `store-metadata.txt`, printed by `StoreMetadata.java` (recipe in the fixture README).
+- AC-1: `tests/recovery_target.rs` against `tests/fixtures/engine/java-written` and `store-metadata.txt`, printed by `StoreMetadata.java` (recipe in the fixture README).
 - AC-2: `recovery/metadata/tests.rs`, named after the Java cases.
 - AC-3, AC-5: `recovery/files/tests.rs`, `tests/recovery_target.rs`.
-- AC-4: `tests/recovery_target.rs`; Java's open by `record.py`'s dump of the recovered directory at recording.
-- AC-6, AC-7: `tests/recovery_sim.rs`.
+- AC-4: `tests/recovery_target.rs`.
+- AC-6, AC-7, AC-8: `tests/recovery_sim.rs`, `tests/recovery_cancel.rs`.

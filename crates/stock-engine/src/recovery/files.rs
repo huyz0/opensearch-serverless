@@ -135,7 +135,13 @@ impl<'d> MultiFileWriter<'d> {
                 md.name
             )));
         };
-        if position < file.position || file.pending.contains_key(&position) {
+        let end = position.saturating_add(content.len() as u64);
+        let before = file.pending.range(..=position).next_back();
+        let after = file.pending.range(position..).next();
+        let overlaps = before
+            .is_some_and(|(p, (b, _))| p.saturating_add(b.len() as u64) > position)
+            || after.is_some_and(|(p, _)| *p < end);
+        if position < file.position || overlaps {
             return Err(EngineError::Recovery(format!(
                 "chunk at {position} of [{}] overlaps one already written",
                 md.name
@@ -179,6 +185,11 @@ impl<'d> MultiFileWriter<'d> {
             self.dir.sync(&[temp]).map_err(engine)?;
         }
         Ok(())
+    }
+
+    /// Whether any chunk came.
+    pub fn started(&self) -> bool {
+        !self.temp_names.is_empty() || self.renamed
     }
 
     /// Every file announced finished: none is part way.
@@ -261,6 +272,11 @@ impl FileWriter {
     fn verify(&self) -> Result<(), EngineError> {
         let name = &self.md.name;
         let length = u64::try_from(self.md.length).unwrap_or(0);
+        if length < 16 {
+            return Err(EngineError::Corrupted(format!(
+                "[{name}] is announced {length} bytes, shorter than its footer (resource={name})"
+            )));
+        }
         if self.position != length || self.footer.len() != 8 {
             return Err(EngineError::Corrupted(format!(
                 "verification failed (hardware problem?) : expected=[{}] actual=[{}] footer=[?] writtenLength={} expectedLength={length} (resource={name})",

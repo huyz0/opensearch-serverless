@@ -64,6 +64,10 @@ impl TranslogDisk for FaultDisk {
     fn exists(&self, name: &str) -> io::Result<bool> {
         self.inner.exists(name)
     }
+    fn list(&self) -> io::Result<Vec<String>> {
+        // LIST: passes the local test disk's listing on.
+        self.inner.list()
+    }
     fn remove(&self, name: &str) -> io::Result<bool> {
         self.spend()?;
         self.inner.remove(name)

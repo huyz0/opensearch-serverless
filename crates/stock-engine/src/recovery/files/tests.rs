@@ -168,3 +168,32 @@ fn nothing_is_taken_after_the_rename() {
     let twice = MultiFileWriter::new(&dir, "recovery.r6.", 0).temp_name("_0.si");
     assert_eq!(twice, "recovery.r6._0.si");
 }
+
+#[test]
+fn a_waiting_chunk_that_overlaps_another_is_refused() {
+    let dir = ByteBuffersDirectory::new();
+    let a = lucene_file(&[1u8; 1000]);
+    let md = announced("_0.cfs", &a);
+    let mut writer = MultiFileWriter::new(&dir, "recovery.r5.", 1 << 20);
+    writer
+        .write_chunk(&md, 300, a[300..600].to_vec(), false)
+        .expect("waits");
+    let into = writer.write_chunk(&md, 500, a[500..700].to_vec(), false);
+    assert!(matches!(into, Err(EngineError::Recovery(m)) if m.contains("overlaps")));
+    let over = writer.write_chunk(&md, 100, a[100..400].to_vec(), false);
+    assert!(matches!(over, Err(EngineError::Recovery(m)) if m.contains("overlaps")));
+    writer
+        .write_chunk(&md, 600, a[600..700].to_vec(), false)
+        .expect("next to it");
+}
+
+#[test]
+fn a_file_shorter_than_its_footer_is_refused() {
+    let dir = ByteBuffersDirectory::new();
+    let md = announced("_0.si", &[0u8; 8]);
+    let mut writer = MultiFileWriter::new(&dir, "recovery.r6.", 1 << 20);
+    let refused = writer.write_chunk(&md, 0, vec![0u8; 8], true);
+    assert!(
+        matches!(refused, Err(EngineError::Corrupted(m)) if m.contains("shorter than its footer"))
+    );
+}

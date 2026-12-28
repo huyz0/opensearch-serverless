@@ -256,6 +256,11 @@ impl<'d> RecoveryTarget<'d> {
         if !matches!(self.stage, Stage::Files | Stage::Cleaned) {
             return Err(self.order("prepare_translog"));
         }
+        if self.stage == Stage::Files && self.files.started() {
+            return Err(EngineError::Recovery(
+                "prepare_translog after files were sent but not cleaned".to_owned(),
+            ));
+        }
         if !self.files.all_finished() {
             return Err(EngineError::Recovery(
                 "prepare_translog with files part way".to_owned(),
@@ -382,7 +387,7 @@ fn verify_after_cleanup(
         .map(|f| f.name.as_str())
         .collect();
     if !missing.is_empty() {
-        return Err(EngineError::Corrupted(format!(
+        return Err(EngineError::Recovery(format!(
             "Files are missing on the recovery target: {missing:?}"
         )));
     }
@@ -390,7 +395,7 @@ fn verify_after_cleanup(
         if let Some(mine) = local.files.iter().find(|l| l.name == remote.name)
             && !is_same(mine, remote)
         {
-            return Err(EngineError::Corrupted(format!(
+            return Err(EngineError::Recovery(format!(
                 "local version: {} ({} bytes, checksum {}) is different from remote version after recovery: {} bytes, checksum {}",
                 mine.name, mine.length, mine.checksum, remote.length, remote.checksum
             )));

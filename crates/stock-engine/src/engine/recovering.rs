@@ -65,4 +65,15 @@ impl LocalShard<'_> {
         let snapshot = self.translog.snapshot(from_seq_no, to_seq_no, false);
         snapshot.map_err(|e| self.fail(e.into()))
     }
+
+    /// Fails the shard when `error` says its files are corrupt (a recovery
+    /// source read them, `failShard` on a `CorruptIndexException`); answers
+    /// `error` either way.
+    pub fn fail_if_corrupted(&mut self, error: EngineError) -> EngineError {
+        if matches!(error, EngineError::Corrupted(_)) {
+            self.fail(error)
+        } else {
+            error
+        }
+    }
 }

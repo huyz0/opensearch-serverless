@@ -29,13 +29,13 @@ use lucene_store::Directory;
 use lucene_store::directory::Input;
 use oss_stock_wire::gateway::store::{MetadataSnapshot, StoreFileMetadata};
 
-use super::messages::{
-    FileChunk, FilesInfo, OpsBatch, SourceLimits, SourceResult, TargetLease, TargetStart,
-};
+use super::messages::{FileChunk, FilesInfo, SourceLimits, SourceResult, TargetLease, TargetStart};
 use super::metadata::{metadata_of, recovery_diff};
 use crate::engine::{EngineError, HeldCommit, LocalShard};
-use crate::seqno::UNASSIGNED_SEQ_NO;
-use crate::translog::{Operation, Snapshot};
+use crate::seqno::{LocalCheckpointTracker, UNASSIGNED_SEQ_NO};
+use crate::translog::Snapshot;
+
+mod ops;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -44,7 +44,9 @@ enum Stage {
     Sent,
 }
 
-/// The primary's side of one peer recovery.
+/// The primary's side of one peer recovery. Every error is followed by
+/// [`RecoverySource::cancel`], so the shard gets back what it held.
+#[must_use = "a recovery source holds a commit and translog history until finished or cancelled"]
 pub struct RecoverySource {
     starting_seq_no: i64,
     commit: Option<HeldCommit>,
@@ -64,6 +66,10 @@ pub struct RecoverySource {
     ending_seq_no: i64,
     snapshot: Option<Snapshot>,
     snapshot_done: bool,
+    phase_started: bool,
+    batches_sent: usize,
+    required: Option<LocalCheckpointTracker>,
+    max_seq_no_of_updates_or_deletes: i64,
     max_seen_auto_id_timestamp: i64,
     batches_in_flight: usize,
     sent_ops: i32,
@@ -128,6 +134,10 @@ impl RecoverySource {
             ending_seq_no: UNASSIGNED_SEQ_NO,
             snapshot: None,
             snapshot_done: false,
+            phase_started: false,
+            batches_sent: 0,
+            required: None,
+            max_seq_no_of_updates_or_deletes: UNASSIGNED_SEQ_NO,
             max_seen_auto_id_timestamp: -1,
             batches_in_flight: 0,
             sent_ops: 0,
@@ -147,13 +157,13 @@ impl RecoverySource {
             // Held before the check, so nothing checked is trimmed after.
             shard.acquire_history(target.starting_seq_no);
             source.history = Some(target.starting_seq_no);
-            match shard.has_complete_history(target.starting_seq_no) {
-                Ok(true) => {
-                    source.total_translog_ops = count_ops(shard, target.starting_seq_no)?;
+            match shard.history_from(target.starting_seq_no) {
+                Ok((count, true)) => {
+                    source.total_translog_ops = count;
                     source.stage = Stage::Ops;
                     return Ok(source);
                 }
-                Ok(false) => source.release_history(shard),
+                Ok((_, false)) => source.release_history(shard),
                 Err(e) => {
                     source.cancel(shard);
                     return Err(e);
@@ -179,7 +189,7 @@ impl RecoverySource {
         self.history = Some(self.starting_seq_no);
         let segments_file = commit.segments_file.clone();
         self.commit = Some(commit);
-        let md = metadata_of(dir, &segments_file)?;
+        let md = metadata_of(dir, &segments_file).map_err(|e| shard.fail_if_corrupted(e))?;
         let diff = recovery_diff(&md, target);
         for f in &diff.identical {
             self.info.existing_names.push(f.name.clone());
@@ -194,7 +204,7 @@ impl RecoverySource {
         }
         self.to_send = diff.different.into_iter().chain(diff.missing).collect();
         self.source_metadata = Some(md);
-        self.total_translog_ops = count_ops(shard, self.starting_seq_no)?;
+        self.total_translog_ops = shard.history_from(self.starting_seq_no)?.0;
         Ok(())
     }
 
@@ -234,8 +244,13 @@ impl RecoverySource {
     /// A file of the held commit not reading.
     pub fn next_file_chunk(
         &mut self,
+        shard: &mut LocalShard<'_>,
         dir: &dyn Directory,
     ) -> Result<Option<FileChunk>, EngineError> {
+        self.read_chunk(dir).map_err(|e| shard.fail_if_corrupted(e))
+    }
+
+    fn read_chunk(&mut self, dir: &dyn Directory) -> Result<Option<FileChunk>, EngineError> {
         if self.stage != Stage::Files
             || self.chunks_in_flight >= self.limits.max_concurrent_file_chunks
         {
@@ -295,109 +310,6 @@ impl RecoverySource {
         self.file >= self.to_send.len() && self.chunks_in_flight == 0
     }
 
-    /// The operation step's start, once tracking of the target began: samples the
-    /// highest sequence number (operations above it reach the target as
-    /// live replication), opens the translog from the starting number,
-    /// and gives back the commit and the history hold (the snapshot keeps
-    /// its files).
-    ///
-    /// # Errors
-    ///
-    /// Files not all sent, or the translog failing.
-    pub fn start_phase2(&mut self, shard: &mut LocalShard<'_>) -> Result<(), EngineError> {
-        if !matches!(self.stage, Stage::Files | Stage::Ops)
-            || (self.stage == Stage::Files && !self.files_sent())
-        {
-            return Err(EngineError::Recovery(
-                "operations before the files are sent".to_owned(),
-            ));
-        }
-        self.ending_seq_no = shard.seq_no_stats().max_seq_no;
-        self.max_seen_auto_id_timestamp = shard.max_unsafe_auto_id_timestamp();
-        self.snapshot = Some(shard.translog_snapshot(self.starting_seq_no.max(0), i64::MAX)?);
-        self.release_commit(shard)?;
-        self.release_history(shard);
-        self.stage = Stage::Ops;
-        Ok(())
-    }
-
-    /// The next batch of operations, or `None` when the in-flight limit is
-    /// reached or every operation is sent. A batch closes once its
-    /// operations pass the chunk size.
-    ///
-    /// # Errors
-    ///
-    /// Before [`RecoverySource::start_phase2`], or the translog failing.
-    pub fn next_ops(&mut self) -> Result<Option<OpsBatch>, EngineError> {
-        if self.stage != Stage::Ops
-            || self.snapshot_done
-            || self.batches_in_flight >= self.limits.max_concurrent_operations
-        {
-            return Ok(None);
-        }
-        let Some(snapshot) = self.snapshot.as_mut() else {
-            return Err(EngineError::Recovery(
-                "operations before their step started".to_owned(),
-            ));
-        };
-        let mut operations = Vec::new();
-        let mut bytes = 0usize;
-        loop {
-            let Some(op) = snapshot.next()? else {
-                self.snapshot_done = true;
-                break;
-            };
-            let seq_no = op.seq_no();
-            if seq_no < self.starting_seq_no || seq_no > self.ending_seq_no {
-                continue;
-            }
-            bytes = bytes.saturating_add(estimate_size(&op));
-            // ALLOC: one batch, closed once past the chunk size.
-            operations.push(op);
-            if bytes >= self.limits.chunk_size {
-                break;
-            }
-        }
-        if operations.is_empty() && self.snapshot_done && self.sent_ops > 0 {
-            return Ok(None);
-        }
-        self.sent_ops = self
-            .sent_ops
-            .saturating_add(i32::try_from(operations.len()).unwrap_or(i32::MAX));
-        self.batches_in_flight = self.batches_in_flight.saturating_add(1);
-        Ok(Some(OpsBatch {
-            operations,
-            total_operations: self.total_translog_ops,
-            max_seen_auto_id_timestamp: self.max_seen_auto_id_timestamp,
-        }))
-    }
-
-    /// A batch acknowledged with the target's local checkpoint.
-    pub fn ops_done(&mut self, target_local_checkpoint: i64) {
-        self.batches_in_flight = self.batches_in_flight.saturating_sub(1);
-        self.target_local_checkpoint = self.target_local_checkpoint.max(target_local_checkpoint);
-        if self.snapshot_done && self.batches_in_flight == 0 {
-            self.stage = Stage::Sent;
-        }
-    }
-
-    /// Every operation sent and acknowledged: the target is ready to be
-    /// marked in sync at [`RecoverySource::target_local_checkpoint`] and
-    /// finalized.
-    pub fn ops_sent(&self) -> bool {
-        self.stage == Stage::Sent
-    }
-
-    /// The target's local checkpoint after the operation step.
-    pub fn target_local_checkpoint(&self) -> i64 {
-        self.target_local_checkpoint
-    }
-
-    /// `finalize`'s `trim_above_seq_no`: one below the starting number.
-    pub fn trim_above_seq_no(&self) -> i64 {
-        self.starting_seq_no.saturating_sub(1)
-    }
-
     /// The recovery's answer, once `finalize` is acknowledged; gives back
     /// anything still held.
     ///
@@ -411,8 +323,8 @@ impl RecoverySource {
                 "finished before every operation was sent".to_owned(),
             ));
         }
-        self.release_commit(shard)?;
         self.release_history(shard);
+        self.release_commit(shard)?;
         Ok(SourceResult {
             files: std::mem::take(&mut self.info),
             total_size: self.total_size,
@@ -421,7 +333,8 @@ impl RecoverySource {
         })
     }
 
-    /// Stops the recovery and gives back what it held.
+    /// Stops the recovery and gives back what it held; once an error came,
+    /// the only call left.
     pub fn cancel(mut self, shard: &mut LocalShard<'_>) {
         let _ = self.release_commit(shard);
         self.release_history(shard);
@@ -438,34 +351,5 @@ impl RecoverySource {
         if let Some(from) = self.history.take() {
             shard.release_history(from);
         }
-    }
-}
-
-/// `countNumberOfHistoryOperations` over the translog: operations from
-/// `from_seq_no` on, each sequence number once.
-fn count_ops(shard: &mut LocalShard<'_>, from_seq_no: i64) -> Result<i32, EngineError> {
-    let max = shard.seq_no_stats().max_seq_no;
-    if from_seq_no > max {
-        return Ok(0);
-    }
-    let mut snapshot = shard.translog_snapshot(from_seq_no.max(0), max)?;
-    let mut count = 0i32;
-    while snapshot.next()?.is_some() {
-        count = count.saturating_add(1);
-    }
-    Ok(count)
-}
-
-/// `Translog.Operation.estimateSize`'s order: the operation's variable
-/// parts plus a fixed header.
-fn estimate_size(op: &Operation) -> usize {
-    const HEADER: usize = 4 * 8 + 16;
-    match op {
-        Operation::Index(i) => HEADER
-            .saturating_add(i.id.len().saturating_mul(2))
-            .saturating_add(i.source.len())
-            .saturating_add(i.routing.as_ref().map_or(0, |r| r.len().saturating_mul(2))),
-        Operation::Delete(d) => HEADER.saturating_add(d.id.len().saturating_mul(2)),
-        Operation::NoOp(n) => HEADER.saturating_add(n.reason.len().saturating_mul(2)),
     }
 }

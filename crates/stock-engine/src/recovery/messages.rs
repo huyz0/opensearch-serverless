@@ -86,6 +86,10 @@ pub struct OpsBatch {
     pub total_operations: i32,
     /// The primary's auto-generated id timestamp.
     pub max_seen_auto_id_timestamp: i64,
+    /// The highest sequence number of an update or delete on the primary
+    /// (`maxSeqNoOfUpdatesOrDeletes`): a Java replica indexes an operation
+    /// above it as an append.
+    pub max_seq_no_of_updates_or_deletes: i64,
 }
 
 /// What a recovery did, for the start request's answer (`RecoveryResponse`).
