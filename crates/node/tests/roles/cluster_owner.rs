@@ -3,6 +3,7 @@
 #![cfg(feature = "writer")]
 
 mod get;
+mod migration;
 mod not_sent;
 mod partitions;
 mod refresh;
@@ -119,6 +120,7 @@ fn op(kind: Kind, create: bool, source: &[u8]) -> Op {
             expect: Expect::default(),
             pipeline: None,
             require_alias: false,
+            migration: None,
         },
         source: source.to_vec(),
     }

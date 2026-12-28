@@ -9,7 +9,7 @@ use oss_blob::{BlobStore, Emulator};
 use oss_format::{NodeLogEpoch, ShardKey};
 use oss_node::bulk_handler::BulkHandler;
 use oss_node::writer::{Routes, WriterRole};
-use oss_transport::actions::write::{BulkOperation, BulkRequest, BulkResponse};
+use oss_transport::actions::write::{BulkOperation, BulkRequest, BulkResponse, Versioned};
 use oss_transport::exception::RemoteException;
 use oss_transport::frame::VariableHeader;
 use oss_transport::server::{Handler, Request};
@@ -288,4 +288,159 @@ fn an_owner_refuses_the_items_a_write_block_stops() {
     assert!(failure.contains("blocked by: [FORBIDDEN/8/"), "{failure}");
     role.refresh(&info(), 0).expect("refreshes");
     assert!(role.get(&info(), 0, "a", true).expect("reads").is_none());
+}
+
+/// docs/specs/index-migration AC-6: a forwarded migration bulk keeps its
+/// versions, and its target refuses it once its run is sealed.
+#[test]
+fn a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed() {
+    use oss_node::writer::migrate::seal;
+    let (handler, role) = handler();
+    let seals = Arc::new(Emulator::new(1 << 20, 3));
+    assert!(role.set_migration_seals(Arc::clone(&seals) as Arc<dyn BlobStore>, "base/".into()));
+    assert!(!role.set_migration_seals(Arc::clone(&seals) as Arc<dyn BlobStore>, "base/".into()));
+    let requests = || seals.meter().total();
+    let before = requests();
+    let run = seal::begin(&*seals, "base/", "docs-uuid").expect("starts");
+    oss_testkit::budget::check(
+        "migration.seal.start.requests",
+        requests() - before,
+        "a start's seal",
+    );
+    let versioned = |version: i64| BulkOperation {
+        version: Some(Versioned::ExternalGte(version)),
+        ..op("a", r#"{"n":1}"#)
+    };
+    let migrated = |version: i64, generation: u64| BulkRequest {
+        migration: Some(generation),
+        ..request(0, vec![versioned(version)])
+    };
+    let before = requests();
+    let first = send(&handler, &migrated(10, run)).expect("answered");
+    oss_testkit::budget::check(
+        "migration.seal.bulk.requests",
+        requests() - before,
+        "the holder's read of an open run's seal",
+    );
+    assert!(first.outcomes[0].created, "{:?}", first.outcomes[0]);
+    assert_eq!(
+        first.outcomes[0].version, 10,
+        "the sender's version, not the engine's"
+    );
+    let older = send(&handler, &migrated(5, run)).expect("answered");
+    assert!(
+        older.outcomes[0].conflict,
+        "an older external_gte version loses: {:?}",
+        older.outcomes[0]
+    );
+    let equal = send(&handler, &migrated(10, run)).expect("answered");
+    assert!(
+        equal.outcomes[0].failure.is_none(),
+        "{:?}",
+        equal.outcomes[0]
+    );
+
+    // A later run seals this one: its bulks are refused, and not as a
+    // version conflict its sender would count superseded.
+    let later = seal::begin(&*seals, "base/", "docs-uuid").expect("starts");
+    assert!(later > run);
+    let stale = send(&handler, &migrated(11, run)).expect("answered");
+    let before = requests();
+    let again = send(&handler, &migrated(11, run)).expect("answered");
+    assert!(again.outcomes[0].failure.is_some());
+    oss_testkit::budget::check(
+        "migration.seal.sealed_bulk.requests",
+        requests() - before,
+        "a run the holder saw sealed is refused unread",
+    );
+    let refused = &stale.outcomes[0];
+    assert!(!refused.conflict && !refused.retryable, "{refused:?}");
+    assert!(
+        refused
+            .failure
+            .as_deref()
+            .is_some_and(|r| r.contains("sealed")),
+        "{refused:?}"
+    );
+    let open = send(&handler, &migrated(11, later)).expect("answered");
+    assert_eq!(open.outcomes[0].version, 11, "{:?}", open.outcomes[0]);
+    let before = requests();
+    assert!(seal::close(&*seals, ("base/", "docs-uuid"), later, None).expect("seals"));
+    oss_testkit::budget::check(
+        "migration.seal.cutover.requests",
+        requests() - before,
+        "a cutover's seal",
+    );
+    let after = send(&handler, &migrated(12, later)).expect("answered");
+    assert!(after.outcomes[0].failure.is_some(), "sealed at its cutover");
+
+    // A client's bulk carries no run: no seal stops it, and its external
+    // version travels too.
+    let client = send(
+        &handler,
+        &request(
+            0,
+            vec![BulkOperation {
+                version: Some(Versioned::External(20)),
+                ..op("a", r#"{"n":2}"#)
+            }],
+        ),
+    )
+    .expect("answered");
+    assert_eq!(client.outcomes[0].version, 20, "{:?}", client.outcomes[0]);
+}
+
+/// docs/specs/index-migration AC-6: a migration group reads its seal under
+/// the shard's lock, so a client write to the shard waits for it: once the
+/// cutover sealed the run, no group of it that read the seal open can land
+/// after a client write.
+#[test]
+fn a_client_write_waits_for_a_migration_group_reading_its_seal() {
+    use oss_blob::S3Op;
+    use oss_blob::emulator::hold::Release;
+    use oss_node::writer::migrate::seal;
+    use std::sync::mpsc;
+    let (handler, role) = handler();
+    let handler = Arc::new(handler);
+    let seals = Arc::new(Emulator::new(1 << 20, 3));
+    assert!(role.set_migration_seals(Arc::clone(&seals) as Arc<dyn BlobStore>, "base/".into()));
+    let run = seal::begin(&*seals, "base/", "docs-uuid").expect("starts");
+    let held = seals.hold_next(S3Op::Get, 1);
+    let migrated = BulkRequest {
+        migration: Some(run),
+        ..request(
+            0,
+            vec![BulkOperation {
+                version: Some(Versioned::ExternalGte(10)),
+                ..op("a", r#"{"n":1}"#)
+            }],
+        )
+    };
+    let (sent, migration) = mpsc::sync_channel(1);
+    let h = Arc::clone(&handler);
+    let a = std::thread::spawn(move || sent.send(send(&h, &migrated)).expect("sends"));
+    assert!(
+        held[0].wait_arrived(Duration::from_secs(5)),
+        "the group reads its seal"
+    );
+    let (sent, client) = mpsc::sync_channel(1);
+    let h = Arc::clone(&handler);
+    let b = std::thread::spawn(move || {
+        sent.send(send(&h, &request(0, vec![op("a", r#"{"n":2}"#)])))
+            .expect("sends")
+    });
+    assert!(
+        client.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the client write waits while the migration group reads its seal"
+    );
+    held[0].release(Release::Land);
+    let first = migration.recv().expect("answered").expect("answered");
+    assert_eq!(first.outcomes[0].version, 10, "{:?}", first.outcomes[0]);
+    let second = client.recv().expect("answered").expect("answered");
+    assert_eq!(
+        second.outcomes[0].version, 11,
+        "the client write came after it"
+    );
+    a.join().expect("joins");
+    b.join().expect("joins");
 }

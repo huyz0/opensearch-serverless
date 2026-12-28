@@ -8,7 +8,10 @@
 use std::sync::Arc;
 
 use oss_rest::Exception;
-use oss_transport::actions::write::{BulkOperation, BulkOutcome, BulkRequest, BulkResponse};
+use oss_transport::actions::write::{
+    BULK_ACTION, BULK_EXTENDED_ACTION, BulkOperation, BulkOutcome, BulkRequest, BulkResponse,
+    Versioned,
+};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
@@ -37,12 +40,25 @@ impl BulkHandler {
     }
 }
 
+/// Registers `handler` for forwarded bulks, with the extension and without.
+///
+/// # Errors
+///
+/// Either action registered already.
+pub(crate) fn register(
+    registry: &mut crate::handlers::Registry,
+    handler: impl Handler + Clone + 'static,
+) -> Result<(), crate::handlers::Duplicate> {
+    registry.add(BULK_EXTENDED_ACTION, handler.clone())?;
+    registry.add(BULK_ACTION, handler)
+}
+
 fn refuse(why: &str, status: &str) -> RemoteException {
     RemoteException::status(why, status)
 }
 
 /// The engine's input for one wire operation.
-fn op(index: &str, wire: &mut BulkOperation<'_>) -> Op {
+fn op(index: &str, migration: Option<u64>, wire: &mut BulkOperation<'_>) -> Op {
     let kind = if wire.deletion {
         Kind::Delete
     } else {
@@ -60,14 +76,28 @@ fn op(index: &str, wire: &mut BulkOperation<'_>) -> Op {
             expect: Expect {
                 if_seq_no: wire.if_seq_no,
                 if_primary_term: wire.if_primary_term,
-                version_type: VersionType::Internal,
-                ..Expect::default()
+                ..versioned(wire.version)
             },
             pipeline: None,
             require_alias: false,
+            migration,
         },
         // The decoded source moves into the engine's input: held once.
         source: std::mem::take(&mut wire.source).into_owned().into_bytes(),
+    }
+}
+
+/// The version conditions of an operation the sender gave a version.
+fn versioned(version: Option<Versioned>) -> Expect {
+    let (version, version_type) = match version {
+        None => return Expect::default(),
+        Some(Versioned::External(v)) => (v, VersionType::External),
+        Some(Versioned::ExternalGte(v)) => (v, VersionType::ExternalGte),
+    };
+    Expect {
+        version,
+        version_type,
+        ..Expect::default()
     }
 }
 
@@ -185,7 +215,7 @@ impl BulkHandler {
         let ops: Vec<Op> = bulk
             .operations
             .iter_mut()
-            .map(|w| op(&bulk.index, w))
+            .map(|w| op(&bulk.index, bulk.migration, w))
             .collect();
         let group: Vec<Planned<'_>> = ops
             .iter()

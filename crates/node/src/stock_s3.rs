@@ -28,7 +28,8 @@ pub struct RepoPlace<'a> {
     pub location: &'a str,
     /// An `s3` repository's bucket.
     pub bucket: &'a str,
-    /// An `s3` repository's key prefix.
+    /// The repository's key prefix: in its bucket for `s3`, under its
+    /// location for `fs`.
     pub base_path: &'a str,
 }
 
@@ -62,7 +63,7 @@ pub fn open_source(
         "fs" => {
             let path = roots.fs_location(place.location).map_err(|e| bad(&e))?;
             store = Arc::new(FsStore::new(path).map_err(|e| bad(&e))?);
-            prefix = String::new();
+            prefix = SourceRoots::fs_prefix(place.base_path).map_err(|e| bad(&e))?;
         }
         "s3" => {
             let Some((s3, own_prefix)) = s3 else {
@@ -88,4 +89,37 @@ pub fn open_source(
         }
     }
     Ok((ReadOnlyStore::new(store), prefix))
+}
+
+#[cfg(test)]
+mod tests {
+    use oss_blob::{BlobStore, SourceRoots};
+
+    use super::{RepoPlace, SourceRefused, open_source};
+
+    /// An `fs` repository is read under its `base_path`, as Java's
+    /// `FsRepository` writes it, by restores and verification alike.
+    #[test]
+    fn an_fs_repository_is_read_under_its_base_path() {
+        let root = oss_testkit::TempDir::new("stock-s3-base-path");
+        let location = root.path().canonicalize().unwrap().join("repo");
+        std::fs::create_dir_all(location.join("a/b")).unwrap();
+        std::fs::write(location.join("a/b/index.latest"), b"x").unwrap();
+        let roots = SourceRoots::parse(&root.path().to_string_lossy(), "");
+        let place = |base_path| RepoPlace {
+            kind: "fs",
+            location: location.to_str().unwrap(),
+            bucket: "",
+            base_path,
+        };
+        let (store, prefix) = open_source(&place("a/b"), &roots, None).unwrap();
+        assert_eq!(prefix, "a/b/");
+        assert!(store.head("a/b/index.latest").unwrap().is_some());
+        let (_, at_root) = open_source(&place(""), &roots, None).unwrap();
+        assert_eq!(at_root, "");
+        assert!(matches!(
+            open_source(&place("a/../b"), &roots, None),
+            Err(SourceRefused::Bad(_))
+        ));
+    }
 }

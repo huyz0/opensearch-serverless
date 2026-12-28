@@ -56,6 +56,7 @@ impl Change for DeleteChange<'_> {
             },
             pipeline: None,
             require_alias: false,
+            migration: None,
         };
         let mut target = RoleTarget::new(self.role);
         let mut run = Bulk::new(&mut target, self.ids, self.now_millis, refresh);
@@ -177,6 +178,7 @@ impl Change for UpdateChange<'_> {
             },
             pipeline: None,
             require_alias: false,
+            migration: None,
         };
         let mut target = RoleTarget::new(self.role);
         let mut run = Bulk::new(&mut target, self.ids, self.now_millis, refresh);

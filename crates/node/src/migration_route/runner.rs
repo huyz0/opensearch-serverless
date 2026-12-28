@@ -108,6 +108,8 @@ pub(super) struct Job {
     pub kinds: HashMap<String, Kind>,
     pub record: Record,
     pub generation: u64,
+    /// The run's generation in the target's seal.
+    pub seal: u64,
     pub control: Arc<Control>,
     pub copies: Arc<Copies>,
 }
@@ -276,11 +278,12 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         fence_tries: FENCE_TRIES,
         check: Some(Check {
             target: &job.target,
+            generation: Some(job.seal),
             matching: counter.as_ref().map(|c| c as &MatchCounter<'_>),
         }),
     };
     let mut ids = IdGenerator::new(0, [0; 6]);
-    let mut sink = RoleSink::new(&job.role, &mut ids);
+    let mut sink = RoleSink::new(&job.role, &mut ids).with_generation(job.seal);
     let ran = job.role.migrate_run(&plan, &mut sink, &kept);
     if let Err(reason) = &ran {
         oss_obs::warn!(

@@ -52,7 +52,7 @@ use std::{
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
 use oss_cluster::{EarlyRevoke, LeaseClock, LivenessOracle, Membership, SystemClock, TcpProbe};
 use oss_meta::DeleteMode;
-use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
+use oss_transport::actions::read::GET_ACTION;
 use oss_transport::auth::{AuthConfig, Authenticator};
 use oss_transport::server::Server as TransportServer;
 use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
@@ -125,7 +125,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let mut registry = Registry::new(Arc::clone(&auth));
     checkpoint::register(&mut registry, source, &membership, &auth, &budget)?;
     let push_slots = push_wiring::register(&mut registry)?;
-    registry.add(BULK_ACTION, late).map_err(cluster)?;
+    crate::bulk_handler::register(&mut registry, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
     let wiring = (&client, &auth, &membership);

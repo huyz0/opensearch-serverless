@@ -214,6 +214,7 @@ impl UpdateService {
                 },
                 pipeline: None,
                 require_alias: false,
+                migration: None,
             };
             let mut target = RoleTarget::new(&self.role);
             let mut ids = self.ids.generator();

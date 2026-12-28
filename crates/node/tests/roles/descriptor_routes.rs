@@ -142,6 +142,7 @@ fn every_shard_is_local_and_a_forward_fails_each_item() {
             expect: Default::default(),
             pipeline: None,
             require_alias: false,
+            migration: None,
         },
         source: b"{}".to_vec(),
     };

@@ -1,9 +1,9 @@
 //! A forwarded bulk group's items on the wire, and their outcomes back.
 
 use oss_rest::{Exception, Meta};
-use oss_transport::actions::write::{BulkOperation, BulkOutcome};
+use oss_transport::actions::write::{BulkOperation, BulkOutcome, Versioned};
 use oss_writer::bulk::{IndexInfo, ItemResult, Kind, Planned};
-use oss_writer::index::{Outcome, Written};
+use oss_writer::index::{Outcome, VersionType, Written};
 
 pub(super) fn failed_all(
     group: &[Planned<'_>],
@@ -48,6 +48,11 @@ pub(super) fn operation<'i>(item: &'i Planned<'_>) -> Result<BulkOperation<'i>, 
         if_primary_term: a.expect.if_primary_term,
         require_absent: a.kind == Kind::Create || a.create,
         routing: a.routing.clone(),
+        version: match a.expect.version_type {
+            VersionType::Internal => None,
+            VersionType::External => Some(Versioned::External(a.expect.version)),
+            VersionType::ExternalGte => Some(Versioned::ExternalGte(a.expect.version)),
+        },
     })
 }
 
@@ -88,6 +93,17 @@ pub(super) fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) ->
             primary_term: outcome.primary_term,
         },
         forced_refresh: false,
+    }
+}
+
+/// The migration run generation `group` carries, the same for every item
+/// of it; `Err` for a group that mixes them, which no sender builds.
+pub(super) fn migration_of(group: &[Planned<'_>]) -> Result<Option<u64>, &'static str> {
+    let first = group.first().and_then(|item| item.op.action.migration);
+    if group.iter().all(|item| item.op.action.migration == first) {
+        Ok(first)
+    } else {
+        Err("a forwarded group mixes migration runs")
     }
 }
 

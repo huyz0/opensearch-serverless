@@ -104,6 +104,7 @@ fn forwarding_a_large_group_holds_its_sources_about_once() {
                 expect: Expect::default(),
                 pipeline: None,
                 require_alias: false,
+                migration: None,
             },
             source: vec![b'a'; SOURCE],
         })

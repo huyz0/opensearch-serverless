@@ -14,7 +14,7 @@ use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::Written;
 use oss_writer::log::{NodeLogCommitter, Staged};
 
-use super::apply_group::{Applied, apply_group};
+use super::apply_group::Applied;
 use super::pipeline::{Pipeline, Quiet};
 use super::slot::ShardSlot;
 use super::{Failure, WriterRole, lock, unavailable};
@@ -113,7 +113,7 @@ impl WriterRole {
             mut outcomes,
             records,
             staged,
-        } = apply_group(&mut slot, group, self.splits.guards.get(&index.uuid));
+        } = self.apply_unsealed(&mut slot, index, group);
         if records.is_empty() {
             return outcomes;
         }

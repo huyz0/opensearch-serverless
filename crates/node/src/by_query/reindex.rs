@@ -131,6 +131,7 @@ impl ReindexChange<'_> {
             },
             pipeline: None,
             require_alias: false,
+            migration: None,
         };
         Ok(Prepared::Write(Op { action, source }, kind))
     }

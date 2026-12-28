@@ -415,7 +415,8 @@ impl SnapshotTakeService {
                     .fs_location(setting(record, "location"))
                     .map_err(|e| bad(&e))?;
                 inner = Arc::new(FsStore::new(path).map_err(|e| bad(&e))?);
-                prefix = String::new();
+                prefix =
+                    SourceRoots::fs_prefix(setting(record, "base_path")).map_err(|e| bad(&e))?;
             }
             "s3" => {
                 let Some((source, own_prefix)) = &self.export.s3 else {

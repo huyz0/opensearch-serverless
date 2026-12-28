@@ -21,6 +21,10 @@ OSS_REQUEST_BUDGETS_RECORD=1 cargo test -p oss-node --test it budgets -- --nocap
 
 | Objective | Case | Budget | Bound | Status | Gate |
 |---|---|---|---|---|---|
+| `migration.seal.start.requests` | A migration start moving its target's seal on, sealing every earlier run: one GET and one conditional create or swap ([spec](specs/index-migration/SPEC.md) AC-6) | 2 | exact | enforced | `crates/node/tests/roles/bulk_handler.rs::a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed` |
+| `migration.seal.cutover.requests` | A cutover sealing its own run before an alias moves: one GET and one conditional swap | 2 | exact | enforced | `crates/node/tests/roles/bulk_handler.rs::a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed` |
+| `migration.seal.bulk.requests` | A migration copy or tail group at its target shard's holder while its run is open: one GET of the seal, nothing for a client's bulk | 1 | exact | enforced | `crates/node/tests/roles/bulk_handler.rs::a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed` |
+| `migration.seal.sealed_bulk.requests` | A group of a run the holder already saw sealed: refused with no request | 0 | exact | enforced | `crates/node/tests/roles/bulk_handler.rs::a_forwarded_migration_bulk_keeps_its_versions_until_its_run_is_sealed` |
 | `branch.lifecycle.requests` | Eight warm logical publications, one source read and background GC | 20 | exact | enforced | `crates/blob/tests/emulator/live.rs::logical_source_full_cycle_cost` |
 | `security.revoke.bulk_reload.requests` | Lazy reload after two cached users are deleted by one bulk PATCH: five markers, no content and no reload per document | 5 | exact | enforced | `crates/node/tests/server/security_revocation.rs::a_bulk_patch_invalidates_once_at_its_outcome_without_per_document_reloads` |
 | `security.revoke.uncertain_reload.requests` | Lazy reload after a delete whose marker landed but response was lost; five markers, no content | 5 | exact | enforced | `crates/node/tests/server/security_revocation.rs::a_lost_delete_response_still_invalidates_the_local_snapshot` |

@@ -99,10 +99,7 @@ fn an_s3_source_must_sit_under_a_root() {
     ] {
         assert_eq!(ok(bucket, path), Err(RootError::Outside), "{bucket}/{path}");
     }
-    assert_eq!(
-        ok("src-bucket", "stock/../other"),
-        Err(RootError::NotAbsolute)
-    );
+    assert_eq!(ok("src-bucket", "stock/../other"), Err(RootError::BasePath));
 }
 
 #[test]
@@ -136,10 +133,20 @@ fn every_refusal_reads_as_a_sentence() {
         RootError::Symlink,
         RootError::NotDirectory,
         RootError::OwnBucket,
+        RootError::BasePath,
     ];
     let texts: Vec<String> = all.iter().map(ToString::to_string).collect();
     for (i, t) in texts.iter().enumerate() {
         assert!(t.len() > 20, "{t}");
         assert!(!texts[..i].contains(t), "{t} repeats");
     }
+}
+
+/// An `fs` repository's `base_path` is a key prefix under its location, as
+/// Java's `FsRepository` resolves it; one naming `..` is refused.
+#[test]
+fn an_fs_base_path_is_a_prefix_under_the_location() {
+    assert_eq!(SourceRoots::fs_prefix(""), Ok(String::new()));
+    assert_eq!(SourceRoots::fs_prefix("a/./b//"), Ok("a/b/".to_owned()));
+    assert_eq!(SourceRoots::fs_prefix("a/../b"), Err(RootError::BasePath));
 }

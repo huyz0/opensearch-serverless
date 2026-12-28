@@ -27,8 +27,9 @@ pub const CONNECT_TRANSPORT: [i32; 4] = [12, 46, 84, 134];
 /// snapshot names.
 pub const SNAPSHOT: [i32; 7] = [27, 30, 39, 69, 73, 96, 166];
 /// One optional string: a node id (`FailedNodeException`, 55, 71), a
-/// template name (57, 88), a repository (82, 107, 120), a timestamp (78).
-pub const ONE_OPTIONAL_STRING: [i32; 8] = [55, 57, 71, 78, 82, 88, 107, 120];
+/// template name (57, 88), a timestamp (78). The repository exceptions'
+/// (82, 107, 120) is read by the exception reader itself.
+pub const ONE_OPTIONAL_STRING: [i32; 5] = [55, 57, 71, 78, 88];
 
 /// Reads the own fields of exception `id`, setting `out`'s address and
 /// action where it has them. False when this reader does not know them.

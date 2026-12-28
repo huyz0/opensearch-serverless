@@ -43,6 +43,7 @@ fn a_checked_subset_run_counts_both_sides_equal_and_cuts_over() {
     let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
     let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
     plan.check = Some(Check {
+        generation: None,
         target: &dst,
         matching: Some(&counter as &MatchCounter<'_>),
     });
@@ -73,6 +74,7 @@ fn a_target_holding_more_than_the_source_moved_fails_the_check_and_cuts_nothing_
     let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
     let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
     plan.check = Some(Check {
+        generation: None,
         target: &dst,
         matching: Some(&counter as &MatchCounter<'_>),
     });
@@ -108,6 +110,7 @@ fn a_checked_whole_run_counts_every_live_document() {
     let kinds = HashMap::new();
     let mut plan = plan(&src, None, &kinds, Duration::from_secs(30));
     plan.check = Some(Check {
+        generation: None,
         target: &dst,
         matching: None,
     });
@@ -153,6 +156,7 @@ fn a_document_lost_on_its_way_to_the_target_fails_the_check() {
     let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
     let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
     plan.check = Some(Check {
+        generation: None,
         target: &dst,
         matching: Some(&counter as &MatchCounter<'_>),
     });
@@ -185,6 +189,7 @@ fn a_count_that_cannot_be_made_tries_the_fence_again_then_fails_naming_why() {
     let kinds = HashMap::new();
     let mut plan = plan(&src, None, &kinds, Duration::from_secs(30));
     plan.check = Some(Check {
+        generation: None,
         target: &gone,
         matching: None,
     });
