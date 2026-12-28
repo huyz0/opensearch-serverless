@@ -89,6 +89,8 @@ pub(crate) struct Stand {
     out: VecDeque<Out>,
     customs: CustomRegistry,
     random: Box<dyn FnMut() -> u64 + Send>,
+    /// Whether it led and the follower follows no manager since.
+    led: bool,
 }
 
 impl Stand {
@@ -108,12 +110,30 @@ impl Stand {
             out: VecDeque::new(),
             customs: oss_stock_cluster_state::customs::registry(),
             random,
+            led: false,
         }
     }
 
     /// Whether the caretaker holds the term.
     pub(crate) fn holds(&self) -> bool {
         self.keeper.is_some()
+    }
+
+    /// Whether a request of an action no handler serves gets the answer
+    /// a Java sender retries after the next state (`handing_on`): from
+    /// winning until the follower follows a manager again, so a sender
+    /// still holding the state this node published retries rather than
+    /// fails until it gets the state that names the new manager.
+    pub(crate) fn handing_on(&mut self, follower: &Follower<StateApplier>) -> bool {
+        if matches!(
+            self.keeper.as_ref().map(Keeper::mode),
+            Some(Standing::Leader)
+        ) {
+            self.led = true;
+        } else if follower.mode() != Some(Mode::Candidate) {
+            self.led = false;
+        }
+        self.led
     }
 
     /// When [`Stand::tick`] next has work.

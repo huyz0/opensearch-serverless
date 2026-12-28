@@ -13,7 +13,10 @@
 //! node.
 
 mod files;
+mod handing_on;
 mod stand;
+
+pub(crate) use handing_on::handing_on;
 
 pub(crate) use stand::{Out, Stand, owns, random_long};
 

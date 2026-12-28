@@ -165,7 +165,12 @@ fn the_timer_waits_for_a_candidate() {
 #[test]
 fn a_member_stands_wins_publishes_and_hands_the_role_on() {
     let mut rig = Rig::new("stand-win");
+    assert!(!rig.stand.handing_on(&rig.follower));
     rig.fire();
+    assert!(
+        !rig.stand.handing_on(&rig.follower),
+        "standing is not leading"
+    );
     assert!(rig.stand.holds(), "the caretaker holds the term");
     assert!(rig.follower.suspended());
     assert!(!rig.follower.applier().votes(), "the voter is lent");
@@ -191,6 +196,7 @@ fn a_member_stands_wins_publishes_and_hands_the_role_on() {
     ));
     let publishes = sent(&outs, PUBLISH_STATE);
     assert_eq!(publishes.len(), 1, "won: the state goes to j1");
+    assert!(rig.stand.handing_on(&rig.follower), "a leader hands on");
     let published = published_state(&outs);
     assert_eq!(
         (published.version, published.metadata.coordination.term),
@@ -258,6 +264,30 @@ fn a_member_stands_wins_publishes_and_hands_the_role_on() {
         rig.stand.next_wake(),
         Some(rig.now + super::millis(times.max + times.duration)),
         "the Java target gets the longest election delay to win"
+    );
+    assert!(
+        rig.stand.handing_on(&rig.follower),
+        "until it follows the new manager"
+    );
+    let check = encode(MAX_MESSAGE_BYTES, |o| {
+        oss_stock_coordination::wire::FollowerCheckRequest {
+            parent: TaskId::EMPTY,
+            term: TERM + 2,
+            sender: j1.clone(),
+        }
+        .write(o)
+    })
+    .unwrap();
+    assert!(!rig.ask(4, oss_stock_coordination::actions::FOLLOWER_CHECK, &check));
+    rig.follower.request(
+        rig.now,
+        RequestId(4),
+        oss_stock_coordination::actions::FOLLOWER_CHECK,
+        &check,
+    );
+    assert!(
+        !rig.stand.handing_on(&rig.follower),
+        "a member following j1 answers unknown actions as not found again"
     );
 }
 

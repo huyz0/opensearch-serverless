@@ -115,6 +115,7 @@ impl Driver {
         seeds: Arc<[String]>,
         (events, inbox): (SyncSender<Event>, Receiver<Event>),
         committed: Arc<Committed>,
+        handing_on: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         let view = Arc::new(Mutex::new(View::default()));
         // An eligible member stands for election when it finds no manager.
@@ -135,6 +136,7 @@ impl Driver {
             next_resolve: RESOLVE_EVERY,
             epoch: Instant::now(),
             stand,
+            handing_on,
         };
         let thread = thread::Builder::new()
             .name("stock-coordination".into())
@@ -184,6 +186,8 @@ struct Run {
     epoch: Instant,
     /// An eligible member's standing machine, which owns its own calls.
     stand: Option<Stand>,
+    /// Set while unknown actions get a manager handing on's answer.
+    handing_on: Arc<AtomicBool>,
 }
 
 impl Run {
@@ -294,9 +298,13 @@ impl Run {
                 self.perform(follower, effect);
             }
             let Some(out) = self.stand.as_mut().and_then(Stand::poll) else {
-                return;
+                break;
             };
             self.stood(out);
+        }
+        if let Some(stand) = self.stand.as_mut() {
+            self.handing_on
+                .store(stand.handing_on(follower), Ordering::Release);
         }
     }
 

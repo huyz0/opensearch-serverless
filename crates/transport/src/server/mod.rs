@@ -137,6 +137,19 @@ pub struct ServerConfig {
     /// What wraps each accepted socket and checks its requests; none for
     /// plain TCP.
     pub security: Option<crate::secure::Security>,
+    /// What answers a request of an action no handler serves; none answers
+    /// it `ActionNotFoundTransportException`.
+    pub unknown: Option<Unknown>,
+}
+
+/// The handler of every action no other handler serves.
+#[derive(Clone)]
+pub struct Unknown(pub Arc<dyn Handler>);
+
+impl std::fmt::Debug for Unknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Unknown")
+    }
 }
 
 impl ServerConfig {
@@ -166,6 +179,7 @@ impl ServerConfig {
             traffic: Arc::new(Traffic::default()),
             max_deferred: MAX_DEFERRED,
             security: None,
+            unknown: None,
         }
     }
 }
