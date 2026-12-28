@@ -277,47 +277,12 @@ fn a_restarted_node_serves_a_search_from_the_tier_it_saved() {
 /// those nodes carry their run's generation (AC-6) and their versions.
 #[test]
 fn a_migration_counts_target_shards_held_by_other_nodes_and_cuts_over() {
-    let cluster = started(Cluster::new(TTL_MS, 4, false).expect("emulated"));
-    let mapping = |shards: u32| {
-        format!(
-            "{{\"settings\":{{\"index\":{{\"number_of_shards\":{shards}}}}},\
-             \"mappings\":{{\"properties\":{{\"tenant\":{{\"type\":\"keyword\"}}}}}}}}"
-        )
-    };
-    for (index, shards) in [("src", 1), ("dst", SHARDS)] {
-        let made = cluster.call(0, "PUT", &format!("/{index}"), Some(&mapping(shards)));
-        assert_eq!(made.status, 200, "{}", made.text());
-    }
-    let mut body = String::new();
-    for id in 0..40 {
-        let tenant = if id % 2 == 0 { "a" } else { "b" };
-        body.push_str(&format!(
-            "{{\"index\":{{\"_index\":\"src\",\"_id\":\"{id}\"}}}}\n{{\"tenant\":\"{tenant}\"}}\n"
-        ));
-    }
-    wait_for("the source's bulk never succeeded", 60, || {
-        let r = cluster.call(0, "POST", "/_bulk?refresh=true", Some(&body));
-        r.status == 200 && r.text().contains("\"errors\":false")
-    });
+    let cluster = migration_cluster();
     // A start on a node that does not hold the source is refused: it is
     // tried until the holder takes it.
-    wait_for("the migration never started", 60, || {
-        let start = r#"{"source":"src","target":"dst","query":{"term":{"tenant":"a"}}}"#;
-        let Some(slot) = cluster.owner_slot("src", 0) else {
-            return false;
-        };
-        let r = cluster.call(slot, "POST", "/_serverless/migrations/spread", Some(start));
-        assert_ne!(r.status, 409, "{}", r.text());
-        r.status == 200
-    });
-    let slot = cluster.owner_slot("src", 0).expect("held");
-    let mut record = String::new();
-    wait_for("the migration never ended", 60, || {
-        record = cluster
-            .call(slot, "GET", "/_serverless/migrations/spread", None)
-            .text();
-        record.contains("\"phase\":\"cut_over\"") || record.contains("\"phase\":\"failed\"")
-    });
+    let start = r#"{"source":"src","target":"dst","query":{"term":{"tenant":"a"}}}"#;
+    let slot = start_on_holder(&cluster, "spread", start);
+    let record = ended(&cluster, slot, "spread");
     assert!(record.contains("\"phase\":\"cut_over\""), "{record}");
     let owners: std::collections::BTreeSet<usize> = (0..SHARDS)
         .filter_map(|s| cluster.owner_slot("dst", s))
@@ -345,4 +310,181 @@ fn a_migration_counts_target_shards_held_by_other_nodes_and_cuts_over() {
             "document {id}"
         );
     }
+}
+
+/// docs/specs/index-migration AC-7: a resumed run pages the target shards
+/// other nodes hold over the transport and deletes what the source no
+/// longer holds in the subset.
+#[test]
+fn a_resumed_migration_sweeps_target_shards_held_by_other_nodes() {
+    let cluster = migration_cluster();
+    let start =
+        r#"{"source":"src","target":"dst","query":{"term":{"tenant":"a"}},"wait_for_signal":"go"}"#;
+    let slot = start_on_holder(&cluster, "again", start);
+    wait_for("the run never caught up", 60, || {
+        let r = cluster.call(slot, "GET", "/_serverless/migrations/again", None);
+        r.text().contains("\"phase\":\"catching_up\"")
+    });
+    let r = cluster.call(slot, "POST", "/_serverless/migrations/again/_cancel", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    let record = ended(&cluster, slot, "again");
+    assert!(record.contains("\"phase\":\"cancelled\""), "{record}");
+    let changes = concat!(
+        "{\"delete\":{\"_index\":\"src\",\"_id\":\"0\"}}\n",
+        "{\"delete\":{\"_index\":\"src\",\"_id\":\"2\"}}\n",
+        "{\"index\":{\"_index\":\"src\",\"_id\":\"4\"}}\n{\"tenant\":\"b\"}\n",
+    );
+    let r = cluster.call(slot, "POST", "/_bulk?refresh=true", Some(changes));
+    assert!(r.text().contains("\"errors\":false"), "{}", r.text());
+    let r = cluster.call(slot, "POST", "/_serverless/migrations/again/_resume", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for("the resumed run never caught up", 60, || {
+        let r = cluster.call(slot, "GET", "/_serverless/migrations/again", None);
+        let text = r.text();
+        assert!(!text.contains("\"phase\":\"failed\""), "{text}");
+        text.contains("\"phase\":\"catching_up\"")
+    });
+    let r = cluster.call(
+        slot,
+        "POST",
+        "/_serverless/migrations/again/_signal/go",
+        None,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let record = ended(&cluster, slot, "again");
+    assert!(record.contains("\"phase\":\"cut_over\""), "{record}");
+    let r = cluster.call(slot, "POST", "/dst/_refresh", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(search_total(&cluster, slot, "dst"), 17, "{record}");
+    for id in [0, 2, 4] {
+        let r = cluster.call(slot, "GET", &format!("/dst/_doc/{id}"), None);
+        assert_eq!(r.status, 404, "{id} swept: {}", r.text());
+    }
+}
+
+/// docs/specs/index-migration AC-7: the node running a migration is killed
+/// while the run waits to fence; once its lease is gone the node that took
+/// the source resumes the run, sweeps what the source deleted meanwhile,
+/// and cuts over with the target holding exactly the source's subset.
+#[test]
+fn a_migration_whose_node_died_resumes_on_the_new_writer() {
+    let mut cluster = migration_cluster();
+    let start =
+        r#"{"source":"src","target":"dst","query":{"term":{"tenant":"a"}},"wait_for_signal":"go"}"#;
+    let slot = start_on_holder(&cluster, "died", start);
+    wait_for("the run never caught up", 60, || {
+        let r = cluster.call(slot, "GET", "/_serverless/migrations/died", None);
+        r.text().contains("\"phase\":\"catching_up\"")
+    });
+    cluster.kill(slot);
+    let other = (0..3).find(|s| *s != slot).expect("another node");
+    wait_for("the others never saw the run's node go", 30, || {
+        (0..3)
+            .filter(|s| *s != slot)
+            .all(|s| cluster.nodes_seen(s) == 2)
+    });
+    // Written while no run reads the source; the write makes a live node
+    // take the source over.
+    let changes = concat!(
+        "{\"delete\":{\"_index\":\"src\",\"_id\":\"0\"}}\n",
+        "{\"index\":{\"_index\":\"src\",\"_id\":\"41\"}}\n{\"tenant\":\"a\"}\n",
+    );
+    wait_for("the writes never landed", 60, || {
+        let r = cluster.call(other, "POST", "/_bulk?refresh=true", Some(changes));
+        r.status == 200 && r.text().contains("\"errors\":false")
+    });
+    let taker = cluster
+        .owner_slot("src", 0)
+        .filter(|s| *s != slot)
+        .expect("a live node took the source");
+    let mut last = String::new();
+    wait_for("the run was never resumed", 60, || {
+        let r = cluster.call(taker, "POST", "/_serverless/migrations/died/_resume", None);
+        last = r.text();
+        assert!(matches!(r.status, 200 | 409), "{last}");
+        r.status == 200
+    });
+    wait_for("the resumed run never caught up", 60, || {
+        let r = cluster.call(taker, "GET", "/_serverless/migrations/died", None);
+        let text = r.text();
+        assert!(!text.contains("\"phase\":\"failed\""), "{text}");
+        text.contains("\"phase\":\"catching_up\"")
+    });
+    let r = cluster.call(
+        taker,
+        "POST",
+        "/_serverless/migrations/died/_signal/go",
+        None,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let record = ended(&cluster, taker, "died");
+    assert!(record.contains("\"phase\":\"cut_over\""), "{record}");
+    let r = cluster.call(taker, "POST", "/dst/_refresh", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(search_total(&cluster, taker, "dst"), 20, "{record}");
+    let r = cluster.call(taker, "GET", "/dst/_doc/0", None);
+    assert_eq!(r.status, 404, "swept: {}", r.text());
+    let r = cluster.call(taker, "GET", "/dst/_doc/41", None);
+    assert_eq!(r.status, 200, "copied: {}", r.text());
+}
+
+/// Three nodes, a one-shard `src` of 40 documents (tenant a on even ids)
+/// and an empty `dst` of [`SHARDS`] shards.
+fn migration_cluster() -> Cluster {
+    let cluster = started(Cluster::new(TTL_MS, 4, false).expect("emulated"));
+    let mapping = |shards: u32| {
+        format!(
+            "{{\"settings\":{{\"index\":{{\"number_of_shards\":{shards}}}}},\
+             \"mappings\":{{\"properties\":{{\"tenant\":{{\"type\":\"keyword\"}}}}}}}}"
+        )
+    };
+    for (index, shards) in [("src", 1), ("dst", SHARDS)] {
+        let made = cluster.call(0, "PUT", &format!("/{index}"), Some(&mapping(shards)));
+        assert_eq!(made.status, 200, "{}", made.text());
+    }
+    let mut body = String::new();
+    for id in 0..40 {
+        let tenant = if id % 2 == 0 { "a" } else { "b" };
+        body.push_str(&format!(
+            "{{\"index\":{{\"_index\":\"src\",\"_id\":\"{id}\"}}}}\n{{\"tenant\":\"{tenant}\"}}\n"
+        ));
+    }
+    wait_for("the source's bulk never succeeded", 60, || {
+        let r = cluster.call(0, "POST", "/_bulk?refresh=true", Some(&body));
+        r.status == 200 && r.text().contains("\"errors\":false")
+    });
+    cluster
+}
+
+/// Starts migration `id` with `start` on the node holding `src`, tried
+/// until that node takes it; the node's slot.
+fn start_on_holder(cluster: &Cluster, id: &str, start: &str) -> usize {
+    wait_for("the migration never started", 60, || {
+        let Some(slot) = cluster.owner_slot("src", 0) else {
+            return false;
+        };
+        let r = cluster.call(
+            slot,
+            "POST",
+            &format!("/_serverless/migrations/{id}"),
+            Some(start),
+        );
+        assert_ne!(r.status, 409, "{}", r.text());
+        r.status == 200
+    });
+    cluster.owner_slot("src", 0).expect("held")
+}
+
+/// The record of migration `id` once it ended, read on `slot`.
+fn ended(cluster: &Cluster, slot: usize, id: &str) -> String {
+    let mut record = String::new();
+    wait_for("the migration never ended", 60, || {
+        record = cluster
+            .call(slot, "GET", &format!("/_serverless/migrations/{id}"), None)
+            .text();
+        ["cut_over", "failed", "cancelled"]
+            .iter()
+            .any(|p| record.contains(&format!("\"phase\":\"{p}\"")))
+    });
+    record
 }

@@ -1710,6 +1710,7 @@ src/writer/migrate/run.rs	new		a whole migration run on the node writing every s
 src/migration_route/mod.rs	new		the /_serverless/migrations routes of ADR 0220; no Java counterpart
 src/migration_route/fields.rs	new		the fields a migration query may name, refusing those the index and _source could read differently; no Java equivalent
 src/migration_route/start.rs	new		the checks a migration start passes before anything is written (AC-1)
+src/migration_route/launch.rs	new		the reservation, record, seal and thread of a started or resumed migration, and the resume's checks; no Java equivalent
 src/migration_route/runner.rs	new		a started migration's thread: its record's phases and the alias cutover
 src/alias_route/cutover.rs	new		a migration's alias cutover, one compare-and-swap an alias; no Java counterpart
 src/writer/migrate/divert.rs	new		sends the writes a migration's source guard claimed to its target; no Java counterpart
@@ -1723,6 +1724,7 @@ src/plugin_proxy/divert/release/local.rs	new		this cluster's side of a release: 
 src/plugin_proxy/divert/release/route.rs	new		POST and GET /{index}/_serverless/release: a release started, taken over when its claim ran out, run in its own thread or waited for
 src/plugin_proxy/divert/release/route_tests.rs	new		tests of the release routes over a scripted stock cluster and an emulated store
 src/writer/migrate/seal.rs	new		the target seal register a migration start moves on and its cutover closes, and the holder check that refuses a sealed run's bulk; no Java equivalent
+src/writer/migrate/sweep.rs	new		a resumed migration's sweep of its target (id pages from each target shard, looked up in the source) and the holder's page answer; no Java equivalent
 src/writer/migrate/seal_tests.rs	new		tests of the migration seal
 src/stock/repo_verify.rs	port	server/src/main/java/org/opensearch/repositories/VerifyNodeRepositoryAction.java@3.10.0	the node side of repository verification: reads the request, looks the repository up in the applied state, answers empty or a repository exception, each check on a bounded lane under a deadline
 src/stock/repo_check.rs	port	server/src/main/java/org/opensearch/repositories/blobstore/BlobStoreRepository.java@3.10.0	verify(seed, node) read-only: master.dat compared with the seed, index.latest for a read-only repository, no test file written; repositories the member does not read are left unchecked

@@ -158,6 +158,47 @@ pub fn begin(store: &dyn BlobStore, base: &str, uuid: &str) -> Result<u64, Strin
     .map(|seal| seal.epoch)
 }
 
+/// Moves the target's seal on for a resume of run `generation`, as
+/// [`begin`] does, unless that run sealed itself (it reached its cutover)
+/// or a later run began: `Ok(Err(why))` then, and nothing written. Checked
+/// in the same compare-and-swap that moves it, so a cutover landing first
+/// is seen.
+///
+/// # Errors
+///
+/// The store failing, or a seal that is not one.
+pub fn resume(
+    store: &dyn BlobStore,
+    base: &str,
+    uuid: &str,
+    generation: u64,
+) -> Result<Result<u64, String>, String> {
+    let refused = std::cell::RefCell::new(None);
+    let moved = update(store, (base, uuid), None, |seal| {
+        // A later run sealed it, or it sealed itself at its cutover.
+        let why = if seal.epoch != generation {
+            Some("a later run into its target began since")
+        } else if seal.sealed >= generation {
+            Some("its run reached its cutover: the target already holds its documents")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            *refused.borrow_mut() = Some(why.to_owned());
+            return Err(String::new());
+        }
+        Ok(Seal {
+            epoch: seal.epoch.saturating_add(1),
+            sealed: seal.epoch.max(seal.sealed),
+        })
+    });
+    match (moved, refused.into_inner()) {
+        (_, Some(why)) => Ok(Err(why)),
+        (Ok(seal), None) => Ok(Ok(seal.epoch)),
+        (Err(e), None) => Err(e),
+    }
+}
+
 /// Seals run `generation` into target `uuid`, at its cutover, trying again
 /// until `deadline`. `false` when a later run started into the target,
 /// which ended this one.

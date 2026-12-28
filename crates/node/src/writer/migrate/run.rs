@@ -52,6 +52,10 @@ pub struct RunPlan<'a> {
     /// The check made inside the fence before the cutover; none cuts over
     /// unchecked.
     pub check: Option<Check<'a>>,
+    /// The target to sweep once every shard is copied, before the tail:
+    /// a resumed run's, whose target may hold documents the source
+    /// deleted, or that left the subset, while no run read its writes.
+    pub sweep: Option<&'a IndexInfo>,
 }
 
 /// What a run tells its caller, and asks of it.
@@ -178,6 +182,9 @@ impl WriterRole {
             let one = self.migrate_converge(job, sink);
             drop(done);
             converged.push(one?);
+        }
+        if let Some(target) = plan.sweep {
+            self.migrate_sweep(target, jobs, sink)?;
         }
         let totals = |converged: &[Converged]| {
             converged.iter().fold((0u64, 0u64), |(c, t), s| {

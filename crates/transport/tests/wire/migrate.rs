@@ -1,7 +1,9 @@
 //! The count a migration asks of a target shard's holder. A Rust-only
 //! action, so the checks are round trips and every shorter cut.
 
-use oss_transport::actions::migrate::{COUNT_ACTION, CountRequest, CountResponse};
+use oss_transport::actions::migrate::{
+    COUNT_ACTION, CountRequest, CountResponse, IDS_ACTION, IdsRequest, IdsResponse, PageDoc,
+};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::error::WireError;
 use oss_transport::stream::{Input, Output, TaskId};
@@ -65,4 +67,46 @@ fn a_count_past_the_wire_is_not_written() {
             .write(&mut Output::new(&mut buf, 1 << 20))
             .is_err()
     );
+}
+
+#[test]
+fn an_ids_request_round_trips_with_and_without_a_place() {
+    assert_eq!(IDS_ACTION, "internal:serverless/migrate/ids");
+    for after in [None, Some("d-17".to_owned())] {
+        let request = IdsRequest {
+            parent: TaskId::default(),
+            shard: ShardRef {
+                index_name: "dst".into(),
+                index_uuid: "u3".into(),
+                shard: 2,
+            },
+            after,
+            max: 500,
+        };
+        let bytes = encode(|out| request.write(out));
+        assert_eq!(read_whole(&bytes, IdsRequest::read), request);
+    }
+}
+
+#[test]
+fn a_page_and_a_refusal_round_trip() {
+    for answer in [
+        IdsResponse::Page(Vec::new()),
+        IdsResponse::Page(vec![
+            PageDoc {
+                id: "a".into(),
+                routing: None,
+                version: 1,
+            },
+            PageDoc {
+                id: "b".into(),
+                routing: Some("r1".into()),
+                version: 1 << 40,
+            },
+        ]),
+        IdsResponse::Refused("not held here".into()),
+    ] {
+        let bytes = encode(|out| answer.write(out));
+        assert_eq!(read_whole(&bytes, IdsResponse::read), answer);
+    }
 }

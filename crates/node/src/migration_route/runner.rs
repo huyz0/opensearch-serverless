@@ -107,9 +107,14 @@ pub(super) struct Job {
     pub subset: Option<Subset>,
     pub kinds: HashMap<String, Kind>,
     pub record: Record,
+    /// This process's ephemeral id, which its lease names.
+    pub ephemeral: String,
     pub generation: u64,
     /// The run's generation in the target's seal.
     pub seal: u64,
+    /// A resume of a run that stopped: the target is swept once every
+    /// shard is copied again.
+    pub resumed: bool,
     pub control: Arc<Control>,
     pub copies: Arc<Copies>,
 }
@@ -281,6 +286,7 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
             generation: Some(job.seal),
             matching: counter.as_ref().map(|c| c as &MatchCounter<'_>),
         }),
+        sweep: job.resumed.then_some(&job.target),
     };
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut sink = RoleSink::new(&job.role, &mut ids).with_generation(job.seal);
@@ -288,6 +294,7 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     // anything is copied: a resume reads both.
     let begun = kept.advance(|r| {
         r.node = Some(job.node.clone());
+        r.ephemeral = Some(job.ephemeral.clone());
         r.seal = Some(job.seal);
     });
     let ran = begun.and_then(|()| job.role.migrate_run(&plan, &mut sink, &kept));

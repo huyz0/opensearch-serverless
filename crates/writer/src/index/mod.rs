@@ -7,6 +7,7 @@
 //! `VersionType`, `LiveVersionMap` and `VersionsAndSeqNoResolver` (server,
 //! OpenSearch 3.10).
 
+mod ids;
 pub mod knn;
 mod lookup;
 mod plan;
@@ -15,6 +16,7 @@ mod shard;
 mod version;
 mod versions;
 
+pub use ids::{LiveId, live_ids_after};
 /// The reader a shard's count runs over ([`Shard::count_with`]).
 pub use lucene_search::directory_reader::DirectoryReader;
 pub use plan::{

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use oss_blob::{BlobStore, Emulator, S3Op};
 
 use super::super::super::lock;
-use super::{Seal, Seals, begin, close, key, read};
+use super::{Seal, Seals, begin, close, key, read, resume};
 
 const BASE: &str = "base/";
 
@@ -194,5 +194,44 @@ fn a_holder_forgets_every_seal_it_saw_once_it_saw_too_many() {
         store.meter().count(S3Op::Get),
         gets + 1,
         "forgotten, so read again"
+    );
+}
+
+#[test]
+fn a_resume_moves_the_seal_on_only_for_the_latest_run_short_of_its_cutover() {
+    let store = Emulator::new(1 << 20, 3);
+    assert_eq!(begin(&store, BASE, "t"), Ok(1));
+    assert_eq!(
+        resume(&store, BASE, "t", 1),
+        Ok(Ok(2)),
+        "run 1 stopped short"
+    );
+    let moved = read(&store, BASE, "t").expect("reads").map(|(s, _)| s);
+    assert_eq!(
+        moved,
+        Some(Seal {
+            epoch: 2,
+            sealed: 1
+        }),
+        "and is sealed by its resume"
+    );
+    let replaced = resume(&store, BASE, "t", 1).expect("reads");
+    assert!(
+        replaced.as_ref().is_err_and(|e| e.contains("later run")),
+        "{replaced:?}"
+    );
+    assert_eq!(close(&store, (BASE, "t"), 2, None), Ok(true));
+    let cut = resume(&store, BASE, "t", 2).expect("reads");
+    assert!(
+        cut.as_ref().is_err_and(|e| e.contains("cutover")),
+        "a run that sealed itself reached its cutover: {cut:?}"
+    );
+    assert_eq!(
+        read(&store, BASE, "t").expect("reads").map(|(s, _)| s),
+        Some(Seal {
+            epoch: 2,
+            sealed: 2
+        }),
+        "a refused resume writes nothing"
     );
 }
