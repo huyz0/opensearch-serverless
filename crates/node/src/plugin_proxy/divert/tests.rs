@@ -324,6 +324,35 @@ fn a_write_to_a_name_java_holds_is_sent_there_with_its_credentials() {
 }
 
 #[test]
+fn a_settings_update_never_reaches_java_so_no_release_mark_is_set_through_here() {
+    let node = node();
+    let (origin, seen) = stock_answering(&[("java-logs", 200)]);
+    set_upstream(&node, &origin);
+    let body = r#"{"index.routing.allocation.exclude.oss_release":"u:r1"}"#;
+    for path in [
+        "/java-logs/_settings",
+        "/java-logs,other/_settings",
+        "/java-*/_settings",
+        "/_all/_settings",
+        "/_settings",
+    ] {
+        let answer = send(
+            &node,
+            &format!(
+                "PUT {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(!answer.starts_with("HTTP/1.1 2"), "{path}: {answer}");
+    }
+    assert!(
+        lines(&seen).is_empty(),
+        "Java is asked nothing: {:?}",
+        lines(&seen)
+    );
+}
+
+#[test]
 fn a_write_to_a_name_the_catalog_holds_never_asks_java() {
     let node = node();
     let (origin, seen) = stock_answering(&[("java-logs", 200)]);
