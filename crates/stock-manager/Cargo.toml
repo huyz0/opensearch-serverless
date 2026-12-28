@@ -1,0 +1,17 @@
+[package]
+name = "oss-stock-manager"
+description = "opensearch-serverless: the cluster-manager side of stock OpenSearch's Zen2 coordination, sans-IO"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-stock-cluster-state = { workspace = true }
+oss-stock-coordination = { workspace = true }
+oss-transport = { workspace = true }
+
+[lints]
+workspace = true

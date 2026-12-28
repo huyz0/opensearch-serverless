@@ -1,0 +1,9 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list and re-exports
+src/voting.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationState.java@3.10.0	VoteCollection, with CoordinationMetadata.VotingConfiguration.hasQuorum
+src/strategy.rs	port	server/src/main/java/org/opensearch/cluster/coordination/ElectionStrategy.java@3.10.0	the default strategy and the additional-constraint hook
+src/persisted.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationState.java@3.10.0	PersistedState with markLastAcceptedStateAsCommitted and commitVotingConfiguration; InMemoryPersistedState.java
+src/state/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationState.java@3.10.0	terms, votes, setInitialState, handleStartJoin, handleJoin, invariant; the wrong-target join and a bad bootstrap state are rejections, not assertions
+src/state/publication.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationState.java@3.10.0	handleClientValue, handlePublishRequest, handlePublishResponse, handleCommit, without the remote cluster state; a changed committed configuration is a rejection
+src/prevote/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PreVoteCollector.java@3.10.0	handlePreVoteRequest and PreVotingRound; node health is the host's; with DiscoveryNode.toString
+src/prevote/wire.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PreVoteRequest.java@3.10.0	with PreVoteResponse.java
