@@ -6,18 +6,19 @@
 //! it, is explained against that one document. A document that does not
 //! match is explained too, as Lucene says why.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::query::TermInSetQuery;
 use lucene_search::top_field::{SortField, SortType};
 use lucene_search::{BooleanQuery, Clause, Explanation};
-use oss_blob::BlobStore;
 use oss_doc::lucene::uid;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::fetch::explain;
@@ -59,8 +60,8 @@ fn refused(what: &str) -> ShardError {
 ///
 /// A query that does not build, one whose explanation this node does not
 /// give as OpenSearch does, or the engine's failure.
-pub fn explain_id<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn explain_id<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     (source, visible): (&SearchSource, Option<&crate::dsl::Query>),
     id: &str,
@@ -70,12 +71,12 @@ pub fn explain_id<S: BlobStore + 'static>(
     let meta = &shard.meta;
     let analyzer = Analyzer::standard(None);
     let cx = QueryContext {
-        mapping: &meta.mapping,
+        mapping: meta.mapping(),
         analyzer: &analyzer,
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
-        custom: meta.analysis.registry(),
+        custom: meta.analysis().registry(),
         now_millis: source.now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,
@@ -85,11 +86,11 @@ pub fn explain_id<S: BlobStore + 'static>(
         Some(q) => to_lucene(q, &cx),
         None => to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx),
     }
-    .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+    .map_err(|f| ShardError::of_query(shard_failure(f, index, meta.uuid())))?;
     if let Some(what) = explain::refusal(&query) {
         return Err(refused(what));
     }
-    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
+    let query = crate::dsl::queries::nested_build::skip_nested(query, meta.mapping());
     let term = uid(id).map_err(|e| {
         ShardError::bad_request(Failure::plain(
             "illegal_argument_exception",
@@ -104,7 +105,7 @@ pub fn explain_id<S: BlobStore + 'static>(
     };
     if let Some(v) = visible {
         let filter = to_lucene(v, &cx)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, meta.uuid())))?;
         // ALLOC: one box for the filter's query.
         lookup.filter.push(Clause::Boolean(Box::new(filter)));
     }

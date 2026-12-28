@@ -12,13 +12,13 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::extended_query::ExtendedQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::Query;
 use crate::dsl::queries::nested_build::{non_nested, skip_nested};
 use crate::dsl::queries::percolate::Percolate;
@@ -82,8 +82,8 @@ pub(crate) fn field_name(node: &Percolate, single: bool) -> String {
 
 /// Adds a slot field to `hits` for each percolate of `query` that matched
 /// one of them.
-pub(crate) fn attach<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn attach<S: ShardKind>(
+    shard: &SearchShard<S>,
     query: Option<&Query>,
     cx: &QueryContext<'_>,
     hits: &mut Hits,
@@ -165,8 +165,8 @@ fn add(hits: &mut Hits, name: String, by_doc: Vec<(i32, Vec<u32>)>) {
 /// Runs the stored query of each of `docs` over `node`'s given documents,
 /// indexed in `overlay`, and keeps the roots it matches, as Java's fetch
 /// phase does.
-fn rerun<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn rerun<S: ShardKind>(
+    shard: &SearchShard<S>,
     node: &Percolate,
     overlay: &Overlay,
     cx: &QueryContext<'_>,
@@ -207,7 +207,7 @@ fn rerun<S: BlobStore + 'static>(
 /// The stored fields of `docs` (global, ascending), asked for together a
 /// segment, as the fetch phase asks: the candidates' read has usually
 /// brought them already, and otherwise this is one round, not one a hit.
-fn prefetch<S: BlobStore + 'static>(shard: &OpenShard<S>, docs: &[i32]) -> Result<(), Failure> {
+fn prefetch<S: ShardKind>(shard: &SearchShard<S>, docs: &[i32]) -> Result<(), Failure> {
     for reader in shard
         .reader
         .segment_readers()

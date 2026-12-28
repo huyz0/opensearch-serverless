@@ -2,14 +2,15 @@
 //! (`terms: true`), which counts every term of the field, filtered to the
 //! terms held by at most `max_doc_count` documents.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, SignificantKey};
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::rare::{RareKey, RareResult, RareSpec};
@@ -45,18 +46,18 @@ pub fn unmapped(spec: &RareSpec) -> Value {
 }
 
 /// Whether `agg`'s field is a number on `shard`.
-fn is_numeric<S: BlobStore + 'static>(agg: &MetricAgg, shard: &OpenShard<S>) -> bool {
+fn is_numeric<S: ShardKind>(agg: &MetricAgg, shard: &SearchShard<S>) -> bool {
     shard
         .meta
-        .mapping
+        .mapping()
         .get(&agg.field)
         .is_some_and(|f| *f.read_ty(crate::mapping_served::Served::RareTerms) != FieldType::Keyword)
 }
 
 /// The engine's node for `agg`, building the field's ordinals into `ords`.
-pub fn node<S: BlobStore + 'static>(
+pub fn node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, Arc<GlobalOrds>>,
 ) -> Result<AggNode, ShardError> {
     if is_numeric(agg, shard) {
@@ -99,7 +100,7 @@ pub fn node<S: BlobStore + 'static>(
 /// The most bytes `agg` holds on `shard`: the field's ordinals and the
 /// engine's candidates, as a keyword `terms` keeping the bucket limit holds
 /// them.
-pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
+pub fn reserved<S: ShardKind>(shard: &SearchShard<S>, agg: &MetricAgg) -> usize {
     if is_numeric(agg, shard) {
         // The engine holds a state for each distinct value, at most one a
         // document.
@@ -117,9 +118,9 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -
 /// The shard-level result of `agg` from the engine's `result`: the terms
 /// held by at most `max_doc_count` documents with their counts, and the
 /// others as excluded.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     let long = is_numeric(agg, shard);
@@ -165,7 +166,7 @@ pub fn value<S: BlobStore + 'static>(
 }
 
 /// The most bytes every `rare_terms` of `aggs` holds on `shard`.
-pub fn reserved_all<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
+pub fn reserved_all<S: ShardKind>(shard: &SearchShard<S>, aggs: &[MetricAgg]) -> usize {
     aggs.iter()
         .filter(|agg| agg.metric == crate::aggs::metric::Metric::RareTerms)
         .fold(0usize, |total, agg| {

@@ -10,21 +10,22 @@
 //! matches a given root document; its score is the query's best score
 //! there, as `PercolateQuery` scores with scores needed.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 use oss_doc::mapping::json::{self, Json};
 use oss_doc::mapping::{FieldType as DocType, Mapping as DocMapping};
 use oss_format::WalRecord;
 use oss_rest::json::{Limits, Tokenizer};
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::queries::More;
 use crate::dsl::queries::nested_build::skip_nested;
 use crate::dsl::queries::percolate::Percolate;
@@ -119,11 +120,11 @@ fn shard_failure(reason: String) -> Failure {
 }
 
 /// The index's mapping as the writer reads it, to index the given documents.
-pub(crate) fn doc_mapping<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn doc_mapping<S: ShardKind>(
+    shard: &SearchShard<S>,
     pinned: bool,
 ) -> Result<DocMapping, Failure> {
-    let text = shard.meta.mapping.json();
+    let text = shard.meta.mapping().json();
     let text = (!text.trim().is_empty()).then_some(text);
     if pinned {
         DocMapping::from_descriptor_pinned(text)
@@ -304,8 +305,8 @@ pub(crate) fn best_score(
 
 /// The stored query of shard document `doc` in `node`'s field, built
 /// against `stored_cx`; `None` when the document holds none.
-pub(crate) fn stored_query<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn stored_query<S: ShardKind>(
+    shard: &SearchShard<S>,
     doc: i32,
     node: &Percolate,
     stored_cx: &QueryContext<'_>,
@@ -335,10 +336,8 @@ pub(crate) fn built_from(
 /// How a stored query of `shard` reads a field its mapping lacks: as text
 /// under `index.percolator.map_unmapped_fields_as_text`, else leniently, so
 /// one an earlier version accepted still runs.
-pub(crate) fn unmapped_rule<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
-) -> crate::unmapped::Unmapped {
-    if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
+pub(crate) fn unmapped_rule<S: ShardKind>(shard: &SearchShard<S>) -> crate::unmapped::Unmapped {
+    if crate::unmapped::maps_unmapped_as_text(shard.meta.settings()) {
         crate::unmapped::Unmapped::AsText
     } else {
         crate::unmapped::Unmapped::Lenient
@@ -347,8 +346,8 @@ pub(crate) fn unmapped_rule<S: BlobStore + 'static>(
 
 /// The score of the stored query of shard document `doc` over the given
 /// documents, if it matches one of them.
-fn verify<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn verify<S: ShardKind>(
+    shard: &SearchShard<S>,
     doc: i32,
     node: &Percolate,
     (overlay, stored_cx): (&Overlay, &QueryContext<'_>),
@@ -375,8 +374,8 @@ type Unreadable = (Vec<i32>, Option<&'static str>);
 
 /// What a stored query is built against over `overlay`: the search's
 /// mapping and analysers, with the shard's unmapped-field rule.
-pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn stored_context<'a, S: ShardKind>(
+    shard: &SearchShard<S>,
     overlay: &Overlay,
     cx: &QueryContext<'a>,
 ) -> QueryContext<'a> {
@@ -397,8 +396,8 @@ pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
 
 /// Finds the matches of each of `nodes` over `segments` of `shard`, and
 /// records each as a fixed set of documents and scores in `results`.
-pub(crate) fn run<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn run<S: ShardKind>(
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     nodes: &[(&Percolate, bool)],
     cx: &QueryContext<'_>,
@@ -423,7 +422,7 @@ pub(crate) fn run<S: BlobStore + 'static>(
         let overlay = index_documents(
             &mapping,
             &node.documents,
-            (cx, shard.meta.analysis.0.clone()),
+            (cx, shard.meta.analysis().0.clone()),
         )?;
         let stored_cx = stored_context(shard, &overlay, cx);
         let Some(own) = overlay.reader() else {

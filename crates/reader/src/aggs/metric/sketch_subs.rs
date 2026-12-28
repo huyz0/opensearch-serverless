@@ -30,8 +30,8 @@ pub(crate) fn is_sketch(metric: Metric) -> bool {
 /// shard's and its written form, and a reduce's copy; a keyword
 /// `cardinality` also keeps a bit a term of its field for each bucket, and a
 /// geo metric the part of its state past a scalar metric's. 0 for any other.
-pub(crate) fn bucket_bytes<S: oss_blob::BlobStore + 'static>(
-    shard: &crate::OpenShard<S>,
+pub(crate) fn bucket_bytes<S: crate::ShardKind>(
+    shard: &crate::SearchShard<S>,
     sub: &MetricAgg,
 ) -> usize {
     use crate::aggs::metric::hll;
@@ -84,8 +84,8 @@ fn bucket_digest_bytes(compression: f64) -> usize {
 }
 
 /// [`bucket_bytes`] of each of `subs`, together.
-pub(crate) fn subs_bucket_bytes<S: oss_blob::BlobStore + 'static>(
-    shard: &crate::OpenShard<S>,
+pub(crate) fn subs_bucket_bytes<S: crate::ShardKind>(
+    shard: &crate::SearchShard<S>,
     subs: &[MetricAgg],
 ) -> usize {
     subs.iter().fold(0usize, |total, sub| {

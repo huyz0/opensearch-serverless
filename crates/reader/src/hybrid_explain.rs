@@ -4,15 +4,16 @@
 //! stock 3.10.0 recording (fixtures/compat/hybrid/hybrid-explain-one-shard.json).
 //! The value is the raw score, not the fused one in `_score`.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::{BooleanQuery, Explanation};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::Query;
 use crate::failure::Failure;
 use crate::fetch::explain;
@@ -40,8 +41,8 @@ fn refused(what: &str) -> ShardError {
 /// # Errors
 /// A 501 for a `knn` or `percolate` sub-query, or what a search's explain
 /// refuses; or what a sub-query fails to build with.
-pub(crate) fn prepare<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn prepare<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     subs: &[Query],
     now_millis: Option<i64>,
@@ -50,12 +51,12 @@ pub(crate) fn prepare<S: BlobStore + 'static>(
 ) -> Result<Vec<BooleanQuery>, ShardError> {
     let meta = &shard.meta;
     let cx = QueryContext {
-        mapping: &meta.mapping,
+        mapping: meta.mapping(),
         analyzer,
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
-        custom: meta.analysis.registry(),
+        custom: meta.analysis().registry(),
         now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,
@@ -67,15 +68,15 @@ pub(crate) fn prepare<S: BlobStore + 'static>(
         if !crate::percolate::nodes(sub, false).is_empty() {
             return Err(refused("a percolate sub-query"));
         }
-        if crate::knn::reaches_vector(sub, &meta.mapping) {
+        if crate::knn::reaches_vector(sub, meta.mapping()) {
             return Err(refused("a knn sub-query"));
         }
         let query = to_lucene(sub, &cx)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, meta.uuid())))?;
         if let Some(what) = explain::refusal(&query) {
             return Err(refused(what));
         }
-        let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
+        let query = crate::dsl::queries::nested_build::skip_nested(query, meta.mapping());
         queries.push(explain::rewritten(&query));
     }
     Ok(queries)
@@ -86,8 +87,8 @@ pub(crate) fn prepare<S: BlobStore + 'static>(
 ///
 /// # Errors
 /// The engine's failure.
-pub(crate) fn explain_hits<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn explain_hits<S: ShardKind>(
+    shard: &SearchShard<S>,
     queries: &[BooleanQuery],
     hits: &[Hit],
 ) -> Result<Vec<Explanation>, ShardError> {

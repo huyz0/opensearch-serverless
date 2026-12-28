@@ -3,14 +3,15 @@
 //! result, and the memory they hold. A sub-aggregation is a single-value or
 //! stats metric, or a keyword `terms` with sub-aggregations of its own.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult};
 use lucene_aggs::metric_aggs::MetricState;
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::filters_collect::{self, Queries};
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
@@ -35,9 +36,9 @@ fn spec_of(agg: &MetricAgg) -> TermsSpec {
 /// Resolves each sub-aggregation of `agg` as a top-level one is resolved, so
 /// an unreadable field fails the shard. Under a keyword `terms`
 /// (`keyword_parent`) a numeric `terms` and a bucket aggregation are refused.
-fn resolved<S: BlobStore + 'static>(
+fn resolved<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     keyword_parent: bool,
 ) -> Result<Vec<Resolved>, ShardError> {
     // ALLOC: one entry a sub-aggregation, bounded by the request's.
@@ -76,7 +77,7 @@ fn deferred_kind(sub: &MetricAgg, r: &Resolved) -> bool {
 /// Whether `sub`, resolved on `shard`, is a numeric `terms` or a bucket
 /// aggregation other than a `nested` or `reverse_nested`; a sub-aggregation that
 /// does not resolve is not.
-pub fn deferred<S: BlobStore + 'static>(sub: &MetricAgg, shard: &OpenShard<S>) -> bool {
+pub fn deferred<S: ShardKind>(sub: &MetricAgg, shard: &SearchShard<S>) -> bool {
     resolve(sub, shard).is_ok_and(|r| deferred_kind(sub, &r))
 }
 
@@ -97,9 +98,9 @@ fn engine_error(reason: &str) -> ShardError {
 /// sub-aggregations beneath, building the ordinals of every keyword field it
 /// reads into `ords`. An unmapped field's sub-aggregation has no node, and
 /// its buckets read the empty result.
-pub fn node<S: BlobStore + 'static>(
+pub fn node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, std::sync::Arc<GlobalOrds>>,
     queries: &mut Queries<'_>,
 ) -> Result<AggNode, ShardError> {
@@ -118,9 +119,9 @@ pub fn node<S: BlobStore + 'static>(
 /// The engine's node for the keyword `terms` `agg`, counting the terms
 /// `restrict` accepts in place of its `include` and `exclude`'s when given;
 /// `refuse` refuses its bucket sub-aggregations.
-pub fn terms_node<S: BlobStore + 'static>(
+pub fn terms_node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, std::sync::Arc<GlobalOrds>>,
     queries: &mut Queries<'_>,
     restrict: Option<lucene_aggs::bucket_aggs::AcceptedOrds>,
@@ -151,9 +152,9 @@ pub fn terms_node<S: BlobStore + 'static>(
 /// The engine's node for each sub-aggregation of `agg`, in request order;
 /// an unmapped field's has none. `keyword_parent` is whether `agg` is a
 /// keyword `terms`.
-pub fn sub_nodes<S: BlobStore + 'static>(
+pub fn sub_nodes<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, std::sync::Arc<GlobalOrds>>,
     queries: &mut Queries<'_>,
     keyword_parent: bool,
@@ -172,7 +173,7 @@ pub fn sub_nodes<S: BlobStore + 'static>(
                         crate::aggs::metric::collect::value_kind(sub, shard),
                     )
                 };
-                crate::aggs::metric::script_values::fill(&mut made, sub, &shard.meta.mapping)?;
+                crate::aggs::metric::script_values::fill(&mut made, sub, shard.meta.mapping())?;
                 // A bucket aggregation carries its own sub-aggregations.
                 with_subs::attach(&mut made, sub, shard, ords, queries)?;
                 subs.push(made);
@@ -203,8 +204,8 @@ pub fn sub_nodes<S: BlobStore + 'static>(
 /// `parent`, with every sub-aggregation: its own
 /// ([`keyword_collect::reserved_bytes`]), and a nested `terms`' under this
 /// one's cells and kept buckets.
-pub fn reserved<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn reserved<S: ShardKind>(
+    shard: &SearchShard<S>,
     agg: &MetricAgg,
     parent: Parent,
     ranges: QueryRanges<'_>,
@@ -260,9 +261,9 @@ pub fn reserved<S: BlobStore + 'static>(
 /// Each sub-aggregation of `agg` over its `total` owning buckets, from the
 /// engine's `subs` (one result a sub-aggregation with an engine node):
 /// their names and formats, and one list of values an owning bucket.
-pub fn sub_values<S: BlobStore + 'static>(
+pub fn sub_values<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     subs: Vec<AggResult>,
     total: usize,
     keyword_parent: bool,
@@ -298,9 +299,9 @@ pub fn sub_values<S: BlobStore + 'static>(
 /// One value an owning bucket for `agg` from the engine's `result`, which
 /// holds `owners` owning buckets: the keyword `terms` of each, or the
 /// metric of each. An unmapped field has the empty value in each.
-fn build<S: BlobStore + 'static>(
+fn build<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
     refuse: bool,
@@ -434,9 +435,9 @@ pub fn check_order(agg: &MetricAgg) -> Result<(), ShardError> {
 }
 
 /// What each sub-aggregation of `agg` holds for a bucket with no document.
-pub fn empty_values<S: BlobStore + 'static>(
+pub fn empty_values<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<Vec<Value>, ShardError> {
     // ALLOC: one value a sub-aggregation, bounded by the request's.
     let mut out = Vec::with_capacity(agg.subs.len());
@@ -455,9 +456,9 @@ pub fn empty_values<S: BlobStore + 'static>(
 
 /// The shard-level result of the keyword `terms` `agg` from the engine's
 /// `result`, with every kept bucket's sub-aggregation values.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     if agg.metric == Metric::Cardinality {
@@ -477,17 +478,17 @@ pub fn value<S: BlobStore + 'static>(
 
 /// [`value`] of a keyword `terms` whose bucket sub-aggregations are served
 /// ([`terms_node`] with `refuse` false).
-pub fn served_value<S: BlobStore + 'static>(
+pub fn served_value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     one_value(agg, shard, result, false)
 }
 
-fn one_value<S: BlobStore + 'static>(
+fn one_value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     refuse: bool,
 ) -> Result<Value, ShardError> {

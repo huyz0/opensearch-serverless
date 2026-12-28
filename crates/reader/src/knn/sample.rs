@@ -2,7 +2,7 @@
 //! segments are read once: what training a k-NN model learns from
 //! (ADR 0087 decision 5).
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::failure::Failure;
 
 /// A reservoir of at most `cap` vectors of `dimension` floats: Algorithm R,
@@ -81,8 +81,8 @@ fn is_live(live: Option<&lucene_util::fixed_bit_set::FixedBitSet>, doc: i32) -> 
 ///
 /// A field whose dimension is not the reservoir's, or vector files that do
 /// not decode.
-pub fn sample_shard<S: oss_blob::BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn sample_shard<S: crate::ShardKind>(
+    shard: &SearchShard<S>,
     field: &str,
     reservoir: &mut Reservoir,
 ) -> Result<(), Failure> {

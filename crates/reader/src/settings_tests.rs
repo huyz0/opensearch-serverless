@@ -25,9 +25,9 @@ fn descriptor<'a>(settings: &'a [u8]) -> IndexDescriptor<'a> {
 #[test]
 fn an_index_reads_its_result_window_and_a_bad_value_leaves_the_default() {
     let window = |settings: &str| {
-        meta_of(&descriptor(settings.as_bytes()))
-            .expect("reads")
-            .max_result_window()
+        crate::result_window::max_result_window(
+            &meta_of(&descriptor(settings.as_bytes())).expect("reads"),
+        )
     };
     assert_eq!(window("{}"), 10_000);
     assert_eq!(window(r#"{"index.max_result_window":"50"}"#), 50);

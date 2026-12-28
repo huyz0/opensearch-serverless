@@ -5,14 +5,15 @@
 //! `LatLonDocValuesField.newDistanceSort`, so the values read back are the
 //! same metres.
 
+use crate::IndexInfo as _;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::document::geo::OpenSearchGeoDistanceSort;
 use lucene_search::top_field::SortField;
-use oss_blob::BlobStore;
 use oss_doc::document::geo as point;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::queries::geo_distance::Validation;
 use crate::dsl::sort_geo::GeoDistanceSort;
 use crate::failure::Failure;
@@ -170,11 +171,11 @@ fn validated_origins(
 }
 
 /// `GeoDistanceSortBuilder.build`.
-pub(crate) fn geo_sort<S: BlobStore + 'static>(
+pub(crate) fn geo_sort<S: ShardKind>(
     sort: &GeoDistanceSort,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<(SortField, KeyKind), ShardError> {
-    check_field(&shard.meta.mapping, &sort.field, sort.ignore_unmapped)?;
+    check_field(shard.meta.mapping(), &sort.field, sort.ignore_unmapped)?;
     let origins = validated_origins(&sort.points, sort.validation, &sort.field)?;
     let source = OpenSearchGeoDistanceSort {
         origins,

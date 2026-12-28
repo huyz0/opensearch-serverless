@@ -15,13 +15,10 @@ pub struct ShardRef<'a> {
 
 impl<'a> ShardRef<'a> {
     /// `shard`, of index `index`.
-    pub fn of<S: oss_blob::BlobStore + 'static>(
-        shard: &'a crate::OpenShard<S>,
-        index: &'a str,
-    ) -> Self {
+    pub fn of<S: crate::ShardKind>(shard: &'a crate::SearchShard<S>, index: &'a str) -> Self {
         Self {
             index,
-            uuid: &shard.meta.uuid,
+            uuid: crate::IndexInfo::uuid(&shard.meta),
             shard: shard.shard,
             ltr: crate::search_ltr::LtrScope::Unresolved,
         }

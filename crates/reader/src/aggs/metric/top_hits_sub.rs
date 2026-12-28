@@ -1,9 +1,10 @@
 //! A `top_hits` under a bucket aggregation on one shard: the engine's node
 //! that keeps each owning bucket's hits, and the bucket's result from them.
 
-use oss_blob::BlobStore;
+use crate::IndexInfo as _;
+use crate::ShardKind;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::top_hits::{TopHitsPlan, TopHitsResult, plan};
 use crate::aggs::metric::{MetricAgg, Value};
 use crate::failure::Failure;
@@ -17,9 +18,9 @@ use crate::search_sort::KeyKind;
 ///
 /// The refusals of [`plan`], and of an `explain` or a `highlight`, which a
 /// bucket's hits do not carry yet.
-pub(crate) fn sub_node<S: BlobStore + 'static>(
+pub(crate) fn sub_node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<lucene_aggs::bucket_aggs::AggNode, ShardError> {
     use lucene_aggs::bucket_aggs::AggNode;
     let plans = sub_plan(agg, shard)?;
@@ -39,9 +40,9 @@ pub(crate) fn sub_node<S: BlobStore + 'static>(
     })
 }
 
-fn sub_plan<S: BlobStore + 'static>(
+fn sub_plan<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<Vec<TopHitsPlan>, ShardError> {
     if let Some(spec) = agg.top_hits.as_deref()
         && (spec.explain || spec.highlight.is_some())
@@ -57,15 +58,12 @@ fn sub_plan<S: BlobStore + 'static>(
         )));
     }
     // The index's uuid stands for its name in a sort's refusal.
-    plan(std::slice::from_ref(agg), shard, &shard.meta.uuid)
+    plan(std::slice::from_ref(agg), shard, shard.meta.uuid())
 }
 
 /// Whether a `top_hits` among `aggs` or beneath them sorts on a numeric
 /// field, which needs the points open.
-pub(crate) fn any_numeric_sub<S: BlobStore + 'static>(
-    aggs: &[MetricAgg],
-    shard: &OpenShard<S>,
-) -> bool {
+pub(crate) fn any_numeric_sub<S: ShardKind>(aggs: &[MetricAgg], shard: &SearchShard<S>) -> bool {
     aggs.iter().any(|agg| {
         agg.subs.iter().any(|sub| {
             (sub.top_hits.is_some()
@@ -84,9 +82,9 @@ pub(crate) fn any_numeric_sub<S: BlobStore + 'static>(
 /// # Errors
 ///
 /// A result of another kind, or a `docvalue_fields` the hits cannot take.
-pub(crate) fn sub_values<S: BlobStore + 'static>(
+pub(crate) fn sub_values<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<lucene_aggs::bucket_aggs::AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {
@@ -164,7 +162,7 @@ pub(crate) fn sub_values<S: BlobStore + 'static>(
         .iter()
         .flatten()
         .any(|(_, hits)| hits.len() > spec.from);
-    let fields = super::top_hits::hit_fields(spec, (&shard.meta.mapping, &shard.meta.analysis));
+    let fields = super::top_hits::hit_fields(spec, (shard.meta.mapping(), shard.meta.analysis()));
     let fields = match fields {
         Ok(fields) => fields,
         Err(e) if fetches => return Err(e),
@@ -197,9 +195,9 @@ pub(crate) fn sub_values<S: BlobStore + 'static>(
 /// The most bytes the `top_hits` beneath `aggs` hold on `shard` of `docs`
 /// documents: each owning bucket keeps up to its window, and every bucket
 /// of every sub-aggregation holds at most a few copies of a document.
-pub(crate) fn reserved<S: BlobStore + 'static>(
+pub(crate) fn reserved<S: ShardKind>(
     aggs: &[MetricAgg],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     docs: usize,
 ) -> usize {
     use crate::aggs::bucket::BUCKET_LIMIT;

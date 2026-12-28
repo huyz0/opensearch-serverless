@@ -5,9 +5,11 @@
 //! query and is scored against the window's hits. The evaluator handles
 //! missing features and its result combines with the first-pass score.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::ShardKind;
 use lucene_search::collector::{TotalHits, TotalHitsRelation};
 use lucene_search::function::valuesource::{QueryValueSource, SumFloatFunction};
 use lucene_search::function::{FunctionQuery, ValueSource};
@@ -15,9 +17,8 @@ use lucene_search::rescorer::{QueryRescoreMode, QueryRescorer, Rescorer as _};
 use lucene_search::top_docs::{ShardScoreDoc, TopDocs};
 use lucene_search::values_source::ValuesContext;
 use lucene_search::{BooleanQuery, Clause, ConstantScoreQuery};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::queries::sltr::Sltr;
 use crate::dsl::query::parse_inner;
 use crate::dsl::rescore::Rescorer;
@@ -172,11 +173,11 @@ fn bad(reason: String) -> ShardError {
 }
 
 /// Resolves the model and builds the feature queries of `r`'s `sltr`.
-pub(crate) fn build<S: BlobStore + 'static>(
+pub(crate) fn build<S: ShardKind>(
     r: &Rescorer,
     q: &Sltr,
     cx: &QueryContext<'_>,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<Built, ShardError> {
     if q.featureset.is_some() {
@@ -208,9 +209,9 @@ pub(crate) fn build<S: BlobStore + 'static>(
             ResolveError::Failed(m) => refused(500, "ltr_store_failure", m),
         })?;
     let queries = feature_queries(&model.features, (q, &q.model), cx, None)
-        .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+        .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
     let derived = derived_features(&model.features, q)
-        .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+        .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
     Ok(Built {
         window: r.window,
         query_weight: r.query_weight,

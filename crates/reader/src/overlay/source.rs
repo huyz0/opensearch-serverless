@@ -9,7 +9,7 @@ use oss_ext::analyzer::Analyze;
 use oss_format::WalRecord;
 
 use super::{BuildError, Copies, Overlay, candidate_ids, find_copies, local_checkpoint};
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::commit_push::Stage;
 
 /// A finished overlay with the commit's copies of the ids it replaces: all
@@ -50,10 +50,10 @@ impl Ready {
     /// # Errors
     ///
     /// As [`Overlay::view_of`].
-    pub fn view<S: oss_blob::BlobStore + 'static>(
+    pub fn view<S: crate::ShardKind>(
         &self,
-        shard: &OpenShard<S>,
-    ) -> Result<OpenShard<S>, BuildError> {
+        shard: &SearchShard<S>,
+    ) -> Result<SearchShard<S>, BuildError> {
         self.views.fetch_add(1, Ordering::Relaxed);
         shard.with_overlay(&self.overlay, &self.copies)
     }

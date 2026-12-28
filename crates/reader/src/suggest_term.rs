@@ -5,8 +5,10 @@
 //! options come from lucene's `DirectSpellChecker` over the shard's terms,
 //! which it reads through the segments the shard holds open.
 
+use crate::IndexInfo as _;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_analysis::{Analyzer, TokenStream};
 use lucene_suggest::spell::direct::{DirectSpellChecker, internal_levenshtein};
 use lucene_suggest::spell::distance::{
@@ -14,9 +16,8 @@ use lucene_suggest::spell::distance::{
     StringDistance,
 };
 use lucene_suggest::spell::suggest_word::{SuggestMode, frequency_comparator, score_comparator};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::suggest::{Distance, Mode, SortBy, TermSpec};
 use crate::failure::Failure;
 use crate::mapping::FieldType;
@@ -171,13 +172,13 @@ pub(crate) fn checker(spec: &TermSpec) -> Result<DirectSpellChecker, ShardError>
 /// The terms of `spec`'s text with their offsets, analysed as
 /// `SuggestionBuilder.populateCommonFields` picks: the `analyzer` named,
 /// else the field's search analyzer.
-pub(crate) fn tokens<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn tokens<S: ShardKind>(
+    shard: &SearchShard<S>,
     (field_name, analyzer_name, text): (&str, Option<&str>, &str),
     analyzer: &Analyzer,
     budget: usize,
 ) -> Result<Vec<(String, i32, i32)>, ShardError> {
-    let Some(field) = shard.meta.mapping.get(field_name) else {
+    let Some(field) = shard.meta.mapping().get(field_name) else {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
             "no mapping found for field [{field_name}]"
@@ -233,8 +234,8 @@ pub(crate) fn tokens<S: BlobStore + 'static>(
 ///
 /// A field the mapping lacks, as stock; an analyzer or a walk this node does
 /// not serve; and a failed read of the terms.
-pub fn run<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn run<S: ShardKind>(
+    shard: &SearchShard<S>,
     specs: &[TermSpec],
     analyzer: &Analyzer,
     budget: &mut usize,
@@ -306,8 +307,8 @@ pub fn run<S: BlobStore + 'static>(
 /// # Errors
 ///
 /// What `search` or [`run`] fails with.
-pub(crate) fn searched<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn searched<S: ShardKind>(
+    shard: &SearchShard<S>,
     source: &crate::dsl::SearchSource,
     analyzer: &Analyzer,
     search: impl FnOnce(&crate::dsl::SearchSource) -> Result<crate::search::Hits, ShardError>,

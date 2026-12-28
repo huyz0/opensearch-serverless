@@ -6,15 +6,15 @@
 
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::join::{has_late_joins, resolve_late_joins};
 use lucene_search::multi_segment::OpenSegment;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SearchSource;
 use crate::dsl::queries::More;
 use crate::dsl::queries::has_join::HasJoin;
@@ -24,8 +24,8 @@ use crate::failure::Failure;
 use crate::search::ShardError;
 
 /// `query` with its late joins resolved, or `query` itself when it has none.
-pub(crate) fn resolve<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn resolve<S: ShardKind>(
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     query: BooleanQuery,
@@ -111,10 +111,7 @@ fn query_bytes(q: &Query, docs: usize) -> usize {
 /// is resolved once and kept for the search, and again those of the one
 /// query, post filter or rescore whose named queries are being scored, each
 /// resolved on its own and dropped before the next.
-pub(crate) fn reserved<S: BlobStore + 'static>(
-    source: &SearchSource,
-    shard: &OpenShard<S>,
-) -> usize {
+pub(crate) fn reserved<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(usize::MAX);
     let held = source.query.as_ref().map_or(0, |q| query_bytes(q, docs));
     let named = source

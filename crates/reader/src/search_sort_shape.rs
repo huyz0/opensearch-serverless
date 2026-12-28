@@ -11,11 +11,12 @@
 //! modelled here (a script, a geo distance, a nested path, `_id`, a binary
 //! or wildcard key, a date in a pattern format) is refused by name.
 
+use crate::IndexInfo as _;
+use crate::ShardKind;
 use lucene_search::top_field::{SortField, SortType};
 use lucene_util::numeric_utils::{sortable_int_to_float, sortable_long_to_double};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SortKey;
 use crate::dsl::sort::{FieldSortOptions, NumericType, SortMode};
 use crate::failure::Failure;
@@ -118,9 +119,9 @@ fn not_shaped(what: &str) -> ShardError {
 /// # Errors
 ///
 /// As the search refuses the sort, and a key not shaped here by name.
-pub fn shapes<S: BlobStore + 'static>(
+pub fn shapes<S: ShardKind>(
     keys: &[SortKey],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<Option<Vec<KeyShape>>, ShardError> {
     let Some((fields, kinds)) = sort_fields(keys, shard, index, None)? else {
@@ -134,11 +135,11 @@ pub fn shapes<S: BlobStore + 'static>(
     Ok(Some(shaped))
 }
 
-fn shape<S: BlobStore + 'static>(
+fn shape<S: ShardKind>(
     key: &SortKey,
     field: &SortField,
     kind: KeyKind,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<KeyShape, ShardError> {
     let (name, options) = match key {
         SortKey::Score { .. } => {
@@ -170,7 +171,7 @@ fn shape<S: BlobStore + 'static>(
         // ALLOC: error path; one message.
         return Err(not_shaped(&format!("[{name}]")));
     }
-    let mapped = shard.meta.mapping.get(name).map(|f| &f.ty);
+    let mapped = shard.meta.mapping().get(name).map(|f| &f.ty);
     let format = format_of(name, mapped, options, shard)?;
     let custom = custom(field, mapped, options);
     let (ty, missing) = match (field.ty, kind) {
@@ -265,11 +266,11 @@ fn narrow(missing: i64) -> i32 {
 
 /// `MappedFieldType.docValueFormat(null, null)` of the key's field, or of the
 /// type an unmapped field is sorted as.
-fn format_of<S: BlobStore + 'static>(
+fn format_of<S: ShardKind>(
     name: &str,
     mapped: Option<&FieldType>,
     options: &FieldSortOptions,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<KeyFormat, ShardError> {
     let Some(ty) = mapped else {
         return Ok(match options.unmapped_type.as_deref() {
@@ -279,7 +280,7 @@ fn format_of<S: BlobStore + 'static>(
         });
     };
     Ok(match ty {
-        FieldType::Date if shard.meta.mapping.pattern_date_names().contains(name) => {
+        FieldType::Date if shard.meta.mapping().pattern_date_names().contains(name) => {
             // ALLOC: error path; one message.
             return Err(not_shaped(&format!("[{name}], a date in a pattern format")));
         }

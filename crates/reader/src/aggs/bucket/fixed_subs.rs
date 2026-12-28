@@ -5,11 +5,11 @@
 
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult};
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::filters_collect::Queries;
 use crate::aggs::bucket::keyword_collect::{Parent, SUB_COPIES};
 use crate::aggs::bucket::query_ranges::QueryRanges;
@@ -39,10 +39,10 @@ pub fn is_fixed(agg: &MetricAgg) -> bool {
 /// Puts the nodes of `agg`'s sub-aggregations under `node`, the engine's
 /// node for `agg`, building the ordinals of every keyword field they read
 /// into `ords`.
-pub fn attach<S: BlobStore + 'static>(
+pub fn attach<S: ShardKind>(
     node: &mut AggNode,
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, std::sync::Arc<GlobalOrds>>,
     queries: &mut Queries<'_>,
 ) -> Result<(), ShardError> {
@@ -71,9 +71,9 @@ pub(super) fn width(agg: &MetricAgg) -> usize {
 /// The shard-level result of the `range`, `filters` or `filter` `agg` from
 /// the engine's `result` (none for an unmapped field), with every bucket's
 /// sub-aggregation values.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     let (docs, subs) = match result {
@@ -116,8 +116,8 @@ pub fn value<S: BlobStore + 'static>(
 
 /// The most bytes the sub-aggregations of the fixed buckets of every
 /// aggregation in `aggs` hold on `shard`: see [`subs_bytes`].
-pub fn reserved<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn reserved<S: ShardKind>(
+    shard: &SearchShard<S>,
     aggs: &[MetricAgg],
     ranges: QueryRanges<'_>,
 ) -> usize {
@@ -131,7 +131,7 @@ pub fn reserved<S: BlobStore + 'static>(
 /// How many of `agg`'s buckets one document can land in: every range or
 /// filter that holds it for a fixed kind, the bucket limit for a data-keyed
 /// kind over a multi-valued field, else one.
-fn own_fanout<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
+fn own_fanout<S: ShardKind>(shard: &SearchShard<S>, agg: &MetricAgg) -> usize {
     if is_fixed(agg) {
         return width(agg).max(1);
     }
@@ -148,8 +148,8 @@ fn own_fanout<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> 
 /// shard's and a reduce's), and a nested `terms`' own under the buckets.
 /// `fanout` is how many of `agg`'s own parents' buckets one document can land
 /// in (1 at the top level), which a nested level's buckets multiply by.
-pub fn subs_bytes<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn subs_bytes<S: ShardKind>(
+    shard: &SearchShard<S>,
     agg: &MetricAgg,
     buckets: usize,
     fanout: usize,

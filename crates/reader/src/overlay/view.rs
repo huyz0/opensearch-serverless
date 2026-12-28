@@ -14,7 +14,6 @@ use lucene_util::fixed_bit_set::FixedBitSet;
 use std::sync::Arc;
 
 use super::{BuildError, Copies, Overlay};
-use crate::OpenShard;
 
 /// The live documents of the commit's segments with the overlay's hidden
 /// documents cleared; `None` for a segment with nothing hidden.
@@ -138,7 +137,7 @@ impl Overlay {
     }
 }
 
-impl<S: oss_blob::BlobStore + 'static> OpenShard<S> {
+impl<K: crate::ShardKind> crate::SearchShard<K> {
     /// This shard as a search sees it with `overlay` on top of its commit:
     /// the same directory and descriptor, and a reader over the commit's
     /// segments without the documents the overlay replaces, then the
@@ -149,7 +148,7 @@ impl<S: oss_blob::BlobStore + 'static> OpenShard<S> {
     /// As [`Overlay::view_of`].
     pub fn with_overlay(&self, overlay: &Overlay, copies: &Copies) -> Result<Self, BuildError> {
         let reader = overlay.view_of(&self.reader, copies)?;
-        crate::query_cache_setting::apply(&reader, &self.meta);
+        crate::kind::apply_query_cache(&reader, &self.meta);
         Ok(Self {
             directory: Arc::clone(&self.directory),
             reader,

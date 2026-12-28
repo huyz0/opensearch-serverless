@@ -3,13 +3,14 @@
 //! `IndexFieldData.sortField` and `XFieldComparatorSource.missingObject`
 //! (server/src/main/java/org/opensearch/index/fielddata/).
 
+use crate::IndexInfo as _;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::top_field::{HalfFloatSort, ScaledFloatSort, Selector, SortField, SortType};
 use lucene_util::numeric_utils::{double_to_sortable_long, float_to_sortable_int};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::sort::{FieldSortOptions, Missing, NumericType, SortMode};
 use crate::failure::{Failure, Meta};
 use crate::mapping::{Field, FieldType};
@@ -18,9 +19,9 @@ use crate::search_sort::KeyKind;
 use crate::search_sort_missing::{Reduced, missing_long, missing_number};
 
 /// `QueryShardException`, with the index it was thrown for.
-fn shard_exception<S: BlobStore + 'static>(
+fn shard_exception<S: ShardKind>(
     reason: String,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> ShardError {
     ShardError::bad_request(
@@ -28,7 +29,7 @@ fn shard_exception<S: BlobStore + 'static>(
             // ALLOC: error path; the index name.
             .with_meta("index", Meta::Str(index.to_owned()))
             // ALLOC: error path; the index uuid.
-            .with_meta("index_uuid", Meta::Str(shard.meta.uuid.clone())),
+            .with_meta("index_uuid", Meta::Str(shard.meta.uuid().to_owned())),
     )
 }
 
@@ -114,11 +115,11 @@ fn selector(mode: Option<SortMode>, reverse: bool) -> Selector {
 }
 
 /// `FieldSortBuilder.build` for the field `name`.
-pub(crate) fn field_sort_with<S: BlobStore + 'static>(
+pub(crate) fn field_sort_with<S: ShardKind>(
     name: &str,
     reverse: bool,
     options: &FieldSortOptions,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<(SortField, KeyKind), ShardError> {
     if name == "_doc" {
@@ -132,7 +133,7 @@ pub(crate) fn field_sort_with<S: BlobStore + 'static>(
         return numeric_sort(&FieldType::Long, name, reverse, selector, options);
     }
     let unmapped;
-    let (field, sort_name): (&Field, String) = match shard.meta.mapping.get(name) {
+    let (field, sort_name): (&Field, String) = match shard.meta.mapping().get(name) {
         // ALLOC: one name a sort key.
         Some(field) => (field, name.to_owned()),
         None => {
@@ -170,12 +171,12 @@ pub(crate) fn field_sort_with<S: BlobStore + 'static>(
 }
 
 /// The key over `field`, named `name`, by its type.
-fn typed_sort<S: BlobStore + 'static>(
+fn typed_sort<S: ShardKind>(
     field: &Field,
     name: &str,
     reverse: bool,
     options: &FieldSortOptions,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<(SortField, KeyKind), ShardError> {
     if matches!(field.ty, FieldType::Text) {

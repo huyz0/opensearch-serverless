@@ -3,14 +3,15 @@
 //! the engine's result, and the memory they hold. A sub-aggregation is a
 //! single-value or stats metric, or a keyword `terms`.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult};
 use lucene_aggs::metric_aggs::MetricState;
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::filters_collect::Queries;
 use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::sub_values::BucketSubs;
@@ -37,10 +38,10 @@ pub fn is_keyed(agg: &MetricAgg) -> bool {
 /// Puts the nodes of `agg`'s sub-aggregations under `node`, the engine's
 /// node for `agg`, building the ordinals of every keyword field they read
 /// into `ords`.
-pub fn attach<S: BlobStore + 'static>(
+pub fn attach<S: ShardKind>(
     node: &mut AggNode,
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, std::sync::Arc<GlobalOrds>>,
     queries: &mut Queries<'_>,
 ) -> Result<(), ShardError> {
@@ -61,9 +62,9 @@ pub fn attach<S: BlobStore + 'static>(
 /// The shard-level result of the `histogram` or `date_histogram` `agg` from
 /// the engine's `result` (none for an unmapped field), with every bucket's
 /// sub-aggregation values.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     if super::geo_grid_collect::kind_of(agg.metric).is_some() {
@@ -142,7 +143,7 @@ pub fn value<S: BlobStore + 'static>(
 
 /// How many values `field` holds across `shard`'s segments, from their
 /// metadata: a document with several values lands in a bucket for each.
-pub(super) fn values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> usize {
+pub(super) fn values<S: ShardKind>(shard: &SearchShard<S>, field: &str) -> usize {
     let mut total = 0usize;
     for segment in shard.reader.segment_readers() {
         let Some(info) = segment
@@ -169,8 +170,8 @@ pub(super) fn values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) 
 /// The most bytes the sub-aggregations of every `histogram` and
 /// `date_histogram` in `aggs` hold on `shard`, for at most `buckets`
 /// buckets each.
-pub fn reserved<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn reserved<S: ShardKind>(
+    shard: &SearchShard<S>,
     aggs: &[MetricAgg],
     ranges: QueryRanges<'_>,
 ) -> usize {
@@ -193,8 +194,8 @@ pub fn reserved<S: BlobStore + 'static>(
 /// field's values; for a `histogram` or `date_histogram` of an integer,
 /// `long` or `date` field, no more than the intervals the field's span
 /// crosses; and no more than the bucket limit.
-pub(super) fn buckets<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(super) fn buckets<S: ShardKind>(
+    shard: &SearchShard<S>,
     agg: &MetricAgg,
     ranges: QueryRanges<'_>,
 ) -> usize {
@@ -209,13 +210,13 @@ pub(super) fn buckets<S: BlobStore + 'static>(
 /// The most buckets the intervals of the `histogram` or `date_histogram`
 /// `agg` make across its field's span on `shard`, under one parent bucket;
 /// `None` when the metadata or the interval does not bound them.
-pub(super) fn span_buckets<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(super) fn span_buckets<S: ShardKind>(
+    shard: &SearchShard<S>,
     agg: &MetricAgg,
     ranges: QueryRanges<'_>,
 ) -> Option<usize> {
     let step = shortest_step(shard, agg)?;
-    let ty = &shard.meta.mapping.get(&agg.field)?.ty;
+    let ty = &shard.meta.mapping().get(&agg.field)?.ty;
     // The values the segments hold, and those the query lets match. A query
     // matches a document by any of its values, and the histogram buckets all
     // of them: the query bounds the values only of a single-valued field.
@@ -249,11 +250,11 @@ pub(super) fn span_buckets<S: BlobStore + 'static>(
 /// The shortest interval, in the field's units, a bucket of `agg` covers:
 /// `None` for anything but a `histogram` or `date_histogram` of an integer,
 /// `long` or `date` field (a decimal's doc values are encoded, not its value).
-fn shortest_step<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> Option<i64> {
+fn shortest_step<S: ShardKind>(shard: &SearchShard<S>, agg: &MetricAgg) -> Option<i64> {
     use crate::mapping::FieldType;
     use lucene_aggs::bucket_aggs::{DateUnit, RoundingKind};
     const HOUR: i64 = 3_600_000;
-    let ty = &shard.meta.mapping.get(&agg.field)?.ty;
+    let ty = &shard.meta.mapping().get(&agg.field)?.ty;
     if !matches!(
         ty,
         FieldType::Int { .. } | FieldType::Long | FieldType::Date
@@ -301,7 +302,7 @@ fn shortest_step<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) 
 /// Whether no document of `shard` holds more than one value of `field`: a
 /// segment's sorted-numeric doc values hold as many values as documents
 /// (Lucene's singleton case).
-fn single_valued<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> bool {
+fn single_valued<S: ShardKind>(shard: &SearchShard<S>, field: &str) -> bool {
     shard.reader.segment_readers().iter().all(|segment| {
         let Some(info) = segment
             .field_infos()
@@ -322,7 +323,7 @@ fn single_valued<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> b
     })
 }
 
-fn span<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> Option<(i64, i64)> {
+fn span<S: ShardKind>(shard: &SearchShard<S>, field: &str) -> Option<(i64, i64)> {
     let mut out: Option<(i64, i64)> = None;
     for segment in shard.reader.segment_readers() {
         let Some(info) = segment

@@ -10,14 +10,15 @@
 //! response has read, as the verification built it, with its scratch
 //! reserved first.
 
+use crate::IndexInfo as _;
 use std::io::{self, Write};
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SearchSource;
 use crate::fetch::docvalue_fields::{HitField, ValueKind};
 use crate::fetch::highlight::{self, Highlighters, MAX_ANALYZED_OFFSET, Plan};
@@ -112,14 +113,15 @@ fn refuse_unreadable(
 /// The highlight plan of `source` over `query`, with what its percolate
 /// queries need to highlight their documents. What would fail while a hit
 /// is written is refused here, before the response starts.
-pub(crate) fn plan<S: BlobStore + 'static>(
+pub(crate) fn plan<S: ShardKind>(
     spec: &crate::fetch::highlight_parse::HighlightSpec,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     (source, cx): (&SearchSource, &QueryContext<'_>),
     query: &BooleanQuery,
     hits: &Hits,
 ) -> Result<Option<Plan>, ShardError> {
-    let Some(mut plan) = highlight::plan(spec, (&shard.meta.mapping, &shard.meta.analysis), query)?
+    let Some(mut plan) =
+        highlight::plan(spec, (shard.meta.mapping(), shard.meta.analysis()), query)?
     else {
         return Ok(None);
     };
@@ -173,11 +175,11 @@ pub(crate) fn plan<S: BlobStore + 'static>(
 /// As [`Highlighters::write`], a refused reservation, or a stored query
 /// that no longer builds.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write<S: BlobStore + 'static>(
+pub(crate) fn write<S: ShardKind>(
     out: &mut dyn Write,
     own: &mut Highlighters<'_>,
     plan: &Plan,
-    (shard, fields, doc): (&OpenShard<S>, &[HitField], i32),
+    (shard, fields, doc): (&SearchShard<S>, &[HitField], i32),
     source: &[u8],
     reserve: &mut dyn FnMut(usize) -> io::Result<()>,
     scratch: &mut usize,
@@ -200,12 +202,12 @@ pub(crate) fn write<S: BlobStore + 'static>(
     for (node, slots) in matched() {
         let analyzer = Analyzer::standard(None);
         let cx = QueryContext {
-            mapping: &shard.meta.mapping,
+            mapping: shard.meta.mapping(),
             analyzer: &analyzer,
             max_doc: i32::try_from(node.documents.len()).unwrap_or(i32::MAX),
             knn: None,
             pinned: None,
-            custom: shard.meta.analysis.0.as_deref(),
+            custom: shard.meta.analysis().0.as_deref(),
             now_millis: percolated.now_millis,
             shard: None,
             volatile: None,

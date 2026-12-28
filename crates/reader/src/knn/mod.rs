@@ -6,6 +6,7 @@
 //! once, over the shard's open segments, before the query tree is built; the
 //! builder takes each node's answer from [`KnnResults`] by the node's identity.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
 use lucene_search::Clause;
@@ -315,8 +316,8 @@ fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<
 /// shard, so it is computed before the query tree is built; a radial one
 /// only needs the `nested` path around it. `named_scores`: named queries
 /// are scored on their own, so a `percolate` under one gives its scores.
-pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
-    shard: &'s crate::OpenShard<S>,
+pub fn prepare<'s, S: crate::ShardKind>(
+    shard: &'s crate::SearchShard<S>,
     query: Option<&Query>,
     cx: &QueryContext<'_>,
     named_scores: bool,
@@ -332,12 +333,12 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
         query,
         cx,
         named_scores,
-        index_effort(&shard.meta.settings).into(),
+        index_effort(shard.meta.settings()).into(),
     )
 }
 
-pub(crate) fn prepare_at_effort<'s, S: oss_blob::BlobStore + 'static>(
-    shard: &'s crate::OpenShard<S>,
+pub(crate) fn prepare_at_effort<'s, S: crate::ShardKind>(
+    shard: &'s crate::SearchShard<S>,
     query: Option<&Query>,
     cx: &QueryContext<'_>,
     named_scores: bool,
@@ -354,7 +355,7 @@ pub(crate) fn prepare_at_effort<'s, S: oss_blob::BlobStore + 'static>(
     if let Some(query) = query {
         traversal::validate(query, cx)?;
     }
-    traversal::require_disk_staging(&nodes, cx.mapping, shard.directory.cache())?;
+    traversal::require_disk_staging(&nodes, cx.mapping, S::stages_disk_hnsw(&shard.directory))?;
     let residency = query
         .map(|query| effort::hold(query, &nodes, shard, index_effort))
         .transpose()?

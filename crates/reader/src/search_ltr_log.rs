@@ -3,18 +3,19 @@
 //! the position of a rescore); its features are scored against every hit of
 //! the page and written under `fields._ltrlog`.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::top_docs::ShardScoreDoc;
 use lucene_search::values_source::ValuesContext;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SearchSource;
 use crate::dsl::ltr_log::LogSpec;
 use crate::dsl::queries::More;
@@ -148,10 +149,10 @@ fn features_of(q: &Sltr, cx: &QueryContext<'_>) -> Result<Features, ShardError> 
 }
 
 /// Each log's features and queries; none for a search with no `ltr_log`.
-pub(crate) fn plan<S: BlobStore + 'static>(
+pub(crate) fn plan<S: ShardKind>(
     source: &SearchSource,
     cx: &QueryContext<'_>,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<Plan, ShardError> {
     if source.ltr_log.is_empty() {
@@ -165,9 +166,9 @@ pub(crate) fn plan<S: BlobStore + 'static>(
         let features = features_of(q, cx)?;
         let what = q.featureset.as_deref().unwrap_or(&q.model);
         let queries = feature_queries(features.as_slice(), (q, what), cx, None)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
         let derived = derived_features(features.as_slice(), q)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
         logs.push(One {
             // ALLOC: one name a log.
             name: spec.name.clone(),
@@ -203,9 +204,9 @@ impl Plan {
     }
 
     /// Adds `_ltrlog` to the fields of `hits`, whose page it scores.
-    pub(crate) fn attach<S: BlobStore + 'static>(
+    pub(crate) fn attach<S: ShardKind>(
         &self,
-        shard: &OpenShard<S>,
+        shard: &SearchShard<S>,
         segments: &[OpenSegment<'_>],
         hits: &mut crate::search::Hits,
     ) -> Result<(), ShardError> {
@@ -228,9 +229,9 @@ impl Plan {
     }
 
     /// Scores every feature of every log against `hits`.
-    fn fill<S: BlobStore + 'static>(
+    fn fill<S: ShardKind>(
         &self,
-        shard: &OpenShard<S>,
+        shard: &SearchShard<S>,
         segments: &[OpenSegment<'_>],
         hits: &[Hit],
     ) -> Result<LtrLogged, ShardError> {

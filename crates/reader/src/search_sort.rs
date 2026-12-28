@@ -1,10 +1,10 @@
 //! The sort of a search: `SortBuilder.buildSort` and `FieldSortBuilder.build`
 //! at OpenSearch 3.10.0, turning the body's sort keys into the engine's.
 
+use crate::ShardKind;
 use lucene_search::top_field::SortField;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SortKey;
 use crate::dsl::sort::FieldSortOptions;
 use crate::failure::Failure;
@@ -39,9 +39,9 @@ pub(crate) fn reads_points(kinds: &[KeyKind]) -> bool {
 pub(crate) type Sort = Option<(Vec<SortField>, Vec<KeyKind>)>;
 
 /// `SortBuilder.buildSort`: `None` for a sort by score alone.
-pub(crate) fn sort_fields<S: BlobStore + 'static>(
+pub(crate) fn sort_fields<S: ShardKind>(
     keys: &[SortKey],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     cx: Option<&QueryContext<'_>>,
 ) -> Result<Sort, ShardError> {
@@ -103,10 +103,10 @@ pub(crate) fn sort_fields<S: BlobStore + 'static>(
 
 /// `FieldSortBuilder.build` with no option but the order: missing values
 /// last, whichever the order.
-pub(crate) fn field_sort<S: BlobStore + 'static>(
+pub(crate) fn field_sort<S: ShardKind>(
     name: &str,
     reverse: bool,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<(SortField, KeyKind), ShardError> {
     field_sort_with(name, reverse, &FieldSortOptions::default(), shard, index)

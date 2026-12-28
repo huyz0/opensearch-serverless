@@ -13,17 +13,18 @@
 //! builds them, so each state is the one OpenSearch's aggregator
 //! builds on a shard searched without concurrent segment slices.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use crate::aggs::metric::collect_needs::needs;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, CardinalityKind};
 use lucene_aggs::metric_aggs::{MetricState, Source, ValueKind};
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::date_histogram::reduce_results as reduce_dates;
 use crate::aggs::bucket::histogram::reduce_results;
@@ -277,9 +278,9 @@ pub(crate) fn value_from(agg: &MetricAgg, result: Option<AggResult>) -> Result<V
 /// status and exception, in OpenSearch's order: every factory is built
 /// (the field, then a `cardinality`'s hint) before any aggregator (its
 /// precision).
-pub fn collect<S: BlobStore + 'static>(
+pub fn collect<S: ShardKind>(
     aggs: &[MetricAgg],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     query: &BooleanQuery,
     filters: &[Vec<BooleanQuery>],
@@ -289,7 +290,7 @@ pub fn collect<S: BlobStore + 'static>(
         // ALLOC: empty.
         return Ok(Vec::new());
     }
-    let aggs = &*crate::aggs::bucket::ip_keys::marked(aggs, &shard.meta.mapping);
+    let aggs = &*crate::aggs::bucket::ip_keys::marked(aggs, shard.meta.mapping());
     // ALLOC: one entry an aggregation, bounded by the request's.
     let mut resolved = Vec::with_capacity(aggs.len());
     for agg in aggs {
@@ -331,11 +332,11 @@ pub fn collect<S: BlobStore + 'static>(
                 } else {
                     node(agg, precision, value_kind(agg, shard))
                 };
-                script_values::fill(&mut made, agg, &shard.meta.mapping)?;
+                script_values::fill(&mut made, agg, shard.meta.mapping())?;
                 if let (Some(spec), AggNode::Metric { script: slot, .. }) =
                     (scripted_metric::spec_of(agg), &mut made)
                 {
-                    let prepared = scripted_metric::prepare(spec, &shard.meta.mapping)?;
+                    let prepared = scripted_metric::prepare(spec, shard.meta.mapping())?;
                     *slot = Some(prepared.source());
                     scripted.insert(i, prepared);
                 }

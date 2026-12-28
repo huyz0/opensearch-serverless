@@ -5,12 +5,12 @@
 
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, CellKey, SignificantKey};
 use lucene_aggs::geo_aggs::decode_point;
 use lucene_util::geo::GeoEncodingUtils;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::geo_cell::GridKind;
 use crate::aggs::bucket::geo_grid::{Bounds, GeoGridResult, GeoGridSpec, order_and_keep};
 use crate::aggs::bucket::keyword_subs;
@@ -104,9 +104,9 @@ pub fn node(agg: &MetricAgg) -> AggNode {
 /// The shard-level result of the grid `agg` from the engine's `result` (none
 /// for an unmapped field), with every bucket's sub-aggregation values: the
 /// best `shard_size` buckets.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     let spec = spec_of(agg);
@@ -149,9 +149,9 @@ pub fn value<S: BlobStore + 'static>(
 
 /// The engine's node for the grid `agg` under a single-bucket aggregation,
 /// with its own sub-aggregations under it.
-pub fn sub_node<S: BlobStore + 'static>(
+pub fn sub_node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut std::collections::HashMap<String, Arc<lucene_search::global_ords::GlobalOrds>>,
     queries: &mut crate::aggs::bucket::filters_collect::Queries<'_>,
 ) -> Result<AggNode, ShardError> {
@@ -162,9 +162,9 @@ pub fn sub_node<S: BlobStore + 'static>(
 
 /// The grid `agg`'s value under its one owning bucket, from the engine's
 /// `result`; a parent of several buckets is refused, as the parser refuses it.
-pub fn owned<S: BlobStore + 'static>(
+pub fn owned<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {

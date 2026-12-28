@@ -1,19 +1,20 @@
 //! Running a `composite` on one shard: the engine's `composite` node
 //! (`CompositeAggregator`) and its result as `InternalComposite` holds it.
 
+use crate::IndexInfo as _;
 use crate::mapping_served::Served;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{
     AggNode, AggResult, CompositeAfter, CompositeKeyValue, CompositeSource, CompositeValues,
     MissingOrder as EngineMissing,
 };
 use lucene_aggs::metric_aggs::ValueKind;
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::composite::{
     AfterValue, CompositeResult, CompositeSpec, KeyPart, MissingOrder, SourceKind, SourceSpec,
@@ -85,7 +86,7 @@ fn state_bytes_of(spec: &CompositeSpec, sources: usize, subs: usize) -> usize {
 /// source's terms, and the kept keys' copies of a term of at most the
 /// longest of the field; for a `multi_terms`, also the keys of every
 /// combination its fields' values make there.
-pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
+pub fn reserved<S: ShardKind>(shard: &SearchShard<S>, agg: &MetricAgg) -> usize {
     let spec = spec_of(agg);
     // A `multi_terms` keeps every combination its fields' values make, so
     // its keys are reserved here, by those values, rather than by the
@@ -108,7 +109,7 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -
     spec.sources.iter().fold(keys, |total, source| {
         let keyword = shard
             .meta
-            .mapping
+            .mapping()
             .get(&source.field)
             .is_some_and(|f| *f.read_ty(Served::Composite) == FieldType::Keyword);
         if !keyword {
@@ -126,7 +127,7 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -
 }
 
 /// [`reserved`] summed over the `composite` aggregations of `aggs`.
-pub fn reserved_all<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
+pub fn reserved_all<S: ShardKind>(shard: &SearchShard<S>, aggs: &[MetricAgg]) -> usize {
     aggs.iter()
         .filter(|agg| agg.composite.is_some())
         .fold(0usize, |total, agg| {
@@ -155,11 +156,11 @@ enum Reads {
 
 /// How `source`'s field is read, `None` when it is unmapped; the errors of
 /// a field the aggregation cannot read.
-fn reads<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn reads<S: ShardKind>(
+    shard: &SearchShard<S>,
     source: &SourceSpec,
 ) -> Result<Option<Reads>, ShardError> {
-    let Some(field) = shard.meta.mapping.get(&source.field) else {
+    let Some(field) = shard.meta.mapping().get(&source.field) else {
         return Ok(None);
     };
     // ALLOC: error path; one message.
@@ -230,10 +231,7 @@ fn reads<S: BlobStore + 'static>(
 /// Checks the sources of `agg` against `shard`'s mapping: whether it runs
 /// (a source on an unmapped field with no `missing_bucket` has no key, so
 /// none does).
-pub fn runs<S: BlobStore + 'static>(
-    agg: &MetricAgg,
-    shard: &OpenShard<S>,
-) -> Result<bool, ShardError> {
+pub fn runs<S: ShardKind>(agg: &MetricAgg, shard: &SearchShard<S>) -> Result<bool, ShardError> {
     let spec = spec_of(agg);
     let mut runs = true;
     for source in &spec.sources {
@@ -326,9 +324,9 @@ fn after_of(
 /// The engine's node for the `composite` `agg`, building the ordinals of
 /// each keyword source into `ords`; `segments` is how many segments the
 /// shard searches.
-pub fn node<S: BlobStore + 'static>(
+pub fn node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, Arc<GlobalOrds>>,
     segments: usize,
 ) -> Result<AggNode, ShardError> {
@@ -412,9 +410,9 @@ pub fn empty(agg: &MetricAgg) -> Value {
 }
 
 /// The shard-level result of `agg` from the engine's `result`.
-pub fn value_from<S: BlobStore + 'static>(
+pub fn value_from<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     let Some(AggResult::Composite { buckets, subs }) = result else {

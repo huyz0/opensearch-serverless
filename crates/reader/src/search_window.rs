@@ -1,9 +1,10 @@
 //! The bytes a window of hits holds while a search builds them.
 
+use crate::IndexInfo as _;
+use crate::ShardKind;
 use lucene_search::top_field::FieldDoc;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SortKey;
 use crate::mapping::FieldType;
 use crate::search::{Hit, SortValue};
@@ -18,15 +19,15 @@ pub const MAX_TERM_BYTES: usize = 32_766;
 pub const TERMS_BYTES_PER_VALUE: usize = 64;
 
 /// The bytes `window` hits sorted by `sort` hold: see [`crate::search::hits_bytes`].
-pub(crate) fn window_bytes<S: BlobStore + 'static>(
+pub(crate) fn window_bytes<S: ShardKind>(
     window: usize,
     sort: &[SortKey],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> usize {
     let terms = sort
         .iter()
         .filter(|key| match key {
-            SortKey::Field { field, .. } => shard.meta.mapping.get(field).is_some_and(|f| {
+            SortKey::Field { field, .. } => shard.meta.mapping().get(field).is_some_and(|f| {
                 *f.read_ty(crate::mapping_served::Served::Sort) == FieldType::Keyword
             }),
             SortKey::Score { .. } | SortKey::Script { .. } | SortKey::GeoDistance(_) => false,

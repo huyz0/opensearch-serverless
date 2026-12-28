@@ -78,6 +78,24 @@ pub struct IndexMeta {
     pub analysis: crate::custom_analysis::Defined,
 }
 
+impl crate::kind::IndexInfo for IndexMeta {
+    fn uuid(&self) -> &str {
+        &self.uuid
+    }
+
+    fn mapping(&self) -> &Arc<SharedMapping> {
+        &self.mapping
+    }
+
+    fn analysis(&self) -> &crate::custom_analysis::Defined {
+        &self.analysis
+    }
+
+    fn settings(&self) -> &dyn oss_types::settings::Source {
+        &self.settings
+    }
+}
+
 /// Every file of one shard's latest published commit, by Lucene file name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShardFiles {

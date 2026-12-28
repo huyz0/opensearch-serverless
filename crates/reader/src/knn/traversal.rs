@@ -1,6 +1,7 @@
 //! Validate inline queries without widening prepared top-k support.
 
 use super::{Failure, Knn, Mode, Query, QueryContext, check, ignored, threshold};
+use crate::IndexInfo as _;
 use crate::dsl::queries::More;
 use crate::mapping::{Engine, KnnField, Mapping};
 
@@ -224,9 +225,9 @@ pub(super) fn uses_legacy_warm(query: &Query, cx: &QueryContext<'_>) -> bool {
 pub(super) fn require_disk_staging(
     nodes: &[&Knn],
     mapping: &Mapping,
-    cache: &lucene_store::PageCache,
+    stages_disk_hnsw: bool,
 ) -> Result<(), Failure> {
-    if !crate::prefetch::stages_disk_hnsw(cache)
+    if !stages_disk_hnsw
         && nodes.iter().any(|knn| {
             mapping
                 .get(&knn.field)
@@ -242,17 +243,17 @@ pub(super) fn require_disk_staging(
 }
 
 /// The memory native ANN needs beyond the collector's ordinary hits.
-pub fn native_ann_bytes<S: oss_blob::BlobStore + 'static>(
+pub fn native_ann_bytes<S: crate::ShardKind>(
     source: &crate::dsl::SearchSource,
-    shard: &crate::OpenShard<S>,
+    shard: &crate::SearchShard<S>,
 ) -> usize {
     let hybrid = crate::hybrid::of(source);
     if source.explain && hybrid.is_some() {
         // Explanation preflight refuses the vector clauses before they run.
         return 0;
     }
-    let stages_disk = crate::prefetch::stages_disk_hnsw(shard.directory.cache());
-    let mapping = &shard.meta.mapping;
+    let stages_disk = S::stages_disk_hnsw(&shard.directory);
+    let mapping = shard.meta.mapping();
     let leaves = shard.reader.segment_readers();
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(0);
     let mut kept = 0usize;

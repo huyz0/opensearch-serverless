@@ -76,9 +76,9 @@ pub(super) fn write_inner_hits(
 /// Writes `,"inner_hits":{...}` for a collapse group's hit, whose expansions
 /// are `groups`: under each name, its hits as a search's own, fetched
 /// through `fetch`, the buffers the group's hit was read with.
-pub(super) fn write_expanded<S: oss_blob::BlobStore + 'static>(
+pub(super) fn write_expanded<S: crate::ShardKind>(
     out: &mut dyn Write,
-    (shard, index, node_id): (&crate::OpenShard<S>, &str, &str),
+    (shard, index, node_id): (&crate::SearchShard<S>, &str, &str),
     groups: &[GroupHits],
     fetch: &mut super::Fetch<'_>,
 ) -> io::Result<()> {

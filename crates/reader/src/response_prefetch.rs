@@ -2,19 +2,16 @@
 
 use std::io;
 
-use oss_blob::BlobStore;
+use crate::ShardKind;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::search::Hit;
 
 /// `StoredFields.prefetch` of the fetch phase: every hit's chunk of stored
 /// fields, of every list the response writes, is announced a segment at a
 /// time, so the chunks a cold segment must read arrive as one batch rather
 /// than one a hit or one a list.
-pub(super) fn prefetch<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
-    lists: &[&[Hit]],
-) -> io::Result<()> {
+pub(super) fn prefetch<S: ShardKind>(shard: &SearchShard<S>, lists: &[&[Hit]]) -> io::Result<()> {
     let readers = shard.reader.segment_readers();
     let Some(first) = readers.first() else {
         return Ok(());

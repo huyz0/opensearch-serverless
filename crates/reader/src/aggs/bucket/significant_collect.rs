@@ -6,11 +6,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, SignificantKey};
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::significant::{SigBucket, SignificantResult, SignificantSpec};
 use crate::aggs::bucket::terms::TermsSpec;
@@ -46,9 +46,9 @@ pub fn unmapped(spec: &SignificantSpec) -> Value {
 }
 
 /// The engine's node for `agg`, building the field's ordinals into `ords`.
-pub fn node<S: BlobStore + 'static>(
+pub fn node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, Arc<GlobalOrds>>,
 ) -> Result<AggNode, ShardError> {
     if !ords.contains_key(&agg.field) {
@@ -77,7 +77,7 @@ pub fn node<S: BlobStore + 'static>(
 /// The most bytes `agg` holds on `shard`: the field's ordinals and the
 /// engine's candidates, as a keyword `terms` of the same size holds them,
 /// and one key and two counts a kept bucket.
-pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
+pub fn reserved<S: ShardKind>(shard: &SearchShard<S>, agg: &MetricAgg) -> usize {
     let spec = spec_of(agg);
     let terms = TermsSpec {
         size: spec.size,
@@ -90,9 +90,9 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -
 /// The shard-level result of `agg` from the engine's `result`: each term
 /// with at least `min_doc_count` matches gets its background count, and the
 /// best `size` by score are kept.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     let (subset_size, keys) = owners_of(result)?.into_iter().next().unwrap_or_default();
@@ -102,9 +102,9 @@ pub fn value<S: BlobStore + 'static>(
 /// One value an owning bucket for `agg` from the engine's `result`, which
 /// holds `owners` owning buckets: a `significant_terms` under a top-level
 /// aggregation of one bucket, whose documents are its foreground.
-pub fn owned<S: BlobStore + 'static>(
+pub fn owned<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {
@@ -134,9 +134,9 @@ fn owners_of(result: Option<AggResult>) -> Result<Vec<Owner>, ShardError> {
 
 /// The value of one owning bucket of `agg`: its `subset_size` matches and
 /// candidate `keys` with their foreground counts.
-fn select<S: BlobStore + 'static>(
+fn select<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     subset_size: u64,
     keys: Vec<(SignificantKey, u64)>,
 ) -> Result<Value, ShardError> {
@@ -178,7 +178,7 @@ fn select<S: BlobStore + 'static>(
 }
 
 /// The most bytes every `significant_terms` of `aggs` holds on `shard`.
-pub fn reserved_all<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
+pub fn reserved_all<S: ShardKind>(shard: &SearchShard<S>, aggs: &[MetricAgg]) -> usize {
     aggs.iter()
         .filter(|agg| agg.metric == crate::aggs::metric::Metric::SignificantTerms)
         .fold(0usize, |total, agg| {

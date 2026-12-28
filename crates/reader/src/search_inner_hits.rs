@@ -4,16 +4,17 @@
 //! matched, found by a `ParentChildrenBlockJoinQuery` over the parent's own
 //! block, so a parent's work is bounded by its block and `from + size`.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::join::{ParentChildrenBlockJoinQuery, QueryBitSetProducer};
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::Query;
 use crate::dsl::queries::More;
 use crate::dsl::queries::nested::NestedQuery;
@@ -132,9 +133,9 @@ fn find<'a>(q: &'a Query, out: &mut Vec<&'a NestedQuery>) -> Result<(), ShardErr
 /// # Errors
 /// A window over `index.max_inner_result_window`, a repeated name, an
 /// object that is not nested or is inside another, or a numeric sort.
-pub(crate) fn plan<S: BlobStore + 'static>(
+pub(crate) fn plan<S: ShardKind>(
     query: Option<&Query>,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     cx: &QueryContext<'_>,
 ) -> Result<Vec<InnerPlan>, ShardError> {
@@ -166,7 +167,7 @@ pub(crate) fn plan<S: BlobStore + 'static>(
                  [index.max_inner_result_window] index level setting."
             )));
         }
-        let mapping = &shard.meta.mapping;
+        let mapping = shard.meta.mapping();
         if !mapping.is_nested(&n.path) {
             if n.ignore_unmapped {
                 continue;
@@ -197,7 +198,7 @@ pub(crate) fn plan<S: BlobStore + 'static>(
             ShardError::of_query(crate::lucene_query::shard_failure(
                 f,
                 index,
-                &shard.meta.uuid,
+                shard.meta.uuid(),
             ))
         })?;
         let child = BooleanQuery {
@@ -242,9 +243,9 @@ fn norm_fields(plans: &[InnerPlan]) -> Vec<String> {
 }
 
 /// The inner hits of `hits` over `segments`; none without a plan or a hit.
-pub(crate) fn fill<S: BlobStore + 'static>(
+pub(crate) fn fill<S: ShardKind>(
     plans: &[InnerPlan],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     hits: &[Hit],
     cx: &QueryContext<'_>,
@@ -264,9 +265,9 @@ pub(crate) fn fill<S: BlobStore + 'static>(
 }
 
 /// The inner hits of each of `hits`, over `segments`.
-fn collect<S: BlobStore + 'static>(
+fn collect<S: ShardKind>(
     plans: &[InnerPlan],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     hits: &[Hit],
@@ -314,7 +315,7 @@ fn collect<S: BlobStore + 'static>(
                 norms,
                 &hits,
                 cx,
-                (index, &shard.meta.uuid),
+                (index, shard.meta.uuid()),
             )?;
             results.push(InnerResult {
                 name: plan.name.clone(),
@@ -376,9 +377,9 @@ const MAX_NESTED_OBJECTS: usize = 10_000;
 /// Each of `hits`' position among the children of `plan`'s path of `parent`:
 /// the path's children in document order, which is the order of the array
 /// the source holds them in.
-fn offsets<S: BlobStore + 'static>(
+fn offsets<S: ShardKind>(
     plan: &InnerPlan,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     parent: i32,

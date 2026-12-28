@@ -7,14 +7,14 @@ use lucene_codecs::regexp::RegexpPattern;
 use lucene_codecs::terms_dict::TermsCursor;
 use lucene_search::global_ords::{GlobalOrds, keyword_column};
 
-use crate::OpenShard;
+use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::keyword_options::TermFilter;
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
 use crate::aggs::bucket::terms::TermsSpec;
 use crate::failure::Failure;
 use crate::search::ShardError;
-use oss_blob::BlobStore;
 
 /// What each term of the dictionaries holds while `min_doc_count: 0` lists
 /// the empty buckets: a candidate bucket (24 bytes) and its seen flag.
@@ -50,8 +50,8 @@ pub const SUB_COPIES: usize = 3;
 /// copies of the longest term of any segment and [`BUCKET_BYTES`], and
 /// `subs` sub-aggregations' states and values; `parent` is what it counts
 /// under.
-pub fn reserved_bytes<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn reserved_bytes<S: ShardKind>(
+    shard: &SearchShard<S>,
     field: &str,
     spec: &TermsSpec,
     subs: usize,
@@ -153,10 +153,7 @@ impl Parent {
 /// `(terms, segments, longest)`: the terms of `field`'s dictionaries, how
 /// many segments hold the field and its longest term, from the segments'
 /// metadata.
-pub fn dictionary<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
-    field: &str,
-) -> (usize, usize, usize) {
+pub fn dictionary<S: ShardKind>(shard: &SearchShard<S>, field: &str) -> (usize, usize, usize) {
     let mut terms = 0usize;
     let mut segments = 0usize;
     let mut longest = 0usize;
@@ -305,8 +302,8 @@ fn get_bit(bits: &[u64], ord: usize) -> bool {
 /// the `missing` term among them where it sorts when no segment holds it:
 /// `None` when the aggregation has neither. Each segment's dictionary is
 /// read once in order, and its memory is what [`reserved_bytes`] counts.
-pub fn accepted_ords<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn accepted_ords<S: ShardKind>(
+    shard: &SearchShard<S>,
     field: &str,
     ords: &GlobalOrds,
     spec: &TermsSpec,
@@ -336,8 +333,8 @@ pub fn accepted_ords<S: BlobStore + 'static>(
 /// The global ordinals of the terms `accepts` takes, numbered as
 /// [`accepted_ords`] numbers them: with `spec`'s `missing` term among them
 /// where it sorts when no segment holds it.
-pub fn accepted_where<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn accepted_where<S: ShardKind>(
+    shard: &SearchShard<S>,
     field: &str,
     ords: &GlobalOrds,
     spec: &TermsSpec,

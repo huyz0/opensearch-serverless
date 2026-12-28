@@ -2,17 +2,18 @@
 //! (server/src/main/java/org/opensearch/search/rescore/) at OpenSearch
 //! 3.10.0, over the engine's `opensearch_query_rescore`.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::rescorer::{QueryRescoreMode, opensearch_query_rescore};
 use lucene_search::top_docs::ShardScoreDoc;
 use lucene_search::values_source::ValuesContext;
 use lucene_search::{BooleanQuery, field_norms::FieldNorms};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
@@ -50,10 +51,10 @@ pub(crate) struct Plan {
 
 /// `DefaultSearchContext.preProcess`'s rescore checks, and each rescore
 /// query as a Lucene query; `None` for a search without `rescore`.
-pub(crate) fn plan<S: BlobStore + 'static>(
+pub(crate) fn plan<S: ShardKind>(
     source: &SearchSource,
     cx: &QueryContext<'_>,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     sorted: bool,
 ) -> Result<Option<Plan>, ShardError> {
@@ -69,7 +70,7 @@ pub(crate) fn plan<S: BlobStore + 'static>(
             "Cannot use [sort] option in conjunction with [rescore].".to_owned(),
         ));
     }
-    let max = shard.meta.max_result_window();
+    let max = crate::result_window::max_result_window(&shard.meta);
     // ALLOC: one entry a rescorer, bounded by the body's recording.
     let mut built = Vec::with_capacity(source.rescore.len());
     for r in &source.rescore {
@@ -90,7 +91,7 @@ pub(crate) fn plan<S: BlobStore + 'static>(
             continue;
         }
         let query = to_lucene(&r.query, cx)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
         built.push(Step::Query(Built {
             query,
             window: r.window,
@@ -119,9 +120,9 @@ impl Plan {
 
     /// Rescores `top`'s hits in order, then drops the first `from` and keeps
     /// the `window` less `from` after.
-    pub(crate) fn apply<S: BlobStore + 'static>(
+    pub(crate) fn apply<S: ShardKind>(
         &self,
-        shard: &OpenShard<S>,
+        shard: &SearchShard<S>,
         segments: &[OpenSegment<'_>],
         top: &mut Top,
         (from, window): (usize, usize),
