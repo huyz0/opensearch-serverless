@@ -2,7 +2,9 @@
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
 mod recovery;
+mod replica_permit;
 mod replica_syncs;
+mod replica_writes;
 mod replicas;
 mod shards;
 pub(crate) mod slot;
@@ -18,6 +20,7 @@ use super::committed::Committed;
 use super::config::MemberConfig;
 use super::data_plane::Engine;
 use super::shard_actions::cluster_growth::gate;
+use super::shard_actions::{Member, Shards};
 
 pub(crate) use shards::StockShards;
 pub(crate) use split::Split;
@@ -53,18 +56,38 @@ pub(crate) fn over(
 }
 
 /// Adds the actions a stock replica held here takes from its primary: the
-/// recovery's target actions and the syncs' replica phases. A member
-/// holding no stock shards adds none.
+/// recovery's target actions and the replica phases of syncs, writes,
+/// refreshes, flushes and resyncs, the bulk's in place of the shard
+/// actions' refusal, so after them. A member holding no stock shards adds
+/// none.
 pub(crate) fn add_handlers(handlers: &mut Handlers, stock: Option<&Arc<StockShards>>) {
     if let Some(stock) = stock {
         target_actions::add(handlers, stock);
         replica_syncs::add(handlers, stock);
+        replica_writes::add(handlers, stock);
     }
+}
+
+/// Adds the shard actions' handlers over `shards` with what `member`
+/// gives them, then, on a member holding stock shards, the stock
+/// replica's, whose bulk replica phase takes the place of theirs.
+pub(crate) fn add_with_shard_actions(
+    handlers: &mut Handlers,
+    shards: Arc<dyn Shards>,
+    member: Member,
+    stock: Option<&Arc<StockShards>>,
+) {
+    super::shard_actions::add(handlers, shards, member);
+    add_handlers(handlers, stock);
 }
 
 #[cfg(test)]
 mod recovery_support;
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod replica_support;
+#[cfg(test)]
+mod replica_writes_tests;
 #[cfg(test)]
 mod tests;
