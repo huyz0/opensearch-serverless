@@ -14,8 +14,8 @@ printing each step:
   and one Java node;
 - with that Java node cut off (its transport port refused), the manager commits an index creation with
   the member's acknowledgement alone, and is killed: the member's
-  accepted state is fresher than the last Java node's, which can then
-  win no election by itself (the Java refuses a fresher voter's vote);
+  accepted state is fresher than the last Java node's, so neither grants
+  the Java node a pre-vote, and it can win no election;
 - the member stands, wins with the Java node's vote, publishes, commits
   and hands the role to it: the Java node is elected in a later term, and
   the index created while it was cut off is in its state.
@@ -24,7 +24,6 @@ printing each step:
 import argparse
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -100,24 +99,24 @@ def start_member(binary, state_dir, seed, log):
     return subprocess.Popen([binary], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
-def opened(log_path):
-    """The term and version the member's last start opened."""
-    found = None
-    for line in Path(log_path).read_text().splitlines():
-        if "stock cluster-manager state opened" in line:
-            record = json.loads(line)
-            found = (record["term"], record["version"])
-    return found
-
-
-
-def cut(index, on=True):
-    """Resets every connection to the transport port of `stock-<index>`
-    (needs iptables): no message reaches it, and none sent while cut is
-    delivered later, as a paused process's socket buffers would be."""
-    rule = ["INPUT", "-i", "lo", "-p", "tcp", "--dport", str(TRANSPORT[index]),
+def rule(index):
+    return ["INPUT", "-i", "lo", "-p", "tcp", "--dport", str(TRANSPORT[index]),
             "-j", "REJECT", "--reject-with", "tcp-reset"]
-    subprocess.run(["iptables", "-I" if on else "-D", *rule], check=True)
+
+
+def uncut(index):
+    """Removes every copy of the cut, a crashed run's included."""
+    while subprocess.run(["iptables", "-C", *rule(index)], capture_output=True).returncode == 0:
+        subprocess.run(["iptables", "-D", *rule(index)], capture_output=True)
+
+
+def cut(index):
+    """Resets every connection made to the transport port of `stock-<index>`
+    (needs iptables): nothing the manager sends reaches it, and nothing
+    sent while cut is delivered later, as a paused process's socket
+    buffers would be. Its own connections out still work."""
+    uncut(index)
+    subprocess.run(["iptables", "-I", *rule(index)], check=True)
 
 
 def kill_java(index):
@@ -150,7 +149,10 @@ def main():
     state_dir = work / "state"
     log_path = work / "member.log"
     member = None
-    paused = None
+    cut_off = None
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if subprocess.run(["iptables", "-L", "INPUT", "-n"], capture_output=True).returncode != 0:
+        fail("iptables is needed, run as root")
     try:
         step("the member joins and becomes a voter once a Java voter stops")
         with open(log_path, "w") as log:
@@ -167,22 +169,28 @@ def main():
             lambda: member_id in coordination(HTTP[java])["last_committed_config"],
         )
         voters = coordination(HTTP[java])["last_committed_config"]
+        ids = {n["id"] for name, n in nodes(HTTP[java]).items() if name in (manager, f"stock-{java}")}
+        if set(voters) != ids | {member_id}:
+            fail(f"the voters are {sorted(voters)}, not the manager, stock-{java} and the member")
         term = coordination(HTTP[java])["term"]
         print(f"   voters {sorted(voters)} at term {term}")
 
         step(f"stock-{java} is cut off; the manager commits an index with the member alone")
+        cut_off = java
         cut(java)
-        paused = java
         created = create(HTTP[manager_index], "made-while-cut")
-        if not created.get("acknowledged", False) and "index" not in created:
-            fail(f"the index was not created: {created}")
+        # Acknowledged needs every node to apply it, which the cut-off one
+        # cannot; committed is the manager having applied it.
+        applied = get(HTTP[manager_index], "/_cluster/state/metadata/made-while-cut?filter_path=metadata.indices.*.state")
+        if "made-while-cut" not in applied.get("metadata", {}).get("indices", {}):
+            fail(f"the index was not committed: {created}")
         print(f"   created: {created}")
 
         step("the manager is killed; the cut-off node comes back behind the member")
         kill_java(manager_index)
         time.sleep(1)
-        cut(java, on=False)
-        paused = None
+        uncut(java)
+        cut_off = None
 
         step("the member stands, wins, publishes and hands the role on")
         last = HTTP[java]
@@ -201,11 +209,14 @@ def main():
         print(f"   stock-{java} elected at term {elected['term']}, holding the index; the member handed it the role")
         print("PASS")
     finally:
-        if paused is not None:
-            cut(paused, on=False)
+        if cut_off is not None:
+            uncut(cut_off)
         if member is not None:
             member.terminate()
-            member.wait(timeout=30)
+            try:
+                member.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                member.kill()
         print(f"   member log: {log_path}")
 
 
