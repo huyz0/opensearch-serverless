@@ -21,6 +21,8 @@ pub mod generic;
 pub mod get;
 pub mod index_settings;
 pub mod nodes;
+pub mod recovery;
+pub mod replication;
 pub mod search;
 pub mod shard;
 pub mod stats;
