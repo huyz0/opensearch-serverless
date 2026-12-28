@@ -310,6 +310,25 @@ impl ShardSlot {
         counted
     }
 
+    /// At most `max` live root documents after `after` in `_id` order,
+    /// read after a refresh that publishes nothing.
+    pub(in crate::writer) fn ids_now(
+        &mut self,
+        after: Option<&[u8]>,
+        max: usize,
+    ) -> Result<Vec<oss_writer::index::LiveId>, String> {
+        let page = self.cell.with_dependent_mut(|_, shard| {
+            shard.refreshed_with(|reader| {
+                reader.map_or_else(
+                    || Ok(Vec::new()),
+                    |r| oss_writer::index::live_ids_after(r, after, max),
+                )
+            })
+        });
+        self.recharge();
+        page
+    }
+
     /// Commits the engine and takes the files of that commit, with the term
     /// to publish them under, the commit's pruning digest and its live
     /// document count, so the upload

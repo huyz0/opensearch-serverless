@@ -13,16 +13,12 @@
 
 use oss_blob::BlobStore;
 use oss_blob::register::SwapOutcome;
-use oss_doc::mapping::json::{Json, parse, write_str};
+
+#[path = "record_json.rs"]
+mod json;
 
 /// The most bytes of a record.
 pub const MAX_RECORD_BYTES: usize = 16 << 10;
-
-/// The most bytes a reason takes in a record, escaped; a longer one is cut.
-const MAX_REASON_BYTES: usize = 4 << 10;
-
-/// The record's format; a record of another format is not read.
-const FORMAT: &str = "1";
 
 /// Where a release is. Steps only move forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,19 +37,28 @@ pub enum Step {
     /// finishes, never gives up, since this cluster's copy may be the
     /// only one.
     Deleting,
+    /// Java's index is deleted and this cluster's block lifted: the fence
+    /// is held while a late forwarded write may still reach Java, then
+    /// removed.
+    Holding,
+    /// The fence was held: what Java holds of the name is looked at and
+    /// the fence removed.
+    Unfencing,
     /// Giving up: the target's shards are reclaimed and the mark cleared
     /// before the record is deleted. Reached only by [`Held::give_up`].
     GivingUp,
 }
 
 impl Step {
-    const ALL: [Step; 7] = [
+    const ALL: [Step; 9] = [
         Step::Planned,
         Step::Marked,
         Step::Blocked,
         Step::Copied,
         Step::Created,
         Step::Deleting,
+        Step::Holding,
+        Step::Unfencing,
         Step::GivingUp,
     ];
 
@@ -66,11 +71,13 @@ impl Step {
             Step::Copied => "copied",
             Step::Created => "created",
             Step::Deleting => "deleting",
+            Step::Holding => "holding",
+            Step::Unfencing => "unfencing",
             Step::GivingUp => "giving_up",
         }
     }
 
-    fn of(name: &str) -> Option<Self> {
+    pub(super) fn of(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|s| s.name() == name)
     }
 }
@@ -104,129 +111,8 @@ pub struct Record {
     pub expires_millis: u64,
     /// Why it is giving up, when it is.
     pub reason: Option<String>,
-}
-
-impl Record {
-    /// The record as JSON.
-    pub fn to_json(&self) -> String {
-        // ALLOC: one record's text, the size of its fields; written only
-        // when it fits MAX_RECORD_BYTES.
-        let mut out = String::with_capacity(256);
-        for (key, value) in [
-            ("{\"format\":", FORMAT),
-            (",\"name\":", &self.name),
-            (",\"uuid\":", &self.uuid),
-            (",\"id\":", &self.id),
-            (",\"stock_base\":", &self.stock_base),
-            (",\"step\":", self.step.name()),
-            (",\"runner\":", &self.runner),
-        ] {
-            out.push_str(key);
-            write_str(&mut out, value);
-        }
-        if let Some(reason) = &self.reason {
-            out.push_str(",\"reason\":");
-            write_str(&mut out, cut(reason));
-        }
-        if let Some([mapping, settings, aliases]) = self.versions {
-            // ALLOC: one short line of numbers.
-            out.push_str(&format!(",\"versions\":[{mapping},{settings},{aliases}]"));
-        }
-        // ALLOC: one short line of numbers.
-        out.push_str(&format!(
-            ",\"landed\":{},\"takeovers\":{},\"started_millis\":{},\"expires_millis\":{}}}",
-            self.landed, self.takeovers, self.started_millis, self.expires_millis
-        ));
-        out
-    }
-
-    /// The record `text` holds.
-    ///
-    /// # Errors
-    ///
-    /// Text that is not a record of this format.
-    pub fn parse(text: &[u8]) -> Result<Self, String> {
-        let doc = parse(text).map_err(|e| format!("a release record is not JSON: {}", e.reason))?;
-        let text_of = |key: &str| match doc.get(key) {
-            Some(Json::Str(s)) => Some(s.clone()),
-            _ => None,
-        };
-        let need = |key: &str| {
-            // ALLOC: error path; one message.
-            text_of(key).ok_or_else(|| format!("a release record has no [{key}]"))
-        };
-        let number = |key: &str| {
-            match doc.get(key) {
-                Some(Json::Num(n)) => n.parse::<u64>().ok(),
-                _ => None,
-            }
-            // ALLOC: error path; one message.
-            .ok_or_else(|| format!("a release record has no [{key}]"))
-        };
-        let small = |key: &str| {
-            // ALLOC: error path; one message.
-            u32::try_from(number(key)?).map_err(|_| format!("[{key}] is out of range"))
-        };
-        let format = need("format")?;
-        if format != FORMAT {
-            return Err(format!("a release record of format [{format}] is not read"));
-        }
-        let step = need("step")?;
-        Ok(Self {
-            name: need("name")?,
-            uuid: need("uuid")?,
-            id: need("id")?,
-            stock_base: need("stock_base")?,
-            versions: versions(doc.get("versions"))?,
-            step: Step::of(&step)
-                // ALLOC: error path; one message.
-                .ok_or_else(|| format!("a release record has an unknown step [{step}]"))?,
-            landed: small("landed")?,
-            runner: need("runner")?,
-            takeovers: small("takeovers")?,
-            started_millis: number("started_millis")?,
-            expires_millis: number("expires_millis")?,
-            reason: text_of("reason"),
-        })
-    }
-}
-
-fn versions(value: Option<&Json>) -> Result<Option<[i64; 3]>, String> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let read = |n: &Json| match n {
-        Json::Num(n) => n.parse::<i64>().ok(),
-        _ => None,
-    };
-    match value {
-        Json::Arr(items) => match items.as_slice() {
-            [a, b, c] => match (read(a), read(b), read(c)) {
-                (Some(a), Some(b), Some(c)) => Ok(Some([a, b, c])),
-                _ => Err("a release record's [versions] are not numbers".to_owned()),
-            },
-            _ => Err("a release record's [versions] are not three".to_owned()),
-        },
-        _ => Err("a release record's [versions] are not a list".to_owned()),
-    }
-}
-
-/// `reason` cut so that, escaped, it takes at most [`MAX_REASON_BYTES`],
-/// on a character boundary.
-fn cut(reason: &str) -> &str {
-    let mut room = MAX_REASON_BYTES;
-    for (at, c) in reason.char_indices() {
-        let escaped = match c {
-            '"' | '\\' => 2,
-            c if u32::from(c) < 0x20 => 6,
-            c => c.len_utf8(),
-        };
-        let Some(left) = room.checked_sub(escaped) else {
-            return reason.get(..at).unwrap_or_default();
-        };
-        room = left;
-    }
-    reason
+    /// Why its last run stopped short, kept until a run moves it on.
+    pub stuck: Option<String>,
 }
 
 /// The register of the release of `name` under `base`.
@@ -287,6 +173,21 @@ impl Held {
             step,
             landed,
             expires_millis,
+            stuck: self.record.stuck.clone().filter(|_| step == from),
+            ..self.record.clone()
+        };
+        self.write(store, base, record)
+    }
+
+    /// Writes why this run stopped short, its step kept, for `GET` and the
+    /// next run to show: one conditional PUT.
+    ///
+    /// # Errors
+    ///
+    /// As [`Held::renew`].
+    pub fn stuck(&mut self, store: &dyn BlobStore, base: &str, why: &str) -> Result<(), Lost> {
+        let record = Record {
+            stuck: Some(json::cut(why).to_owned()),
             ..self.record.clone()
         };
         self.write(store, base, record)
@@ -326,14 +227,14 @@ impl Held {
         reason: &str,
         expires_millis: u64,
     ) -> Result<(), Lost> {
-        if self.record.step == Step::Deleting {
+        if self.record.step >= Step::Deleting {
             return Err(Lost::Failed(
                 "a release deleting Java's index does not give up".to_owned(),
             ));
         }
         let record = Record {
             step: Step::GivingUp,
-            reason: Some(cut(reason).to_owned()),
+            reason: Some(json::cut(reason).to_owned()),
             expires_millis,
             ..self.record.clone()
         };

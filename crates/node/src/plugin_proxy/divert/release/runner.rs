@@ -1,6 +1,7 @@
 //! The runner of a release: the steps from a recorded release to this
 //! cluster's write-blocked catalog entry, each behind a renewal of the
-//! release's record, and the give-up that undoes them.
+//! release's record, then the last steps in `end`, and the give-up that
+//! undoes them up to Java's delete.
 //!
 //! A runner whose claim lapsed may still act. So: a copy stops once its
 //! claim ran out; a give-up lifts Java's write block and clears the mark
@@ -19,6 +20,7 @@ use oss_coordinator::indices::create::CreateRequest;
 use oss_meta::CreateCheck;
 
 use super::check::ReleaseOf;
+use super::end::{self, Done};
 use super::java_index::JavaIndex;
 use super::plan::{Stage, plan};
 pub use super::ports::{Java, Local, Ports, Primary, RECORD_KEY, RELEASE_MARK};
@@ -27,9 +29,13 @@ use super::record::{Held, Lost, Record, Step, begin};
 /// How a run ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// This cluster's catalog holds the index, write-blocked; Java still
-    /// holds it, write-blocked. The record stays for the Java delete.
-    Created,
+    /// Released: this cluster's catalog holds the index, its block lifted,
+    /// Java holds it no more, and the record is deleted; what else was
+    /// found is said.
+    Released(Option<String>),
+    /// Java's index was deleted by someone else before the release deleted
+    /// it: this cluster's copy is removed and the record deleted.
+    DeletedInJava,
     /// The release gave up for the reason given: Java's index is unblocked
     /// and unmarked, what was copied is reclaimed and the record deleted.
     GaveUp(String),
@@ -111,6 +117,7 @@ pub fn start(
             started_millis: started,
             expires_millis: ports.until(),
             reason: None,
+            stuck: None,
         },
     )?
     .ok_or_else(|| format!("a release of [{name}] is already recorded"))
@@ -148,18 +155,31 @@ impl From<Lost> for Fault {
     }
 }
 
-/// Runs the release `held` from its step to [`Ended::Created`], or gives
-/// it up.
+/// Runs the release `held` from its step to its end, or gives it up. A
+/// run stopped short keeps why in the record.
 pub fn run(ports: &Ports<'_>, mut held: Held) -> Ended {
-    match steps(ports, &mut held) {
-        Ok(()) => Ended::Created,
-        Err(Fault::Lost) => Ended::Lost,
-        Err(Fault::Stuck(e)) => Ended::Stuck(e),
-        Err(Fault::GiveUp(why)) => super::give_up::give_up(ports, held, &why),
+    let done = match steps(ports, &mut held) {
+        Ok(done) => done,
+        Err(Fault::Lost) => return Ended::Lost,
+        Err(Fault::Stuck(e)) => {
+            if let Err(Lost::Moved) = held.stuck(ports.store, ports.base, &e) {
+                return Ended::Lost;
+            }
+            return Ended::Stuck(e);
+        }
+        Err(Fault::GiveUp(why)) => return super::give_up::give_up(ports, held, &why),
+    };
+    match held.finish(ports.store, ports.base) {
+        Ok(()) => match done {
+            Done::Released(note) => Ended::Released(note),
+            Done::DeletedInJava => Ended::DeletedInJava,
+        },
+        Err(Lost::Moved) => Ended::Lost,
+        Err(Lost::Failed(e)) => Ended::Stuck(format!("deleting the record failed: {e}")),
     }
 }
 
-fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
+fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault> {
     let name = held.record.name.clone();
     let mark = format!("{}:{}", held.record.uuid, held.record.id);
     loop {
@@ -226,13 +246,13 @@ fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
                 )?;
             }
             Step::Created => {
-                // The copy landed and the catalog holds it: the members may
-                // collect again. Clearing moves Java's settings version, so
-                // it comes after the create's check.
-                ports.java.mark(None).map_err(Fault::Stuck)?;
-                return Ok(());
+                if let Some(done) = end::before_delete(ports, held)? {
+                    return Ok(done);
+                }
             }
-            Step::Deleting => return Ok(()),
+            Step::Deleting => end::delete(ports, held)?,
+            Step::Holding => end::hold(ports, held)?,
+            Step::Unfencing => return end::unfence(ports, held),
             Step::GivingUp => {
                 let why = held.record.reason.clone().unwrap_or_default();
                 return Err(Fault::GiveUp(why));
@@ -384,3 +404,7 @@ mod fakes;
 #[cfg(test)]
 #[path = "runner_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "end_tests.rs"]
+mod end_tests;

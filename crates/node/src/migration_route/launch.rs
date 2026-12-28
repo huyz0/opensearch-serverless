@@ -1,0 +1,281 @@
+//! Running a checked migration on this node: the reservation, the record,
+//! the target's seal and the run's thread, for a start and for a resume.
+//!
+//! A resume (`POST /_serverless/migrations/{id}/_resume`) runs a run that
+//! failed or was cancelled again, under the same id, into the same target,
+//! on the node that now writes every source shard: each shard is copied
+//! again from its commit, and the target is swept of what the source no
+//! longer holds before the tail (docs/specs/index-migration AC-7).
+
+use std::sync::Arc;
+
+use oss_doc::mapping::json::Json;
+use oss_rest::{JSON, Request, Response, RestError};
+
+use super::runner::{self, Control, Job, Leave, Tuning};
+use super::start::{self, Start};
+use super::{MigrationService, exists, refuse, unavailable};
+use crate::writer::migrate::record::{self, Phase, Record};
+use crate::writer::migrate::seal;
+use crate::writer::migrate::settings::MAX_RUNNING;
+
+/// The start body a record was started with.
+fn body_of(record: &Record) -> Vec<u8> {
+    // ALLOC: one body, bounded by the record's bound.
+    let mut members = vec![
+        ("source".to_owned(), Json::Str(record.source.clone())),
+        ("target".to_owned(), Json::Str(record.target.clone())),
+    ];
+    if let Some(query) = &record.query {
+        members.push(("query".to_owned(), query.clone()));
+    }
+    if let Some(signal) = &record.wait_for_signal {
+        members.push(("wait_for_signal".to_owned(), Json::Str(signal.clone())));
+    }
+    Json::Obj(members).to_json().into_bytes()
+}
+
+impl MigrationService {
+    /// Resumes migration `id`, which failed or was cancelled, here.
+    pub(super) fn resume(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let id = Self::id(req)?;
+        let (record, at) = record::read(&*self.store, &self.base, &id)
+            .map_err(unavailable)?
+            .ok_or_else(|| {
+                refuse(
+                    404,
+                    "resource_not_found_exception",
+                    format!("migration [{id}] missing"),
+                )
+            })?;
+        if let Some(why) = self.not_resumable(&id, &record) {
+            return Err(refuse(409, "illegal_state_exception", why));
+        }
+        if record.seal.is_none() {
+            // Its run stopped before it named its seal generation, so
+            // before it copied anything: the target holds none of it.
+            return Err(refuse(
+                409,
+                "illegal_state_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "migration [{id}] stopped before it copied anything: start a new migration instead"
+                ),
+            ));
+        }
+        let checked = start::check(&self.role, &self.aliases, &body_of(&record))
+            .map_err(RestError::illegal_argument)?;
+        if checked.source.uuid != record.source_uuid {
+            return Err(RestError::illegal_argument(format!(
+                "source [{}] was deleted and created again since migration [{id}] started",
+                record.source
+            )));
+        }
+        self.launch(&id, checked, Some((record, at)), resp)
+    }
+
+    /// Why migration `id`, as `record` holds it, cannot be resumed here: a
+    /// run cut over, or one still running. A run in `copying` or
+    /// `catching_up` resumes once no live lease names its process (it
+    /// stopped without writing its end); a late write of that process is
+    /// refused by the seal the resume moves on, and its record writes by
+    /// the record's compare-and-swap.
+    fn not_resumable(&self, id: &str, record: &Record) -> Option<String> {
+        match record.phase {
+            Phase::Failed | Phase::Cancelled => return None,
+            // ALLOC: error path; one message.
+            Phase::CutOver => return Some(format!("migration [{id}] already cut over")),
+            Phase::Copying | Phase::CatchingUp => {}
+        }
+        if self.running().contains_key(id) {
+            // ALLOC: error path; one message.
+            return Some(format!("migration [{id}] runs on this node"));
+        }
+        let (Some(node), Some(ephemeral)) = (&record.node, &record.ephemeral) else {
+            // ALLOC: error path; one message.
+            return Some(format!(
+                "migration [{id}] has not said where it runs yet: try again"
+            ));
+        };
+        let live = self.fleet.as_ref().map(|f| f.get()).unwrap_or_default();
+        if live.is_empty() {
+            // ALLOC: error path; one message.
+            return Some(format!(
+                "migration [{id}] ran on [{node}]: this node does not know the live members yet"
+            ));
+        }
+        let running = live
+            .iter()
+            .any(|l| &l.node_id == node && &l.ephemeral_id == ephemeral)
+            && !(node == &self.node && ephemeral == &self.ephemeral);
+        // ALLOC: error path; one message.
+        running.then(|| format!("migration [{id}] still runs on [{node}]: cancel it there"))
+    }
+
+    /// Reserves, records, seals and runs `checked` as migration `id`: a
+    /// new one, or a resume of `resume`, the record and its generation.
+    pub(super) fn launch(
+        &self,
+        id: &str,
+        checked: Start,
+        resume: Option<(Record, u64)>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        self.cluster.read().map_err(unavailable)?;
+        let values = self.cluster.live().current();
+        let max = MAX_RUNNING.get(&*values).unwrap_or(MAX_RUNNING.default());
+        let control = Arc::new(Control::new(
+            &checked.source.uuid,
+            &checked.target_info.uuid,
+            checked.wait_for_signal.as_deref(),
+        ));
+        {
+            // Reserved before the record is written, so two starts racing on
+            // one index (as source or target) cannot both run.
+            let mut running = self.running();
+            if i64::try_from(running.len()).unwrap_or(i64::MAX) >= max {
+                return Err(refuse(
+                    429,
+                    "rejected_execution_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "{max} migrations already run on this node ({})",
+                        MAX_RUNNING.key()
+                    ),
+                ));
+            }
+            if let Some(other) = running.iter().find(|(_, c)| c.overlaps(&control)) {
+                return Err(refuse(
+                    409,
+                    "illegal_state_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "migration [{}] already reads or writes one of these indices",
+                        other.0
+                    ),
+                ));
+            }
+            running.insert(id.to_owned(), Arc::clone(&control));
+        }
+        let leave = Leave {
+            running: Arc::clone(&self.running),
+            id: id.to_owned(),
+        };
+        // Counted once the start is reserved, so a start refused for the
+        // running limit or an overlap opens no target shard. A resume's
+        // target holds what its earlier run copied.
+        if resume.is_none() {
+            match start::target_held(&self.role, &checked.target_info) {
+                Ok(0) => {}
+                Ok(held) => {
+                    return Err(RestError::illegal_argument(format!(
+                        "target [{}] is not empty, it holds {held} documents: a migration copies \
+                         into an empty index; delete and create it again, or name another",
+                        checked.target
+                    )));
+                }
+                Err(e) => return Err(unavailable(e)),
+            }
+        }
+        let record = Record {
+            id: id.to_owned(),
+            source: checked.source.name.clone(),
+            source_uuid: checked.source.uuid.clone(),
+            target: checked.target,
+            query: checked.query,
+            wait_for_signal: checked.wait_for_signal,
+            phase: Phase::Copying,
+            reason: None,
+            copied: 0,
+            tail: 0,
+            started_millis: crate::writer::now_millis(),
+            // Where it runs from its first write, so a run whose node stops
+            // before it copies anything is still known to have stopped.
+            node: Some(self.node.clone()),
+            ephemeral: Some(self.ephemeral.clone()),
+            // A resume keeps the generation it was refused or ran under
+            // until its run writes its own, so a refused resume is refused
+            // again.
+            seal: resume.as_ref().and_then(|(was, _)| was.seal),
+        };
+        // The record is this run's first, by a conditional write, so two
+        // starts, or two resumes, never both move the seal.
+        let written = match &resume {
+            None => record::create(&*self.store, &self.base, &record),
+            Some((_, at)) => record::swap(&*self.store, &self.base, *at, &record),
+        };
+        let Some(generation) = written.map_err(unavailable)? else {
+            return Err(match resume {
+                None => exists(id),
+                Some(_) => refuse(
+                    409,
+                    "illegal_state_exception",
+                    // ALLOC: error path; one message.
+                    format!("migration [{id}] was changed while it was resumed"),
+                ),
+            });
+        };
+        // Once the record is this run's, every earlier run into the target
+        // is sealed, so one this replaces writes no more into it. A resume
+        // also refuses a run that reached its cutover or was replaced.
+        let uuid = &checked.target_info.uuid;
+        let sealed = match &resume {
+            None => seal::begin(&*self.store, &self.base, uuid).map(Ok),
+            Some((was, _)) => match was.seal {
+                Some(was) => seal::resume(&*self.store, &self.base, uuid, was),
+                // Refused before the record moved, in `resume`.
+                None => Ok(Err("its run never named its seal generation".to_owned())),
+            },
+        };
+        let seal = match sealed {
+            Ok(Ok(seal)) => seal,
+            Ok(Err(why)) => {
+                // ALLOC: error path; one message.
+                let why = format!("migration [{id}] cannot be resumed: {why}");
+                runner::never_ran(&*self.store, &self.base, record, generation, &why);
+                return Err(refuse(409, "illegal_state_exception", why));
+            }
+            Err(why) => {
+                runner::never_ran(&*self.store, &self.base, record, generation, &why);
+                return Err(unavailable(why));
+            }
+        };
+        let job = Job {
+            role: Arc::clone(&self.role),
+            aliases: Arc::clone(&self.aliases),
+            store: Arc::clone(&self.store),
+            base: self.base.clone(),
+            node: self.node.clone(),
+            ephemeral: self.ephemeral.clone(),
+            source: checked.source,
+            target: checked.target_info,
+            matching: checked.matching,
+            subset: checked.subset,
+            kinds: checked.kinds,
+            record: record.clone(),
+            generation,
+            seal,
+            resumed: resume.is_some(),
+            control,
+            copies: Arc::clone(&self.copies),
+        };
+        let tuning = Tuning::of(&*values);
+        let spawned = std::thread::Builder::new()
+            .name("oss-migration".to_owned())
+            .spawn(move || {
+                let _leave = leave;
+                runner::run(&job, &tuning);
+            });
+        if let Err(e) = spawned {
+            // The closure, and with it the reservation, was dropped.
+            let why = e.to_string();
+            runner::never_ran(&*self.store, &self.base, record, generation, &why);
+            return Err(unavailable(e));
+        }
+        resp.send(200, JSON, br#"{"accepted":true}"#)
+    }
+}

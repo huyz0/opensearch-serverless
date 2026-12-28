@@ -297,6 +297,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     node_config.security_certs = Some(Arc::clone(&certs));
     // The members the dead-log thread last saw: the reclaim drain and the sweeps run on one.
     let live_members = support::live_members(&mut node_config);
+    node_config.ephemeral_id.clone_from(&ephemeral);
     node_config.plugin_topics = hints.topics.clone();
     node_config.reclaim_gate = Some(crate::drain_gate::DrainGate::new({
         let live = Arc::clone(&live_members);

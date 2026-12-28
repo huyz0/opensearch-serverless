@@ -13,3 +13,4 @@ pub mod settings;
 pub mod shard;
 pub mod sink;
 pub mod subset;
+pub mod sweep;

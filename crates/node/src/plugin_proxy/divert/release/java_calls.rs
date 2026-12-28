@@ -39,14 +39,16 @@ pub struct JavaHttp<'a> {
 
 /// The verb of a call.
 #[derive(Clone, Copy)]
-enum Verb {
+pub(super) enum Verb {
     Get,
     Put,
+    Post,
+    Delete,
 }
 
 impl JavaHttp<'_> {
     /// `{origin}/{name}{rest}`, the name escaped.
-    fn index_url(&self, rest: &str) -> String {
+    pub(super) fn index_url(&self, rest: &str) -> String {
         // ALLOC: one URL a call.
         let mut url = format!("{}/", self.origin);
         push_name(&mut url, self.name);
@@ -56,7 +58,12 @@ impl JavaHttp<'_> {
 
     /// Calls `url` and reads the answer as JSON within [`ANSWER_BYTES`]:
     /// its status and body, `Json::Null` for an empty one.
-    fn call(&self, verb: Verb, url: &str, body: Option<&[u8]>) -> Result<(u16, Json), String> {
+    pub(super) fn call(
+        &self,
+        verb: Verb,
+        url: &str,
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Json), String> {
         let _held = self
             .budget
             .try_reserve(
@@ -72,15 +79,23 @@ impl JavaHttp<'_> {
                 }
                 get.call()
             }
-            Verb::Put => {
-                let mut put = self
-                    .agent
-                    .put(url)
-                    .header("content-type", "application/json");
+            Verb::Put | Verb::Post => {
+                let mut put = match verb {
+                    Verb::Post => self.agent.post(url),
+                    _ => self.agent.put(url),
+                }
+                .header("content-type", "application/json");
                 if let Some(value) = self.authorization {
                     put = put.header("authorization", value);
                 }
                 put.send(body.unwrap_or_default())
+            }
+            Verb::Delete => {
+                let mut delete = self.agent.delete(url);
+                if let Some(value) = self.authorization {
+                    delete = delete.header("authorization", value);
+                }
+                delete.call()
             }
         };
         let mut answer = answer.map_err(|e| format!("the stock cluster: {e}"))?;
@@ -101,7 +116,7 @@ impl JavaHttp<'_> {
 
     /// An answer that must be `200` with `acknowledged: true`, and each of
     /// `also` true.
-    fn acknowledged(
+    pub(super) fn acknowledged(
         &self,
         what: &str,
         (status, json): (u16, Json),
@@ -235,6 +250,18 @@ impl Java for JavaHttp<'_> {
         }
         Ok(refused)
     }
+
+    fn fence(&self, id: &str, of: (&str, &str)) -> Result<(), String> {
+        self.put_fence(id, of)
+    }
+
+    fn unfence(&self, id: &str) -> Result<(), String> {
+        self.drop_fence(id)
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        self.delete_index()
+    }
 }
 
 /// The primaries `_cat/shards` lists, in shard order.
@@ -298,4 +325,4 @@ fn snapshotting(json: &Json, name: &str) -> bool {
 
 #[cfg(test)]
 #[path = "java_calls_tests.rs"]
-mod tests;
+pub(super) mod tests;

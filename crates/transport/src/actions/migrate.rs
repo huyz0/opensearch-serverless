@@ -110,3 +110,127 @@ impl CountResponse {
         }
     }
 }
+
+/// `internal:serverless/migrate/ids`: a page of a target shard's live
+/// documents in `_id` order, which a resumed migration sweeps for the ones
+/// its source no longer holds.
+pub const IDS_ACTION: &str = "internal:serverless/migrate/ids";
+
+/// The ask: one shard, the id the page starts after, and how many at most.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IdsRequest {
+    /// The parent task.
+    pub parent: TaskId,
+    /// The shard, with the index's uuid.
+    pub shard: ShardRef,
+    /// The last id of the page before; none for the first page.
+    pub after: Option<String>,
+    /// The most documents of the page.
+    pub max: u32,
+}
+
+impl IdsRequest {
+    /// Writes the request.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        self.parent.write(out)?;
+        self.shard.write(out)?;
+        out.optional_string(self.after.as_deref())?;
+        out.vlong(i64::from(self.max))
+    }
+
+    /// Reads the request.
+    ///
+    /// # Errors
+    ///
+    /// As the reads it makes, and a page size past `u32`.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        const WHAT: &str = "a migration ids request";
+        let parent = TaskId::read(input)?;
+        let shard = ShardRef::read(input, WHAT)?;
+        let after = input.optional_string(WHAT)?;
+        let max = u32::try_from(input.vlong(WHAT)?)
+            .map_err(|_| WireError::malformed(WHAT, "a page size within u32"))?;
+        Ok(Self {
+            parent,
+            shard,
+            after,
+            max,
+        })
+    }
+}
+
+/// One live document of a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageDoc {
+    /// Its `_id`.
+    pub id: String,
+    /// Its custom routing, if any.
+    pub routing: Option<String>,
+    /// Its `_version`.
+    pub version: i64,
+}
+
+/// The answer: a page, empty past the last id, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdsResponse {
+    /// The page, in `_id` order.
+    Page(Vec<PageDoc>),
+    /// Why the node did not read one: it does not hold the shard, or the
+    /// refresh or a read failed.
+    Refused(String),
+}
+
+impl IdsResponse {
+    /// Writes the answer.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        match self {
+            Self::Page(docs) => {
+                out.bool(true)?;
+                out.count(docs.len())?;
+                for doc in docs {
+                    out.string(&doc.id)?;
+                    out.optional_string(doc.routing.as_deref())?;
+                    out.zlong(doc.version)?;
+                }
+                Ok(())
+            }
+            Self::Refused(why) => {
+                out.bool(false)?;
+                out.string(why)
+            }
+        }
+    }
+
+    /// Reads the answer.
+    ///
+    /// # Errors
+    ///
+    /// As the reads it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        const WHAT: &str = "a migration ids answer";
+        if !input.bool(WHAT)? {
+            return Ok(Self::Refused(input.string(WHAT)?));
+        }
+        // Each document is at least an empty id, an absent routing and a
+        // one-byte version.
+        let n = input.count(3, WHAT)?;
+        // ALLOC: one entry a document, bounded by the bytes the answer holds.
+        let mut docs = Vec::with_capacity(n);
+        for _ in 0..n {
+            docs.push(PageDoc {
+                id: input.string(WHAT)?,
+                routing: input.optional_string(WHAT)?,
+                version: input.zlong(WHAT)?,
+            });
+        }
+        Ok(Self::Page(docs))
+    }
+}

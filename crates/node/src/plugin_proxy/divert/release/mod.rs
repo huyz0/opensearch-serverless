@@ -4,8 +4,10 @@
 //! be created while Java still holds it.
 
 pub mod check;
+mod end;
 mod give_up;
 pub mod java_calls;
+mod java_fence;
 pub mod java_index;
 mod local;
 pub mod plan;

@@ -328,10 +328,8 @@ pub fn assemble(
         use crate::index_assemble::{
             delete_service, index_service, pin_policy, restore_routes, stream_routes,
         };
-        use crate::plugin_proxy::divert::assembled as divert;
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
-        let router = divert(router, &store, config, (&indices, budget))?;
         let (router, aliases) =
             crate::index_assemble::alias_routes(router, config, &store, &clock, &role)?;
         let deletes = delete_service(&role, config, &store, &clock, bucket_wiring.as_ref(), &bus)?;
@@ -344,6 +342,8 @@ pub fn assemble(
         .with_restores(restores);
         let (router, settings) =
             crate::index_assemble::settings_routes(router, config, &store, &role)?;
+        let local = (&indices, &settings, &deletes, budget);
+        let router = crate::plugin_proxy::divert::assembled(router, &store, config, local)?;
         let ism_backend = Arc::new(crate::ism_run::node_backend::NodeBackend::new(
             settings,
             Arc::clone(&deletes),

@@ -22,3 +22,4 @@ src/shard/builders.rs	new		the options a shard is built with that reach its inde
 src/scan.rs	new		a pass over a commit's live root documents (id, routing, source, seq_no) for an index migration (ADR 0220); stock has none, AOSC reads an Engine.Searcher
 src/ids.rs	port	libs/common/src/main/java/org/opensearch/common/UUIDs.java@429b4cbc	randomBase64UUID for a shard's first commit ids
 tests/it/segment_merge.rs	new		tests of a shard merging small segments under a gate
+src/live_ids.rs	new		a page of a shard's live root documents in _id order (id, routing, version) for a resumed migration's sweep (ADR 0220); no Java equivalent

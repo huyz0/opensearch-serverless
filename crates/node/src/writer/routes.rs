@@ -119,6 +119,24 @@ pub trait Routes: Send + Sync {
         Err("the shard is held by another node".to_owned())
     }
 
+    /// Asks node `node` for a page of at most `max` live documents of a
+    /// shard it holds, after the id `after`, waiting at most `wait`.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached, not holding the shard, or its read failing.
+    fn ids_remote(
+        &self,
+        _node: &str,
+        _index: &IndexInfo,
+        _shard: u32,
+        _after: Option<&str>,
+        _max: u32,
+        _wait: std::time::Duration,
+    ) -> Result<Vec<oss_transport::actions::migrate::PageDoc>, String> {
+        Err("the shard is held by another node".to_owned())
+    }
+
     /// Asks node `node` to prepare `shard` of the index named and of the
     /// uuid given, held here at `term` with its commit at `generation`,
     /// before it is handed over, naming the `readers` this node counts as

@@ -1,7 +1,9 @@
 //! Distinguishes failed refresh work from an owner that could not serve it,
 //! and asks an owner for a migration's count.
 
-use oss_transport::actions::migrate::{CountRequest, CountResponse};
+use oss_transport::actions::migrate::{
+    CountRequest, CountResponse, IdsRequest, IdsResponse, PageDoc,
+};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::BulkRequest;
 use oss_transport::client::CallError;
@@ -64,6 +66,38 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             Ok(CountResponse::Refused(why)) => Err(format!("[{node}] did not count: {why}")),
             // ALLOC: error path; one message.
             Err(e) => Err(format!("[{node}] could not be asked to count: {e:?}")),
+        }
+    }
+
+    /// Asks `node` for a page of `shard` of `index` after an id, waiting at
+    /// most `wait`.
+    pub(super) fn ask_ids(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        (after, max): (Option<&str>, u32),
+        wait: std::time::Duration,
+    ) -> Result<Vec<PageDoc>, String> {
+        let number = i32::try_from(shard).map_err(|_| "a shard number past the wire's range")?;
+        let request = IdsRequest {
+            parent: oss_transport::stream::TaskId::default(),
+            shard: ShardRef {
+                // ALLOC: two bounded index identifiers.
+                index_name: index.name.clone(),
+                index_uuid: index.uuid.clone(),
+                shard: number,
+            },
+            // ALLOC: one id, bounded by the write it came from.
+            after: after.map(str::to_owned),
+            max,
+        };
+        match self.send.ids(node, &request, wait) {
+            Ok(IdsResponse::Page(page)) => Ok(page),
+            // ALLOC: error path; one message.
+            Ok(IdsResponse::Refused(why)) => Err(format!("[{node}] did not page: {why}")),
+            // ALLOC: error path; one message.
+            Err(e) => Err(format!("[{node}] could not be asked for a page: {e:?}")),
         }
     }
 }

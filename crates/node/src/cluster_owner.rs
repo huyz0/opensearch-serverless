@@ -243,6 +243,18 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         self.ask_count(node, index, shard, wait, open)
     }
 
+    fn ids_remote(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        after: Option<&str>,
+        max: u32,
+        wait: std::time::Duration,
+    ) -> Result<Vec<oss_transport::actions::migrate::PageDoc>, String> {
+        self.ask_ids(node, index, shard, (after, max), wait)
+    }
+
     fn prepare_remote(
         &self,
         node: &str,

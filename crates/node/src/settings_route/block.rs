@@ -70,6 +70,63 @@ impl SettingsService {
             .map(|(_, value)| text_of(value)))
     }
 
+    /// The bytes [`SettingsService::lift_write_block_of`] holds, for the
+    /// caller to reserve.
+    pub fn lift_bytes(&self) -> usize {
+        self.buffer_bytes.saturating_mul(2)
+    }
+
+    /// Removes the write block a release created `index` with, while the
+    /// name still holds the incarnation `uuid`: true once no block is
+    /// stored, false when the name holds no index or another incarnation,
+    /// which is left as it is. Each try is one read and one swap on that
+    /// read's generation, so a block is never lifted from another
+    /// incarnation, and a settings change made meanwhile is kept.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or the swap kept losing.
+    pub fn lift_write_block_of(&self, index: &str, uuid: &str) -> Result<bool, String> {
+        let requested = parse(Some(br#"{"index.blocks.write":null}"#), &self.registry)
+            .map_err(|r| r.reason.to_string())?;
+        // ALLOC: two buffers of buffer_bytes for the one swap; the caller
+        // reserves them.
+        let mut read = vec![0u8; self.buffer_bytes];
+        let mut write = vec![0u8; self.buffer_bytes];
+        for _ in 0..super::ATTEMPTS {
+            let held = self
+                .descriptors
+                .resolve(index, &mut read)
+                .map_err(|e| e.to_string())?;
+            let Target::Index(record) = held.target else {
+                return Ok(false);
+            };
+            if record.uuid != uuid {
+                return Ok(false);
+            }
+            let Some(text) = super::apply(record.settings, &requested, false)? else {
+                return Ok(true);
+            };
+            let mut next = record.clone();
+            next.settings = text.as_bytes();
+            next.settings_version = next.settings_version.saturating_add(1);
+            if self
+                .descriptors
+                .update(&next, held.generation, &mut write)
+                .map_err(|e| e.to_string())?
+                .is_some()
+            {
+                if let Some(role) = &self.role {
+                    role.note_tenancy(index, &crate::writer::tenancy_of(text.as_bytes()));
+                }
+                return Ok(true);
+            }
+        }
+        Err(format!(
+            "the settings of [{index}] kept changing while the release's write block was lifted"
+        ))
+    }
+
     /// One settings body for one index, through the route's merge and swap.
     fn set_one(&self, index: &str, body: &str) -> Result<(), String> {
         let requested =

@@ -107,6 +107,9 @@ graph TD
     oss-stock-cluster-state --> oss-transport
     oss-stock-coordination --> oss-transport
     oss-stock-engine --> oss-transport
+    oss-stock-manager --> oss-stock-cluster-state
+    oss-stock-manager --> oss-stock-coordination
+    oss-stock-manager --> oss-transport
     oss-stock-tls --> oss-obs
     oss-stock-tls --> oss-transport
     oss-stock-tls --> oss-x500
@@ -151,6 +154,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 | `oss-stock-cluster-state` | stock OpenSearch's ClusterState and its 3.10.0 wire codec, full and diff, sans-IO, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-cluster-state](../crates/stock-cluster-state/README.md) |
 | `oss-stock-wire` | stock OpenSearch's shard-level transport messages (bulk, get, search, aggregations) at wire 3.10.0, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-wire](../crates/stock-wire/README.md) |
 | `oss-stock-coordination` | the Zen2 follower of a node that is never cluster-manager-eligible: discovery, join, two-phase publication, fault-detection checks, sans-IO with its simulation, at wire 3.10.0, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-coordination](../crates/stock-coordination/README.md) |
+| `oss-stock-manager` | the cluster-manager side of Zen2 for a node with the `cluster_manager` role: vote collections and quorums, the election strategy, the whole `CoordinationState`, the persisted term and accepted state behind a trait, pre-voting, sans-IO at wire 3.10.0, for stock-cluster mode ([ADR 0225](adr/0225-a-rust-node-stands-for-stock-cluster-manager.md)) | [crates/stock-manager](../crates/stock-manager/README.md) |
 | `oss-cluster` | fleet membership by node leases, placement computed from them, and document routing | [crates/cluster](../crates/cluster/README.md) |
 | `oss-reader` | published-commit reads, page cache, query phase | [crates/reader](../crates/reader/README.md) |
 | `oss-shard-engine` | one shard's index and delete as `InternalEngine` runs them (versions, sequence numbers, soft deletes, refresh, realtime get), shared by the serverless writer and the stock engine ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/shard-engine](../crates/shard-engine/README.md) |
