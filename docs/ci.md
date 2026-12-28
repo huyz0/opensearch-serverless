@@ -79,6 +79,7 @@ Record the exact head and dirty changes (the commands print head/dirty state), b
 | `nightly.yml` | 03:17 UTC | coverage, mutants (8 lanes, four at a time, one 336th each, round-robin), slow tests, arm64 clippy, chunkjson fuzzing |
 | `docs-site.yml` | a PR or main push that changes docs, `AGENTS.md`, the skills, the site generator or a settings or boot-config file | generates the mdBook source and builds the site, so a change that breaks it fails its PR; the built site is kept 7 days as an artifact ([building the site](site/building.md)) |
 | `ci-report.yml` | Mondays | cost and queue report |
+| `strip-comment-footer.yml` | a PR or issue comment, review or review comment posted or edited | removes the tool-appended Claude Code footer with its own token, as `ci.yml` does for PR bodies (`strip-pr-footer.py`, run from the default branch) |
 
 ## Enforced by
 
