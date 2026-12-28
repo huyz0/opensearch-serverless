@@ -4,7 +4,6 @@
 //! promotion, and a commit whose checkpoints and ids that engine gives.
 
 use lucene_codecs::stored_fields::{FieldValue, StoredField};
-use lucene_index::deletion_policy::IndexDeletionPolicy;
 use oss_doc::lucene::Meta;
 
 use super::{Recovered, Refused, Shard};
@@ -70,19 +69,17 @@ impl Shard<'_> {
         self.primary_term
     }
 
-    /// Runs `policy` over the commits the writer holds now and after every
-    /// later commit (`revisitIndexDeletionPolicy`), as a global checkpoint
-    /// that moved may make a newer commit the safe one.
+    /// Runs the writer's deletion policy again over the commits it holds
+    /// and deletes the files nothing names (`revisitIndexDeletionPolicy`),
+    /// as a global checkpoint that moved may make a newer commit the safe
+    /// one.
     ///
     /// # Errors
     ///
     /// The policy refusing the commits, or a file not deleting.
-    pub fn set_deletion_policy(
-        &mut self,
-        policy: std::sync::Arc<dyn IndexDeletionPolicy>,
-    ) -> Result<(), String> {
+    pub fn revisit_deletion_policy(&mut self) -> Result<(), String> {
         self.writer
-            .set_index_deletion_policy(policy)
+            .delete_unused_files()
             // ALLOC: error path; one message.
             .map_err(|e| e.to_string())
     }

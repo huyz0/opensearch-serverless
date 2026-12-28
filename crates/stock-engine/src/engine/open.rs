@@ -202,6 +202,10 @@ impl<'d> LocalShard<'d> {
 /// global checkpoint the translog persisted) exist, removes them, newest
 /// first, so the writer opens the safe one and the translog replays the
 /// rest. A crash part way leaves fewer of them, and the next open goes on.
+///
+/// Java instead commits a copy of the safe commit as the newest; deleting
+/// lets a later commit reuse a removed generation number, which nothing
+/// here pins commits by yet (snapshots and peer recovery will).
 fn trim_unsafe_commits(dir: &dyn Directory, disk: &dyn TranslogDisk) -> Result<(), EngineError> {
     let commits = list_commits(dir).map_err(|e| EngineError::Corrupted(e.to_string()))?;
     let Some(newest) = commits.last() else {

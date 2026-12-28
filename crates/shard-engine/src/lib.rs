@@ -10,8 +10,8 @@
 //! OpenSearch 3.10).
 
 pub mod ids;
-mod live_ids;
 pub mod knn;
+mod live_ids;
 mod lookup;
 mod plan;
 mod scan;

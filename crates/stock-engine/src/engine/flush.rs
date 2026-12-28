@@ -8,7 +8,6 @@
 //! keeps only the safe and the newest commit so they do not pile up, and a
 //! flush is told from a refresh by the translog roll.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use oss_shard_engine::CommitPoint;
@@ -77,8 +76,7 @@ impl LocalShard<'_> {
         }
         // The commit may have been skipped (a refresh committed the same
         // operations), so the policy runs again either way.
-        let policy = Arc::clone(&self.policy);
-        if let Err(e) = self.shard.set_deletion_policy(policy) {
+        if let Err(e) = self.shard.revisit_deletion_policy() {
             return Err(self.fail(EngineError::Engine(e)));
         }
         let safe = self.policy.safe_local_checkpoint();

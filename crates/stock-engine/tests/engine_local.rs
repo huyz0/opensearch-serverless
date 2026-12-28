@@ -371,8 +371,8 @@ fn what_lucene_holds_above_the_commits_checkpoint_counts_as_processed() {
     let (dir, disk) = (ByteBuffersDirectory::new(), Arc::new(MemDisk::new()));
     {
         let mut s = create(&dir, &disk);
-        let index = |seq_no| Replicated::Index {
-            id: if seq_no == 0 { "a" } else { "c" },
+        let index = |id, seq_no| Replicated::Index {
+            id,
             source: br#"{"n":1}"#,
             routing: None,
             seq_no,
@@ -380,16 +380,30 @@ fn what_lucene_holds_above_the_commits_checkpoint_counts_as_processed() {
             version: 1,
             auto_generated_id_timestamp: -1,
         };
-        s.apply(&index(0)).expect("0");
-        s.apply(&index(2)).expect("2");
-        // The commit holds 0 and 2, local checkpoint 0. A global checkpoint
-        // past the gap makes it the safe commit.
-        s.set_global_checkpoint(2);
+        s.apply(&index("a", 0)).expect("0");
+        s.apply(&index("c", 3)).expect("3");
+        s.apply(&Replicated::Delete {
+            id: "c",
+            routing: None,
+            seq_no: 2,
+            primary_term: 1,
+            version: 1,
+        })
+        .expect("2, stale: kept as history");
+        s.apply(&Replicated::NoOp {
+            seq_no: 4,
+            primary_term: 1,
+            reason: "r",
+        })
+        .expect("4");
+        // The commit holds 0, 2, 3 and 4, local checkpoint 0. A global
+        // checkpoint past the gap at 1 makes it the safe commit.
+        s.set_global_checkpoint(4);
         s.sync().expect("syncs");
         s.refresh().expect("commits");
     }
     let (mut s, replayed) = reopen(&dir, &disk, 1);
-    assert_eq!(replayed, 0, "2 is in Lucene already");
+    assert_eq!(replayed, 0, "2, 3 and 4 are in Lucene already");
     assert_eq!(s.processed_checkpoint(), 0);
     s.apply(&Replicated::NoOp {
         seq_no: 1,
@@ -397,9 +411,13 @@ fn what_lucene_holds_above_the_commits_checkpoint_counts_as_processed() {
         reason: "gap",
     })
     .expect("fills");
-    assert_eq!(s.processed_checkpoint(), 2);
+    assert_eq!(s.processed_checkpoint(), 4);
     s.refresh().expect("commits");
-    assert_eq!(held(&dir), [0, 1, 2], "2 not applied twice");
+    assert_eq!(
+        held(&dir),
+        [0, 1, 2, 3, 4],
+        "the stale delete and the no-op not written twice"
+    );
 }
 
 #[test]
