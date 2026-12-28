@@ -29,3 +29,10 @@ src/seqno/replication_tests.rs	port	server/src/test/java/org/opensearch/index/se
 src/seqno/replication_leases_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/ReplicationTrackerRetentionLeaseTests.java@b9f09249	with PeerRecoveryRetentionLeaseExpiryTests
 src/seqno/replication_types.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	CheckpointState (2.5.0+ wire), PrimaryContext, with ReplicationGroup
 src/seqno/replication_handoff_tests.rs	port	server/src/test/java/org/opensearch/index/seqno/ReplicationTrackerTests.java@b9f09249	testPrimaryContextHandoff and relocation cases
+src/engine/mod.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@b9f09249	the shard's state: Lucene through oss-shard-engine, translog, LocalCheckpointTracker; get, checkpoints
+src/engine/error.rs	new		what an engine call failed with
+src/engine/open.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@b9f09249	constructor and recoverFromTranslog; Store.createEmpty and Translog.createEmptyTranslog for a new shard
+src/engine/ops.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@b9f09249	index, delete and noOp as primary and replica (planIndexingAsNonPrimary: processed numbers skip Lucene, still logged)
+src/engine/flush.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@b9f09249	flush, commitIndexWriter's user data, SoftDeletesPolicy.getMinRetainedSeqNo without leases
+src/engine/deletion_policy.rs	port	server/src/main/java/org/opensearch/index/engine/CombinedDeletionPolicy.java@b9f09249	onInit, onCommit, indexOfKeptCommits; no snapshotted commits yet
+src/engine/deletion_policy/tests.rs	port	server/src/test/java/org/opensearch/index/engine/CombinedDeletionPolicyTests.java@b9f09249	testKeepCommitsAfterGlobalCheckpoint, testDeleteInvalidCommits

@@ -65,8 +65,13 @@ impl Shard<'_> {
             self.current(id, &key)?
         };
         if sequenced && current.is_some_and(|c| c.seq_no >= record.seq_no) {
-            // Stale or already held: only the high-water mark may move.
+            // Stale or already held: only the high-water mark may move. An
+            // engine keeping its own sequence numbers keeps a stale
+            // operation as history (`addStaleOpToLucene`).
             self.max_seq_no = self.max_seq_no.max(record.seq_no);
+            if self.commit_point.is_some() && current.is_some_and(|c| c.seq_no > record.seq_no) {
+                self.add_stale(record, &key)?;
+            }
             return Ok(false);
         }
         let seq_no = if sequenced {
@@ -121,31 +126,8 @@ impl Shard<'_> {
             };
             let parsed = match fast {
                 Some(_) => None,
-                None => Some(
-                    // A logged write was checked when it was accepted: its
-                    // percolator value is analysed again where the node can,
-                    // and indexed as `failed` where it cannot.
-                    document::parse_checked_with_knn(
-                        &self.mapping,
-                        id,
-                        routing,
-                        source,
-                        match &self.percolator {
-                            Some(a) => document::PercolatorPolicy::Replayed(a.as_ref()),
-                            None => document::PercolatorPolicy::Trusted,
-                        },
-                        self.index_knn,
-                    )
-                    .map_err(Refused::Mapping)?,
-                ),
+                None => Some(self.parse_logged(id, routing, source)?),
             };
-            if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
-                self.enable_native_flush(super::merge::native_bytes_per_doc(grown.root()) != 0)
-                    .map_err(|e| Self::engine(&e))?;
-                // ALLOC: the grown mapping, bounded by the total fields limit.
-                self.mapping = Arc::new(grown.clone());
-                self.fast.invalidate();
-            }
             let soft = if live {
                 Some(
                     self.indexer
@@ -200,5 +182,40 @@ impl Shard<'_> {
         );
         self.last_write_millis = now;
         Ok(true)
+    }
+}
+
+impl Shard<'_> {
+    /// Reads a logged write's source against the mapping, growing the
+    /// mapping when the document adds fields.
+    pub(super) fn parse_logged(
+        &mut self,
+        id: &str,
+        routing: Option<&str>,
+        source: &[u8],
+    ) -> Result<document::ParsedDocument, Refused> {
+        // A logged write was checked when it was accepted: its percolator
+        // value is analysed again where the node can, and indexed as
+        // `failed` where it cannot.
+        let parsed = document::parse_checked_with_knn(
+            &self.mapping,
+            id,
+            routing,
+            source,
+            match &self.percolator {
+                Some(a) => document::PercolatorPolicy::Replayed(a.as_ref()),
+                None => document::PercolatorPolicy::Trusted,
+            },
+            self.index_knn,
+        )
+        .map_err(Refused::Mapping)?;
+        if let Some(grown) = parsed.grown.as_ref() {
+            self.enable_native_flush(super::merge::native_bytes_per_doc(grown.root()) != 0)
+                .map_err(|e| Self::engine(&e))?;
+            // ALLOC: the grown mapping, bounded by the total fields limit.
+            self.mapping = Arc::new(grown.clone());
+            self.fast.invalidate();
+        }
+        Ok(parsed)
     }
 }

@@ -19,6 +19,7 @@ pub(crate) mod fields;
 pub(crate) mod invert;
 mod metered;
 mod model;
+mod noop;
 mod numbers;
 mod parts;
 pub mod term_vectors;

@@ -1,0 +1,16 @@
+[
+  {"op": "index", "id": "a", "source": "{\"n\":1}"},
+  {"op": "index", "id": "b", "source": "{\"n\":2}", "routing": "r"},
+  {"op": "index", "id": "a", "source": "{\"n\":3}"},
+  {"op": "index", "id": "a", "source": "{\"n\":4}", "create": true},
+  {"op": "index", "id": "c", "source": "{\"n\":5}", "if_seq_no": 99, "if_primary_term": 1},
+  {"op": "index", "id": "a", "source": "{\"n\":6}", "if_seq_no": 2, "if_primary_term": 1},
+  {"op": "delete", "id": "b", "routing": "r"},
+  {"op": "index", "id": "d", "source": "{\"n\":7}", "version": 10, "version_type": "external"},
+  {"op": "delete", "id": "zz"},
+  {"op": "flush"},
+  {"op": "index", "id": "e", "source": "{\"n\":8}"},
+  {"op": "index", "id": "d", "source": "{\"n\":9}", "version": 9, "version_type": "external"},
+  {"op": "index", "id": "d", "source": "{\"n\":10}", "version": 12, "version_type": "external_gte"},
+  {"op": "delete", "id": "a"}
+]

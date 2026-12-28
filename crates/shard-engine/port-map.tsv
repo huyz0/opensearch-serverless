@@ -23,3 +23,4 @@ src/scan.rs	new		a pass over a commit's live root documents (id, routing, source
 src/ids.rs	port	libs/common/src/main/java/org/opensearch/common/UUIDs.java@429b4cbc	randomBase64UUID for a shard's first commit ids
 tests/it/segment_merge.rs	new		tests of a shard merging small segments under a gate
 src/live_ids.rs	new		a page of a shard's live root documents in _id order (id, routing, version) for a resumed migration's sweep (ADR 0220); no Java equivalent
+src/shard/sequenced.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	innerNoOp, the commit user data commitIndexWriter writes when a stock engine gives it, and the primary term a promotion sets
