@@ -18,7 +18,11 @@ printing each step:
   the Java node a pre-vote, and it can win no election;
 - the member stands, wins with the Java node's vote, publishes, commits
   and hands the role to it: the Java node is elected in a later term, and
-  the index created while it was cut off is in its state.
+  the index created while it was cut off is in its state;
+- requests made of the Java node while it has no manager, a health
+  check, a cluster state read and an index creation, are forwarded to the
+  member once it leads, sent back to retry, and succeed on the Java
+  manager.
 """
 
 import argparse
@@ -28,7 +32,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -137,6 +143,36 @@ def create(port, name):
         return json.loads(answer.read())
 
 
+def in_window(port, results):
+    """Starts the requests a Java node holds until it finds a manager:
+    the first it finds is the member."""
+    def run(name, method, path, body):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}",
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Content-Type": "application/json"},
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=120) as answer:
+                results[name] = answer.status
+        except urllib.error.HTTPError as e:
+            results[name] = f"{e.code} {e.read()[:300]!r}"
+        except OSError as e:
+            results[name] = str(e)
+
+    calls = [
+        ("health", "GET", "/_cluster/health?cluster_manager_timeout=90s", None),
+        ("state", "GET", "/_cluster/state/metadata?cluster_manager_timeout=90s", None),
+        ("create", "PUT", "/made-in-window?cluster_manager_timeout=90s&wait_for_active_shards=0",
+         {"settings": {"number_of_shards": 1, "number_of_replicas": 0}}),
+    ]
+    threads = [threading.Thread(target=run, args=c, daemon=True) for c in calls]
+    for t in threads:
+        t.start()
+    return threads
+
+
 def logged(log_path, text):
     return any(text in line for line in Path(log_path).read_text().splitlines())
 
@@ -189,6 +225,8 @@ def main():
         step("the manager is killed; the cut-off node comes back behind the member")
         kill_java(manager_index)
         time.sleep(1)
+        results = {}
+        threads = in_window(HTTP[java], results)
         uncut(java)
         cut_off = None
 
@@ -207,6 +245,18 @@ def main():
         if not logged(log_path, "stock cluster-manager handed the role on"):
             fail("the member never handed the role on: the Java node won by itself")
         print(f"   stock-{java} elected at term {elected['term']}, holding the index; the member handed it the role")
+
+        step("the requests held while there was no manager succeed")
+        for t in threads:
+            t.join(timeout=150)
+        if any(status != 200 for status in results.values()) or len(results) != 3:
+            fail(f"requests made during the hand-over failed: {results}")
+        retried = sorted({line.split('"action":"')[1].split('"')[0]
+                          for line in Path(log_path).read_text().splitlines()
+                          if "handing on: a request sent to retry" in line})
+        print(f"   {results}; sent back to retry by the member: {retried}")
+        if not retried:
+            print("   note: no request reached the member while it led this run; the retry path was not exercised")
         print("PASS")
     finally:
         if cut_off is not None:

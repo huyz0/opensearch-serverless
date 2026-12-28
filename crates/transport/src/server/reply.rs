@@ -188,7 +188,11 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
         };
         let compress = header.status.is_compressed();
         let mut deferred = false;
-        let result = match shared.handlers.get(action) {
+        let handler = shared
+            .handlers
+            .get(action)
+            .or_else(|| shared.config.unknown.as_ref().map(|unknown| &unknown.0));
+        let result = match handler {
             None => Err(RemoteException::action_not_found(action)),
             Some(handler) => {
                 // The caller's trace, opaque id and tenant, for the handler's logs and calls.

@@ -41,6 +41,7 @@ mod tap;
 mod tasks;
 mod threshold;
 mod trace_context;
+mod unknown;
 mod warm;
 mod watch;
 

@@ -214,6 +214,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     server_config.handshake_timeout = std::time::Duration::ZERO;
     server_config.idle_timeout = std::time::Duration::ZERO;
     server_config.security = config.tls.clone();
+    let handing_on = manager::handing_on(config.manager.is_some(), &mut server_config);
     // A member serving a mode opens its object store once, for the signed
     // actions' secret and for the bucket.
     let store = match &config.data {
@@ -256,6 +257,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         seeds,
         (events, inbox),
         Arc::clone(&committed),
+        handing_on,
     )
     .map_err(|e| format!("the coordination thread: {e}"))?;
     let shared = Arc::clone(&committed);

@@ -89,6 +89,9 @@ pub(crate) struct Stand {
     out: VecDeque<Out>,
     customs: CustomRegistry,
     random: Box<dyn FnMut() -> u64 + Send>,
+    /// The term it last led in, until this node applied a later term's
+    /// state that names another manager.
+    led: Option<i64>,
 }
 
 impl Stand {
@@ -108,12 +111,43 @@ impl Stand {
             out: VecDeque::new(),
             customs: oss_stock_cluster_state::customs::registry(),
             random,
+            led: None,
         }
     }
 
     /// Whether the caretaker holds the term.
     pub(crate) fn holds(&self) -> bool {
         self.keeper.is_some()
+    }
+
+    /// Whether a request of an action no handler serves gets the answer
+    /// a Java sender retries after the next state (`handing_on`): from
+    /// winning until this node applied a state of a later term that names
+    /// another manager. A Java node applies that state at about the same
+    /// time, so one that still holds the state this node published
+    /// retries rather than fails. A halted follower answers nothing.
+    pub(crate) fn handing_on(&mut self, follower: &Follower<StateApplier>) -> bool {
+        if follower.halted().is_some() {
+            self.led = None;
+        } else if matches!(
+            self.keeper.as_ref().map(Keeper::mode),
+            Some(Standing::Leader)
+        ) {
+            self.led = Some(self.term());
+        } else if let Some(led) = self.led {
+            let moved_on = follower.applier().committed_shared().is_some_and(|state| {
+                state.metadata.coordination.term > led
+                    && state
+                        .nodes
+                        .cluster_manager
+                        .as_ref()
+                        .is_some_and(|manager| *manager != self.local.id)
+            });
+            if moved_on {
+                self.led = None;
+            }
+        }
+        self.led.is_some()
     }
 
     /// When [`Stand::tick`] next has work.
