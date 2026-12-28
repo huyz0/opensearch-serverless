@@ -251,7 +251,8 @@ fn steps(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault> {
                 }
             }
             Step::Deleting => end::delete(ports, held)?,
-            Step::Holding => return end::hold(ports, held),
+            Step::Holding => end::hold(ports, held)?,
+            Step::Unfencing => return end::unfence(ports, held),
             Step::GivingUp => {
                 let why = held.record.reason.clone().unwrap_or_default();
                 return Err(Fault::GiveUp(why));

@@ -33,7 +33,13 @@ pub(super) fn give_up(ports: &Ports<'_>, mut held: Held, why: &str) -> Ended {
             Err(Lost::Failed(e)) => Ended::Stuck(format!("{why}; deleting the record failed: {e}")),
         },
         Err(Fault::Lost) => Ended::Lost,
-        Err(Fault::Stuck(e) | Fault::GiveUp(e)) => Ended::Stuck(format!("{why}; {e}")),
+        Err(Fault::Stuck(e) | Fault::GiveUp(e)) => {
+            let why = format!("{why}; {e}");
+            match held.stuck(ports.store, ports.base, &why) {
+                Err(Lost::Moved) => Ended::Lost,
+                _ => Ended::Stuck(why),
+            }
+        }
     }
 }
 

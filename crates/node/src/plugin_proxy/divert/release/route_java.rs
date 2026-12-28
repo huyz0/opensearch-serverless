@@ -116,7 +116,9 @@ pub(super) fn java(primary: &'static str) -> Java {
                 } else {
                     (200, acked)
                 }
-            } else if path.starts_with("/logs?master_timeout") && line.starts_with("DELETE") {
+            } else if path.starts_with("/logs?cluster_manager_timeout")
+                && line.starts_with("DELETE")
+            {
                 deleted.store(true, Ordering::SeqCst);
                 (200, acked)
             } else if path.starts_with("/_cat/shards/logs") {

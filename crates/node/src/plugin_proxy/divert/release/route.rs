@@ -39,7 +39,7 @@ const MAX_RUNNING: usize = 8;
 const MAX_ENDED: usize = 1_024;
 /// How long a route node keeps a name its catalog does not hold, in
 /// milliseconds.
-const ABSENT_KEPT: u64 = 60_000;
+const ABSENT_KEPT: u64 = super::super::misses::MAX_ABSENT_AGE.as_secs() * 1_000;
 /// Added to the wait before Java's delete, in milliseconds.
 const MARGIN: u64 = 30_000;
 /// The longest a connection retransmits a write before it fails, on

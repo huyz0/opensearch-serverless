@@ -53,10 +53,11 @@ fn a_release_marks_blocks_copies_creates_and_clears_the_mark() {
     };
     assert!(why.contains("fence"), "{why}");
     // A renewal before marking and blocking, marked, planned, blocked, one
-    // a shard, copied, created, then why it stopped: one PUT each. The fake
-    // copy's own two reads of the record are the only other requests.
-    assert_eq!(rig.store.meter().count(S3Op::Put) - puts, 10);
-    assert_eq!(rig.store.meter().total() - before, 12);
+    // a shard, copied, created, a renewal before the fence, then why it
+    // stopped: one PUT each. The fake copy's own two reads of the record
+    // are the only other requests.
+    assert_eq!(rig.store.meter().count(S3Op::Put) - puts, 11);
+    assert_eq!(rig.store.meter().total() - before, 13);
     assert_eq!(rig.store.meter().count(S3Op::List), 0);
     assert_eq!(
         rig.local.copied.borrow().as_slice(),
@@ -350,8 +351,9 @@ fn a_copy_longer_than_half_a_claim_renews_it_and_lands() {
     assert_eq!(run(&ports, held), Ended::Released(None));
     assert_eq!(rig.local.cancelled.borrow().as_slice(), [false, false]);
     // A renewal before each shard, one more during each, copied, created,
-    // then deleting, renewed before the delete, holding, renewed.
-    assert_eq!(rig.store.meter().count(S3Op::Put) - puts, 10);
+    // then a renewal before the fence, deleting, renewed before the
+    // delete, holding, renewed, unfencing, renewed.
+    assert_eq!(rig.store.meter().count(S3Op::Put) - puts, 13);
 }
 
 #[test]

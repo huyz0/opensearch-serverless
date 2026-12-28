@@ -3,6 +3,8 @@
 
 use std::sync::atomic::Ordering;
 
+use oss_blob::{BlobStore, S3Op};
+
 use super::super::java_index::JavaIndex;
 use super::super::ports::Primary;
 use super::super::record::Step;
@@ -29,7 +31,13 @@ fn a_created_release_waits_fences_deletes_lifts_holds_and_unfences() {
     let held = created(&rig);
     let now = || rig.clock.get();
     let from = rig.clock.get();
+    let puts = rig.store.meter().count(S3Op::Put);
     assert_eq!(run(&rig.ports(&now), held), Ended::Released(None));
+    // At a 60 s claim: two renewals in the 90 s wait and one after,
+    // deleting twice, holding twice, four renewals in the 200 s hold,
+    // unfencing twice; no LIST.
+    assert_eq!(rig.store.meter().count(S3Op::Put) - puts, 13);
+    assert_eq!(rig.store.meter().count(S3Op::List), 0);
     assert!(
         rig.clock.get() - from >= 290_000,
         "both waits slept on the runner's clock"
@@ -190,9 +198,62 @@ fn an_index_deleted_here_during_the_release_is_not_lifted_and_said() {
     let Ended::Released(Some(note)) = run(&rig.ports(&now), held) else {
         panic!("said");
     };
-    assert_eq!(rig.local.asked.borrow().as_slice(), ["lift U"]);
+    assert!(
+        rig.local.asked.borrow().is_empty(),
+        "a resumed hold lifts nothing"
+    );
     assert!(
         note.contains("deleted from this cluster's catalog"),
         "{note}"
     );
+}
+
+#[test]
+fn a_runner_whose_claim_lapsed_at_created_never_removes_a_copy_another_released() {
+    let rig = Rig::new();
+    let stale = created(&rig);
+    // Another runner took over, deleted Java's index and lifted the block.
+    let mut taken = super::super::record::read_held(rig.store.as_ref(), "own/", "logs")
+        .expect("read")
+        .expect("held");
+    taken
+        .renew(rig.store.as_ref(), "own/", (Step::Holding, 2), 99_000)
+        .expect("moved");
+    *rig.java.index.lock().expect("lock") = None;
+    rig.local.lifted.set(true);
+    let now = || rig.clock.get();
+    assert_eq!(run(&rig.ports(&now), stale), Ended::Lost);
+    assert!(rig.local.asked.borrow().is_empty(), "nothing removed");
+    assert_eq!(rig.local.holds.borrow().as_deref(), Some("U"));
+}
+
+#[test]
+fn a_copy_whose_block_was_lifted_is_never_removed_for_a_delete_in_java() {
+    let rig = Rig::new();
+    let held = created(&rig);
+    *rig.java.index.lock().expect("lock") = None;
+    rig.local.lifted.set(true);
+    let now = || rig.clock.get();
+    let Ended::Stuck(why) = run(&rig.ports(&now), held) else {
+        panic!("stuck");
+    };
+    assert!(why.contains("no longer write-blocked"), "{why}");
+    assert_eq!(rig.local.holds.borrow().as_deref(), Some("U"));
+}
+
+#[test]
+fn a_block_lifted_in_java_after_the_copy_stops_the_delete() {
+    let rig = Rig::new();
+    let held = left_at(&rig, Step::Deleting, 2);
+    *rig.local.holds.borrow_mut() = Some("U".into());
+    if let Some(java) = rig.java.index.lock().expect("lock").as_mut() {
+        java.write_block = false;
+    }
+    let now = || rig.clock.get();
+    let Ended::Stuck(why) = run(&rig.ports(&now), held) else {
+        panic!("stuck");
+    };
+    assert!(why.contains("not deleted"), "{why}");
+    assert!(!rig.java.calls().iter().any(|c| c == "delete"));
+    assert_eq!(rig.record().expect("kept").step, Step::Deleting);
 }

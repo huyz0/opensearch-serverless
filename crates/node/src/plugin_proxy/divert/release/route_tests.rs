@@ -274,9 +274,10 @@ fn a_release_runs_to_the_catalog_create_sending_java_no_credentials() {
     };
     let put = at("PUT /_index_template/oss-release-logs-");
     assert!(put < at("POST /_index_template/_simulate_index/logs"));
-    assert!(put < at("DELETE /logs?master_timeout=30s"));
+    assert!(put < at("DELETE /logs?cluster_manager_timeout=30s"));
     assert!(
-        at("DELETE /logs?master_timeout=30s") < at("DELETE /_index_template/oss-release-logs-")
+        at("DELETE /logs?cluster_manager_timeout=30s")
+            < at("DELETE /_index_template/oss-release-logs-")
     );
     let (status, body) = send(&node, "GET", "/logs/_serverless/release");
     assert_eq!(status, 200, "{body}");

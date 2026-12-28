@@ -137,6 +137,13 @@ fn the_block_is_lifted_and_the_index_removed_only_for_the_releases_incarnation()
         "nothing left to lift"
     );
     assert!(
+        !here.remove("logs", "U1").expect("asked"),
+        "a lifted copy may be the only one"
+    );
+    at.settings
+        .set_write_block("logs", true)
+        .expect("blocked again");
+    assert!(
         !here.remove("logs", "U2").expect("asked"),
         "another incarnation"
     );

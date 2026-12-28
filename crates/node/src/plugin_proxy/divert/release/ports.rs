@@ -176,7 +176,8 @@ pub trait Local {
     fn lift(&self, name: &str, uuid: &str) -> Result<bool, String>;
 
     /// Deletes `name` from the catalog while it is still the incarnation
-    /// `uuid`, its shards reclaimed as any delete's are: whether it was.
+    /// `uuid` and still carries the write block it was created with, its
+    /// shards reclaimed as any delete's are: whether it was.
     ///
     /// # Errors
     ///

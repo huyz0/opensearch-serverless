@@ -215,6 +215,8 @@ pub struct FakeLocal {
     pub store: Option<Arc<Emulator>>,
     /// Each lift and remove asked, as `lift <uuid>` or `remove <uuid>`.
     pub asked: RefCell<Vec<String>>,
+    /// Whether the catalog's entry had its block lifted.
+    pub lifted: Cell<bool>,
 }
 
 impl Local for FakeLocal {
@@ -286,14 +288,16 @@ impl Local for FakeLocal {
     fn lift(&self, name: &str, uuid: &str) -> Result<bool, String> {
         assert_eq!(name, "logs");
         self.asked.borrow_mut().push(format!("lift {uuid}"));
-        Ok(self.holds.borrow().as_deref() == Some(uuid))
+        let lifted = self.holds.borrow().as_deref() == Some(uuid);
+        self.lifted.set(self.lifted.get() || lifted);
+        Ok(lifted)
     }
 
     fn remove(&self, name: &str, uuid: &str) -> Result<bool, String> {
         assert_eq!(name, "logs");
         self.asked.borrow_mut().push(format!("remove {uuid}"));
         let mut holds = self.holds.borrow_mut();
-        if holds.as_deref() != Some(uuid) {
+        if holds.as_deref() != Some(uuid) || self.lifted.get() {
             return Ok(false);
         }
         *holds = None;

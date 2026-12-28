@@ -19,7 +19,7 @@ const PRIORITY: &str = "9223372036854775807";
 
 /// The bound on Java's manager queue for the delete, so a delete that
 /// waited cannot run long after it was asked.
-const MASTER_TIMEOUT: &str = "30s";
+const MANAGER_TIMEOUT: &str = "30s";
 
 impl JavaHttp<'_> {
     fn template_url(&self, id: &str) -> String {
@@ -54,16 +54,15 @@ impl JavaHttp<'_> {
             &format!("{url}?create=true"),
             Some(body.as_bytes()),
         )?;
-        if put.0 != 200 && !self.fence_is(&url, of)? {
+        if put.0 == 200 {
+            self.acknowledged("the release's fence of", put, &[])?;
+        } else if !self.fence_is(&url, of)? {
             return Err(format!(
                 "the stock cluster answered {} to the release's fence of [{}]: {}",
                 put.0,
                 self.name,
                 reason(&put.1)
             ));
-        }
-        if put.0 == 200 {
-            self.acknowledged("the release's fence of", put, &[])?;
         }
         // Java resolves the name as a create would: the fence must win.
         // ALLOC: one URL.
@@ -111,7 +110,7 @@ impl JavaHttp<'_> {
     }
 
     pub(super) fn delete_index(&self) -> Result<(), String> {
-        let url = self.index_url(&format!("?master_timeout={MASTER_TIMEOUT}"));
+        let url = self.index_url(&format!("?cluster_manager_timeout={MANAGER_TIMEOUT}"));
         match self.call(Verb::Delete, &url, None)? {
             (404, _) => Ok(()),
             answer => self.acknowledged("the delete of", answer, &[]),

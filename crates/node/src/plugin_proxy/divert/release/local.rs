@@ -164,6 +164,12 @@ impl Local for Here<'_> {
         scratch
             .reserve(self.deletes.remove_bytes())
             .map_err(|e| said(&e))?;
+        // A lifted block means a release got past Java's delete: the copy
+        // here may be the only one.
+        let blocked = self.settings.index_setting(name, "index.blocks.write");
+        if blocked.ok().flatten().as_deref() != Some("true") {
+            return Ok(false);
+        }
         self.deletes.remove(name, uuid).map_err(|e| e.to_string())
     }
 }

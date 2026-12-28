@@ -6,9 +6,9 @@
 //!
 //! The fence is a template that has Java create any index of the name
 //! write-blocked, so a late forwarded write that would auto-create the
-//! name is refused. Java's index is deleted only right after a look found
-//! the released one and a renewal of the record; from [`Step::Deleting`]
-//! on the release only finishes. Both waits run on the runner's own
+//! name is refused. Java's index is deleted only right after a renewal of
+//! the record and a look that found the released one still blocked as
+//! planned; from [`Step::Deleting`] on the release only finishes. Both waits run on the runner's own
 //! clock, and a takeover waits again from the start.
 
 use super::java_index::JavaIndex;
@@ -56,6 +56,8 @@ pub(super) fn before_delete(ports: &Ports<'_>, held: &mut Held) -> Result<Option
     // the create's check.
     ports.java.mark(None).map_err(Fault::Stuck)?;
     wait(ports, held, ports.waits.before_delete)?;
+    // The fence and the looks start on a whole claim.
+    renew(ports, held, Step::Created)?;
     ports
         .java
         .fence(&fence_id(held), (&record.id, &record.uuid))
@@ -69,34 +71,31 @@ pub(super) fn before_delete(ports: &Ports<'_>, held: &mut Held) -> Result<Option
             record.name
         )));
     }
-    let planned = record.versions.unwrap_or_default();
-    if java.versions[MAPPING] != planned[MAPPING] || java.versions[ALIASES] != planned[ALIASES] {
+    if !as_planned(held, &java) {
         return Err(Fault::GiveUp(format!(
             "[{}] changed its mapping or aliases in the stock cluster during the release",
             record.name
         )));
     }
-    held.renew(
-        ports.store,
-        ports.base,
-        (Step::Deleting, record.landed),
-        ports.until(),
-    )?;
+    renew(ports, held, Step::Deleting)?;
     Ok(None)
 }
 
 /// From [`Step::Deleting`]: deletes Java's index, asked only right after a
-/// renewal and a look that found the released one, then moves to
+/// renewal and a look that found the released one still blocked as
+/// planned, then lifts this cluster's block and moves to
 /// [`Step::Holding`]. The released uuid gone means deleted.
 pub(super) fn delete(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
-    let landed = held.record.landed;
-    held.renew(
-        ports.store,
-        ports.base,
-        (Step::Deleting, landed),
-        ports.until(),
-    )?;
-    if released(ports, held)?.is_some() {
+    renew(ports, held, Step::Deleting)?;
+    if let Some(java) = released(ports, held)? {
+        // A client of Java itself may have lifted the block and written
+        // since the release looked: those writes are not in the copy.
+        if !java.write_block || !as_planned(held, &java) {
+            return Err(Fault::Stuck(format!(
+                "[{}] in the stock cluster lost its write block or changed since it was copied; it is not deleted",
+                held.record.name
+            )));
+        }
         ports
             .java
             .delete()
@@ -108,55 +107,56 @@ pub(super) fn delete(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
             )));
         }
     }
-    held.renew(
-        ports.store,
-        ports.base,
-        (Step::Holding, landed),
-        ports.until(),
-    )?;
-    Ok(())
+    // Lifted here, once: a run resumed while holding leaves a block the
+    // user set since in place.
+    ports
+        .local
+        .lift(&held.record.name, &held.record.uuid)
+        .map_err(|e| Fault::Stuck(format!("lifting this cluster's write block failed: {e}")))?;
+    renew(ports, held, Step::Holding)
 }
 
-/// From [`Step::Holding`]: lifts this cluster's block, holds the fence,
-/// then removes it, looking for the name in Java before and after.
-pub(super) fn hold(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault> {
+/// From [`Step::Holding`]: holds the fence, then moves to
+/// [`Step::Unfencing`]. A takeover holds again from the start.
+pub(super) fn hold(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
+    renew(ports, held, Step::Holding)?;
+    wait(ports, held, ports.waits.fence_hold)?;
+    renew(ports, held, Step::Unfencing)
+}
+
+/// From [`Step::Unfencing`]: looks for the name in Java, deleting an empty
+/// index the fence made, removes the fence and looks again.
+pub(super) fn unfence(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault> {
     let record = held.record.clone();
-    held.renew(
-        ports.store,
-        ports.base,
-        (Step::Holding, record.landed),
-        ports.until(),
-    )?;
-    // ALLOC: the few notes of one release.
+    renew(ports, held, Step::Unfencing)?;
+    // ALLOC: at most two notes of one release, each one short line.
     let mut notes = Vec::new();
-    let lifted = ports
+    if ports
         .local
-        .lift(&record.name, &record.uuid)
-        .map_err(|e| Fault::Stuck(format!("lifting this cluster's write block failed: {e}")))?;
-    if !lifted {
+        .holds(&record.name)
+        .map_err(Fault::Stuck)?
+        .as_deref()
+        != Some(&record.uuid)
+    {
+        // ALLOC: one note.
         notes.push(format!(
             "[{}] was deleted from this cluster's catalog during the release",
             record.name
         ));
     }
-    wait(ports, held, ports.waits.fence_hold)?;
     let mut seen = false;
     if let Some(java) = ports.java.look().map_err(Fault::Stuck)? {
         if java.uuid == record.uuid {
-            return Err(Fault::Stuck(format!(
-                "the stock cluster holds the released [{}] again",
+            // ALLOC: error path; one message.
+            notes.push(format!(
+                "the stock cluster holds the released [{}] again; it is left as it is",
                 record.name
-            )));
-        }
-        if empty_fenced(ports, &java)? {
+            ));
+            seen = true;
+        } else if empty_fenced(ports, &java)? {
             // A late forwarded write auto-created it under the fence: it
             // holds nothing and takes no write.
-            held.renew(
-                ports.store,
-                ports.base,
-                (Step::Holding, record.landed),
-                ports.until(),
-            )?;
+            renew(ports, held, Step::Unfencing)?;
             ports.java.delete().map_err(Fault::Stuck)?;
         } else {
             notes.push(re_created(&record.name, &java.uuid));
@@ -179,7 +179,21 @@ pub(super) fn hold(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault> {
     ))
 }
 
+/// Renews the claim, moving the release to `step`.
+fn renew(ports: &Ports<'_>, held: &mut Held, step: Step) -> Result<(), Fault> {
+    let landed = held.record.landed;
+    held.renew(ports.store, ports.base, (step, landed), ports.until())?;
+    Ok(())
+}
+
+/// Whether Java's mapping and aliases versions are those planned.
+fn as_planned(held: &Held, java: &JavaIndex) -> bool {
+    let planned = held.record.versions.unwrap_or_default();
+    java.versions[MAPPING] == planned[MAPPING] && java.versions[ALIASES] == planned[ALIASES]
+}
+
 fn re_created(name: &str, uuid: &str) -> String {
+    // ALLOC: one note.
     format!("the stock cluster created [{name}] again as [{uuid}]; it is left as it is")
 }
 
@@ -209,12 +223,37 @@ fn empty_fenced(ports: &Ports<'_>, java: &JavaIndex) -> Result<bool, Fault> {
 /// Java's index was deleted by someone else before the release deleted
 /// it: the index is deleted, so this cluster's copy goes too, and the
 /// fence, if this release put one.
+///
+/// Renewed and looked at again first, so a runner whose claim lapsed while
+/// another deleted Java's index stops here; and the copy is removed only
+/// while its write block is still there, which no release past Java's
+/// delete leaves.
 fn dropped(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault> {
+    renew(ports, held, Step::Created)?;
+    if released(ports, held)?.is_some() {
+        return Err(Fault::Stuck(format!(
+            "the stock cluster holds [{}] again; the release looks again",
+            held.record.name
+        )));
+    }
     let record = &held.record;
-    ports
+    let removed = ports
         .local
         .remove(&record.name, &record.uuid)
         .map_err(|e| Fault::Stuck(format!("removing this cluster's copy failed: {e}")))?;
+    if !removed
+        && ports
+            .local
+            .holds(&record.name)
+            .map_err(Fault::Stuck)?
+            .as_deref()
+            == Some(&record.uuid)
+    {
+        return Err(Fault::Stuck(format!(
+            "[{}] in this cluster's catalog is no longer write-blocked, so it is not removed",
+            record.name
+        )));
+    }
     ports.java.unfence(&fence_id(held)).map_err(Fault::Stuck)?;
     oss_obs::info!(
         "a release ended: the stock cluster's index was deleted first",

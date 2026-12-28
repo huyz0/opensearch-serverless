@@ -41,13 +41,16 @@ pub enum Step {
     /// is held while a late forwarded write may still reach Java, then
     /// removed.
     Holding,
+    /// The fence was held: what Java holds of the name is looked at and
+    /// the fence removed.
+    Unfencing,
     /// Giving up: the target's shards are reclaimed and the mark cleared
     /// before the record is deleted. Reached only by [`Held::give_up`].
     GivingUp,
 }
 
 impl Step {
-    const ALL: [Step; 8] = [
+    const ALL: [Step; 9] = [
         Step::Planned,
         Step::Marked,
         Step::Blocked,
@@ -55,6 +58,7 @@ impl Step {
         Step::Created,
         Step::Deleting,
         Step::Holding,
+        Step::Unfencing,
         Step::GivingUp,
     ];
 
@@ -68,6 +72,7 @@ impl Step {
             Step::Created => "created",
             Step::Deleting => "deleting",
             Step::Holding => "holding",
+            Step::Unfencing => "unfencing",
             Step::GivingUp => "giving_up",
         }
     }

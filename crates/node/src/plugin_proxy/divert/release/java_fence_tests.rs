@@ -114,7 +114,7 @@ fn the_fence_is_removed_and_the_index_deleted_a_missing_one_counting_as_done() {
         seen[0]
     );
     assert!(
-        seen[3].starts_with("DELETE /logs?master_timeout=30s HTTP/1.1"),
+        seen[3].starts_with("DELETE /logs?cluster_manager_timeout=30s HTTP/1.1"),
         "{}",
         seen[3]
     );
