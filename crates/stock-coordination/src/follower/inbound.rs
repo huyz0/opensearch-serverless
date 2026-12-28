@@ -34,6 +34,15 @@ impl<A: Applier> Follower<A> {
             self.out.reply(request, Err(refused));
             return;
         }
+        if self.suspended && super::standing::MOVES_TERM.contains(&action) {
+            let refused = Rejection {
+                kind: RejectionKind::IllegalState,
+                // ALLOC: one message per refused request.
+                message: format!("[{action}] reached the follower while this node stands"),
+            };
+            self.out.reply(request, Err(refused));
+            return;
+        }
         let result = match action {
             REQUEST_PEERS => self.on_peers_request(request, body),
             START_JOIN => self.on_start_join(request, body),

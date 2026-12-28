@@ -13,6 +13,7 @@ src/wire/rejection.rs	port	libs/core/src/main/java/org/opensearch/core/common/io
 src/follower/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	becomeCandidate, becomeFollower, ensureTermAtLeast, joinLeaderInTerm, joinWithDestination, for a node never elected
 src/follower/inbound.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Coordinator.java@3.10.0	handlePublishRequest, handleApplyCommit, onFollowerCheckRequest; with JoinHelper's start-join and validate handlers and LeaderChecker.handleLeaderCheck
 src/follower/calls.rs	port	server/src/main/java/org/opensearch/cluster/coordination/JoinHelper.java@3.10.0	sendJoinRequest and its de-duplication; Coordinator's onActiveClusterManagerFound
+src/follower/standing.rs	new		the term lent to a host's standing machine and given back; the Java's Coordinator holds follower and candidate in one object, so it has no hand-over
 src/follower/peers.rs	port	server/src/main/java/org/opensearch/discovery/PeerFinder.java@3.10.0	activate, deactivate, handleWakeUp, startProbe, Peer.requestPeers, handlePeersRequest; the connector's eligibility refusal from HandshakingTransportAddressConnector
 src/follower/leader.rs	port	server/src/main/java/org/opensearch/cluster/coordination/LeaderChecker.java@3.10.0	CheckScheduler: interval, timeout, retry count, at-once failure on disconnect or health refusal
 src/follower/outbox.rs	new		the effects queue and the calls in flight with their deadlines (the Java's TransportService response handlers and timeouts)
