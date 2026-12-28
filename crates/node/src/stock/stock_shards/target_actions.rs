@@ -4,16 +4,18 @@
 //! to keep (`clean_files`), opening the engine (`prepare_translog`), the
 //! operations past the commit (`translog_ops`) and the final global
 //! checkpoint (`finalize`). Each is applied to the recovery under way on the
-//! copy's slot, under its lock.
+//! copy's slot, under its lock, and counts as the recovery's activity.
 //!
 //! A request naming a recovery that is not the one under way (an attempt
 //! given up, a copy shut) is refused as a shard not held here, which fails
 //! that attempt on the primary. A request the primary sends again after a
-//! fault, with a request number already applied, is answered without being
-//! applied twice (`RecoveryRequestTracker`). A relocating primary's context
+//! fault, with a request number already answered, gets its first answer,
+//! a failure included, without being applied twice
+//! (`RecoveryRequestTracker`). A relocating primary's context
 //! is refused by name: a primary does not relocate onto this member yet.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use oss_stock_engine::engine::EngineError;
 use oss_stock_engine::recovery::RecoveryTarget;
@@ -93,6 +95,7 @@ struct Handoff;
 
 impl Handler for Handoff {
     fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
+        // ALLOC: one message a refused request.
         Err(refuse::illegal_state(HANDOFF_LATER.to_owned()))
     }
 }
@@ -227,39 +230,40 @@ impl Handler for Target {
             .slot(&shard)
             .ok_or_else(|| refuse::not_held(&shard))?;
         let mut held = lock(&slot);
-        let current = held
-            .job
-            .as_ref()
-            .is_some_and(|job| job.recovery_id == asked.recovery_id);
-        if !current {
-            return Err(refuse::not_held(&shard));
-        }
         let seq_no = asked.header.request_seq_no;
-        let repeated = held
-            .job
-            .as_ref()
-            .is_some_and(|job| job.seen.contains(&seq_no));
-        let checkpoint = if repeated {
-            match asked.step {
-                Step::Ops(..) => held.with_replica(|s| s.processed_checkpoint()),
-                _ => None,
+        let earlier = match held.job.as_mut() {
+            Some(job) if job.recovery_id == asked.recovery_id => {
+                job.active_at = Instant::now();
+                job.answered(seq_no)
             }
-        } else {
-            let applied = held
-                .target(|t| apply(t, asked.step))
-                .ok_or_else(|| refuse::not_held(&shard))?
-                .map_err(|e| {
+            _ => return Err(refuse::not_held(&shard)),
+        };
+        let answer = match earlier {
+            Some(answer) => answer,
+            None => {
+                let answer = held
+                    .target(|t| apply(t, asked.step))
+                    .ok_or_else(|| refuse::not_held(&shard))?
                     // ALLOC: one message a failed step.
-                    refuse::on(refuse::illegal_state(e.to_string()), &shard)
-                })?;
-            if let Some(job) = held.job.as_mut() {
-                job.seen.insert(seq_no);
+                    .map_err(|e| refuse::on(refuse::illegal_state(e.to_string()), &shard));
+                if let Some(job) = held.job.as_mut() {
+                    // ALLOC: one answer kept a request (see `Job::answer`).
+                    job.answer(seq_no, answer.clone());
+                }
+                answer
             }
-            applied
         };
         drop(held);
+        let checkpoint = answer?;
         if self.action == TRANSLOG_OPS {
-            let local_checkpoint = checkpoint.ok_or_else(|| refuse::not_held(&shard))?;
+            // A request answered before and let go is answered again from the
+            // engine.
+            let local_checkpoint = match checkpoint {
+                Some(checkpoint) => checkpoint,
+                None => lock(&slot)
+                    .with_replica(|s| s.seq_no_stats().local_checkpoint)
+                    .ok_or_else(|| refuse::not_held(&shard))?,
+            };
             TranslogOperationsResponse { local_checkpoint }
                 .write(out)
                 .map_err(|e| refuse::malformed(&e))?;

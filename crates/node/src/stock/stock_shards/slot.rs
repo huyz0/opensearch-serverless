@@ -57,6 +57,9 @@ pub(crate) struct Slot {
     dir: PathBuf,
     /// The copy's peer recovery, for a replica: running, done or failed.
     pub(super) job: Option<super::recovery::Job>,
+    /// Shut for good: let go by the data plane or by its recovery, so no
+    /// recovery opens its directory again.
+    released: bool,
 }
 
 /// How a copy is opened.
@@ -127,6 +130,7 @@ impl Slot {
             allocation_id: allocation_id.to_owned(),
             dir: dir.to_path_buf(),
             job: None,
+            released: false,
         })
     }
 
@@ -139,23 +143,27 @@ impl Slot {
             allocation_id: allocation_id.to_owned(),
             dir: dir.to_path_buf(),
             job: None,
+            released: false,
         }
     }
 
-    /// Starts a recovery named `recovery_id` over the copy's directory under
-    /// `primary_term`, whatever was open before shut: its translog replayed
-    /// up to the global checkpoint it persisted when `replay`, and what to
-    /// ask the source for.
+    /// Starts a recovery over the copy's directory under `primary_term`,
+    /// its temporary files named after `files`, whatever was open before
+    /// shut: its translog replayed up to the global checkpoint it persisted
+    /// when `replay`, and what to ask the source for.
     ///
     /// # Errors
     ///
-    /// The disk.
+    /// The copy let go, or the disk.
     pub(super) fn begin_recovery(
         &mut self,
         mapping: Arc<Mapping>,
-        (primary_term, recovery_id): (i64, i64),
+        (primary_term, files): (i64, &str),
         replay: bool,
     ) -> Result<Start, String> {
+        if self.released {
+            return Err("the copy was let go".to_owned());
+        }
         self.cell = None;
         let (index, translog) = paths(&self.dir);
         for path in [&index, &translog] {
@@ -184,7 +192,7 @@ impl Slot {
                 mapping,
                 primary_term,
                 Box::new(now),
-                &recovery_id.to_string(),
+                files,
                 PENDING_CHUNKS,
             )))
         });
@@ -208,7 +216,7 @@ impl Slot {
     ///
     /// No recovery, or one not finalized.
     pub(super) fn finish_recovery(&mut self) -> Result<(), String> {
-        let Some(cell) = self.cell.as_mut() else {
+        let Some(cell) = self.cell.as_mut().filter(|_| !self.released) else {
             return Err("the copy was shut during its recovery".to_owned());
         };
         cell.with_dependent_mut(|_, held| match std::mem::replace(held, Held::Gone) {
@@ -264,6 +272,7 @@ impl Slot {
             Ok(())
         };
         self.cell = None;
+        self.released = true;
         flushed
     }
 

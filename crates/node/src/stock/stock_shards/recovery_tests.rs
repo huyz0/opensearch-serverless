@@ -5,33 +5,28 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oss_stock_wire::bulk::{
-    Concrete, ReplicaCheckpoints, ReplicaResponse, ReplicationHeader, Target,
-};
-use oss_stock_wire::common::TimeValue;
+use oss_stock_wire::bulk::ReplicaResponse;
 use oss_stock_wire::recovery::actions::{HANDOFF_PRIMARY_CONTEXT, PREPARE_TRANSLOG};
 use oss_stock_wire::recovery::{PrepareForTranslogRequest, RecoveryHeader};
 use oss_stock_wire::replication::actions::{
     GLOBAL_CHECKPOINT_SYNC_REPLICA, RETENTION_LEASE_BACKGROUND_SYNC_REPLICA,
 };
-use oss_stock_wire::replication::{
-    GlobalCheckpointSyncRequest, RetentionLeaseBackgroundSyncRequest, RetentionLeases,
-};
 use oss_testkit::TempDir;
+use oss_transport::actions::read::GetRequest;
 use oss_transport::client::CallError;
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::server::Handlers;
 use oss_transport::stream::{Input, TaskId};
 
-use super::super::data_plane::{Engine, INDEX, Prepared};
-use super::add_handlers;
-use super::recovery::{After, after};
+use super::super::data_plane::{Engine, INDEX, NoBucket, Prepared, without_logs};
+use super::recovery::{After, Job, after};
 use super::recovery_support::{
-    LOCAL, Primary, assigned, call, encode, found, ids, member, opensearch, remote, settle, shard,
-    state_with,
+    LOCAL, Primary, assigned, call, encode, member, opensearch, remote, settle, shard, state_with,
+    sync_body,
 };
 use super::replica_syncs::PROMOTION_LATER;
 use super::target_actions::HANDOFF_LATER;
+use super::{Split, StockShards, add_handlers};
 
 // AC-1, AC-4
 #[test]
@@ -55,6 +50,10 @@ fn a_replica_recovers_its_primarys_files_and_operations_then_opens() {
     assert_eq!(start.starting_seq_no, -2, "a new copy asks for files");
     assert!(start.metadata.files.is_empty());
     assert!(!seq_no_based);
+    // A checkpoint sync while it recovered reached its open engine, which
+    // answered its own checkpoint: the commit's, before any operation.
+    let synced = primary.synced_while_recovering.lock().unwrap().unwrap();
+    assert_eq!(synced.local_checkpoint, 2);
 }
 
 // AC-2
@@ -142,13 +141,89 @@ fn a_copy_no_longer_assigned_stops_its_recovery() {
     // The next state assigns the copy elsewhere.
     let moved = state_with(None);
     committed.applied(Arc::new(moved));
+    // The data plane's wake reaches the stock engine through the split.
+    let split = Split {
+        marked: Arc::new(NoBucket),
+        stock: Arc::clone(&stock),
+    };
     let by = Instant::now() + Duration::from_secs(10);
     while stock.slot(&copy.shard).is_some() && Instant::now() < by {
-        stock.tidy();
+        split.tidy();
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(stock.slot(&copy.shard).is_none(), "let go");
-    assert_eq!(primary.starts.lock().unwrap().len(), 1, "not asked again");
+    // Asked at most once, before the copy moved, and never again.
+    assert!(primary.starts.lock().unwrap().len() <= 1);
+}
+
+// AC-3
+#[test]
+fn a_recovered_copy_unassigned_before_it_opens_is_let_go_and_a_deleted_one_removed() {
+    let root = TempDir::new("stock-recovery-deleted");
+    let primary = Primary::new(2, false);
+    let state = state_with(Some("r0"));
+    let (stock, committed, _) = member(&root, &primary, state.clone());
+    let copy = assigned("r0");
+    assert!(matches!(settle(&stock, &state, &copy), Prepared::Ready));
+    let dir = root
+        .path()
+        .join("stock")
+        .join(&copy.shard.index.uuid)
+        .join("0");
+    assert!(dir.join("index").exists());
+    // The index is deleted before the data plane opens the copy.
+    committed.applied(Arc::new(without_logs(state, 2, true)));
+    let split = Split {
+        marked: Arc::new(NoBucket),
+        stock: Arc::clone(&stock),
+    };
+    split.tidy();
+    assert!(stock.slot(&copy.shard).is_none(), "let go");
+    assert!(!dir.exists(), "its files removed");
+}
+
+// AC-3
+#[test]
+fn a_recovery_the_source_cancels_starts_again_without_a_failure() {
+    let root = TempDir::new("stock-recovery-cancel");
+    let primary = Primary::new(2, false);
+    primary
+        .failures
+        .lock()
+        .unwrap()
+        .push_back(CallError::Remote(opensearch(2)));
+    let state = state_with(Some("r0"));
+    let (stock, _, _) = member(&root, &primary, state.clone());
+    let copy = assigned("r0");
+    assert!(matches!(settle(&stock, &state, &copy), Prepared::Ready));
+    stock.open(&state, &copy).unwrap();
+    assert_eq!(
+        primary.starts.lock().unwrap().len(),
+        2,
+        "cancelled, then again"
+    );
+}
+
+// AC-4
+#[test]
+fn a_request_sent_again_gets_its_first_answer_a_failure_included() {
+    let mut job = Job::new(7);
+    assert_eq!(job.answered(0), None);
+    job.answer(1, Ok(None));
+    assert_eq!(job.answered(1), Some(Ok(None)), "kept above the checkpoint");
+    job.answer(0, Ok(Some(4)));
+    assert_eq!(job.answered_to, 1, "the checkpoint moves past both");
+    assert!(job.answers.is_empty());
+    assert_eq!(job.answered(0), Some(Ok(None)));
+    let failed = remote(14, "a chunk past the file's length");
+    job.answer(2, Err(failed.clone()));
+    job.answer(3, Ok(None));
+    assert_eq!(
+        job.answered(2),
+        Some(Err(failed)),
+        "a failure is answered again"
+    );
+    assert_eq!(job.answered_to, 1, "and holds the checkpoint");
 }
 
 // AC-3
@@ -169,65 +244,25 @@ fn start_failures_are_told_apart_as_java_does() {
         (CallError::Remote(opensearch(99)), state_sync.clone()),
         (wrapped(opensearch(92)), state_sync.clone()),
         (CallError::Remote(opensearch(84)), network.clone()),
-        (CallError::Remote(opensearch(133)), network.clone()),
         (CallError::Refused, network.clone()),
-        (CallError::Timeout, network.clone()),
+        (CallError::Busy, network.clone()),
     ] {
         assert_eq!(after(&error), expected, "{error:?}");
     }
+    // A source's cancel lets the copy go unreported.
+    assert!(matches!(
+        after(&CallError::Remote(opensearch(2))),
+        After::Drop(_)
+    ));
+    assert!(matches!(after(&wrapped(opensearch(2))), After::Drop(_)));
     for error in [
-        CallError::Remote(opensearch(2)),
+        CallError::Remote(opensearch(133)),
+        CallError::Timeout,
         CallError::Remote(remote(14, "x")),
         wrapped(remote(14, "x")),
         CallError::TooLarge,
     ] {
         assert!(matches!(after(&error), After::Fail(_)), "{error:?}");
-    }
-}
-
-fn sync_body(
-    action: &str,
-    allocation_id: &str,
-    primary_term: i64,
-    global_checkpoint: i64,
-) -> Vec<u8> {
-    let header = ReplicationHeader {
-        parent: TaskId::EMPTY,
-        target: Target::Full {
-            shard: Some(shard()),
-            index: INDEX.into(),
-        },
-        wait_for_active_shards: -2,
-        timeout: TimeValue::millis(60_000),
-        routed_version: 0,
-    };
-    let replica = Some(ReplicaCheckpoints {
-        global_checkpoint,
-        max_seq_no_of_updates_or_deletes: -2,
-    });
-    if action == GLOBAL_CHECKPOINT_SYNC_REPLICA {
-        let concrete = Concrete {
-            target_allocation_id: allocation_id.into(),
-            primary_term,
-            replica,
-            request: GlobalCheckpointSyncRequest { header },
-        };
-        encode(|o| concrete.write(o, |r, o| r.write(o)))
-    } else {
-        let concrete = Concrete {
-            target_allocation_id: allocation_id.into(),
-            primary_term,
-            replica,
-            request: RetentionLeaseBackgroundSyncRequest {
-                header,
-                leases: RetentionLeases {
-                    primary_term: 1,
-                    version: 1,
-                    leases: Vec::new(),
-                },
-            },
-        };
-        encode(|o| concrete.write(o, |r, o| r.write(o)))
     }
 }
 
@@ -306,4 +341,21 @@ fn a_member_holding_no_stock_shards_adds_no_replica_actions() {
     let mut handlers = Handlers::new();
     add_handlers(&mut handlers, None);
     assert!(handlers.is_empty());
+}
+
+fn found(stock: &StockShards, id: &str) -> bool {
+    stock
+        .get(&GetRequest {
+            index: INDEX.into(),
+            shard: 0,
+            id: id.into(),
+            realtime: true,
+            ..GetRequest::default()
+        })
+        .unwrap()
+        .found
+}
+
+fn ids(prefix: &str, n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("{prefix}{i}")).collect()
 }

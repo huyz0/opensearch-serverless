@@ -1,13 +1,13 @@
-//! The engine of the stock shard copies this member holds: primaries on
-//! the local disk, written and read through `oss-stock-engine`'s
-//! `LocalShard`.
+//! The engine of the stock shard copies this member holds on the local
+//! disk, written and read through `oss-stock-engine`'s `LocalShard`.
 //!
 //! A primary is opened from an empty store or from its own files; a
 //! replica recovers from its primary ([`super::recovery`]) before it opens.
 //! A copy of a closed index, a primary recovering from a peer, a snapshot
-//! or other shards, and the promotion of a replica, are failed by name. As the only copy, a primary's global checkpoint
-//! follows its local checkpoint, and each bulk syncs the translog before it
-//! answers, as `index.translog.durability: request` does. A write's new
+//! or other shards, and the promotion of a replica, are failed by name. As
+//! the only copy, a primary's global checkpoint follows its local
+//! checkpoint, and each bulk syncs the translog before it answers, as
+//! `index.translog.durability: request` does. A write's new
 //! fields wait for the cluster's mapping, as on a hybrid shard. A copy
 //! whose engine fails is no longer held: requests are refused as
 //! unavailable.
@@ -353,7 +353,7 @@ impl Engine for StockShards {
     }
 
     fn promote(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {
-        // Only primaries are held, so none is ever promoted here.
+        // A replica held here is not promoted yet.
         Err(REPLICA_LATER.to_owned())
     }
 

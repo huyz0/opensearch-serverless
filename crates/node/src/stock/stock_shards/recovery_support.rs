@@ -17,6 +17,10 @@ use oss_stock_cluster_state::routing::shard::state;
 use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::recovery::{RecoverySource, SourceLimits, TargetLease, TargetStart};
 use oss_stock_engine::translog::{MemDisk, Operation as LocalOp, TranslogDisk};
+use oss_stock_wire::bulk::{
+    Concrete, ReplicaCheckpoints, ReplicaResponse, ReplicationHeader, Target,
+};
+use oss_stock_wire::common::TimeValue;
 use oss_stock_wire::recovery::actions::{
     CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, PREPARE_TRANSLOG, TRANSLOG_OPS,
 };
@@ -25,10 +29,13 @@ use oss_stock_wire::recovery::{
     PrepareForTranslogRequest, RecoveryHeader, StartRecoveryRequest, TranslogOperationsRequest,
     TranslogOperationsResponse,
 };
-use oss_stock_wire::replication::{DeleteOp, IndexOp, NoOp, Operation, RetentionLeases};
+use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
+use oss_stock_wire::replication::{
+    DeleteOp, GlobalCheckpointSyncRequest, IndexOp, NoOp, Operation,
+    RetentionLeaseBackgroundSyncRequest, RetentionLeases,
+};
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_testkit::TempDir;
-use oss_transport::actions::read::GetRequest;
 use oss_transport::client::CallError;
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::frame::VariableHeader;
@@ -69,6 +76,8 @@ pub(super) struct Primary {
     pub(super) starts: Mutex<Vec<(StartRecoveryRequest, bool)>>,
     /// Whether each request is sent twice under one request number.
     pub(super) repeat: bool,
+    /// The copy's answer to a checkpoint sync sent while it recovered.
+    pub(super) synced_while_recovering: Mutex<Option<ReplicaResponse>>,
 }
 
 impl Primary {
@@ -84,6 +93,7 @@ impl Primary {
             failures: Mutex::default(),
             starts: Mutex::default(),
             repeat,
+            synced_while_recovering: Mutex::default(),
         });
         primary.write("a", docs);
         primary
@@ -146,7 +156,8 @@ impl Primary {
         )
         .map_err(failed)?;
         let seq_no_based = source.files_info().is_none();
-        let mut seq = 0;
+        // Java numbers a recovery's requests from 0.
+        let mut seq = -1;
         let mut header = || {
             seq += 1;
             RecoveryHeader {
@@ -206,6 +217,17 @@ impl Primary {
             total_translog_ops: ops_total,
         };
         self.send(PREPARE_TRANSLOG, &encode(|o| request.write(o)))?;
+        // Tracked from here: a checkpoint sync reaches the copy, at the
+        // primary's checkpoint, past the copy's own.
+        let sync = sync_body(
+            GLOBAL_CHECKPOINT_SYNC_REPLICA,
+            &start.target_allocation_id,
+            1,
+            shard.seq_no_stats().global_checkpoint,
+        );
+        let answer = self.send(GLOBAL_CHECKPOINT_SYNC_REPLICA, &sync)?;
+        *self.synced_while_recovering.lock().unwrap() =
+            Some(ReplicaResponse::read(&mut Input::new(&answer)).unwrap());
         source.start_phase2(&mut shard).map_err(failed)?;
         while let Some(batch) = source.next_ops().map_err(failed)? {
             let request = TranslogOperationsRequest {
@@ -428,19 +450,49 @@ pub(super) fn settle(stock: &StockShards, state: &ClusterState, copy: &Assigned)
     }
 }
 
-pub(super) fn found(stock: &StockShards, id: &str) -> bool {
-    stock
-        .get(&GetRequest {
+/// A sync's replica phase, as a primary sends it.
+pub(super) fn sync_body(
+    action: &str,
+    allocation_id: &str,
+    primary_term: i64,
+    global_checkpoint: i64,
+) -> Vec<u8> {
+    let header = ReplicationHeader {
+        parent: TaskId::EMPTY,
+        target: Target::Full {
+            shard: Some(shard()),
             index: INDEX.into(),
-            shard: 0,
-            id: id.into(),
-            realtime: true,
-            ..GetRequest::default()
-        })
-        .unwrap()
-        .found
-}
-
-pub(super) fn ids(prefix: &str, n: usize) -> Vec<String> {
-    (0..n).map(|i| format!("{prefix}{i}")).collect()
+        },
+        wait_for_active_shards: -2,
+        timeout: TimeValue::millis(60_000),
+        routed_version: 0,
+    };
+    let replica = Some(ReplicaCheckpoints {
+        global_checkpoint,
+        max_seq_no_of_updates_or_deletes: -2,
+    });
+    if action == GLOBAL_CHECKPOINT_SYNC_REPLICA {
+        let concrete = Concrete {
+            target_allocation_id: allocation_id.into(),
+            primary_term,
+            replica,
+            request: GlobalCheckpointSyncRequest { header },
+        };
+        encode(|o| concrete.write(o, |r, o| r.write(o)))
+    } else {
+        let concrete = Concrete {
+            target_allocation_id: allocation_id.into(),
+            primary_term,
+            replica,
+            request: RetentionLeaseBackgroundSyncRequest {
+                header,
+                leases: RetentionLeases {
+                    primary_term: 1,
+                    version: 1,
+                    leases: Vec::new(),
+                },
+            },
+        };
+        encode(|o| concrete.write(o, |r, o| r.write(o)))
+    }
 }

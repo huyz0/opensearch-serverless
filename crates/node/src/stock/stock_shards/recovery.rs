@@ -14,11 +14,14 @@
 //! still being cancelled) is asked again after
 //! `indices.recovery.retry_delay_state_sync`'s default, a lost connection
 //! after `retry_delay_network`'s, each time with a new recovery over the
-//! copy's directory, for at most `recovery_activity_timeout`'s default;
-//! any other failure fails the copy with its reason. A copy no longer
-//! assigned here stops its recovery and is let go.
+//! copy's directory, for as long as the copy is assigned here. An attempt
+//! the primary sends nothing for during `recovery_activity_timeout`'s
+//! default fails. A cancel by the source lets the copy go without a
+//! failure report, and the data plane starts it again; any other failure
+//! fails the copy with its reason. A copy no longer assigned here stops
+//! its recovery and is let go.
 
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -45,12 +48,15 @@ const RETRY_STATE: Duration = Duration::from_millis(500);
 /// `indices.recovery.retry_delay_network`'s default: the wait after a
 /// lost connection.
 const RETRY_NETWORK: Duration = Duration::from_secs(5);
-/// `indices.recovery.recovery_activity_timeout`'s default: how long a
-/// recovery is asked again before it fails.
+/// `indices.recovery.recovery_activity_timeout`'s default: how long an
+/// attempt may go with no request from the primary before it fails.
 const ACTIVITY: Duration = Duration::from_secs(30 * 60);
-/// How long the start request may run: as long as a recovery's files take
-/// to copy, so only a stop or a copy unassigned cuts it.
+/// How long the start request may run at most: as long as a recovery's
+/// files take to copy, so in practice an inactive attempt, a stop or a
+/// copy unassigned cuts it first.
 const START_DEADLINE: Duration = Duration::from_secs(24 * 60 * 60);
+/// The stream's key for `IllegalStateException`.
+const ILLEGAL_STATE: i32 = 14;
 /// The largest start request written: a shard id, two nodes and the
 /// target's commit's file list.
 const MAX_START: usize = 16 << 20;
@@ -67,8 +73,6 @@ const SHARD_NOT_FOUND: i32 = 11;
 const RECOVERY_ENGINE: i32 = 76;
 /// `DelayRecoveryException`'s.
 const DELAY_RECOVERY: i32 = 92;
-/// `CircuitBreakingException`'s.
-const CIRCUIT_BREAKING: i32 = 133;
 
 /// Where a copy's recovery is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +81,9 @@ pub(crate) enum Outcome {
     Running,
     /// Finished: the copy is open.
     Done,
+    /// Given up without a failure report, as Java gives up a recovery its
+    /// source cancelled: the copy is let go and started again.
+    Dropped,
     /// Failed, for the reason named.
     Failed(String),
 }
@@ -87,11 +94,57 @@ pub(crate) struct Job {
     /// The id of the recovery attempt running, which the primary's
     /// requests name.
     pub(crate) recovery_id: i64,
-    /// The request numbers of the attempt already applied: a request sent
-    /// again after a fault is answered without being applied twice.
-    pub(crate) seen: HashSet<i64>,
+    /// Every request number of the attempt up to this one has been
+    /// answered (`RecoveryRequestTracker`'s checkpoint).
+    pub(crate) answered_to: i64,
+    /// The answers of the requests above it: a request sent again after a
+    /// fault gets its first answer, and is not applied twice. A failed one
+    /// stays; the attempt fails with it.
+    pub(crate) answers: BTreeMap<i64, Result<Option<i64>, RemoteException>>,
+    /// When the primary last sent a request of the attempt, or it started.
+    pub(crate) active_at: Instant,
     /// Where it is.
     pub(crate) outcome: Outcome,
+}
+
+impl Job {
+    /// A job for attempt `recovery_id`, active now.
+    pub(crate) fn new(recovery_id: i64) -> Self {
+        Self {
+            recovery_id,
+            answered_to: -1,
+            answers: BTreeMap::new(),
+            active_at: Instant::now(),
+            outcome: Outcome::Running,
+        }
+    }
+
+    /// The answer already given to request `seq_no`, if any: a request at
+    /// or below the checkpoint was answered and let go, so it is applied.
+    pub(crate) fn answered(&self, seq_no: i64) -> Option<Result<Option<i64>, RemoteException>> {
+        if seq_no <= self.answered_to {
+            return Some(Ok(None));
+        }
+        self.answers.get(&seq_no).cloned()
+    }
+
+    /// Keeps `answer` for request `seq_no` and moves the checkpoint past
+    /// every request answered in order, dropping their answers.
+    pub(crate) fn answer(&mut self, seq_no: i64, answer: Result<Option<i64>, RemoteException>) {
+        // ALLOC: one answer a request past the checkpoint; the source sends
+        // a bounded number at once, and the checkpoint takes them back.
+        self.answers.insert(seq_no, answer);
+        loop {
+            let next = self.answered_to.saturating_add(1);
+            match self.answers.get(&next) {
+                Some(Ok(_)) => {
+                    self.answers.remove(&next);
+                    self.answered_to = next;
+                }
+                _ => break,
+            }
+        }
+    }
 }
 
 /// Sends the start request to the primary's node and waits for its answer.
@@ -144,7 +197,7 @@ impl StartCall for OverClient {
         let mut input = Input::new(answer.message());
         RecoveryResponse::read(&mut input).map_err(|e| {
             CallError::Remote(RemoteException {
-                kind: Some(ExceptionKind::Jdk(14)),
+                kind: Some(ExceptionKind::Jdk(ILLEGAL_STATE)),
                 // ALLOC: one message a malformed answer.
                 message: Some(format!("the start recovery answer did not read: {e}")),
                 complete: true,
@@ -166,6 +219,9 @@ pub(crate) struct Recoveries {
     pub(crate) caller: Arc<dyn StartCall>,
     /// The next recovery id.
     next_id: AtomicI64,
+    /// What names this process's recoveries' temporary files apart from an
+    /// earlier process's, whose ids started from one too.
+    nonce: u64,
 }
 
 /// What to do after a failed attempt.
@@ -173,6 +229,8 @@ pub(crate) struct Recoveries {
 pub(crate) enum After {
     /// Ask again after the wait.
     Retry(Duration),
+    /// Let the copy go with no failure report.
+    Drop(String),
     /// Fail the copy for the reason named.
     Fail(String),
 }
@@ -181,11 +239,10 @@ pub(crate) enum After {
 /// is asked again, and after how long.
 pub(crate) fn after(error: &CallError) -> After {
     match error {
-        CallError::Refused
-        | CallError::Unreached
-        | CallError::Io(_)
-        | CallError::Busy
-        | CallError::Timeout => After::Retry(RETRY_NETWORK),
+        // A lost or refused connection; this client's own sockets busy.
+        CallError::Refused | CallError::Unreached | CallError::Io(_) | CallError::Busy => {
+            After::Retry(RETRY_NETWORK)
+        }
         CallError::Remote(e) | CallError::Unauthorized(e) => remote(e),
         // ALLOC: one reason a failed recovery.
         other => After::Fail(format!("the recovery's start request failed: {other:?}")),
@@ -205,8 +262,8 @@ fn remote(e: &RemoteException) -> After {
     let message = cause.message.as_deref().unwrap_or("");
     match cause.kind {
         Some(ExceptionKind::OpenSearch(CANCELLED)) => {
-            // ALLOC: one reason a failed recovery.
-            After::Fail(format!("source has canceled the recovery: {message}"))
+            // ALLOC: one reason a dropped recovery.
+            After::Drop(format!("source has canceled the recovery: {message}"))
         }
         Some(ExceptionKind::OpenSearch(id))
             if SHARD_STATE.contains(&id)
@@ -216,9 +273,7 @@ fn remote(e: &RemoteException) -> After {
         {
             After::Retry(RETRY_STATE)
         }
-        Some(ExceptionKind::OpenSearch(id))
-            if CONNECT_TRANSPORT.contains(&id) || id == CIRCUIT_BREAKING =>
-        {
+        Some(ExceptionKind::OpenSearch(id)) if CONNECT_TRANSPORT.contains(&id) => {
             After::Retry(RETRY_NETWORK)
         }
         // ALLOC: one reason a failed recovery.
@@ -244,11 +299,15 @@ impl Recoveries {
         local: String,
         caller: Arc<dyn StartCall>,
     ) -> Self {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
         Self {
             committed,
             local,
             caller,
             next_id: AtomicI64::new(1),
+            nonce,
         }
     }
 
@@ -296,7 +355,9 @@ impl Recoveries {
             .iter()
             .find(|c| c.primary && (c.state == state::STARTED || c.state == state::RELOCATING))?;
         let nodes = &state.nodes.nodes;
+        // ALLOC: the two nodes, once an attempt.
         let source = nodes.get(primary.current_node_id.as_deref()?)?.clone();
+        // ALLOC: as above.
         let target = nodes.get(&self.local)?.clone();
         Some((source, target))
     }
@@ -326,17 +387,27 @@ impl Recoveries {
 
     /// Runs attempts until one finishes, fails, or the copy is let go.
     fn run(&self, copy: &Recovering, slot: &Mutex<Slot>) -> Outcome {
-        let give_up_by = Instant::now().checked_add(ACTIVITY);
         loop {
-            if !self.still_assigned(copy) {
-                drop(lock(slot).shut(false));
-                return Outcome::Failed("the copy is no longer assigned here".to_owned());
-            }
             let after = match self.attempt(copy, slot) {
                 Ok(()) => return Outcome::Done,
                 Err(after) => after,
             };
+            if !self.still_assigned(copy) {
+                drop(lock(slot).shut(false));
+                return Outcome::Failed("the copy is no longer assigned here".to_owned());
+            }
             let wait = match after {
+                After::Retry(wait) => wait,
+                After::Drop(why) => {
+                    drop(lock(slot).shut(false));
+                    oss_obs::info!(
+                        "a stock replica's recovery was given up",
+                        index = copy.shard.index.name.as_str(),
+                        shard = copy.shard.id,
+                        why = why.as_str()
+                    );
+                    return Outcome::Dropped;
+                }
                 After::Fail(why) => {
                     drop(lock(slot).shut(false));
                     oss_obs::warn!(
@@ -347,15 +418,7 @@ impl Recoveries {
                     );
                     return Outcome::Failed(why);
                 }
-                After::Retry(wait) => wait,
             };
-            if give_up_by.is_some_and(|by| Instant::now() > by) {
-                drop(lock(slot).shut(false));
-                return Outcome::Failed(format!(
-                    "no recovery started within {} minutes",
-                    ACTIVITY.as_secs() / 60
-                ));
-            }
             let until = Instant::now()
                 .checked_add(wait)
                 .unwrap_or_else(Instant::now);
@@ -365,8 +428,20 @@ impl Recoveries {
         }
     }
 
+    /// Whether the attempt under way on `slot` has gone `ACTIVITY` with no
+    /// request from the primary; a slot busy with one is active.
+    fn inactive(slot: &Mutex<Slot>) -> bool {
+        slot.try_lock().is_ok_and(|held| {
+            held.job
+                .as_ref()
+                .is_some_and(|job| job.active_at.elapsed() > ACTIVITY)
+        })
+    }
+
     /// One attempt: a new recovery over the directory, asked of the
-    /// primary.
+    /// primary. The copy still assigned is checked under the slot's lock,
+    /// so a copy the data plane let go meanwhile never opens its directory
+    /// again.
     fn attempt(&self, copy: &Recovering, slot: &Mutex<Slot>) -> Result<(), After> {
         let state = self.committed.get().ok_or(After::Retry(RETRY_STATE))?;
         let Some((source, target)) = self.nodes(&state, &copy.shard) else {
@@ -377,32 +452,43 @@ impl Recoveries {
         let recovery_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let start = {
             let mut held = lock(slot);
+            if !self.still_assigned(copy) {
+                return Err(After::Fail(
+                    "the copy is no longer assigned here".to_owned(),
+                ));
+            }
+            // ALLOC: one name a recovery attempt.
+            let files = format!("{:x}.{recovery_id}", self.nonce);
             let start = held
-                .begin_recovery(mapping, (copy.primary_term, recovery_id), true)
+                .begin_recovery(mapping, (copy.primary_term, &files), true)
                 .map_err(After::Fail)?;
-            held.job = Some(Job {
-                recovery_id,
-                seen: HashSet::new(),
-                outcome: Outcome::Running,
-            });
+            held.job = Some(Job::new(recovery_id));
             start
         };
         let request = StartRecoveryRequest {
             parent: TaskId::EMPTY,
             recovery_id,
-            shard: copy.shard.clone(),
             // ALLOC: the request's fields, once an attempt.
+            shard: copy.shard.clone(),
+            // ALLOC: as above.
             target_allocation_id: copy.allocation_id.clone(),
+            // ALLOC: as above.
             source_node: source.clone(),
             target_node: target,
             metadata: start.metadata,
             primary_relocation: false,
             starting_seq_no: start.starting_seq_no,
         };
-        let give_up = || !self.still_assigned(copy);
+        let give_up = || Self::inactive(slot) || !self.still_assigned(copy);
         self.caller
             .start(&source, &request, &give_up)
-            .map_err(|e| after(&e))?;
+            .map_err(|e| match e {
+                CallError::Timeout if Self::inactive(slot) => After::Fail(format!(
+                    "no request from the primary for {} minutes",
+                    ACTIVITY.as_secs() / 60
+                )),
+                e => after(&e),
+            })?;
         lock(slot).finish_recovery().map_err(After::Fail)
     }
 }

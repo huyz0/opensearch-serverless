@@ -8,9 +8,10 @@
 //! primary term is refused as too old. A newer term means the primary was
 //! promoted, which this member does not follow yet, so it is refused too,
 //! and the primary fails the copy. The request's global checkpoint is
-//! taken; a checkpoint sync also syncs the translog
-//! (`maybeSyncTranslog`). Each answers the copy's local and synced global
-//! checkpoints (`ReplicaResponse`).
+//! taken unless it is past the copy's persisted local checkpoint
+//! (`updateGlobalCheckpointOnReplica`); a checkpoint sync also syncs the
+//! translog (`maybeSyncTranslog`). Each answers the copy's persisted local
+//! and synced global checkpoints (`ReplicaResponse`).
 //!
 //! The leases a lease sync carries are not kept: Java persists them on a
 //! replica only for when it is promoted, which this member does not do yet.
@@ -77,6 +78,7 @@ fn asked<R>(
         shard: Some(shard), ..
     } = target(&concrete.request)
     else {
+        // ALLOC: one message a refused request.
         return Err(refuse::unsupported(
             "a sync with no resolved shard".to_owned(),
         ));
@@ -85,6 +87,7 @@ fn asked<R>(
         .replica
         .ok_or_else(|| refuse::unsupported("a replica phase with no checkpoints".to_owned()))?;
     Ok(Asked {
+        // ALLOC: the shard id, once a request.
         shard: shard.clone(),
         allocation_id: concrete.target_allocation_id,
         primary_term: concrete.primary_term,
@@ -133,6 +136,7 @@ impl Handler for Sync {
             ));
         }
         if asked.primary_term < term {
+            // ALLOC: one message a refused request.
             return Err(refuse::on(
                 refuse::illegal_state(format!(
                     "operation primary term [{}] is too old (current [{term}])",
@@ -142,6 +146,7 @@ impl Handler for Sync {
             ));
         }
         if asked.primary_term > term {
+            // ALLOC: one message a refused request.
             return Err(refuse::on(
                 refuse::illegal_state(format!(
                     "{PROMOTION_LATER}: operation primary term [{}], held [{term}]",
@@ -153,12 +158,16 @@ impl Handler for Sync {
         let sync = self.action == GLOBAL_CHECKPOINT_SYNC_REPLICA;
         let answer = held
             .with_replica(|s| {
-                s.set_global_checkpoint(asked.global_checkpoint);
+                // `updateGlobalCheckpointOnReplica`: a checkpoint past the
+                // copy's own, as a recovering copy gets, is not taken.
+                if asked.global_checkpoint <= s.seq_no_stats().local_checkpoint {
+                    s.set_global_checkpoint(asked.global_checkpoint);
+                }
                 if sync {
                     s.sync()?;
                 }
                 Ok::<_, oss_stock_engine::engine::EngineError>(ReplicaResponse {
-                    local_checkpoint: s.processed_checkpoint(),
+                    local_checkpoint: s.seq_no_stats().local_checkpoint,
                     global_checkpoint: s.synced_global_checkpoint(),
                 })
             })
