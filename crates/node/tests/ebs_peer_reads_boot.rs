@@ -153,8 +153,17 @@ fn fleet_with(
         .collect();
     let addr = nodes[0].addr();
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
-    let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
-    assert!((200..300).contains(&put.status), "{}", put.text());
+    // Refused (503, too few holders) while this node does not see enough
+    // others live yet: asked again until it is taken.
+    let mut put = String::new();
+    assert!(
+        until(30, || {
+            let r = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
+            put = r.text();
+            (200..300).contains(&r.status)
+        }),
+        "{put}"
+    );
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
     assert!(
         until(30, || support::request(
