@@ -2,7 +2,7 @@
 """A stock index held by a Rust data node against the same index held by a
 Java data node: indexing throughput and search p99 (docs/specs/stock-m4-bench).
 
-  datanode.py [--docs 50000] [--queries 600] [--clients 4] [--rounds 3] [--rust none]
+  datanode.py [--docs 200000] [--queries 600] [--clients 4] [--rounds 4] [--rust none] [--check]
 
 Needs a rig that is up (`rig.py up --nodes 3`). The client always talks to the
 Java node `stock-0`, which holds no copy of the bench index, so the
@@ -122,7 +122,7 @@ class Result:
 
 
 def peak_rss_mib(pid):
-    """The peak resident memory (VmHWM) of process `pid` in MiB, or None."""
+    """The peak resident memory (VmHWM) of process `pid` in MiB since it started, or None."""
     try:
         for line in Path(f"/proc/{pid}/status").read_text().splitlines():
             if line.startswith("VmHWM:"):
@@ -136,7 +136,7 @@ def measure(side, round_no, coordinator, args, bodies, warmup, reference, pid=No
     """(Result, answer keys or None) of one fresh index on `side`. A failure
     is the result's reason; the other side still runs."""
     out = Result(side, round_no)
-    name = f"m4-bench-{side}"
+    name = f"datanode-bench-{side}"
     c = bench.Client(coordinator)
     try:
         c.call("DELETE", f"/{name}")
@@ -230,7 +230,7 @@ def verdict(results):
 def table(results, header_lines):
     """The printed rounds, medians and skip reasons."""
     columns = (
-        "round", "data node", "index docs/s", "search p50 ms", "search p99 ms", "qps", "errors", "answers", "peak MiB"
+        "round", "data node", "index docs/s", "search p50 ms", "search p99 ms", "qps", "errors", "answers", "peak MiB so far"
     )
 
     def num(v, fmt):
@@ -336,7 +336,7 @@ def parse(argv=None):
     parser.add_argument("--rust", default="start", choices=["start", "none"])
     parser.add_argument("--binary", default=str(rig.REPO / "target" / "release" / "oss-node"))
     parser.add_argument("--templates", help=f"comma-separated query templates, of {','.join(corpus.TEMPLATES)}")
-    parser.add_argument("--check", action="store_true", help="exit 1 unless the verdict is that M4 holds")
+    parser.add_argument("--check", action="store_true", help="exit 1 unless the verdict is that the Rust side holds")
     parser.add_argument("--keep", action="store_true", help="keep the bench indices")
     args = parser.parse_args(argv)
     if args.rounds < 1 or args.warm_rounds < 0:
@@ -367,7 +367,7 @@ def main():
         results = run_rounds(coordinator, rust_why, args, bodies, warmup, pids=pids)
         holds, why = verdict(results)
         header = [
-            f"stock M4 data node bench, {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M}Z,"
+            f"stock data node bench, {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M}Z,"
             " provisional (one sandbox machine)",
             f"corpus {args.docs:,} docs in bulks of {args.batch:,} (sha256 {corpus_sha}), {len(bodies)} queries"
             f" ({args.templates or 'all templates'}, sha256 {query_sha}) after {len(warmup)} warm-up;"

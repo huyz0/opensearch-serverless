@@ -154,7 +154,7 @@ def wait_ready(java, name, timeout_s):
 
 def index_phase(addr, name, docs, batch, clients):
     """(docs per second to searchable, documents counted) for one load."""
-    # ALLOC: the whole corpus as encoded bulk bodies (about 10 MB at 50,000
+    # ALLOC: the whole corpus as encoded bulk bodies (about 200 bytes a document, 10 MB at 50,000
     # documents), built before the clock starts so it times the cluster.
     bodies = iter([body.encode() for _, body in corpus.Corpus(docs).bulk_bodies(name, batch)])
     lock = threading.Lock()
