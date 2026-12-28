@@ -429,7 +429,7 @@ impl Plane {
 }
 
 #[cfg(test)]
-pub(crate) use support::{INDEX, test_state};
+pub(crate) use support::{INDEX, routing, test_state};
 
 #[cfg(test)]
 #[path = "support.rs"]

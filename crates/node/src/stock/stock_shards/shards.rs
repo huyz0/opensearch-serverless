@@ -2,10 +2,10 @@
 //! the local disk, written and read through `oss-stock-engine`'s
 //! `LocalShard`.
 //!
-//! A copy is opened from an empty store or from its own files; a replica,
-//! a copy of a closed index, and any copy that recovers from a peer, a
-//! snapshot or other shards, is failed by name until the replica and
-//! recovery wiring comes. As the only copy, a primary's global checkpoint
+//! A primary is opened from an empty store or from its own files; a
+//! replica recovers from its primary ([`super::recovery`]) before it opens.
+//! A copy of a closed index, a primary recovering from a peer, a snapshot
+//! or other shards, and the promotion of a replica, are failed by name. As the only copy, a primary's global checkpoint
 //! follows its local checkpoint, and each bulk syncs the translog before it
 //! answers, as `index.translog.durability: request` does. A write's new
 //! fields wait for the cluster's mapping, as on a hybrid shard. A copy
@@ -30,15 +30,18 @@ use oss_transport::exception::RemoteException;
 use oss_writer::index::{Expect, GrowthGate as ShardGate, Outcome, Refused, VersionType};
 
 use super::super::catalog::mapping::inflate;
-use super::super::data_plane::{Assigned, Engine};
+use super::super::data_plane::{Assigned, Engine, Prepared};
 use super::super::placement::UUID;
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
+use super::recovery::Recoveries;
 use super::slot::{From, Slot};
 use crate::writer::GrowthGate;
 
-/// Why a replica copy of a stock index is failed here.
-pub(crate) const REPLICA_LATER: &str = "a Rust node holds stock primaries only: a replica copy, which recovers from its primary, \
-     comes with the replica wiring";
+/// Why a replica is not promoted here.
+pub(crate) const REPLICA_LATER: &str =
+    "a Rust node does not promote a stock replica to primary yet";
+/// Why a replica that did not finish its recovery is not opened.
+pub(crate) const NOT_RECOVERED: &str = "the replica's recovery has not finished";
 /// Why a copy of a closed index is failed here.
 pub(crate) const CLOSED_LATER: &str =
     "a Rust node does not hold a copy of a closed stock index yet";
@@ -52,11 +55,13 @@ pub(crate) const SEARCH_LATER: &str =
 /// The words a started report uses for an empty and an existing store.
 const NEW: &str = "new shard recovery";
 const EXISTING: &str = "existing store recovery";
+/// The words a started report uses for a peer recovery.
+pub(super) const PEER: &str = "peer recovery";
 
 /// The key a copy is held under: the index uuid and the shard number.
-type Key = (String, i32);
+pub(super) type Key = (String, i32);
 
-fn key(shard: &ShardId) -> Key {
+pub(super) fn key(shard: &ShardId) -> Key {
     // ALLOC: one key a lookup, a uuid long.
     (shard.index.uuid.clone(), shard.id)
 }
@@ -64,35 +69,43 @@ fn key(shard: &ShardId) -> Key {
 /// The stock shard copies held here.
 pub(crate) struct StockShards {
     /// `stock/` under the member's local copy directory.
-    root: PathBuf,
+    pub(super) root: PathBuf,
     /// The node this member is, named in answers.
     node_id: String,
     /// The gate a write's new fields wait on: the cluster's mapping.
     gate: Arc<dyn GrowthGate>,
     /// By index uuid and shard: the copy.
-    slots: Mutex<HashMap<Key, Arc<Mutex<Slot>>>>,
+    pub(super) slots: Mutex<HashMap<Key, Arc<Mutex<Slot>>>>,
     /// By index name and shard: the index uuid held.
-    names: Mutex<HashMap<(String, i32), String>>,
+    pub(super) names: Mutex<HashMap<(String, i32), String>>,
+    /// The replicas' recoveries.
+    pub(super) recoveries: Arc<Recoveries>,
 }
 
-fn lock(slot: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
+pub(super) fn lock(slot: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl StockShards {
     /// The copies under `root`, none open yet; a write's new fields wait on
     /// `gate`.
-    pub(crate) fn new(root: PathBuf, node_id: String, gate: Arc<dyn GrowthGate>) -> Self {
+    pub(crate) fn new(
+        root: PathBuf,
+        node_id: String,
+        gate: Arc<dyn GrowthGate>,
+        recoveries: Arc<Recoveries>,
+    ) -> Self {
         Self {
             root,
             node_id,
             gate,
             slots: Mutex::default(),
             names: Mutex::default(),
+            recoveries,
         }
     }
 
-    fn dir(&self, shard: &ShardId) -> PathBuf {
+    pub(super) fn dir(&self, shard: &ShardId) -> PathBuf {
         self.root.join(&shard.index.uuid).join(shard.id.to_string())
     }
 
@@ -265,7 +278,11 @@ fn apply(engine: &mut LocalShard<'_>, op: &BulkOperation<'_>) -> Result<BulkOutc
 }
 
 /// The mapping `state` gives `index` of `uuid`.
-fn mapping_in(state: &ClusterState, index: &str, uuid: &str) -> Result<Arc<Mapping>, String> {
+pub(super) fn mapping_in(
+    state: &ClusterState,
+    index: &str,
+    uuid: &str,
+) -> Result<Arc<Mapping>, String> {
     let metadata = state
         .metadata
         .indices
@@ -282,12 +299,16 @@ fn mapping_in(state: &ClusterState, index: &str, uuid: &str) -> Result<Arc<Mappi
 }
 
 impl Engine for StockShards {
+    fn prepare(&self, _: &ClusterState, assigned: &Assigned) -> Prepared {
+        self.prepare_replica(assigned)
+    }
+
     fn open(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
-        if !assigned.copy.primary {
-            return Err(REPLICA_LATER.to_owned());
-        }
         if assigned.closed {
             return Err(CLOSED_LATER.to_owned());
+        }
+        if !assigned.copy.primary {
+            return self.open_replica(assigned);
         }
         let from = match assigned.recovery {
             NEW => From::Empty,
@@ -368,6 +389,10 @@ impl Engine for StockShards {
     }
 
     fn forget_deleted(&self, _: &ClusterState) {}
+
+    fn tidy(&self) {
+        self.tidy_recoveries();
+    }
 
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         let uuid = request.index_uuid.as_deref();
