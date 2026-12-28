@@ -5,6 +5,7 @@ reference, the verdict needs both medians and equal answers, the Rust
 opt-in comes from the node's own setting names, and a side that fails says
 why and leaves the other running.
 """
+import os
 import tempfile
 import threading
 import types
@@ -31,12 +32,16 @@ def setting_checks(check):
         "an ordinary stock index: no serverless marker",
         not any("oss_storage" in k or "serverless" in k for k in list(java) + list(rust)),
     )
-    check("the query cache is off", java["index.queries.cache.enabled"] is False)
+    check("the query cache is off", java["index.queries.cache.enabled"] is False is rust["index.queries.cache.enabled"])
+    same = ("index.translog.durability", "index.refresh_interval")
+    check("both sides pin durability and refresh", all(java.get(k) == rust.get(k) and java.get(k) for k in same))
     check("the sides alternate", datanode.order(0) == ("java", "rust") and datanode.order(1) == ("rust", "java"))
-    a = datanode.fingerprint(300, 100, corpus.queries(6))
-    check("the fingerprint is stable", a == datanode.fingerprint(300, 100, corpus.queries(6)))
-    check("the fingerprint sees the corpus", a[0] != datanode.fingerprint(301, 100, corpus.queries(6))[0])
-    check("the fingerprint sees the queries", a[1] != datanode.fingerprint(300, 100, corpus.queries(7))[1])
+    a = datanode.fingerprint(300, corpus.queries(6))
+    check("the fingerprint is stable", a == datanode.fingerprint(300, corpus.queries(6)))
+    check("the fingerprint sees the corpus", a[0] != datanode.fingerprint(301, corpus.queries(6))[0])
+    check("the fingerprint sees the queries", a[1] != datanode.fingerprint(300, corpus.queries(7))[1])
+    check("peak memory of this process is read", (datanode.peak_rss_mib(os.getpid()) or 0) > 0)
+    check("no such process has no peak memory", datanode.peak_rss_mib(2**22 + 7) is None)
     with tempfile.TemporaryDirectory() as d:
         tsv = Path(d) / "names.tsv"
         tsv.write_text("# header\tserverless.node.stock_shards\nOSS_NODE_STOCK_STORAGE\tserverless.node.stock_storage\n")
@@ -53,7 +58,11 @@ def verdict_checks(check):
     def v(results):
         return datanode.verdict(results)[0]
 
-    java = [result("java", 0, 100, 20), result("java", 1, 800, 10), result("java", 2, 300, 60)]
+    java = [
+        result("java", 0, 100, 20, answers="reference"),
+        result("java", 1, 800, 10),
+        result("java", 2, 300, 60),
+    ]
     check("medians, not means", datanode.medians(java, "java") == (300, 20))
     check("undecided without Rust rounds", v(java) is None)
     check("undecided without Java rounds", v([result("rust", 0, 1, 1)]) is None)
@@ -66,8 +75,14 @@ def verdict_checks(check):
     check("a skipped Rust round does not hold", v(java + [result("rust", 0, 500, 1), skipped]) is False)
     why = datanode.verdict(java + [result("rust", 0, 150, 25)])[1]
     check("the verdict names both failures", "indexing 150" in why and "p99 25.0" in why)
+    check("Java without a reference is undecided", v([result("java", 0, 1, 1), result("rust", 0, 9, 0)]) is None)
+    for bad in (result("java", 3, 1, 1, errors=1), result("java", 3, 1, 1, answers="2 differ")):
+        check("a shaky Java round is undecided", v(java + [bad, result("rust", 0, 900, 1)]) is None)
+    rust = [result("rust", 0, 50, 30), result("rust", 1, 900, 5), result("rust", 2, 400, 70)]
+    check("paired wins count only rounds Rust won on both", datanode.wins(java + rust) == (1, 3))
     out = datanode.table(java + [skipped], ["h"])
     check("the table has medians and skip reasons", "median" in out and "round 1 rust: not run: down" in out)
+    check("the table has each side's spread", "100-800" in out and "10.0-60.0" in out)
 
 
 def rounds_checks(check, stub):
@@ -96,6 +111,11 @@ def rounds_checks(check, stub):
             and all(r.skipped is None for r in results if r.side == "java"),
         )
         check("undecided without the Rust side", datanode.verdict(results)[0] is None)
+        stub.mode = "red"
+        results = datanode.run_rounds(addr, None, args, bodies, warmup, quiet)
+        rust = [r for r in results if r.side == "rust"]
+        check("an unplaced Rust index says so", all(r.skipped and "health red" in r.skipped for r in rust))
+        check("later Rust rounds skip without waiting again", all(r.skipped.startswith("skipped after") for r in rust))
         stub.mode = "bulk_errors"
         r, _ = datanode.measure("rust", 0, addr, args, bodies, warmup, None)
         check("a failing load skips only its side, with the reason", r.skipped and "bulk" in r.skipped)

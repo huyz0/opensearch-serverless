@@ -21,14 +21,14 @@ Numbers from the sandbox are provisional: every node, RustFS and the clients sha
 
 ## Data node bench (M4)
 
-`datanode.py` holds the same ordinary stock index on a Java data node (`stock-1`) and on a Rust data node (`rust-bench-1`), always through the Java coordinator `stock-0`, in alternating rounds, and gives M4's verdict: the Rust medians of documents per second and search p99 at least as good as Java's, with equal answers. Spec: [docs/specs/stock-m4-bench](../../../docs/specs/stock-m4-bench/SPEC.md).
+`datanode.py` holds the same ordinary stock index on a Java data node (`stock-1`) and on a Rust data node (`rust-bench-1`), always through the Java coordinator `stock-0`, in alternating rounds (same translog durability and refresh interval), with each data node's peak memory, and gives M4's verdict: the Rust medians of documents per second and search p99 at least as good as Java's, with equal answers. Spec: [docs/specs/stock-m4-bench](../../../docs/specs/stock-m4-bench/SPEC.md).
 
 ```bash
 python3 scripts/stock-rig/bench/datanode.py --rust none        # the Java side alone
-python3 scripts/stock-rig/bench/datanode.py --rounds 5 --check  # both sides; exit 1 unless the Rust side holds
+python3 scripts/stock-rig/bench/datanode.py --rounds 6 --check  # both sides; exit 1 unless the Rust side holds
 ```
 
-The Rust member gets `serverless.node.stock_shards` once the node's `names.tsv` names it; before that its side says it needs the M4 engine.
+The placement installer's awareness attribute keeps stock shards off a Rust node until it opts in with `serverless.node.stock_shards`; the member gets that value once the node's `names.tsv` names it, and before that the Rust side is skipped with that reason.
 
 ## Files
 

@@ -457,7 +457,10 @@ def main():
                 print(f"{row.index} via {row.via}: S3 requests while searching {s3count.describe(row.s3_search)}")
     finally:
         for stop in stops:
-            stop()
+            try:
+                stop()
+            except Exception as e:  # noqa: BLE001 - stop every other process anyway
+                print(f"bench: a stop failed: {type(e).__name__}: {e}", flush=True)
 
 
 if __name__ == "__main__":
