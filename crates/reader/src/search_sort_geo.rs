@@ -5,15 +5,15 @@
 //! `LatLonDocValuesField.newDistanceSort`, so the values read back are the
 //! same metres.
 
-use crate::IndexInfo as _;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::document::geo::OpenSearchGeoDistanceSort;
 use lucene_search::top_field::SortField;
 use oss_doc::document::geo as point;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::geo_distance::Validation;
 use crate::dsl::sort_geo::GeoDistanceSort;
 use crate::failure::Failure;

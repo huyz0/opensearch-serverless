@@ -10,13 +10,13 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 
-use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::top_field::SortField;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::fetch::docvalue_fields::{self, Value, ValueKind};

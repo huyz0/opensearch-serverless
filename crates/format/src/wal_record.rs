@@ -323,6 +323,33 @@ pub struct EncodedWalRecord {
     seq_no: i64,
 }
 
+/// A write log record is a document write as the overlay indexes it.
+impl oss_types::doc_write::DocWrite for WalRecord<'_> {
+    fn id(&self) -> &str {
+        WalRecord::id(self)
+    }
+
+    fn source(&self) -> &str {
+        WalRecord::source(self)
+    }
+
+    fn is_deletion(&self) -> bool {
+        WalRecord::is_deletion(self)
+    }
+
+    fn seq_no(&self) -> i64 {
+        WalRecord::seq_no(self)
+    }
+
+    fn primary_term(&self) -> i64 {
+        WalRecord::primary_term(self)
+    }
+
+    fn version(&self) -> i64 {
+        WalRecord::version(self)
+    }
+}
+
 impl EncodedWalRecord {
     /// The record's bytes.
     pub fn bytes(&self) -> &[u8] {

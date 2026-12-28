@@ -5,10 +5,10 @@
 //!
 //! [ADR 0022]: ../../../../../docs/adr/0022-nested-bucket-aggregations.md
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::AggResult;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::keyword_collect::SUB_COPIES;
 use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::sub_values::{BucketSubs, SubValues};

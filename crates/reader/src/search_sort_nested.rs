@@ -2,17 +2,17 @@
 //! `SortBuilder.resolveNested` and `FieldSortBuilder.build` at OpenSearch
 //! 3.10.0, over the engine's `ToParentBlockJoinSortField`.
 
-use crate::IndexInfo as _;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::join::{
     JoinMissing, JoinSortType, QueryBitSetProducer, ToParentBlockJoinSortField,
 };
 use lucene_search::top_field::{SortField, SortType};
 use lucene_search::{BooleanQuery, Clause};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SortKey;
 use crate::dsl::queries::nested_build::{non_nested, type_filter};
 use crate::dsl::sort::NestedSort;

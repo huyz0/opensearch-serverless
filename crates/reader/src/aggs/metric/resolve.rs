@@ -2,10 +2,10 @@
 //! `ValuesSourceRegistry.getAggregator` resolve it, at OpenSearch 3.10.0.
 
 use crate::IndexInfo as _;
+use crate::SearchShard;
 use crate::ShardKind;
 use crate::mapping_served::Served;
 
-use crate::SearchShard;
 use crate::aggs::bucket::composite_collect;
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::aggs::partial::Format;

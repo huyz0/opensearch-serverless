@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::multi_terms::MultiTerms;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::suggest::TermSpec;
 use crate::dsl::suggest_phrase::{PhraseSpec, default_generator};
 use crate::search::ShardError;

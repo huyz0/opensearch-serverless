@@ -2,9 +2,8 @@
 //! that keeps each owning bucket's hits, and the bucket's result from them.
 
 use crate::IndexInfo as _;
-use crate::ShardKind;
-
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::metric::top_hits::{TopHitsPlan, TopHitsResult, plan};
 use crate::aggs::metric::{MetricAgg, Value};
 use crate::failure::Failure;

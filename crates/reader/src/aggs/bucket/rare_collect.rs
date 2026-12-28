@@ -2,15 +2,15 @@
 //! (`terms: true`), which counts every term of the field, filtered to the
 //! terms held by at most `max_doc_count` documents.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, SignificantKey};
 use lucene_search::global_ords::GlobalOrds;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::rare::{RareKey, RareResult, RareSpec};

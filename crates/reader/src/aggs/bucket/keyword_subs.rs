@@ -3,15 +3,15 @@
 //! result, and the memory they hold. A sub-aggregation is a single-value or
 //! stats metric, or a keyword `terms` with sub-aggregations of its own.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult};
 use lucene_aggs::metric_aggs::MetricState;
 use lucene_search::global_ords::GlobalOrds;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::filters_collect::{self, Queries};
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;

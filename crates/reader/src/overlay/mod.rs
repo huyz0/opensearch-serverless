@@ -23,7 +23,7 @@ use oss_doc::fast::FastIngest;
 use oss_doc::lucene::{Indexer, Meta};
 use oss_doc::mapping::Mapping;
 use oss_ext::analyzer::Analyze;
-use oss_format::WalRecord;
+use oss_types::doc_write::DocWrite;
 
 pub use commit::{Copies, Copy, find_copies, local_checkpoint, mask_bytes};
 pub use source::{
@@ -118,7 +118,7 @@ fn engine(e: impl std::fmt::Display) -> BuildError {
 /// An upper bound on the heap a build of `records` takes, for the pool charge
 /// made before the build.
 #[must_use]
-pub fn estimate_bytes(records: &[WalRecord<'_>]) -> usize {
+pub fn estimate_bytes<R: DocWrite>(records: &[R]) -> usize {
     estimate_of(records.iter())
 }
 
@@ -129,7 +129,7 @@ pub fn estimate_bytes(records: &[WalRecord<'_>]) -> usize {
 /// records, compressible and not, and a wide mapping. Never more than the
 /// build's estimate.
 #[must_use]
-pub fn kept_bytes(records: &[WalRecord<'_>], stored: usize) -> usize {
+pub fn kept_bytes<R: DocWrite>(records: &[R], stored: usize) -> usize {
     let source = records.iter().fold(0_usize, |bytes, r| {
         bytes
             .saturating_add(r.id().len())
@@ -141,11 +141,11 @@ pub fn kept_bytes(records: &[WalRecord<'_>], stored: usize) -> usize {
         .min(estimate_bytes(records))
 }
 
-fn estimate_kept(kept: &[&WalRecord<'_>]) -> usize {
+fn estimate_kept<R: DocWrite>(kept: &[&R]) -> usize {
     estimate_of(kept.iter().copied())
 }
 
-fn estimate_of<'r, 'a: 'r>(records: impl Iterator<Item = &'r WalRecord<'a>>) -> usize {
+fn estimate_of<'r, R: DocWrite + 'r>(records: impl Iterator<Item = &'r R>) -> usize {
     let (count, bytes) = records.fold((0_usize, 0_usize), |(count, bytes), r| {
         (
             count.saturating_add(1),
@@ -193,9 +193,9 @@ impl Overlay {
     /// `max_bytes`,
     /// [`BuildError::Record`] for a source the mapping refuses, and
     /// [`BuildError::Engine`] when the in-memory index fails.
-    pub fn build(
+    pub fn build<R: DocWrite>(
         mapping: &Mapping,
-        records: &[WalRecord<'_>],
+        records: &[R],
         local_checkpoint: i64,
         max_bytes: usize,
     ) -> Result<Self, BuildError> {
@@ -215,9 +215,9 @@ impl Overlay {
     /// # Errors
     ///
     /// As [`Self::build`].
-    pub fn build_over(
+    pub fn build_over<R: DocWrite>(
         mapping: &Mapping,
-        records: &[WalRecord<'_>],
+        records: &[R],
         local_checkpoint: i64,
         max_bytes: usize,
         copies: &Copies,
@@ -231,9 +231,9 @@ impl Overlay {
     /// # Errors
     ///
     /// As [`Self::build`].
-    pub fn build_over_with(
+    pub fn build_over_with<R: DocWrite>(
         mapping: &Mapping,
-        records: &[WalRecord<'_>],
+        records: &[R],
         local_checkpoint: i64,
         max_bytes: usize,
         copies: &Copies,
@@ -255,9 +255,9 @@ impl Overlay {
     /// # Errors
     ///
     /// As [`Self::build`].
-    pub fn build_over_analyzed(
+    pub fn build_over_analyzed<R: DocWrite>(
         mapping: &Mapping,
-        records: &[WalRecord<'_>],
+        records: &[R],
         (local_checkpoint, max_bytes): (i64, usize),
         copies: &Copies,
         modules: &[(String, Arc<dyn Analyze>)],
@@ -274,9 +274,9 @@ impl Overlay {
         )
     }
 
-    pub(super) fn build_over_for_index(
+    pub(super) fn build_over_for_index<R: DocWrite>(
         mapping: &Mapping,
-        records: &[WalRecord<'_>],
+        records: &[R],
         local_checkpoint: i64,
         max_bytes: usize,
         copies: &Copies,
@@ -435,15 +435,15 @@ impl Overlay {
 
 /// The record that wins for each id above `checkpoint`, in the order its id
 /// was first seen, and those ids.
-fn latest<'r, 'a>(
-    records: &'r [WalRecord<'a>],
+fn latest<'r, R: DocWrite>(
+    records: &'r [R],
     checkpoint: i64,
     copies: &Copies,
-) -> Result<(Vec<&'r WalRecord<'a>>, Vec<String>), BuildError> {
+) -> Result<(Vec<&'r R>, Vec<String>), BuildError> {
     // ALLOC: one entry an id, at most MAX_IDS.
     let mut slot: HashMap<&str, usize> = HashMap::new();
     // ALLOC: one entry an id, at most MAX_IDS.
-    let mut kept: Vec<&WalRecord<'_>> = Vec::new();
+    let mut kept: Vec<&R> = Vec::new();
     for r in records.iter().filter(|r| r.seq_no() > checkpoint) {
         match slot.get(r.id()) {
             Some(&i) => {
@@ -472,8 +472,8 @@ fn latest<'r, 'a>(
 /// # Errors
 ///
 /// [`BuildError::TooManyIds`] past [`MAX_IDS`] ids.
-pub fn candidate_ids(
-    records: &[WalRecord<'_>],
+pub fn candidate_ids<R: DocWrite>(
+    records: &[R],
     local_checkpoint: i64,
 ) -> Result<Vec<String>, BuildError> {
     latest(records, local_checkpoint, &Copies::default()).map(|(_, ids)| ids)

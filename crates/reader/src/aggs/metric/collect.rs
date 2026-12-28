@@ -13,9 +13,10 @@
 //! builds them, so each state is the one OpenSearch's aggregator
 //! builds on a shard searched without concurrent segment slices.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::IndexInfo as _;
+use crate::SearchShard;
 use crate::ShardKind;
 use crate::aggs::metric::collect_needs::needs;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, CardinalityKind};
@@ -24,7 +25,6 @@ use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
 
-use crate::SearchShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::date_histogram::reduce_results as reduce_dates;
 use crate::aggs::bucket::histogram::reduce_results;

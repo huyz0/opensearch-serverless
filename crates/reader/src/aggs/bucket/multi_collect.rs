@@ -3,12 +3,12 @@
 //! shard keeps the best `shard_size` of them by the order, as
 //! `MultiTermsAggregator` does.
 
-use crate::IndexInfo as _;
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::AggResult;
 use lucene_search::global_ords::keyword_column;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::composite::{CompositeSpec, KeyPart, SourceKind};
 use crate::aggs::bucket::composite_collect;

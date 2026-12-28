@@ -2,10 +2,8 @@
 //! (server/src/main/java/org/opensearch/search/rescore/) at OpenSearch
 //! 3.10.0, over the engine's `opensearch_query_rescore`.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::rescorer::{QueryRescoreMode, opensearch_query_rescore};
@@ -13,7 +11,9 @@ use lucene_search::top_docs::ShardScoreDoc;
 use lucene_search::values_source::ValuesContext;
 use lucene_search::{BooleanQuery, field_norms::FieldNorms};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};

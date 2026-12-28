@@ -1,10 +1,9 @@
 //! Heap reservation for collecting and preparing a shard search.
 
-use crate::IndexInfo as _;
-use crate::ShardKind;
-
 use super::{MAX_RESULT_WINDOW, TERMS_BYTES_PER_VALUE, window_bytes};
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::{
     composite_collect, fixed_subs, keyed_subs, keyword_collect, keyword_subs, query_ranges,
 };

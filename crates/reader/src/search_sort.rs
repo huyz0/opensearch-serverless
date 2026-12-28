@@ -1,10 +1,10 @@
 //! The sort of a search: `SortBuilder.buildSort` and `FieldSortBuilder.build`
 //! at OpenSearch 3.10.0, turning the body's sort keys into the engine's.
 
-use crate::ShardKind;
 use lucene_search::top_field::SortField;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SortKey;
 use crate::dsl::sort::FieldSortOptions;
 use crate::failure::Failure;

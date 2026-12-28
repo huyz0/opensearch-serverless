@@ -10,11 +10,9 @@
 //! matches a given root document; its score is the query's best score
 //! there, as `PercolateQuery` scores with scores needed.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
@@ -22,10 +20,12 @@ use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
 use oss_doc::mapping::json::{self, Json};
 use oss_doc::mapping::{FieldType as DocType, Mapping as DocMapping};
-use oss_format::WalRecord;
 use oss_rest::json::{Limits, Tokenizer};
+use oss_types::doc_write::DocWrite;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::More;
 use crate::dsl::queries::nested_build::skip_nested;
 use crate::dsl::queries::percolate::Percolate;
@@ -179,13 +179,51 @@ pub(crate) fn parse_stored(query: &str) -> Result<Query, Failure> {
     Ok(source.query.unwrap_or(Query::MatchAll { boost: 1.0 }))
 }
 
-/// The given documents as records of the writer's log, numbered from 0.
-fn records(documents: &[String]) -> Vec<WalRecord<'_>> {
+/// A document given to `percolate`, indexed as a write numbered `seq_no`
+/// in term 1 at version 1, its id its number.
+struct Given<'a> {
+    id: String,
+    source: &'a str,
+    seq_no: i64,
+}
+
+impl DocWrite for Given<'_> {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn source(&self) -> &str {
+        self.source
+    }
+
+    fn is_deletion(&self) -> bool {
+        false
+    }
+
+    fn seq_no(&self) -> i64 {
+        self.seq_no
+    }
+
+    fn primary_term(&self) -> i64 {
+        1
+    }
+
+    fn version(&self) -> i64 {
+        1
+    }
+}
+
+/// The given documents as writes, numbered from 0.
+fn records(documents: &[String]) -> Vec<Given<'_>> {
     documents
         .iter()
         .zip(0_i64..)
         // ALLOC: one id a given document, bounded by the request body.
-        .map(|(doc, n)| WalRecord::index(n.to_string(), doc.as_str(), n, 1, 1))
+        .map(|(doc, n)| Given {
+            id: n.to_string(),
+            source: doc.as_str(),
+            seq_no: n,
+        })
         // ALLOC: one record a given document, as above.
         .collect()
 }

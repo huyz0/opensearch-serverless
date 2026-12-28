@@ -5,10 +5,8 @@
 //! options come from lucene's `DirectSpellChecker` over the shard's terms,
 //! which it reads through the segments the shard holds open.
 
-use crate::IndexInfo as _;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_analysis::{Analyzer, TokenStream};
 use lucene_suggest::spell::direct::{DirectSpellChecker, internal_levenshtein};
 use lucene_suggest::spell::distance::{
@@ -17,7 +15,9 @@ use lucene_suggest::spell::distance::{
 };
 use lucene_suggest::spell::suggest_word::{SuggestMode, frequency_comparator, score_comparator};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::suggest::{Distance, Mode, SortBy, TermSpec};
 use crate::failure::Failure;
 use crate::mapping::FieldType;

@@ -6,7 +6,6 @@
 //! once, over the shard's open segments, before the query tree is built; the
 //! builder takes each node's answer from [`KnnResults`] by the node's identity.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
 use lucene_search::Clause;
@@ -14,6 +13,7 @@ use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
 use lucene_search::knn_search::{knn_top_hits_nested, knn_top_hits_with};
 use lucene_search::multi_segment::OpenSegment;
 
+use crate::IndexInfo as _;
 use crate::dsl::Query;
 use crate::dsl::queries::More;
 use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};

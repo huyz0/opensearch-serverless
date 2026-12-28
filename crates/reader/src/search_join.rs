@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::field_norms::FieldNorms;
@@ -15,6 +14,7 @@ use lucene_search::join::{has_late_joins, resolve_late_joins};
 use lucene_search::multi_segment::OpenSegment;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SearchSource;
 use crate::dsl::queries::More;
 use crate::dsl::queries::has_join::HasJoin;

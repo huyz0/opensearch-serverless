@@ -7,7 +7,6 @@ use std::sync::{Arc, OnceLock};
 use oss_doc::lucene::custom::Registry;
 use oss_doc::mapping::TextInterner;
 
-use crate::error::ReaderError;
 use crate::mapping::MappingError;
 
 /// The registry of an index, none for an index that defines no analyzer.
@@ -50,15 +49,15 @@ impl Defined {
     ///
     /// # Errors
     ///
-    /// [`ReaderError::Mapping`] when they do not build: the index is not
+    /// A [`MappingError`] when they do not build: the index is not
     /// opened, never searched with the standard analyzer.
-    pub fn of(settings: Option<&[u8]>) -> Result<Self, ReaderError> {
+    pub fn of(settings: Option<&[u8]>) -> Result<Self, MappingError> {
         let Some(settings) = settings else {
             return Ok(Self(None));
         };
         let bad = |e: oss_doc::lucene::custom::AnalysisError| {
             // ALLOC: error path; one message.
-            ReaderError::Mapping(MappingError(format!("index.analysis: {e}")))
+            MappingError(format!("index.analysis: {e}"))
         };
         // An index defines the same analyzers in each of its shards: they
         // share one registry while any holds it, as they share a mapping.

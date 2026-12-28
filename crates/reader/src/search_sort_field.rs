@@ -3,14 +3,14 @@
 //! `IndexFieldData.sortField` and `XFieldComparatorSource.missingObject`
 //! (server/src/main/java/org/opensearch/index/fielddata/).
 
-use crate::IndexInfo as _;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::top_field::{HalfFloatSort, ScaledFloatSort, Selector, SortField, SortType};
 use lucene_util::numeric_utils::{double_to_sortable_long, float_to_sortable_int};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::sort::{FieldSortOptions, Missing, NumericType, SortMode};
 use crate::failure::{Failure, Meta};
 use crate::mapping::{Field, FieldType};

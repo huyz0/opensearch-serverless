@@ -214,7 +214,7 @@ fn masks_ignore_what_the_commit_does_not_hold_and_an_empty_overlay_has_no_norms(
     let none: Vec<Option<&HashMap<String, FieldNorms<'_>>>> = vec![None; segments.len()];
     let searcher = IndexSearcher::new(&segments, &none).expect("searcher");
     assert_eq!(searcher.count(&ids_query(&["a", "b"])).expect("count"), 2);
-    let empty = Overlay::build_over(
+    let empty = Overlay::build_over::<WalRecord<'_>>(
         &m,
         &[],
         0,

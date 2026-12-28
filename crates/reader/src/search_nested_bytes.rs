@@ -5,9 +5,8 @@
 //! `QueryBitSetProducer`, which marks the root documents of a segment in one
 //! bit a Lucene document, lazily and cached for the search.
 
-use crate::ShardKind;
-
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::dsl::SearchSource;
 use crate::dsl::queries::More;

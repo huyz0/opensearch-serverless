@@ -11,12 +11,12 @@
 //! modelled here (a script, a geo distance, a nested path, `_id`, a binary
 //! or wildcard key, a date in a pattern format) is refused by name.
 
-use crate::IndexInfo as _;
-use crate::ShardKind;
 use lucene_search::top_field::{SortField, SortType};
 use lucene_util::numeric_utils::{sortable_int_to_float, sortable_long_to_double};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SortKey;
 use crate::dsl::sort::{FieldSortOptions, NumericType, SortMode};
 use crate::failure::Failure;

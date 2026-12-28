@@ -11,11 +11,11 @@
 //! reads nothing, and a `missing` takes the column's encoding as on the
 //! other numeric metrics (`missing.rs`).
 
-use crate::IndexInfo as _;
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::AggNode;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::metric::missing::{self, Over};
 use crate::aggs::metric::resolve::{Resolved, bad_request, text_fielddata, type_name, value_kind};
 use crate::aggs::metric::{Metric, MetricAgg};

@@ -8,13 +8,13 @@
 //! not keep scores zero in it, and the total counts every document any
 //! sub-query matches.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_analysis::Analyzer;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::More;
 use crate::dsl::queries::hybrid::Hybrid;
 use crate::dsl::queries::knn::Knn;

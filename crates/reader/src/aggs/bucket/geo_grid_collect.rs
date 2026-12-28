@@ -5,12 +5,12 @@
 
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, CellKey, SignificantKey};
 use lucene_aggs::geo_aggs::decode_point;
 use lucene_util::geo::GeoEncodingUtils;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::geo_cell::GridKind;
 use crate::aggs::bucket::geo_grid::{Bounds, GeoGridResult, GeoGridSpec, order_and_keep};
 use crate::aggs::bucket::keyword_subs;

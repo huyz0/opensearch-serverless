@@ -12,11 +12,11 @@
 
 use std::io::{self, Write};
 
-use crate::ShardKind;
 use lucene_codecs::stored_fields::{StoredFieldVisitor, VisitStatus};
 use oss_rest::write_json_str;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::metric::{Value, write_aggregations_piped};
 use crate::fetch::docvalue_fields::{self, HitField};
 use crate::fetch::highlight::{self, Highlighters, Plan};

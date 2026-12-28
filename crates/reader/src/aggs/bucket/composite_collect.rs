@@ -2,11 +2,12 @@
 //! (`CompositeAggregator`) and its result as `InternalComposite` holds it.
 
 use crate::IndexInfo as _;
+use crate::SearchShard;
+use crate::ShardKind;
 use crate::mapping_served::Served;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{
     AggNode, AggResult, CompositeAfter, CompositeKeyValue, CompositeSource, CompositeValues,
     MissingOrder as EngineMissing,
@@ -14,7 +15,6 @@ use lucene_aggs::bucket_aggs::{
 use lucene_aggs::metric_aggs::ValueKind;
 use lucene_search::global_ords::GlobalOrds;
 
-use crate::SearchShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::composite::{
     AfterValue, CompositeResult, CompositeSpec, KeyPart, MissingOrder, SourceKind, SourceSpec,
