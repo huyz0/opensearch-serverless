@@ -135,8 +135,17 @@ fn a_lost_holders_shard_is_copied_to_a_live_node_before_its_record_is_cleared() 
     let mut nodes = vec![node("n1", &root, &copies[0]), node("n2", &root, &copies[1])];
     let addr = nodes[0].addr();
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
-    let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
-    assert!((200..300).contains(&put.status), "{}", put.text());
+    // Refused (503, too few holders) while this node does not see enough
+    // others live yet: asked again until it is taken.
+    let mut put = String::new();
+    assert!(
+        until(30, || {
+            let r = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
+            put = r.text();
+            (200..300).contains(&r.status)
+        }),
+        "{put}"
+    );
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
     assert!(
         until(30, || support::request(
@@ -218,8 +227,17 @@ fn a_holder_restarted_after_its_index_was_deleted_lets_its_copies_go() {
     let mut nodes = vec![node("n1", &root, &copies[0]), node("n2", &root, &copies[1])];
     let addr = nodes[0].addr();
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
-    let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
-    assert!((200..300).contains(&put.status), "{}", put.text());
+    // Refused (503, too few holders) while this node does not see enough
+    // others live yet: asked again until it is taken.
+    let mut put = String::new();
+    assert!(
+        until(30, || {
+            let r = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
+            put = r.text();
+            (200..300).contains(&r.status)
+        }),
+        "{put}"
+    );
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
     assert!(until(30, || {
         support::request(addr, "POST", "/logs/_refresh", None).text() == ok
