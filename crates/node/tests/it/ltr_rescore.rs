@@ -288,6 +288,9 @@ fn a_derived_expression_feature_reads_other_features_and_params() {
 // docs/specs/ltr-stock-parity AC-4
 #[test]
 fn a_script_feature_runs_its_painless_score_script_with_the_query_params() {
+    let _switch = crate::support::PAINLESS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     oss_reader::painless_switch::set_native_compile(true);
     let inner = r#""rescore_query":{"sltr":{"model":"script","params":{"w":3}}},"query_weight":0"#;
     let (status, body) = run(inner, 10);
