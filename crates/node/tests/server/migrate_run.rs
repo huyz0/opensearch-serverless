@@ -269,12 +269,15 @@ fn writes(
     role: &WriterRole,
     stop: &std::sync::atomic::AtomicBool,
     ledger: &std::sync::Mutex<HashMap<String, Option<String>>>,
-) -> u64 {
+) -> Written {
     use std::sync::atomic::Ordering;
     let mut n = 0u64;
+    let mut seen = Written::default();
     while !stop.load(Ordering::Acquire) {
         n = n.saturating_add(1);
-        let id = format!("d{}", n % 200);
+        // Over the 30 loaded ids and a few more, so updates and deletes
+        // mostly meet a live document.
+        let id = format!("d{}", n % 40);
         // Each write is acknowledged before the next: a few milliseconds
         // apart, so the run's copy and tail rounds see them arrive.
         std::thread::sleep(Duration::from_micros(300));
@@ -286,33 +289,52 @@ fn writes(
         } else {
             (OpKind::Index, source.as_str())
         };
+        let asked = std::time::Instant::now();
         loop {
             let status = bulk(role, &[op_in("src3", kind, &id, body)])[0];
             match status {
                 200 | 201 => {
                     let value = (!delete).then(|| source.clone());
                     ledger.lock().expect("ledger").insert(id.clone(), value);
+                    seen.acknowledged = seen.acknowledged.saturating_add(1);
+                    seen.longest = seen.longest.max(asked.elapsed());
                     break;
                 }
                 404 if delete => {
                     ledger.lock().expect("ledger").insert(id.clone(), None);
+                    seen.acknowledged = seen.acknowledged.saturating_add(1);
+                    seen.longest = seen.longest.max(asked.elapsed());
                     break;
                 }
-                429 => std::thread::sleep(Duration::from_millis(2)),
+                429 => {
+                    seen.refused = seen.refused.saturating_add(1);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
                 other => panic!("write {n} of {id}: {other}"),
             }
         }
     }
-    n
+    seen
 }
 
-#[test]
-fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_documents() {
-    let role = role();
-    load(&role);
+/// What the writer of [`writes`] saw: writes acknowledged, refusals
+/// retried, and the longest wait for one acknowledgement.
+#[derive(Debug, Default)]
+struct Written {
+    acknowledged: u64,
+    refused: u64,
+    longest: Duration,
+}
+
+/// A checked run of `src3` into `dst` with [`writes`] running throughout,
+/// stopped at the cutover; the ledger after it, and what the writer saw.
+fn run_under_writes(
+    role: &WriterRole,
+    subset: Option<&Subset>,
+) -> (HashMap<String, Option<String>>, Written) {
+    load(role);
     let src = info("src3");
     let dst = info("dst");
-    let subset = tenant_a();
     let kinds = kinds();
     let count = super::migrate_check::tenant_a_count();
     let counter = |r: &oss_writer::index::DirectoryReader| count.count(r);
@@ -328,20 +350,20 @@ fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_docu
     let ok = || Ok(());
     let hooks = Hooks::new(&ok);
     let written = std::thread::scope(|scope| {
-        let writer = scope.spawn(|| writes(&role, &stop, &ledger));
+        let writer = scope.spawn(|| writes(role, &stop, &ledger));
         // The run starts with writes already flowing, so its copies, tails
         // and fence all meet them.
         while ledger.lock().expect("ledger").len() < 40 {
             std::thread::sleep(Duration::from_millis(1));
         }
         let mut ids = IdGenerator::new(0, [0; 6]);
-        let mut sink = RoleSink::new(&role, &mut ids);
+        let mut sink = RoleSink::new(role, &mut ids);
         // Checked too: the counts agree under writes.
-        let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
+        let mut plan = plan(&src, subset, &kinds, Duration::from_secs(30));
         plan.check = Some(Check {
             generation: None,
             target: &dst,
-            matching: Some(&counter as &MatchCounter<'_>),
+            matching: subset.map(|_| &counter as &MatchCounter<'_>),
         });
         let ran = role.migrate_run(&plan, &mut sink, &hooks);
         // Stopped at once: a write after the cutover would overwrite an
@@ -351,11 +373,28 @@ fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_docu
         assert!(matches!(ran, Ok(Ran::CutOver { .. })), "{ran:?}");
         written
     });
-    assert!(written >= 40, "{written}");
+    assert!(written.acknowledged >= 40, "{written:?}");
+    // Held through the fence, never refused.
+    assert_eq!(written.refused, 0, "{written:?}");
     assert_eq!(hooks.cutovers.get(), 1);
-    let ledger = ledger.into_inner().expect("ledger");
+    (ledger.into_inner().expect("ledger"), written)
+}
+
+#[test]
+fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_documents() {
+    let role = role();
+    let (ledger, _) = run_under_writes(&role, Some(&tenant_a()));
     for (id, last) in &ledger {
         let want = last.as_deref().filter(|s| s.contains("\"tenant\":\"a\""));
         assert_eq!(tenant(&role, "dst", id).as_deref(), want, "{id}");
+    }
+}
+
+#[test]
+fn a_whole_run_under_writes_leaves_the_target_holding_exactly_the_live_documents() {
+    let role = role();
+    let (ledger, _) = run_under_writes(&role, None);
+    for (id, last) in &ledger {
+        assert_eq!(tenant(&role, "dst", id).as_deref(), last.as_deref(), "{id}");
     }
 }
