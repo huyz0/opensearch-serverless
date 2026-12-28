@@ -26,17 +26,19 @@ mod partition;
 mod percolate;
 mod replay;
 mod retention;
+mod sequenced;
 mod soft;
 
 pub use commit::{
     HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
-    TRANSLOG_UUID_KEY,
+    MIN_RETAINED_SEQ_NO_KEY, TRANSLOG_UUID_KEY,
 };
 pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
 pub use merge::{MergeGate, MergeGuard, MergeSettings, MergeSource};
 pub use partition::{GroupingScript, GroupingValue};
 pub use replay::Recovered;
+pub use sequenced::CommitPoint;
 use soft::soft_delete;
 
 use super::lookup;
@@ -121,6 +123,7 @@ pub struct Shard<'d> {
     last_write_millis: u64,
     clock: Box<dyn Fn() -> u64 + Send + 'd>,
     percolator: Option<Arc<dyn document::PercolatorAnalyzer>>,
+    commit_point: Option<CommitPoint>,
 }
 
 impl<'d> Shard<'d> {
@@ -174,6 +177,7 @@ impl<'d> Shard<'d> {
             last_write_millis: opened,
             clock,
             percolator: None,
+            commit_point: None,
         };
         shard.open_reader()?;
         Ok(shard)

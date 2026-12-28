@@ -4,9 +4,12 @@ Part 1, extraction, 2026-12-28:
 
 - AC-1: `cargo test -p oss-shard-engine -p oss-writer` (56 engine tests moved with the code into crates/shard-engine/tests/it, 725 writer tests plus `a_record_reaches_the_engine_with_every_field` for the write-log mapping), `cargo clippy --all-targets --all-features -p oss-shard-engine -p oss-writer -p oss-node -p oss-stock-engine -- -D warnings` and `scripts/no-stock-tests.py` (121 gates and 4 whole targets without the stock feature) green; the new crate's manifest names no serverless crate, held by `scripts/check-layering.py`.
 - AC-2: `scripts/check-layering.py` and `scripts/selftest-checks.py` green with the shifted layers (`scripts/tree-checks.sh`).
-- AC-3: NOT-RUN: part 2 (the stock `LocalShard`) is not built yet.
-- AC-4: NOT-RUN: part 2.
-- AC-5: NOT-RUN: part 2.
-- AC-6: NOT-RUN: part 2.
-- AC-7: NOT-RUN: part 2.
-- AC-8: NOT-RUN: part 2.
+
+Part 2, the stock `LocalShard`, 2026-12-28 (`cargo test -p oss-stock-engine`: 91 unit and 27 integration tests; `cargo test -p oss-shard-engine -p oss-writer` rerun after the shared engine took a commit point):
+
+- AC-3: `engine_java.rs` `every_operation_answers_as_java_answered`: the 14 operations of `tests/fixtures/engine/ops.json` answer equal to `java-results.json`, recorded on a one-node 3.10.0 rig by `record.py`, and the live documents after them equal the ones Java's shard holds.
+- AC-4: `python3 tests/fixtures/engine/record.py rust` run 2026-12-28: Java's `CheckIndex` clean on a shard directory written by `cargo run -p oss-stock-engine --example write_shard`, and `ShardDump`'s output (commit user data with UUIDs masked, live documents' id, sequence number, term, version, routing and source) equal line for line to the one of the shard Java wrote (`rust-written.java.txt` against `java-written.java.txt`). Runs at recording only: it needs Java.
+- AC-5: `engine_java.rs` `a_shard_java_wrote_opens_and_replays_what_its_commit_missed`: the Java-written shard opens, replays the 3 operations above its commit, and holds Java's documents and checkpoints (max 9, local 9); the next write takes 10.
+- AC-6: `a_power_loss_at_any_directory_call_keeps_every_synced_operation` and `a_power_loss_at_any_translog_write_keeps_every_synced_operation` (`engine_crash.rs`): a power loss at each of the directory's mutating calls (`CrashingDirectory`) and at each translog write, torn and whole, then a reopen holds every synced operation once, at its own sequence number and version, with the local checkpoint at or past the last synced number. Seen red with two planted faults: replay starting one number late, and the translog trimmed before the commit that holds its operations.
+- AC-7: `engine/deletion_policy/tests.rs` (`testKeepCommitsAfterGlobalCheckpoint`, `testDeleteInvalidCommits`, the safe commit chosen by its max sequence number) and `engine_local.rs` `commits_and_translog_stay_until_the_global_checkpoint_passes_them` (a flush with nothing new commits nothing; commits and translog generations go once the global checkpoint passes them). Not ported: snapshotted commits (`acquireIndexCommit`), which come with peer recovery, and trimming unsafe commits on open (`Store.trimUnsafeCommits`), which a replica's reset needs.
+- AC-8: `engine_local.rs` `a_replica_keeps_the_primarys_numbers_in_any_order`: out-of-order operations leave a gap until a no-op fills it, a processed number changes Lucene no further, and the checkpoints after a reopen equal the order's. The expected checkpoints follow `LocalCheckpointTracker`, whose port slice F checked against Java; they were not recorded from a Java replica here.

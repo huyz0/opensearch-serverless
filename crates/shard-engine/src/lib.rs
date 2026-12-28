@@ -28,9 +28,10 @@ pub use plan::{
 pub use scan::{Scanned, scan_live};
 pub use shard::growth::{DEFERRED_MARK, GROWTH_MARK, GrowthGate};
 pub use shard::{
-    Fetched, FlushCredit, FlushGate, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY,
-    MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, MergeGate, MergeGuard, MergeSettings, MergeSource,
-    NO_OPS_PERFORMED, Outcome, Recovered, Refused, Shard, TRANSLOG_UUID_KEY, Written,
+    CommitPoint, Fetched, FlushCredit, FlushGate, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY,
+    MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, MIN_RETAINED_SEQ_NO_KEY, MergeGate,
+    MergeGuard, MergeSettings, MergeSource, NO_OPS_PERFORMED, Outcome, Recovered, Refused, Shard,
+    TRANSLOG_UUID_KEY, Written,
 };
 pub use shard::{GroupingScript, GroupingValue};
 pub use version::{MATCH_ANY, MATCH_DELETED, NOT_FOUND, VersionType};

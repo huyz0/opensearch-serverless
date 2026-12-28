@@ -1,0 +1,87 @@
+[
+ {
+  "status": 201,
+  "result": "created",
+  "_version": 1,
+  "_seq_no": 0,
+  "_primary_term": 1
+ },
+ {
+  "status": 201,
+  "result": "created",
+  "_version": 1,
+  "_seq_no": 1,
+  "_primary_term": 1
+ },
+ {
+  "status": 200,
+  "result": "updated",
+  "_version": 2,
+  "_seq_no": 2,
+  "_primary_term": 1
+ },
+ {
+  "status": 409,
+  "error": "version_conflict_engine_exception"
+ },
+ {
+  "status": 409,
+  "error": "version_conflict_engine_exception"
+ },
+ {
+  "status": 200,
+  "result": "updated",
+  "_version": 3,
+  "_seq_no": 3,
+  "_primary_term": 1
+ },
+ {
+  "status": 200,
+  "result": "deleted",
+  "_version": 2,
+  "_seq_no": 4,
+  "_primary_term": 1
+ },
+ {
+  "status": 201,
+  "result": "created",
+  "_version": 10,
+  "_seq_no": 5,
+  "_primary_term": 1
+ },
+ {
+  "status": 404,
+  "result": "not_found",
+  "_version": 1,
+  "_seq_no": 6,
+  "_primary_term": 1
+ },
+ {
+  "status": 200
+ },
+ {
+  "status": 201,
+  "result": "created",
+  "_version": 1,
+  "_seq_no": 7,
+  "_primary_term": 1
+ },
+ {
+  "status": 409,
+  "error": "version_conflict_engine_exception"
+ },
+ {
+  "status": 200,
+  "result": "updated",
+  "_version": 12,
+  "_seq_no": 8,
+  "_primary_term": 1
+ },
+ {
+  "status": 200,
+  "result": "deleted",
+  "_version": 4,
+  "_seq_no": 9,
+  "_primary_term": 1
+ }
+]

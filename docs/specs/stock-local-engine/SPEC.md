@@ -24,7 +24,7 @@ Not changed: serverless behaviour, routes, request counts. Nothing in a default 
 
 - AC-1: `oss_writer::index` is a re-export of `oss-shard-engine`; the crate holds no `oss_format`, `oss_meta`, `oss_cluster` or `oss_blob` dependency (the layering check), and every `oss-writer` and `oss-node` test that ran before the move passes unchanged, the no-stock test run (`scripts/no-stock-tests.py`) included.
 - AC-2: `scripts/check-layering.py` with the shifted layers passes, and its selftest still fails a planted upward dependency.
-- AC-3: A list of operations (indexes, updates, deletes, a no-op, an external version, an `if_seq_no` conflict, two refreshes, a flush) applied through `LocalShard` and through stock OpenSearch 3.10.0's `InternalEngine` (recorded by a Java fixture program on the 3.10.0 distribution's jars) gives the same result per operation (result, version, sequence number, term, conflict) and the same live documents.
+- AC-3: A list of operations (indexes, updates, deletes, a delete of a missing id, external and `external_gte` versions, `create` and `if_seq_no` conflicts, a flush) applied through `LocalShard` and through stock OpenSearch 3.10.0's `InternalEngine` (recorded on a one-node 3.10.0 rig; a primary takes no no-op from a client, so no-ops are AC-8's) gives the same result per operation (result, version, sequence number, term, conflict) and the same live documents.
 - AC-4: Lucene 10.6.0 (the Java one, from the 3.10.0 distribution) opens a shard directory only `LocalShard` wrote: `CheckIndex` clean; the commit user data holds every key above with values equal to `LocalShard`'s; every live document's `_id`, `_seq_no`, `_primary_term`, `_version` and `_source` read back equal.
 - AC-5: `LocalShard` opens a shard directory and translog stock 3.10.0 wrote (a flushed commit plus unflushed operations in the translog) and holds after opening exactly the documents and checkpoints Java's engine reports for it.
 - AC-6: After a crash at any disk write (fault-injecting directory and translog disk) and reopening, every operation whose `sync` returned is present, no operation is applied twice, and the local checkpoint is at least the last synced sequence number.
@@ -34,9 +34,9 @@ Not changed: serverless behaviour, routes, request counts. Nothing in a default 
 ## Test plan
 
 - AC-1, AC-2: the existing suites plus `scripts/check-layering.py` and `scripts/selftest-checks.py`; red when the move leaves a bucket-format import in the new crate.
-- AC-3 to AC-5: `crates/stock-engine/tests/engine_java.rs` against `tests/fixtures/engine/`, recorded by `EngineFixtures.java` (recipe in its README, as slice F's translog fixtures).
+- AC-3 to AC-5: `crates/stock-engine/tests/engine_java.rs` against `tests/fixtures/engine/`, recorded by `record.py` and `ShardDump.java` (recipe in its README); AC-4 by `record.py rust`, which needs Java and so runs at recording, not in `cargo test`.
 - AC-6: `crates/stock-engine/tests/engine_crash.rs`; seen red by adding to the translog before Lucene accepts the operation and by committing before the translog sync.
-- AC-7, AC-8: unit tests beside `engine/` modules, named after the Java tests they port.
+- AC-7: `engine/deletion_policy/tests.rs` (named after the Java tests it ports) and `tests/engine_local.rs`. AC-8: `tests/engine_local.rs`.
 
 ## S3 request budget
 

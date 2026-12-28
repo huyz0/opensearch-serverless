@@ -1,6 +1,6 @@
 //! A shard's refresh and the files of its last commit.
 
-use super::{Shard, message};
+use super::{CommitPoint, Shard, message};
 
 /// `SequenceNumbers.MAX_SEQ_NO`: the commit user data key of the highest
 /// sequence number a commit holds.
@@ -20,6 +20,10 @@ pub const HISTORY_UUID_KEY: &str = "history_uuid";
 /// id timestamp a commit's shard took; `IndexShard` asserts a commit has it.
 pub const MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY: &str = "max_unsafe_auto_id_timestamp";
 
+/// `Engine.MIN_RETAINED_SEQNO`: the lowest sequence number soft deletes
+/// keep, which peer recovery reads from a commit.
+pub const MIN_RETAINED_SEQ_NO_KEY: &str = "min_retained_seq_no";
+
 impl Shard<'_> {
     /// Commits what the writer holds and looks up versions in the new
     /// segments, keeping only deletes in the version map.
@@ -27,21 +31,58 @@ impl Shard<'_> {
     /// # Errors
     ///
     /// The commit or the new reader failing.
+    /// With a [`CommitPoint`] set ([`Shard::set_commit_point`]), the commit
+    /// takes its user data: the caller keeps the checkpoints and the
+    /// translog. Without one, a primary's writes complete in order, so the
+    /// local checkpoint is the highest sequence number given.
     pub fn refresh(&mut self) -> Result<(), String> {
+        let point = self.commit_point.take();
+        let done = self.refresh_with(point.as_ref());
+        self.commit_point = point;
+        done
+    }
+
+    fn refresh_with(&mut self, point: Option<&CommitPoint>) -> Result<(), String> {
         self.flush_native().map_err(|e| message(&e))?;
         self.partitions.clear();
-        // A primary's writes complete in order, so the local checkpoint is
-        // the highest sequence number given.
+        let given: &[&str] = if point.is_some() {
+            &[
+                MAX_SEQ_NO_KEY,
+                LOCAL_CHECKPOINT_KEY,
+                TRANSLOG_UUID_KEY,
+                HISTORY_UUID_KEY,
+                MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
+                MIN_RETAINED_SEQ_NO_KEY,
+            ]
+        } else {
+            &[MAX_SEQ_NO_KEY, LOCAL_CHECKPOINT_KEY]
+        };
         let mut data: Vec<(String, String)> = self
             .writer
             .live_commit_data()
             .iter()
-            .filter(|(k, _)| k != MAX_SEQ_NO_KEY && k != LOCAL_CHECKPOINT_KEY)
+            .filter(|(k, _)| !given.contains(&k.as_str()))
             // ALLOC: the commit's user data, a few entries, once a refresh.
             .cloned()
             .collect();
-        // ALLOC: one number's text a refresh.
-        let seq = self.max_seq_no.to_string();
+        if let Some(p) = point {
+            let timestamp = p.max_unsafe_auto_id_timestamp;
+            let retained = p.min_retained_seq_no;
+            // ALLOC: four entries of commit user data a refresh.
+            let given = [
+                (TRANSLOG_UUID_KEY, p.translog_uuid.clone()),
+                (HISTORY_UUID_KEY, p.history_uuid.clone()),
+                // ALLOC: two numbers' text.
+                (MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, timestamp.to_string()),
+                (MIN_RETAINED_SEQ_NO_KEY, retained.to_string()),
+            ];
+            // ALLOC: the four keys' text a refresh.
+            data.extend(given.map(|(k, v)| (k.to_owned(), v)));
+        }
+        let (local, max) = match point {
+            Some(p) => (p.local_checkpoint, p.max_seq_no),
+            None => (self.max_seq_no, self.max_seq_no),
+        };
         // A shard made from nothing carries the ids `Store.createEmpty` gives,
         // so a Java writer taking it over finds the translog UUID its engine
         // requires; a commit that has them keeps them.
@@ -62,8 +103,9 @@ impl Shard<'_> {
             data.push((MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY.to_owned(), "-1".to_owned()));
         }
         // ALLOC: two entries of commit user data a refresh.
-        data.push((LOCAL_CHECKPOINT_KEY.to_owned(), seq.clone()));
-        data.push((MAX_SEQ_NO_KEY.to_owned(), seq));
+        // ALLOC: two numbers' text a refresh.
+        data.push((LOCAL_CHECKPOINT_KEY.to_owned(), local.to_string()));
+        data.push((MAX_SEQ_NO_KEY.to_owned(), max.to_string()));
         // Nothing written since the last commit and its data the same: a
         // commit would only write a new `segments_N` naming the same
         // segments, which a publish would then upload. Setting commit data

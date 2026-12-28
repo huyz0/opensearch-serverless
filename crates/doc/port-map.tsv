@@ -115,3 +115,4 @@ src/lucene/custom/tests.rs	new		tests of the custom analyzer resolver
 src/lucene/custom/tests_stemmers.rs	new		tests of the stemmer filter's languages
 src/lucene/custom/tests_synonym_chain.rs	new		tests of synonym rules read through the analyzer's chain
 src/lucene/custom/synonyms.rs	new		the synonym filters, rules read through the analyzer chain
+src/lucene/noop.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentMapper.java@429b4cbc	createNoopTombstoneDoc with the fields InternalEngine.innerNoOp adds (sequence identity, version 1, soft deletes)

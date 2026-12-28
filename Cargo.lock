@@ -2419,8 +2419,13 @@ name = "oss-stock-engine"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "lucene-index",
+ "lucene-store",
+ "oss-doc",
+ "oss-shard-engine",
  "oss-testkit",
  "oss-transport",
+ "serde_json",
 ]
 
 [[package]]
