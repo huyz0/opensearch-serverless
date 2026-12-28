@@ -2,7 +2,9 @@
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
 mod recovery;
+mod replica_permit;
 mod replica_syncs;
+mod replica_writes;
 mod replicas;
 mod shards;
 pub(crate) mod slot;
@@ -53,12 +55,15 @@ pub(crate) fn over(
 }
 
 /// Adds the actions a stock replica held here takes from its primary: the
-/// recovery's target actions and the syncs' replica phases. A member
-/// holding no stock shards adds none.
+/// recovery's target actions and the replica phases of syncs, writes,
+/// refreshes, flushes and resyncs, the bulk's in place of the shard
+/// actions' refusal, so after them. A member holding no stock shards adds
+/// none.
 pub(crate) fn add_handlers(handlers: &mut Handlers, stock: Option<&Arc<StockShards>>) {
     if let Some(stock) = stock {
         target_actions::add(handlers, stock);
         replica_syncs::add(handlers, stock);
+        replica_writes::add(handlers, stock);
     }
 }
 
@@ -66,5 +71,9 @@ pub(crate) fn add_handlers(handlers: &mut Handlers, stock: Option<&Arc<StockShar
 mod recovery_support;
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod replica_support;
+#[cfg(test)]
+mod replica_writes_tests;
 #[cfg(test)]
 mod tests;

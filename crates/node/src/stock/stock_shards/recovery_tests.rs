@@ -22,9 +22,9 @@ use super::super::data_plane::{Engine, INDEX, NoBucket, Prepared, without_logs};
 use super::recovery::{After, Job, after};
 use super::recovery_support::{
     LOCAL, Primary, assigned, call, encode, member, opensearch, remote, settle, shard, state_with,
-    sync_body,
 };
-use super::replica_syncs::PROMOTION_LATER;
+use super::replica_permit::PROMOTION_LATER;
+use super::replica_support::sync_body;
 use super::target_actions::HANDOFF_LATER;
 use super::{Split, StockShards, add_handlers};
 
@@ -52,7 +52,7 @@ fn a_replica_recovers_its_primarys_files_and_operations_then_opens() {
     assert!(!seq_no_based);
     // A checkpoint sync while it recovered reached its open engine, which
     // answered its own checkpoint: the commit's, before any operation.
-    let synced = primary.synced_while_recovering.lock().unwrap().unwrap();
+    let synced = primary.answered_while_recovering.lock().unwrap()[0];
     assert_eq!(synced.local_checkpoint, 2);
 }
 

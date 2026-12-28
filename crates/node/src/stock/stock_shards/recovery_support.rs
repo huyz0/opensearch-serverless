@@ -17,10 +17,7 @@ use oss_stock_cluster_state::routing::shard::state;
 use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::recovery::{RecoverySource, SourceLimits, TargetLease, TargetStart};
 use oss_stock_engine::translog::{MemDisk, Operation as LocalOp, TranslogDisk};
-use oss_stock_wire::bulk::{
-    Concrete, ReplicaCheckpoints, ReplicaResponse, ReplicationHeader, Target,
-};
-use oss_stock_wire::common::TimeValue;
+use oss_stock_wire::bulk::ReplicaResponse;
 use oss_stock_wire::recovery::actions::{
     CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, PREPARE_TRANSLOG, TRANSLOG_OPS,
 };
@@ -30,10 +27,7 @@ use oss_stock_wire::recovery::{
     TranslogOperationsResponse,
 };
 use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
-use oss_stock_wire::replication::{
-    DeleteOp, GlobalCheckpointSyncRequest, IndexOp, NoOp, Operation,
-    RetentionLeaseBackgroundSyncRequest, RetentionLeases,
-};
+use oss_stock_wire::replication::{DeleteOp, IndexOp, NoOp, Operation, RetentionLeases};
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_testkit::TempDir;
 use oss_transport::client::CallError;
@@ -50,6 +44,7 @@ use super::super::data_plane::{Assigned, Engine, INDEX, Prepared, routing, test_
 use super::super::placement::UUID;
 use super::super::shard_actions::Copy;
 use super::recovery::{Recoveries, StartCall};
+use super::replica_support::sync_body;
 use super::{StockShards, add_handlers};
 use crate::writer::GrowthGate;
 
@@ -76,8 +71,11 @@ pub(super) struct Primary {
     pub(super) starts: Mutex<Vec<(StartRecoveryRequest, bool)>>,
     /// Whether each request is sent twice under one request number.
     pub(super) repeat: bool,
-    /// The copy's answer to a checkpoint sync sent while it recovered.
-    pub(super) synced_while_recovering: Mutex<Option<ReplicaResponse>>,
+    /// Replica phases sent once the copy is tracked, after a checkpoint
+    /// sync.
+    pub(super) while_recovering: Mutex<Vec<(&'static str, Vec<u8>)>>,
+    /// The copy's answers to the sync, then to each of those.
+    pub(super) answered_while_recovering: Mutex<Vec<ReplicaResponse>>,
 }
 
 impl Primary {
@@ -93,7 +91,8 @@ impl Primary {
             failures: Mutex::default(),
             starts: Mutex::default(),
             repeat,
-            synced_while_recovering: Mutex::default(),
+            while_recovering: Mutex::default(),
+            answered_while_recovering: Mutex::default(),
         });
         primary.write("a", docs);
         primary
@@ -225,9 +224,15 @@ impl Primary {
             1,
             shard.seq_no_stats().global_checkpoint,
         );
-        let answer = self.send(GLOBAL_CHECKPOINT_SYNC_REPLICA, &sync)?;
-        *self.synced_while_recovering.lock().unwrap() =
-            Some(ReplicaResponse::read(&mut Input::new(&answer)).unwrap());
+        let more = self.while_recovering.lock().unwrap().clone();
+        for (action, body) in [(GLOBAL_CHECKPOINT_SYNC_REPLICA, sync)]
+            .into_iter()
+            .chain(more)
+        {
+            let answer = self.send(action, &body)?;
+            let answer = ReplicaResponse::read(&mut Input::new(&answer)).unwrap();
+            self.answered_while_recovering.lock().unwrap().push(answer);
+        }
         source.start_phase2(&mut shard).map_err(failed)?;
         while let Some(batch) = source.next_ops().map_err(failed)? {
             let request = TranslogOperationsRequest {
@@ -447,52 +452,5 @@ pub(super) fn settle(stock: &StockShards, state: &ClusterState, copy: &Assigned)
             }
             other => return other,
         }
-    }
-}
-
-/// A sync's replica phase, as a primary sends it.
-pub(super) fn sync_body(
-    action: &str,
-    allocation_id: &str,
-    primary_term: i64,
-    global_checkpoint: i64,
-) -> Vec<u8> {
-    let header = ReplicationHeader {
-        parent: TaskId::EMPTY,
-        target: Target::Full {
-            shard: Some(shard()),
-            index: INDEX.into(),
-        },
-        wait_for_active_shards: -2,
-        timeout: TimeValue::millis(60_000),
-        routed_version: 0,
-    };
-    let replica = Some(ReplicaCheckpoints {
-        global_checkpoint,
-        max_seq_no_of_updates_or_deletes: -2,
-    });
-    if action == GLOBAL_CHECKPOINT_SYNC_REPLICA {
-        let concrete = Concrete {
-            target_allocation_id: allocation_id.into(),
-            primary_term,
-            replica,
-            request: GlobalCheckpointSyncRequest { header },
-        };
-        encode(|o| concrete.write(o, |r, o| r.write(o)))
-    } else {
-        let concrete = Concrete {
-            target_allocation_id: allocation_id.into(),
-            primary_term,
-            replica,
-            request: RetentionLeaseBackgroundSyncRequest {
-                header,
-                leases: RetentionLeases {
-                    primary_term: 1,
-                    version: 1,
-                    leases: Vec::new(),
-                },
-            },
-        };
-        encode(|o| concrete.write(o, |r, o| r.write(o)))
     }
 }

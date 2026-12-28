@@ -1,0 +1,269 @@
+//! What the replica phase tests share: the replica phases of syncs,
+//! writes, refreshes and flushes as a primary sends them.
+
+use oss_stock_wire::bulk::{
+    BulkItemRequest, BulkItemResponse, BulkShardRequest, Concrete, DeleteRequest, DocWriteRequest,
+    DocWriteResponse, IndexRequest, ItemFailure, RefreshPolicy, ReplicaCheckpoints,
+    ReplicationHeader, ResponseKind, ShardInfo, Target,
+};
+use oss_stock_wire::common::TimeValue;
+use oss_stock_wire::exception::WireException;
+use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
+use oss_stock_wire::replication::{
+    GlobalCheckpointSyncRequest, ResyncReplicationRequest, RetentionLeaseBackgroundSyncRequest,
+    RetentionLeases,
+};
+use oss_transport::stream::{Output, TaskId};
+
+use super::super::data_plane::INDEX;
+use super::recovery_support::{encode, remote, shard};
+
+/// The copy, term and global checkpoint a replica phase is sent with.
+#[derive(Clone, Copy)]
+pub(super) struct To<'a> {
+    pub(super) allocation_id: &'a str,
+    pub(super) primary_term: i64,
+    pub(super) global_checkpoint: i64,
+}
+
+fn header(target: Target) -> ReplicationHeader {
+    ReplicationHeader {
+        parent: TaskId::EMPTY,
+        target,
+        wait_for_active_shards: -2,
+        timeout: TimeValue::millis(60_000),
+        routed_version: 0,
+    }
+}
+
+fn full() -> ReplicationHeader {
+    header(Target::Full {
+        shard: Some(shard()),
+        index: INDEX.into(),
+    })
+}
+
+fn concrete<R>(to: To<'_>, request: R) -> Concrete<R> {
+    Concrete {
+        target_allocation_id: to.allocation_id.into(),
+        primary_term: to.primary_term,
+        replica: Some(ReplicaCheckpoints {
+            global_checkpoint: to.global_checkpoint,
+            max_seq_no_of_updates_or_deletes: -2,
+        }),
+        request,
+    }
+}
+
+/// A sync's replica phase, as a primary sends it.
+pub(super) fn sync_body(
+    action: &str,
+    allocation_id: &str,
+    primary_term: i64,
+    global_checkpoint: i64,
+) -> Vec<u8> {
+    let to = To {
+        allocation_id,
+        primary_term,
+        global_checkpoint,
+    };
+    if action == GLOBAL_CHECKPOINT_SYNC_REPLICA {
+        let c = concrete(to, GlobalCheckpointSyncRequest { header: full() });
+        encode(|o| c.write(o, |r, o| r.write(o)))
+    } else {
+        let c = concrete(
+            to,
+            RetentionLeaseBackgroundSyncRequest {
+                header: full(),
+                leases: RetentionLeases {
+                    primary_term: 1,
+                    version: 1,
+                    leases: Vec::new(),
+                },
+            },
+        );
+        encode(|o| c.write(o, |r, o| r.write(o)))
+    }
+}
+
+/// One item of a replicated bulk, with what its primary did.
+pub(super) enum Item<'a> {
+    /// Indexed at a sequence number and version.
+    Index(&'a str, i64, i64),
+    /// Deleted at a sequence number and version.
+    Delete(&'a str, i64, i64),
+    /// Failed after the primary gave it a sequence number.
+    Failed(&'a str, i64),
+    /// Failed before it had one.
+    Unnumbered(&'a str),
+    /// An update the primary answered as a no-op.
+    Noop(&'a str),
+}
+
+fn index_request(id: &str) -> IndexRequest {
+    IndexRequest {
+        header: header(Target::Thin {
+            index: Some(INDEX.into()),
+        }),
+        refresh: RefreshPolicy::None,
+        id: Some(id.into()),
+        routing: None,
+        source: format!(r#"{{"from":"{id}"}}"#).into_bytes(),
+        op_type: 0,
+        version: -3,
+        version_type: 0,
+        pipeline: None,
+        final_pipeline: None,
+        system_ingest_pipeline: None,
+        pipeline_resolved: false,
+        is_retry: false,
+        auto_generated_timestamp: -1,
+        content_type: Some("application/json".into()),
+        if_seq_no: -2,
+        if_primary_term: 0,
+        require_alias: false,
+    }
+}
+
+fn delete_request(id: &str) -> DeleteRequest {
+    DeleteRequest {
+        header: header(Target::Thin {
+            index: Some(INDEX.into()),
+        }),
+        refresh: RefreshPolicy::None,
+        id: id.into(),
+        routing: None,
+        version: -3,
+        version_type: 0,
+        if_seq_no: -2,
+        if_primary_term: 0,
+    }
+}
+
+fn written(
+    kind: ResponseKind,
+    id: &str,
+    (seq_no, version): (i64, i64),
+    result: u8,
+) -> DocWriteResponse {
+    DocWriteResponse {
+        kind,
+        shard_info: ShardInfo::default(),
+        id: id.into(),
+        version,
+        seq_no,
+        primary_term: 1,
+        forced_refresh: false,
+        result,
+        get: None,
+    }
+}
+
+fn failure(id: &str, seq_no: i64) -> ItemFailure {
+    ItemFailure {
+        index: INDEX.into(),
+        id: Some(id.into()),
+        cause: WireException::new(remote(14, "a mapper refused it")),
+        seq_no,
+        term: if seq_no < 0 { 0 } else { 1 },
+        aborted: false,
+        source: 0,
+    }
+}
+
+fn item(position: i32, item: &Item<'_>) -> BulkItemRequest {
+    let (request, op_type, response, failure) = match *item {
+        Item::Index(id, seq, version) => (
+            DocWriteRequest::Index(index_request(id)),
+            0,
+            Some(written(ResponseKind::Index, id, (seq, version), 0)),
+            None,
+        ),
+        Item::Delete(id, seq, version) => (
+            DocWriteRequest::Delete(delete_request(id)),
+            3,
+            Some(written(ResponseKind::Delete, id, (seq, version), 2)),
+            None,
+        ),
+        Item::Failed(id, seq) => (
+            DocWriteRequest::Index(index_request(id)),
+            0,
+            None,
+            Some(failure(id, seq)),
+        ),
+        Item::Unnumbered(id) => (
+            DocWriteRequest::Index(index_request(id)),
+            0,
+            None,
+            Some(failure(id, -2)),
+        ),
+        Item::Noop(id) => (
+            DocWriteRequest::Index(index_request(id)),
+            2,
+            Some(written(ResponseKind::Update, id, (3, 1), 4)),
+            None,
+        ),
+    };
+    BulkItemRequest {
+        id: position,
+        request,
+        primary_response: Some(BulkItemResponse {
+            id: position,
+            op_type,
+            response,
+            failure,
+        }),
+    }
+}
+
+/// A bulk's replica phase holding `items`, refreshing as `refresh` asks.
+pub(super) fn bulk_body(to: To<'_>, refresh: RefreshPolicy, items: &[Item<'_>]) -> Vec<u8> {
+    let c = concrete(
+        to,
+        BulkShardRequest {
+            header: full(),
+            refresh,
+            items: (0..).zip(items).map(|(i, it)| Some(item(i, it))).collect(),
+        },
+    );
+    encode(|o| BulkShardRequest::write_concrete(&c, o))
+}
+
+/// A refresh's replica phase.
+pub(super) fn refresh_body(to: To<'_>) -> Vec<u8> {
+    let c = concrete(to, full());
+    encode(|o| c.write(o, |h, o| h.write(o)))
+}
+
+/// A flush's replica phase.
+pub(super) fn flush_body(to: To<'_>, force: bool) -> Vec<u8> {
+    let c = concrete(to, full());
+    encode(|o| {
+        c.write(o, |h, o: &mut Output<'_>| {
+            h.write(o)?;
+            TaskId::EMPTY.write(o)?;
+            o.string_array(&[INDEX])?;
+            o.vint(1)?;
+            o.vint(0)?;
+            o.vint(0)?;
+            o.bool(force)?;
+            o.bool(true)?;
+            Ok(())
+        })
+    })
+}
+
+/// A resync's replica phase, with no operations.
+pub(super) fn resync_body(to: To<'_>) -> Vec<u8> {
+    let c = concrete(
+        to,
+        ResyncReplicationRequest {
+            header: full(),
+            refresh: RefreshPolicy::None,
+            trim_above_seq_no: -2,
+            max_seen_auto_id_timestamp: -1,
+            operations: Vec::new(),
+        },
+    );
+    encode(|o| c.write(o, |r, o| r.write(o)))
+}
