@@ -28,7 +28,7 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 
 - AC-1, AC-11: HTTP tests through the real routes in `crates/node/tests/migration/route.rs`, red first because the route is absent.
 - AC-2 to AC-9: `crates/node/tests/server/migrate_*.rs`, `migration_route.rs` and the 3-node `cluster_suite.rs`, real nodes over the emulated S3 front end with the ledger writer the split mover's tests use; AC-7's stop, lapse and sweep in `crates/node/tests/server/migrate_lapse.rs`, its resume through the route in `migration_route/resume.rs` and across nodes in `cluster_suite.rs`, the seal's refusals in `seal_tests.rs`. Each red first against a runner without that step (no tail, release-not-forward, no guard, no seal, no restart).
-- AC-10: the meter, rows `migration.copy.*` in docs/request-budgets.md.
+- AC-10: the meter, rows `migration.copy.*` in docs/request-budgets.md, in `crates/node/tests/server/migrate_cost.rs`; the seal's rows `migration.seal.*` in `crates/node/tests/roles/bulk_handler.rs`.
 
 ## S3 request budget
 
