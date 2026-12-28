@@ -167,7 +167,10 @@ fn a_publication_of_a_newer_term_votes_follows_and_commits() {
 #[test]
 fn a_pre_vote_answer_without_a_round_is_dropped() {
     let mut caretaker = caretaker(&["rust", "j1"]);
-    caretaker.pre_vote_answer(&node("j1", true), caretaker.pre_vote_response());
+    let own = caretaker.pre_vote_response();
+    caretaker
+        .pre_vote_answer(&node("j1", true), own)
+        .expect("no round");
     assert!(caretaker.poll().is_none());
     // Only manager-eligible others are asked.
     caretaker.discovered(vec![
@@ -175,7 +178,7 @@ fn a_pre_vote_answer_without_a_round_is_dropped() {
         node("d1", false),
         node("j1", true),
     ]);
-    caretaker.election_due();
+    caretaker.election_due().expect("no write fails");
     let asked: Vec<String> = drain(&mut caretaker)
         .into_iter()
         .filter_map(|e| match e {

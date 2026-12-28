@@ -8,7 +8,7 @@ use oss_stock_manager::{
     CoordinationState, DefaultElectionStrategy, InMemoryPersistedState, PreVoteResponse,
 };
 
-use crate::caretaker_sim::{Cluster, Message, node, uuids};
+use crate::caretaker_sim::{Cluster, node, uuids};
 use crate::support::{config, state, value};
 
 #[test]
@@ -33,7 +33,7 @@ fn a_fresher_rust_voter_stalls_java_elections_until_it_takes_care() {
 fn the_caretaker_publishes_then_hands_the_role_to_a_java_node() {
     // Only j1 is up besides the Rust voter: two of three.
     let mut cluster = Cluster::new(&["j1"], 5, 4);
-    cluster.rust.election_due();
+    cluster.rust.election_due().expect("no write fails");
     cluster.run();
 
     assert_eq!(
@@ -71,7 +71,7 @@ fn the_caretaker_publishes_then_hands_the_role_to_a_java_node() {
 #[test]
 fn the_published_state_is_the_elected_one() {
     let mut cluster = Cluster::new(&["j1"], 5, 4);
-    cluster.rust.election_due();
+    cluster.rust.election_due().expect("no write fails");
     cluster.run();
     let published = cluster
         .effects
@@ -107,7 +107,7 @@ fn after_a_restart_the_published_state_says_it_is_not_recovered() {
         uuids(),
     );
     cluster.rust.discovered(vec![node("j1", true)]);
-    cluster.rust.election_due();
+    cluster.rust.election_due().expect("no write fails");
     cluster.run();
     let published = cluster
         .effects
@@ -141,7 +141,7 @@ fn a_node_outside_the_voting_configuration_never_stands() {
         outsider,
         uuids(),
     );
-    cluster.rust.election_due();
+    cluster.rust.election_due().expect("no write fails");
     assert!(cluster.rust.poll().is_none());
 }
 
@@ -160,7 +160,7 @@ fn with_no_java_manager_eligible_node_the_caretaker_stays() {
         rust_node,
         uuids(),
     );
-    caretaker.election_due();
+    caretaker.election_due().expect("no write fails");
     let mut effects = Vec::new();
     while let Some(effect) = caretaker.poll() {
         effects.push(effect);
@@ -194,15 +194,17 @@ fn a_conflicting_joiner_is_left_out_and_reported() {
     let mut restarted = crate::support::node_with_ephemeral("j1", "j1-new", true);
     restarted.address = node("j1", true).address;
     caretaker.discovered(vec![restarted.clone()]);
-    caretaker.election_due();
-    caretaker.pre_vote_answer(
-        &restarted,
-        PreVoteResponse {
-            current_term: 2,
-            last_accepted_term: 2,
-            last_accepted_version: 4,
-        },
-    );
+    caretaker.election_due().expect("no write fails");
+    caretaker
+        .pre_vote_answer(
+            &restarted,
+            PreVoteResponse {
+                current_term: 2,
+                last_accepted_term: 2,
+                last_accepted_version: 4,
+            },
+        )
+        .expect("no write fails");
     caretaker
         .join(&Join {
             source: restarted.clone(),
@@ -243,21 +245,20 @@ fn a_held_caretaker_stands_again_only_when_released() {
         uuids(),
     );
     cluster.rust.discovered(vec![node("j1", true)]);
-    cluster.rust.election_due();
-    // Deliver nothing to j1's election: drop the bus after the abdication.
+    cluster.rust.election_due().expect("no write fails");
+    // j1 never hears of its election: the bus is dropped at the abdication.
     cluster.drain_rust();
     while let Some(message) = cluster.bus.pop_front() {
-        if matches!(message, Message::StartJoin(ref to, ref r) if to.id == "j1" && r.source.id == "j1")
-        {
-            continue;
-        }
         cluster.deliver(message);
         cluster.drain_rust();
+        if cluster.rust.standing_held() {
+            cluster.bus.clear();
+        }
     }
     assert!(cluster.rust.standing_held(), "abdicated, no manager yet");
-    cluster.rust.election_due();
+    cluster.rust.election_due().expect("no write fails");
     assert!(cluster.rust.poll().is_none(), "held");
     cluster.rust.release_standing();
-    cluster.rust.election_due();
+    cluster.rust.election_due().expect("no write fails");
     assert!(matches!(cluster.rust.poll(), Some(Effect::PreVote { .. })));
 }

@@ -38,9 +38,8 @@ pub fn elected_state(
     // ALLOC: one copy of the last accepted state, as the Java builds one.
     let mut state = without_global_block(last_accepted.clone(), NO_CLUSTER_MANAGER_BLOCK_ID);
     let nodes = &mut state.nodes;
-    if !nodes.nodes.contains_key(&local.id) {
-        nodes.nodes.insert(local.id.clone(), local.clone());
-    }
+    // The local entry is this process's, never a stale one.
+    nodes.nodes.insert(local.id.clone(), local.clone());
     nodes.cluster_manager = Some(local.id.clone());
     // ALLOC: at most one entry per joiner.
     let mut conflicts = Vec::new();
@@ -48,8 +47,10 @@ pub fn elected_state(
         if joiner.id == local.id {
             continue;
         }
+        // `DiscoveryNode.equals` compares the ephemeral id alone.
         let conflict = nodes.nodes.iter().any(|(id, known)| {
-            (id == &joiner.id || known.address == joiner.address) && known != joiner
+            (id == &joiner.id || known.address == joiner.address)
+                && known.ephemeral_id != joiner.ephemeral_id
         });
         if conflict {
             conflicts.push(joiner.clone());

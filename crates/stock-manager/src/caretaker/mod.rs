@@ -10,13 +10,35 @@
 //! discovered nodes, joins), publishes the state `JoinTaskExecutor` would
 //! build for a new manager, commits it on a publish quorum, then abdicates
 //! as `Coordinator.abdicateTo` does: a start-join for a Java node in the
-//! next term to every node, managers first. Once every node accepted the
+//! next term to every node, managers first. Once a quorum accepted the
 //! same state, the Java node's election can succeed.
 //!
-//! Sans-IO: the host feeds messages and the election timer, sends the
-//! [`Effect`]s, and answers pre-votes and leader checks itself.
+//! Sans-IO: the host feeds messages and the election timer and sends the
+//! [`Effect`]s. Its duties:
+//!
+//! - Call [`Caretaker::election_due`] when the election timer fires, and
+//!   pass [`Caretaker::discovered`] every manager-eligible peer, in the
+//!   voting configuration or not.
+//! - Answer pre-votes through [`Caretaker::pre_vote_request`], follower
+//!   checks through [`Caretaker::follower_check`], and leader checks only
+//!   while [`Caretaker::mode`] is [`Mode::Leader`].
+//! - Answer a join request once [`Caretaker::join`] returns `Ok`, after
+//!   the Java's join validators (version, cluster UUID) passed.
+//! - Arm `cluster.publish.timeout` with each [`Effect::Publish`] and call
+//!   [`Caretaker::publication_failed`] when it fires before the commit.
+//! - Send each node's commit before its start-join: a commit of term `T`
+//!   refused after a start-join of `T + 1` is harmless (the state is
+//!   accepted, which is what the hand-over needs) but wasted.
+//! - On a [`CoordinationError::Persist`], drop the caretaker and reopen
+//!   the persisted state: nothing may be answered from it.
+//!
+//! Unlike the Java, the hand-over happens at the commit, not once every
+//! node answered; the target is one of the nodes that accepted. With no
+//! Java target the caretaker stays the manager of what it published and
+//! takes no later joiner in: that is the full manager's work.
 
 mod effects;
+mod follow;
 
 pub use effects::Effect;
 
@@ -25,7 +47,7 @@ use std::collections::VecDeque;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_coordination::is_cluster_manager_eligible;
 use oss_stock_coordination::wire::{
-    ApplyCommitRequest, Join, PublishResponse, PublishWithJoinResponse, StartJoinRequest,
+    ApplyCommitRequest, Join, PublishWithJoinResponse, StartJoinRequest,
 };
 use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::TaskId;
@@ -41,9 +63,10 @@ use crate::strategy::ElectionStrategy;
 pub enum Mode {
     /// No manager known; it may stand.
     Candidate,
-    /// It won and is publishing its first state.
+    /// It won and is publishing its first state, or stays the manager of
+    /// it when no Java node could take the role.
     Leader,
-    /// It follows `0`.
+    /// It follows this node.
     Follower(Box<DiscoveryNode>),
 }
 
@@ -57,6 +80,8 @@ pub struct Caretaker<P, S> {
     discovered: Vec<DiscoveryNode>,
     joiners: Vec<DiscoveryNode>,
     published: Option<ClusterState>,
+    acked: Vec<DiscoveryNode>,
+    last_join: Option<Join>,
     standing_held: bool,
     new_uuid: Box<dyn FnMut() -> String + Send>,
     effects: VecDeque<Effect>,
@@ -80,6 +105,8 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
             discovered: Vec::new(),
             joiners: Vec::new(),
             published: None,
+            acked: Vec::new(),
+            last_join: None,
             standing_held: false,
             new_uuid,
             effects: VecDeque::new(),
@@ -96,18 +123,20 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         &self.mode
     }
 
-    /// Whether it holds off standing after an abdication, until a manager
-    /// is followed or [`Self::release_standing`] is called.
+    /// Whether it holds off standing after an abdication, until it
+    /// follows a manager or [`Self::release_standing`] is called.
     pub fn standing_held(&self) -> bool {
         self.standing_held
     }
 
-    /// Lets it stand again after an abdication found no manager.
+    /// Lets it stand again after an abdication found no manager: the host
+    /// calls it when the election timer has fired a few times since.
     pub fn release_standing(&mut self) {
         self.standing_held = false;
     }
 
-    /// The next effect to carry out.
+    /// The next effect to carry out. The queue holds at most a few
+    /// effects per node of the state.
     pub fn poll(&mut self) -> Option<Effect> {
         self.effects.pop_front()
     }
@@ -115,6 +144,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
     /// The cluster-manager-eligible nodes the host's discovery found,
     /// this node excluded.
     pub fn discovered(&mut self, nodes: Vec<DiscoveryNode>) {
+        // ALLOC: one entry per discovered peer.
         self.discovered = nodes
             .into_iter()
             .filter(|node| node.id != self.local.id && is_cluster_manager_eligible(node))
@@ -133,9 +163,13 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
 
     /// The election timer fired: a candidate that may win starts a
     /// pre-vote round, counting its own answer first.
-    pub fn election_due(&mut self) {
+    ///
+    /// # Errors
+    ///
+    /// A failed term write when this node is a quorum on its own.
+    pub fn election_due(&mut self) -> Result<(), CoordinationError> {
         if self.mode != Mode::Candidate || self.standing_held || !self.may_win() {
-            return;
+            return Ok(());
         }
         let round = PreVotingRound::new(
             self.local.clone(),
@@ -145,6 +179,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         let request = round.request();
         self.round = Some(round);
         for node in &self.discovered {
+            // ALLOC: one request per discovered peer.
             self.effects.push_back(Effect::PreVote {
                 to: node.clone(),
                 request: Box::new(request.clone()),
@@ -152,10 +187,12 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         }
         let own = self.pre_vote_response();
         let local = self.local.clone();
-        self.pre_vote_answer(&local, own);
+        self.pre_vote_answer(&local, own)
     }
 
-    /// `nodeMayWinElection`: the node is in a voting configuration.
+    /// Narrower than the Java's `nodeMayWinElection`: the node is in a
+    /// voting configuration. A node outside both and not excluded could
+    /// win there; a caretaker does not stand for that.
     fn may_win(&self) -> bool {
         let id = &self.local.id;
         self.coordination
@@ -166,15 +203,23 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
 
     /// A pre-vote answer arrived. On a quorum, a start-join in the next
     /// term goes to every discovered node and to this node.
-    pub fn pre_vote_answer(&mut self, sender: &DiscoveryNode, response: PreVoteResponse) {
+    ///
+    /// # Errors
+    ///
+    /// A failed write of this node's own vote.
+    pub fn pre_vote_answer(
+        &mut self,
+        sender: &DiscoveryNode,
+        response: PreVoteResponse,
+    ) -> Result<(), CoordinationError> {
         self.max_term_seen = self.max_term_seen.max(response.current_term);
         let own = self.pre_vote_response();
         let Some(round) = self.round.as_mut() else {
-            return;
+            return Ok(());
         };
         let step = round.handle(sender, response, own, self.coordination.strategy());
         if step != RoundStep::StartElection || self.mode != Mode::Candidate {
-            return;
+            return Ok(());
         }
         let request = StartJoinRequest {
             parent: TaskId::EMPTY,
@@ -182,13 +227,14 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
             term: self.next_term(),
         };
         for node in &self.discovered {
+            // ALLOC: one request per discovered peer.
             self.effects.push_back(Effect::StartJoin {
                 to: node.clone(),
                 request: Box::new(request.clone()),
             });
         }
         // This node's own vote; a refusal only means a newer term won.
-        self.start_join(&request).ok();
+        ignore_rejection(self.start_join(&request))
     }
 
     fn next_term(&self) -> i64 {
@@ -209,6 +255,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         let join = self
             .coordination
             .handle_start_join(&request.source, request.term)?;
+        self.last_join = Some(join.clone());
         self.become_candidate();
         if request.source.id == self.local.id {
             self.join(&join)
@@ -221,11 +268,12 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         }
     }
 
+    /// Moved to a new term: joiners and any publication are the old one's.
     fn become_candidate(&mut self) {
-        if self.mode != Mode::Candidate {
-            self.mode = Mode::Candidate;
-        }
+        self.mode = Mode::Candidate;
         self.published = None;
+        self.acked.clear();
+        self.joiners.clear();
     }
 
     /// A vote arrived. Winning the election makes this node the leader,
@@ -239,12 +287,16 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         if self.coordination.current_term() < join.term {
             let local = self.local.clone();
             let own = self.coordination.handle_start_join(&local, join.term)?;
+            self.last_join = Some(own.clone());
             self.become_candidate();
             self.join(&own)?;
         }
         if self.coordination.election_won() {
-            if self.coordination.handle_join(join).unwrap_or(false) {
-                self.remember_joiner(&join.source);
+            // `handleJoinIgnoringExceptions`: only a refusal is ignored.
+            match self.coordination.handle_join(join) {
+                Ok(true) => self.remember_joiner(&join.source),
+                Ok(false) | Err(CoordinationError::Rejected(_)) => {}
+                Err(persist) => return Err(persist),
             }
             return Ok(());
         }
@@ -259,6 +311,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
 
     fn remember_joiner(&mut self, node: &DiscoveryNode) {
         if !self.joiners.iter().any(|known| known.id == node.id) {
+            // ALLOC: one entry per voter of the term.
             self.joiners.push(node.clone());
         }
     }
@@ -284,20 +337,13 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         }
         let state = elected.state;
         self.coordination.handle_client_value(&state)?;
-        // ALLOC: every node of the state but this one.
-        let to: Vec<DiscoveryNode> = state
-            .nodes
-            .nodes
-            .iter()
-            .map(|(_, node)| node.clone())
-            .filter(|node| node.id != self.local.id)
-            .collect();
         self.effects.push_back(Effect::Publish {
-            to,
+            to: self.others(&state),
             state: Box::new(state.clone()),
         });
         // ALLOC: the published state, kept to address the commit.
         self.published = Some(state.clone());
+        self.acked.clear();
         let own = self.coordination.handle_publish_request(state)?;
         let local = self.local.clone();
         self.publish_response(
@@ -309,31 +355,58 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         )
     }
 
+    /// Every node of `state` but this one.
+    fn others(&self, state: &ClusterState) -> Vec<DiscoveryNode> {
+        // ALLOC: one entry per node of the state.
+        state
+            .nodes
+            .nodes
+            .iter()
+            .map(|(_, node)| node.clone())
+            .filter(|node| node.id != self.local.id)
+            .collect()
+    }
+
     /// A node accepted the publication. On a quorum the state is committed
     /// here and the commit goes to every node; then the role is handed on.
     ///
     /// # Errors
     ///
-    /// The coordination state's refusal of the response.
+    /// The coordination state's refusal of the response, or a failed
+    /// write.
     pub fn publish_response(
         &mut self,
         sender: &DiscoveryNode,
         response: PublishWithJoinResponse,
     ) -> Result<(), CoordinationError> {
-        if let Some(join) = &response.join {
-            // A vote for this term that arrives with the acceptance.
-            self.join(join).ok();
+        if let Some(join) = response.join.as_ref() {
+            // `handleAssociatedJoin`: a vote of this term only.
+            if join.term == self.coordination.current_term() {
+                ignore_rejection(self.join(join))?;
+            }
         }
-        if self.mode != Mode::Leader {
+        if self.mode != Mode::Leader || self.published.is_none() {
             return Ok(());
         }
-        let Some(commit) = self
+        let commit = self
             .coordination
-            .handle_publish_response(sender, response.publish)?
-        else {
+            .handle_publish_response(sender, response.publish)?;
+        if !self.acked.iter().any(|node| node.id == sender.id) {
+            // ALLOC: one entry per node of the published state.
+            self.acked.push(sender.clone());
+        }
+        let Some(commit) = commit else {
             return Ok(());
         };
         self.commit_and_abdicate(&commit)
+    }
+
+    /// The publication timed out or failed before its commit: back to
+    /// candidate, as the Java's failed publication makes its leader.
+    pub fn publication_failed(&mut self) {
+        if self.mode == Mode::Leader && self.published.is_some() {
+            self.become_candidate();
+        }
     }
 
     fn commit_and_abdicate(
@@ -345,17 +418,8 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         let Some(state) = self.published.take() else {
             return Ok(());
         };
-        let others = |node: &DiscoveryNode| node.id != self.local.id;
-        // ALLOC: every node of the state but this one.
-        let to: Vec<DiscoveryNode> = state
-            .nodes
-            .nodes
-            .iter()
-            .map(|(_, node)| node.clone())
-            .filter(|node| others(node))
-            .collect();
         self.effects.push_back(Effect::Commit {
-            to,
+            to: self.others(&state),
             commit: Box::new(ApplyCommitRequest {
                 parent: TaskId::EMPTY,
                 source: self.local.clone(),
@@ -363,44 +427,33 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
                 version: commit.version,
             }),
         });
-        self.abdicate(&state);
-        Ok(())
+        self.abdicate(&state)
     }
 
-    /// `abdicateTo`: a Java manager-eligible node, in the voting
-    /// configuration if one is, gets every node's vote in the next term.
-    fn abdicate(&mut self, state: &ClusterState) {
-        let voting = self.coordination.last_committed_configuration();
-        let local_id = self.local.id.clone();
-        let eligible =
-            |node: &DiscoveryNode| node.id != local_id && is_cluster_manager_eligible(node);
-        // ALLOC: one reference per node of the state.
-        let nodes: Vec<&DiscoveryNode> = state.nodes.nodes.iter().map(|(_, node)| node).collect();
-        let target = nodes
-            .iter()
-            .find(|node| eligible(node) && voting.contains(&node.id))
-            .or_else(|| nodes.iter().find(|node| eligible(node)))
-            .map(|node| (*node).clone());
-        let Some(target) = target else {
+    /// `abdicateTo`: a Java manager-eligible node that accepted the
+    /// publication, in a voting configuration if one is, gets every
+    /// node's vote in the next term, managers asked first.
+    fn abdicate(&mut self, state: &ClusterState) -> Result<(), CoordinationError> {
+        let Some(target) = self.abdication_target() else {
             // No one to hand to: it stays leader of its published state.
             self.effects.push_back(Effect::NoAbdicationTarget);
-            return;
+            return Ok(());
         };
         let request = StartJoinRequest {
             parent: TaskId::EMPTY,
             source: target.clone(),
             term: self.next_term(),
         };
+        let mut order = self.others(state);
         // Managers first, as the Java's clusterManagersFirstStream.
-        let mut order: Vec<&DiscoveryNode> = nodes
-            .iter()
-            .copied()
-            .filter(|node| node.id != self.local.id)
-            .collect();
         order.sort_by_key(|node| !is_cluster_manager_eligible(node));
+        // This node's own vote for the new manager, durable before any
+        // start-join leaves.
+        self.start_join(&request)?;
         for node in order {
+            // ALLOC: one request per node of the state.
             self.effects.push_back(Effect::StartJoin {
-                to: node.clone(),
+                to: node,
                 request: Box::new(request.clone()),
             });
         }
@@ -409,56 +462,28 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
             term: request.term,
         });
         self.standing_held = true;
-        // This node's own vote, for the new manager.
-        self.start_join(&request).ok();
+        Ok(())
     }
 
-    /// A publication from another manager: accepted, and that manager
-    /// followed. A newer term is joined first, the vote riding along.
-    ///
-    /// # Errors
-    ///
-    /// The coordination state's refusal; nothing is answered.
-    pub fn publish_request(
-        &mut self,
-        source: &DiscoveryNode,
-        state: ClusterState,
-    ) -> Result<PublishWithJoinResponse, CoordinationError> {
-        let term = term_of(&state);
-        self.max_term_seen = self.max_term_seen.max(term);
-        let mut join = None;
-        if self.coordination.current_term() < term {
-            join = Some(self.coordination.handle_start_join(source, term)?);
-        }
-        let publish = self.coordination.handle_publish_request(state)?;
-        self.mode = Mode::Follower(Box::new(source.clone()));
-        self.round = None;
-        self.published = None;
-        self.standing_held = false;
-        Ok(PublishWithJoinResponse { publish, join })
+    fn abdication_target(&self) -> Option<DiscoveryNode> {
+        let committed = self.coordination.last_committed_configuration();
+        let accepted = self.coordination.last_accepted_configuration();
+        let eligible =
+            |node: &&DiscoveryNode| node.id != self.local.id && is_cluster_manager_eligible(node);
+        self.acked
+            .iter()
+            .filter(eligible)
+            .find(|node| committed.contains(&node.id) || accepted.contains(&node.id))
+            .or_else(|| self.acked.iter().find(eligible))
+            .cloned()
     }
+}
 
-    /// A commit from the followed manager.
-    ///
-    /// # Errors
-    ///
-    /// The coordination state's refusal.
-    pub fn apply_commit(&mut self, commit: &ApplyCommitRequest) -> Result<(), CoordinationError> {
-        self.coordination.handle_commit(commit.term, commit.version)
-    }
-
-    /// The followed manager failed its checks: back to candidate.
-    pub fn leader_failed(&mut self) {
-        if matches!(self.mode, Mode::Follower(_)) {
-            self.mode = Mode::Candidate;
-        }
-    }
-
-    /// The accepted term and version, as a publish response gives them.
-    pub fn accepted(&self) -> PublishResponse {
-        PublishResponse {
-            term: self.coordination.last_accepted_term(),
-            version: self.coordination.last_accepted_version(),
-        }
+/// A rejection is the peer's answer and changes nothing here; a failed
+/// write is not.
+fn ignore_rejection(result: Result<(), CoordinationError>) -> Result<(), CoordinationError> {
+    match result {
+        Err(CoordinationError::Rejected(_)) => Ok(()),
+        other => other,
     }
 }

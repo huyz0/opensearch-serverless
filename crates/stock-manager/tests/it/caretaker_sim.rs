@@ -30,6 +30,7 @@ pub(crate) struct JavaNode {
     pub(crate) node: DiscoveryNode,
     pub(crate) state: State,
     pub(crate) leader: bool,
+    pub(crate) following: Option<DiscoveryNode>,
     pub(crate) joiners: Vec<DiscoveryNode>,
 }
 
@@ -110,6 +111,7 @@ impl Cluster {
                         DefaultElectionStrategy,
                     ),
                     leader: false,
+                    following: None,
                     joiners: Vec::new(),
                 }
             })
@@ -130,6 +132,10 @@ impl Cluster {
         node("rust", true)
     }
 
+    pub(crate) fn find(&self, id: &str) -> Option<usize> {
+        self.java.iter().position(|j| j.node.id == id)
+    }
+
     pub(crate) fn java_index(&self, id: &str) -> usize {
         self.java
             .iter()
@@ -143,12 +149,19 @@ impl Cluster {
         while let Some(effect) = self.rust.poll() {
             match &effect {
                 Effect::PreVote { to, request } => {
-                    let java = &self.java[self.java_index(&to.id)];
-                    let answer = PreVoteAnswerer::new(java.response(), None)
-                        .answer(request)
-                        .expect("no leader");
+                    let Some(i) = self.find(&to.id) else {
+                        self.effects.push(effect);
+                        continue; // a node that is down
+                    };
+                    let java = &self.java[i];
+                    let answer = PreVoteAnswerer::new(java.response(), java.following.clone())
+                        .answer(request);
                     let from = java.node.clone();
-                    self.rust.pre_vote_answer(&from, answer);
+                    if let Ok(answer) = answer {
+                        self.rust
+                            .pre_vote_answer(&from, answer)
+                            .expect("no write fails");
+                    }
                 }
                 Effect::StartJoin { to, request } => {
                     self.bus
@@ -197,7 +210,9 @@ impl Cluster {
                     self.rust.start_join(&request).ok();
                     return;
                 }
-                let i = self.java_index(&to.id);
+                let Some(i) = self.find(&to.id) else {
+                    return; // a node that is down
+                };
                 if let Ok(join) = self.java[i]
                     .state
                     .handle_start_join(&request.source, request.term)
@@ -212,8 +227,21 @@ impl Cluster {
                     self.rust.join(&join).ok();
                     return;
                 }
-                let i = self.java_index(&to.id);
+                let Some(i) = self.find(&to.id) else {
+                    return; // a node that is down
+                };
                 let java = &mut self.java[i];
+                // `ensureTermAtLeast`: a vote of a newer term moves the
+                // node there, voting for itself.
+                if java.state.current_term() < join.term {
+                    let local = java.node.clone();
+                    if let Ok(own) = java.state.handle_start_join(&local, join.term) {
+                        java.leader = false;
+                        if java.state.handle_join(&own).is_ok() {
+                            java.joiners.push(local);
+                        }
+                    }
+                }
                 match java.state.handle_join(&join) {
                     Ok(_) => java.joiners.push(join.source.clone()),
                     Err(_) => self.refused_joins += 1,
@@ -230,7 +258,9 @@ impl Cluster {
                     }
                     return;
                 }
-                let i = self.java_index(&to.id);
+                let Some(i) = self.find(&to.id) else {
+                    return; // a node that is down
+                };
                 let java = &mut self.java[i];
                 let mut join = None;
                 if java.state.current_term() < term_of(&published) {
@@ -240,6 +270,10 @@ impl Cluster {
                         .ok();
                 }
                 if let Ok(publish) = java.state.handle_publish_request(*published) {
+                    if from.id != java.node.id {
+                        java.leader = false;
+                        java.following = Some(from.clone());
+                    }
                     self.bus.push_back(Message::PublishAnswer(
                         to,
                         from,
@@ -252,7 +286,9 @@ impl Cluster {
                     self.rust.publish_response(&from, answer).ok();
                     return;
                 }
-                let i = self.java_index(&to.id);
+                let Some(i) = self.find(&to.id) else {
+                    return; // a node that is down
+                };
                 let java = &mut self.java[i];
                 if let Ok(Some(commit)) = java.state.handle_publish_response(&from, answer.publish)
                 {
@@ -269,7 +305,9 @@ impl Cluster {
                     self.rust.apply_commit(&commit).ok();
                     return;
                 }
-                let i = self.java_index(&to.id);
+                let Some(i) = self.find(&to.id) else {
+                    return; // a node that is down
+                };
                 self.java[i]
                     .state
                     .handle_commit(commit.term, commit.version)

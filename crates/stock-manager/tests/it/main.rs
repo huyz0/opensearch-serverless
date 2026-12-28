@@ -8,6 +8,8 @@
 mod caretaker;
 /// The caretaker's edges: newer terms, late answers, following.
 mod caretaker_edges;
+/// The caretaker under lost messages, down nodes and checks.
+mod caretaker_faults;
 /// A bus of one caretaker and Java-shaped voters.
 mod caretaker_sim;
 /// The persisted state on disk: restarts, incremental writes, damage.
