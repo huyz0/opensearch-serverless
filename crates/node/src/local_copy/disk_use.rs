@@ -128,6 +128,18 @@ impl LocalCopies {
     }
 
     /// The filesystem's free and total bytes under the copies.
+    /// Unit tests: takes the filesystem to have `free` bytes (at most its
+    /// size), or measures it again with `None`.
+    #[cfg(test)]
+    pub(crate) fn assume_free(&self, free: Option<u64>) {
+        *self
+            .shared
+            .disk
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = free;
+    }
+
     fn space(&self) -> Option<(u64, u64)> {
         let space = self.local.space().map(|s| (s.free, s.total));
         #[cfg(test)]

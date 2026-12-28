@@ -134,6 +134,15 @@ fn member_as(store: &Arc<Emulator>, id: &str, zone: &str, ephemeral: &str) -> Me
         assert!(Instant::now() < deadline, "the holder never started");
         std::thread::sleep(Duration::from_millis(10));
     }
+    // A holder measures the real filesystem under its copies, and past the
+    // flood stage (95% by default) refuses every copy, so a run on a nearly
+    // full disk failed "too few holders confirmed the commit's files". The
+    // members take their disk as empty; holder_room tests that refusal.
+    writers
+        .searcher
+        .local_copies()
+        .expect("local copies")
+        .assume_free(Some(u64::MAX));
     Member {
         writers,
         lease,
