@@ -31,3 +31,12 @@ java -cp "$CP:out" org.opensearch.cluster.action.shard.ShardLifecycleRecordings 
 `crates/stock-wire/tests/shard_lifecycle/main.rs` checks every row; `tests/shard_lifecycle/live.rs` checks the shard started reports and the replica store listing in the three-node recording.
 
 `index-settings.txt` is `indices:admin/settings/update` as a stock 3.10.0 cluster sent it between its nodes: `PUT settings-fx/_settings` with the two `index.routing.allocation.exclude.oss_storage_*` keys, sent to a node that was not the manager, recorded by `scripts/stock-rig/rig.py up --nodes 3 --record DIR` (frame 214 and its answer, the message after the frame's variable header, in hex). `crates/stock-wire/tests/index_settings.rs` checks both rows.
+
+`recovery.txt` is what 3.10.0 writes for peer recovery and the replicated syncs: every `internal:index/shard/recovery/*` request and answer (a start with an empty store and one relocating with files, files info, first and last file chunks, clean files, prepare, translog operations of every kind with retention leases and with none, their answer, finalize, reestablish, and a relocation's primary context with its routing table), the global checkpoint sync (bare and wrapped for the replica phase), both retention lease syncs, the resync (every operation kind, none, and wrapped for the replica phase) and `ReplicationResponse` with and without a failure. Every row was read back and written again to the same bytes; a message holding a map (a store snapshot, a primary context) is recorded as read back once, so its order is the one Java's reader gives. `RecoveryRecordings.java` writes it, with the same class path:
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-wire/tests/fixtures/RecoveryRecordings.java
+java -cp "$CP:out" org.opensearch.indices.recovery.RecoveryRecordings > crates/stock-wire/tests/fixtures/recovery.txt
+```
+
+`crates/stock-wire/tests/recovery.rs` checks every row and builds the messages a Rust node sends from values; `tests/recovery_live.rs` replays the four peer recoveries and five global checkpoint syncs of the three-node recording.

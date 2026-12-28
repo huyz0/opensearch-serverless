@@ -2427,6 +2427,7 @@ dependencies = [
 name = "oss-stock-wire"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "oss-testkit",
  "oss-transport",
 ]
