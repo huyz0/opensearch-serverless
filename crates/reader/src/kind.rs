@@ -47,7 +47,7 @@ pub trait ShardKind: 'static {
 /// An open shard of kind `K`: its directory, its reader over one commit,
 /// and the metadata of its index.
 pub struct SearchShard<K: ShardKind> {
-    /// The directory its files are read through.
+    /// The directory its files are read through; it outlives the reader.
     pub directory: Arc<K::Directory>,
     /// The reader over the commit's segments.
     pub reader: DirectoryReader,
@@ -57,6 +57,7 @@ pub struct SearchShard<K: ShardKind> {
     pub shard: u32,
 }
 
+// Named `OpenShard` whatever the kind, as the bucket shard always printed.
 impl<K: ShardKind> std::fmt::Debug for SearchShard<K> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenShard")

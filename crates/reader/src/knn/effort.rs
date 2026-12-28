@@ -21,8 +21,9 @@ impl From<Option<usize>> for SearchEffort {
     }
 }
 
-/// `index.knn.algo_param.ef_search`: the index's HNSW search effort.
-pub const KNN_EF_SEARCH: &str = "index.knn.algo_param.ef_search";
+/// `index.knn.algo_param.ef_search`: the index's HNSW search effort, the
+/// key the descriptor's settings name it by.
+const KNN_EF_SEARCH: &str = "index.knn.algo_param.ef_search";
 
 /// The index's configured effort, shared by admission and execution.
 pub fn index_effort<T: oss_types::settings::Source + ?Sized>(settings: &T) -> Option<usize> {
@@ -173,7 +174,7 @@ pub(super) fn hold<S: crate::ShardKind>(
     shard: &SearchShard<S>,
     effort: SearchEffort,
 ) -> Result<Option<Residency>, Failure> {
-    let mapping = &shard.meta.mapping();
+    let mapping = shard.meta.mapping();
     if !nodes
         .iter()
         .any(|knn| widened(knn, mapping, effort).is_some())

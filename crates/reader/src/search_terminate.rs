@@ -89,7 +89,7 @@ pub(crate) fn count_scratch<S: ShardKind>(source: &SearchSource, shard: &SearchS
     if !counts_only(source) {
         return 0;
     }
-    let mapping = &shard.meta.mapping();
+    let mapping = shard.meta.mapping();
     let shapes = source
         .query
         .iter()

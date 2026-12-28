@@ -65,7 +65,7 @@ pub mod prune_judge;
 mod prune_judge_geo;
 pub mod rank_eval;
 pub mod response;
-pub mod result_window;
+pub(crate) mod result_window;
 mod script_failure;
 pub mod search;
 mod search_collapse;

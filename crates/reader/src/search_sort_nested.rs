@@ -76,7 +76,7 @@ pub(crate) fn nested_field_sort<S: ShardKind>(
     index: &str,
     cx: Option<&QueryContext<'_>>,
 ) -> Result<(SortField, KeyKind), ShardError> {
-    let mapping = &shard.meta.mapping();
+    let mapping = shard.meta.mapping();
     if !mapping.is_nested(&nested.path) {
         return Err(ShardError::bad_request(
             Failure::opensearch(

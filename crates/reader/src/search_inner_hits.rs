@@ -167,7 +167,7 @@ pub(crate) fn plan<S: ShardKind>(
                  [index.max_inner_result_window] index level setting."
             )));
         }
-        let mapping = &shard.meta.mapping();
+        let mapping = shard.meta.mapping();
         if !mapping.is_nested(&n.path) {
             if n.ignore_unmapped {
                 continue;

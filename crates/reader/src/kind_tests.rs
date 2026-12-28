@@ -66,12 +66,14 @@ fn memory_shard(spec: &Spec, settings: &[(&str, &str)]) -> SearchShard<Memory> {
         out.write_bytes(&bytes);
         out.close().expect("closes");
     }
+    // ALLOC: test only; the uuid, the mapping and the settings of one test index.
     let meta = Plain {
         uuid: format!("{}-uuid", spec.name),
         mapping: Arc::new(SharedMapping::from_json(&mapping(spec)).expect("mapping")),
         analysis: Defined::default(),
         settings: settings
             .iter()
+            // ALLOC: test only; the few settings a test gives.
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect(),
     };

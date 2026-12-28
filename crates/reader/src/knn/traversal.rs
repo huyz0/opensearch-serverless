@@ -253,7 +253,7 @@ pub fn native_ann_bytes<S: crate::ShardKind>(
         return 0;
     }
     let stages_disk = S::stages_disk_hnsw(&shard.directory);
-    let mapping = &shard.meta.mapping();
+    let mapping = shard.meta.mapping();
     let leaves = shard.reader.segment_readers();
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(0);
     let mut kept = 0usize;
