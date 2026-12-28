@@ -27,7 +27,7 @@ R11. Ported from the shell's `BucketHeads` and the member paths of `ShardHeadSto
 
 ## Tests
 
-`crates/cluster/tests/leases/bucket_heads.rs`, on the emulator with the simulated clock and exact request counts, beside the shard-head tests.
+`crates/cluster/tests/it/leases/bucket_heads.rs`, on the emulator with the simulated clock and exact request counts, beside the shard-head tests.
 
 ## S3 request budget
 

@@ -8,14 +8,14 @@ src/lease/refresh.rs	port	serverless/shell/src/main/java/org/opensearch/serverle
 src/lease/refresh/view.rs	new		what refreshes keep between them, moved out of refresh.rs
 src/lease/refresh/listed.rs	new		no Java counterpart (a refresh's listing of the leases with their values, where the register store serves one)
 src/lease/oracle.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/LeaseLivenessOracle.java@3920dc36	isLive and revoke with its sharing of a revocation among concurrent takeovers
-tests/leases/main.rs	new		test support: a simulated clock and a store that races a node's swaps
-tests/leases/renew.rs	new		renewal, enrolment, release and self-validity tests
-tests/leases/revoke.rs	new		revocation and liveness oracle tests
-tests/leases/refresh.rs	new		refresh, digest and pruning tests
-tests/leases/listed.rs	new		a refresh taking leases from a listing with values
-tests/leases/dead_leases.rs	new		the dead leases a refresh names until they are pruned (docs/specs/ebs-repair)
-tests/leases/budget.rs	new		request budgets
-tests/leases/java.rs	new		a Java lease on the filesystem store
+tests/it/leases/main.rs	new		test support: a simulated clock and a store that races a node's swaps
+tests/it/leases/renew.rs	new		renewal, enrolment, release and self-validity tests
+tests/it/leases/revoke.rs	new		revocation and liveness oracle tests
+tests/it/leases/refresh.rs	new		refresh, digest and pruning tests
+tests/it/leases/listed.rs	new		a refresh taking leases from a listing with values
+tests/it/leases/dead_leases.rs	new		the dead leases a refresh names until they are pruned (docs/specs/ebs-repair)
+tests/it/leases/budget.rs	new		request budgets
+tests/it/leases/java.rs	new		a Java lease on the filesystem store
 src/placement/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ShardAssignment.java@1455ff58	ShardAssignment, and the role names from node/NodeCore.java
 src/placement/hash.rs	port	server/src/main/java/org/opensearch/cluster/routing/Murmur3HashFunction.java@3.3.0	reexport of the shared hash(String), and String.hashCode, both taking a key in parts
 src/placement/rendezvous.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/Rendezvous.java@1455ff58	owner, and ReaderPlacement.candidatesFor as readers_for; owner_weighted and owner_with_added (placing a key again over joiners) are new
@@ -24,35 +24,35 @@ src/zones/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/c
 src/zones/preference.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ZonePreference.java@1455ff58	ZonePreference.order; its settings come with the node wiring
 src/zones/traffic.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/ZoneTraffic.java@429b4cbc	pathBetween, record, total, byAction, reset, and the stats handler's zone_traffic fields; action names bounded at 64 per path (overflow under _other); sizeOf is left to the caller, which knows its payload length
 src/placement/fleet.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/FleetPlacement.java@1455ff58	fleetSize, nearlyFull, memberWithRoom, takeoverWinner, fleetMeanHeld, aboveFleetShare, memberBelowMean, handOffTarget, writerFor over a view; takeoverBelongsElsewhere waits for shard heads
-tests/placement/main.rs	new		test support: the recorded fleet
-tests/placement/java.rs	new		hashes, owners, reader ranks and zone choice against the Java
-tests/zones/main.rs	new		the awareness attribute, the byte meter, and the Java's zone cost fleet modelled over placement
-tests/leases/zone.rs	new		the zone through renewal, the digest and a peer's refresh
-tests/placement/fleet.rs	new		fleet decisions against the Java
-tests/placement/spread.rs	new		hot-shard spread properties
+tests/it/placement/main.rs	new		test support: the recorded fleet
+tests/it/placement/java.rs	new		hashes, owners, reader ranks and zone choice against the Java
+tests/it/zones/main.rs	new		the awareness attribute, the byte meter, and the Java's zone cost fleet modelled over placement
+tests/it/leases/zone.rs	new		the zone through renewal, the digest and a peer's refresh
+tests/it/placement/fleet.rs	new		fleet decisions against the Java
+tests/it/placement/spread.rs	new		hot-shard spread properties
 src/routing/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/routing/ShardMode.java@429b4cbc	ShardMode re-exported from oss-format; the errors the Java throws as IllegalArgument and IllegalState
 src/routing/hash.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/routing/RoutingHash.java@429b4cbc	of, declaredShard, firstHashOf, lastHashOf; with server/src/main/java/org/opensearch/common/hash/MurmurHash3.java@3.3.0 hash128 h1 at seed 0
 src/routing/layout.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/routing/UnitLayout.java@429b4cbc	the constructor's checks, initial, unitFor, unitsOf, needsFilter, planSplit, withPending, withoutPending, apply, merge, unit; within_shard_limit is IndexDescriptor.MAX_SHARDS on the slots
 src/routing/document.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/DocumentRouting.java@429b4cbc	shardFor, shardsForSearch, normalize, searchRoutings, with server/src/main/java/org/opensearch/cluster/routing/OperationRouting.java@3.3.0 generateShardId (partition offset; routing shards equal to shards, as the shell renders them); the mapping's _routing.required check stays with the caller that has the mapping; virtual shards are not routed
-tests/routing/main.rs	new		test support: fixture rows
-tests/routing/hashes.rs	new		hashes, bounds, legacy shards and unit routing of 10,000 ids against the Java
-tests/routing/layouts.rs	new		layout format, lookups, splits, merges and refusals against the Java
+tests/it/routing/main.rs	new		test support: fixture rows
+tests/it/routing/hashes.rs	new		hashes, bounds, legacy shards and unit routing of 10,000 ids against the Java
+tests/it/routing/layouts.rs	new		layout format, lookups, splits, merges and refusals against the Java
 src/transport_secret.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/TransportSecretStore.java@429b4cbc	transportSecrets (read, mint, read after a lost mint) with node/TransportSecretCache.java's one read a lease TTL; keeps the held secrets and retries once a second when a read fails, where the Java fails the call; rotation not ported
-tests/leases/secret.rs	new		the secret register on the emulator: generation, mint, lost mint, cache timing and two nodes verifying each other
+tests/it/leases/secret.rs	new		the secret register on the emulator: generation, mint, lost mint, cache timing and two nodes verifying each other
 src/lease/early_revoke.rs	new		early revocation of a refused peer's lease (ADR 0016 point 7); the Java has none, and uses BlobLeaseMembership.revokeOnce's swap to a revoked copy
-tests/leases/early.rs	new		every decline, the revocation and its requests, the negative cache and the single flight
-tests/leases/early_bounds.rs	new		early revocation's single flight, memory bound and TCP probe
+tests/it/leases/early.rs	new		every decline, the revocation and its requests, the negative cache and the single flight
+tests/it/leases/early_bounds.rs	new		early revocation's single flight, memory bound and TCP probe
 src/heads/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/RegisterMap.java@429b4cbc	shardHeadBlob: the head's key, the low byte of the Java's murmur3 of `<index>#<shard>` in two hex digits
 src/heads/store.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/ShardHeadStore.java@429b4cbc	read and acquire of an unbucketed shard; bucket heads, renew, release and delete are later pieces; transfer (an owner-to-owner swap) is new
 src/heads/registers.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/ShardHeadStore.java@429b4cbc	readAllOf, deleteIfUnchanged, releaseAllOf and deleteAllOf of an unbucketed shard
 src/heads/bucket.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/bucket/BucketHeads.java@429b4cbc	BucketHeads and Member; ShardHeadStore's ref, shown, stored, read and acquire of a member, one take of a bucket at a time; releaseMember waits for the release path
 src/heads/descriptor.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/bucket/DescriptorBucketHeads.java@429b4cbc	note, forget, register, bucketOf with the one-hour cache, othersOpenOn; the node's descriptor reader is later wiring
 src/placement/ramp.rs	new		a joining reader's slow start: ramp from lease and clock, admission, controller; the Java shell computes the same in cluster/ReaderRamp.java (one shared fixture)
-tests/placement/ramp.rs	new		the slow start in the ranking and the shared ramp fixture
+tests/it/placement/ramp.rs	new		the slow start in the ranking and the shared ramp fixture
 src/provider/mod.rs	new		the membership provider trait and its types (ADR 0105); the Java shell has no provider
 src/provider/s3_lease.rs	new		the default provider: the leases alone, no push
 src/provider/trigger.rs	new		the coalescing gate and candidate retry between a provider and the refresh
-tests/leases/provider.rs	new		a provider-named lease and the poll budget on the emulator
+tests/it/leases/provider.rs	new		a provider-named lease and the poll budget on the emulator
 src/routing/index.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/DocumentRouting.java@31f9e070	one index's owned routing and IndexDescriptor.unitIds (the live shards a fan-out visits)
 src/lease/peer_view.rs	new		a node takes the fleet view from a peer that read the store lately (ADR 0113); the Java reads the store every refresh
 src/lease/heartbeat.rs	new		the heartbeat ring and the tracker of silent nodes (ADR 0113 stage 2); the Java judges liveness by lease expiry alone
@@ -72,28 +72,28 @@ src/holdings/each.rs	new		reads many chunks of a holdings record at once, so a r
 src/holdings/prune.rs	new		a running process takes the lines of shards it no longer holds off its record, deciding each chunk under the add's lock (docs/specs/ebs-node-gc); no Java counterpart
 src/holdings/summary.rs	new		the summary register of the chunks that may name a shard, so a restart reads those alone (docs/specs/ebs-holdings AC-10); no Java counterpart
 src/holdings/pending.rs	new		the pending repairs register of lost holders, by conditional swap (docs/specs/ebs-repair)
-tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
-tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
-tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
-tests/holdings/summary.rs	new		tests of the holdings summary register and a restart's reads
-tests/holdings/named.rs	new		tests of record lines naming the index, matched by shard name
-tests/holdings/parallel.rs	new		tests that a record's chunks are read several at once with the same requests
-tests/holdings/prune.rs	new		tests that a prune keeps a shard confirmed while it decides
-tests/holdings/pending.rs	new		tests of the pending repairs register and the owner probe
+tests/it/holdings/main.rs	new		tests of the holdings records over a counting MemState
+tests/it/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
+tests/it/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
+tests/it/holdings/summary.rs	new		tests of the holdings summary register and a restart's reads
+tests/it/holdings/named.rs	new		tests of record lines naming the index, matched by shard name
+tests/it/holdings/parallel.rs	new		tests that a record's chunks are read several at once with the same requests
+tests/it/holdings/prune.rs	new		tests that a prune keeps a shard confirmed while it decides
+tests/it/holdings/pending.rs	new		tests of the pending repairs register and the owner probe
 src/copies.rs	new		EBS-mode copy counts: which holders a writer asks and when confirmations are enough (docs/specs/ebs-copy-confirm); no Java counterpart
-tests/copies.rs	new		tests of the copy-count rules over hand-built leases
+tests/it/copies.rs	new		tests of the copy-count rules over hand-built leases
 src/pins.rs	new		EBS-mode holder pins: the extents a holder keeps for a held shard until a later publish is proved (docs/specs/ebs-copy-confirm); no Java counterpart
-tests/pins.rs	new		tests of the holder pin transitions, with a property test over writer histories
+tests/it/pins.rs	new		tests of the holder pin transitions, with a property test over writer histories
 src/copies/ranking.rs	new		the ranking a shard's holders are picked from, shared by the writer's gate and a reader's peer copies (docs/specs/ebs-peer-reads)
 src/log_ensemble.rs	new		the quorum write log's ensemble register over the state store: open with a nonce, close, one write an attempt (docs/specs/ebs-quorum-writer); no Java counterpart
-tests/log_ensemble.rs	new		the ensemble register: creates, conflicts, ambiguous errors, late landings, bounds
+tests/it/log_ensemble.rs	new		the ensemble register: creates, conflicts, ambiguous errors, late landings, bounds
 src/lease/digest_pace.rs	new		the lease digest written twice a renewal period from a fleet size, its writer re-reading only leases due a renewal
 src/lease/reads.rs	new		each members register read (lease, index, digest) counted by the path that made it
-tests/leases/heads_on_state.rs	new		shard heads on a state store answer as on the bucket
+tests/it/leases/heads_on_state.rs	new		shard heads on a state store answer as on the bucket
 src/provider/seeds.rs	new		the seeds provider: views from seed addresses, then random peers (ADR 0908)
-tests/leases/peer_view_joiner.rs	new		a joiner's first view from a peer or seed (membership-seeds AC-1)
+tests/it/leases/peer_view_joiner.rs	new		a joiner's first view from a peer or seed (membership-seeds AC-1)
 src/lease/membership/home.rs	new		the register store the leases, members index, digest and verdict slots live in; the Java keeps them in the bucket only
-tests/leases/on_state.rs	new		a membership over a register store: same answers with nothing in the bucket, and the bucket path request-identical
-tests/leases/outage_grace.rs	new		back from an outage a node gives the others a lifetime to renew
+tests/it/leases/on_state.rs	new		a membership over a register store: same answers with nothing in the bucket, and the bucket path request-identical
+tests/it/leases/outage_grace.rs	new		back from an outage a node gives the others a lifetime to renew
 src/lease/outage_grace.rs	new		a wait before taking over after an outage of the lease store; the Java has none
-tests/pins_claim.rs	new		tests of a take's claim set on a holder: kept past the writers' cap, one a generation
+tests/it/pins_claim.rs	new		tests of a take's claim set on a holder: kept past the writers' cap, one a generation

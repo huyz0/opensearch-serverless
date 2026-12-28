@@ -31,7 +31,7 @@
 
 ## Test plan
 
-`crates/cluster/src/provider/` unit tests for AC-1, 2, 4 (name check), 5, 6 on the simulated clock; `crates/cluster/tests/leases/provider.rs` over the emulator for AC-3, 4, 8, 10 with the metering store; `crates/node/src/provider_loop.rs` unit tests with a fake provider and a fake target for AC-7, 9 and the thread-less AC-1; `boot/config` tests for AC-11. Each is written first and seen red against a stub that does nothing.
+`crates/cluster/src/provider/` unit tests for AC-1, 2, 4 (name check), 5, 6 on the simulated clock; `crates/cluster/tests/it/leases/provider.rs` over the emulator for AC-3, 4, 8, 10 with the metering store; `crates/node/src/provider_loop.rs` unit tests with a fake provider and a fake target for AC-7, 9 and the thread-less AC-1; `boot/config` tests for AC-11. Each is written first and seen red against a stub that does nothing.
 
 ## S3 request budget
 

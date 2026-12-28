@@ -138,6 +138,11 @@ CASES = [
      {"docs/request-budgets.md": "| Objective | Case | Budget | Bound | Status | Gate |\n|---|---|---|---|---|---|\n| `a.requests` | x | 1 | exact | enforced | `crates/reader/tests/it/b.rs::gate` |\n",
       "crates/reader/tests/it/main.rs": "mod other;\n",
       "crates/reader/tests/it/b.rs": "#[test]\nfn gate() { check(\"a.requests\", 1, \"\"); }\n"}),
+    (["check-budgets.py"], "an enforced row whose nested test module its parent does not declare",
+     {"docs/request-budgets.md": "| Objective | Case | Budget | Bound | Status | Gate |\n|---|---|---|---|---|---|\n| `a.requests` | x | 1 | exact | enforced | `crates/reader/tests/it/leases/b.rs::gate` |\n",
+      "crates/reader/tests/it/main.rs": "mod leases;\n",
+      "crates/reader/tests/it/leases/mod.rs": "mod other;\n",
+      "crates/reader/tests/it/leases/b.rs": "#[test]\nfn gate() { check(\"a.requests\", 1, \"\"); }\n"}),
     (["check-budgets.py"], "an enforced row whose test never names its key",
      {"docs/request-budgets.md": "| Objective | Case | Budget | Bound | Status | Gate |\n|---|---|---|---|---|---|\n| `a.requests` | x | 1 | exact | enforced | `crates/reader/tests/b.rs::gate` |\n",
       "crates/reader/tests/b.rs": "#[test]\nfn gate() { check(\"a.c\", 1, \"\"); }\n"}),
@@ -323,6 +328,11 @@ CASES = [
 
 # (argv, description, overrides) that must pass: a rule moved, not dropped.
 OK_CASES = [
+    (["check-budgets.py"], "an enforced row in a module nested two deep in a test target",
+     {"docs/request-budgets.md": "| Objective | Case | Budget | Bound | Status | Gate |\n|---|---|---|---|---|---|\n| `a.requests` | x | 1 | exact | enforced | `crates/reader/tests/it/leases/b.rs::gate` |\n",
+      "crates/reader/tests/it/main.rs": "mod leases;\n",
+      "crates/reader/tests/it/leases/mod.rs": "mod b;\n",
+      "crates/reader/tests/it/leases/b.rs": "#[test]\nfn gate() { check(\"a.requests\", 1, \"\"); }\n"}),
     (["check-layering.py"], "oss-node names a stock crate optionally across lines, enabled only by stock",
      {"crates/stock-wire/Cargo.toml": '[package]\nname = "oss-stock-wire"\n\n[lints]\nworkspace = true\n',
       "crates/node/Cargo.toml": '[package]\nname = "oss-node"\n\n[features]\ndefault = ["reader"]\nreader = []\nstock = ["dep:oss-stock-wire"]\n\n[dependencies]\noss-stock-wire = {{\n    workspace = true,\n    optional = true,\n}}\n\n[lints]\nworkspace = true\n'}),

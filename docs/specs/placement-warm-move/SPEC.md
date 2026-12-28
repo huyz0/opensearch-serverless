@@ -33,7 +33,7 @@ Delivered in slices. Each slice is merged with its own criteria, behind `serverl
 
 ## Test plan
 
-Slice 1: `crates/cluster/tests/leases/heads.rs` over the emulator. Later slices: the writer's integration tests over the emulator with the real head store, and `scale_out_evidence.rs` for AC-8.
+Slice 1: `crates/cluster/tests/it/leases/heads.rs` over the emulator. Later slices: the writer's integration tests over the emulator with the real head store, and `scale_out_evidence.rs` for AC-8.
 
 ## S3 request budget
 

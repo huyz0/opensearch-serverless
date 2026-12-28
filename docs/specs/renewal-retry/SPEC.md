@@ -20,7 +20,7 @@ Not changed: the lease lifetime, the renewal and refresh periods, a node whose r
 
 ## Test plan
 
-- AC-1: `crates/cluster/tests/leases/nudge.rs`.
+- AC-1: `crates/cluster/tests/it/leases/nudge.rs`.
 - AC-2: `crates/node/src/boot/renew_retry_tests.rs`, and `a_renewal_not_failing_is_due_once_a_period_even_when_it_failed` and `an_asked_renewal_is_due_now_and_keeps_the_period` in `crates/node/src/boot/renew.rs`.
 
 ## S3 request budget
