@@ -21,6 +21,8 @@ pub(crate) struct StateApplier {
     placement: super::placement::Placement,
     /// Why the last committed state could place a stock shard here, if it could.
     placement_problem: Option<String>,
+    /// The durable term and state of a cluster-manager-eligible member.
+    voter: Option<super::manager::Voter>,
 }
 
 impl StateApplier {
@@ -33,7 +35,15 @@ impl StateApplier {
             committed: None,
             placement: super::placement::Placement::default(),
             placement_problem: None,
+            voter: None,
         }
+    }
+
+    /// Makes each term and accepted state durable in `voter` before the
+    /// follower answers (`super::manager`).
+    pub(crate) fn with_voter(mut self, voter: super::manager::Voter) -> Self {
+        self.voter = Some(voter);
+        self
     }
 
     /// Logs when the committed state starts or stops allowing a stock
@@ -209,6 +219,23 @@ impl Applier for StateApplier {
             }
         })?;
         Ok(summary(&state))
+    }
+
+    fn store_term(&mut self, term: i64) -> Result<(), Rejection> {
+        self.voter.as_mut().map_or(Ok(()), |v| v.store_term(term))
+    }
+
+    fn store_pending(&mut self) -> Result<(), Rejection> {
+        match (self.voter.as_mut(), self.pending.as_ref()) {
+            (Some(voter), Some(state)) => voter.store_state(state),
+            _ => Ok(()),
+        }
+    }
+
+    fn store_commit(&mut self, _term: i64, _version: i64) -> Result<(), Rejection> {
+        self.voter
+            .as_mut()
+            .map_or(Ok(()), super::manager::Voter::store_commit)
     }
 }
 

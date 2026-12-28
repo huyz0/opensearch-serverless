@@ -10,5 +10,7 @@ mod edges;
 mod follower;
 /// The seeded simulation against scripted Java-like managers.
 mod sim;
+/// A voter's durable writes, halting, restoring and pre-vote answers.
+mod voter;
 /// Every message against the bytes 3.10.0 wrote.
 mod wire;

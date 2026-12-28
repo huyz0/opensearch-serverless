@@ -16,3 +16,4 @@ src/follower/calls.rs	port	server/src/main/java/org/opensearch/cluster/coordinat
 src/follower/peers.rs	port	server/src/main/java/org/opensearch/discovery/PeerFinder.java@3.10.0	activate, deactivate, handleWakeUp, startProbe, Peer.requestPeers, handlePeersRequest; the connector's eligibility refusal from HandshakingTransportAddressConnector
 src/follower/leader.rs	port	server/src/main/java/org/opensearch/cluster/coordination/LeaderChecker.java@3.10.0	CheckScheduler: interval, timeout, retry count, at-once failure on disconnect or health refusal
 src/follower/outbox.rs	new		the effects queue and the calls in flight with their deadlines (the Java's TransportService response handlers and timeouts)
+src/wire/prevote.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PreVoteRequest.java@3.10.0	with PreVoteResponse.java, and DiscoveryNode.toString for refusal texts

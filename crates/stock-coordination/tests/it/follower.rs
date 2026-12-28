@@ -294,10 +294,10 @@ fn leader_checks_unknown_actions_and_unreadable_requests_are_refused() {
             .message
             .contains("rejecting leader check from [r2]")
     );
-    let (reply, _) = ask(&mut f, "internal:cluster/request_pre_vote", &[]);
+    let (reply, _) = ask(&mut f, "internal:cluster/coordination/join", &[]);
     assert_eq!(
         reply.unwrap_err().message,
-        "no handler for action [internal:cluster/request_pre_vote]"
+        "no handler for action [internal:cluster/coordination/join]"
     );
     let (reply, _) = ask(&mut f, FOLLOWER_CHECK, &[1, 2]);
     let rejection = reply.unwrap_err();

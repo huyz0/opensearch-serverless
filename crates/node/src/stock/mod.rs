@@ -24,6 +24,7 @@ mod errors;
 mod handlers;
 mod host;
 mod http_tls;
+mod manager;
 mod no_manager;
 mod nodes;
 mod placement;
@@ -37,7 +38,6 @@ use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
-use oss_stock_coordination::Follower;
 use oss_transport::client::{Client, ClientConfig};
 use oss_transport::server::{Server, ServerConfig};
 
@@ -241,14 +241,11 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         )?),
         _ => None,
     };
-    let mut follower = Follower::new(
+    let follower = manager::follower(
+        config,
         config.local(server.address()),
-        config.coordination,
         calls::resolve(&config.seeds, true),
-        applier::StateApplier::new(oss_stock_cluster_state::customs::registry())
-            .with_placement(config.placement.clone()),
-    );
-    follower.set_state_limit(STATE_LIMIT);
+    )?;
     // ALLOC: the seed hosts, at most MAX_SEEDS, once.
     let seeds: Arc<[String]> = config.seeds.clone().into();
     let http_client = Arc::clone(&client);

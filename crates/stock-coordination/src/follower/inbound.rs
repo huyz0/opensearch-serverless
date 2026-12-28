@@ -4,15 +4,15 @@ use oss_transport::stream::{Input, TaskId};
 
 use super::{Effect, Follower, Mode, RequestId};
 use crate::actions::{
-    COMMIT_STATE, FOLLOWER_CHECK, LEADER_CHECK, PUBLISH_STATE, REQUEST_PEERS, START_JOIN,
-    VALIDATE_COMPRESSED_JOIN, VALIDATE_JOIN,
+    COMMIT_STATE, FOLLOWER_CHECK, LEADER_CHECK, PUBLISH_STATE, REQUEST_PEERS, REQUEST_PRE_VOTE,
+    START_JOIN, VALIDATE_COMPRESSED_JOIN, VALIDATE_JOIN,
 };
 use crate::applier::Applier;
 use crate::settings::Millis;
 use crate::wire::{
-    ApplyCommitRequest, FollowerCheckRequest, LeaderCheckRequest, PeersRequest, Publication,
-    PublishResponse, PublishWithJoinResponse, Rejection, RejectionKind, StartJoinRequest, decode,
-    read_state_payload,
+    ApplyCommitRequest, FollowerCheckRequest, LeaderCheckRequest, PeersRequest, PreVoteRequest,
+    PreVoteResponse, Publication, PublishResponse, PublishWithJoinResponse, Rejection,
+    RejectionKind, StartJoinRequest, decode, node_text, read_state_payload,
 };
 
 /// The largest cluster state accepted, once inflated, unless the host
@@ -25,6 +25,15 @@ impl<A: Applier> Follower<A> {
     /// an [`Effect::Reply`] (for a commit, after [`Follower::applied`]).
     pub fn request(&mut self, now: Millis, request: RequestId, action: &str, body: &[u8]) {
         self.now = self.now.max(now);
+        if let Some(reason) = &self.halted {
+            let refused = Rejection {
+                kind: RejectionKind::IllegalState,
+                // ALLOC: one message per refused request.
+                message: format!("this node stopped coordinating: {reason}"),
+            };
+            self.out.reply(request, Err(refused));
+            return;
+        }
         let result = match action {
             REQUEST_PEERS => self.on_peers_request(request, body),
             START_JOIN => self.on_start_join(request, body),
@@ -34,6 +43,7 @@ impl<A: Applier> Follower<A> {
             COMMIT_STATE => self.on_commit(request, body),
             FOLLOWER_CHECK => self.on_follower_check(request, body),
             LEADER_CHECK => self.on_leader_check(body),
+            REQUEST_PRE_VOTE => self.on_pre_vote(request, body),
             _ => Err(Rejection {
                 kind: RejectionKind::IllegalState,
                 // ALLOC: one message per refused request.
@@ -149,8 +159,11 @@ impl<A: Applier> Follower<A> {
         if incoming.term > self.state.accepted().term {
             self.applier.validate_pending()?;
         }
-        self.ensure_term_at_least(&source, incoming.term);
+        self.ensure_term_at_least(&source, incoming.term)?;
         self.state.handle_publish(incoming)?;
+        if let Err(failure) = self.applier.store_pending() {
+            return Err(self.halt(failure));
+        }
         // ALLOC: the eligible nodes of the accepted state, the cluster's managers.
         self.accepted_managers = incoming.cluster_manager_nodes.clone();
         self.become_follower(&source);
@@ -169,6 +182,9 @@ impl<A: Applier> Follower<A> {
         let commit =
             decode(body, "a commit request", ApplyCommitRequest::read).map_err(unreadable)?;
         self.state.handle_commit(commit.term, commit.version)?;
+        if let Err(failure) = self.applier.store_commit(commit.term, commit.version) {
+            return Err(self.halt(failure));
+        }
         self.applier.commit(commit.term, commit.version);
         self.out.push(Effect::Apply {
             request,
@@ -183,7 +199,7 @@ impl<A: Applier> Follower<A> {
     fn on_follower_check(&mut self, request: RequestId, body: &[u8]) -> Result<(), Rejection> {
         let check =
             decode(body, "a follower check", FollowerCheckRequest::read).map_err(unreadable)?;
-        self.ensure_term_at_least(&check.sender, check.term);
+        self.ensure_term_at_least(&check.sender, check.term)?;
         let term = self.state.current_term();
         if term != check.term {
             return Err(Rejection::coordination(format!(
@@ -202,6 +218,30 @@ impl<A: Applier> Follower<A> {
             )));
         }
         self.out.reply(request, Ok(Vec::new()));
+        Ok(())
+    }
+
+    /// `PreVoteCollector.handlePreVoteRequest`: answers while no leader is
+    /// followed, or when the asker is the leader followed. The term asked
+    /// in moves nothing (`updateMaxTermSeen` matters only to a leader).
+    fn on_pre_vote(&mut self, request: RequestId, body: &[u8]) -> Result<(), Rejection> {
+        let asked = decode(body, "a pre-vote request", PreVoteRequest::read).map_err(unreadable)?;
+        if let Some(leader) = self.leader()
+            && !super::same_node(leader, &asked.source)
+        {
+            return Err(Rejection::coordination(format!(
+                "rejecting PreVoteRequest{{sourceNode={}, currentTerm={}}} as there is already a leader",
+                node_text(&asked.source),
+                asked.current_term
+            )));
+        }
+        let accepted = self.state.accepted();
+        let response = PreVoteResponse {
+            current_term: self.state.current_term(),
+            last_accepted_term: accepted.term,
+            last_accepted_version: accepted.version,
+        };
+        self.out.reply_with(request, |out| response.write(out));
         Ok(())
     }
 
