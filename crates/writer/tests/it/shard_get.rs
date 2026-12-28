@@ -1,5 +1,6 @@
 //! docs/specs/node-doc-read-routes: a shard's realtime get.
 
+use oss_writer::index::ReplayWal;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 

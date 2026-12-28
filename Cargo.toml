@@ -23,6 +23,7 @@ members = [
     "crates/quorum-log",
     "crates/state",
     "crates/stock-engine",
+    "crates/shard-engine",
     "crates/janitor",
     "crates/replication",
     "crates/meta",
@@ -94,6 +95,7 @@ oss-stock-coordination = { path = "crates/stock-coordination" }
 oss-transport = { path = "crates/transport" }
 oss-rest = { path = "crates/rest" }
 oss-doc = { path = "crates/doc" }
+oss-shard-engine = { path = "crates/shard-engine" }
 chunkjson = { path = "crates/chunkjson" }
 oss-xmldsig = { path = "crates/xmldsig" }
 # A struct that owns a value and what borrows it, in safe code.

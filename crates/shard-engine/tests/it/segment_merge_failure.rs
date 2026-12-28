@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use lucene_store::{ByteBuffersDirectory, Directory, Error, FsIndexOutput, Input, Lock, Result};
-use oss_writer::index::knn::open_writer;
-use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
-use oss_writer::mapping::{Mapping, ParseOptions};
+use oss_doc::mapping::{Mapping, ParseOptions};
+use oss_shard_engine::knn::open_writer;
+use oss_shard_engine::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
 
 /// A directory that refuses to create files while `broken` is set.
 struct Flaky {

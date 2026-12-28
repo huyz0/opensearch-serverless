@@ -4,6 +4,7 @@
 //! log never fails, whatever the replaying node holds: it indexes what the
 //! analyzer extracts, or `failed` when there is no analyzer or it refuses.
 
+use oss_writer::index::ReplayWal;
 use std::sync::Arc;
 
 use lucene_index::index_writer::IndexWriter;

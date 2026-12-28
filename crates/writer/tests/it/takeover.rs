@@ -2,6 +2,7 @@
 //! and adopts the shard into its register.
 
 use crate::common;
+use oss_writer::index::ReplayWal;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -1,5 +1,6 @@
 //! The engine over a real shard and its publisher.
 
+use crate::index::ReplayWal;
 use lucene_store::Directory;
 use oss_format::WalRecord;
 

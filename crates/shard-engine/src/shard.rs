@@ -9,16 +9,14 @@ use lucene_index::index_writer::{DocumentVector, ExplicitDocument, IndexWriter};
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::Directory;
 
-use crate::document;
-use crate::fast::FastIngest;
-use crate::lucene::{Indexer, Meta, uid};
-use crate::mapping::{Mapping, MappingError};
+use oss_doc::document;
+use oss_doc::fast::FastIngest;
+use oss_doc::lucene::{Indexer, Meta, uid};
+use oss_doc::mapping::{Mapping, MappingError};
 
 mod builders;
 mod commit;
 mod count;
-mod digest;
-mod digest_geo;
 mod flush;
 mod get;
 pub(super) mod growth;
@@ -30,10 +28,15 @@ mod replay;
 mod retention;
 mod soft;
 
+pub use commit::{
+    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
+    TRANSLOG_UUID_KEY,
+};
 pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
 pub use merge::{MergeGate, MergeGuard, MergeSettings, MergeSource};
 pub use partition::{GroupingScript, GroupingValue};
+pub use replay::Recovered;
 use soft::soft_delete;
 
 use super::lookup;
@@ -42,24 +45,6 @@ use super::versions::{GC_DELETES_MILLIS, VersionMap};
 
 /// `SequenceNumbers.NO_OPS_PERFORMED`.
 pub const NO_OPS_PERFORMED: i64 = -1;
-
-/// `SequenceNumbers.MAX_SEQ_NO`: the commit user data key of the highest
-/// sequence number a commit holds.
-pub const MAX_SEQ_NO_KEY: &str = "max_seq_no";
-
-/// `SequenceNumbers.LOCAL_CHECKPOINT_KEY`.
-pub const LOCAL_CHECKPOINT_KEY: &str = "local_checkpoint";
-
-/// `Translog.TRANSLOG_UUID_KEY`: the translog a commit belongs to, which
-/// `InternalEngine`'s constructor requires of the commit it opens.
-pub const TRANSLOG_UUID_KEY: &str = "translog_uuid";
-
-/// `Engine.HISTORY_UUID_KEY`.
-pub const HISTORY_UUID_KEY: &str = "history_uuid";
-
-/// `Engine.MAX_UNSAFE_AUTO_ID_TIMESTAMP_COMMIT_ID`: the highest auto-generated
-/// id timestamp a commit's shard took; `IndexShard` asserts a commit has it.
-pub const MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY: &str = "max_unsafe_auto_id_timestamp";
 
 /// What a write did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +182,13 @@ impl<'d> Shard<'d> {
     /// The mapping, grown by the dynamic updates documents made.
     pub fn mapping(&self) -> &Mapping {
         &self.mapping
+    }
+
+    /// The reader the last [`Shard::refresh`] opened, if any: what the
+    /// last commit holds.
+    #[must_use]
+    pub fn last_reader(&self) -> Option<&DirectoryReader> {
+        self.reader.as_ref()
     }
 
     /// The time since the shard's last index or delete, or since it opened:

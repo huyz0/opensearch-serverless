@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::{Expect, Shard};
-use oss_writer::mapping::Mapping;
+use oss_doc::mapping::Mapping;
+use oss_shard_engine::{Expect, Shard};
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,

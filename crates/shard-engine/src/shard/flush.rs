@@ -7,7 +7,7 @@ use lucene_index::index_writer::{
 };
 
 use super::{Shard, message};
-use crate::mapping::MappingError;
+use oss_doc::mapping::MappingError;
 
 /// A shard's reservation for its pending batch and the scratch that flushes it.
 pub trait FlushCredit: Send {
@@ -162,9 +162,9 @@ impl Shard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::index::Expect;
-    use crate::mapping::{Mapping, ParseOptions};
+    use crate::Expect;
     use lucene_store::ByteBuffersDirectory;
+    use oss_doc::mapping::{Mapping, ParseOptions};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     struct Gate {
@@ -224,7 +224,7 @@ mod tests {
             ParseOptions { knn: Some(true), ..ParseOptions::default() },
         )
         .unwrap();
-        let (writer, derived) = crate::index::knn::open_writer(&dir, &mapping).unwrap();
+        let (writer, derived) = crate::knn::open_writer(&dir, &mapping).unwrap();
         let mut shard = Shard::new(&dir, writer, mapping, 1, Box::new(|| 0))
             .unwrap()
             .with_derived_source(derived);

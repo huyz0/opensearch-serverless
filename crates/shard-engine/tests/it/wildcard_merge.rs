@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::knn::open_writer;
-use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
-use oss_writer::mapping::{Mapping, ParseOptions};
+use oss_doc::mapping::{Mapping, ParseOptions};
+use oss_shard_engine::knn::open_writer;
+use oss_shard_engine::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
 
 const MAPPING: &str = r#"{"properties":{"line":{"type":"wildcard"},"other":{"type":"keyword"}}}"#;
 const FORMAT_KEY: &str = "PerFieldDocValuesFormat.format";

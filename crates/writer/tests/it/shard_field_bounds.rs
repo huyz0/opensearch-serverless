@@ -3,6 +3,7 @@
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
+use oss_writer::index::Digested;
 use std::sync::Arc;
 
 use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};

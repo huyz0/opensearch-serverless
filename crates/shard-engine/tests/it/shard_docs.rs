@@ -3,8 +3,8 @@
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::{Expect, Shard};
-use oss_writer::mapping::Mapping;
+use oss_doc::mapping::Mapping;
+use oss_shard_engine::{Expect, Shard};
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
@@ -54,7 +54,7 @@ const NESTED: &str = r#"{"properties":{"title":{"type":"keyword"},"c":{"type":"n
 fn nested_shard(dir: &ByteBuffersDirectory) -> Shard<'_> {
     let mut w = IndexWriter::open(dir, Vec::new(), "Lucene104", VERSION).expect("writer");
     w.enable_explicit_documents().expect("explicit");
-    let on = oss_writer::mapping::ParseOptions {
+    let on = oss_doc::mapping::ParseOptions {
         nested: true,
         ..Default::default()
     };

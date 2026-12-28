@@ -1,0 +1,24 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		the shard engine: re-exports and the default request conditions
+src/plan.rs	port	server/src/main/java/org/opensearch/index/engine/IndexingStrategyPlanner.java@429b4cbc	planOperationAsPrimary of IndexingStrategyPlanner and DeletionStrategyPlanner; VersionConflictEngineException's messages; DocWriteRequest.validateSeqNoBasedCASParams and IndexRequest.validate's version checks
+src/version.rs	port	server/src/main/java/org/opensearch/index/VersionType.java@429b4cbc	VersionType INTERNAL, EXTERNAL and EXTERNAL_GTE: isVersionConflictForWrites, explainConflictForWrites, updateVersion; Versions constants
+src/versions.rs	port	server/src/main/java/org/opensearch/index/engine/LiveVersionMap.java@429b4cbc	the versions since the last refresh, deletes kept until index.gc_deletes (pruneTombstones)
+src/lookup.rs	port	server/src/main/java/org/opensearch/common/lucene/uid/VersionsAndSeqNoResolver.java@429b4cbc	loadDocIdAndSeqNo: the live document with the _id term, its _version, _seq_no and _primary_term doc values
+src/shard.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	index and delete as a primary, without the translog (the serverless writer's node log or the stock engine's local translog wraps it): sequence numbers, softUpdateDocument, the delete tombstone, refresh
+src/shard/get.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	get: refresh when the version map holds the id (realtime), then the live document's version and stored _source
+src/shard/replay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/engine/ServerlessWriterEngine.java	applying a recovered operation (a write-log record or a translog operation) with its own sequence number, term and version; stale ones skipped
+src/knn.rs	new		the engine of a shard with knn_vector fields: the plugin's codec name and derived-source segment lists; the plugin does this in its codec service
+src/shard/soft.rs	new		the soft-delete update of a replaced or deleted document, moved out of shard.rs to keep it under the module size limit
+src/shard/growth.rs	new		what a shard's writes added to its mapping, kept for the descriptor, split out of the shard to keep it under the size limit
+src/shard/commit.rs	new		a shard refresh and the files of its last commit, split out of the shard to keep it under the size limit
+src/shard/merge.rs	new		merging a shard small segments after a refresh under a node gate; the engine merges inside commit with no gate (ADR 0059)
+src/shard/flush.rs	new		reservation for pending native ANN documents and their eventual flush scratch
+src/shard/count.rs	new		the live document count of the last commit, written to the commit manifest as docs (ADR 0111); the Java writer does not write it
+src/shard/percolate.rs	new		the shard parse with a percolator query check when the node has a reader, refused otherwise
+src/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
+src/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
+src/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
+src/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
+src/scan.rs	new		a pass over a commit's live root documents (id, routing, source, seq_no) for an index migration (ADR 0220); stock has none, AOSC reads an Engine.Searcher
+src/ids.rs	port	libs/common/src/main/java/org/opensearch/common/UUIDs.java@429b4cbc	randomBase64UUID for a shard's first commit ids
+tests/it/segment_merge.rs	new		tests of a shard merging small segments under a gate

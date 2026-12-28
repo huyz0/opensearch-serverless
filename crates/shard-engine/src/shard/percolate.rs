@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::document::{self, ParsedDocument, PercolatorAnalyzer, PercolatorPolicy};
+use oss_doc::document::{self, ParsedDocument, PercolatorAnalyzer, PercolatorPolicy};
 
 use super::{Refused, Shard};
 

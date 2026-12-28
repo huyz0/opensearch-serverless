@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use crate::document::ParsedDocument;
-use crate::mapping::{Mapping, MappingError};
+use oss_doc::document::ParsedDocument;
+use oss_doc::mapping::{Mapping, MappingError};
 
 use super::{Refused, Shard, merge};
 

@@ -1,9 +1,24 @@
 //! A shard's refresh and the files of its last commit.
 
-use super::{
-    HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY, MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY,
-    Shard, TRANSLOG_UUID_KEY, message,
-};
+use super::{Shard, message};
+
+/// `SequenceNumbers.MAX_SEQ_NO`: the commit user data key of the highest
+/// sequence number a commit holds.
+pub const MAX_SEQ_NO_KEY: &str = "max_seq_no";
+
+/// `SequenceNumbers.LOCAL_CHECKPOINT_KEY`.
+pub const LOCAL_CHECKPOINT_KEY: &str = "local_checkpoint";
+
+/// `Translog.TRANSLOG_UUID_KEY`: the translog a commit belongs to, which
+/// `InternalEngine`'s constructor requires of the commit it opens.
+pub const TRANSLOG_UUID_KEY: &str = "translog_uuid";
+
+/// `Engine.HISTORY_UUID_KEY`.
+pub const HISTORY_UUID_KEY: &str = "history_uuid";
+
+/// `Engine.MAX_UNSAFE_AUTO_ID_TIMESTAMP_COMMIT_ID`: the highest auto-generated
+/// id timestamp a commit's shard took; `IndexShard` asserts a commit has it.
+pub const MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY: &str = "max_unsafe_auto_id_timestamp";
 
 impl Shard<'_> {
     /// Commits what the writer holds and looks up versions in the new
@@ -32,7 +47,7 @@ impl Shard<'_> {
         // requires; a commit that has them keeps them.
         for key in [TRANSLOG_UUID_KEY, HISTORY_UUID_KEY] {
             if !data.iter().any(|(k, _)| k == key) {
-                let id = oss_meta::new_id().map_err(|e| message(&e))?;
+                let id = crate::ids::new_id().map_err(|e| message(&e))?;
                 // ALLOC: a key's text, twice on a shard's first commit.
                 data.push((key.to_owned(), id));
             }

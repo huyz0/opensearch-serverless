@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::knn::open_writer;
-use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
-use oss_writer::mapping::{Mapping, ParseOptions};
+use oss_doc::mapping::{Mapping, ParseOptions};
+use oss_shard_engine::knn::open_writer;
+use oss_shard_engine::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
 
 const CAP: u64 = 64 << 20;
 

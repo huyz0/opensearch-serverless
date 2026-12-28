@@ -179,7 +179,7 @@ impl<'d> Shard<'d> {
 #[cfg(test)]
 mod tests {
     use super::native_bytes_per_doc;
-    use crate::mapping::{Mapping, ParseOptions};
+    use oss_doc::mapping::{Mapping, ParseOptions};
 
     #[test]
     fn a_nested_native_mapping_reserves_codec_construction_space() {

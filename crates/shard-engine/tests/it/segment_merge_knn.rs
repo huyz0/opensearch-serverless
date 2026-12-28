@@ -7,9 +7,9 @@ use std::sync::Arc;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::reader::LeafReader;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::knn::{WriterFormat, open_writer, open_writer_with_format};
-use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
-use oss_writer::mapping::{Mapping, ParseOptions};
+use oss_doc::mapping::{Mapping, ParseOptions};
+use oss_shard_engine::knn::{WriterFormat, open_writer, open_writer_with_format};
+use oss_shard_engine::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
 
 const MAPPING: &str = r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene","space_type":"l2","parameters":{"m":4,"ef_construction":20}}}}}"#;
 

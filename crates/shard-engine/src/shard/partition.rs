@@ -4,8 +4,8 @@
 use lucene_index::index_writer::SegmentPartitioning;
 
 use super::{Refused, Shard};
-use crate::mapping::MappingError;
-use crate::mapping::json::{Json, parse};
+use oss_doc::mapping::MappingError;
+use oss_doc::mapping::json::{Json, parse};
 
 /// The grouping field's value, as the document holds it.
 #[derive(Clone, Debug, PartialEq)]

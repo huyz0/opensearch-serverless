@@ -65,7 +65,7 @@ impl StoredFieldVisitor for Source {
 
 impl Shard<'_> {
     /// The mapping as held: shared until a document grows it.
-    pub fn shared_mapping(&self) -> &std::sync::Arc<crate::mapping::Mapping> {
+    pub fn shared_mapping(&self) -> &std::sync::Arc<oss_doc::mapping::Mapping> {
         &self.mapping
     }
 

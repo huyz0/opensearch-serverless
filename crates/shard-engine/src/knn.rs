@@ -15,7 +15,7 @@ use lucene_index::segment_info::LuceneVersion;
 use lucene_search::derived_source::{DERIVED_VECTOR_FIELDS, NESTED_DERIVED_VECTOR_FIELDS};
 use lucene_store::Directory;
 
-use crate::mapping::Mapping;
+use oss_doc::mapping::Mapping;
 
 /// The codec name a k-NN index's segments record.
 pub const KNN_CODEC: &str = "KNN1040Codec";

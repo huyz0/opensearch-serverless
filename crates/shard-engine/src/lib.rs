@@ -1,12 +1,15 @@
 //! A shard's index and delete operations as `InternalEngine` runs them on
 //! a primary: versions, version conflicts, sequence numbers and soft
-//! deletes, with no local translog (the node's write log is the
-//! translog, as `DiscardingTranslogManager` leaves it).
+//! deletes, over a Lucene directory. Shared by both index engines (ADR
+//! 0218, section 8): the serverless writer, whose node write log is the
+//! translog (as `DiscardingTranslogManager` leaves it), and the stock
+//! engine, which adds a local translog.
 //!
 //! Ported from `IndexingStrategyPlanner`, `DeletionStrategyPlanner`,
 //! `VersionType`, `LiveVersionMap` and `VersionsAndSeqNoResolver` (server,
 //! OpenSearch 3.10).
 
+pub mod ids;
 pub mod knn;
 mod lookup;
 mod plan;
@@ -23,8 +26,9 @@ pub use plan::{
 pub use scan::{Scanned, scan_live};
 pub use shard::growth::{DEFERRED_MARK, GROWTH_MARK, GrowthGate};
 pub use shard::{
-    Fetched, FlushCredit, FlushGate, LOCAL_CHECKPOINT_KEY, MergeGate, MergeGuard, MergeSettings,
-    MergeSource, NO_OPS_PERFORMED, Outcome, Refused, Shard, Written,
+    Fetched, FlushCredit, FlushGate, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY,
+    MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, MergeGate, MergeGuard, MergeSettings, MergeSource,
+    NO_OPS_PERFORMED, Outcome, Recovered, Refused, Shard, TRANSLOG_UUID_KEY, Written,
 };
 pub use shard::{GroupingScript, GroupingValue};
 pub use version::{MATCH_ANY, MATCH_DELETED, NOT_FOUND, VersionType};

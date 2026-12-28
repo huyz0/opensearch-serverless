@@ -28,13 +28,6 @@ src/log/takeover/quorum/own_copy.rs	new		the reader of the node's own log closin
 src/log/takeover/quorum/scan.rs	new		a quorum log's entries as the takeover reads them, and the running index derived from them at fence (docs/specs/ebs-quorum-index I2); no Java counterpart
 src/log/takeover/quorum/choice.rs	new		which replica a quorum takeover reader asks first (measured read time) and reads sized to the run a take reads (docs/specs/ebs-quorum-index I4); no Java counterpart
 src/log/committer/timings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitTimings.java@429b4cbc	
-src/index/mod.rs	new		the shard engine's module: re-exports and the default request conditions
-src/index/plan.rs	port	server/src/main/java/org/opensearch/index/engine/IndexingStrategyPlanner.java@429b4cbc	planOperationAsPrimary of IndexingStrategyPlanner and DeletionStrategyPlanner; VersionConflictEngineException's messages; DocWriteRequest.validateSeqNoBasedCASParams and IndexRequest.validate's version checks
-src/index/version.rs	port	server/src/main/java/org/opensearch/index/VersionType.java@429b4cbc	VersionType INTERNAL, EXTERNAL and EXTERNAL_GTE: isVersionConflictForWrites, explainConflictForWrites, updateVersion; Versions constants
-src/index/versions.rs	port	server/src/main/java/org/opensearch/index/engine/LiveVersionMap.java@429b4cbc	the versions since the last refresh, deletes kept until index.gc_deletes (pruneTombstones)
-src/index/lookup.rs	port	server/src/main/java/org/opensearch/common/lucene/uid/VersionsAndSeqNoResolver.java@429b4cbc	loadDocIdAndSeqNo: the live document with the _id term, its _version, _seq_no and _primary_term doc values
-src/index/shard.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	index and delete as a primary with no local translog (ServerlessWriterEngine, DiscardingTranslogManager): sequence numbers, softUpdateDocument, the delete tombstone, refresh
-src/index/shard/get.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	get: refresh when the version map holds the id (realtime), then the live document's version and stored _source
 src/bulk/mod.rs	new		the streamed bulk path: read a slice, apply it, answer
 src/bulk/action.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkRequestParser.java@429b4cbc	parse: the action line's name and parameters, and the messages of a malformed one
 src/bulk/reader.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/documents/BulkBodyParser.java@429b4cbc	parsePrefix: the whole operations at the front of a body still arriving
@@ -59,7 +52,6 @@ src/mapping_growth/error.rs	new		the growth error type (MappingConflictException
 src/indexing_memory/mod.rs	port	server/src/main/java/org/opensearch/indices/IndexingMemoryController.java	the check on bytes written, largest-first refresh, throttle at 1.5x, idle flush; sans I/O, the native budget and the scheduler are not ported
 src/indexing_memory/budget.rs	port	server/src/main/java/org/opensearch/indices/IndexingMemoryController.java	computeBufferSize: percentage of heap with a floor and ceiling, the budget/30 check interval
 src/publish/lazy.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/DirtyPublishing.java@429b4cbc	lazyPublishDue, publishAgeOf, markDirty's stamp; the tail overlay's raised age and the guardrail's stretched age are the caller's
-src/index/shard/replay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/engine/ServerlessWriterEngine.java	applying a recovered log record with its own sequence number, term and version; stale ones skipped
 src/takeover/mod.rs	new		the takeover module's exports
 src/takeover/adopt.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/shard/ShardReconciler.java	the writer open's replay of the head's writers' logs, the publish and replayedAndPublished
 src/takeover/engine.rs	new		the engine over a shard, its directory and its publisher
@@ -88,18 +80,11 @@ src/bucket/placement.rs	port	serverless/shell/src/main/java/org/opensearch/serve
 src/publish/commit_register.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitRegister.java@429b4cbc	read, compareAndSwap, and the shard's own register `of`
 src/bucket/member.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/bucket/BucketCommits.java@429b4cbc	member: a bucket member's commit register over swap_all
 src/log/charge.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogBlob.java@429b4cbc	Header.bytesByIndex: the bytes of a blob's slices by index, to share its PUT in the usage ledger
-src/index/knn.rs	new		the engine of a shard with knn_vector fields: the plugin's codec name and derived-source segment lists; the plugin does this in its codec service
 src/admission/limiter/edges.rs	new		the limiter's comparisons at their boundaries, tests only
 src/takeover/restore/tests.rs	new		the restore's stream cutting and error text, tests only
 src/log/committer/staged.rs	new		records joined to the windows and waited for apart, so a caller can stage under a lock
-src/index/shard/soft.rs	new		the soft-delete update of a replaced or deleted document, moved out of shard.rs to keep it under the module size limit
 tests/it/pinned_analyzer.rs	new		tests of a shard indexing a pinned field with its module
-src/index/shard/growth.rs	new		what a shard's writes added to its mapping, kept for the descriptor, split out of the shard to keep it under the size limit
 src/bulk/block.rs	new		the write block a bulk reads from an index and the refusal it answers; core applies it through cluster state
-src/index/shard/commit.rs	new		a shard refresh and the files of its last commit, split out of the shard to keep it under the size limit
-src/index/shard/merge.rs	new		merging a shard small segments after a refresh under a node gate; the engine merges inside commit with no gate (ADR 0059)
-src/index/shard/flush.rs	new		reservation for pending native ANN documents and their eventual flush scratch
-tests/it/segment_merge.rs	new		tests of a shard merging small segments under a gate
 src/publish/staging.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitStaging.java@429b4cbc	the checkpoint age bounds (check), the settings and the due test; the staged commit's state
 src/publish/checkpoint.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitStaging.java@429b4cbc	staging on and off, and writing the register as a checkpoint (flush); logged commits not ported
 src/publish/upload.rs	new		the blob puts of publisher.rs, split out to keep it under the size limit
@@ -118,18 +103,14 @@ src/pack/seed.rs	new		the resumable one-time walk of packs/ that names the depar
 src/pack/sync.rs	new		builds the collector sidecar from the writer ledger each pass and advances the ledger over collected ordinals (ADR 0025); the Java NodePackCollector advances its ledger the same way
 src/pack/retire.rs	new		lists a departed node's packs once and records them (ADR 0025, spec pack-retirement); Rust only
 src/bulk/target.rs	new		the target trait a node implements to apply a slice's groups, and the shapes it is handed; split out of run.rs
-src/index/shard/digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	compute and ShardPublishing.digestOf: BKD root bounds of the commit's segments over the mapping's digested types; a width the type does not use drops the digest
-src/index/shard/digest_geo.rs	new		geo_point boxes of the commit's segments for the pruning digest, from the BKD root bounds
+src/index/digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	compute and ShardPublishing.digestOf: BKD root bounds of the commit's segments over the mapping's digested types; a width the type does not use drops the digest
+src/index/digest_geo.rs	new		geo_point boxes of the commit's segments for the pruning digest, from the BKD root bounds
 src/bulk/info.rs	new		what a bulk knows of an index; the routing through its layout ports DocumentRouting.shardFor
 src/split/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitBuilder.java@31f9e070	build and buildHalf: restore the unit, filtered addIndexes a half, the parent user data, publish at BUILD_TERM with no writer; the scratch is the caller's path read through the pager, the memory the build holds is granted by the node's merge gate, the digest is not written (empty rules nothing out)
 src/split/keep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/HalfFilter.java@31f9e070	of and IdVisitor: hard-live, not soft-deleted, routed into the half, a block decided at its id holder; one pass decides both halves
 src/split/tail.rs	new		reads a split unit's records a pin kept in this node's log into the half each routes to; the Java's UnitSplitMover replays them from heldRuns
 src/publish/unowned.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java@31f9e070	publish(store, term, null): a commit recorded with no writer; an unowned publish over a writer's commit at its term is refused (Foreign), where the Java skips the writer check, and one that loses its swap is stale, as the Java's
-src/index/shard/count.rs	new		the live document count of the last commit, written to the commit manifest as docs (ADR 0111); the Java writer does not write it
-src/index/shard/percolate.rs	new		the shard parse with a percolator query check when the node has a reader, refused otherwise
 src/bulk/run/lookup.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the index a bulk item names resolved once a request, an alias standing for its write index, and the missing-index and require_alias refusals split from run.rs
-src/index/shard/retention.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@429b4cbc	resolveDocVersion separates logical expiration from reader fallback
-src/index/shard/knn_mode.rs	new		selects exact vector storage for a shard from its index setting
 src/log/quorum/mod.rs	new		the quorum write log's writer side: seams, settings, outcomes (docs/specs/ebs-quorum-writer); no Java counterpart
 src/log/quorum/close.rs	new		closing a quorum log epoch: seal on the fragment, a seal quorum's L, closed(L) in the register; no Java counterpart
 src/log/quorum/own.rs	new		the node's own earlier quorum epochs closed before the next opens; a deposed process stops; no Java counterpart
@@ -152,8 +133,6 @@ tests/it/quorum_log/roll_take.rs	new		takeovers after and racing a roll, a roll'
 tests/it/quorum_log/faults.rs	new		faults inside one quorum log append: slow and failing peers, replaced replicas, catch-up runs
 tests/it/quorum_log/committer.rs	new		the committer on the quorum log: landing, pending slots, an ended epoch, nothing to the lease or S3
 src/log/quorum/forget.rs	new		this process's complete quorum epochs dropped from its register; no Java counterpart (the Java shell logs to S3 only)
-src/index/shard/partition.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@429b4cbc	the partition a write belongs to in a context-aware index: the grouping field value, else the default
-src/index/shard/builders.rs	new		the options a shard is built with that reach its indexer, split out of shard.rs
 src/admission/limiter/tests.rs	new		the limiter's admission, cuts, growth and refusals, tests only
 src/log/quorum/reopen.rs	new		ending the epoch being written, or asking the append path to, and pacing its close, so a shard of this process reopens from its own log
 src/log/quorum/retire.rs	new		ending the quorum log for a node leaving: no further opens, the epoch being written ended and closed while its replicas still answer
@@ -164,4 +143,4 @@ tests/it/publish_claim.rs	new		a take's claim swaps the published commit in unde
 src/takeover/fanout.rs	new		the node-wide bound on a writer restore's reads in flight (serverless.writer.restore.read_fanout); no Java counterpart
 src/takeover/restore/pieces.rs	new		a restore reading large files in 16 MiB ranged parts, several at once, into sized in-memory files; the Java restores serially
 src/takeover/restore/pieces_tests.rs	new		the fanned restore's parts, spans, GET counts and failures, tests only
-src/index/scan.rs	new		a pass over a commit's live root documents (id, routing, source, seq_no) for an index migration (ADR 0220); stock has none, AOSC reads an Engine.Searcher
+src/index.rs	new		the shared shard engine re-exported, plus the bucket-format parts: the pruning digest and write-log replay as extension traits

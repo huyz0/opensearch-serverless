@@ -17,15 +17,20 @@ use crate::mapping::Mapping;
 /// The locale tag the Java writes for a date's default `Locale.ROOT`.
 const ROOT_LOCALE: &str = "und";
 
-impl Shard<'_> {
+/// The pruning digest of a shard, a bucket format only the serverless
+/// writer publishes.
+pub trait Digested {
     /// The digest of the commit the last [`Shard::refresh`] made: what the
     /// reader it opened holds. None when the shard has no commit, or a
     /// segment's points cannot be read: a manifest without a digest is never
     /// pruned.
-    #[must_use]
-    pub fn pruning_digest(&self) -> Option<PruningDigest> {
-        let reader = self.reader.as_ref()?;
-        digest_of(&self.mapping, reader.segment_readers()).ok()
+    fn pruning_digest(&self) -> Option<PruningDigest>;
+}
+
+impl Digested for Shard<'_> {
+    fn pruning_digest(&self) -> Option<PruningDigest> {
+        let reader = self.last_reader()?;
+        digest_of(self.mapping(), reader.segment_readers()).ok()
     }
 }
 

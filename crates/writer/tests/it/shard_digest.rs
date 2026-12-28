@@ -4,6 +4,7 @@ use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
 use oss_format::{DigestBound, DigestType};
+use oss_writer::index::Digested;
 use oss_writer::index::{Expect, Shard};
 use oss_writer::mapping::Mapping;
 

@@ -6,8 +6,8 @@ use lucene_store::ByteBuffersDirectory;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oss_writer::index::{DEFERRED_MARK, Expect, GROWTH_MARK, Refused, Shard, Written};
-use oss_writer::mapping::Mapping;
+use oss_doc::mapping::Mapping;
+use oss_shard_engine::{DEFERRED_MARK, Expect, GROWTH_MARK, Refused, Shard, Written};
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,

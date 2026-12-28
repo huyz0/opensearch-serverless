@@ -1,18 +1,75 @@
-//! A shard applying a record of a predecessor's write log, as
+//! A shard applying an operation recovered from a predecessor's log, as
 //! `InternalEngine` applies an operation recovered from a translog: with the
-//! sequence number, term and version the record carries.
+//! sequence number, term and version the operation carries.
 
 use std::sync::Arc;
 
+use crate::plan::UNASSIGNED_SEQ_NO;
 use lucene_index::buffered_updates::Term;
-use oss_format::WalRecord;
 
 use super::{Current, Refused, Shard, document, soft_delete, uid};
-use crate::lucene::Meta;
-use crate::mapping::MappingError;
+use oss_doc::lucene::Meta;
+use oss_doc::mapping::MappingError;
+
+/// `SequenceNumbers.UNASSIGNED_PRIMARY_TERM`.
+const UNASSIGNED_PRIMARY_TERM: i64 = 0;
+
+/// One recovered operation: a document indexed or deleted, with the
+/// sequence identity its writer gave it, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recovered<'a> {
+    /// The document id.
+    pub id: &'a str,
+    /// The document source, empty for a deletion.
+    pub source: &'a str,
+    /// Whether the operation removes the document.
+    pub deletion: bool,
+    /// Its sequence number, or `-2` (unassigned).
+    pub seq_no: i64,
+    /// Its primary term, or `0` (unassigned).
+    pub primary_term: i64,
+    /// Its version.
+    pub version: i64,
+    /// Its custom routing, if any.
+    pub routing: Option<&'a str>,
+}
+
+impl Recovered<'_> {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn source(&self) -> &str {
+        self.source
+    }
+
+    fn is_deletion(&self) -> bool {
+        self.deletion
+    }
+
+    fn seq_no(&self) -> i64 {
+        self.seq_no
+    }
+
+    fn primary_term(&self) -> i64 {
+        self.primary_term
+    }
+
+    fn version(&self) -> i64 {
+        self.version
+    }
+
+    fn routing(&self) -> Option<&str> {
+        self.routing
+    }
+
+    fn has_sequence_identity(&self) -> bool {
+        self.seq_no != UNASSIGNED_SEQ_NO && self.primary_term != UNASSIGNED_PRIMARY_TERM
+    }
+}
 
 impl Shard<'_> {
-    /// Applies `record` as the predecessor wrote it, keeping its sequence
+    /// Applies `record` as its writer wrote it, keeping its sequence
     /// number, term and version; one with no sequence identity takes the
     /// next sequence number and version under this shard's term. A record
     /// at or below the sequence number the id already holds is stale and
@@ -23,7 +80,7 @@ impl Shard<'_> {
     /// # Errors
     ///
     /// The document or the mapping refusing it, or the engine failing.
-    pub fn replay(&mut self, record: &WalRecord<'_>) -> Result<bool, Refused> {
+    pub fn apply_recovered(&mut self, record: &Recovered<'_>) -> Result<bool, Refused> {
         let id = record.id();
         let key = uid(id).map_err(Refused::Mapping)?;
         let sequenced = record.has_sequence_identity();
