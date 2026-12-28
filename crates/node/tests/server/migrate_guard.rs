@@ -87,7 +87,11 @@ impl Routes for Local {
 }
 
 pub(super) fn role() -> Arc<WriterRole> {
-    let store = Arc::new(Emulator::new(1 << 30, 7));
+    role_on(Arc::new(Emulator::new(1 << 30, 7)))
+}
+
+/// [`role`] over `store`, so a test can read its meter.
+pub(super) fn role_on(store: Arc<Emulator>) -> Arc<WriterRole> {
     let log = NodeLogStore::new(store as Arc<dyn BlobStore>, "", "node-1").expect("names");
     let committer = Arc::new(NodeLogCommitter::new(
         log,

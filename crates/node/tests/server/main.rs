@@ -191,6 +191,7 @@ mod meta_repair;
 mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod migrate_check;
+mod migrate_cost;
 mod migrate_guard;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod migrate_lapse;
