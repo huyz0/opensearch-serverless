@@ -20,6 +20,7 @@ use super::committed::Committed;
 use super::config::MemberConfig;
 use super::data_plane::Engine;
 use super::shard_actions::cluster_growth::gate;
+use super::shard_actions::{Member, Shards};
 
 pub(crate) use shards::StockShards;
 pub(crate) use split::Split;
@@ -65,6 +66,19 @@ pub(crate) fn add_handlers(handlers: &mut Handlers, stock: Option<&Arc<StockShar
         replica_syncs::add(handlers, stock);
         replica_writes::add(handlers, stock);
     }
+}
+
+/// Adds the shard actions' handlers over `shards` with what `member`
+/// gives them, then, on a member holding stock shards, the stock
+/// replica's, whose bulk replica phase takes the place of theirs.
+pub(crate) fn add_with_shard_actions(
+    handlers: &mut Handlers,
+    shards: Arc<dyn Shards>,
+    member: Member,
+    stock: Option<&Arc<StockShards>>,
+) {
+    super::shard_actions::add(handlers, shards, member);
+    add_handlers(handlers, stock);
 }
 
 #[cfg(test)]

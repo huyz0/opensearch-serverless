@@ -17,6 +17,10 @@
 //! a promoted primary, under a newer term than the copy's, which the
 //! permit refuses; one under the copy's own term is refused too, as this
 //! member does not take a resync yet.
+//!
+//! A primary fails the copy on any refusal of a bulk or resync, a shard
+//! not held included (`WriteActionReplicasProxy`), and ignores a shard not
+//! held on a refresh or flush.
 
 use std::sync::Arc;
 
@@ -33,15 +37,11 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output, TaskId};
 
+use super::super::shard_actions::broadcast::{FLUSH_REPLICA, REFRESH_REPLICA};
 use super::super::shard_actions::refuse;
 use super::replica_permit::{Asked, PROMOTION_LATER, answer, failed, with_permit};
 use super::shards::StockShards;
 use super::slot::Slot;
-
-/// `TransportShardRefreshAction`'s replica phase.
-pub(crate) const REFRESH_REPLICA: &str = "indices:admin/refresh[s][r]";
-/// `TransportShardFlushAction`'s replica phase.
-pub(crate) const FLUSH_REPLICA: &str = "indices:admin/flush[s][r]";
 
 /// `DocWriteResponse.Result.NOOP`'s ordinal.
 const RESULT_NOOP: u8 = 4;
@@ -230,10 +230,9 @@ fn replicated<'a>(
                 auto_generated_id_timestamp: index.auto_generated_timestamp,
             }))
         }
-        // As `applyDeleteOperationOnReplica`, with no routing.
-        DocWriteRequest::Delete(_) => Ok(Some(Replicated::Delete {
+        DocWriteRequest::Delete(delete) => Ok(Some(Replicated::Delete {
             id: &response.id,
-            routing: None,
+            routing: delete.routing.as_deref(),
             seq_no: response.seq_no,
             primary_term: response.primary_term,
             version: response.version,

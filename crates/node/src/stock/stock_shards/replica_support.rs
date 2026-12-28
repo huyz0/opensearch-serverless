@@ -92,8 +92,15 @@ pub(super) enum Item<'a> {
     Index(&'a str, i64, i64),
     /// Deleted at a sequence number and version.
     Delete(&'a str, i64, i64),
+    /// Deleted at a sequence number and version, with custom routing.
+    RoutedDelete(&'a str, &'a str, i64, i64),
+    /// Indexed at a sequence number, its source in a media type.
+    Media(&'a str, i64, &'a str),
     /// Failed after the primary gave it a sequence number.
     Failed(&'a str, i64),
+    /// Failed after the primary gave it a sequence number, naming no term,
+    /// as a primary of an older version does.
+    FailedNoTerm(&'a str, i64),
     /// Failed before it had one.
     Unnumbered(&'a str),
     /// An update the primary answered as a no-op.
@@ -159,13 +166,13 @@ fn written(
     }
 }
 
-fn failure(id: &str, seq_no: i64) -> ItemFailure {
+fn failure(id: &str, seq_no: i64, term: i64) -> ItemFailure {
     ItemFailure {
         index: INDEX.into(),
         id: Some(id.into()),
         cause: WireException::new(remote(14, "a mapper refused it")),
         seq_no,
-        term: if seq_no < 0 { 0 } else { 1 },
+        term,
         aborted: false,
         source: 0,
     }
@@ -185,17 +192,41 @@ fn item(position: i32, item: &Item<'_>) -> BulkItemRequest {
             Some(written(ResponseKind::Delete, id, (seq, version), 2)),
             None,
         ),
+        Item::RoutedDelete(id, routing, seq, version) => (
+            DocWriteRequest::Delete(DeleteRequest {
+                routing: Some(routing.into()),
+                ..delete_request(id)
+            }),
+            3,
+            Some(written(ResponseKind::Delete, id, (seq, version), 2)),
+            None,
+        ),
+        Item::Media(id, seq, media) => (
+            DocWriteRequest::Index(IndexRequest {
+                content_type: Some(media.into()),
+                ..index_request(id)
+            }),
+            0,
+            Some(written(ResponseKind::Index, id, (seq, 1), 0)),
+            None,
+        ),
         Item::Failed(id, seq) => (
             DocWriteRequest::Index(index_request(id)),
             0,
             None,
-            Some(failure(id, seq)),
+            Some(failure(id, seq, 1)),
+        ),
+        Item::FailedNoTerm(id, seq) => (
+            DocWriteRequest::Index(index_request(id)),
+            0,
+            None,
+            Some(failure(id, seq, 0)),
         ),
         Item::Unnumbered(id) => (
             DocWriteRequest::Index(index_request(id)),
             0,
             None,
-            Some(failure(id, -2)),
+            Some(failure(id, -2, 0)),
         ),
         Item::Noop(id) => (
             DocWriteRequest::Index(index_request(id)),

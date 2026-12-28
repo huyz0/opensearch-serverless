@@ -2,8 +2,8 @@
 //! on a stock copy held here (`IndexShard.acquireReplicaOperationPermit` at
 //! 3.10.0), open or recovering with its engine open.
 //!
-//! A request naming another allocation id is a shard not held here, which
-//! a primary ignores on a replica phase. An older primary term is refused
+//! A request naming another allocation id is a shard not held here, as
+//! Java answers it. An older primary term is refused
 //! as too old. A newer term means the primary was promoted, which this
 //! member does not follow yet, so it is refused too, and the primary fails
 //! the copy. The request's global checkpoint is then taken unless it is
@@ -52,9 +52,10 @@ impl Asked {
                 "a replica phase with no resolved shard".to_owned(),
             ));
         };
-        let replica = concrete
-            .replica
-            .ok_or_else(|| refuse::unsupported("a replica phase with no checkpoints".to_owned()))?;
+        let replica = concrete.replica.ok_or_else(|| {
+            // ALLOC: one message a refused request.
+            refuse::unsupported("a replica phase with no checkpoints".to_owned())
+        })?;
         Ok(Self {
             // ALLOC: the shard id, once a request.
             shard: shard.clone(),

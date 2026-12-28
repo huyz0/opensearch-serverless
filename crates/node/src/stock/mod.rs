@@ -190,15 +190,15 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
     let (engine, guard) =
         placement::guard::guard(&config.placement, engine, &committed, reporter.clone());
-    shard_actions::add(
+    stock_shards::add_with_shard_actions(
         &mut handlers,
         Arc::new(data_plane::Held {
             ledger: Arc::clone(&ledger),
             engine: Arc::clone(&engine),
         }),
         shard_actions::Member::over(&committed, &client, &settled),
+        stock.as_ref(),
     );
-    stock_shards::add_handlers(&mut handlers, stock.as_ref());
     data_plane::add_handlers(&mut handlers, (&me, &config.placement), &committed, &engine);
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
