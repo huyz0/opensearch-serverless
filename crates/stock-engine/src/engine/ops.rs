@@ -128,8 +128,17 @@ impl LocalShard<'_> {
     /// refused (the primary accepted it, so the mapping differs) or the
     /// translog failing, either of which fails the shard.
     pub fn apply(&mut self, op: &Replicated<'_>) -> Result<(), EngineError> {
+        self.apply_operation(&to_operation(op))
+    }
+
+    /// [`LocalShard::apply`] of a translog operation: a recovery target's
+    /// operations come so.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalShard::apply`].
+    pub fn apply_operation(&mut self, op: &Operation) -> Result<(), EngineError> {
         self.ensure_open()?;
-        let op = to_operation(op);
         let (seq_no, term) = (op.seq_no(), op.primary_term());
         if term > self.shard.primary_term() {
             return Err(EngineError::TermAhead {
@@ -140,11 +149,11 @@ impl LocalShard<'_> {
         self.tracker.advance_max_seq_no(seq_no);
         if !self.tracker.has_processed(seq_no) {
             self.dirty = true;
-            if let Err(e) = self.apply_to_lucene(&op) {
+            if let Err(e) = self.apply_to_lucene(op) {
                 return Err(self.fail(e));
             }
         }
-        let added = self.translog.add(&op);
+        let added = self.translog.add(op);
         self.logged(added, seq_no)
     }
 

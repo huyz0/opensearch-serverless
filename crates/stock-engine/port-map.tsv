@@ -14,6 +14,7 @@ src/translog/deletion.rs	port	server/src/main/java/org/opensearch/index/translog
 src/translog/translog.rs	port	server/src/main/java/org/opensearch/index/translog/LocalTranslog.java@b9f09249	with Translog: createEmptyTranslog, open, add, sync, rollGeneration, trimOperations, trimUnreferencedReaders
 src/translog/translog_read.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	newSnapshot, readOperation
 src/translog/disk.rs	new		the directory seam (a file system and an in-memory disk that can lose power); Java uses FileChannel directly
+src/translog/disk/tests.rs	new		both disks behave alike
 src/translog/error.rs	new		one error enum for TranslogCorruptedException, TruncatedTranslogException, MissingHistoryOperationsException and IOException
 src/translog/recovery.rs	port	server/src/main/java/org/opensearch/index/translog/Translog.java@b9f09249	recoverFromFiles, copyCheckpointTo, readCheckpoint, readGlobalCheckpoint, readMinTranslogGeneration
 src/translog/operation_tests.rs	new		operation.rs unit tests, split out for size
@@ -36,3 +37,14 @@ src/engine/ops.rs	port	server/src/main/java/org/opensearch/index/engine/Internal
 src/engine/flush.rs	port	server/src/main/java/org/opensearch/index/engine/InternalEngine.java@b9f09249	flush, commitIndexWriter's user data, SoftDeletesPolicy.getMinRetainedSeqNo without leases
 src/engine/deletion_policy.rs	port	server/src/main/java/org/opensearch/index/engine/CombinedDeletionPolicy.java@b9f09249	onInit, onCommit, indexOfKeptCommits; no snapshotted commits yet
 src/engine/deletion_policy/tests.rs	port	server/src/test/java/org/opensearch/index/engine/CombinedDeletionPolicyTests.java@b9f09249	testKeepCommitsAfterGlobalCheckpoint, testDeleteInvalidCommits
+src/engine/recovering.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	updateMaxUnsafeAutoIdTimestamp, trimOperationOfPreviousPrimaryTerms, newChangesSnapshot over the translog; RecoveryTarget.hasUncommittedOperations
+src/recovery/mod.rs	new		module list and re-exports
+src/recovery/metadata.rs	port	server/src/main/java/org/opensearch/index/store/Store.java@b9f09249	MetadataSnapshot.loadMetadata, checksumFromLuceneFile, hashFile, recoveryDiff, digestToString; StoreFileMetadata.isSame
+src/recovery/metadata/tests.rs	port	server/src/test/java/org/opensearch/index/store/StoreTests.java@b9f09249	testRecoveryDiff's groups
+src/recovery/files.rs	port	server/src/main/java/org/opensearch/indices/recovery/MultiFileWriter.java@b9f09249	writeFileChunk with out-of-order chunks, renameAllTempFiles, closeInternal; Store.LuceneVerifyingIndexOutput.verify
+src/recovery/files/tests.rs	new		chunk order, bounds and checks
+src/recovery/target.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoveryTarget.java@b9f09249	receiveFileInfo, writeFileChunk, cleanFiles (Store.cleanupAndVerify, associateIndexWithNewTranslog), prepareForTranslogOperations, indexTranslogOperations, finalizeRecovery; IndexShard.recoverLocallyUpToGlobalCheckpoint and PeerRecoveryTargetService.getStartRecoveryRequest
+src/engine/history.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	acquireSafeIndexCommit, acquireHistoryRetentionLock and hasCompleteHistoryOperations over the translog
+src/recovery/source.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	LocalStorePeerRecoverySourceHandler.innerRecoveryToTarget's plan, phase1 (recoveryDiff, filesInfo, chunks under max_concurrent_file_chunks), finalize's trim; leases and tracking stay the caller's
+src/recovery/source/ops.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	phase2: OperationBatchSender's skip and byte-closed batches, requiredOpsTracker's range check
+src/recovery/messages.rs	new		the values a recovery source decides and sends; the node maps them to the wire

@@ -6,5 +6,6 @@
 //! writes to a local directory through the [`translog::TranslogDisk`] seam.
 
 pub mod engine;
+pub mod recovery;
 pub mod seqno;
 pub mod translog;

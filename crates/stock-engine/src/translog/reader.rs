@@ -306,6 +306,9 @@ mod tests {
         fn exists(&self, _: &str) -> std::io::Result<bool> {
             Ok(true)
         }
+        fn list(&self) -> std::io::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
         fn remove(&self, _: &str) -> std::io::Result<bool> {
             Ok(false)
         }

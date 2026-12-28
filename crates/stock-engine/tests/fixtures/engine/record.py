@@ -105,6 +105,16 @@ def dump(index_dir, out):
     (index_dir / "write.lock").unlink(missing_ok=True)
 
 
+def metadata(index_dir, out):
+    """StoreMetadata.java's listing of index_dir's last commit into out."""
+    classes = Path("/tmp/store-metadata-classes")
+    cp = f"{OS_HOME}/lib/*"
+    subprocess.run(["javac", "-proc:none", "-cp", cp, "-d", str(classes), str(HERE / "StoreMetadata.java")], check=True)
+    text = subprocess.run(["java", "-cp", f"{classes}:{cp}", "org.opensearch.index.store.StoreMetadata", str(index_dir)],
+                          check=True, capture_output=True, text=True).stdout
+    out.write_text(text)
+
+
 def rust():
     """Rust writes ops.json (examples/write_shard.rs); Java dumps the result
     into rust-written.java.txt, which must equal java-written.java.txt."""
@@ -120,6 +130,8 @@ def rust():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "rust":
         rust()
+    elif len(sys.argv) > 1 and sys.argv[1] == "metadata":
+        metadata(HERE / "java-written" / "index", HERE / "store-metadata.txt")
     elif len(sys.argv) > 2 and sys.argv[1] == "dump":
         dump(Path(sys.argv[2]), Path(sys.argv[3]))
     else:

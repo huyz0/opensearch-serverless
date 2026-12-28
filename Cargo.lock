@@ -2423,6 +2423,7 @@ dependencies = [
  "lucene-store",
  "oss-doc",
  "oss-shard-engine",
+ "oss-stock-wire",
  "oss-testkit",
  "oss-transport",
  "serde_json",

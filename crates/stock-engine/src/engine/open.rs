@@ -98,6 +98,26 @@ impl<'d> LocalShard<'d> {
         primary_term: i64,
         clock: Clock<'d>,
     ) -> Result<(Self, u64), EngineError> {
+        let mut opened = Self::open_skipping_translog(dir, disk, mapping, primary_term, clock)?;
+        let local_checkpoint = opened.flushed_local_checkpoint;
+        let replayed = opened.recover_from_translog(local_checkpoint, i64::MAX)?;
+        Ok((opened, replayed))
+    }
+
+    /// [`LocalShard::open`] without replaying the translog
+    /// (`openEngineAndSkipTranslogRecovery`): a recovery target, whose
+    /// operations come from the source, opens so.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalShard::open`].
+    pub fn open_skipping_translog(
+        dir: &'d dyn Directory,
+        disk: Arc<dyn TranslogDisk>,
+        mapping: Arc<Mapping>,
+        primary_term: i64,
+        clock: Clock<'d>,
+    ) -> Result<Self, EngineError> {
         trim_unsafe_commits(dir, disk.as_ref())?;
         let (mut writer, _) = open_writer(dir, &mapping).map_err(EngineError::Engine)?;
         let data = writer.live_commit_data();
@@ -165,20 +185,28 @@ impl<'d> LocalShard<'d> {
             flushed_local_checkpoint: local_checkpoint,
             dirty: false,
             failed: None,
+            history_holds: std::collections::BTreeMap::new(),
         };
         let point = opened.point();
         opened.shard.set_commit_point(Some(point));
-        let replayed = opened.recover_from_translog(local_checkpoint)?;
-        Ok((opened, replayed))
+        Ok(opened)
     }
 
-    /// `recoverFromTranslog`: every operation above `local_checkpoint` not
-    /// processed yet, applied as a replica applies one, and marked
-    /// processed and persisted (it is in the translog already).
-    fn recover_from_translog(&mut self, local_checkpoint: i64) -> Result<u64, EngineError> {
+    /// `recoverFromTranslog`: every operation above `local_checkpoint` and
+    /// up to `upto` not processed yet, applied as a replica applies one, and
+    /// marked processed and persisted (it is in the translog already); a
+    /// flush after, when any was replayed.
+    pub(crate) fn recover_from_translog(
+        &mut self,
+        local_checkpoint: i64,
+        upto: i64,
+    ) -> Result<u64, EngineError> {
+        if upto <= local_checkpoint {
+            return Ok(0);
+        }
         let mut snapshot =
             self.translog
-                .snapshot(local_checkpoint.saturating_add(1), i64::MAX, false)?;
+                .snapshot(local_checkpoint.saturating_add(1), upto, false)?;
         let mut replayed = 0u64;
         while let Some(op) = snapshot.next()? {
             let seq_no = op.seq_no();
