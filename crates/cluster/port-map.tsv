@@ -8,7 +8,7 @@ src/lease/refresh.rs	port	serverless/shell/src/main/java/org/opensearch/serverle
 src/lease/refresh/view.rs	new		what refreshes keep between them, moved out of refresh.rs
 src/lease/refresh/listed.rs	new		no Java counterpart (a refresh's listing of the leases with their values, where the register store serves one)
 src/lease/oracle.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/LeaseLivenessOracle.java@3920dc36	isLive and revoke with its sharing of a revocation among concurrent takeovers
-tests/it/leases/main.rs	new		test support: a simulated clock and a store that races a node's swaps
+tests/it/leases/mod.rs	new		test support: a simulated clock and a store that races a node's swaps
 tests/it/leases/renew.rs	new		renewal, enrolment, release and self-validity tests
 tests/it/leases/revoke.rs	new		revocation and liveness oracle tests
 tests/it/leases/refresh.rs	new		refresh, digest and pruning tests
@@ -24,9 +24,9 @@ src/zones/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/c
 src/zones/preference.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ZonePreference.java@1455ff58	ZonePreference.order; its settings come with the node wiring
 src/zones/traffic.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/ZoneTraffic.java@429b4cbc	pathBetween, record, total, byAction, reset, and the stats handler's zone_traffic fields; action names bounded at 64 per path (overflow under _other); sizeOf is left to the caller, which knows its payload length
 src/placement/fleet.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/FleetPlacement.java@1455ff58	fleetSize, nearlyFull, memberWithRoom, takeoverWinner, fleetMeanHeld, aboveFleetShare, memberBelowMean, handOffTarget, writerFor over a view; takeoverBelongsElsewhere waits for shard heads
-tests/it/placement/main.rs	new		test support: the recorded fleet
+tests/it/placement/mod.rs	new		test support: the recorded fleet
 tests/it/placement/java.rs	new		hashes, owners, reader ranks and zone choice against the Java
-tests/it/zones/main.rs	new		the awareness attribute, the byte meter, and the Java's zone cost fleet modelled over placement
+tests/it/zones/mod.rs	new		the awareness attribute, the byte meter, and the Java's zone cost fleet modelled over placement
 tests/it/leases/zone.rs	new		the zone through renewal, the digest and a peer's refresh
 tests/it/placement/fleet.rs	new		fleet decisions against the Java
 tests/it/placement/spread.rs	new		hot-shard spread properties
@@ -34,7 +34,7 @@ src/routing/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless
 src/routing/hash.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/routing/RoutingHash.java@429b4cbc	of, declaredShard, firstHashOf, lastHashOf; with server/src/main/java/org/opensearch/common/hash/MurmurHash3.java@3.3.0 hash128 h1 at seed 0
 src/routing/layout.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/routing/UnitLayout.java@429b4cbc	the constructor's checks, initial, unitFor, unitsOf, needsFilter, planSplit, withPending, withoutPending, apply, merge, unit; within_shard_limit is IndexDescriptor.MAX_SHARDS on the slots
 src/routing/document.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/DocumentRouting.java@429b4cbc	shardFor, shardsForSearch, normalize, searchRoutings, with server/src/main/java/org/opensearch/cluster/routing/OperationRouting.java@3.3.0 generateShardId (partition offset; routing shards equal to shards, as the shell renders them); the mapping's _routing.required check stays with the caller that has the mapping; virtual shards are not routed
-tests/it/routing/main.rs	new		test support: fixture rows
+tests/it/routing/mod.rs	new		test support: fixture rows
 tests/it/routing/hashes.rs	new		hashes, bounds, legacy shards and unit routing of 10,000 ids against the Java
 tests/it/routing/layouts.rs	new		layout format, lookups, splits, merges and refusals against the Java
 src/transport_secret.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/metadata/TransportSecretStore.java@429b4cbc	transportSecrets (read, mint, read after a lost mint) with node/TransportSecretCache.java's one read a lease TTL; keeps the held secrets and retries once a second when a read fails, where the Java fails the call; rotation not ported
@@ -72,7 +72,7 @@ src/holdings/each.rs	new		reads many chunks of a holdings record at once, so a r
 src/holdings/prune.rs	new		a running process takes the lines of shards it no longer holds off its record, deciding each chunk under the add's lock (docs/specs/ebs-node-gc); no Java counterpart
 src/holdings/summary.rs	new		the summary register of the chunks that may name a shard, so a restart reads those alone (docs/specs/ebs-holdings AC-10); no Java counterpart
 src/holdings/pending.rs	new		the pending repairs register of lost holders, by conditional swap (docs/specs/ebs-repair)
-tests/it/holdings/main.rs	new		tests of the holdings records over a counting MemState
+tests/it/holdings/mod.rs	new		tests of the holdings records over a counting MemState
 tests/it/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
 tests/it/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
 tests/it/holdings/summary.rs	new		tests of the holdings summary register and a restart's reads

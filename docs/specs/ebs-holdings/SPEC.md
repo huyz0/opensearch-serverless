@@ -49,7 +49,7 @@ What does not change: nothing calls it yet; no request is made by any existing p
 
 ## Test plan
 
-- AC-1 to AC-10: `crates/cluster/tests/it/holdings/main.rs`, `fencing.rs`, `reconcile.rs` and `summary.rs` over `MemState`, with a wrapper that counts reads, swaps, deletes and listings and can lose a swap's answer, fail a swap before it applies, answer every swap with a conflict or an error, fail reads, rewrite a register right after it is read (with its own value or another), and cap `max_value`. AC-8's bytes: `crates/format/src/holdings.rs` unit tests.
+- AC-1 to AC-10: `crates/cluster/tests/it/holdings/mod.rs`, `fencing.rs`, `reconcile.rs` and `summary.rs` over `MemState`, with a wrapper that counts reads, swaps, deletes and listings and can lose a swap's answer, fail a swap before it applies, answer every swap with a conflict or an error, fail reads, rewrite a register right after it is read (with its own value or another), and cap `max_value`. AC-8's bytes: `crates/format/src/holdings.rs` unit tests.
 
 ## Cost
 
