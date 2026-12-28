@@ -1,4 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
 
 use oss_stock_cluster_state::Set;
 use oss_stock_coordination::actions::{
@@ -286,8 +287,24 @@ fn a_member_stands_wins_publishes_and_hands_the_role_on() {
         &check,
     );
     assert!(
+        rig.stand.handing_on(&rig.follower),
+        "following j1 is not yet holding its state: other Java nodes may not either"
+    );
+    let mut own = published.clone();
+    own.version = VERSION + 2;
+    rig.follower.applier_mut().install(Arc::new(own.clone()));
+    assert!(
+        rig.stand.handing_on(&rig.follower),
+        "a state of the term it led in"
+    );
+    let mut next = own;
+    next.version = VERSION + 3;
+    next.metadata.coordination.term = TERM + 2;
+    next.nodes.cluster_manager = Some("j1".into());
+    rig.follower.applier_mut().install(Arc::new(next));
+    assert!(
         !rig.stand.handing_on(&rig.follower),
-        "a member following j1 answers unknown actions as not found again"
+        "applied j1's state: unknown actions are not found again"
     );
 }
 

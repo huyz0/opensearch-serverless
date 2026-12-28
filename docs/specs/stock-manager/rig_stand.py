@@ -255,6 +255,8 @@ def main():
                           for line in Path(log_path).read_text().splitlines()
                           if "handing on: a request sent to retry" in line})
         print(f"   {results}; sent back to retry by the member: {retried}")
+        if not retried:
+            print("   note: no request reached the member while it led this run; the retry path was not exercised")
         print("PASS")
     finally:
         if cut_off is not None:
