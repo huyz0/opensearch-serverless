@@ -6,6 +6,8 @@
 
 /// The persisted state on disk: restarts, incremental writes, damage.
 mod disk;
+/// The disk state under damage, limits and failing writes.
+mod disk_faults;
 /// Failed writes and other edges the Java tests miss.
 mod edges;
 /// Pre-voting: the answer and the round.

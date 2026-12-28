@@ -10,8 +10,9 @@ pub trait Files {
     ///
     /// # Errors
     ///
-    /// The file exists but cannot be read.
-    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, PersistError>;
+    /// The file exists but cannot be read, or is larger than `limit`
+    /// bytes, refused before any of it is read.
+    fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, PersistError>;
 
     /// Replaces `name` with `bytes`, durable on return and never seen half
     /// written: the host writes a temporary file, syncs it, renames it over
@@ -58,8 +59,14 @@ impl MemFiles {
 }
 
 impl Files for MemFiles {
-    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, PersistError> {
-        Ok(self.files.get(name).cloned())
+    fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, PersistError> {
+        match self.files.get(name) {
+            Some(bytes) if bytes.len() > limit => Err(PersistError {
+                message: format!("{name} is {} bytes, over {limit}", bytes.len()),
+            }),
+            // ALLOC: one file, at most `limit` bytes.
+            found => Ok(found.cloned()),
+        }
     }
 
     fn write_durable(&mut self, name: &str, bytes: &[u8]) -> Result<(), PersistError> {

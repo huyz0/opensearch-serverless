@@ -1,12 +1,12 @@
-use std::cell::Cell;
-use std::rc::Rc;
-
-use oss_stock_cluster_state::custom::CustomRegistry;
+use oss_stock_cluster_state::custom::{Custom, CustomRegistry};
+use oss_stock_cluster_state::customs;
+use oss_stock_cluster_state::customs::repositories::{Repositories, Repository};
 use oss_stock_cluster_state::metadata::index::IndexMetadata;
-use oss_stock_cluster_state::metadata::parts::SplitShardsMetadata;
-use oss_stock_cluster_state::{ClusterState, Map, SettingValue, Settings};
+use oss_stock_cluster_state::metadata::parts::{SplitShardsMetadata, StringMap};
+use oss_stock_cluster_state::metadata::template::IndexTemplateMetadata;
+use oss_stock_cluster_state::{ClusterState, GenericValue, Map, SettingValue, Settings};
 use oss_stock_manager::disk::empty_state;
-use oss_stock_manager::disk::format::{INDEX_PREFIX, MANIFEST, index_file};
+use oss_stock_manager::disk::format::{INDEX_PREFIX, index_file};
 use oss_stock_manager::{
     CoordinationState, DefaultElectionStrategy, DiskPersistedState, Files, MemFiles, PersistError,
     PersistedState,
@@ -14,15 +14,15 @@ use oss_stock_manager::{
 
 use crate::support::{config, node, state, value};
 
-const LIMIT: usize = 1 << 20;
+pub(crate) const LIMIT: usize = 1 << 20;
 
-fn open(files: MemFiles) -> Result<DiskPersistedState<MemFiles>, PersistError> {
+pub(crate) fn open(files: MemFiles) -> Result<DiskPersistedState<MemFiles>, PersistError> {
     DiskPersistedState::open(files, CustomRegistry::empty(), LIMIT, "opensearch", || {
         "fresh-node".into()
     })
 }
 
-fn index(name: &str, uuid: &str, version: i64) -> IndexMetadata {
+pub(crate) fn index(name: &str, uuid: &str, version: i64) -> IndexMetadata {
     IndexMetadata {
         name: name.into(),
         version,
@@ -56,7 +56,7 @@ fn index(name: &str, uuid: &str, version: i64) -> IndexMetadata {
 }
 
 /// A test state at `version` holding `indices`.
-fn with_indices(version: i64, indices: &[IndexMetadata]) -> ClusterState {
+pub(crate) fn with_indices(version: i64, indices: &[IndexMetadata]) -> ClusterState {
     let local = node("n1", true);
     let voters = config(&["n1"]);
     let mut accepted = state(1, version, &local, &voters, &voters, version);
@@ -69,7 +69,7 @@ fn with_indices(version: i64, indices: &[IndexMetadata]) -> ClusterState {
     accepted
 }
 
-fn index_files(files: &MemFiles) -> Vec<String> {
+pub(crate) fn index_files(files: &MemFiles) -> Vec<String> {
     // LIST: files in memory, never the object store.
     files
         .list()
@@ -79,12 +79,16 @@ fn index_files(files: &MemFiles) -> Vec<String> {
         .collect()
 }
 
-/// What a restart keeps: the state less its routing and nodes.
-fn kept(state: &ClusterState) -> ClusterState {
+/// What a restart keeps: the state less its routing and nodes, and its
+/// metadata in the gateway form, without transient settings or hashes.
+pub(crate) fn kept(state: &ClusterState) -> ClusterState {
     let mut kept = empty_state(&state.cluster_name);
     kept.version = state.version;
     kept.state_uuid = state.state_uuid.clone();
+    let hashes = kept.metadata.hashes_of_consistent_settings.clone();
     kept.metadata = state.metadata.clone();
+    kept.metadata.transient_settings = Settings::default();
+    kept.metadata.hashes_of_consistent_settings = hashes;
     kept
 }
 
@@ -94,7 +98,17 @@ fn a_fresh_disk_starts_empty_with_a_new_node_id() {
     assert_eq!(disk.node_id(), "fresh-node");
     assert_eq!(disk.current_term(), 0);
     assert_eq!(disk.last_accepted(), &empty_state("opensearch"));
-    assert_eq!(disk.files().writes(), 0, "opening writes nothing");
+    assert_eq!(disk.files().writes(), 1, "the node id is written at once");
+    let reopened = DiskPersistedState::open(
+        disk.into_files(),
+        CustomRegistry::empty(),
+        LIMIT,
+        "opensearch",
+        || panic!("the node id was kept"),
+    )
+    .expect("reopened");
+    assert_eq!(reopened.node_id(), "fresh-node");
+    assert_eq!(reopened.files().writes(), 1, "reopening writes nothing");
 }
 
 #[test]
@@ -135,21 +149,21 @@ fn only_indices_at_a_new_version_are_written() {
     let b = index("b", "ub", 1);
     disk.set_last_accepted(with_indices(1, &[a.clone(), b.clone()]))
         .expect("first");
-    assert_eq!(disk.files().writes(), 3, "two indices and the manifest");
+    assert_eq!(disk.files().writes(), 4, "two indices and the manifest");
 
     disk.set_last_accepted(with_indices(2, &[a.clone(), b.clone()]))
         .expect("same indices");
-    assert_eq!(disk.files().writes(), 4, "the manifest alone");
+    assert_eq!(disk.files().writes(), 5, "the manifest alone");
 
     let b2 = index("b", "ub", 2);
     disk.set_last_accepted(with_indices(3, &[a.clone(), b2.clone()]))
         .expect("b changed");
     assert_eq!(
         disk.files().writes(),
-        6,
+        7,
         "b at its new version and the manifest"
     );
-    let mut expected = vec![index_file(&a), index_file(&b2)];
+    let mut expected = vec![index_file(&a, 1), index_file(&b2, 1)];
     expected.sort();
     assert_eq!(
         index_files(disk.files()),
@@ -162,7 +176,7 @@ fn only_indices_at_a_new_version_are_written() {
     reopened
         .set_last_accepted(with_indices(4, &[a, b2]))
         .expect("after restart");
-    assert_eq!(reopened.files().writes(), 7);
+    assert_eq!(reopened.files().writes(), 8);
 }
 
 #[test]
@@ -173,7 +187,7 @@ fn a_deleted_index_loses_its_file() {
         .expect("first");
     disk.set_last_accepted(with_indices(2, std::slice::from_ref(&a)))
         .expect("b deleted");
-    assert_eq!(index_files(disk.files()), vec![index_file(&a)]);
+    assert_eq!(index_files(disk.files()), vec![index_file(&a, 1)]);
 }
 
 #[test]
@@ -185,144 +199,110 @@ fn files_a_crash_left_unnamed_are_removed_at_open() {
     let mut files = disk.into_files();
     // The crash wrote b's file and died before the manifest.
     files
-        .write_durable(&index_file(&index("b", "ub", 1)), b"anything")
+        .write_durable(&index_file(&index("b", "ub", 1), 1), b"anything")
         .expect("written");
     let reopened = open(files).expect("reopened");
-    assert_eq!(index_files(reopened.files()), vec![index_file(&a)]);
+    assert_eq!(index_files(reopened.files()), vec![index_file(&a, 1)]);
     assert_eq!(reopened.last_accepted().metadata.indices.len(), 1);
 }
 
 #[test]
-fn a_damaged_file_is_refused() {
+fn the_state_takes_the_cluster_name_it_is_opened_with() {
     let mut disk = open(MemFiles::default()).expect("opened");
-    let a = index("a", "ua", 1);
-    disk.set_last_accepted(with_indices(1, std::slice::from_ref(&a)))
-        .expect("first");
-    let files = disk.into_files();
-
-    for name in [MANIFEST.to_owned(), index_file(&a)] {
-        let mut bytes = files.read(&name).expect("read").expect("present");
-        let middle = bytes.len() / 2;
-        bytes[middle] ^= 0x40;
-        let mut damaged = files.clone();
-        damaged.damage(&name, bytes.clone());
-        assert!(open(damaged).is_err(), "a flipped bit in {name}");
-
-        bytes.truncate(3);
-        let mut torn = files.clone();
-        torn.damage(&name, bytes);
-        assert!(open(torn).is_err(), "a torn {name}");
-    }
-
-    // Another index's intact file under a's name.
-    let b = index("b", "ub", 1);
-    let mut swapped = files.clone();
-    swapped.damage(
-        &index_file(&a),
-        oss_stock_manager::disk::format::write_index(&b, LIMIT).expect("encoded"),
-    );
-    let error = open(swapped).err().expect("refused");
-    assert!(error.message.contains("does not hold"), "{}", error.message);
-
-    let mut missing = files.clone();
-    missing.remove(&index_file(&a)).expect("removed");
-    let error = open(missing).err().expect("refused");
-    assert!(error.message.contains("missing"), "{}", error.message);
+    disk.set_last_accepted(with_indices(1, &[])).expect("state");
+    let reopened = DiskPersistedState::open(
+        disk.into_files(),
+        CustomRegistry::empty(),
+        LIMIT,
+        "renamed",
+        || "n".into(),
+    )
+    .expect("reopened");
+    assert_eq!(reopened.last_accepted().cluster_name, "renamed");
 }
 
 #[test]
-fn an_index_too_large_for_the_limit_is_refused_and_poisons() {
+fn a_new_term_writes_every_index_again_even_at_the_same_version() {
+    let mut disk = open(MemFiles::default()).expect("opened");
+    let a = index("a", "ua", 1);
+    disk.set_last_accepted(with_indices(1, std::slice::from_ref(&a)))
+        .expect("term 1");
+    // A new manager publishes other metadata at the version term 1 used.
+    let mut other = a.clone();
+    other
+        .settings
+        .0
+        .insert("index.other".into(), SettingValue::String("yes".into()));
+    let mut next = with_indices(2, std::slice::from_ref(&other));
+    next.metadata.coordination.term = 2;
+    disk.set_last_accepted(next.clone()).expect("term 2");
+    assert_eq!(index_files(disk.files()), vec![index_file(&other, 2)]);
+
+    let reopened = open(disk.into_files()).expect("reopened");
+    assert_eq!(reopened.last_accepted(), &kept(&next));
+}
+
+#[test]
+fn the_gateway_form_keeps_templates_and_customs_and_drops_api_only_parts() {
+    let registry = customs::registry();
     let mut disk = DiskPersistedState::open(
         MemFiles::default(),
-        CustomRegistry::empty(),
-        64,
+        registry.clone(),
+        LIMIT,
         "opensearch",
         || "n".into(),
     )
     .expect("opened");
-    assert!(
-        disk.set_last_accepted(with_indices(1, &[index("a", "ua", 1)]))
-            .is_err()
+    let mut accepted = with_indices(1, &[index("a", "ua", 1)]);
+    accepted.metadata.transient_settings = Settings(
+        [("t".to_owned(), SettingValue::String("1".into()))]
+            .into_iter()
+            .collect(),
     );
-    assert!(disk.set_current_term(1).is_err(), "poisoned");
-    assert_eq!(disk.current_term(), 0);
-}
-
-/// Files that fail every write while the shared flag is set.
-#[derive(Default, Clone)]
-struct Failing {
-    files: MemFiles,
-    fail: Rc<Cell<bool>>,
-}
-
-impl Files for Failing {
-    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, PersistError> {
-        self.files.read(name)
-    }
-
-    fn write_durable(&mut self, name: &str, bytes: &[u8]) -> Result<(), PersistError> {
-        if self.fail.get() {
-            return Err(PersistError {
-                message: "disk full".into(),
-            });
-        }
-        self.files.write_durable(name, bytes)
-    }
-
-    fn remove(&mut self, name: &str) -> Result<(), PersistError> {
-        self.files.remove(name)
-    }
-
-    fn list(&self) -> Result<Vec<String>, PersistError> {
-        // LIST: files in memory, never the object store.
-        self.files.list()
-    }
-}
-
-fn open_failing(files: Failing) -> DiskPersistedState<Failing> {
-    DiskPersistedState::open(files, CustomRegistry::empty(), LIMIT, "opensearch", || {
-        "n".into()
-    })
-    .expect("opened")
-}
-
-#[test]
-fn a_failed_write_keeps_the_old_values_and_poisons_until_reopened() {
-    let failing = Failing::default();
-    let fail = Rc::clone(&failing.fail);
-    let mut disk = open_failing(failing);
-    disk.set_current_term(1).expect("term");
-    let accepted = with_indices(1, &[index("a", "ua", 1)]);
+    accepted.metadata.hashes_of_consistent_settings = StringMap(GenericValue::Map {
+        tag: 9,
+        entries: vec![("k".into(), GenericValue::String("h".into()))],
+    });
+    accepted.metadata.templates.insert(
+        "t1".into(),
+        IndexTemplateMetadata {
+            name: "t1".into(),
+            order: 3,
+            patterns: vec!["logs-*".into()],
+            settings: Settings::default(),
+            mappings: Map::new(),
+            aliases: Map::new(),
+            version: Some(7),
+        },
+    );
+    let repositories: Box<dyn Custom> = Box::new(Repositories {
+        repositories: vec![Repository {
+            name: "backup".into(),
+            kind: "fs".into(),
+            settings: Settings::default(),
+            generation: 4,
+            pending_generation: 5,
+            crypto: None,
+        }],
+    });
+    accepted
+        .metadata
+        .customs
+        .insert("repositories".into(), repositories);
     disk.set_last_accepted(accepted.clone()).expect("state");
 
-    fail.set(true);
-    assert!(disk.set_current_term(2).is_err());
-    assert_eq!(disk.current_term(), 1);
-    fail.set(false);
-    assert!(
-        disk.set_current_term(2).is_err(),
-        "poisoned after a failure"
-    );
-    assert!(
-        disk.set_last_accepted(with_indices(2, &[index("a", "ua", 2)]))
-            .is_err()
-    );
-    assert_eq!(disk.last_accepted(), &accepted);
+    let files = disk.into_files();
+    let reopened =
+        DiskPersistedState::open(files.clone(), registry, LIMIT, "opensearch", || "n".into())
+            .expect("reopened");
+    let restored = reopened.last_accepted();
+    assert_eq!(restored, &kept(&accepted));
+    assert!(restored.metadata.transient_settings.0.is_empty());
+    assert_eq!(restored.metadata.templates.len(), 1);
+    assert_eq!(restored.metadata.customs.len(), 1);
 
-    let mut disk = open_failing(disk.into_files());
-    assert_eq!(disk.current_term(), 1, "the failed term never reached disk");
-    fail.set(true);
-    assert!(
-        disk.set_last_accepted(with_indices(2, &[index("a", "ua", 2)]))
-            .is_err()
-    );
-    fail.set(false);
-    let disk = open_failing(disk.into_files());
-    assert_eq!(
-        disk.last_accepted(),
-        &kept(&accepted),
-        "the old manifest stands"
-    );
+    let error = open(files).err().expect("a registry without the custom");
+    assert!(error.message.contains("repositories"), "{}", error.message);
 }
 
 #[test]
