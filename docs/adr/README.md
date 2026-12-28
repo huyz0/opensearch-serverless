@@ -180,6 +180,7 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0219](0219-writer-shards-charged-to-a-pool-of-their-own.md) | A writer's open shards are counted in a pool of their own, and reserved before a stock member opens one | Accepted |
 | [0220](0220-an-index-moves-into-another-online-whole-or-by-query.md) | An index moves into another online, whole or by a query, with no Java plugin | Accepted |
 | [0225](0225-a-rust-node-stands-for-stock-cluster-manager.md) | A Rust node stands for stock cluster manager: crate `oss-stock-manager` (layer 4), a local persisted state, a caretaker that wins and abdicates before a full leader | Accepted |
+| [0226](0226-rust-1-101-and-sccache-for-builds.md) | Rust 1.101.0, and sccache for CI (Actions cache, only main writes) and local builds (bootstrap.sh sets the user's rustc wrapper) | Accepted |
 | [0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
 | [0901](0901-quorum-write-log-for-ebs-indices.md) | The quorum write log for EBS indices | Accepted (feature/ebs-mode) |
 | [0902](0902-the-state-role-is-a-raft-group-of-registers.md) | The state role is a Raft group of registers, hand-written sans-IO and held to a simulation | Accepted (feature/ebs-mode) |

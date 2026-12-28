@@ -213,18 +213,15 @@ pub(crate) fn number_end(chunk: &[u8], pos: usize) -> Option<usize> {
 #[inline]
 fn digits(chunk: &[u8], j: usize) -> Option<usize> {
     let rest = chunk.get(j..)?;
-    let mut words = rest.chunks_exact(8);
+    let (words, tail) = rest.as_chunks::<8>();
     let mut seen = 0;
-    for word in words.by_ref() {
-        let mut bytes = [0u8; 8];
-        bytes.copy_from_slice(word);
-        let lanes = non_digit_lanes(u64::from_le_bytes(bytes));
+    for word in words {
+        let lanes = non_digit_lanes(u64::from_le_bytes(*word));
         if lanes != 0 {
             return Some(j + seen + (lanes.trailing_zeros() / 8) as usize);
         }
         seen += 8;
     }
-    let tail = words.remainder();
     Some(j + seen + tail.iter().position(|b| !b.is_ascii_digit())?)
 }
 

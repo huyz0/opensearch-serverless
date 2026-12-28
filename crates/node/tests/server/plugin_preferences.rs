@@ -1,6 +1,6 @@
 //! A real SDK library loaded through node boot, using its granted state API.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oss_blob::Emulator;
@@ -21,8 +21,12 @@ const STATUS_PATH: &str = "/_plugins/_serverless/plugins";
 const KEY: &str = "/_plugins/preferences/layout";
 
 fn library() -> PathBuf {
-    let exe = std::env::current_exe().expect("test executable");
-    let profile = exe.ancestors().nth(2).expect("build profile");
+    // A plain `cargo build` puts the library in the target directory's dev
+    // profile; the test binary's own path depends on Cargo's build layout.
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .parent()
+        .expect("target directory");
+    let profile = target.join("debug");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let result = std::process::Command::new(cargo)
         .args([
@@ -32,7 +36,7 @@ fn library() -> PathBuf {
             "oss-plugin-preferences",
             "--target-dir",
         ])
-        .arg(profile.parent().expect("target directory"))
+        .arg(target)
         .status()
         .expect("cargo runs");
     assert!(result.success(), "the example library builds");

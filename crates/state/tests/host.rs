@@ -190,8 +190,8 @@ fn a_replica_behind_the_log_is_sent_a_snapshot_over_a_real_directory() {
     assert_eq!(h.raft().kv().len(), 60);
     assert!(h.raft().snapshot_index() > 0, "it caught up by snapshot");
     // Everything restarts from the directories.
-    for i in 0..3 {
-        g.hosts[i] = None;
+    for host in &mut g.hosts[..3] {
+        *host = None;
     }
     for i in 0..3 {
         g.start(i);

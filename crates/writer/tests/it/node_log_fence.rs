@@ -36,7 +36,7 @@ fn racing(wins: u32, writer: Writer) -> (Arc<Emulator>, NodeLogStore, Arc<Mutex<
         let fence = buf.get(..4.min(n)) == Some(&FENCE_MAGIC.to_be_bytes()[..]);
         if fence
             && wins
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |w| w.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |w| w.checked_sub(1))
                 .is_ok()
         {
             let (dir, slot) = key.split_at(key.len().saturating_sub(20));

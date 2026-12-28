@@ -7,7 +7,7 @@ name = "oss-torch-worker"
 description = "opensearch-serverless: a worker process that runs one TorchScript model"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.101"
 license = "Apache-2.0"
 publish = false
 

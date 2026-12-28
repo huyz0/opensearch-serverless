@@ -469,11 +469,10 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     };
     // ALLOC: one MAC's bytes, 32 for a well-formed header.
     digits
-        .chunks_exact(2)
-        .map(|pair| match pair {
-            [high, low] => Some((digit(*high)? << 4) | digit(*low)?),
-            _ => None,
-        })
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[high, low]| Some((digit(high)? << 4) | digit(low)?))
         // ALLOC: as above.
         .collect()
 }

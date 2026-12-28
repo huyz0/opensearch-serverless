@@ -56,7 +56,7 @@ impl RangeSource for Holders {
         };
         if self
             .misses
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |m| m.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |m| m.checked_sub(1))
             .is_ok()
         {
             if let Some(f) = self.on_miss.lock().unwrap().take() {

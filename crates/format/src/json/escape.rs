@@ -91,10 +91,9 @@ fn put(dst: &mut [u8], at: usize, b: u8) -> usize {
 /// written. `dst` must hold `text.len().wrapping_add(extra_len(text))` bytes.
 pub(super) fn write(dst: &mut [u8], text: &[u8]) -> usize {
     let mut at = 0usize;
-    let mut words = text.chunks_exact(8);
-    for word in &mut words {
-        let clean = <[u8; 8]>::try_from(word).is_ok_and(|w| !any_special(u64::from_le_bytes(w)));
-        if clean {
+    let (words, tail) = text.as_chunks::<8>();
+    for word in words {
+        if !any_special(u64::from_le_bytes(*word)) {
             dst[at..at.wrapping_add(8)].copy_from_slice(word);
             at = at.wrapping_add(8);
         } else {
@@ -103,7 +102,7 @@ pub(super) fn write(dst: &mut [u8], text: &[u8]) -> usize {
             }
         }
     }
-    for &b in words.remainder() {
+    for &b in tail {
         at = put(dst, at, b);
     }
     at
@@ -114,10 +113,8 @@ pub(super) fn write(dst: &mut [u8], text: &[u8]) -> usize {
 /// string ends.
 pub(super) fn plain_end(bytes: &[u8], from: usize) -> usize {
     let mut at = from.min(bytes.len());
-    let mut words = bytes.get(at..).unwrap_or_default().chunks_exact(8);
-    for word in &mut words {
-        let clean = <[u8; 8]>::try_from(word).is_ok_and(|w| !any_special(u64::from_le_bytes(w)));
-        if !clean {
+    for word in bytes.get(at..).unwrap_or_default().as_chunks::<8>().0 {
+        if any_special(u64::from_le_bytes(*word)) {
             break;
         }
         at = at.wrapping_add(8);

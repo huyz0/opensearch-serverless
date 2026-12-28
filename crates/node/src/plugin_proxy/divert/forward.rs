@@ -33,7 +33,7 @@ impl Forward {
         let max = self.upstream.max_forwards.load(Ordering::Relaxed).max(1);
         let held = self
             .in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < max).then(|| n.saturating_add(1))
             });
         if held.is_err() {

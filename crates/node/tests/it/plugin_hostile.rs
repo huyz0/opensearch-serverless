@@ -183,13 +183,13 @@ fn hanging_process() -> Arc<dyn NativeInstance> {
 
 /// The SDK library, which panics on `panic`.
 fn panicking_library() -> Arc<dyn NativeInstance> {
-    let exe = std::env::current_exe().expect("test exe");
-    let profile = exe
-        .ancestors()
-        .nth(2)
-        .expect("target/<profile>")
+    // A plain `cargo build` puts the fixture in the target directory's dev
+    // profile; the test binary's own path depends on Cargo's build layout.
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .parent()
+        .expect("target dir")
         .to_path_buf();
-    let target = profile.parent().expect("target dir").to_path_buf();
+    let profile = target.join("debug");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = std::process::Command::new(cargo)
         .args(["build", "-p", "oss-plugin-sdk-echo", "--target-dir"])

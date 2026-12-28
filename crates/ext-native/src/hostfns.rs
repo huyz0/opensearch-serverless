@@ -117,7 +117,7 @@ impl HostState {
     fn give_local(&self, size: u64) {
         let _ = self
             .held
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |h| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |h| {
                 Some(h.saturating_sub(size))
             });
     }

@@ -146,12 +146,49 @@ jobs:
       # action's key hashes the crates' manifests and Cargo.lock but not the
       # root manifest, whose [profile] tables change every compiled artifact:
       # without `key`, a profile change hit the old cache exactly, rebuilt the
-      # engine crates in every run, and never saved the new build.
+      # engine crates in every run, and never saved the new build. The key
+      # hashes those tables alone: hashing the whole root manifest made every
+      # new workspace crate a cold build of every dependency (13.7 min for the
+      # test build against 6.7 to 9.6 min warm), since the restore key falls
+      # back only within the same `key`.
+      - name: profile hash
+        id: profile
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        run: |
+          python3 -c 'import hashlib, json, tomllib; p = tomllib.load(open("Cargo.toml", "rb")).get("profile", {}); print("hash=" + hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:16])' >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         with:
-          key: root-${{ hashFiles('Cargo.toml') }}
+          key: profile-${{ steps.profile.outputs.hash }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # rust-cache keeps the dependencies' build but not the workspace crates',
+      # so every run compiled all of them again. sccache keeps each library
+      # compile in the Actions cache by the hash of its inputs: a library none
+      # of whose inputs the change touched comes back from the cache, in the
+      # role-by-role checks and clippy too. Test harnesses, bins and
+      # proc-macros link, so they always compile. As with rust-cache, only
+      # main writes; a PR reads, so PR branches cannot evict it.
+      # Keep these steps after rust-cache: its key hashes the RUST* variables,
+      # and RUSTC_WRAPPER set before it would split main's key from a PR's.
+      # Cargo does not fingerprint the wrapper, so a step may turn it off
+      # without rebuilding the tree.
+      - uses: mozilla-actions/sccache-action@v0.0.9
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        with:
+          version: v0.23.0
+      - name: use sccache
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        run: |
+          {
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "RUSTC_WRAPPER=sccache"
+            # A cache or server error compiles without the cache, never fails.
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+            # The server outlives the long test step, so the stats cover the run.
+            echo "SCCACHE_IDLE_TIMEOUT=0"
+            if [ "$GITHUB_REF" != refs/heads/main ]; then echo "SCCACHE_GHA_RW_MODE=READ_ONLY"; fi
+          } >> "$GITHUB_ENV"
 
       # lucene-rust's build script downloads its data jars (hash-pinned) from
       # Maven Central, which answers 429 to a busy runner pool: keep them.
@@ -211,6 +248,9 @@ jobs:
       # build it: it runs here when the worker, its shared frame file or its fixture changed.
       - name: torch worker (fmt, clippy, tests on libtorch)
         if: github.event_name == 'pull_request' && steps.changes.outputs.text_only == 'false'
+        # Main never runs it, so the cache never holds it: every lookup misses.
+        env:
+          RUSTC_WRAPPER: ""
         run: |
           if grep -qE '^(tools/torch-worker/|crates/ml/src/torch|crates/node/src/ml_route/(torch|local_torch)|crates/node/tests/server/ml_torch|fixtures/ml-torch/)' "$RUNNER_TEMP/changed.txt"; then
             python3 -m pip install --quiet torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
@@ -227,9 +267,15 @@ jobs:
       - if: github.event_name == 'pull_request' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         # In place, on the tree the tests step just built: the runner is
         # thrown away, and a copy of the tree would rebuild every dependency.
+        # A mutant's compiles all miss the cache, so they skip its lookups.
         env:
           MUTANTS_IN_PLACE: "1"
+          RUSTC_WRAPPER: ""
         run: MUTANTS_BASE=origin/${{ github.base_ref }} scripts/mutants.sh --pr
+
+      - name: sccache hits
+        if: always() && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        run: sccache --show-stats || true
 
       # Last, and only when every step above passed: what ci-code-run.py looks
       # for in a text-only run's wake.

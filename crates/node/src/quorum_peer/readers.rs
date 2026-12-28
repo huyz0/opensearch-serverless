@@ -79,7 +79,6 @@ impl QuorumReaders {
     }
 
     /// These readers as the factory a takeover's predecessors take.
-    #[must_use]
     pub fn factory(self) -> PredecessorsFactory {
         // ALLOC: one factory, once a node.
         Box::new(move |writer| Ok(Some(self.of(writer))))

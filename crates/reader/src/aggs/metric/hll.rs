@@ -63,8 +63,8 @@ impl Hll {
                 if rest.len() != count.checked_mul(4)? {
                     return None;
                 }
-                for chunk in rest.chunks_exact(4) {
-                    let encoded = i32::from_be_bytes(chunk.try_into().ok()?);
+                for chunk in rest.as_chunks::<4>().0 {
+                    let encoded = i32::from_be_bytes(*chunk);
                     if encoded == 0 {
                         return None;
                     }

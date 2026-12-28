@@ -143,7 +143,7 @@ impl PackSidecar {
         }
         // ALLOC: one entry an epoch, at most MAX_SIDECAR_EPOCHS (checked above).
         let mut epochs = Vec::with_capacity(count);
-        for chunk in body.chunks_exact(SIDECAR_EPOCH_BYTES) {
+        for chunk in body.as_chunks::<SIDECAR_EPOCH_BYTES>().0 {
             let (head, bitmap) = chunk.split_at(16);
             let number = |from: usize| {
                 head.get(from..from.saturating_add(8))

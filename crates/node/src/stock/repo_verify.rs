@@ -188,7 +188,7 @@ impl Verify {
     fn within_deadline(&self, planned: Planned) -> Verdict {
         let taken = self
             .reads
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 n.checked_add(1).filter(|_| n < MAX_READS)
             });
         if taken.is_err() {
