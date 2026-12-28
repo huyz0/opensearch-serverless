@@ -7,3 +7,6 @@ src/state/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/C
 src/state/publication.rs	port	server/src/main/java/org/opensearch/cluster/coordination/CoordinationState.java@3.10.0	handleClientValue, handlePublishRequest, handlePublishResponse, handleCommit, without the remote cluster state; a changed committed configuration is a rejection
 src/prevote/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PreVoteCollector.java@3.10.0	handlePreVoteRequest and PreVotingRound; node health is the host's; with DiscoveryNode.toString
 src/prevote/wire.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PreVoteRequest.java@3.10.0	with PreVoteResponse.java
+src/disk/mod.rs	port	server/src/main/java/org/opensearch/gateway/GatewayMetaState.java@3.10.0	LucenePersistedState: incremental writes of term, version and metadata, never routing or nodes; one manifest plus one file per index version in place of a Lucene index
+src/disk/format.rs	new		file framing (magic, body, CRC-32) of the manifest and the index files; bodies are the 3.10.0 wire encodings
+src/disk/files.rs	new		the host's durable files, and files in memory for tests

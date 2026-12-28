@@ -4,6 +4,8 @@
 // ARITH: test terms, versions and counters stay far below their types' bounds.
 #![allow(clippy::arithmetic_side_effects)]
 
+/// The persisted state on disk: restarts, incremental writes, damage.
+mod disk;
 /// Failed writes and other edges the Java tests miss.
 mod edges;
 /// Pre-voting: the answer and the round.

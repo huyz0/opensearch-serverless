@@ -8,3 +8,10 @@
 - AC-4: crates/stock-manager/tests/it/prevote.rs (`answers_while_a_candidate`, `refuses_others_while_following_a_leader_but_answers_the_leader`, `the_only_node_starts_an_election_on_its_own_answer`, `another_node_can_be_the_quorum_and_silence_is_none`, `fresher_answers_are_ignored_older_terms_count`, `a_closed_round_starts_nothing`, `an_ineligible_answer_never_makes_a_quorum`, `the_local_response_is_read_at_every_answer`).
 - AC-5: `scripts/check-layering.py` ok (in tree-checks); coverage above.
 - AC-6: `a_failed_write_answers_nothing_and_moves_nothing`, `a_bootstrap_state_must_be_a_bootstrap_state` in crates/stock-manager/tests/it/edges.rs.
+
+## Slice 2
+
+2026-12-28, on the branch of its PR. `cargo test -p oss-stock-manager`: 50 passed. `cargo llvm-cov -p oss-stock-manager`: 95.6% of lines, 99.4% of regions (`disk/mod.rs` 98.9% of lines). `scripts/tree-checks.sh`: exit 0.
+
+- AC-7: `a_fresh_disk_starts_empty_with_a_new_node_id`, `term_and_state_survive_a_restart_and_the_node_id_is_kept`, `a_term_change_rewrites_the_manifest_alone`, `only_indices_at_a_new_version_are_written`, `a_deleted_index_loses_its_file`, `files_a_crash_left_unnamed_are_removed_at_open` in crates/stock-manager/tests/it/disk.rs.
+- AC-8: `a_damaged_file_is_refused`, `an_index_too_large_for_the_limit_is_refused_and_poisons`, `a_failed_write_keeps_the_old_values_and_poisons_until_reopened`, `coordination_runs_over_the_disk_and_a_restart_keeps_its_vote` in crates/stock-manager/tests/it/disk.rs.

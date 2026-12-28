@@ -12,6 +12,7 @@ repository.workspace = true
 oss-stock-cluster-state = { workspace = true }
 oss-stock-coordination = { workspace = true }
 oss-transport = { workspace = true }
+crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
