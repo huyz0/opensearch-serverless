@@ -8,16 +8,19 @@
 mod deletion_policy;
 mod error;
 mod flush;
+mod history;
 mod open;
 mod ops;
+mod recovering;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use oss_shard_engine::Shard;
 
-pub use deletion_policy::CombinedDeletionPolicy;
+pub use deletion_policy::{CombinedDeletionPolicy, find_safe_commit};
 pub use error::EngineError;
+pub use history::HeldCommit;
 pub use open::Clock;
 pub use ops::Replicated;
 
@@ -45,6 +48,9 @@ pub struct LocalShard<'d> {
     dirty: bool,
     /// Why the shard failed, once it has.
     failed: Option<String>,
+    /// Translog operations kept for recovery sources: from each sequence
+    /// number, how many holds.
+    history_holds: std::collections::BTreeMap<i64, usize>,
 }
 
 impl std::fmt::Debug for LocalShard<'_> {

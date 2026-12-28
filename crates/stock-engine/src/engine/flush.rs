@@ -80,10 +80,21 @@ impl LocalShard<'_> {
             return Err(self.fail(EngineError::Engine(e)));
         }
         let safe = self.policy.safe_local_checkpoint();
+        // A recovery's history hold keeps the translog below the safe
+        // commit; the translog's checkpoint never goes backwards.
+        let current = self
+            .translog
+            .deletion_policy()
+            .local_checkpoint_of_safe_commit();
+        let keep = if self.history_holds.is_empty() {
+            safe
+        } else {
+            self.trim_checkpoint(safe).max(current)
+        };
         let trimmed = self
             .translog
             .deletion_policy()
-            .set_local_checkpoint_of_safe_commit(safe)
+            .set_local_checkpoint_of_safe_commit(keep)
             .and_then(|()| self.translog.trim_unreferenced_readers());
         trimmed.map_err(|e| self.fail(e.into()))
     }

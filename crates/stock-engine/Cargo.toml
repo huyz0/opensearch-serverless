@@ -12,6 +12,7 @@ repository.workspace = true
 oss-transport = { workspace = true }
 oss-doc = { workspace = true }
 oss-shard-engine = { workspace = true }
+oss-stock-wire = { workspace = true }
 lucene-index = { workspace = true }
 lucene-store = { workspace = true }
 # Exact pin, as oss-blob's.

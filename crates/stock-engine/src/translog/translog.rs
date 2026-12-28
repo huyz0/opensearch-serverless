@@ -87,6 +87,32 @@ impl Translog {
         Ok(())
     }
 
+    /// Removes the translog `disk` holds, if any, before
+    /// [`Translog::create_empty`] makes a new one there (`IOUtils.rm` of the
+    /// translog directory in `createEmptyTranslog`): every generation the
+    /// checkpoint names, then the checkpoint, so a crash part way leaves
+    /// either the old translog's checkpoint or none. The first generation's
+    /// files go too, which the new translog creates again.
+    ///
+    /// # Errors
+    ///
+    /// [`TranslogError::Io`] when the disk fails; a damaged checkpoint.
+    pub fn remove(disk: &dyn TranslogDisk) -> Result<(), TranslogError> {
+        if disk.exists(CHECKPOINT_FILE_NAME)? {
+            let checkpoint = super::recovery::read_checkpoint(disk)?;
+            let first = checkpoint.min_translog_generation.max(1);
+            for generation in first..=checkpoint.generation {
+                disk.remove(&super::generation_file_name(generation))?;
+                disk.remove(&super::checkpoint_file_name(generation))?;
+            }
+            disk.remove(CHECKPOINT_FILE_NAME)?;
+        }
+        disk.remove(&super::generation_file_name(1))?;
+        disk.remove(&super::checkpoint_file_name(1))?;
+        disk.sync_dir()?;
+        Ok(())
+    }
+
     /// `LocalTranslog`'s constructor: recovers every generation from the
     /// checkpoint's minimum to its generation, then opens the next one,
     /// written in `primary_term`.

@@ -29,6 +29,9 @@ pub enum EngineError {
     /// The shard failed earlier, with this reason, and runs nothing more:
     /// Lucene may hold an operation no translog has (`ensureOpen`).
     Failed(String),
+    /// A peer recovery step out of order or out of bounds; the recovery
+    /// fails, the shard's files are left as they were.
+    Recovery(String),
 }
 
 impl std::fmt::Display for EngineError {
@@ -45,6 +48,7 @@ impl std::fmt::Display for EngineError {
                 )
             }
             EngineError::Failed(e) => write!(f, "the shard failed: {e}"),
+            EngineError::Recovery(e) => write!(f, "recovery: {e}"),
         }
     }
 }

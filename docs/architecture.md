@@ -108,6 +108,7 @@ graph TD
     oss-stock-coordination --> oss-transport
     oss-stock-engine --> oss-doc
     oss-stock-engine --> oss-shard-engine
+    oss-stock-engine --> oss-stock-wire
     oss-stock-engine --> oss-transport
     oss-stock-manager --> oss-stock-cluster-state
     oss-stock-manager --> oss-stock-coordination
