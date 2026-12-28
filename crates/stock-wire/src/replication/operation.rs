@@ -232,8 +232,11 @@ impl Operation {
                 .checked_sub(4)
                 .ok_or(Error::malformed(WHAT, "operation size must be at least 4"))?;
             let body = input.take(body_len, WHAT)?;
-            // `take` gives exactly 4 bytes.
-            let stored = u32::from_be_bytes(input.take(4, WHAT)?.try_into().unwrap_or_default());
+            let sum: [u8; 4] = input
+                .take(4, WHAT)?
+                .try_into()
+                .map_err(|_| Error::malformed(WHAT, "checksum"))?;
+            let stored = u32::from_be_bytes(sum);
             if crc32fast::hash(body) != stored {
                 return Err(Error::malformed(WHAT, "checksum verification failed"));
             }
@@ -256,9 +259,11 @@ impl Operation {
         let count = i32::try_from(operations.len())
             .map_err(|_| Error::malformed(WHAT, "too many operations"))?;
         out.int(count)?;
+        // ALLOC: the largest operation's bytes, reused for each, as Java's
+        // `out.reset()`; an operation is at most MAX_BODY.
+        let mut body = Vec::new();
         for operation in operations {
-            // ALLOC: one operation's bytes, which the output then copies.
-            let mut body = Vec::new();
+            body.clear();
             operation.write(&mut Output::new(&mut body, MAX_BODY))?;
             let size = i32::try_from(body.len().saturating_add(4))
                 .map_err(|_| Error::malformed(WHAT, "operation past 2 GiB"))?;

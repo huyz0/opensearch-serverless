@@ -81,7 +81,7 @@ pub struct GlobalCheckpointSyncRequest {
 }
 
 impl GlobalCheckpointSyncRequest {
-    /// `Request(StreamInput)`.
+    /// `Request(StreamInput)`; bytes may follow (see [`read_bare`]).
     ///
     /// # Errors
     ///
@@ -115,7 +115,7 @@ pub struct RetentionLeaseSyncRequest {
 }
 
 impl RetentionLeaseSyncRequest {
-    /// `Request(StreamInput)`.
+    /// `Request(StreamInput)`; bytes may follow (see [`read_bare`]).
     ///
     /// # Errors
     ///
@@ -151,7 +151,7 @@ pub struct RetentionLeaseBackgroundSyncRequest {
 }
 
 impl RetentionLeaseBackgroundSyncRequest {
-    /// `Request(StreamInput)`.
+    /// `Request(StreamInput)`; bytes may follow (see [`read_bare`]).
     ///
     /// # Errors
     ///
@@ -192,7 +192,8 @@ pub struct ResyncReplicationRequest {
 }
 
 impl ResyncReplicationRequest {
-    /// `ResyncReplicationRequest(StreamInput)`.
+    /// `ResyncReplicationRequest(StreamInput)`; bytes may follow (see
+    /// [`read_bare`]).
     ///
     /// # Errors
     ///
@@ -250,6 +251,22 @@ impl ReplicationResponse {
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), Error> {
         self.shard_info.write(out)
     }
+}
+
+/// A request sent on its own (the reroute action, without `[p]` or `[r]`),
+/// read whole. The requests' own `read`s leave the end to the caller,
+/// since the replica phase puts checkpoints after them.
+///
+/// # Errors
+///
+/// As `read_request`; bytes left over.
+pub fn read_bare<R>(
+    input: &mut Input<'_>,
+    read_request: impl FnOnce(&mut Input<'_>) -> Result<R, Error>,
+) -> Result<R, Error> {
+    let request = read_request(input)?;
+    input.finish(WHAT)?;
+    Ok(request)
 }
 
 /// A request wrapped for its primary (`replica` false) or replica phase,

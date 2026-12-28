@@ -18,9 +18,9 @@ use oss_stock_wire::recovery::{
     TranslogOperationsRequest, TranslogOperationsResponse,
 };
 use oss_stock_wire::replication::{
-    DeleteOp, GlobalCheckpointSyncRequest, IndexOp, NoOp, Operation, ReplicationResponse,
-    ResyncReplicationRequest, RetentionLeaseBackgroundSyncRequest, RetentionLeaseSyncRequest,
-    RetentionLeases, read_concrete,
+    self as replication, DeleteOp, GlobalCheckpointSyncRequest, IndexOp, NoOp, Operation,
+    ReplicationResponse, ResyncReplicationRequest, RetentionLeaseBackgroundSyncRequest,
+    RetentionLeaseSyncRequest, RetentionLeases, read_bare, read_concrete,
 };
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_transport::stream::{Input, Output, TaskId};
@@ -76,24 +76,20 @@ fn round_trip(kind: &str, bytes: &[u8]) -> Result<(), Error> {
         "handoff" => HandoffPrimaryContextRequest::read(&mut input, RawRouting::read)?
             .write(&mut out, RawRouting::write)?,
         "checkpoint_sync" => {
-            GlobalCheckpointSyncRequest::read(&mut input)?.write(&mut out)?;
-            input.finish("a checkpoint sync")?;
+            read_bare(&mut input, GlobalCheckpointSyncRequest::read)?.write(&mut out)?;
         }
         "checkpoint_sync_replica" => {
             read_concrete(&mut input, true, GlobalCheckpointSyncRequest::read)?
                 .write(&mut out, GlobalCheckpointSyncRequest::write)?;
         }
         "lease_sync" => {
-            RetentionLeaseSyncRequest::read(&mut input)?.write(&mut out)?;
-            input.finish("a lease sync")?;
+            read_bare(&mut input, RetentionLeaseSyncRequest::read)?.write(&mut out)?;
         }
         "lease_background_sync" => {
-            RetentionLeaseBackgroundSyncRequest::read(&mut input)?.write(&mut out)?;
-            input.finish("a lease sync")?;
+            read_bare(&mut input, RetentionLeaseBackgroundSyncRequest::read)?.write(&mut out)?;
         }
         "resync" => {
-            ResyncReplicationRequest::read(&mut input)?.write(&mut out)?;
-            input.finish("a resync")?;
+            read_bare(&mut input, ResyncReplicationRequest::read)?.write(&mut out)?;
         }
         "resync_replica" => read_concrete(&mut input, true, ResyncReplicationRequest::read)?
             .write(&mut out, ResyncReplicationRequest::write)?,
@@ -452,4 +448,24 @@ fn recovery_actions_outside_the_port_are_refused_by_name() {
         recovery::action(segrep).unwrap_err(),
         Error::unsupported("a recovery action", segrep)
     );
+}
+
+#[test]
+fn sync_actions_outside_the_port_are_refused_by_name() {
+    for action in replication::actions::ALL {
+        assert_eq!(replication::action(action).unwrap(), action);
+    }
+    assert_eq!(
+        replication::action("indices:admin/seq_no/global_checkpoint_sync[p]").unwrap(),
+        replication::actions::GLOBAL_CHECKPOINT_SYNC_PRIMARY
+    );
+    let other = "indices:admin/seq_no/add_retention_lease";
+    assert_eq!(
+        replication::action(other).unwrap_err(),
+        Error::unsupported("a replicated sync action", other)
+    );
+    // A request read on its own with bytes after it is refused.
+    let mut bytes = row("checkpoint_sync", "plain");
+    bytes.push(0);
+    assert!(read_bare(&mut Input::new(&bytes), GlobalCheckpointSyncRequest::read).is_err());
 }
