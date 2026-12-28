@@ -23,7 +23,7 @@ No switch: it only serves what was refused.
 
 ## Test plan
 
-`crates/reader/src/fetch/highlight_parse_tests.rs` (AC-3), `crates/node/tests/server/boot_highlight_query.rs` (AC-1 to AC-3 end to end).
+`crates/search/src/fetch/highlight_parse_tests.rs` (AC-3), `crates/node/tests/server/boot_highlight_query.rs` (AC-1 to AC-3 end to end).
 
 ## S3 request budget
 

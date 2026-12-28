@@ -1,19 +1,18 @@
-//! Shards for unit tests: a testkit index opened from memory, as a shard of
-//! a kind whose files are in a `ByteBuffersDirectory` and whose index
-//! metadata is a plain map. The search code runs over it as over a shard
-//! read from the bucket (`kind_tests` holds the two to the same answers).
+//! A testkit index opened from memory, as a shard of a kind whose files are
+//! in a `ByteBuffersDirectory` and whose index metadata is a plain map, for
+//! `kind_tests` to hold against a shard read from the bucket. oss-search's
+//! unit tests open their shards the same way.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::{ByteBuffersDirectory, DataOutput, Directory};
-use oss_testkit::index::{Spec, lucene_files, mapping};
+use oss_search::custom_analysis::Defined;
+use oss_search::kind::{IndexInfo, SearchShard, ShardKind, apply_query_cache};
+use oss_search::shared_mapping::SharedMapping;
+use oss_testkit::index::{Spec, lucene_files};
 use oss_types::settings::Source;
-
-use crate::custom_analysis::Defined;
-use crate::kind::{IndexInfo, SearchShard, ShardKind, apply_query_cache};
-use crate::shared_mapping::SharedMapping;
 
 /// Index metadata kept in memory.
 #[derive(Clone)]
@@ -60,11 +59,6 @@ impl ShardKind for Memory {
 
 /// A shard a unit test searches.
 pub(crate) type TestShard = SearchShard<Memory>;
-
-/// Shard 0 of `spec`'s index, with its mapping and no settings.
-pub(crate) fn open(spec: &Spec) -> TestShard {
-    open_with(spec, &mapping(spec), &[])
-}
 
 /// Shard 0 of `spec`'s index with the mapping `mapping_json` and the index
 /// settings `settings`.

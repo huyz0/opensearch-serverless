@@ -8,7 +8,7 @@ Parity task R10.4 (hit features), first part; invariant I-13 (REST matches OpenS
 
 `oss-reader` serves the search body's `_source` and `track_total_hits`, ported at OpenSearch 3.10.0 from these Java sources:
 
-- `_source`: `FetchSourceContext.fromXContent`, and `XContentMapValues.filter` with both its set-based and its automaton filters (`crates/reader/src/fetch/source_filter.rs`).
+- `_source`: `FetchSourceContext.fromXContent`, and `XContentMapValues.filter` with both its set-based and its automaton filters (`crates/search/src/fetch/source_filter.rs`).
 - `track_total_hits`: `SearchSourceBuilder.parseXContent` and `SearchPhaseController.TopDocsStats` (`dsl/source.rs`, `search.rs`, `response.rs`).
 
 `_source` behaves as follows:

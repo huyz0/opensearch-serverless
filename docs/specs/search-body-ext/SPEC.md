@@ -25,4 +25,4 @@ None: a refusal becomes an answer, and a search without the key writes as before
 
 ## Tests
 
-`crates/reader/src/dsl/source_tests.rs` and `crates/node/tests/it/search_body_keys.rs` through HTTP. Derived from the Java at `fae98a3`; no stock recording exists, so provisional.
+`crates/search/src/dsl/source_tests.rs` and `crates/node/tests/it/search_body_keys.rs` through HTTP. Derived from the Java at `fae98a3`; no stock recording exists, so provisional.

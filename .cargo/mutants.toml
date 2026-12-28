@@ -187,7 +187,7 @@ exclude_re = [
     # Opening the points for a numeric sort only lets the engine skip
     # non-competitive documents: a sort reads its values from doc values
     # either way, and gives the same hits.
-    "crates/reader/src/search.rs:.*replace \\|\\| with && in search",
+    "crates/search/src/search.rs:.*replace \\|\\| with && in search",
     # The lookup's error text only carries the engine's message into a
     # refusal; a segment that fails to read cannot be built in a test.
     "crates/shard-engine/src/lookup.rs:\\d+:\\d+: replace fail -> String with",
@@ -200,29 +200,29 @@ exclude_re = [
     # is `0 + count * (m - 0) / count`, which is +0.0 for a zero), so a tie
     # with the smallest or largest value stores the same bits, and `m - 0.0`
     # and `m + 0.0` agree on every other mean.
-    "crates/reader/src/aggs/metric/tdigest.rs:.*replace < with <= in Digest::add_weighted",
-    "crates/reader/src/aggs/metric/tdigest.rs:.*replace > with >= in Digest::add_weighted",
-    "crates/reader/src/aggs/metric/tdigest.rs:.*replace - with \\+ in Digest::add_digest",
+    "crates/search/src/aggs/metric/tdigest.rs:.*replace < with <= in Digest::add_weighted",
+    "crates/search/src/aggs/metric/tdigest.rs:.*replace > with >= in Digest::add_weighted",
+    "crates/search/src/aggs/metric/tdigest.rs:.*replace - with \\+ in Digest::add_digest",
     # A buffer of exactly the length a merge needs is resized to that length.
-    "crates/reader/src/aggs/metric/tdigest.rs:.*replace < with <= in Digest::merge",
+    "crates/search/src/aggs/metric/tdigest.rs:.*replace < with <= in Digest::merge",
     # The merge's first and last centroids keep a limit of zero by their own
     # quantile (q0 is 0 for the second value, q2 is 1 for the last), so with
     # whole weights the explicit Java check changes nothing; it is kept as
     # Java has it.
-    "crates/reader/src/aggs/metric/tdigest.rs:.*replace \\|\\| with && in Digest::merge",
+    "crates/search/src/aggs/metric/tdigest.rs:.*replace \\|\\| with && in Digest::merge",
     # A merge only runs with a positive total, so `>` and `>=` agree.
-    "crates/reader/src/aggs/metric/tdigest.rs:.*replace > with >= in Digest::merge",
+    "crates/search/src/aggs/metric/tdigest.rs:.*replace > with >= in Digest::merge",
     # In `quantile`, a first or last weight of exactly 1 needs an index below
     # 0.5 (or within 0.5 of the total), which the earlier returns exclude, and
     # the interpolation is continuous where the branches meet: the two sides
     # of `<`/`<=` and `>`/`>=` answer the same bits at the boundary index.
-    "crates/reader/src/aggs/metric/tdigest.rs:275:15: replace > with >=",
-    "crates/reader/src/aggs/metric/tdigest.rs:275:30: replace < with <=",
-    "crates/reader/src/aggs/metric/tdigest.rs:283:15: replace > with >=",
-    "crates/reader/src/aggs/metric/tdigest.rs:290:35: replace > with >=",
+    "crates/search/src/aggs/metric/tdigest.rs:275:15: replace > with >=",
+    "crates/search/src/aggs/metric/tdigest.rs:275:30: replace < with <=",
+    "crates/search/src/aggs/metric/tdigest.rs:283:15: replace > with >=",
+    "crates/search/src/aggs/metric/tdigest.rs:290:35: replace > with >=",
     # `drop_below`'s early return only skips building the keep flags: a
     # shard with no bucket under the minimum drops nothing either way.
-    "crates/reader/src/aggs/bucket/terms.rs:.*replace \\|\\| with && in drop_below",
+    "crates/search/src/aggs/bucket/terms.rs:.*replace \\|\\| with && in drop_below",
     # A \u escape's value joins four hex digits over a nibble below 16:
     # disjoint bits, where `|` and `^` give the same number.
     "crates/chunkjson/src/string.rs:.*replace \\| with \\^ in Tokenizer::lex_string",
@@ -265,10 +265,10 @@ exclude_re = [
     # Opening the points a search did not need only reads them: a shard holds
     # its segment blobs whole, so no request, result or score differs (measured
     # on the emulator: 0 requests either way).
-    "crates/reader/src/search_ltr.rs:.*replace Built::has_points -> bool with true",
+    "crates/search/src/search_ltr.rs:.*replace Built::has_points -> bool with true",
     # Opening the points a search did not need only reads them (see
     # `Built::has_points` above); the same holds for the log's.
-    "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    "crates/search/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
     # Whether the `userfaultfd` pager supports a page size is a property of the host
     # (kernel, permissions), not of the code under test: a test cannot make a
     # host that has no pager support one, so the answer is not testable here.
@@ -276,40 +276,40 @@ exclude_re = [
     # `string_chunk` sets the size of the pieces a long string is read in; the
     # strings parsed are the same at any size, only the buffer a piece needs
     # differs.
-    "crates/reader/src/dsl/source.rs:.*delete field string_chunk from struct Limits expression in tokenizer",
+    "crates/search/src/dsl/source.rs:.*delete field string_chunk from struct Limits expression in tokenizer",
     # The same for a rescore plan's points.
-    "crates/reader/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
+    "crates/search/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
     # A sort over numbers sorts from doc values; the points only decide whether a
     # shard opens them, so no hit or order differs (an index of numbers sorted
     # with the points left shut gives the same order).
-    "crates/reader/src/search_sort.rs:.*replace reads_points -> bool with false",
+    "crates/search/src/search_sort.rs:.*replace reads_points -> bool with false",
     # The arm for an `Int` sort type is not reached by a field under a nested
     # object: an `integer` mapped there still gave the long sort (the mutant
     # survived with one), so deleting the arm changes no sort.
-    "crates/reader/src/search_sort_nested.rs:.*delete match arm \\(_, SortType::Int\\) in nested_field_sort",
+    "crates/search/src/search_sort_nested.rs:.*delete match arm \\(_, SortType::Int\\) in nested_field_sort",
     # The list only names the fields whose norms are loaded; a name listed
     # twice loads the same field's norms, so no hit's score differs and no
     # test can tell the two lists apart.
-    "crates/reader/src/search_rescore.rs:139:20: delete ! in Plan::apply",
+    "crates/search/src/search_rescore.rs:139:20: delete ! in Plan::apply",
     # The norms a logged text feature reads: with the list of scored fields
     # emptied, replaced by a name no field has, or never filled, a logged BM25
     # score is the same to the last digit (measured: 1.6812863 either way,
     # over documents of one length), so no test can tell them apart.
-    "crates/reader/src/search_ltr_log.rs:.*replace Plan::scored_fields -> Vec<String> with .*",
-    "crates/reader/src/search_ltr_log.rs:200:20: delete ! in Plan::scored_fields",
+    "crates/search/src/search_ltr_log.rs:.*replace Plan::scored_fields -> Vec<String> with .*",
+    "crates/search/src/search_ltr_log.rs:200:20: delete ! in Plan::scored_fields",
     # The inner queries a test can build over the nested index score keyword
     # fields, which carry no norms, so the list of fields whose norms are read
     # changes nothing a search returns.
-    "crates/reader/src/search_inner_hits.rs:.*replace norm_fields -> Vec<String> with .*",
+    "crates/search/src/search_inner_hits.rs:.*replace norm_fields -> Vec<String> with .*",
     # `signum` is only ever compared with zero, and only for a value with a
     # decimal part, which is never zero: any function that returns a number
     # of the value's sign gives the same bounds.
-    "crates/reader/src/numbers.rs:.*in signum",
-    "crates/reader/src/numbers.rs:(130|140|162|172):67:",
+    "crates/search/src/numbers.rs:.*in signum",
+    "crates/search/src/numbers.rs:(130|140|162|172):67:",
     # The checks before the parse in `java_double` only refuse text the parse
     # below refuses with the same message, apart from `inf`, `infinity` and
     # `nan` in any case, which hold no digit and no character of the set.
-    "crates/reader/src/numbers.rs:(26|29):9: replace && with \\|\\| in java_double",
+    "crates/search/src/numbers.rs:(26|29):9: replace && with \\|\\| in java_double",
     # `buf.len > manifest_bytes.len()` only picks the error over a silent
     # `truncate`; a library claiming a longer manifest than its buffer is not
     # something the fixture can be made to do without a second library, and
@@ -320,10 +320,10 @@ exclude_re = [
     # one, and the haversine distances of the two are equal to the last digit
     # (measured on a lat 91 origin), so wrapping a coerced origin changes no
     # sort value.
-    "crates/reader/src/search_sort_geo.rs:85:24: replace == with != in geo_sort",
+    "crates/search/src/search_sort_geo.rs:85:24: replace == with != in geo_sort",
     # The tokens left when `parse` reaches this arm are values: an end of
     # array cannot occur at an object's level, so the guard always holds.
-    "crates/reader/src/dsl/sort_geo.rs:.*replace match guard k.is_value\\(\\) with true in parse",
+    "crates/search/src/dsl/sort_geo.rs:.*replace match guard k.is_value\\(\\) with true in parse",
     # `emit` only writes the finished line to standard error, which a test
     # cannot read back; the line it writes is built by `build_line`, tested.
     "crates/obs/src/log.rs:.*replace emit with \\(\\)",

@@ -6,7 +6,7 @@ Parity task R10.4 (hit features), second part; invariant I-13 (REST matches Open
 
 ## Change
 
-`oss-reader` serves the search body's `search_after`: a sorted page starts after the document whose sort values the request gives. It is ported at OpenSearch 3.10.0 from `SearchAfterBuilder.fromXContent`, `buildFieldDoc` and `convertValueFromSortType`, and from the checks `SearchService.parseSource` makes first (`crates/reader/src/dsl/search_after.rs`, wired in `dsl/source.rs` and `search.rs`).
+`oss-reader` serves the search body's `search_after`: a sorted page starts after the document whose sort values the request gives. It is ported at OpenSearch 3.10.0 from `SearchAfterBuilder.fromXContent`, `buildFieldDoc` and `convertValueFromSortType`, and from the checks `SearchService.parseSource` makes first (`crates/search/src/dsl/search_after.rs`, wired in `dsl/source.rs` and `search.rs`).
 
 - Values are read as Jackson types them: an int, a long, a double, a big integer kept as its text, a string, a boolean or null.
 - Each value converts to its sort key's type as Java converts it:

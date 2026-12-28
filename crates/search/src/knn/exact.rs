@@ -334,9 +334,11 @@ mod tests {
         use oss_doc::document;
         use oss_doc::lucene::{Indexer, Meta};
         use oss_doc::mapping::Mapping;
-        use oss_format::WalRecord;
 
-        use crate::overlay::{Masks, build_ready_for_index, combine, find_copies};
+        use crate::overlay::{
+            Masks, Overlay, candidate_ids, combine, find_copies, local_checkpoint,
+        };
+        use crate::test_write::Write;
 
         const MAPPING: &str =
             r#"{"properties":{"v":{"type":"knn_vector","dimension":2,"doc_values":true}}}"#;
@@ -378,11 +380,22 @@ mod tests {
         let commit = DirectoryReader::open(&dir).unwrap();
 
         let records = [
-            WalRecord::index("replace".to_owned(), r#"{"v":[3,0]}"#.to_owned(), 4, 1, 2),
-            WalRecord::deletion("delete".to_owned(), 5, 1, 2),
+            Write::index("replace", r#"{"v":[3,0]}"#, 4, 1, 2),
+            Write::deletion("delete", 5, 1, 2),
         ];
-        let ready = build_ready_for_index(&commit, MAPPING, &records, 4 << 20, &[], false).unwrap();
-        let overlay = ready.overlay();
+        let checkpoint = local_checkpoint(&commit);
+        let ids = candidate_ids(&records, checkpoint).unwrap();
+        let found = find_copies(&commit, &ids).unwrap();
+        let overlay = Overlay::build_over_for_index(
+            &mapping,
+            &records,
+            checkpoint,
+            4 << 20,
+            &found,
+            &[],
+            (false, None),
+        )
+        .unwrap();
         let copies = find_copies(&commit, overlay.ids()).unwrap();
         let masks = Masks::new(&commit, overlay.hidden(&copies));
         let committed = commit.open_segments().unwrap();

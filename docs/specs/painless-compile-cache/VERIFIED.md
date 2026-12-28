@@ -2,7 +2,7 @@
 
 Run on 2026-11-27 (Linux cloud container, debug build, emulator store, 2 cores; provisional). The cache tests and the node pool test were written before the module and failed to compile; the `encode` test was written after the wiring and was not seen red.
 
-- AC-1: `a_repeated_key_is_computed_once` and `a_cached_blob_is_the_blob_and_no_input_is_missed` (crates/reader/src/painless_cache_tests.rs).
+- AC-1: `a_repeated_key_is_computed_once` and `a_cached_blob_is_the_blob_and_no_input_is_missed` (crates/search/src/painless_cache_tests.rs).
 - AC-2: `another_key_gets_its_own_value` and `a_cached_blob_is_the_blob_and_no_input_is_missed` (a changed param, field kind and context each give their own blob).
 - AC-3: `the_oldest_entry_leaves_at_the_entry_bound` and `charged_bytes_never_pass_the_budget_and_a_value_over_it_is_not_kept`.
 - AC-4: `the_cache_is_paid_for_by_the_pool_and_only_with_the_switch_on` (crates/node/tests/painless_cache_pool.rs: 4,194,304 bytes held from the query-execution pool, a 1 MiB pool leaves the cache off and the search is 200) and `removing_the_cache_drops_what_paid_for_it`.

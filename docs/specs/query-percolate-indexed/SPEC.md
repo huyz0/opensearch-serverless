@@ -32,7 +32,7 @@ The port reads it the way a `terms` lookup reads its document ([query-terms-look
 
 ## Test plan
 
-- `crates/reader/src/dsl/queries/percolate_indexed_tests.rs`: the parse over a counting host, for AC-1 to AC-3.
+- `crates/search/src/dsl/queries/percolate_indexed_tests.rs`: the parse over a counting host, for AC-1 to AC-3.
 - `crates/node/tests/percolate_indexed.rs`: through REST, a real writer and the node's get, for AC-1 and AC-2.
 - `crates/node/tests/it/search_terms_lookup.rs`: a node with the security plugin and a counting document source, for AC-4.
 

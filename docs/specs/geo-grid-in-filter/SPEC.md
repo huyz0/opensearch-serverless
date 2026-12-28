@@ -22,7 +22,7 @@ A map visualization in OpenSearch Dashboards wraps its grid in a `filter` on the
 
 ## Test plan
 
-`crates/reader/src/aggs/bucket/geo_grid_filter_tests.rs`, on a real index of four segments.
+`crates/search/src/aggs/bucket/geo_grid_filter_tests.rs`, on a real index of four segments.
 
 ## S3 request budget
 

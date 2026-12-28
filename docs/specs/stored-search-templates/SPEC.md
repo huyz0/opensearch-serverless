@@ -26,7 +26,7 @@ Not here: a stored script whose `source` was an object (the script routes store 
 
 ## Test plan
 
-Unit: the request records which of `id` and `source` came last (`crates/reader/src/template/tests.rs`). Integration: `crates/node/tests/server/stored_search_template.rs` over a stored-script set and an index, each criterion; the budget rows through `oss_testkit::budget`.
+Unit: the request records which of `id` and `source` came last (`crates/search/src/template/tests.rs`). Integration: `crates/node/tests/server/stored_search_template.rs` over a stored-script set and an index, each criterion; the budget rows through `oss_testkit::budget`.
 
 ## S3 request budget
 

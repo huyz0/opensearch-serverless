@@ -2321,23 +2321,13 @@ dependencies = [
 name = "oss-reader"
 version = "0.1.0"
 dependencies = [
- "blake2",
- "h3o",
  "lucene-aggs",
  "lucene-analysis",
  "lucene-codecs",
- "lucene-engine",
- "lucene-expressions",
- "lucene-highlighter",
  "lucene-index",
- "lucene-ivf",
- "lucene-painless",
- "lucene-queryparser",
  "lucene-search",
  "lucene-store",
- "lucene-suggest",
  "lucene-util",
- "lucene-vector-quant",
  "oss-blob",
  "oss-cluster",
  "oss-doc",
@@ -2345,12 +2335,9 @@ dependencies = [
  "oss-format",
  "oss-mem",
  "oss-rest",
+ "oss-search",
  "oss-testkit",
  "oss-types",
- "regex",
- "self_cell",
- "sha2 0.11.1",
- "smallvec",
  "ureq",
 ]
 
@@ -2377,6 +2364,40 @@ dependencies = [
  "proptest",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "oss-search"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "h3o",
+ "lucene-aggs",
+ "lucene-analysis",
+ "lucene-codecs",
+ "lucene-engine",
+ "lucene-expressions",
+ "lucene-highlighter",
+ "lucene-index",
+ "lucene-ivf",
+ "lucene-painless",
+ "lucene-queryparser",
+ "lucene-search",
+ "lucene-store",
+ "lucene-suggest",
+ "lucene-util",
+ "lucene-vector-quant",
+ "oss-blob",
+ "oss-doc",
+ "oss-ext",
+ "oss-mem",
+ "oss-rest",
+ "oss-testkit",
+ "oss-types",
+ "regex",
+ "self_cell",
+ "sha2 0.11.1",
+ "smallvec",
 ]
 
 [[package]]

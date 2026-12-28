@@ -2,8 +2,8 @@
 
 Recorded on 2026-12-03.
 
-- AC-1: `each_bucket_answers_its_own_sketch`, `a_keyword_terms_and_a_range_hold_sketches_of_numbers_and_keywords`, `an_empty_bucket_answers_the_empty_sketch` (`crates/reader/src/aggs/bucket/sketch_subs_tests.rs`)
-- AC-2: `each_bucket_reserves_its_sketch`, `the_span_bound_is_at_least_the_buckets_made`, `a_nested_histogram_reserves_for_every_parents_buckets`, `a_keyword_cardinality_under_a_bucket_reserves_its_ordinals` (`sketch_subs_tests.rs`), `a_histograms_sub_aggregations_reserve_for_the_fields_values` (`crates/reader/src/aggs/bucket/keyed_subs_tests.rs`)
+- AC-1: `each_bucket_answers_its_own_sketch`, `a_keyword_terms_and_a_range_hold_sketches_of_numbers_and_keywords`, `an_empty_bucket_answers_the_empty_sketch` (`crates/search/src/aggs/bucket/sketch_subs_tests.rs`)
+- AC-2: `each_bucket_reserves_its_sketch`, `the_span_bound_is_at_least_the_buckets_made`, `a_nested_histogram_reserves_for_every_parents_buckets`, `a_keyword_cardinality_under_a_bucket_reserves_its_ordinals` (`sketch_subs_tests.rs`), `a_histograms_sub_aggregations_reserve_for_the_fields_values` (`crates/search/src/aggs/bucket/keyed_subs_tests.rs`)
 - AC-3: `a_composite_still_refuses_them` (`sketch_subs_tests.rs`)
 - AC-4: `a_cardinality_and_percentiles_under_a_bucket_merge_across_the_shards` (`crates/node/tests/it/coordinate.rs`), `a_median_absolute_deviation_answers_over_a_numeric_field` (`crates/node/tests/it/search_pipelines.rs`). The two shards of the coordinator test hold the same documents, which is what the test fixture provides, so a coordinator that kept only one shard's sketch would also pass it. The merge itself is the reduce the top-level metrics already use.
 - AC-5: `sketches_under_buckets_that_do_not_fit_are_refused` (`search_pipelines.rs`)

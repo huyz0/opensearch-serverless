@@ -24,7 +24,7 @@
 
 ## Tests
 
-Unit: `crates/reader/src/dsl/rescore_tests.rs`. Integration: `crates/node/tests/it/rescore.rs`.
+Unit: `crates/search/src/dsl/rescore_tests.rs`. Integration: `crates/node/tests/it/rescore.rs`.
 
 ## S3 request budget
 
