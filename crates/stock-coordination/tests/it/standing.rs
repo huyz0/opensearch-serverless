@@ -176,7 +176,12 @@ fn a_hand_back_with_no_vote_keeps_the_followers_own() {
         term: 2,
     };
     let body = encode(1 << 20, |o| request.write(o)).unwrap();
+    assert!(f.last_vote().is_none(), "no vote before the start-join");
     ask(&mut f, START_JOIN, &body).0.unwrap();
+    assert_eq!(
+        f.last_vote().map(|j| (j.term, j.target.id.as_str())),
+        Some((2, "m1-id"))
+    );
     effects(&mut f);
     f.suspend();
     f.resume(2, accepted(1, 1), None);

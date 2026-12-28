@@ -35,6 +35,11 @@ impl<A: Applier> Follower<A> {
         self.suspended = self.mode == Some(Mode::Candidate) && self.halted.is_none();
     }
 
+    /// Its last vote: the node it last joined, in that term.
+    pub fn last_vote(&self) -> Option<&Join> {
+        self.last_join.as_ref()
+    }
+
     /// Whether the term is handed away.
     pub fn suspended(&self) -> bool {
         self.suspended
