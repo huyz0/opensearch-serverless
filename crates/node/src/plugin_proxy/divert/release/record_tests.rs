@@ -2,10 +2,8 @@
 
 use oss_blob::{BlobStore, Emulator, S3Op};
 
-use super::{
-    Lost, MAX_REASON_BYTES, MAX_RECORD_BYTES, Record, Step, begin, claim, key, read, read_held,
-    take_over,
-};
+use super::json::MAX_REASON_BYTES;
+use super::{Lost, MAX_RECORD_BYTES, Record, Step, begin, claim, key, read, read_held, take_over};
 
 const BASE: &str = "base/";
 
@@ -23,6 +21,7 @@ fn record() -> Record {
         started_millis: 10,
         expires_millis: 1_000,
         reason: None,
+        stuck: None,
     }
 }
 
@@ -40,6 +39,7 @@ fn a_record_reads_back_as_written_and_refuses_what_is_not_one() {
         landed: 4,
         takeovers: 2,
         reason: Some("a \"quoted\" reason".into()),
+        stuck: None,
         ..r.clone()
     };
     assert_eq!(Record::parse(full.to_json().as_bytes()), Ok(full.clone()));
@@ -79,6 +79,7 @@ fn a_reason_is_cut_to_its_escaped_size_on_a_character_boundary() {
     let fits = |reason: String| {
         let r = Record {
             reason: Some(reason),
+            stuck: None,
             ..record()
         };
         Record::parse(r.to_json().as_bytes())

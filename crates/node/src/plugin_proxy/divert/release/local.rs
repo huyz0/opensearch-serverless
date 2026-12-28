@@ -10,8 +10,10 @@ use oss_rest::RestError;
 use super::ports::Local;
 use super::source::StockSource;
 use crate::doc_route::scratch::{Detached, Scratch};
+use crate::index_delete::DeleteService;
 use crate::index_route::IndexService;
 use crate::index_route::Released;
+use crate::settings_route::SettingsService;
 
 /// Each of a copy's two buffers: a ranged read and a write.
 const COPY_BYTES: usize = 1 << 20;
@@ -25,6 +27,10 @@ const LOOK_BYTES: usize = 4 << 10;
 pub struct Here<'a> {
     /// The node's index service, holding the catalog.
     pub indices: &'a IndexService,
+    /// The node's settings service, lifting the release's block.
+    pub settings: &'a SettingsService,
+    /// The node's delete service.
+    pub deletes: &'a DeleteService,
     /// The stock base the release reads, checked when opened.
     pub source: &'a StockSource,
     /// The pool every buffer is reserved from.
@@ -144,4 +150,24 @@ impl Local for Here<'_> {
     fn reclaim(&self, at: (&str, &str, u32)) -> Result<(), String> {
         self.source.copier()?.reclaim(at).map_err(|e| e.to_string())
     }
+
+    fn lift(&self, name: &str, uuid: &str) -> Result<bool, String> {
+        let mut scratch = Detached::new(self.budget.clone());
+        scratch
+            .reserve(self.settings.lift_bytes())
+            .map_err(|e| said(&e))?;
+        self.settings.lift_write_block_of(name, uuid)
+    }
+
+    fn remove(&self, name: &str, uuid: &str) -> Result<bool, String> {
+        let mut scratch = Detached::new(self.budget.clone());
+        scratch
+            .reserve(self.deletes.remove_bytes())
+            .map_err(|e| said(&e))?;
+        self.deletes.remove(name, uuid).map_err(|e| e.to_string())
+    }
 }
+
+#[cfg(test)]
+#[path = "local_tests.rs"]
+mod tests;

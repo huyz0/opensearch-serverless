@@ -1719,8 +1719,15 @@ src/stock/data_plane/search_sort.rs	port	server/src/main/java/org/opensearch/com
 src/stock/data_plane/search_sort_tests.rs	new		tests of the sorted top's keys and typed values
 src/stock/shard_actions/search_sort_tests.rs	new		tests of sorted query phases over Java-recorded sorted requests
 src/stock/shard_actions/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the top a query phase answers (TopDocs, TopFieldDocs for a sort) and the checks that refuse a top the coordinator would merge wrong; split out of search.rs
-src/plugin_proxy/divert/release/local.rs	new		this cluster's side of a release: the stock base through the checked source, the catalog through the index service, buffers reserved from the request-body pool
+src/plugin_proxy/divert/release/local.rs	new		this cluster's side of a release: the stock base through the checked source, the catalog through the index, settings and delete services, buffers reserved from the request-body pool
 src/plugin_proxy/divert/release/route.rs	new		POST and GET /{index}/_serverless/release: a release started, taken over when its claim ran out, run in its own thread or waited for
+src/plugin_proxy/divert/release/local_tests.rs	new		tests of lifting a release's write block and removing its index only for the incarnation it created
+src/plugin_proxy/divert/release/java_fence.rs	new		the stock cluster's side of a release's end over REST: a per-name template fencing a re-create, its removal, and the index delete
+src/plugin_proxy/divert/release/java_fence_tests.rs	new		tests of the release fence and delete calls against a scripted server
+src/plugin_proxy/divert/release/end.rs	new		a release's last steps: wait for route nodes, fence the stock cluster's name, delete its index, lift this cluster's block, hold the fence, remove it
+src/plugin_proxy/divert/release/end_tests.rs	new		tests of a release's last steps against a fake stock cluster and catalog
+src/plugin_proxy/divert/release/record_json.rs	new		a release record's JSON, written and read
+src/plugin_proxy/divert/release/route_java.rs	new		a scripted stock cluster for the release routes' tests
 src/plugin_proxy/divert/release/route_tests.rs	new		tests of the release routes over a scripted stock cluster and an emulated store
 src/writer/migrate/seal.rs	new		the target seal register a migration start moves on and its cutover closes, and the holder check that refuses a sealed run's bulk; no Java equivalent
 src/writer/migrate/seal_tests.rs	new		tests of the migration seal

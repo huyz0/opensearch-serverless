@@ -3,9 +3,9 @@
 //! back, and a repeat is refused while it runs or resumed after.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,106 +16,9 @@ use oss_rest::{Router, Server, ServerConfig};
 
 use super::*;
 
-/// Java's state of `logs`: one never-published shard, blocked or not.
-fn state(blocked: bool) -> String {
-    let block = if blocked {
-        r#","blocks":{"indices":{"logs":{"8":{"description":"index write (api)","retryable":false,"levels":["write"]}}}}"#
-    } else {
-        ""
-    };
-    format!(
-        r#"{{"metadata":{{"indices":{{"logs":{{"mapping_version":1,"settings_version":{},"aliases_version":1,
-"routing_num_shards":1,"state":"open",
-"settings":{{"index.number_of_shards":"1","index.uuid":"Uu1","index.refresh_interval":"1s",
-"index.routing.allocation.require.oss_storage_hybrid":"true"{}}},
-"mappings":{{"_doc":{{"properties":{{"a":{{"type":"keyword"}}}}}}}},"aliases":[]}}}}}}{block}}}"#,
-        if blocked { 3 } else { 2 },
-        if blocked {
-            r#","index.blocks.write":"true""#
-        } else {
-            ""
-        }
-    )
-}
-
-/// The stock cluster: answers by path, keeping its write block, and
-/// records each request line and body.
-struct Java {
-    origin: String,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-fn java(primary: &'static str) -> Java {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let origin = format!("http://{}", listener.local_addr().expect("addr"));
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let kept = Arc::clone(&seen);
-    let blocked = Arc::new(AtomicBool::new(false));
-    std::thread::spawn(move || {
-        for conn in listener.incoming() {
-            let Ok(mut conn) = conn else { return };
-            let mut reader = BufReader::new(conn.try_clone().expect("clone"));
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                continue;
-            }
-            let mut length = 0;
-            loop {
-                let mut header = String::new();
-                if reader.read_line(&mut header).is_err() || header == "\r\n" || header.is_empty() {
-                    break;
-                }
-                let lower = header.to_ascii_lowercase();
-                if let Some(n) = lower.strip_prefix("content-length:") {
-                    length = n.trim().parse().unwrap_or(0);
-                }
-                if lower.starts_with("authorization:") {
-                    kept.lock().unwrap().push("credentials".to_owned());
-                }
-            }
-            let mut body = vec![0; length];
-            let _ = reader.read_exact(&mut body);
-            let body = String::from_utf8_lossy(&body).into_owned();
-            let path = line.split(' ').nth(1).unwrap_or("").to_owned();
-            kept.lock()
-                .unwrap()
-                .push(format!("{} {body}", line.trim_end()));
-            let acked = r#"{"acknowledged":true}"#.to_owned();
-            let (status, answer) = if path.starts_with("/_nodes/_local/plugins") {
-                (
-                    200,
-                    r#"{"nodes":{"n":{"plugins":[{"name":"x"}]}}}"#.to_owned(),
-                )
-            } else if path.starts_with("/_cluster/state/") {
-                (200, state(blocked.load(Ordering::SeqCst)))
-            } else if path == "/logs/_block/write" {
-                blocked.store(true, Ordering::SeqCst);
-                (
-                    200,
-                    r#"{"acknowledged":true,"shards_acknowledged":true,"indices":[{"name":"logs","blocked":true}]}"#
-                        .to_owned(),
-                )
-            } else if path == "/logs/_settings" {
-                if body.contains("index.blocks.write") {
-                    blocked.store(false, Ordering::SeqCst);
-                }
-                (200, acked)
-            } else if path.starts_with("/_cat/shards/logs") {
-                (200, primary.to_owned())
-            } else if path.starts_with("/_snapshot/_status") {
-                (200, r#"{"snapshots":[]}"#.to_owned())
-            } else {
-                (404, "{}".to_owned())
-            };
-            let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
-                answer.len()
-            );
-            let _ = conn.write_all(reply.as_bytes());
-        }
-    });
-    Java { origin, seen }
-}
+#[path = "route_java.rs"]
+mod stub;
+use stub::java;
 
 struct Settings(BTreeMap<&'static str, String>);
 
@@ -169,12 +72,17 @@ fn node() -> Node {
         Duration::from_secs(1),
         1 << 20,
     );
+    let (settings, deletes) = local_services(&store);
     let service = Arc::new(Releases {
         upstream: Arc::clone(&upstream),
         indices,
+        settings,
+        deletes,
         store: Arc::clone(&store),
         base: "own/".to_owned(),
         runner: "n1/p1".to_owned(),
+        window: Duration::from_secs(5),
+        sleep: |_| {},
         budget: budget.clone(),
         agent: relay::agent(CONNECT, TIMEOUT),
         running: Mutex::default(),
@@ -200,6 +108,22 @@ fn node() -> Node {
         service,
         _budget: budget,
     }
+}
+
+/// The settings and delete services over the catalog of `own/`.
+fn local_services(store: &Arc<dyn BlobStore>) -> (Arc<SettingsService>, Arc<DeleteService>) {
+    let descriptors = DescriptorStore::new(Arc::clone(store), "own/", DeleteMode::Conditional);
+    let settings = SettingsService::new(descriptors.expect("descriptors"), 1 << 16, false);
+    let deletes = DeleteService::new(
+        (&crate::meta_registers::MetaRegisters::default(), store),
+        "own/",
+        DeleteMode::Conditional,
+        Arc::new(|| 7),
+        Arc::new(crate::index_delete::NoSnapshots),
+        1 << 16,
+        8,
+    );
+    (Arc::new(settings), Arc::new(deletes.expect("deletes")))
 }
 
 fn set(node: &Node, origin: &str, base: &str) {
@@ -281,13 +205,16 @@ fn a_release_runs_to_the_catalog_create_sending_java_no_credentials() {
     let node = node();
     let java = java(STARTED_EMPTY);
     set(&node, &java.origin, "stock/");
+    // The fence refused: the release stops created, keeping why.
+    java.refuse_fence.store(true, Ordering::SeqCst);
     let (status, body) = send(
         &node,
         "POST",
         "/logs/_serverless/release?wait_for_completion=true",
     );
-    assert_eq!(status, 200, "{body}");
-    assert!(body.contains(r#""ended":"created""#), "{body}");
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains(r#""ended":"stuck""#), "{body}");
+    assert!(body.contains("fence"), "{body}");
     let mut scratch = crate::doc_route::scratch::Detached::new(node.service.budget.clone());
     assert_eq!(
         node.service
@@ -300,6 +227,7 @@ fn a_release_runs_to_the_catalog_create_sending_java_no_credentials() {
     let (status, body) = send(&node, "GET", "/logs/_serverless/release");
     assert_eq!(status, 200, "{body}");
     assert!(body.contains(r#""step":"created""#), "{body}");
+    assert!(body.contains(r#""stuck":"#), "{body}");
     let seen = java.seen.lock().unwrap().clone();
     let marked = seen
         .iter()
@@ -314,8 +242,9 @@ fn a_release_runs_to_the_catalog_create_sending_java_no_credentials() {
             .is_some_and(|r| r.runner == "n1/p1")
     );
     // A repeat finds the record: this process no longer runs it, so it
-    // takes it over at once, and a created release only clears its mark.
-    // It reads the base it recorded, whatever the setting says now.
+    // takes it over at once and runs the last steps. It reads the base it
+    // recorded, whatever the setting says now.
+    java.refuse_fence.store(false, Ordering::SeqCst);
     set(&node, &java.origin, "");
     let (status, body) = send(
         &node,
@@ -323,11 +252,35 @@ fn a_release_runs_to_the_catalog_create_sending_java_no_credentials() {
         "/logs/_serverless/release?wait_for_completion=true",
     );
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains(r#""ended":"created""#), "{body}");
-    let record = record::read(node.store.as_ref(), "own/", "logs")
-        .expect("read")
-        .expect("kept");
-    assert_eq!(record.takeovers, 1);
+    assert!(body.contains(r#""ended":"released""#), "{body}");
+    assert!(
+        record::read(node.store.as_ref(), "own/", "logs")
+            .expect("read")
+            .is_none()
+    );
+    assert_eq!(
+        node.service
+            .settings
+            .index_setting("logs", "index.blocks.write")
+            .expect("read"),
+        None,
+        "this cluster's block is lifted"
+    );
+    let seen = java.seen.lock().unwrap().clone();
+    let at = |prefix: &str| {
+        seen.iter()
+            .position(|l| l.starts_with(prefix))
+            .unwrap_or_else(|| panic!("{prefix}: {seen:?}"))
+    };
+    let put = at("PUT /_index_template/oss-release-logs-");
+    assert!(put < at("POST /_index_template/_simulate_index/logs"));
+    assert!(put < at("DELETE /logs?master_timeout=30s"));
+    assert!(
+        at("DELETE /logs?master_timeout=30s") < at("DELETE /_index_template/oss-release-logs-")
+    );
+    let (status, body) = send(&node, "GET", "/logs/_serverless/release");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""ended":"released""#), "{body}");
 }
 
 #[test]
@@ -362,6 +315,7 @@ fn a_release_another_runner_holds_is_refused_until_its_claim_runs_out() {
     let node = node();
     let java = java(STARTED_EMPTY);
     set(&node, &java.origin, "stock/");
+    java.refuse_fence.store(true, Ordering::SeqCst);
     let (status, body) = send(&node, "POST", "/logs/_serverless/release");
     assert_eq!(status, 202, "{body}");
     assert!(body.contains(r#""step":"planned""#), "{body}");
@@ -379,9 +333,13 @@ fn a_release_another_runner_holds_is_refused_until_its_claim_runs_out() {
     let other = Releases {
         upstream: Arc::clone(&node.upstream),
         indices: Arc::clone(&node.service.indices),
+        settings: Arc::clone(&node.service.settings),
+        deletes: Arc::clone(&node.service.deletes),
         store: Arc::clone(&node.store),
         base: "own/".to_owned(),
         runner: "n2/p2".to_owned(),
+        window: Duration::from_secs(5),
+        sleep: |_| {},
         budget: node.service.budget.clone(),
         agent: relay::agent(CONNECT, TIMEOUT),
         running: Mutex::default(),
@@ -424,7 +382,7 @@ fn a_shard_left_here_is_reclaimed_before_the_release_starts() {
         "/logs/_serverless/release?wait_for_completion=true",
     );
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains(r#""ended":"created""#), "{body}");
+    assert!(body.contains(r#""ended":"released""#), "{body}");
     let mut buf = vec![0u8; 4096];
     assert!(
         node.store
@@ -449,6 +407,8 @@ fn a_copy_finding_a_manifest_here_reclaims_it_and_copies_again() {
     let source = StockSource::open(Arc::clone(&node.store), "own/", "stock/").expect("source");
     let here = super::super::local::Here {
         indices: &node.service.indices,
+        settings: &node.service.settings,
+        deletes: &node.service.deletes,
         source: &source,
         budget: &node.service.budget,
     };

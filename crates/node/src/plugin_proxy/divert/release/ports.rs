@@ -72,6 +72,34 @@ pub trait Java: Send + Sync {
     ///
     /// Java refusing or unreachable.
     fn refusals(&self) -> Result<Vec<String>, String>;
+
+    /// Puts the fence of release `of` (its id and Java uuid): the
+    /// composable template `id`, matching only the index's name at the
+    /// highest priority, so any index of that name Java creates is born
+    /// write-blocked; then checks Java would create the name blocked.
+    /// Putting it again is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// Java refusing it (another template at that priority matching the
+    /// name among others), or a create of the name that would not be
+    /// blocked.
+    fn fence(&self, id: &str, of: (&str, &str)) -> Result<(), String>;
+
+    /// Removes the fence `id`; one already gone is removed.
+    ///
+    /// # Errors
+    ///
+    /// Java refusing.
+    fn unfence(&self, id: &str) -> Result<(), String>;
+
+    /// Deletes the index by name, whatever its uuid: asked only right after
+    /// a look found the released one. One Java no longer holds is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Java refusing (a snapshot of it in progress) or not acknowledging.
+    fn delete(&self) -> Result<(), String>;
 }
 
 /// What a release asks of this cluster.
@@ -137,6 +165,23 @@ pub trait Local {
     ///
     /// The store failing.
     fn reclaim(&self, at: (&str, &str, u32)) -> Result<(), String>;
+
+    /// Lifts the write block `name` was created with while it is still the
+    /// incarnation `uuid`, keeping any other setting: whether it was (false
+    /// when the name holds no index or another one, left untouched).
+    ///
+    /// # Errors
+    ///
+    /// The catalog failing, or its settings kept changing.
+    fn lift(&self, name: &str, uuid: &str) -> Result<bool, String>;
+
+    /// Deletes `name` from the catalog while it is still the incarnation
+    /// `uuid`, its shards reclaimed as any delete's are: whether it was.
+    ///
+    /// # Errors
+    ///
+    /// The delete failing.
+    fn remove(&self, name: &str, uuid: &str) -> Result<bool, String>;
 }
 
 /// What a runner is given.
@@ -153,6 +198,22 @@ pub struct Ports<'a> {
     pub now: &'a dyn Fn() -> u64,
     /// How long a renewal claims the release for.
     pub claim_millis: u64,
+    /// Sleeps this many milliseconds on the runner's own clock.
+    pub sleep: &'a dyn Fn(u64),
+    /// How long the last steps wait.
+    pub waits: Waits,
+}
+
+/// How long a release's last steps wait, in milliseconds on the runner's
+/// own clock; a takeover waits again from the start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waits {
+    /// From this cluster's create to Java's delete, so every route node
+    /// has read the create and sends the name's writes here.
+    pub before_delete: u64,
+    /// From Java's delete to the fence's removal, so a write a route node
+    /// forwarded before has arrived or failed.
+    pub fence_hold: u64,
 }
 
 impl Ports<'_> {

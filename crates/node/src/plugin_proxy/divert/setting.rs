@@ -104,6 +104,22 @@ pub(crate) const RELEASE_CLAIM: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.release_fence_hold_seconds`: how long a release keeps
+/// the fence on Java's name after deleting Java's index, so a write a
+/// route node forwarded before arrives under it, then removes it. A
+/// release holds at least the wait until route nodes read its create, a
+/// forwarded write's bound and a connection's retransmit tail, whatever
+/// this says.
+pub(crate) const FENCE_HOLD: IntSetting = IntSetting::new(
+    "serverless.stock.release_fence_hold_seconds",
+    1_800,
+    960,
+    86_400,
+    Scope::Node,
+    "Seconds a release keeps its fence on the stock cluster's name after deleting the stock cluster's index; at least the route nodes' wait, the forwarded write bound and 960 s.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
@@ -113,4 +129,5 @@ pub static SETTINGS: &[&Setting] = &[
     FORWARD_WRITE.setting(),
     STOCK_BASE.setting(),
     RELEASE_CLAIM.setting(),
+    FENCE_HOLD.setting(),
 ];
