@@ -265,7 +265,8 @@ impl Guard {
         wait: Duration,
     ) -> Option<String> {
         let index = state.metadata.indices.get(&assigned.shard.index.name)?;
-        if is_marked(&index.settings) {
+        // A member holding stock shards holds what the manager places.
+        if is_marked(&index.settings) || self.placement.holds_stock() {
             return None;
         }
         if !to_all(&index.settings) {
