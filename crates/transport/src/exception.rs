@@ -34,6 +34,10 @@ pub mod ids {
     pub const REMOTE_TRANSPORT: i32 = 103;
     /// `OpenSearchStatusException`.
     pub const STATUS: i32 = 145;
+    /// `RepositoryException` (82), `RepositoryMissingException` (107) and
+    /// `RepositoryVerificationException` (120): an optional repository
+    /// name of their own.
+    pub const REPOSITORY: [i32; 3] = [82, 107, 120];
     /// Registry ids at 3.10.0 whose class reads and writes nothing beyond
     /// `OpenSearchException`'s own fields (its `StreamInput` constructor,
     /// and each superclass's up to `OpenSearchException`, is only
@@ -104,6 +108,16 @@ impl RemoteException {
             (Some(ExceptionKind::OpenSearch(ids::REMOTE_TRANSPORT)), Some(cause)) => cause,
             _ => self,
         }
+    }
+
+    /// The repository a repository exception names: Java's constructor
+    /// begins the message with it as `[name] ` (`[_na] ` for none), so it
+    /// is read from there rather than kept beside it. A name holding `] `,
+    /// which Java's repository names cannot, is cut at it.
+    pub fn repository(&self) -> Option<&str> {
+        let named = self.message.as_deref()?.strip_prefix('[')?;
+        let (name, _) = named.split_once("] ")?;
+        (name != "_na").then_some(name)
     }
 
     /// The HTTP status a failure maps to, as OpenSearch's `status()` does
@@ -270,6 +284,9 @@ impl RemoteException {
                 out.optional_string(self.action.as_deref())
             }
             Some(ExceptionKind::OpenSearch(ids::TRANSPORT)) => Ok(()),
+            Some(ExceptionKind::OpenSearch(id)) if ids::REPOSITORY.contains(&id) => {
+                out.optional_string(self.repository())
+            }
             Some(ExceptionKind::OpenSearch(id)) if ids::NO_OWN_FIELDS.contains(&id) => Ok(()),
             _ => Err(WireError::malformed(
                 WHAT,
@@ -360,6 +377,8 @@ fn read_at(
                 out.action = input.optional_string(WHAT)?;
             }
             ids::TRANSPORT => {}
+            // The message already begins with the repository's name.
+            id if ids::REPOSITORY.contains(&id) => drop(input.optional_string(WHAT)?),
             id if ids::NO_OWN_FIELDS.contains(&id) => {}
             id if exception_fields::read(id, input, &mut out)? => {}
             _ => {

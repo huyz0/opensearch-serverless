@@ -347,6 +347,7 @@ fn exceptions_with_their_own_fields_are_read_to_their_end() {
         &exception_fields::CONNECT_TRANSPORT,
         &exception_fields::SNAPSHOT,
         &exception_fields::ONE_OPTIONAL_STRING,
+        &ids::REPOSITORY,
         &[40, 42, 76, 133],
         &[2, 94, 117, 123, 125, 136, 142],
     ]
@@ -403,4 +404,52 @@ fn an_exception_with_fields_this_reader_does_not_know_stops_the_read() {
         .unwrap();
     assert_eq!(read.kind, Some(ExceptionKind::OpenSearch(36)));
     assert!(!read.complete);
+}
+
+/// A repository exception keeps the repository it names, read from the
+/// 3.10.0 recordings, and is written with it: what a node answers when it
+/// cannot verify a repository.
+#[test]
+fn a_repository_exception_keeps_its_repository_both_ways() {
+    let rows = rows("exception-fields.txt");
+    for (id, repository) in [(82, "repo"), (107, "gone"), (120, "repo")] {
+        let row = rows.iter().find(|r| r[0] == id.to_string()).unwrap();
+        let read = RemoteException::read(&mut Input::new(&bytes(&row[2])))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.repository(), Some(repository), "{}", row[1]);
+        let written = RemoteException {
+            kind: Some(ExceptionKind::OpenSearch(id)),
+            message: Some(format!("[{repository}] unverified")),
+            complete: true,
+            ..RemoteException::default()
+        };
+        let mut buf = Vec::new();
+        written.write(&mut Output::new(&mut buf, 1 << 10)).unwrap();
+        // The name is written twice: in the message and as the field.
+        let named = buf
+            .windows(repository.len())
+            .filter(|w| *w == repository.as_bytes());
+        assert_eq!(named.count(), 2);
+        let mut input = Input::new(&buf);
+        assert_eq!(
+            RemoteException::read(&mut input).unwrap(),
+            Some(written.clone())
+        );
+        assert_eq!(input.remaining(), 0);
+        let mut bare = written.clone();
+        bare.message = Some("[_na] unverified".to_owned());
+        assert_eq!(bare.repository(), None);
+        let mut buf = Vec::new();
+        bare.write(&mut Output::new(&mut buf, 1 << 10)).unwrap();
+        assert_eq!(
+            RemoteException::read(&mut Input::new(&buf)).unwrap(),
+            Some(bare)
+        );
+    }
+    assert!(
+        ids::REPOSITORY
+            .iter()
+            .all(|id| !ids::NO_OWN_FIELDS.contains(id))
+    );
 }

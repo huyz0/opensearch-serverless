@@ -54,8 +54,8 @@ def register(name, path):
     path.mkdir(parents=True, exist_ok=True)
     shutil.chown(path.parent, 65534, 65534)
     shutil.chown(path, 65534, 65534)
-    # verify=false: a member does not answer the repository verify action yet.
-    call("PUT", f"/_snapshot/{name}?verify=false", {"type": "fs", "settings": {"location": str(path)}})
+    # Verified on every node, the member too (docs/specs/stock-repository-verify).
+    call("PUT", f"/_snapshot/{name}", {"type": "fs", "settings": {"location": str(path)}})
 
 
 def snapshot(repo, index, name):
