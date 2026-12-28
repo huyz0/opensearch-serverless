@@ -40,7 +40,7 @@ pub(crate) const CATALOG_READS: IntSetting = IntSetting::new(
     1,
     100_000,
     Scope::Node,
-    "Catalog registers a node reads a second to learn whether it holds a name a request names; past it a request naming a name not yet known is answered 429.",
+    "Catalog registers a node reads a second to learn whether it holds a name a request names; past it a request naming a name not yet known is answered 429. The node owning the stock cluster health check reads beside it at half this rate.",
 )
 .dynamic();
 
@@ -120,6 +120,33 @@ pub(crate) const FENCE_HOLD: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.health_check_seconds`: how often one route node of
+/// the cluster compares the stock cluster's index names with this
+/// cluster's catalog and reports what it finds in `_cluster/health`
+/// (`serverless_warnings`). `0` checks nothing.
+pub(crate) const HEALTH_CHECK: IntSetting = IntSetting::new(
+    "serverless.stock.health_check_seconds",
+    300,
+    0,
+    86_400,
+    Scope::Node,
+    "Seconds between one route node's checks of the stock cluster's names against this cluster's catalog, reported in cluster health; 0 checks nothing.",
+)
+.dynamic();
+
+/// `serverless.stock.placeholder_warn_seconds`: how old a hybrid index
+/// still listed in the stock cluster may grow before health warns of it.
+/// A listed hybrid index is meant to be released, not kept.
+pub(crate) const PLACEHOLDER_WARN: IntSetting = IntSetting::new(
+    "serverless.stock.placeholder_warn_seconds",
+    86_400,
+    60,
+    31_536_000,
+    Scope::Node,
+    "Seconds after its creation a hybrid index still listed in the stock cluster is reported in cluster health.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
@@ -130,4 +157,6 @@ pub static SETTINGS: &[&Setting] = &[
     STOCK_BASE.setting(),
     RELEASE_CLAIM.setting(),
     FENCE_HOLD.setting(),
+    HEALTH_CHECK.setting(),
+    PLACEHOLDER_WARN.setting(),
 ];

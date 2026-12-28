@@ -57,6 +57,7 @@ pub(super) fn start(
     ]
     .into_iter()
     .flatten()
+    .chain(watch_stock(node, shared.1))
     .chain(run_plugin_jobs(
         (assembled, &node.node_id),
         (boot.plugins.job_placement, boot.plugins.job_claimers),
@@ -76,5 +77,31 @@ pub(super) fn run_tasks(assembled: &Assembled) -> Option<Arc<dyn crate::job_loop
 /// A node without the coordinator role registers no scheduled runs.
 #[cfg(not(feature = "coordinator"))]
 pub(super) fn run_tasks(_: &Assembled) -> Option<Arc<dyn crate::job_loop::RunTasks>> {
+    None
+}
+
+/// Starts a route node's health check of the stock cluster (ADR 0218
+/// section 9): a thread that ticks the check, which makes no request
+/// unless this node owns it and an upstream is set.
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+fn watch_stock(node: &Config, members: &Arc<Membership>) -> Option<Renewal> {
+    let upstream = Arc::clone(&node.live.stock_upstream);
+    let members = Arc::clone(members);
+    Renewal::spawn_named(
+        "stock-health",
+        crate::plugin_proxy::divert::watch::TICK,
+        move || {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            upstream.health_tick(members.current(), now);
+        },
+    )
+    .ok()
+}
+
+/// A node without every role routes nothing to a stock cluster.
+#[cfg(not(all(feature = "reader", feature = "writer", feature = "coordinator")))]
+fn watch_stock(_: &Config, _: &Arc<Membership>) -> Option<Renewal> {
     None
 }

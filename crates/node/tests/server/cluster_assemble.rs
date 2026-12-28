@@ -205,6 +205,7 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
                 Arc::new(Source),
                 ("n1", "assembled", "127.0.0.1:9200".parse().expect("addr")),
                 Default::default(),
+                None,
             )
             .expect("registers"),
     );
@@ -230,6 +231,31 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         health.text()
     );
     assert!(health.text().contains(r#""cluster_name":"assembled""#));
+    assert!(!health.text().contains("serverless_warnings"), "none given");
+    let warned = serve(
+        build()
+            .with_health(
+                Arc::new(Source),
+                ("n1", "assembled", "127.0.0.1:9200".parse().expect("addr")),
+                Default::default(),
+                Some(Box::new(|| {
+                    Some(r#"{"shadowed":{"count":1,"names":["a"]}}"#.to_owned())
+                })),
+            )
+            .expect("registers"),
+    );
+    for path in ["/_cluster/health", "/_cluster/health/docs"] {
+        let doc: serde_json::Value =
+            serde_json::from_str(&call(&warned, "GET", path, None).text()).expect("json");
+        assert_eq!(
+            doc["serverless_warnings"]["shadowed"]["names"][0], "a",
+            "{path}"
+        );
+        assert_eq!(
+            doc["status"], "green",
+            "{path}: warnings leave the status alone"
+        );
+    }
     assert_eq!(
         call(&healthy, "GET", "/_cat/health?ts=false", None).text(),
         "assembled green 2 2 false - - 0 0 0 0 - 100.0%\n"

@@ -1,0 +1,289 @@
+//! The stock cluster's origin and the `serverless.stock.*` settings a route
+//! node holds, as the cluster settings say now.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::time::Duration;
+
+use oss_types::settings::Source;
+
+use super::holds::Holds;
+use super::setting;
+
+/// The stock cluster's origin, as the cluster settings say now.
+#[derive(Debug)]
+pub struct Upstream {
+    pub(super) origin: RwLock<Option<Arc<str>>>,
+    /// Whether an origin is set: also whether creates are recorded in their
+    /// stripes.
+    pub(super) on: Arc<AtomicBool>,
+    pub(super) max_forwards: AtomicUsize,
+    pub(super) catalog_reads: Arc<AtomicU64>,
+    /// Counts origin changes, so an answer kept from one origin is not
+    /// taken for another's.
+    pub(super) generation: AtomicU64,
+    /// Java's answers, shared by the divert and the create check once the
+    /// divert is mounted.
+    pub(super) holds: OnceLock<Arc<Holds>>,
+    /// How long a look at the stock cluster's plugins is trusted.
+    pub(super) security_check: AtomicU64,
+    /// Seconds a forwarded write's body may be sent for.
+    pub(super) forward_write: AtomicU64,
+    /// The stock members' base path, when one is set.
+    pub(super) stock_base: RwLock<Option<Arc<str>>>,
+    /// Seconds a release's runner claims it for.
+    pub(super) release_claim: AtomicU64,
+    /// Seconds a release holds its fence after Java's delete.
+    pub(super) fence_hold: AtomicU64,
+    /// The health check of the stock cluster, once the divert is mounted.
+    pub(super) watch: OnceLock<Arc<super::watch::Watch>>,
+    /// Seconds between health checks of the stock cluster's names; 0 none.
+    pub(super) health_check: AtomicU64,
+    /// Seconds a listed hybrid index may live before health warns of it.
+    pub(super) placeholder_warn: AtomicU64,
+}
+
+impl Default for Upstream {
+    fn default() -> Self {
+        let reads = setting::CATALOG_READS.default();
+        Self {
+            origin: RwLock::new(None),
+            on: Arc::new(AtomicBool::new(false)),
+            max_forwards: AtomicUsize::new(
+                usize::try_from(setting::MAX_FORWARDS.default()).unwrap_or(1),
+            ),
+            catalog_reads: Arc::new(AtomicU64::new(u64::try_from(reads).unwrap_or(1))),
+            generation: AtomicU64::new(0),
+            holds: OnceLock::new(),
+            security_check: AtomicU64::new(
+                u64::try_from(setting::SECURITY_CHECK.default()).unwrap_or(300),
+            ),
+            forward_write: AtomicU64::new(
+                u64::try_from(setting::FORWARD_WRITE.default()).unwrap_or(300),
+            ),
+            stock_base: RwLock::new(None),
+            release_claim: AtomicU64::new(
+                u64::try_from(setting::RELEASE_CLAIM.default()).unwrap_or(300),
+            ),
+            fence_hold: AtomicU64::new(
+                u64::try_from(setting::FENCE_HOLD.default()).unwrap_or(1_800),
+            ),
+            watch: OnceLock::new(),
+            health_check: AtomicU64::new(
+                u64::try_from(setting::HEALTH_CHECK.default()).unwrap_or(300),
+            ),
+            placeholder_warn: AtomicU64::new(
+                u64::try_from(setting::PLACEHOLDER_WARN.default()).unwrap_or(86_400),
+            ),
+        }
+    }
+}
+
+impl Upstream {
+    /// Takes the `serverless.stock.*` settings from `held`. An origin that is not one is logged and leaves the
+    /// node sending nothing.
+    pub fn apply(&self, held: &dyn Source) {
+        let origin = match parse_origin(setting::UPSTREAM.get(held)) {
+            Ok(origin) => origin,
+            Err(why) => {
+                oss_obs::warn!(
+                    "serverless.stock.upstream refused, nothing is sent to the stock cluster",
+                    why = &why
+                );
+                None
+            }
+        };
+        if let Ok(n) = setting::CATALOG_READS.get(held) {
+            self.catalog_reads
+                .store(u64::try_from(n).unwrap_or(1), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::SECURITY_CHECK.get(held) {
+            self.security_check
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::RELEASE_CLAIM.get(held) {
+            self.release_claim
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::FENCE_HOLD.get(held) {
+            self.fence_hold
+                .store(u64::try_from(n).unwrap_or(1_800), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::HEALTH_CHECK.get(held) {
+            self.health_check
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::PLACEHOLDER_WARN.get(held) {
+            self.placeholder_warn
+                .store(u64::try_from(n).unwrap_or(86_400), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::FORWARD_WRITE.get(held) {
+            self.forward_write
+                .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        let base = match stock_base_of(setting::STOCK_BASE.get(held)) {
+            Ok(base) => base,
+            Err(why) => {
+                oss_obs::warn!(
+                    "serverless.stock.base refused, no index is released",
+                    why = why
+                );
+                None
+            }
+        };
+        // ALLOC: one base a settings change.
+        let base = base.map(Arc::from);
+        *self
+            .stock_base
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = base;
+        if let Ok(n) = setting::MAX_FORWARDS.get(held) {
+            self.max_forwards
+                .store(usize::try_from(n).unwrap_or(1), Ordering::Relaxed);
+        }
+        let mut slot = self.origin.write().unwrap_or_else(PoisonError::into_inner);
+        if slot.as_deref() != origin.as_deref() {
+            oss_obs::info!(
+                "stock upstream changed",
+                upstream = origin.as_deref().unwrap_or("")
+            );
+            // ALLOC: one origin a change of the setting.
+            *slot = origin.map(Arc::from);
+            self.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        self.on.store(slot.is_some(), Ordering::Relaxed);
+    }
+
+    /// The stock members' base path, when one is set.
+    pub fn stock_base(&self) -> Option<Arc<str>> {
+        self.stock_base
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How long a release's runner claims it for
+    /// (`serverless.stock.release_claim_seconds`).
+    pub(crate) fn release_claim(&self) -> Duration {
+        Duration::from_secs(self.release_claim.load(Ordering::Relaxed))
+    }
+
+    /// How long a release holds its fence after Java's delete
+    /// (`serverless.stock.release_fence_hold_seconds`).
+    pub(crate) fn release_fence_hold(&self) -> Duration {
+        Duration::from_secs(self.fence_hold.load(Ordering::Relaxed))
+    }
+
+    /// Whether the stock cluster runs the security plugin, as the divert
+    /// last looked, looking again when that look is too old.
+    ///
+    /// # Errors
+    ///
+    /// The divert not mounted, or Java not saying.
+    pub(crate) fn secured(&self) -> Result<bool, String> {
+        let holds = self
+            .holds
+            .get()
+            .ok_or("the divert to the stock cluster is not mounted")?;
+        let origin = self.generation.load(Ordering::Acquire);
+        let period = Duration::from_secs(self.security_check.load(Ordering::Relaxed));
+        holds.secured(origin, period).ok_or_else(|| {
+            "the stock cluster did not say whether it runs the security plugin".to_owned()
+        })
+    }
+
+    /// The origin, when one is set.
+    pub(super) fn origin(&self) -> Option<Arc<str>> {
+        if !self.on.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.origin
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// One tick of the health check over the live nodes' `leases`, on a
+    /// thread of its own (see `watch::Watch::tick`); nothing before the
+    /// divert is mounted.
+    pub fn health_tick(&self, leases: Arc<[oss_format::NodeLease]>, now_millis: i64) {
+        if let Some(watch) = self.watch.get() {
+            watch.tick_apart(leases, now_millis);
+        }
+    }
+
+    /// What `_cluster/health` shows under `serverless_warnings`, when
+    /// anything.
+    pub fn health_warnings(&self) -> Option<String> {
+        self.watch.get()?.warnings()
+    }
+
+    /// How often the health check runs
+    /// (`serverless.stock.health_check_seconds`); zero when it does not.
+    pub(crate) fn health_check(&self) -> Duration {
+        Duration::from_secs(self.health_check.load(Ordering::Relaxed))
+    }
+
+    /// How old a listed hybrid index may grow before health warns of it
+    /// (`serverless.stock.placeholder_warn_seconds`).
+    pub(crate) fn placeholder_warn(&self) -> Duration {
+        Duration::from_secs(self.placeholder_warn.load(Ordering::Relaxed))
+    }
+
+    /// How long a forwarded write's body may be sent for
+    /// (`serverless.stock.forward_write_seconds`).
+    pub(crate) fn forward_write(&self) -> Duration {
+        Duration::from_secs(self.forward_write.load(Ordering::Relaxed))
+    }
+
+    /// The flag that says an origin is set, for a catalog that records
+    /// creates in their stripes only then.
+    pub(crate) fn switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.on)
+    }
+}
+
+/// The stock base `text` names: `None` when empty; refused unless it ends
+/// in `/` and every segment before is a plain name (not empty, `.` or `..`).
+pub(super) fn stock_base_of(text: &str) -> Result<Option<&str>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let Some(path) = text.strip_suffix('/') else {
+        return Err("a base path ends in /");
+    };
+    if path
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err("a base path's segments are names, not empty, . or ..");
+    }
+    Ok(Some(text))
+}
+
+/// `text` as an origin: `http` or `https`, a host, an optional port, and
+/// nothing else. Empty is none.
+///
+/// # Errors
+///
+/// A value that is not such an origin, named.
+pub(crate) fn parse_origin(text: &str) -> Result<Option<String>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let rest = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"))
+        .ok_or_else(|| format!("[{text}] is not an http or https origin"))?;
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    let bad = |c: char| matches!(c, '/' | '@' | '?' | '#') || c.is_whitespace() || c.is_control();
+    if authority.is_empty() || authority.contains(bad) {
+        return Err(format!(
+            "[{text}] must be scheme, host and port only: no path, user or query"
+        ));
+    }
+    let origin = text.strip_suffix('/').unwrap_or(text);
+    Ok(Some(origin.to_owned()))
+}

@@ -62,3 +62,24 @@ fn unknown_words_are_skipped_another_shape_reads_as_none_and_a_repeat_is_refused
     let twice = format!(r#"{{{BASE},"caps":["ebs"],"caps":["ebs"]}}"#);
     assert!(NodeLease::parse(twice.as_bytes()).is_err());
 }
+
+// docs/specs/unlisted-indices AC-14
+#[test]
+fn a_route_node_names_its_check_alone_or_beside_ebs() {
+    let mut lease = NodeLease::new("n1", "e1", "a", 5);
+    lease.caps.stock_route = true;
+    let text = written(&lease);
+    assert!(text.ends_with(r#""caps":["stock_route"]}"#), "{text}");
+    assert_eq!(NodeLease::parse(text.as_bytes()).unwrap(), lease);
+    lease.caps.ebs = true;
+    let text = written(&lease);
+    assert!(text.ends_with(r#""caps":["ebs","stock_route"]}"#), "{text}");
+    let read = NodeLease::parse(text.as_bytes()).unwrap();
+    assert!(read.caps.ebs && read.caps.stock_route);
+    assert!(
+        !NodeLease::parse(format!(r#"{{{BASE},"caps":["ebs"]}}"#).as_bytes())
+            .unwrap()
+            .caps
+            .stock_route
+    );
+}

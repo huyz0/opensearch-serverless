@@ -143,6 +143,7 @@ fn an_info_only_user_gets_info_and_has_no_stats_permission() {
             Arc::new(LocalMember),
             ("node-1", "test", listener.local_addr().expect("address")),
             Default::default(),
+            None,
         )
         .expect("registers node routes")
         .start(listener, support::server_config(), &budget)

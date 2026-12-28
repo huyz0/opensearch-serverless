@@ -1747,6 +1747,15 @@ src/writer/migrate/seal_tests.rs	new		tests of the migration seal
 src/stock/repo_verify.rs	port	server/src/main/java/org/opensearch/repositories/VerifyNodeRepositoryAction.java@3.10.0	the node side of repository verification: reads the request, looks the repository up in the applied state, answers empty or a repository exception, each check on a bounded lane under a deadline
 src/stock/repo_check.rs	port	server/src/main/java/org/opensearch/repositories/blobstore/BlobStoreRepository.java@3.10.0	verify(seed, node) read-only: master.dat compared with the seed, index.latest for a read-only repository, no test file written; repositories the member does not read are left unchecked
 src/stock/repo_verify_tests.rs	new		tests of the member's repository verification: verdicts, Java's exceptions and the deadline
+src/plugin_proxy/divert/upstream.rs	new		the stock upstream's origin and serverless.stock.* settings a route node holds (ADR 0218 section 9); the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/mod.rs	new		a route cluster's owned health check of the stock cluster and its register, shown in cluster health (ADR 0218 section 9); the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/java_names.rs	new		the stock cluster's indices read for the health check in one settings request; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/pass.rs	new		one health check: shadowed names and old listed placeholders, reading the catalog only for unsettled names; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/pass_tests.rs	new		tests of the health check's pass; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/report.rs	new		the health check's register and its serverless_warnings object; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/report_tests.rs	new		tests of the health check's report; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/java_names_tests.rs	new		tests of reading the stock cluster's indices; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/tests.rs	new		tests of the owned health check against a scripted stock cluster; the Java shell has no stock cluster beside it
 src/stock/stock_shards/mod.rs	new		the member's stock shard engine, set beside the serverless engines when it holds stock shards
 src/stock/stock_shards/recovery.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	a replica's start request to its primary, its retries and the hand-over of the recovered engine
 src/stock/stock_shards/recovery_support.rs	new		a primary in memory that drives a replica's recovery through the target handlers, for the recovery tests

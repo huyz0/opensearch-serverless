@@ -22,6 +22,14 @@ impl Role {
     }
 }
 
+/// Whether this build runs a route node's divert to a stock cluster and
+/// its health check: a build with every role (ADR 0218 section 9).
+pub const ROUTES_STOCK: bool = cfg!(all(
+    feature = "reader",
+    feature = "writer",
+    feature = "coordinator"
+));
+
 /// The roles this binary was built with, in a fixed order.
 pub fn enabled_roles() -> Vec<Role> {
     let mut roles = Vec::with_capacity(3);
