@@ -15,6 +15,7 @@
 //! persisted state.
 
 pub mod disk;
+pub mod election;
 pub mod persisted;
 pub mod prevote;
 pub mod state;
