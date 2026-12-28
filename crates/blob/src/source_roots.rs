@@ -24,6 +24,8 @@ pub enum RootError {
     NotDirectory,
     /// The bucket and prefix overlap this deployment's own.
     OwnBucket,
+    /// A repository's `base_path` names `..`.
+    BasePath,
 }
 
 impl fmt::Display for RootError {
@@ -34,6 +36,7 @@ impl fmt::Display for RootError {
             Self::Symlink => "the location is reached through a symlink",
             Self::NotDirectory => "the location is not a directory",
             Self::OwnBucket => "the location overlaps this deployment's own bucket and prefix",
+            Self::BasePath => "the base_path must be a relative path with no '..'",
         })
     }
 }
@@ -62,6 +65,19 @@ fn steps(path: &str) -> Option<Vec<String>> {
 }
 
 impl SourceRoots {
+    /// The key prefix an `fs` repository's `base_path` setting names under
+    /// its location (Java's `FsRepository` resolves the location, then the
+    /// base path): its steps, each followed by `/`; empty for none.
+    ///
+    /// # Errors
+    ///
+    /// [`RootError::BasePath`] for a base path naming `..`.
+    pub fn fs_prefix(base_path: &str) -> Result<String, RootError> {
+        let steps = steps(base_path).ok_or(RootError::BasePath)?;
+        // ALLOC: one prefix a repository read.
+        Ok(steps.iter().map(|s| format!("{s}/")).collect())
+    }
+
     /// The lists from their comma-separated forms: directories for `fs`,
     /// `bucket` or `bucket/prefix` for `s3`. A directory root is
     /// canonicalised here, once, as the operator wrote it; one that does not
@@ -137,7 +153,7 @@ impl SourceRoots {
         own_bucket: &str,
         own_prefix: &str,
     ) -> Result<String, RootError> {
-        let source = steps(base_path).ok_or(RootError::NotAbsolute)?;
+        let source = steps(base_path).ok_or(RootError::BasePath)?;
         let own = steps(own_prefix).ok_or(RootError::NotAbsolute)?;
         if bucket == own_bucket && (source.starts_with(&own) || own.starts_with(&source)) {
             return Err(RootError::OwnBucket);

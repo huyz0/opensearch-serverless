@@ -27,6 +27,7 @@ mod http_tls;
 mod no_manager;
 mod nodes;
 mod placement;
+mod repo_verify;
 mod rest;
 mod shard_actions;
 mod tls;
@@ -202,6 +203,11 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
     server_config.lanes = shard_actions::lanes();
+    repo_verify::wire(
+        (&mut handlers, &mut server_config.lanes),
+        config,
+        &committed,
+    );
     // A Java node opens a dozen channels to each peer and may never use
     // most of them; one closed drops the connection, and the node with it.
     server_config.handshake_timeout = std::time::Duration::ZERO;
