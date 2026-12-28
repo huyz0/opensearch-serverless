@@ -23,18 +23,28 @@ use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError
 use super::super::Upstream;
 use super::java_calls::JavaHttp;
 use super::local::Here;
-use super::ports::Ports;
+use super::ports::{Ports, Waits};
 use super::record::{self, Held};
 use super::runner::{self, Ended};
 use super::source::StockSource;
 use crate::doc_route::scratch::{Detached, Scratch};
+use crate::index_delete::DeleteService;
 use crate::index_route::IndexService;
 use crate::plugin_proxy::relay;
+use crate::settings_route::SettingsService;
 
 /// Releases a node runs at once.
 const MAX_RUNNING: usize = 8;
 /// Ended releases a node remembers for `GET`, the oldest dropped first.
 const MAX_ENDED: usize = 1_024;
+/// How long a route node keeps a name its catalog does not hold, in
+/// milliseconds.
+const ABSENT_KEPT: u64 = super::super::misses::MAX_ABSENT_AGE.as_secs() * 1_000;
+/// Added to the wait before Java's delete, in milliseconds.
+const MARGIN: u64 = 30_000;
+/// The longest a connection retransmits a write before it fails, on
+/// Linux's defaults, in milliseconds.
+const RETRANSMIT_TAIL: u64 = 960_000;
 /// The wait for a connect to the stock cluster.
 const CONNECT: Duration = Duration::from_secs(3);
 /// The wait for an answer's head and each read after.
@@ -44,10 +54,16 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) struct Releases {
     upstream: Arc<Upstream>,
     indices: Arc<IndexService>,
+    settings: Arc<SettingsService>,
+    deletes: Arc<DeleteService>,
     store: Arc<dyn BlobStore>,
     base: String,
     /// This node and process, as records name their runner.
     runner: String,
+    /// How long a route node trusts what it read of the catalog.
+    window: Duration,
+    /// Sleeps a release's waits, in milliseconds.
+    sleep: fn(u64),
     budget: MemoryBudget,
     agent: ureq::Agent,
     /// The names released here now.
@@ -105,7 +121,8 @@ fn waits(req: &Request<'_>) -> Result<bool, RestError> {
 /// How a run ended, as an answer and a status.
 fn answer(name: &str, id: &str, ended: &Ended) -> (u16, String) {
     let (status, word, reason) = match ended {
-        Ended::Created => (200, "created", None),
+        Ended::Released(note) => (200, "released", note.as_deref()),
+        Ended::DeletedInJava => (200, "deleted_in_stock_cluster", None),
         Ended::GaveUp(why) => (200, "gave_up", Some(why.as_str())),
         Ended::Lost => (409, "lost", None),
         Ended::Stuck(why) => (503, "stuck", Some(why.as_str())),
@@ -174,10 +191,13 @@ impl Releases {
         };
         let here = Here {
             indices: &self.indices,
+            settings: &self.settings,
+            deletes: &self.deletes,
             source,
             budget: &self.budget,
         };
         let claim = self.upstream.release_claim();
+        let waits = self.waits();
         body(&Ports {
             java: &java,
             local: &here,
@@ -185,7 +205,25 @@ impl Releases {
             base: &self.base,
             now: &now_millis,
             claim_millis: u64::try_from(claim.as_millis()).unwrap_or(u64::MAX),
+            sleep: &self.sleep,
+            waits,
         })
+    }
+
+    /// The last steps' waits: before the delete, until route nodes read
+    /// the create (their window, and the 60 s an absent name is kept), with
+    /// a margin; the fence held at least that, a forwarded write's bound
+    /// and a connection's retransmit tail.
+    fn waits(&self) -> Waits {
+        let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let seen = millis(self.window).max(ABSENT_KEPT);
+        let floor = seen
+            .saturating_add(millis(self.upstream.forward_write()))
+            .saturating_add(RETRANSMIT_TAIL);
+        Waits {
+            before_delete: seen.saturating_add(MARGIN),
+            fence_hold: millis(self.upstream.release_fence_hold()).max(floor),
+        }
     }
 
     /// Starts the release of `name`, or takes it over. A new release
@@ -411,18 +449,26 @@ pub(crate) fn mount(
     router: Router,
     upstream: &Arc<Upstream>,
     (store, base): (&Arc<dyn BlobStore>, &str),
-    indices: &Arc<IndexService>,
-    (node, budget): (&str, &MemoryBudget),
+    (indices, settings, deletes): (
+        &Arc<IndexService>,
+        &Arc<SettingsService>,
+        &Arc<DeleteService>,
+    ),
+    (node, budget, window): (&str, &MemoryBudget, Duration),
 ) -> Result<Router, crate::assemble::AssembleError> {
     let nonce =
         oss_meta::new_id().map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     let service = Arc::new(Releases {
         upstream: Arc::clone(upstream),
         indices: Arc::clone(indices),
+        settings: Arc::clone(settings),
+        deletes: Arc::clone(deletes),
         store: Arc::clone(store),
         base: base.to_owned(),
         // ALLOC: once a node.
         runner: format!("{node}/{nonce}"),
+        window,
+        sleep: |millis| std::thread::sleep(Duration::from_millis(millis)),
         budget: budget.clone(),
         agent: relay::agent(CONNECT, TIMEOUT),
         running: Mutex::default(),

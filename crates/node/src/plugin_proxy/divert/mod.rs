@@ -68,6 +68,8 @@ pub struct Upstream {
     stock_base: RwLock<Option<Arc<str>>>,
     /// Seconds a release's runner claims it for.
     release_claim: AtomicU64,
+    /// Seconds a release holds its fence after Java's delete.
+    fence_hold: AtomicU64,
 }
 
 impl Default for Upstream {
@@ -91,6 +93,9 @@ impl Default for Upstream {
             stock_base: RwLock::new(None),
             release_claim: AtomicU64::new(
                 u64::try_from(setting::RELEASE_CLAIM.default()).unwrap_or(300),
+            ),
+            fence_hold: AtomicU64::new(
+                u64::try_from(setting::FENCE_HOLD.default()).unwrap_or(1_800),
             ),
         }
     }
@@ -121,6 +126,10 @@ impl Upstream {
         if let Ok(n) = setting::RELEASE_CLAIM.get(held) {
             self.release_claim
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
+        }
+        if let Ok(n) = setting::FENCE_HOLD.get(held) {
+            self.fence_hold
+                .store(u64::try_from(n).unwrap_or(1_800), Ordering::Relaxed);
         }
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write
@@ -171,6 +180,12 @@ impl Upstream {
     /// (`serverless.stock.release_claim_seconds`).
     pub(crate) fn release_claim(&self) -> Duration {
         Duration::from_secs(self.release_claim.load(Ordering::Relaxed))
+    }
+
+    /// How long a release holds its fence after Java's delete
+    /// (`serverless.stock.release_fence_hold_seconds`).
+    pub(crate) fn release_fence_hold(&self) -> Duration {
+        Duration::from_secs(self.fence_hold.load(Ordering::Relaxed))
     }
 
     /// Whether the stock cluster runs the security plugin, as the divert
@@ -444,8 +459,10 @@ pub(crate) fn assembled(
     router: Router,
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &crate::assemble::Config,
-    (indices, budget): (
+    (indices, settings, deletes, budget): (
         &Arc<crate::index_route::IndexService>,
+        &Arc<crate::settings_route::SettingsService>,
+        &Arc<crate::index_delete::DeleteService>,
         &oss_mem::MemoryBudget,
     ),
 ) -> Result<Router, crate::assemble::AssembleError> {
@@ -469,8 +486,12 @@ pub(crate) fn assembled(
         router,
         &config.live.stock_upstream,
         (store, &config.base),
-        indices,
-        (&config.node_id, budget),
+        (indices, settings, deletes),
+        (
+            &config.node_id,
+            budget,
+            Duration::from_millis(config.index_confirm_millis),
+        ),
     )
 }
 

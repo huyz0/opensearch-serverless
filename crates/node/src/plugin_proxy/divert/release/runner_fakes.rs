@@ -2,6 +2,7 @@
 //! under `#[cfg(test)]`.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +11,7 @@ use oss_coordinator::indices::create::CreateRequest;
 use oss_meta::CreateCheck;
 
 use super::super::java_index::JavaIndex;
+use super::super::ports::Waits;
 use super::super::record;
 use super::{Java, Local, Ports, Primary, RELEASE_MARK};
 use crate::plugin_proxy::divert::release::record::Step;
@@ -58,6 +60,10 @@ pub struct FakeJava {
     pub fail_mark: AtomicBool,
     /// Applied to the index when the block is set.
     pub on_block: Mutex<Option<OnBlock>>,
+    /// The fences put, by id.
+    pub fences: Mutex<Vec<String>>,
+    /// Whether a fence is refused.
+    pub fail_fence: AtomicBool,
 }
 
 impl FakeJava {
@@ -163,6 +169,30 @@ impl Java for FakeJava {
         self.call("refusals".into());
         Ok(self.refusals.lock().expect("lock").clone())
     }
+
+    fn fence(&self, id: &str, (release, uuid): (&str, &str)) -> Result<(), String> {
+        self.call(format!("fence {id} {release} {uuid}"));
+        if self.fail_fence.load(Ordering::Relaxed) {
+            return Err("another template at that priority".into());
+        }
+        let mut fences = self.fences.lock().expect("lock");
+        if !fences.iter().any(|f| f == id) {
+            fences.push(id.to_owned());
+        }
+        Ok(())
+    }
+
+    fn unfence(&self, id: &str) -> Result<(), String> {
+        self.call(format!("unfence {id}"));
+        self.fences.lock().expect("lock").retain(|f| f != id);
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        self.call("delete".into());
+        *self.index.lock().expect("lock") = None;
+        Ok(())
+    }
 }
 
 /// This cluster's catalog and target shards.
@@ -183,6 +213,10 @@ pub struct FakeLocal {
     pub cancelled: RefCell<Vec<bool>>,
     /// The store holding the release's record.
     pub store: Option<Arc<Emulator>>,
+    /// Each lift and remove asked, as `lift <uuid>` or `remove <uuid>`.
+    pub asked: RefCell<Vec<String>>,
+    /// Whether the catalog's entry had its block lifted.
+    pub lifted: Cell<bool>,
 }
 
 impl Local for FakeLocal {
@@ -250,6 +284,25 @@ impl Local for FakeLocal {
         self.reclaimed.borrow_mut().push(shard);
         Ok(())
     }
+
+    fn lift(&self, name: &str, uuid: &str) -> Result<bool, String> {
+        assert_eq!(name, "logs");
+        self.asked.borrow_mut().push(format!("lift {uuid}"));
+        let lifted = self.holds.borrow().as_deref() == Some(uuid);
+        self.lifted.set(self.lifted.get() || lifted);
+        Ok(lifted)
+    }
+
+    fn remove(&self, name: &str, uuid: &str) -> Result<bool, String> {
+        assert_eq!(name, "logs");
+        self.asked.borrow_mut().push(format!("remove {uuid}"));
+        let mut holds = self.holds.borrow_mut();
+        if holds.as_deref() != Some(uuid) || self.lifted.get() {
+            return Ok(false);
+        }
+        *holds = None;
+        Ok(true)
+    }
 }
 
 /// A stock cluster, a catalog and a store with a clock.
@@ -257,12 +310,17 @@ pub struct Rig {
     pub java: FakeJava,
     pub local: FakeLocal,
     pub store: Arc<Emulator>,
-    pub clock: Cell<u64>,
+    pub clock: Rc<Cell<u64>>,
+    /// Advances the clock instead of sleeping.
+    sleep: Box<dyn Fn(u64)>,
+    /// The waits the ports give.
+    pub waits: Cell<Waits>,
 }
 
 impl Rig {
     pub fn new() -> Self {
         let store = Arc::new(Emulator::new(1 << 20, 3));
+        let clock = Rc::new(Cell::new(1_000));
         Self {
             java: FakeJava::new(),
             local: FakeLocal {
@@ -270,7 +328,12 @@ impl Rig {
                 ..FakeLocal::default()
             },
             store,
-            clock: Cell::new(1_000),
+            clock: Rc::clone(&clock),
+            sleep: Box::new(move |millis| clock.set(clock.get().saturating_add(millis))),
+            waits: Cell::new(Waits {
+                before_delete: 90_000,
+                fence_hold: 200_000,
+            }),
         }
     }
 
@@ -282,10 +345,35 @@ impl Rig {
             base: BASE,
             now,
             claim_millis: 60_000,
+            sleep: &*self.sleep,
+            waits: self.waits.get(),
         }
     }
 
     pub fn record(&self) -> Option<record::Record> {
         record::read(self.store.as_ref(), BASE, "logs").expect("reads")
     }
+}
+
+/// A release moved by hand to `step`, as a runner that stopped there left
+/// it: marked and blocked in Java as that step says.
+pub fn left_at(rig: &Rig, step: Step, landed: u32) -> record::Held {
+    let now = || rig.clock.get();
+    let mut held =
+        super::start(&rig.ports(&now), "logs", ("n1-a", "r9", "stock/")).expect("starts");
+    if step >= Step::Marked {
+        Java::mark(&rig.java, Some("U:r9")).expect("marks");
+        held.renew(rig.store.as_ref(), BASE, (Step::Marked, 0), 9_000)
+            .expect("marked");
+    }
+    if step >= Step::Blocked {
+        Java::block(&rig.java).expect("blocks");
+        held.plan(rig.store.as_ref(), BASE, [1, 3, 1], 9_000)
+            .expect("plans");
+    }
+    if step > Step::Marked {
+        held.renew(rig.store.as_ref(), BASE, (step, landed), 9_000)
+            .expect("moved");
+    }
+    held
 }

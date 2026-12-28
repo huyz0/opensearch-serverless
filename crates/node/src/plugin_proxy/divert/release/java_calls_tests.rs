@@ -11,7 +11,9 @@ use crate::plugin_proxy::divert::release::runner::{Java, Primary};
 
 /// Serves `answers` in order, one a connection, recording each request's
 /// head and body.
-fn stock(answers: Vec<(u16, &'static str)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+pub(crate) fn stock(
+    answers: Vec<(u16, &'static str)>,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
     let served = std::thread::spawn(move || {
@@ -47,7 +49,7 @@ fn stock(answers: Vec<(u16, &'static str)>) -> (String, std::thread::JoinHandle<
     (origin, served)
 }
 
-fn budget() -> oss_mem::MemoryBudget {
+pub(crate) fn budget() -> oss_mem::MemoryBudget {
     oss_mem::MemoryBudget::new(
         &oss_mem::BudgetConfig::new(64 << 20)
             .with_pool(oss_mem::Pool::RequestBodies, 64 << 20)
@@ -55,11 +57,11 @@ fn budget() -> oss_mem::MemoryBudget {
     )
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     crate::plugin_proxy::relay::agent(Duration::from_secs(5), Duration::from_secs(5))
 }
 
-fn java<'a>(
+pub(crate) fn java<'a>(
     agent: &'a ureq::Agent,
     origin: &'a str,
     budget: &'a oss_mem::MemoryBudget,
