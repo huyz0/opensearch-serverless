@@ -16,7 +16,7 @@ Parity plan R7.6, the coordinator's search path: after the merge of several shar
 
 ## Test plan
 
-`crates/reader/src/response_selected_tests.rs` over a real shard, each test comparing against the shard's own response. Verified red by planting a fault (every position read as at most 1) and green after restoring.
+`crates/search/src/response_selected_tests.rs` over a real shard, each test comparing against the shard's own response. Verified red by planting a fault (every position read as at most 1) and green after restoring.
 
 ## S3 request budget
 

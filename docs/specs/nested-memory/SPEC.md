@@ -27,7 +27,7 @@ A `nested` or `reverse_nested` aggregation also makes the engine list a segment'
 
 ## Test plan
 
-- AC-1 to AC-5 (sizes): `crates/reader/src/search_nested_bytes_tests.rs`, over the testkit's nested index.
+- AC-1 to AC-5 (sizes): `crates/search/src/search_nested_bytes_tests.rs`, over the testkit's nested index.
 
 ## S3 request budget
 

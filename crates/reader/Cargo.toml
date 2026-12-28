@@ -9,39 +9,25 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-blake2 = "0.10"
-regex = { workspace = true }
-sha2 = "=0.11.1"
-self_cell = { workspace = true }
-smallvec = "1.16"
 oss-types = { workspace = true }
 oss-blob = { workspace = true }
 oss-format = { workspace = true }
 oss-cluster = { workspace = true }
 oss-doc = { workspace = true }
 oss-ext = { workspace = true }
-oss-rest = { workspace = true }
+oss-search = { workspace = true }
 lucene-store = { workspace = true }
 lucene-index = { workspace = true }
 lucene-search = { workspace = true }
-lucene-expressions = { workspace = true }
-lucene-painless = { workspace = true }
 lucene-analysis = { workspace = true }
-lucene-codecs = { workspace = true }
 lucene-util = { workspace = true }
-lucene-aggs = { workspace = true }
-lucene-highlighter = { workspace = true }
-lucene-queryparser = { workspace = true }
-lucene-engine = { workspace = true }
-lucene-ivf = { workspace = true }
-# The term suggester: `DirectSpellChecker` and its string distances.
-lucene-suggest = { workspace = true }
-h3o = { workspace = true }
 
 [dev-dependencies]
 oss-blob = { workspace = true, features = ["emulator"] }
 oss-mem = { workspace = true }
-lucene-vector-quant = { workspace = true }
+oss-rest = { workspace = true }
+lucene-codecs = { workspace = true }
+lucene-aggs = { workspace = true }
 oss-testkit = { workspace = true, features = ["index"] }
 # Test-only: creates the bucket of a RustFS the request-count measurement runs against.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }

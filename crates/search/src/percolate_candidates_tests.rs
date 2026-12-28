@@ -11,7 +11,6 @@ use lucene_analysis::Analyzer;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_util::fixed_bit_set::FixedBitSet;
 use oss_doc::mapping::Mapping as DocMapping;
-use oss_format::WalRecord;
 
 use super::{Candidates, candidates};
 use crate::lucene_query::{QueryContext, to_lucene};
@@ -29,11 +28,7 @@ const DOCS: &str = r#"{"properties":{"t":{"type":"text"},"k":{"type":"keyword"},
 
 fn overlay(mapping: &str, sources: &[String]) -> Overlay {
     let mapping = DocMapping::from_descriptor(Some(mapping)).expect("mapping");
-    let records: Vec<WalRecord<'_>> = sources
-        .iter()
-        .zip(0_i64..)
-        .map(|(s, n)| WalRecord::index(n.to_string(), s.as_str(), n, 1, 1))
-        .collect();
+    let records = crate::percolate_given::records(sources);
     let bytes = estimate_bytes(&records);
     Overlay::build_over_with(&mapping, &records, -1, bytes, &Default::default(), &[])
         .expect("builds")

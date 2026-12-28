@@ -2,7 +2,7 @@
 
 Recorded on 2026-12-04.
 
-- AC-1: `a_fuzzy_multi_match_builds_each_field_as_a_fuzzy_match` (`crates/reader/src/dsl/queries/full_text_fuzzy_tests.rs`)
+- AC-1: `a_fuzzy_multi_match_builds_each_field_as_a_fuzzy_match` (`crates/search/src/dsl/queries/full_text_fuzzy_tests.rs`)
 - AC-2: `a_fuzzy_multi_match_builds_each_field_as_a_fuzzy_match` and `a_fuzzy_multi_match_refuses_what_opensearch_refuses` (`full_text_fuzzy_tests.rs`)
 - AC-3: `a_misspelt_term_matches_over_several_fields_with_fuzziness` (`crates/node/tests/it/search_match_fuzziness.rs`)
 

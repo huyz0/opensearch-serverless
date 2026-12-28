@@ -29,7 +29,7 @@ The reader treated a `boolean` field as unsupported everywhere: a `term` filter 
 
 ## Test plan
 
-`crates/node/tests/server/boot_boolean_search.rs` (AC-1, AC-2, AC-4, AC-5), `crates/node/src/search_shard_action/answer_value.rs` (AC-5's wire refusal) and `crates/reader/src/boolean_query_tests.rs` (AC-3).
+`crates/node/tests/server/boot_boolean_search.rs` (AC-1, AC-2, AC-4, AC-5), `crates/node/src/search_shard_action/answer_value.rs` (AC-5's wire refusal) and `crates/search/src/boolean_query_tests.rs` (AC-3).
 
 ## S3 request budget
 

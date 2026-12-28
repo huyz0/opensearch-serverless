@@ -22,7 +22,7 @@ Not here: `_msearch`, `_search/template` and `_validate/query` (their routes kee
 
 ## Test plan
 
-`crates/node/tests/it/uri_query.rs` over the compat blobs through HTTP (AC-1 to AC-6), `crates/reader/src/dsl/uri_query_tests.rs` (AC-7).
+`crates/node/tests/it/uri_query.rs` over the compat blobs through HTTP (AC-1 to AC-6), `crates/search/src/dsl/uri_query_tests.rs` (AC-7).
 
 ## S3 request budget
 

@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds the `prefix`, `wildcard`, `regexp` and `fuzzy` rules of the `intervals` query (`crates/reader/src/dsl/queries/intervals_terms.rs`), ported from the `Prefix`, `Wildcard`, `Regexp` and `Fuzzy` providers of `IntervalsSourceProvider` at OpenSearch 3.10.0 over the engine's multi-term interval sources. They were refused as not supported ([query-intervals](../query-intervals/SPEC.md)); they nest in `any_of`, `all_of` and filters like any rule.
+`oss-reader` reads and builds the `prefix`, `wildcard`, `regexp` and `fuzzy` rules of the `intervals` query (`crates/search/src/dsl/queries/intervals_terms.rs`), ported from the `Prefix`, `Wildcard`, `Regexp` and `Fuzzy` providers of `IntervalsSourceProvider` at OpenSearch 3.10.0 over the engine's multi-term interval sources. They were refused as not supported ([query-intervals](../query-intervals/SPEC.md)); they nest in `any_of`, `all_of` and filters like any rule.
 
 ## Acceptance criteria
 
@@ -16,7 +16,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Test plan
 
-AC-1, AC-2 and AC-3 by `crates/reader/src/dsl/queries/intervals_terms_tests.rs`, AC-3 on a three-segment shard on the emulator against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the rules were dispatched: all 5 tests failed.
+AC-1, AC-2 and AC-3 by `crates/search/src/dsl/queries/intervals_terms_tests.rs`, AC-3 on a three-segment shard on the emulator against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the rules were dispatched: all 5 tests failed.
 
 ## S3 request budget
 

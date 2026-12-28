@@ -6,7 +6,7 @@ Parity task R10.1 (queries), the `function_score` query; invariant I-13 (REST ma
 
 ## Change
 
-`oss-reader` serves `function_score` at OpenSearch 3.10.0, from `FunctionScoreQueryBuilder.fromXContent` and `doToQuery`, `FieldValueFactorFunctionBuilder` and `DecayFunctionBuilder` / `DecayFunctionParser` (`crates/reader/src/dsl/queries/function_score.rs` parses the body, `function_score_build.rs` builds the query). The query runs on the engine's function-score node (`lucene_engine::function_score::OpenSearchFunctionScore`), which holds OpenSearch's own `float`/`double` arithmetic for the functions, the combining of their scores and `boost_mode`.
+`oss-reader` serves `function_score` at OpenSearch 3.10.0, from `FunctionScoreQueryBuilder.fromXContent` and `doToQuery`, `FieldValueFactorFunctionBuilder` and `DecayFunctionBuilder` / `DecayFunctionParser` (`crates/search/src/dsl/queries/function_score.rs` parses the body, `function_score_build.rs` builds the query). The query runs on the engine's function-score node (`lucene_engine::function_score::OpenSearchFunctionScore`), which holds OpenSearch's own `float`/`double` arithmetic for the functions, the combining of their scores and `boost_mode`.
 
 **The light build.** The node lives in `lucene-engine`, which also holds the analysis modules (Japanese, Korean, Chinese, Polish, Ukrainian, phonetic dictionaries). The reader depends on it with `default-features = false`, so none of those compile in; what remains is the engine's code without its dictionaries. The reader needs none of them, and `lucene-engine` stays at the pinned revision with every other `lucene-*` crate.
 

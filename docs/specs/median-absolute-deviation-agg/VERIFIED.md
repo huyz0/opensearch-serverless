@@ -2,7 +2,7 @@
 
 Recorded on 2026-12-03. `MadRecordings.java` was compiled against t-digest 3.3 alone and wrote `java-mad-3.10.0.txt` (18 lines). It copies the 3.10.0 methods, because this sandbox does not run downloaded jars. A first recording against the 3.3.0 distribution disagreed on every set of more than ten values: 3.3.0's `TDigestState` is an `AVLTreeDigest`, and it adds each deviation weighted. That disagreement is how the difference was found.
 
-- AC-1: `each_value_set_gives_the_value_java_wrote` (`crates/reader/src/aggs/metric/mad_tests.rs`)
+- AC-1: `each_value_set_gives_the_value_java_wrote` (`crates/search/src/aggs/metric/mad_tests.rs`)
 - AC-2: `no_value_writes_null_and_shards_reduce_as_java_reduces`
 - AC-3: `compression_is_read_defaulted_and_refused_as_java_does`
 - AC-4: `a_number_is_read_and_a_date_is_refused_as_java_refuses_it`

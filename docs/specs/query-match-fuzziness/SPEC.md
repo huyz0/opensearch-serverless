@@ -29,4 +29,4 @@ None: a refusal becomes an answer.
 
 ## Tests
 
-`crates/reader/src/dsl/queries/build_tests.rs` and `crates/node/tests/it/search_match_fuzziness.rs` through HTTP. No stock recording exists, so the expected parts are derived from the Java named above and are provisional. The earlier refusal of `fuzziness` in `query_tests.rs` is replaced: the change makes it an answer, and `fuzzy_rewrite` keeps the refusal's check.
+`crates/search/src/dsl/queries/build_tests.rs` and `crates/node/tests/it/search_match_fuzziness.rs` through HTTP. No stock recording exists, so the expected parts are derived from the Java named above and are provisional. The earlier refusal of `fuzziness` in `query_tests.rs` is replaced: the change makes it an answer, and `fuzzy_rewrite` keeps the refusal's check.

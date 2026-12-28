@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads the `template` query (`crates/reader/src/dsl/queries/template_query.rs`), ported from `TemplateQueryBuilder.fromXContent` and `doRewrite` at OpenSearch 3.10.0. OpenSearch rewrites a template into the query it holds on the coordinator, filling its `"${name}"` placeholders from the context variables a search pipeline's processors set (`oversample` sets `original_size`; the ML inference processor sets others), or leaving them as written when there are none. Here a template without placeholders is parsed as the query it holds, where it is read, as a `wrapper` is; one with a placeholder is refused, since whether Java fills it depends on the pipeline. It was refused as not supported.
+`oss-reader` reads the `template` query (`crates/search/src/dsl/queries/template_query.rs`), ported from `TemplateQueryBuilder.fromXContent` and `doRewrite` at OpenSearch 3.10.0. OpenSearch rewrites a template into the query it holds on the coordinator, filling its `"${name}"` placeholders from the context variables a search pipeline's processors set (`oversample` sets `original_size`; the ML inference processor sets others), or leaving them as written when there are none. Here a template without placeholders is parsed as the query it holds, where it is read, as a `wrapper` is; one with a placeholder is refused, since whether Java fills it depends on the pipeline. It was refused as not supported.
 
 ## Acceptance criteria
 
@@ -15,7 +15,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/reader/src/dsl/queries/template_query_tests.rs`. Red before the query was dispatched: both tests failed.
+AC-1 and AC-2 by `crates/search/src/dsl/queries/template_query_tests.rs`. Red before the query was dispatched: both tests failed.
 
 ## S3 request budget
 

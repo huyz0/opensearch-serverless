@@ -28,7 +28,7 @@ Not here, refused with 400 "... is not supported by this node yet": `summary_fie
 
 ## Test plan
 
-Unit: `crates/reader/src/rank_eval/` (metrics, parser, and the map orders against `fixtures/rank_eval/map_order.txt`). Integration: `crates/node/tests/it/rank_eval.rs` through HTTP over the compat blobs.
+Unit: `crates/search/src/rank_eval/` (metrics, parser, and the map orders against `fixtures/rank_eval/map_order.txt`). Integration: `crates/node/tests/it/rank_eval.rs` through HTTP over the compat blobs.
 
 ## S3 request budget
 

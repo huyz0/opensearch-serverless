@@ -21,7 +21,7 @@ The reader reads `index.max_result_window` from the index descriptor when it ope
 
 ## Test plan
 
-`crates/reader/src/search_options.rs` and `shard_files.rs` unit tests for AC-1 to AC-4; `crates/node/tests/server/settings_route.rs` for AC-5 and AC-6, including that the route's ceiling is the reader's `MAX_RESULT_WINDOW`.
+`crates/search/src/search_options.rs` and `shard_files.rs` unit tests for AC-1 to AC-4; `crates/node/tests/server/settings_route.rs` for AC-5 and AC-6, including that the route's ceiling is the reader's `MAX_RESULT_WINDOW`.
 
 ## S3 request budget
 

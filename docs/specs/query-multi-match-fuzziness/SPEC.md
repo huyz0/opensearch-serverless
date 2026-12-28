@@ -22,7 +22,7 @@
 
 ## Test plan
 
-- `crates/reader/src/dsl/queries/full_text_fuzzy_tests.rs`: parsing and the built query.
+- `crates/search/src/dsl/queries/full_text_fuzzy_tests.rs`: parsing and the built query.
 - `crates/node/tests/it/search_match_fuzziness.rs`: through HTTP.
 
 ## S3 request budget

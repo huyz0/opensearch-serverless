@@ -29,7 +29,7 @@ Stock compatibility for the clients that page with `scroll` (the Python `helpers
 
 ## Test plan
 
-`crates/node/tests/it/scroll.rs` (AC-1 to AC-4 and AC-8, over the emulator with a view made as capture makes one), `crates/node/src/search_scroll_id.rs` (AC-5), `crates/reader/src/response_hits_tests.rs` (AC-6), `crates/node/tests/pit_route.rs` (AC-7).
+`crates/node/tests/it/scroll.rs` (AC-1 to AC-4 and AC-8, over the emulator with a view made as capture makes one), `crates/node/src/search_scroll_id.rs` (AC-5), `crates/search/src/response_hits_tests.rs` (AC-6), `crates/node/tests/pit_route.rs` (AC-7).
 
 ## S3 request budget
 

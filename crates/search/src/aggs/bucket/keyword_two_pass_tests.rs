@@ -7,19 +7,11 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{BlobStore, Emulator, PooledStore, Rounds, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, TAGS, blobs};
+use oss_testkit::index::{Spec, TAGS};
 
 use super::super::keyword_collect_tests::{keys, run, shard, terms};
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
 use crate::aggs::partial::Value;
-use crate::open_located_with;
-use crate::prefetch::OpenPrefetch;
-use crate::shard_files::ShardFiles;
 
 const DOCS: usize = 200;
 
@@ -258,61 +250,6 @@ fn the_bucket_limit_counts_the_kept_terms_buckets_not_every_terms() {
         format!("{err:?}").contains("too_many_buckets_exception"),
         "{err:?}"
     );
-}
-
-/// The requests opening a cold shard with no prefetch and searching `body`
-/// make: each file is fetched when first opened, and held while the shard is.
-fn cold_search_requests(name: &str, body: &str) -> u64 {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 32).expect("fits");
-    let store = Arc::new(PooledStore::new(
-        Rounds::new(Emulator::new(64 << 20, 1)),
-        buffers,
-    ));
-    let spec = Spec::new(name, DOCS)
-        .segments_of(50)
-        .with_texts(1)
-        .with_keywords(1);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let before = store.store().meter().total();
-    let (files, meta) = ShardFiles::open_with_meta(&store, "", name, 0).expect("locates");
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    let shard = open_located_with(
-        store.clone(),
-        cache,
-        "",
-        name,
-        0,
-        files,
-        meta,
-        &OpenPrefetch::off(),
-    )
-    .expect("opens");
-    let source = crate::dsl::parse_chunks([body.as_bytes()]).expect("parses");
-    crate::search::search(
-        &shard,
-        "idx",
-        &source,
-        &lucene_analysis::Analyzer::standard(None),
-    )
-    .expect("searches");
-    store.store().meter().total() - before
-}
-
-// AC-7
-#[test]
-fn the_second_pass_makes_no_request() {
-    let one = body(r#""size":2,"shard_size":16"#, HISTOGRAM);
-    let two = body(r#""size":2,"shard_size":15"#, HISTOGRAM);
-    let one = cold_search_requests("two-pass-cost-1", &one);
-    let two = cold_search_requests("two-pass-cost-2", &two);
-    assert!(one > 0);
-    assert_eq!(two, one);
 }
 
 // AC-8

@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds the span queries (`crates/reader/src/dsl/queries/spans.rs`, `spans_build.rs`): `span_term`, `span_near` (with `span_gap` clauses), `span_or`, `span_not`, `span_first`, `span_containing`, `span_within` and `span_field_masking` (also named `field_masking_span`), ported from their builders at OpenSearch 3.10.0 over the engine's span queries (lucene-rust `SpanNode`). `span_multi` was refused here; it is served since [query-span-multi](../query-span-multi/SPEC.md).
+`oss-reader` reads and builds the span queries (`crates/search/src/dsl/queries/spans.rs`, `spans_build.rs`): `span_term`, `span_near` (with `span_gap` clauses), `span_or`, `span_not`, `span_first`, `span_containing`, `span_within` and `span_field_masking` (also named `field_masking_span`), ported from their builders at OpenSearch 3.10.0 over the engine's span queries (lucene-rust `SpanNode`). `span_multi` was refused here; it is served since [query-span-multi](../query-span-multi/SPEC.md).
 
 ## Acceptance criteria
 
@@ -17,7 +17,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Test plan
 
-AC-1 by `crates/reader/src/dsl/queries/spans_tests.rs`; AC-2 and AC-4 by `spans_build_tests.rs`, comparing each built tree with Lucene's printed form; AC-3 by `spans_search_tests.rs` on a three-segment shard on the emulator, checked against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the queries were dispatched: all 8 tests matching `spans` failed.
+AC-1 by `crates/search/src/dsl/queries/spans_tests.rs`; AC-2 and AC-4 by `spans_build_tests.rs`, comparing each built tree with Lucene's printed form; AC-3 by `spans_search_tests.rs` on a three-segment shard on the emulator, checked against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the queries were dispatched: all 8 tests matching `spans` failed.
 
 ## S3 request budget
 

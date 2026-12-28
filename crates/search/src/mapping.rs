@@ -205,7 +205,7 @@ impl Mapping {
     /// Minimum bytes of a vector plus its eight-byte slot table entry in `.ivv`.
     /// A model's dimension can be absent from the mapping. The smallest encoded
     /// vector component uses one byte.
-    pub(crate) fn min_ivf_slot_bytes(&self) -> usize {
+    pub fn min_ivf_slot_bytes(&self) -> usize {
         let dimension = if self.models.is_empty() {
             self.fields
                 .values()

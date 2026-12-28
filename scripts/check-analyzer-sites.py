@@ -3,7 +3,7 @@
 
 An index can pin a module as a field's analyzer (ADR 0053), and a node must
 never analyse that field's text with a built-in one. Each shipped site that
-builds a built-in analyzer in `crates/node/src` or `crates/reader/src` is
+builds a built-in analyzer in `crates/node/src`, `crates/reader/src` or `crates/search/src` is
 listed here after being checked to route a pinned field to its module (or
 refuse it): a query site hands pinned fields to `PinnedTokens`, highlighting
 refuses them, and `_analyze` offers only the two built-in names. A new site
@@ -21,7 +21,7 @@ SITES = {
     "crates/node/src/search_handle.rs",
     "crates/node/src/search_analyze.rs",
     "crates/node/src/search_count.rs",
-    "crates/reader/src/explain_api.rs",
+    "crates/search/src/explain_api.rs",
     "crates/node/src/search_frozen.rs",
     "crates/node/src/search_render.rs",
     # Never judges an index that pins an analyzer: its shards are searched.
@@ -33,24 +33,24 @@ SITES = {
     # Only checks that a stored percolator query builds; a pinned field's
     # text is read as no tokens, and the reader verifies with its module.
     "crates/node/src/writer/percolator_check.rs",
-    "crates/reader/src/dsl/queries/query_string_build.rs",
-    "crates/reader/src/fetch/highlight.rs",
+    "crates/search/src/dsl/queries/query_string_build.rs",
+    "crates/search/src/fetch/highlight.rs",
     # Visits and validates vector clauses without building lexical queries.
-    "crates/reader/src/knn/effort.rs",
-    "crates/reader/src/pinned.rs",
+    "crates/search/src/knn/effort.rs",
+    "crates/search/src/pinned.rs",
     # Builds with no pinned tokens, so a query on a pinned field is refused;
     # a migration's subset names only keyword, numeric, date and boolean
     # fields.
-    "crates/reader/src/subset_count.rs",
+    "crates/search/src/subset_count.rs",
     # Highlights percolated documents only on an index that pins no
     # analyzer: one that does is refused before the response starts.
-    "crates/reader/src/percolate_highlight.rs",
+    "crates/search/src/percolate_highlight.rs",
     # Builds only the document-level security filter of the lookup, its
     # pinned fields read through the shard's modules; a field whose analyzer
     # is pinned is refused before its vectors are computed.
-    "crates/reader/src/termvectors_api.rs",
+    "crates/search/src/termvectors_api.rs",
 }
-ROOTS = ("crates/node/src/", "crates/reader/src/")
+ROOTS = ("crates/node/src/", "crates/reader/src/", "crates/search/src/")
 
 
 def is_test(rel):
