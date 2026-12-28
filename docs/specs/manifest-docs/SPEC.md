@@ -20,7 +20,7 @@ Index state management's `min_doc_count` (docs/specs/ism), `_cat/indices` `docs.
 
 ## Test plan
 
-`crates/format/tests/manifest_docs.rs` (AC-1), `crates/writer/tests/it/shard_docs.rs` (AC-2), `crates/node/tests/roles/manifest_docs.rs` (AC-3).
+`crates/format/tests/manifest_docs.rs` (AC-1), `crates/shard-engine/tests/it/shard_docs.rs` (AC-2), `crates/node/tests/roles/manifest_docs.rs` (AC-3).
 
 ## S3 request budget
 

@@ -1,6 +1,8 @@
 //! One shard held by this node: its in-memory directory and the engine
 //! over it, owned together so the slot can live in a map.
 
+use oss_writer::index::Digested;
+use oss_writer::index::ReplayWal;
 use std::collections::VecDeque;
 use std::sync::Arc;
 

@@ -8,6 +8,7 @@ use lucene_index::segment_info::{self, LuceneVersion};
 use lucene_index::segment_infos;
 use lucene_store::{ByteBuffersDirectory, Directory};
 use oss_format::WalRecord;
+use oss_writer::index::ReplayWal;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

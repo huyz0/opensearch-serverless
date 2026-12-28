@@ -12,6 +12,7 @@ use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::reader::LeafReader;
 use lucene_store::ByteBuffersDirectory;
 use oss_format::WalRecord;
+use oss_writer::index::ReplayWal;
 use std::sync::Arc;
 
 use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};

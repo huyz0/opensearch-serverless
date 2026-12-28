@@ -1,6 +1,7 @@
 //! A shard indexes a field with the module its mapping pins, and refuses
 //! the write rather than fall back to the built-in analyzer.
 
+use oss_writer::index::ReplayWal;
 use std::sync::Arc;
 
 use lucene_search::directory_reader::DirectoryReader;

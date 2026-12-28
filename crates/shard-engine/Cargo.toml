@@ -1,0 +1,23 @@
+[package]
+name = "oss-shard-engine"
+description = "opensearch-serverless: a shard's index and delete as InternalEngine runs them, shared by the serverless writer and the stock engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-doc = { workspace = true }
+oss-ext = { workspace = true }
+# A shard's first commit ids; the same pin as oss-meta's.
+getrandom = "=0.4.3"
+lucene-codecs = { workspace = true }
+lucene-engine = { workspace = true }
+lucene-index = { workspace = true }
+lucene-search = { workspace = true }
+lucene-store = { workspace = true }
+
+[lints]
+workspace = true

@@ -2379,6 +2379,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-shard-engine"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "lucene-codecs",
+ "lucene-engine",
+ "lucene-index",
+ "lucene-search",
+ "lucene-store",
+ "oss-doc",
+ "oss-ext",
+]
+
+[[package]]
 name = "oss-state"
 version = "0.1.0"
 dependencies = [
@@ -2490,6 +2504,7 @@ dependencies = [
  "oss-meta",
  "oss-quorum-log",
  "oss-rest",
+ "oss-shard-engine",
  "oss-testkit",
  "oss-transport",
  "oss-types",
