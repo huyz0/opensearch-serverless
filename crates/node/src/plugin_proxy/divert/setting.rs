@@ -88,6 +88,22 @@ pub(crate) const STOCK_BASE: StrSetting = StrSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.release_claim_seconds`: how long a release's runner
+/// claims it for at each renewal. Another node takes the release over,
+/// when a caller asks again, only once the claim ran out; the claim gives
+/// liveness, never safety, so a shorter one only resumes sooner. A copy
+/// renews it once half is left, before each file; at least 150 s, more
+/// than two of a release's calls to Java at their 63 s bound.
+pub(crate) const RELEASE_CLAIM: IntSetting = IntSetting::new(
+    "serverless.stock.release_claim_seconds",
+    300,
+    150,
+    3_600,
+    Scope::Node,
+    "Seconds a release's runner claims it for at each renewal; another node takes the release over, when asked again, only once the claim ran out.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
@@ -96,4 +112,5 @@ pub static SETTINGS: &[&Setting] = &[
     SECURITY_CHECK.setting(),
     FORWARD_WRITE.setting(),
     STOCK_BASE.setting(),
+    RELEASE_CLAIM.setting(),
 ];

@@ -419,7 +419,12 @@ pub fn read(store: &dyn BlobStore, base: &str, name: &str) -> Result<Option<Reco
     Ok(read_held(store, base, name)?.map(|held| held.record))
 }
 
-fn read_held(store: &dyn BlobStore, base: &str, name: &str) -> Result<Option<Held>, String> {
+/// The release of `name` as recorded, with its generation: one GET.
+///
+/// # Errors
+///
+/// As [`read`].
+pub fn read_held(store: &dyn BlobStore, base: &str, name: &str) -> Result<Option<Held>, String> {
     // ALLOC: one buffer a read, MAX_RECORD_BYTES.
     let mut buf = vec![0_u8; MAX_RECORD_BYTES];
     let Some(read) = store
@@ -439,9 +444,8 @@ fn read_held(store: &dyn BlobStore, base: &str, name: &str) -> Result<Option<Hel
 /// by `now_millis`: one GET and, when it did, one conditional PUT moving
 /// the claim to `expires_millis` and counting the takeover. None when no
 /// release is recorded, its claim still runs, or another runner took it
-/// first. A takeover is asked for by a caller, whose credentials the new
-/// runner carries to Java; the caller gives up a release taken over too
-/// often.
+/// first. A takeover is asked for by a caller; no node scans for
+/// releases.
 ///
 /// # Errors
 ///
@@ -460,8 +464,14 @@ pub fn take_over(
     }
 }
 
-/// Claims `held`, read earlier, for `runner` when its claim ran out.
-fn claim(
+/// Claims `held`, read earlier, for `runner` when its claim ran out by
+/// `now_millis`: one conditional PUT. None when the claim still runs or
+/// the record moved since it was read.
+///
+/// # Errors
+///
+/// The store failing.
+pub fn claim(
     store: &dyn BlobStore,
     base: &str,
     mut held: Held,

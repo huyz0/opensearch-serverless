@@ -131,7 +131,7 @@ pub fn purge(
 }
 
 /// Deletes every key under `path`, a page at a time.
-fn clear(store: &dyn BlobStore, path: &str) -> Result<(), MetaError> {
+pub(crate) fn clear(store: &dyn BlobStore, path: &str) -> Result<(), MetaError> {
     // ALLOC: one LIST's keys, at most MAX_LIST_KEYS of MAX_KEY_BYTES.
     let mut keys: Vec<String> = Vec::with_capacity(MAX_LIST_KEYS);
     let mut after: Option<String> = None;

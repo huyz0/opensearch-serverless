@@ -49,6 +49,7 @@ fn root_routes_and_expressions_are_never_candidates() {
         "/.opendistro-job/_doc/1",
         "/logs/_msearch",
         "/logs/_mget",
+        "/logs/_serverless/release",
     ] {
         assert_eq!(names(Get, path), None, "{path}");
     }

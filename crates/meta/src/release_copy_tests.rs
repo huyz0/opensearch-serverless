@@ -288,6 +288,31 @@ fn a_shard_never_published_is_empty_and_a_cancelled_copy_lands_nothing() {
     assert!(landed(&store).is_none());
 }
 
+#[test]
+fn a_landed_shard_is_seen_and_reclaimed_manifest_and_files_with_one_list() {
+    let store = Arc::new(Emulator::new(1 << 22, 1));
+    member_shard(&store);
+    let copier = copier(&store);
+    let mut buf = vec![0u8; 1 << 16];
+    assert!(!copier.landed(AT, &mut buf).unwrap());
+    assert!(copy(&store, &|| false).unwrap().landed);
+    assert!(copier.landed(AT, &mut buf).unwrap());
+    assert!(
+        copier.landed(AT, &mut [0u8; 4]).unwrap(),
+        "too large to read is there"
+    );
+    let lists = store.meter().count(S3Op::List);
+    copier.reclaim(AT).unwrap();
+    assert_eq!(store.meter().count(S3Op::List), lists.saturating_add(1));
+    assert!(!copier.landed(AT, &mut buf).unwrap());
+    assert!(landed(&store).is_none());
+    assert!(!exists(&store, "_0.cfs") && !exists(&store, "_0.si"));
+    // What the member published is untouched, so the copy lands again.
+    assert!(copy(&store, &|| false).unwrap().landed);
+    copier.reclaim(AT).unwrap();
+    copier.reclaim(AT).unwrap();
+}
+
 /// A cancel check that, on the first file of each pass, publishes the
 /// member shard's commit again: a new ordinal, and when `files` a new file
 /// too, until it has done so `times` times. A pass asks once a file of

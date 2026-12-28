@@ -121,6 +121,44 @@ impl ReleaseCopy {
         self
     }
 
+    /// Whether shard `shard` of `index` with uuid `uuid` has a manifest
+    /// under this cluster's base: one read into `record_buf`, which need
+    /// not fit the manifest.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a name that cannot prefix a key.
+    pub fn landed(
+        &self,
+        (index, uuid, shard): (&str, &str, u32),
+        record_buf: &mut [u8],
+    ) -> Result<bool, RestoreError> {
+        let at = ShardRef { index, uuid, shard };
+        let key = at.manifest_key(&self.to_base)?;
+        match self.state.read(&key, record_buf) {
+            Ok(read) => Ok(read.is_some()),
+            // A manifest larger than the buffer is there.
+            Err(e) if e.is_short_buffer() => Ok(true),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Removes what a release copied of shard `shard` of `index` with uuid
+    /// `uuid` under this cluster's base: its manifest first, so the shard
+    /// reads as never landed, then every blob under its path.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a name that cannot prefix a key.
+    pub fn reclaim(&self, (index, uuid, shard): (&str, &str, u32)) -> Result<(), RestoreError> {
+        let at = ShardRef { index, uuid, shard };
+        self.state.remove(&at.manifest_key(&self.to_base)?)?;
+        Ok(crate::lifecycle::clear_shard(
+            self.store.as_ref(),
+            &at.base_path(&self.to_base)?,
+        )?)
+    }
+
     /// Copies shard `shard` of the index `index` with uuid `uuid` and lands
     /// its manifest. `record_buf` holds one register value; `cancel` is
     /// asked before each file.

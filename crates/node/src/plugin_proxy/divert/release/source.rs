@@ -10,7 +10,7 @@ use oss_meta::ReleaseCopy;
 
 /// The cluster config register read to check the stock base: as much as a
 /// stock member reads it into.
-const CONFIG_BYTES: usize = 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES;
+pub(super) const CONFIG_BYTES: usize = 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 
 /// The stock members' base, checked.
 pub struct StockSource {
@@ -43,7 +43,7 @@ impl StockSource {
             stock_base,
         )
         .map_err(|e| e.to_string())?;
-        // ALLOC: one register read, CONFIG_BYTES, once a release.
+        // ALLOC: one register read, CONFIG_BYTES, once a release; the route reserves it.
         let mut buf = vec![0_u8; CONFIG_BYTES];
         let read = config
             .read(&mut buf)
@@ -78,6 +78,11 @@ impl StockSource {
         let body = oss_meta::read_stock_record(self.store.as_ref(), &self.stock_base, id)?
             .ok_or_else(|| format!("the settings record [{id}] is missing"))?;
         oss_meta::parse_stock_record(&body).map_err(|e| format!("the settings record [{id}]: {e}"))
+    }
+
+    /// The stock base this source reads.
+    pub fn base(&self) -> &str {
+        &self.stock_base
     }
 
     /// The copier of shards from the stock base to this cluster's.
