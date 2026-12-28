@@ -341,10 +341,11 @@ def install_placement(java):
         raise RuntimeError(f"stock-placement install.py: {out.stdout} {out.stderr}")
 
 
-def start_rust(args, java, nodes, home, stops):
+def start_rust(args, java, nodes, home, stops, extra_env=None):
     """(Rust HTTP address or None, why not, the S3 counting proxy or None).
     Each process it starts goes onto `stops` as it starts, so the caller
-    stops it whatever fails later."""
+    stops it whatever fails later. `extra_env` adds node-local values to
+    every member's environment."""
     binary = Path(args.binary)
     if not binary.is_file():
         return None, f"no node binary at {binary}; cargo build --release -p oss-node --all-features --bin oss-node", None
@@ -356,7 +357,9 @@ def start_rust(args, java, nodes, home, stops):
     install_placement(java)
     members = []
     for m in range(args.members):
-        env = rust_node.environment(counter.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes, m)
+        env = rust_node.environment(
+            counter.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes, m, extra_env
+        )
         node = rust_node.RustNode(binary, env)
         stops.insert(0, node.stop)
         members.append(node)

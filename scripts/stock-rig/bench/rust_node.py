@@ -19,6 +19,8 @@ sys.path.insert(0, str(HERE.parent))
 import cluster  # noqa: E402
 
 NODE_ID = "rust-bench-1"
+NAMES_TSV = HERE.parent.parent.parent / "crates" / "node" / "src" / "boot" / "persisted" / "node_settings" / "names.tsv"
+STOCK_SHARDS_KEY = "serverless.node.stock_shards"
 TRANSPORT_PORT = 19310
 HTTP_PORT = 19210
 
@@ -28,11 +30,33 @@ def node_id(member):
     return NODE_ID if member == 0 else f"rust-bench-{member + 1}"
 
 
-def environment(rustfs_endpoint, bucket, access, secret, region, nodes, member=0):
+def env_name(key, names_tsv=None):
+    """The environment name the node reads the node-local setting `key`
+    under, from the node's `names.tsv`, or None when the node has no such
+    setting yet."""
+    try:
+        rows = Path(names_tsv or NAMES_TSV).read_text().splitlines()
+    except OSError:
+        return None
+    for row in rows:
+        cells = row.split("\t")
+        if not row.startswith("#") and len(cells) == 2 and cells[1] == key:
+            return cells[0]
+    return None
+
+
+def stock_shards_env(names_tsv=None):
+    """The value that lets a member hold ordinary stock shards (the per-node
+    opt-in `serverless.node.stock_shards`), once the node knows it: {} before."""
+    name = env_name(STOCK_SHARDS_KEY, names_tsv)
+    return {name: "true"} if name else {}
+
+
+def environment(rustfs_endpoint, bucket, access, secret, region, nodes, member=0, extra=None):
     """The environment of member `member` (0 first): stock coordination, the
-    rig's seeds, the bucket, and the hybrid storage mode it holds shards of.
-    Member i listens on the base ports plus i."""
-    return {
+    rig's seeds, the bucket, and the hybrid storage mode it holds shards of,
+    plus `extra` node-local values. Member i listens on the base ports plus i."""
+    return dict(extra or {}) | {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "OSS_NODE_COORDINATION": "stock",
         "OSS_CLUSTER": cluster.CLUSTER,
