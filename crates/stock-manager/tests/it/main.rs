@@ -1,0 +1,20 @@
+//! The crate's integration tests, one binary: the Java's own rule tests
+//! ported, a seeded safety simulation, and the messages against bytes
+//! 3.10.0 wrote.
+// ARITH: test terms, versions and counters stay far below their types' bounds.
+#![allow(clippy::arithmetic_side_effects)]
+
+/// Failed writes and other edges the Java tests miss.
+mod edges;
+/// Pre-voting: the answer and the round.
+mod prevote;
+/// Publish requests, publish responses and commits.
+mod publish;
+/// Seeded runs of several nodes checking one manager and one state per term and version.
+mod safety;
+/// `CoordinationState`'s rules, one case at a time.
+mod state;
+/// Nodes, states and a seeded generator shared by the tests.
+mod support;
+/// The messages against the bytes 3.10.0 wrote.
+mod wire;
