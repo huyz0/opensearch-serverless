@@ -46,6 +46,31 @@ impl StateApplier {
         self
     }
 
+    /// Whether this node votes: an eligible member's.
+    pub(crate) fn votes(&self) -> bool {
+        self.voter.is_some()
+    }
+
+    /// Lends the voter's state to the standing machine; until it comes
+    /// back nothing is stored here, so the follower must move no term.
+    pub(crate) fn take_voter(&mut self) -> Option<super::manager::Voter> {
+        self.voter.take()
+    }
+
+    /// The voter's state, back from the standing machine.
+    pub(crate) fn give_voter(&mut self, voter: super::manager::Voter) {
+        self.voter = Some(voter);
+    }
+
+    /// The state this node published and committed as the manager: the
+    /// last accepted and the last committed, which the next diff applies
+    /// to.
+    pub(crate) fn install(&mut self, state: Arc<ClusterState>) {
+        self.accepted = Some(Arc::clone(&state));
+        self.committed = Some(state);
+        self.recheck_placement();
+    }
+
     /// Logs when the committed state starts or stops allowing a stock
     /// shard here: after the join the operator may change the awareness
     /// list or an index's auto-expand.

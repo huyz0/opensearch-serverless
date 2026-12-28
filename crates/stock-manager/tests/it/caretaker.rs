@@ -262,3 +262,21 @@ fn a_held_caretaker_stands_again_only_when_released() {
     cluster.rust.election_due().expect("no write fails");
     assert!(matches!(cluster.rust.poll(), Some(Effect::PreVote { .. })));
 }
+
+#[test]
+fn the_host_gets_the_last_vote_and_the_state_back() {
+    let mut cluster = Cluster::new(&["j1"], 5, 4);
+    assert!(
+        cluster.rust.last_join().is_none(),
+        "no vote before standing"
+    );
+    cluster.rust.election_due().expect("no write fails");
+    cluster.run();
+    let vote = cluster.rust.last_join().cloned().expect("a vote for j1");
+    assert_eq!(vote.target.id, "j1", "the hand-over vote is the last");
+    let term = cluster.rust.coordination().current_term();
+    assert_eq!(vote.term, term);
+    let coordination = cluster.rust.into_coordination();
+    assert_eq!(coordination.current_term(), term);
+    assert_eq!(value(coordination.last_accepted()), 5);
+}

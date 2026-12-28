@@ -10,6 +10,9 @@
 //! follower answers. It never stands for election itself.
 
 mod files;
+mod stand;
+
+pub(crate) use stand::{CALLS, Out, Stand, random_long};
 
 use std::path::{Path, PathBuf};
 
@@ -158,6 +161,18 @@ pub(crate) struct Voter {
     state: DiskPersistedState<DirFiles>,
 }
 
+/// The rule fields of `state`, as a follower restores them.
+fn accepted_of(state: &ClusterState) -> Accepted {
+    Accepted {
+        term: state.metadata.coordination.term,
+        version: state.version,
+        // ALLOC: one UUID, at start or a hand-back.
+        cluster_uuid: state.metadata.cluster_uuid.clone(),
+        cluster_uuid_committed: state.metadata.cluster_uuid_committed,
+        committed: false,
+    }
+}
+
 fn refused(error: PersistError) -> Rejection {
     Rejection {
         kind: RejectionKind::IllegalState,
@@ -176,6 +191,16 @@ impl Voter {
         self.state.current_term()
     }
 
+    /// Hands the persisted state to the standing machine.
+    pub(crate) fn into_state(self) -> DiskPersistedState<DirFiles> {
+        self.state
+    }
+
+    /// Takes the persisted state back from the standing machine.
+    pub(crate) fn from_state(state: DiskPersistedState<DirFiles>) -> Self {
+        Self { state }
+    }
+
     /// The last accepted state's rule fields, as the follower restores
     /// them. Whether it was committed is not kept: no rule of the
     /// follower's reads it, only the cluster UUID's commit. The version is
@@ -183,15 +208,7 @@ impl Voter {
     /// gives at every term but the Zen1 one, which a 3.10.0 cluster never
     /// publishes in.
     pub(crate) fn accepted(&self) -> Accepted {
-        let state = self.state.last_accepted();
-        Accepted {
-            term: state.metadata.coordination.term,
-            version: state.version,
-            // ALLOC: one UUID, at start.
-            cluster_uuid: state.metadata.cluster_uuid.clone(),
-            cluster_uuid_committed: state.metadata.cluster_uuid_committed,
-            committed: false,
-        }
+        accepted_of(self.state.last_accepted())
     }
 
     /// `setCurrentTerm`.

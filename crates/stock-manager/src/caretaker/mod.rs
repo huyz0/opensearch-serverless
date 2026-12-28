@@ -118,6 +118,17 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         &self.coordination
     }
 
+    /// The coordination state and its persisted state, back to the host.
+    pub fn into_coordination(self) -> CoordinationState<P, S> {
+        self.coordination
+    }
+
+    /// This node's last vote, which a follower sends again with its publish
+    /// answer to that vote's target.
+    pub fn last_join(&self) -> Option<&Join> {
+        self.last_join.as_ref()
+    }
+
     /// Where it is.
     pub fn mode(&self) -> &Mode {
         &self.mode

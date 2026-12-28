@@ -10,10 +10,10 @@ use super::{Eligible, follower};
 use crate::boot::persisted::node_settings::{Inputs, NodeSettings};
 
 /// A directory removed when dropped.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         Self(std::env::temp_dir().join(format!("stock-manager-{tag}-{}-{n}", std::process::id())))
@@ -37,7 +37,7 @@ fn settings(args: &[String]) -> Result<NodeSettings, String> {
     })
 }
 
-fn member(dir: &Scratch) -> MemberConfig {
+pub(super) fn member(dir: &Scratch) -> MemberConfig {
     let settings = settings(&[
         "cluster.name=prod".into(),
         "discovery.seed_hosts=java-1".into(),
