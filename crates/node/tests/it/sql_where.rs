@@ -101,6 +101,9 @@ fn cost(first: &str, next: &str) -> (u64, u64) {
 /// One test, because the compiler switch is process-wide.
 #[test]
 fn a_function_in_where_runs_as_a_script_at_the_requests_of_the_plain_select() {
+    let _switch = crate::support::PAINLESS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     oss_reader::painless_switch::set_native_compile(true);
     let plain = cost(
         "SELECT n FROM nest WHERE n > 37",

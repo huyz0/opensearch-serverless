@@ -117,8 +117,9 @@ pub fn server_config() -> ServerConfig {
     }
 }
 
-/// Held by a test that turns the process-wide Painless switch on, so two
-/// such tests of one binary do not flip it under each other.
+/// Held by a test that sets the process-wide Painless switch or whose answer
+/// depends on it, for its whole run, so tests of one binary running in
+/// parallel do not flip it under each other.
 #[allow(dead_code)]
 pub static PAINLESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

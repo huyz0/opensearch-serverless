@@ -92,6 +92,9 @@ pub struct Emulator {
     known: KnownVersions,
     stream: StreamRate,
     keys: keys::KeyCounts,
+    /// PUTs by key, apart from the reads, so [`Emulator::read_counts`]
+    /// keeps naming reads only.
+    puts: keys::KeyCounts,
 }
 
 /// Locks `m`, recovering the data if a panicking thread poisoned it: the
@@ -119,6 +122,7 @@ impl Emulator {
             meter: Meter::new(),
             known: KnownVersions::default(),
             keys: keys::KeyCounts::default(),
+            puts: keys::KeyCounts::default(),
             stream: StreamRate::default(),
         }
     }
@@ -185,6 +189,7 @@ impl Emulator {
     ) -> BlobResult<Option<u64>> {
         check_key(key)?;
         check_buf(buf)?;
+        self.puts.record(S3Op::Put, key);
         let written = self.attempt(S3Op::Put, || self.write(key, body, buf, pre, writer))?;
         if written.is_none() {
             self.meter.record_error();

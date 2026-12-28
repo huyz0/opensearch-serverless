@@ -53,6 +53,14 @@ impl Emulator {
     pub fn requests_under(&self, op: S3Op, prefix: &str) -> u64 {
         self.keys.under(op, prefix)
     }
+
+    /// How many PUTs (plain, conditional and creates, refused ones included)
+    /// named a key starting with `prefix`, since the store was made: for a
+    /// test that leaves one kind of traffic, such as a node's lease renewals,
+    /// out of a count.
+    pub fn puts_under(&self, prefix: &str) -> u64 {
+        self.puts.under(S3Op::Put, prefix)
+    }
 }
 
 #[cfg(test)]
@@ -87,5 +95,13 @@ mod tests {
         assert!(counts.contains(&(S3Op::Get, "a/1".to_owned(), 2)));
         assert!(counts.contains(&(S3Op::Head, "a/2".to_owned(), 1)));
         assert_eq!(counts.len(), 4, "reads only: {counts:?}");
+        assert_eq!(store.puts_under("a/"), 2);
+        assert_eq!(store.puts_under("b/1"), 1);
+        assert_eq!(store.puts_under("c/"), 0);
+        let refused = store
+            .create_if_absent("a/1", &mut SliceSource::new(b"y"), &mut buf)
+            .expect("create");
+        assert_eq!(refused, crate::store::CreateOutcome::AlreadyExists);
+        assert_eq!(store.puts_under("a/"), 3, "a refused create counts");
     }
 }
