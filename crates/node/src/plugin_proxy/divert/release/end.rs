@@ -8,8 +8,9 @@
 //! write-blocked, so a late forwarded write that would auto-create the
 //! name is refused. Java's index is deleted only right after a renewal of
 //! the record and a look that found the released one still blocked as
-//! planned; from [`Step::Deleting`] on the release only finishes. Both waits run on the runner's own
-//! clock, and a takeover waits again from the start.
+//! planned; from [`Step::Deleting`] on the release only finishes. Both
+//! waits run on the runner's own clock, and a takeover waits again from
+//! the start.
 
 use super::java_index::JavaIndex;
 use super::ports::Ports;
@@ -147,7 +148,7 @@ pub(super) fn unfence(ports: &Ports<'_>, held: &mut Held) -> Result<Done, Fault>
     let mut seen = false;
     if let Some(java) = ports.java.look().map_err(Fault::Stuck)? {
         if java.uuid == record.uuid {
-            // ALLOC: error path; one message.
+            // ALLOC: one note.
             notes.push(format!(
                 "the stock cluster holds the released [{}] again; it is left as it is",
                 record.name

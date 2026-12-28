@@ -257,3 +257,34 @@ fn a_block_lifted_in_java_after_the_copy_stops_the_delete() {
     assert!(!rig.java.calls().iter().any(|c| c == "delete"));
     assert_eq!(rig.record().expect("kept").step, Step::Deleting);
 }
+
+#[test]
+fn a_run_resumed_after_the_hold_does_not_hold_again() {
+    let rig = Rig::new();
+    let held = left_at(&rig, Step::Unfencing, 2);
+    *rig.local.holds.borrow_mut() = Some("U".into());
+    *rig.java.index.lock().expect("lock") = None;
+    let now = || rig.clock.get();
+    let from = rig.clock.get();
+    assert_eq!(run(&rig.ports(&now), held), Ended::Released(None));
+    assert_eq!(rig.clock.get(), from, "no wait");
+}
+
+#[test]
+fn a_give_up_whose_copy_here_takes_writes_keeps_java_blocked_and_says_why() {
+    let rig = Rig::new();
+    let mut held = left_at(&rig, Step::Created, 2);
+    held.give_up(rig.store.as_ref(), "own/", "why", 9_000)
+        .expect("gives up");
+    *rig.local.holds.borrow_mut() = Some("U".into());
+    rig.local.lifted.set(true);
+    let now = || rig.clock.get();
+    let Ended::Stuck(why) = run(&rig.ports(&now), held) else {
+        panic!("stuck");
+    };
+    assert!(why.contains("stays blocked"), "{why}");
+    assert!(rig.java.blocked(), "Java is not unblocked");
+    let kept = rig.record().expect("kept");
+    assert_eq!(kept.step, Step::GivingUp);
+    assert_eq!(kept.stuck.as_deref(), Some(why.as_str()), "why is kept");
+}

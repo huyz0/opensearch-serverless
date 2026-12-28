@@ -111,10 +111,16 @@ fn remove_copy(ports: &Ports<'_>, held: &mut Held) -> Result<(), Fault> {
         (Step::GivingUp, landed),
         ports.until(),
     )?;
-    ports
+    let removed = ports
         .local
         .remove(&name, &uuid)
         .map_err(|e| Fault::Stuck(format!("removing this cluster's copy failed: {e}")))?;
+    // A copy whose block was lifted takes writes: Java stays blocked.
+    if !removed && ports.local.holds(&name).map_err(Fault::Stuck)?.as_deref() == Some(&uuid) {
+        return Err(Fault::Stuck(format!(
+            "[{name}] in this cluster's catalog is no longer write-blocked, so Java's index stays blocked"
+        )));
+    }
     Ok(())
 }
 
