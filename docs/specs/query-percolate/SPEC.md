@@ -48,7 +48,7 @@ The reader serves the `percolate` query (`crates/search/src/dsl/queries/percolat
 ## Test plan
 
 - AC-3 is covered by `crates/search/src/dsl/queries/percolate_tests.rs`, and AC-4 and AC-5 by `crates/node/tests/percolate.rs` over a real writer and reader. `crates/search/src/percolate_tests.rs` covers the reservation. Planted faults turned the tests red: leaving nested documents in the match, scoring every match 1, skipping the prefetch (11 ranged reads for 400 stored queries, against 1), dropping the `no document to percolate` or `_explain` refusal, and counting a byte instead of 72 a document.
-- AC-1 and AC-2 are covered by `crates/doc/tests/percolator.rs`, `crates/node/src/writer/percolator_check_tests.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/tests/percolator.rs`.
+- AC-1 and AC-2 are covered by `crates/doc/tests/it/percolator.rs`, `crates/node/src/writer/percolator_check_tests.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/tests/percolator.rs`.
 - Each test was red before its code, with the field type refused as unsupported. Planted faults turned them red again:
   - skipping the analyzer;
   - indexing a different term;

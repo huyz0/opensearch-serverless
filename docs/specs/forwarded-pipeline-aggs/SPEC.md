@@ -20,7 +20,7 @@ Refused by name, as before: a pipeline aggregation of another type (`percentiles
 
 ## Test plan
 
-Unit tests in `oss-transport` (`aggs_pipeline_tests.rs`: AC-1, AC-3, AC-4), the Java recordings in `crates/transport/tests/search_shard_pipeline.rs` (AC-1, AC-2) and `oss-node` (`search_shard_action/tests/pipelines.rs`: AC-5).
+Unit tests in `oss-transport` (`aggs_pipeline_tests.rs`: AC-1, AC-3, AC-4), the Java recordings in `crates/transport/tests/it/search_shard_pipeline.rs` (AC-1, AC-2) and `oss-node` (`search_shard_action/tests/pipelines.rs`: AC-5).
 
 ## S3 request budget
 

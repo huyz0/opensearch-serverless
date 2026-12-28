@@ -172,6 +172,13 @@ impl StripeWatch {
     pub fn running(&self) -> bool {
         self.shared.running.load(Ordering::Acquire)
     }
+
+    /// Whether a chain has started: the head call was answered, so a change
+    /// committed from now on is named by a later answer.
+    #[cfg(test)]
+    pub(super) fn chain_started(&self) -> bool {
+        self.shared.lock_chain().start != 0
+    }
 }
 
 impl Drop for StripeWatch {

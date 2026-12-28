@@ -30,7 +30,7 @@ The plan's first storage-backend task: `serverless.store.type = fs` beside `s3`,
 
 ## Test plan
 
-- AC-1 to AC-9: `crates/blob/tests/fs/` against a fresh temporary directory, asserting meter counts; each seen failing against a planted defect: a body written in place instead of staged (AC-6), a hard link replaced by an exists-then-write check (AC-5), directory entries compared by name rather than by whole key (AC-8), temporary files staged next to the key (AC-8), a length check skipped (AC-4).
+- AC-1 to AC-9: `crates/blob/tests/it/fs/` against a fresh temporary directory, asserting meter counts; each seen failing against a planted defect: a body written in place instead of staged (AC-6), a hard link replaced by an exists-then-write check (AC-5), directory entries compared by name rather than by whole key (AC-8), temporary files staged next to the key (AC-8), a length check skipped (AC-4).
 - AC-2: the same suite opens `fixtures/shell-blobs` read-only and compares against `std::fs` reads of the same files.
 - AC-10: unit tests in `src/settings.rs`.
 - AC-11: `tests/fs_streaming_peak.rs`, its own binary because the counting allocator is process-wide.

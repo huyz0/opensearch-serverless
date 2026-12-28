@@ -28,7 +28,7 @@ Not here: searches by alias, wildcard, bare `/_search` or `_msearch` (not tenant
 
 ## Test plan
 
-AC-1 to AC-7: `crates/rest/tests/search_queue.rs` over a real server and a test admission, each seen failing before its code. AC-8, AC-9: `crates/node/src/boot/config/tests/resident.rs` and `crates/node/tests/server/boot_search_queue.rs`; the measurement in `crates/node/tests/search_slots_cold.rs`.
+AC-1 to AC-7: `crates/rest/tests/it/search_queue.rs` over a real server and a test admission, each seen failing before its code. AC-8, AC-9: `crates/node/src/boot/config/tests/resident.rs` and `crates/node/tests/server/boot_search_queue.rs`; the measurement in `crates/node/tests/search_slots_cold.rs`.
 
 ## S3 request budget
 

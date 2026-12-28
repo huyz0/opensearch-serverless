@@ -54,12 +54,12 @@ Part 4, early revocation of a refused peer (`oss-cluster`, ADR 0016 point 7):
 ## Test plan
 
 - AC-1 to AC-5: `crates/transport/tests/` over `fixtures/transport/`, recorded by `WireRecordings.java` with OpenSearch 3.3.0's own classes at the shell's version id. Fails if any byte differs.
-- AC-6: `crates/transport/tests/wire/exceptions.rs` over `fixtures/transport/exceptions.txt`, recorded by `WireRecordings.java`.
-- AC-7 to AC-9: `crates/transport/tests/wire/{loopback,raw,fake_peer,reader}.rs`: real sockets on loopback, a hand-written peer for answers a node seldom sends, and the frame reader over byte buffers with small pools.
+- AC-6: `crates/transport/tests/it/wire/exceptions.rs` over `fixtures/transport/exceptions.txt`, recorded by `WireRecordings.java`.
+- AC-7 to AC-9: `crates/transport/tests/it/wire/{loopback,raw,fake_peer,reader}.rs`: real sockets on loopback, a hand-written peer for answers a node seldom sends, and the frame reader over byte buffers with small pools.
 - AC-10: `fixtures/transport/TransportInterop.java` with `crates/transport/examples/interop.rs`, run by hand as `fixtures/transport/README.md` shows (it needs the OpenSearch and Netty jars, which the gate does not have). Every line prints `ok`, or the run fails.
-- AC-11 and AC-12: `crates/transport/tests/wire/{forwarding,macs,mac_rotation}.rs` over `fixtures/transport/{forwarding,macs}.txt`, recorded by `ForwardingRecordings.java` with the shell's own classes.
-- AC-13: `crates/format/tests/transport_secrets.rs` over `fixtures/transport-secret/`, recorded by `TransportSecretRecordings.java` with the shell's own `TransportSecrets`; `crates/cluster/tests/leases/secret.rs` on the emulator with a simulated clock and exact request counts.
-- AC-14 and AC-15: `crates/cluster/tests/leases/{early,early_bounds}.rs` on the emulator with a simulated clock (pauses counted, not slept), a fake connect probe, a racing store for the renewal between read and swap, and real loopback sockets for the TCP probe.
+- AC-11 and AC-12: `crates/transport/tests/it/wire/{forwarding,macs,mac_rotation}.rs` over `fixtures/transport/{forwarding,macs}.txt`, recorded by `ForwardingRecordings.java` with the shell's own classes.
+- AC-13: `crates/format/tests/transport_secrets.rs` over `fixtures/transport-secret/`, recorded by `TransportSecretRecordings.java` with the shell's own `TransportSecrets`; `crates/cluster/tests/it/leases/secret.rs` on the emulator with a simulated clock and exact request counts.
+- AC-14 and AC-15: `crates/cluster/tests/it/leases/{early,early_bounds}.rs` on the emulator with a simulated clock (pauses counted, not slept), a fake connect probe, a racing store for the renewal between read and swap, and real loopback sockets for the TCP probe.
 - Mutants over the diff; planted defect: a vint's continuation bit tested on the wrong byte.
 
 ## S3 request budget

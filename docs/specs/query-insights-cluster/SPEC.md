@@ -31,7 +31,7 @@ Not in this slice: live queries, exporters, `cpu` and `memory`, grouping by shap
 
 ## Test plan
 
-- AC-1: `crates/transport/tests/wire/insights.rs`.
+- AC-1: `crates/transport/tests/it/wire/insights.rs`.
 - AC-2, AC-3, AC-5, AC-7: a writer and two search nodes over the real transport in `crates/node/tests/insights_cluster.rs`.
 - AC-4, AC-8: unit tests in `crates/node/src/insights_peers_tests.rs` (a peer that errors, answers a status or garbage, peers past the deadline, one slow peer among 70, a deadline reached midway, only the best size held), `an_answer_body_past_the_cap_is_refused_on_read_too` (transport wire tests) and the slot in `crates/node/src/insights_cluster.rs`.
 - AC-6, merge and grouping: unit tests in `crates/node/src/insights_merge.rs` and the route test above.

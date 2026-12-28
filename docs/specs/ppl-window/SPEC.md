@@ -16,8 +16,8 @@ The search is the plain select's, with the fields the windows read in `_source`,
 
 ## Acceptance criteria
 
-- AC-1: the nine recorded statements give stock's rows and schema (`crates/query/tests/recorded_ppl.rs`, off its `LATER` list).
-- AC-2: the search body is the plain select's apart from `_source`, the one-more size and the `_doc` order, with no `script` key and no aggregation (`crates/query/tests/ppl_window.rs`).
+- AC-1: the nine recorded statements give stock's rows and schema (`crates/query/tests/it/recorded_ppl.rs`, off its `LATER` list).
+- AC-2: the search body is the plain select's apart from `_source`, the one-more size and the `_doc` order, with no `script` key and no aggregation (`crates/query/tests/it/ppl_window.rs`).
 - AC-3: a result with more rows than the cap is refused and one with exactly the cap is answered; a `head` before the command lifts the check, and a `head` after it keeps rows of the computed result (`ppl_window.rs`).
 - AC-4: the refusals above are 400s and no search runs.
 

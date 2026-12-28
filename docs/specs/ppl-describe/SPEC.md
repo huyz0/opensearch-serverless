@@ -10,8 +10,8 @@
 
 ## Acceptance criteria
 
-- AC-1: `ppl-describe` gives stock's schema and rows (`crates/query/tests/recorded_ppl.rs`, it leaves `LATER`).
-- AC-2: ordinals, type names, the object-then-fields order and the row limit (`crates/query/tests/ppl_describe.rs`); a built index answers through the node (`crates/node/tests/it/sql_dedup.rs`).
+- AC-1: `ppl-describe` gives stock's schema and rows (`crates/query/tests/it/recorded_ppl.rs`, it leaves `LATER`).
+- AC-2: ordinals, type names, the object-then-fields order and the row limit (`crates/query/tests/it/ppl_describe.rs`); a built index answers through the node (`crates/node/tests/it/sql_dedup.rs`).
 - AC-3: only `describe <one plain name>` is taken, and an unrecorded type is a 400.
 
 ## S3 request budget

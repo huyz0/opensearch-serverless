@@ -17,9 +17,8 @@ use oss_rest::{Router, Server};
 use serde_json::{Value, json};
 
 const ROOT: &str = "/_plugins/_notifications";
-/// Long enough that twenty sends, or a burst of 64, fit inside it on a
-/// loaded runner: at 400 ms one CI run's twenty sends outlasted it and the
-/// next read the marker.
+// The cache TTL the notifier is built with. Twenty sends to a local sink must
+// all land inside it on a loaded CI runner, where 400 ms was too short.
 const TTL: Duration = Duration::from_secs(2);
 
 struct Rig {

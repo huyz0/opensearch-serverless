@@ -12,7 +12,7 @@ Not in this slice: `COUNT(DISTINCT x)`, `GROUP BY` an expression, `HAVING` that 
 
 ## Acceptance criteria
 
-- AC-1: over the recorded documents, each corpus statement above gives stock's `datarows` and `schema` (names, aliases, types), compared by the same test that holds slice 1 (`crates/query/tests/recorded.rs`), with the statements removed from its `LATER` list.
+- AC-1: over the recorded documents, each corpus statement above gives stock's `datarows` and `schema` (names, aliases, types), compared by the same test that holds slice 1 (`crates/query/tests/it/recorded.rs`), with the statements removed from its `LATER` list.
 - AC-2: the body for an ungrouped aggregate holds `size: 0` and one aggregation per aggregate, named as the select item is written (`count(*)`, `sum(age)`), `COUNT(*)` as `value_count` on `_index` and `COUNT(field)` as `value_count` on the field, as stock sends them; the `WHERE` is the same `query` slice 1 lowers.
 - AC-3: the body for `GROUP BY` holds one `composite` aggregation named `composite_buckets` with one `terms` source per group field, `missing_bucket: true`, `missing_order: first`, and `order` from `ORDER BY` (ascending by default), and the aggregates as its sub-aggregations. A null group is one row, first.
 - AC-4: `HAVING` is applied to the bucket rows by the writer, over the aggregate values only; `HAVING` that names a field outside the select list or the group is a 400.

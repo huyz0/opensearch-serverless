@@ -15,31 +15,31 @@ src/rest.rs	new		the rest point's bytes: one request in, one response out, stric
 src/native.rs	new		the native form of a plugin and the guard every call to it goes through: bulkhead, breaker, panic fence (ADR 0080)
 src/manifest_routes.rs	new		the manifest's routes section: paths, methods, actions and query parameters, bounded (ADR 0080)
 src/lifecycle.rs	new		the lifecycle point's bytes: one event in
-tests/lifecycle.rs	new		the lifecycle codec: golden bytes and malformed inputs
+tests/it/lifecycle.rs	new		the lifecycle codec: golden bytes and malformed inputs
 src/host.rs	new		what a plugin may ask the host for during a call: operations, grants and the per-call budget
-tests/host.rs	new		the host rules: unknown, denied, budget, ceiling
+tests/it/host.rs	new		the host rules: unknown, denied, budget, ceiling
 src/doc_sink.rs	new		the index.docs seam: the DocSink trait, its bytes and the backend that serves it
-tests/doc_sink.rs	new		index.docs: codec bounds and the backend routing
+tests/it/doc_sink.rs	new		index.docs: codec bounds and the backend routing
 src/manifest_wasm.rs	new		the manifest of a WASM module: its descriptor and a plugin section read into the one manifest
 src/state.rs	new		the bytes of the state.get, state.put and state.delete host operations
 src/job.rs	new		the job.* seam: the JobSink trait, its bytes and the backend that serves it
-tests/job.rs	new		job.*: codec bounds and the backend routing
+tests/it/job.rs	new		job.*: codec bounds and the backend routing
 src/search.rs	new		the search seam: the SearchSink trait and the backend that serves it
-tests/search.rs	new		search: routing, bounds and refusals
+tests/it/search.rs	new		search: routing, bounds and refusals
 src/egress.rs	new		the egress seam: the EgressSink trait, its bytes and the backend that checks the host and serves it
-tests/egress.rs	new		egress: codec bounds, the host rule and the routing
+tests/it/egress.rs	new		egress: codec bounds, the host rule and the routing
 src/c_abi.rs	new		the C ABI of a native plugin library: slices, buffers, host table, symbol names
 src/manifest_native.rs	new		the manifest keys only a native library states: threading, panic and allocator
 src/tenant_breakers.rs	new		one breaker for each tenant of a plugin, for the failures a caller's input can cause, at most 1,024 (ADR 0080)
 src/membership.rs	new		the membership point codec (ADR 0105)
-tests/membership.rs	new		the membership point row and codec
+tests/it/membership.rs	new		the membership point row and codec
 src/meta_topics.rs	new		the meta.register and meta.changed seam: the TopicSink trait, the name rule and the backend that serves them
-tests/meta_topics.rs	new		meta.register and meta.changed: the capability, the name rule and the backend routing
+tests/it/meta_topics.rs	new		meta.register and meta.changed: the capability, the name rule and the backend routing
 src/manifest_topics.rs	new		the manifest topics key: the change-hint topics the host registers for a plugin at load
 src/manifest_schedules.rs	new		the manifest schedules key: the kinds of scheduled job a plugin declares
 src/schedule.rs	new		the schedule.put, schedule.get and schedule.delete seam and the job_run call bytes
-tests/schedule.rs	new		the schedule operations and the job_run call, as bytes
-tests/manifest_schedules.rs	new		the manifest schedules key: bounds, names, and the point and capability it needs
+tests/it/schedule.rs	new		the schedule operations and the job_run call, as bytes
+tests/it/manifest_schedules.rs	new		the manifest schedules key: bounds, names, and the point and capability it needs
 src/manifest_settings.rs	new		the manifest settings key: plugin-declared cluster settings, which the Java gets from a Java Setting list
-tests/manifest_settings.rs	new		the manifest settings key: prefix, kinds, bounds, duplicates and the event it needs
+tests/it/manifest_settings.rs	new		the manifest settings key: prefix, kinds, bounds, duplicates and the event it needs
 src/caller.rs	new		the identity and log host operations; stock plugins get a thread context and a logger, this is the budgeted form (ADR 0197)

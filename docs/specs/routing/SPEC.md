@@ -21,7 +21,7 @@ Roadmap R4.3 ([plan](../../roadmap.md)): which physical shard a document lives i
 
 ## Test plan
 
-- AC-1 to AC-5: `crates/cluster/tests/routing/{hashes,layouts}.rs` over `fixtures/routing/`, recorded by `Routings.java` from the shell's classes compiled unchanged and core's `OperationRouting`. Fails if a hash, slice bound, lookup, cut point, merge rule or format byte differs.
+- AC-1 to AC-5: `crates/cluster/tests/it/routing/{hashes,layouts}.rs` over `fixtures/routing/`, recorded by `Routings.java` from the shell's classes compiled unchanged and core's `OperationRouting`. Fails if a hash, slice bound, lookup, cut point, merge rule or format byte differs.
 - Mutants over the diff; planted defect: the hash's tail read big-endian.
 
 ## S3 request budget

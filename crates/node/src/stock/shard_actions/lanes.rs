@@ -1,7 +1,7 @@
 //! The transport lanes the shard actions run on, apart from the shared
 //! workers that carry the cluster manager's publications.
 
-use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY};
+use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
 use oss_transport::server::Lane;
 
 use super::{broadcast, close};
@@ -84,12 +84,42 @@ pub(crate) fn close_lane(queue: usize) -> Lane {
     }
 }
 
-/// The lanes the shard actions run on: the write, broadcast and close
-/// lanes.
+/// The replica lane's threads: a stock replica's phase holds its copy
+/// for a translog fsync, a refresh or a flush, and the phases of one copy
+/// take turns on its lock.
+pub(crate) const REPLICA_WORKERS: usize = 32;
+
+/// The replica lane's threads waiting, at most: Java runs a replica phase
+/// even past a full pool's queue, since a rejected one fails the copy, so
+/// the lane queues as many as Java's `write` pool; each waiting frame is
+/// held whole in the transport budget, which bounds them first.
+pub(crate) const REPLICA_QUEUE: usize = 10_000;
+
+/// The lane a stock replica's write, refresh and flush phases run on,
+/// apart from the shared workers that carry the publications and follower
+/// checks, and from the primary hops, so a full write lane never rejects a
+/// replica's phase.
+pub(crate) fn replica_lane() -> Lane {
+    Lane {
+        // ALLOC: three action names, once a member.
+        actions: vec![
+            BULK_SHARD_REPLICA.to_owned(),
+            broadcast::REFRESH_REPLICA.to_owned(),
+            broadcast::FLUSH_REPLICA.to_owned(),
+        ],
+        workers: REPLICA_WORKERS,
+        queue: REPLICA_QUEUE,
+        header: None,
+    }
+}
+
+/// The lanes the shard actions run on: the write, broadcast, close and
+/// replica lanes.
 pub(crate) fn lanes() -> Vec<Lane> {
     vec![
         write_lane(WRITE_WORKERS, WRITE_QUEUE),
         broadcast_lane(WRITE_QUEUE),
         close_lane(WRITE_QUEUE),
+        replica_lane(),
     ]
 }

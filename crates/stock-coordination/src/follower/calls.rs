@@ -76,7 +76,7 @@ impl<A: Applier> Follower<A> {
     /// `onActiveClusterManagerFound`: join the manager, with this node's
     /// vote when it has one for it in its term.
     fn on_active_manager_found(&mut self, manager: &DiscoveryNode, term: i64) {
-        if self.mode != Some(Mode::Candidate) {
+        if self.mode != Some(Mode::Candidate) || self.suspended {
             return;
         }
         if self.ensure_term_at_least(manager, term).is_err() {

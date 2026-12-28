@@ -1,0 +1,296 @@
+//! One stock shard copy this member holds: its directory on the local disk
+//! and the engine over it, or the peer recovery filling it, owned together
+//! so the copy can live in a map.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lucene_store::FsDirectory;
+use oss_doc::mapping::Mapping;
+use oss_stock_engine::engine::{EngineError, LocalShard};
+use oss_stock_engine::recovery::{RecoveryTarget, start_metadata, starting_seq_no};
+use oss_stock_engine::translog::{FsDisk, TranslogDisk};
+use oss_stock_wire::gateway::store::MetadataSnapshot;
+
+/// What a copy's directory holds open: the engine, or the recovery
+/// writing into it, whose engine opens part way.
+pub(crate) enum Held<'d> {
+    /// The engine, open.
+    Open(Box<LocalShard<'d>>),
+    /// A peer recovery under way.
+    Recovering(Box<RecoveryTarget<'d>>),
+    /// Neither: a recovery that failed to hand over its engine.
+    Gone,
+}
+
+self_cell::self_cell!(
+    /// The directory and what borrows it.
+    struct Cell {
+        owner: FsDirectory,
+        #[not_covariant]
+        dependent: Held,
+    }
+);
+
+/// What a recovering copy tells its source: the files of its last commit
+/// and the sequence number it asks operations from.
+#[derive(Debug, Clone)]
+pub(crate) struct Start {
+    /// The last commit's files; empty for none.
+    pub(crate) metadata: MetadataSnapshot,
+    /// The first sequence number asked as operations, or unassigned.
+    pub(crate) starting_seq_no: i64,
+}
+
+/// The largest chunk bytes a recovery holds ahead of its file's position.
+const PENDING_CHUNKS: usize = 8 << 20;
+
+/// A stock shard copy held here: a primary, or a replica recovering or
+/// recovered from its primary.
+pub(crate) struct Slot {
+    /// The engine, until the copy is shut: a request that found the slot
+    /// before then finds it empty.
+    cell: Option<Cell>,
+    /// The copy's allocation id, as the routing table names it.
+    pub(super) allocation_id: String,
+    /// The copy's directory.
+    dir: PathBuf,
+    /// The copy's peer recovery, for a replica: running, done or failed.
+    pub(super) job: Option<super::recovery::Job>,
+    /// Shut for good: let go by the data plane or by its recovery, so no
+    /// recovery opens its directory again.
+    released: bool,
+}
+
+/// How a copy is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum From {
+    /// A new, empty shard: whatever the directory held is removed.
+    Empty,
+    /// The shard's own files, from this member's disk.
+    Existing,
+}
+
+/// The milliseconds since the epoch, for the engine's auto-id timestamps.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// `index/` and `translog/` under a copy's directory, as Java lays them out.
+pub(super) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
+    (dir.join("index"), dir.join("translog"))
+}
+
+impl Slot {
+    /// Opens the copy in `dir` under `primary_term`, its documents read
+    /// against `mapping`.
+    ///
+    /// # Errors
+    ///
+    /// The disk, or the engine refusing the files (none to open, or
+    /// corrupt).
+    pub(super) fn open(
+        dir: &Path,
+        from: From,
+        mapping: Arc<Mapping>,
+        (primary_term, allocation_id): (i64, &str),
+        gate: oss_writer::index::GrowthGate,
+    ) -> Result<Self, String> {
+        let (index, translog) = paths(dir);
+        if from == From::Empty && dir.exists() {
+            std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        if from == From::Existing && !index.exists() {
+            return Err(format!(
+                "no shard files at [{}] to recover from",
+                index.display()
+            ));
+        }
+        for path in [&index, &translog] {
+            std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let disk: Arc<dyn TranslogDisk> =
+            Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
+        let cell = Cell::try_new(FsDirectory::open(index), |dir| {
+            let mut shard = match from {
+                From::Empty => LocalShard::create(dir, disk, mapping, primary_term, Box::new(now))?,
+                From::Existing => {
+                    LocalShard::open(dir, disk, mapping, primary_term, Box::new(now))?.0
+                }
+            };
+            shard.set_growth_gate(gate);
+            Ok(Held::Open(Box::new(shard)))
+        })
+        .map_err(|e: EngineError| e.to_string())?;
+        Ok(Self {
+            cell: Some(cell),
+            // ALLOC: one id a copy opened.
+            allocation_id: allocation_id.to_owned(),
+            dir: dir.to_path_buf(),
+            job: None,
+            released: false,
+        })
+    }
+
+    /// A replica copy in `dir` that a peer recovery fills, whatever the
+    /// directory holds kept for the recovery to reuse.
+    pub(super) fn recovering(dir: &Path, allocation_id: &str) -> Self {
+        Self {
+            cell: None,
+            // ALLOC: one id a copy recovered.
+            allocation_id: allocation_id.to_owned(),
+            dir: dir.to_path_buf(),
+            job: None,
+            released: false,
+        }
+    }
+
+    /// Starts a recovery over the copy's directory under `primary_term`,
+    /// its temporary files named after `files`, whatever was open before
+    /// shut: its translog replayed up to the global checkpoint it persisted
+    /// when `replay`, and what to ask the source for.
+    ///
+    /// # Errors
+    ///
+    /// The copy let go, or the disk.
+    pub(super) fn begin_recovery(
+        &mut self,
+        mapping: Arc<Mapping>,
+        (primary_term, files): (i64, &str),
+        replay: bool,
+    ) -> Result<Start, String> {
+        if self.released {
+            return Err("the copy was let go".to_owned());
+        }
+        self.cell = None;
+        let (index, translog) = paths(&self.dir);
+        for path in [&index, &translog] {
+            std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let disk: Arc<dyn TranslogDisk> =
+            Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
+        let mut start = None;
+        let cell = Cell::new(FsDirectory::open(index), |dir| {
+            let from = starting_seq_no(
+                dir,
+                Arc::clone(&disk),
+                Arc::clone(&mapping),
+                primary_term,
+                Box::new(now),
+                replay,
+            );
+            let (metadata, starting_seq_no) = start_metadata(dir, disk.as_ref(), from);
+            start = Some(Start {
+                metadata,
+                starting_seq_no,
+            });
+            Held::Recovering(Box::new(RecoveryTarget::new(
+                dir,
+                disk,
+                mapping,
+                primary_term,
+                Box::new(now),
+                files,
+                PENDING_CHUNKS,
+            )))
+        });
+        self.cell = Some(cell);
+        start.ok_or_else(|| "the recovery did not start".to_owned())
+    }
+
+    /// Runs `f` over the recovery under way; `None` when there is none.
+    pub(super) fn target<T>(&mut self, f: impl FnOnce(&mut RecoveryTarget<'_>) -> T) -> Option<T> {
+        self.cell.as_mut().and_then(|cell| {
+            cell.with_dependent_mut(|_, held| match held {
+                Held::Recovering(target) => Some(f(target)),
+                Held::Open(_) | Held::Gone => None,
+            })
+        })
+    }
+
+    /// Hands the finished recovery's engine over: the copy is open.
+    ///
+    /// # Errors
+    ///
+    /// No recovery, or one not finalized.
+    pub(super) fn finish_recovery(&mut self) -> Result<(), String> {
+        let Some(cell) = self.cell.as_mut().filter(|_| !self.released) else {
+            return Err("the copy was shut during its recovery".to_owned());
+        };
+        cell.with_dependent_mut(|_, held| match std::mem::replace(held, Held::Gone) {
+            Held::Recovering(target) => {
+                *held = Held::Open(Box::new(target.into_shard().map_err(|e| e.to_string())?));
+                Ok(())
+            }
+            other => {
+                *held = other;
+                Err("no recovery to finish".to_owned())
+            }
+        })
+    }
+
+    /// Whether the copy is open: not shut, not recovering.
+    pub(super) fn is_open(&mut self) -> bool {
+        self.with(|_| ()).is_some()
+    }
+
+    /// Runs `f` over the open engine; `None` once the copy is shut, or
+    /// while it recovers.
+    pub(super) fn with<T>(&mut self, f: impl FnOnce(&mut LocalShard<'_>) -> T) -> Option<T> {
+        self.cell.as_mut().and_then(|cell| {
+            cell.with_dependent_mut(|_, held| match held {
+                Held::Open(shard) => Some(f(shard)),
+                Held::Recovering(_) | Held::Gone => None,
+            })
+        })
+    }
+
+    /// Runs `f` over the engine of a replica copy: open, or opened by its
+    /// recovery for the operations past the files, which a primary sends
+    /// once it tracks the copy.
+    pub(super) fn with_replica<T>(
+        &mut self,
+        f: impl FnOnce(&mut LocalShard<'_>) -> T,
+    ) -> Option<T> {
+        self.cell.as_mut().and_then(|cell| {
+            cell.with_dependent_mut(|_, held| match held {
+                Held::Open(shard) => Some(f(shard)),
+                Held::Recovering(target) => target.engine().map(f),
+                Held::Gone => None,
+            })
+        })
+    }
+
+    /// Shuts the engine, flushing first when `flush`: a request that found
+    /// this slot before finds it empty, and the directory is free.
+    pub(super) fn shut(&mut self, flush: bool) -> Result<(), EngineError> {
+        let flushed = if flush {
+            self.with(|s| s.flush(false)).unwrap_or(Ok(()))
+        } else {
+            Ok(())
+        };
+        self.cell = None;
+        self.released = true;
+        flushed
+    }
+
+    /// The bytes of the copy's files on disk, index and translog.
+    pub(super) fn bytes(&self) -> u64 {
+        fn walk(path: &Path) -> u64 {
+            let Ok(entries) = std::fs::read_dir(path) else {
+                return 0;
+            };
+            entries
+                .filter_map(Result::ok)
+                .map(|e| match e.metadata() {
+                    Ok(m) if m.is_dir() => walk(&e.path()),
+                    Ok(m) => m.len(),
+                    Err(_) => 0,
+                })
+                .fold(0, u64::saturating_add)
+        }
+        walk(&self.dir)
+    }
+}

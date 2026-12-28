@@ -6,8 +6,7 @@
 //! thread, and applies each published state with `oss-stock-cluster-state`.
 //! The data plane acts on each applied state for the `hybrid` and `ebs`
 //! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`).
-//! A member advertises no data role yet, so none is assigned; one placed
-//! anyway is failed by name, and the member makes no object-store request.
+//! Stock copies are held only with `serverless.node.stock_shards` on.
 
 mod applier;
 mod calls;
@@ -31,11 +30,11 @@ mod placement;
 mod repo_verify;
 mod rest;
 mod shard_actions;
+mod stock_shards;
 mod tls;
 
-use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
+use std::{process::ExitCode, sync::Arc};
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_transport::client::{Client, ClientConfig};
@@ -175,7 +174,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let client = Arc::new(Client::new(client_config, budget.clone()));
     // The bind names its port, so the node describes itself before binding.
     let me = config.local(config.bind);
-    let mut handlers = handlers::handlers(&events, QUEUED_BYTES);
+    let mut handlers = handlers::handlers(&events, QUEUED_BYTES, config.manager.is_some());
     let local = Arc::new(nodes::Local::new(
         me.clone(),
         &config.cluster,
@@ -187,16 +186,18 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let settled = Arc::new(data_plane::Settled::default());
     let engine: Arc<dyn data_plane::Engine> = Arc::clone(&later) as Arc<dyn data_plane::Engine>;
     let committed = Arc::new(committed::Committed::default());
+    let (engine, stock) = stock_shards::over(config, engine, (&committed, &client));
     let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
     let (engine, guard) =
         placement::guard::guard(&config.placement, engine, &committed, reporter.clone());
-    shard_actions::add(
+    stock_shards::add_with_shard_actions(
         &mut handlers,
         Arc::new(data_plane::Held {
             ledger: Arc::clone(&ledger),
             engine: Arc::clone(&engine),
         }),
         shard_actions::Member::over(&committed, &client, &settled),
+        stock.as_ref(),
     );
     data_plane::add_handlers(&mut handlers, (&me, &config.placement), &committed, &engine);
     let mut server_config =
@@ -213,6 +214,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     server_config.handshake_timeout = std::time::Duration::ZERO;
     server_config.idle_timeout = std::time::Duration::ZERO;
     server_config.security = config.tls.clone();
+    let handing_on = manager::handing_on(config.manager.is_some(), &mut server_config);
     // A member serving a mode opens its object store once, for the signed
     // actions' secret and for the bucket.
     let store = match &config.data {
@@ -255,6 +257,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         seeds,
         (events, inbox),
         Arc::clone(&committed),
+        handing_on,
     )
     .map_err(|e| format!("the coordination thread: {e}"))?;
     let shared = Arc::clone(&committed);

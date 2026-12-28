@@ -30,7 +30,7 @@ Not here: the node wiring of the pass, and snapshot pins (R14.2).
 
 ## Tests
 
-`crates/janitor/tests/point_in_time_pins.rs` over the emulator with its meter.
+`crates/janitor/tests/it/point_in_time_pins.rs` over the emulator with its meter.
 
 ## S3 request budget
 

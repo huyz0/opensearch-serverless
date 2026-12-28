@@ -17,7 +17,7 @@ use oss_transport::stream::Output;
 use oss_transport::version::WireVersion;
 
 use super::broadcast::{FLUSH_SHARD, REFRESH_SHARD};
-use super::{BULK_SHARD, BULK_SHARD_PRIMARY, write_lane};
+use super::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA, write_lane};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -254,6 +254,14 @@ fn every_hop_that_may_wait_runs_on_a_lane_and_refreshes_apart_from_the_bulks() {
     let broadcasts = lane_of(REFRESH_SHARD);
     assert_eq!(lane_of(FLUSH_SHARD), broadcasts);
     assert_ne!(broadcasts, writes);
+    // A stock replica's phases hold its copy for an fsync or a commit, and
+    // a rejected one fails the copy: apart from the shared workers and from
+    // the primary hops.
+    let replicas = lane_of(BULK_SHARD_REPLICA);
+    assert_eq!(lane_of(super::broadcast::REFRESH_REPLICA), replicas);
+    assert_eq!(lane_of(super::broadcast::FLUSH_REPLICA), replicas);
+    assert_ne!(replicas, writes);
+    assert_ne!(replicas, broadcasts);
 }
 
 /// The time a call or a wait may take from now.

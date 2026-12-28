@@ -73,16 +73,21 @@ impl Handler for ToFollower {
     }
 }
 
-/// The handlers of every action the follower answers, the bodies waiting
+/// The handlers of every action the follower answers, and of joins on an
+/// eligible member, whose standing machine takes them; the bodies waiting
 /// for it bounded by `bound` bytes.
-pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize) -> Handlers {
+pub(crate) fn handlers(events: &SyncSender<Event>, bound: usize, eligible: bool) -> Handlers {
     let to_follower = Arc::new(ToFollower {
         events: events.clone(),
         queued: Arc::new(AtomicUsize::new(0)),
         bound,
     });
     let mut handlers = Handlers::new();
-    for action in oss_stock_coordination::actions::ANSWERED {
+    let joins = eligible.then_some(oss_stock_coordination::actions::JOIN);
+    for action in oss_stock_coordination::actions::ANSWERED
+        .into_iter()
+        .chain(joins)
+    {
         handlers.insert(
             action.to_owned(),
             Arc::clone(&to_follower) as Arc<dyn Handler>,

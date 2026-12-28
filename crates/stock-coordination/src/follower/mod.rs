@@ -12,6 +12,7 @@ pub(crate) mod inbound;
 mod leader;
 mod outbox;
 mod peers;
+mod standing;
 
 use std::collections::BTreeMap;
 
@@ -159,6 +160,7 @@ pub struct Follower<A: Applier> {
     now: Millis,
     max_state_bytes: usize,
     halted: Option<String>,
+    suspended: bool,
 }
 
 impl<A: Applier> Follower<A> {
@@ -188,6 +190,7 @@ impl<A: Applier> Follower<A> {
             now: 0,
             max_state_bytes: inbound::MAX_STATE_BYTES,
             halted: None,
+            suspended: false,
         }
     }
 

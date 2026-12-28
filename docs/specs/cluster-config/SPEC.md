@@ -71,7 +71,7 @@ The `_cluster/settings` REST handlers, `firstListValue` and `flatten`, which are
 ## Test plan
 
 - AC-1 and AC-2: `crates/format/tests/cluster_settings.rs` against `fixtures/cluster-config/`. Those fixtures are written by `ClusterSettings.java`, which runs OpenSearch 3.3.0's `Settings` and the Java's `parse`, `toBytes` and update merge.
-- AC-3 and AC-4: `crates/meta/tests/descriptors/cluster_config.rs` over the three backends, with exact meter counts. A store wrapper conflicts chosen swaps before they reach the store, so its counts leave out the lost swaps a real store bills.
+- AC-3 and AC-4: `crates/meta/tests/it/descriptors/cluster_config.rs` over the three backends, with exact meter counts. A store wrapper conflicts chosen swaps before they reach the store, so its counts leave out the lost swaps a real store bills.
 
 ## S3 request budget
 

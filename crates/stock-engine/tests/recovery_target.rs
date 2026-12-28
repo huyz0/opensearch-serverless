@@ -196,7 +196,12 @@ fn a_shard_java_wrote_recovers_file_based_into_an_empty_copy() {
     );
     send_files(&mut target, &source_dir, &md, 128).expect("files land");
     target.clean_files(&md, global_checkpoint).expect("cleans");
+    assert!(target.engine().is_none(), "no engine before it opens");
     target.prepare_for_translog().expect("opens");
+    // The opened engine answers for the copy while it recovers: its
+    // checkpoint is the commit's.
+    let opened = target.engine().expect("opened");
+    assert_eq!(opened.seq_no_stats().local_checkpoint, 6);
     // Above the commit's local checkpoint (6): 7, 8 and 9.
     let (ops, max_seq_no) = source_ops(&source_dir, source_disk, 7);
     assert_eq!(ops.len(), 3);

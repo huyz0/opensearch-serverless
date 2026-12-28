@@ -1528,6 +1528,11 @@ src/stock/mod.rs	new		the stock member profile: binds the transport with the coo
 src/stock/manager/mod.rs	new		a cluster-manager-eligible member: the role, the node id kept with the state, and the voter the applier stores through; the Java's GatewayMetaState.start for an eligible node
 src/stock/manager/files.rs	new		the persisted state's files on local disk, each written to a temporary, synced, renamed and the directory synced; the Java's PersistedClusterStateService writes a Lucene index
 src/stock/manager/tests.rs	new		tests of the eligible member's setting, files, kept id, restored term and stores
+src/stock/manager/stand.rs	new		an eligible member standing for election: the election timer of the Java's ElectionSchedulerFactory, the term lent from the follower to the caretaker and back, and the requests routed between them; the Java's Coordinator owns both in one object
+src/stock/manager/handing_on.rs	new		what an eligible member answers an action it has no handler for while it leads and until it follows again: the exception the Java sender retries after the next state (TransportClusterManagerNodeAction on NodeClosedException, ShardStateAction on NotClusterManagerException); a Java manager runs those actions itself
+src/stock/manager/stand_effects.rs	new		the caretaker's effects sent as transport calls, the committed state applied here, cluster.publish.timeout, and the random sources of election delays and state UUIDs
+src/stock/manager/stand_tests.rs	new		tests of standing, winning, publishing, handing the role on, the publish timeout and a failed write
+src/stock/manager/stand_route_tests.rs	new		tests of the requests routed while the caretaker holds the term: stale ones refused, term-moving ones handed back, the lent voter
 src/stock/config.rs	new		the member's configuration from node settings; the Java reads cluster.name, node.name, transport.port and discovery.seed_hosts from opensearch.yml
 src/stock/driver.rs	new		the thread owning the sans-IO Zen2 follower: transport calls, connects and the clock; the Java runs Coordinator on its generic threadpool
 src/stock/handlers.rs	new		hands each coordination request to the follower's thread, answered later; the Java registers request handlers in Coordinator and its helpers
@@ -1740,3 +1745,18 @@ src/writer/migrate/seal_tests.rs	new		tests of the migration seal
 src/stock/repo_verify.rs	port	server/src/main/java/org/opensearch/repositories/VerifyNodeRepositoryAction.java@3.10.0	the node side of repository verification: reads the request, looks the repository up in the applied state, answers empty or a repository exception, each check on a bounded lane under a deadline
 src/stock/repo_check.rs	port	server/src/main/java/org/opensearch/repositories/blobstore/BlobStoreRepository.java@3.10.0	verify(seed, node) read-only: master.dat compared with the seed, index.latest for a read-only repository, no test file written; repositories the member does not read are left unchecked
 src/stock/repo_verify_tests.rs	new		tests of the member's repository verification: verdicts, Java's exceptions and the deadline
+src/stock/stock_shards/mod.rs	new		the member's stock shard engine, set beside the serverless engines when it holds stock shards
+src/stock/stock_shards/recovery.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	a replica's start request to its primary, its retries and the hand-over of the recovered engine
+src/stock/stock_shards/recovery_support.rs	new		a primary in memory that drives a replica's recovery through the target handlers, for the recovery tests
+src/stock/stock_shards/recovery_tests.rs	new		tests of a stock replica's recovery driven by oss-stock-engine's recovery source through the target handlers
+src/stock/stock_shards/replica_permit.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	the replica operation permit (allocation id, primary term, global checkpoint) every replica phase on a stock replica held here takes
+src/stock/stock_shards/replica_syncs.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	the replica phase of the global checkpoint and retention lease syncs on a stock replica held here
+src/stock/stock_shards/replica_support.rs	new		the replica phases of syncs, writes, refreshes, flushes and resyncs as a primary sends them, for the replica tests
+src/stock/stock_shards/replica_writes.rs	port	server/src/main/java/org/opensearch/action/bulk/TransportShardBulkAction.java@b9f09249	the replica phase of a primary's bulk, refresh and flush on a stock replica held here; resync refused
+src/stock/stock_shards/replica_writes_tests.rs	new		tests of a stock replica taking its primary's writes, refreshes and flushes
+src/stock/stock_shards/replicas.rs	new		the replica side of the stock engine: a replica's recovery started, waited for, opened, and let go
+src/stock/stock_shards/shards.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a primary copy's open from an empty or existing store, its writes, real-time gets, refresh, close and live document count over oss-stock-engine's LocalShard, and a replica's open once its peer recovery finished
+src/stock/stock_shards/slot.rs	new		one stock copy's local directory and the engine or peer recovery over it, owned together
+src/stock/stock_shards/split.rs	new		sends each copy to the engine of its index's kind: marked indices to the serverless engines, the rest to the stock one
+src/stock/stock_shards/target_actions.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	the recovery target actions a primary sends a stock replica recovering here
+src/stock/stock_shards/tests.rs	new		tests of stock primaries on the local disk and of the split

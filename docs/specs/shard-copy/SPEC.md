@@ -26,7 +26,7 @@ What does not change: no role uses these yet, no blob format changes, no setting
 
 ## Test plan
 
-- AC-1 to AC-3, AC-6: `crates/blob/tests/shard_copy.rs` over the emulator as the source and `FsStore` as the local store, with the failure paths (a fault-injecting source, a lost race, an overlong body) in `crates/blob/tests/shard_copy_faults.rs`.
+- AC-1 to AC-3, AC-6: `crates/blob/tests/it/shard_copy.rs` over the emulator as the source and `FsStore` as the local store, with the failure paths (a fault-injecting source, a lost race, an overlong body) in `crates/blob/tests/it/shard_copy_faults.rs`.
 - AC-4, AC-5: the same file, counting requests on both meters.
 - AC-7: its own test binary, because the counting allocator is process-wide.
 

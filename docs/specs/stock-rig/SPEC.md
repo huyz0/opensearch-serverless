@@ -10,7 +10,7 @@
 - With `--record`, each node publishes transport port 19400+i, where `recorder.py` (Python standard library) forwards to the node and splits both directions into frames. It saves each request and its answer, named by action, with a `manifest.tsv`. `record` runs `scenario.py` (index creation, mapping updates, bulk, get and search preferring another node's copies, mget, settings, refresh, flush, stats, deletion) and saves `GET _cluster/state` snapshots and the REST exchanges beside the frames.
 - `fixtures/stock-3.10.0/three-nodes/`: the first recording, committed.
 - `oss_testkit::stock_fixtures`: `FixtureSet` reads a recording (entries, frames by action and kind, the answer to a request, bytes checked against the manifest, cluster-state JSON).
-- `crates/transport/tests/wire/stock_recording.rs`: every recorded frame through `oss_transport::frame::decode`.
+- `crates/transport/tests/it/wire/stock_recording.rs`: every recorded frame through `oss_transport::frame::decode`.
 
 Not changed: any shipping code, request, setting or default. Nothing a serverless node builds depends on this slice: `oss-testkit` is a dev-dependency only.
 

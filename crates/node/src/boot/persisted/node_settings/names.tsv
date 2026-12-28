@@ -47,6 +47,7 @@ OSS_NODE_COORDINATION	serverless.node.coordination
 OSS_NODE_ID	node.name
 OSS_NODE_STOCK_CLUSTER_MANAGER	serverless.node.stock_cluster_manager
 OSS_NODE_STOCK_STATE_DIR	serverless.node.stock_state_dir
+OSS_NODE_STOCK_SHARDS	serverless.node.stock_shards
 OSS_NODE_STOCK_STORAGE	serverless.node.stock_storage
 OSS_NOTIFICATIONS_ACCOUNTS	serverless.node.notifications_accounts
 OSS_NOTIFICATIONS_ALLOW_PRIVATE	serverless.node.notifications_allow_private

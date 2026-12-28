@@ -147,8 +147,8 @@ pub(crate) enum Prepared {
 }
 
 /// The engine of a member that opens no object store: every copy assigned
-/// here fails by name. A member advertises no data role, so the manager
-/// places no copy on it; this is the safety net if one is placed anyway.
+/// here fails by name. A member serving no storage mode places no copy of
+/// a marked index; this is the safety net if one is placed anyway.
 pub(crate) struct NoBucket;
 
 /// Why a member with no bucket fails each copy assigned to it.
@@ -342,7 +342,8 @@ impl Handler for RefuseRecovery {
     fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
         Err(refuse::illegal_state(
             "peer recovery from a Rust node is refused: a hybrid or ebs shard copy opens from \
-             the object store, never from a peer"
+             the object store, never from a peer, and a stock primary held here gives no copy \
+             to a peer yet"
                 .to_owned(),
         ))
     }

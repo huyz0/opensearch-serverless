@@ -193,7 +193,7 @@ Heartbeat counts over each turn, summed over the twelve nodes: every step zero i
 
 ## Z20: re-reading running-out copies when a peer view is taken (2026-12-16, provisional)
 
-The peer-view idle hour (`crates/cluster/tests/leases/peer_view.rs`, 20 nodes, the other 19 nodes' GETs together; emulator) with the Z19 precondition (1) built: every adopted live copy with less than a refresh period, a 5 s tick and the skew margin left read again, one GET each.
+The peer-view idle hour (`crates/cluster/tests/it/leases/peer_view.rs`, 20 nodes, the other 19 nodes' GETs together; emulator) with the Z19 precondition (1) built: every adopted live copy with less than a refresh period, a 5 s tick and the skew margin left read again, one GET each.
 
 | Variant | Nodes ticking at once | Ticks spread 1 s apart |
 |---|---|---|
@@ -210,7 +210,7 @@ Copies reach a peer view with as little as half a lifetime left (the store path'
 
 ## Z21: the digest twice a period (2026-12-16, simulated clock, provisional)
 
-`crates/cluster/tests/leases/phase.rs` (`measure_lease_reads_with_spread_phases`, ignored): an idle hour, 60 s leases, node i ticking every 5 s at phase i x 20 s / n, renewing and refreshing once a period; reads under `cluster/members/` and PUTs.
+`crates/cluster/tests/it/leases/phase.rs` (`measure_lease_reads_with_spread_phases`, ignored): an idle hour, 60 s leases, node i ticking every 5 s at phase i x 20 s / n, renewing and refreshing once a period; reads under `cluster/members/` and PUTs.
 
 | Nodes | Usual pace reads | Fast reads | Extra PUTs | GETs saved |
 |---|---|---|---|---|
@@ -252,7 +252,7 @@ A node starved this hard is never suspected: its pings are answered within the s
 
 ## Z25: renewals moved off the refresh tick (2026-12-16, simulated clock, provisional)
 
-A guess for Z24's extra reads: turning the heartbeat on asks each node for one renewal at once (`set_heartbeat_advertised`), which moves its renewals off the tick of its refreshes for good. `crates/cluster/tests/leases/phase.rs` (`measure_lease_reads_with_renewals_moved_off_the_refresh`, ignored) moves node i's renewals (i x 7 mod 4) ticks after its refreshes: 12 nodes 8,287 to 8,801 reads an hour (+6%), 20 nodes 17,331 to 19,948 (+15%); with the digest's fast pace 7,206 to 7,540 and 11,570 to 11,859. With phases 0.2 s or 1 s apart, as a fleet booted together has them: 6,447 to 6,447 and 6,459 to 6,809. The process fleets read about 50% more with the heartbeat on, uniformly across leases (19.6 a lease a minute against 3 to 18 graded by node id): moved renewals do not explain it. Next: count each node's lease reads by path.
+A guess for Z24's extra reads: turning the heartbeat on asks each node for one renewal at once (`set_heartbeat_advertised`), which moves its renewals off the tick of its refreshes for good. `crates/cluster/tests/it/leases/phase.rs` (`measure_lease_reads_with_renewals_moved_off_the_refresh`, ignored) moves node i's renewals (i x 7 mod 4) ticks after its refreshes: 12 nodes 8,287 to 8,801 reads an hour (+6%), 20 nodes 17,331 to 19,948 (+15%); with the digest's fast pace 7,206 to 7,540 and 11,570 to 11,859. With phases 0.2 s or 1 s apart, as a fleet booted together has them: 6,447 to 6,447 and 6,459 to 6,809. The process fleets read about 50% more with the heartbeat on, uniformly across leases (19.6 a lease a minute against 3 to 18 graded by node id): moved renewals do not explain it. Next: count each node's lease reads by path.
 
 ## Z26: lease reads by reason, and refreshes kept with renewals (2026-12-16, provisional)
 
@@ -347,7 +347,7 @@ Nine node processes, zones a, b, c; zone c cut from a and b on the transport for
 
 ## Z35. The peer view again, after the digest pace (2026-12-17, simulated)
 
-The idle hour of `crates/cluster/tests/leases/phase.rs` (60 s leases, 5 s ticks, nodes at spread phases, `measure_lease_reads_with_peer_views`), reads an hour by all nodes. "Store" is the default path; "peer view" takes a peer's view up to a period old, as `serverless.lease.peer_view` does today; "peer view + re-read" adds Z19 precondition (1), the parked patch rebuilt on this code (re-read each adopted copy that runs out within a period, a tick and the skew margin), not merged.
+The idle hour of `crates/cluster/tests/it/leases/phase.rs` (60 s leases, 5 s ticks, nodes at spread phases, `measure_lease_reads_with_peer_views`), reads an hour by all nodes. "Store" is the default path; "peer view" takes a peer's view up to a period old, as `serverless.lease.peer_view` does today; "peer view + re-read" adds Z19 precondition (1), the parked patch rebuilt on this code (re-read each adopted copy that runs out within a period, a tick and the skew margin), not merged.
 
 | nodes | digest pace | store | peer view | peer view + re-read |
 |---|---|---|---|---|

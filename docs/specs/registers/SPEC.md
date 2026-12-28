@@ -29,7 +29,7 @@ Decision record: [ADR 0007](../../adr/0007-registers.md) (Accepted).
 
 ## Test plan
 
-- AC-1 to AC-4, AC-8: `crates/blob/tests/registers/`, one suite run over the three backends, with exact meter counts per backend; seen failing against planted defects: a swap that skips the conditional header, a remembered ETag used for another generation, a create that reads first.
+- AC-1 to AC-4, AC-8: `crates/blob/tests/it/registers/`, one suite run over the three backends, with exact meter counts per backend; seen failing against planted defects: a swap that skips the conditional header, a remembered ETag used for another generation, a create that reads first.
 - AC-5: the S3 front end's `lose_response_next(Put, 1)`.
 - AC-6: the fixture.
 - AC-7: the test binary re-runs itself as a child that takes the lock with the same syscall Java does and holds it; the stripe hash against values computed by Java's `String.hashCode` and checked once by hand against a JVM.

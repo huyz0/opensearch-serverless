@@ -14,6 +14,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use oss_stock_coordination::{CallFailure, CallId, Effect, Follower, Millis, Mode, RequestId};
+
+use super::manager::{Out, Stand, random_long};
 use oss_transport::client::Client;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::server::Later;
@@ -113,8 +115,14 @@ impl Driver {
         seeds: Arc<[String]>,
         (events, inbox): (SyncSender<Event>, Receiver<Event>),
         committed: Arc<Committed>,
+        handing_on: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         let view = Arc::new(Mutex::new(View::default()));
+        // An eligible member stands for election when it finds no manager.
+        let stand = follower
+            .applier()
+            .votes()
+            .then(|| Stand::new(follower.local().clone(), Box::new(random_long())));
         let stopping = Arc::new(AtomicBool::new(false));
         let mut run = Run {
             jobs: Jobs::new(client, events.clone()),
@@ -127,6 +135,8 @@ impl Driver {
             seeds,
             next_resolve: RESOLVE_EVERY,
             epoch: Instant::now(),
+            stand,
+            handing_on,
         };
         let thread = thread::Builder::new()
             .name("stock-coordination".into())
@@ -174,6 +184,10 @@ struct Run {
     seeds: Arc<[String]>,
     next_resolve: Millis,
     epoch: Instant,
+    /// An eligible member's standing machine, which owns its own calls.
+    stand: Option<Stand>,
+    /// Set while unknown actions get a manager handing on's answer.
+    handing_on: Arc<AtomicBool>,
 }
 
 impl Run {
@@ -188,6 +202,9 @@ impl Run {
             } else {
                 let wait = follower
                     .next_wake()
+                    .into_iter()
+                    .chain(self.stand.as_ref().and_then(Stand::next_wake))
+                    .min()
                     .map_or(IDLE, |at| {
                         Duration::from_millis(at.saturating_sub(self.now()))
                     })
@@ -203,6 +220,9 @@ impl Run {
             }
             let now = self.now();
             follower.tick(now);
+            if let Some(stand) = self.stand.as_mut() {
+                stand.tick(follower, now);
+            }
             self.resolve_when_due(follower, now);
             self.drain(follower);
         }
@@ -232,13 +252,29 @@ impl Run {
                 // ALLOC: one answer a request, at most the server's
                 // deferred-answer bound.
                 self.pending.insert(id, later);
-                follower.request(now, id, &action, &body);
+                let stood = self
+                    .stand
+                    .as_mut()
+                    .is_some_and(|stand| stand.request(follower, now, (id, &action), &body));
+                if !stood {
+                    follower.request(now, id, &action, &body);
+                }
                 drop(held);
             }
             Event::Answered { call, result, lost } => {
-                match result {
-                    Ok(body) => follower.answered(now, call, Ok(&body)),
-                    Err(failure) => follower.answered(now, call, Err(failure)),
+                let body;
+                let result = match result {
+                    Ok(bytes) => {
+                        body = bytes;
+                        Ok(body.as_slice())
+                    }
+                    Err(failure) => Err(failure),
+                };
+                match self.stand.as_mut() {
+                    Some(stand) if super::manager::owns(call) => {
+                        stand.answered(follower, now, call, result);
+                    }
+                    _ => follower.answered(now, call, result),
                 }
                 if let Some(node) = lost {
                     follower.disconnected(now, &node);
@@ -257,8 +293,50 @@ impl Run {
     }
 
     fn drain(&mut self, follower: &mut Follower<StateApplier>) {
-        while let Some(effect) = follower.poll() {
-            self.perform(follower, effect);
+        loop {
+            while let Some(effect) = follower.poll() {
+                self.perform(follower, effect);
+            }
+            let Some(out) = self.stand.as_mut().and_then(Stand::poll) else {
+                break;
+            };
+            self.stood(out);
+        }
+        if let Some(stand) = self.stand.as_mut() {
+            self.handing_on
+                .store(stand.handing_on(follower), Ordering::Release);
+        }
+    }
+
+    fn stood(&mut self, out: Out) {
+        let refused = match out {
+            Out::Send {
+                call,
+                to,
+                action,
+                body,
+            } => self.jobs.send(call, *to, action, body),
+            Out::Reply { request, result } => {
+                if let Some(later) = self.pending.remove(&request) {
+                    match result {
+                        Ok(bytes) => later.answer(&bytes),
+                        Err(rejection) => later.fail(errors::answer(rejection)),
+                    }
+                }
+                None
+            }
+            Out::Apply(state) => {
+                let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
+                view.applied_version = Some(state.version);
+                // ALLOC: one state UUID per committed state.
+                view.applied_uuid = Some(state.state_uuid.clone());
+                drop(view);
+                self.committed.applied(state);
+                None
+            }
+        };
+        if let Some(event) = refused {
+            self.own.push_back(event);
         }
     }
 
@@ -275,7 +353,13 @@ impl Run {
                 to,
                 action,
                 body,
-            } => self.jobs.send(call, to, action, body),
+            } => {
+                debug_assert!(
+                    !super::manager::owns(call),
+                    "the follower's call ids stay below the standing machine's"
+                );
+                self.jobs.send(call, to, action, body)
+            }
             Effect::Reply { request, result } => {
                 if let Some(later) = self.pending.remove(&request) {
                     match result {

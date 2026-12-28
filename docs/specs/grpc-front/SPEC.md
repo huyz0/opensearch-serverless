@@ -38,7 +38,7 @@
 
 ## Test plan
 
-- Wire level (AC-2, AC-9, AC-10, AC-12, AC-13): a `h2` client in `crates/edge/tests/grpc.rs` writes frames by hand, against a real node. Each starts red because the listener does not exist.
+- Wire level (AC-2, AC-9, AC-10, AC-12, AC-13): a `h2` client in `crates/edge/tests/it/grpc.rs` writes frames by hand, against a real node. Each starts red because the listener does not exist.
 - Mapping (AC-3 to AC-8): differential tests, gRPC against REST on one node and one data set; the covered-types table is read by a test that also reads the mapping's own list, so they cannot drift.
 - Streaming and memory (AC-9, AC-11): own test binary with the counting allocator, as the peak-memory test of the HTTP/2 front.
 

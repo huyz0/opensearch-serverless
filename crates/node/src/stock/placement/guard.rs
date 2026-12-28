@@ -265,7 +265,8 @@ impl Guard {
         wait: Duration,
     ) -> Option<String> {
         let index = state.metadata.indices.get(&assigned.shard.index.name)?;
-        if is_marked(&index.settings) {
+        // A member holding stock shards holds what the manager places.
+        if is_marked(&index.settings) || self.placement.holds_stock() {
             return None;
         }
         if !to_all(&index.settings) {
@@ -345,14 +346,15 @@ impl Engine for Guarded {
     }
 
     fn prepare(&self, state: &ClusterState, assigned: &Assigned) -> Prepared {
-        // Only a copy of a marked index is readied: the open of any other
-        // asks the guard, which may wait for the excludes.
+        // Only a copy of a marked index, or any on a member holding stock
+        // shards, is readied: the open of any other asks the guard, which
+        // may wait for the excludes.
         let marked = state
             .metadata
             .indices
             .get(&assigned.shard.index.name)
             .is_some_and(|index| is_marked(&index.settings));
-        if marked {
+        if marked || self.guard.placement.holds_stock() {
             self.inner.prepare(state, assigned)
         } else {
             Prepared::Ready

@@ -10,8 +10,8 @@
 
 ## Acceptance criteria
 
-- AC-1: `ppl-parse` gives stock's rows and schema over the recorded documents (`crates/query/tests/recorded_ppl.rs`, `LATER` now empty).
-- AC-2: the body is the plain select's with the one source field in `_source` and no `script` key (`crates/query/tests/ppl_parse.rs`).
+- AC-1: `ppl-parse` gives stock's rows and schema over the recorded documents (`crates/query/tests/it/recorded_ppl.rs`, `LATER` now empty).
+- AC-2: the body is the plain select's with the one source field in `_source` and no `script` key (`crates/query/tests/it/ppl_parse.rs`).
 - AC-3: a non-matching row gives empty strings, a null field gives null, and a second `parse` adds its groups after the first's.
 - AC-4: the unsupported patterns above and a parsed name in `where` are a 400 and no search runs.
 
