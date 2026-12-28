@@ -3,7 +3,11 @@
 //! tombstone for a sequence number with no document, a new primary term on
 //! promotion, and a commit whose checkpoints and ids that engine gives.
 
-use super::{Refused, Shard};
+use lucene_codecs::stored_fields::{FieldValue, StoredField};
+use lucene_index::deletion_policy::IndexDeletionPolicy;
+use oss_doc::lucene::Meta;
+
+use super::{Recovered, Refused, Shard};
 
 /// The commit user data an engine with its own translog and checkpoint
 /// tracker gives a commit, as `InternalEngine.commitIndexWriter` writes it.
@@ -64,5 +68,82 @@ impl Shard<'_> {
     #[must_use]
     pub fn primary_term(&self) -> i64 {
         self.primary_term
+    }
+
+    /// Runs `policy` over the commits the writer holds now and after every
+    /// later commit (`revisitIndexDeletionPolicy`), as a global checkpoint
+    /// that moved may make a newer commit the safe one.
+    ///
+    /// # Errors
+    ///
+    /// The policy refusing the commits, or a file not deleting.
+    pub fn set_deletion_policy(
+        &mut self,
+        policy: std::sync::Arc<dyn IndexDeletionPolicy>,
+    ) -> Result<(), String> {
+        self.writer
+            .set_index_deletion_policy(policy)
+            // ALLOC: error path; one message.
+            .map_err(|e| e.to_string())
+    }
+
+    /// `addStaleOpToLucene`: an operation older than the one its id holds,
+    /// written already soft-deleted so the shard's history has it and no
+    /// reader sees it.
+    pub(super) fn add_stale(&mut self, record: &Recovered<'_>, key: &[u8]) -> Result<(), Refused> {
+        if record.deletion {
+            let tombstone = self
+                .indexer
+                .tombstone(
+                    &mut self.writer,
+                    record.id,
+                    record.seq_no,
+                    record.primary_term,
+                    record.version,
+                )
+                .map_err(Refused::Mapping)?;
+            self.before_native_block(std::slice::from_ref(&tombstone), &[])
+                .map_err(Refused::Mapping)?;
+            self.enter_partition(None, false)?;
+            // ALLOC: one tombstone a stale delete.
+            self.writer
+                .add_explicit_documents(vec![tombstone])
+                .map_err(|e| Self::engine(&e))?;
+        } else {
+            let source = record.source.as_bytes();
+            let parsed = self.parse_logged(record.id, record.routing, source)?;
+            let meta = Meta {
+                id: record.id,
+                seq_no: record.seq_no,
+                primary_term: record.primary_term,
+                version: record.version,
+                source,
+            };
+            let (mut docs, vectors) = self
+                .indexer
+                .block_with_vectors(
+                    &mut self.writer,
+                    &self.mapping,
+                    &parsed,
+                    &meta,
+                    record.routing,
+                )
+                .map_err(Refused::Mapping)?;
+            let soft = self
+                .indexer
+                .soft_deletes(&mut self.writer)
+                .map_err(Refused::Mapping)?;
+            for doc in &mut docs {
+                // ALLOC: one doc value a document of the block.
+                doc.fields.doc_values.push(StoredField {
+                    field_number: soft,
+                    value: FieldValue::Long(1),
+                });
+            }
+            self.enter_partition(Some(source), false)?;
+            self.write_block(key, false, false, docs, vectors)?;
+        }
+        self.last_write_millis = (self.clock)();
+        Ok(())
     }
 }

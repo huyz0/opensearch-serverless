@@ -7,8 +7,9 @@ use crate::translog::TranslogError;
 /// A stock shard's failure.
 #[derive(Debug)]
 pub enum EngineError {
-    /// The shared engine refused the write (version conflict, mapping):
-    /// it took no sequence number, or, on a replica, nothing changed.
+    /// The shared engine refused a primary write (version conflict,
+    /// mapping, or a Lucene failure it reports so): it took no sequence
+    /// number. A replicated operation refused fails the shard instead.
     Refused(Refused),
     /// The translog failed; it is closed and the shard must be failed.
     Translog(TranslogError),
@@ -17,6 +18,17 @@ pub enum EngineError {
     /// The shard's files disagree with each other (a commit naming another
     /// translog, a missing commit key).
     Corrupted(String),
+    /// A replicated operation of a term above the shard's: the caller
+    /// raises the term first ([`super::LocalShard::set_primary_term`]).
+    TermAhead {
+        /// The operation's term.
+        operation: i64,
+        /// The shard's term.
+        shard: i64,
+    },
+    /// The shard failed earlier, with this reason, and runs nothing more:
+    /// Lucene may hold an operation no translog has (`ensureOpen`).
+    Failed(String),
 }
 
 impl std::fmt::Display for EngineError {
@@ -26,6 +38,13 @@ impl std::fmt::Display for EngineError {
             EngineError::Translog(e) => write!(f, "translog: {e}"),
             EngineError::Engine(e) => write!(f, "engine: {e}"),
             EngineError::Corrupted(e) => write!(f, "corrupted: {e}"),
+            EngineError::TermAhead { operation, shard } => {
+                write!(
+                    f,
+                    "operation term [{operation}] is above the shard's [{shard}]"
+                )
+            }
+            EngineError::Failed(e) => write!(f, "the shard failed: {e}"),
         }
     }
 }

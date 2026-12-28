@@ -28,13 +28,14 @@ impl Shard<'_> {
     /// Commits what the writer holds and looks up versions in the new
     /// segments, keeping only deletes in the version map.
     ///
-    /// # Errors
-    ///
-    /// The commit or the new reader failing.
     /// With a [`CommitPoint`] set ([`Shard::set_commit_point`]), the commit
     /// takes its user data: the caller keeps the checkpoints and the
     /// translog. Without one, a primary's writes complete in order, so the
     /// local checkpoint is the highest sequence number given.
+    ///
+    /// # Errors
+    ///
+    /// The commit or the new reader failing.
     pub fn refresh(&mut self) -> Result<(), String> {
         let point = self.commit_point.take();
         let done = self.refresh_with(point.as_ref());

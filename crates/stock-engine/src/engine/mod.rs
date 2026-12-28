@@ -18,6 +18,7 @@ use oss_shard_engine::Shard;
 
 pub use deletion_policy::CombinedDeletionPolicy;
 pub use error::EngineError;
+pub use open::Clock;
 pub use ops::Replicated;
 
 use crate::seqno::LocalCheckpointTracker;
@@ -29,14 +30,21 @@ pub struct LocalShard<'d> {
     translog: Translog,
     tracker: LocalCheckpointTracker,
     history_uuid: String,
-    /// Shared with [`CombinedDeletionPolicy`], which picks the safe commit
-    /// by it.
-    global_checkpoint: Arc<AtomicI64>,
+    /// The global checkpoint last given; the next sync persists it.
+    global_checkpoint: i64,
+    /// The global checkpoint the translog last persisted, which
+    /// [`CombinedDeletionPolicy`] picks the safe commit by.
+    synced_global_checkpoint: Arc<AtomicI64>,
     policy: Arc<CombinedDeletionPolicy>,
     max_unsafe_auto_id_timestamp: i64,
     min_retained_seq_no: i64,
-    committed_local_checkpoint: i64,
-    committed_max_seq_no: i64,
+    /// The local checkpoint of the last flush's commit: a refresh commits
+    /// too, but rolls no translog generation.
+    flushed_local_checkpoint: i64,
+    /// Lucene holds writes no commit has.
+    dirty: bool,
+    /// Why the shard failed, once it has.
+    failed: Option<String>,
 }
 
 impl std::fmt::Debug for LocalShard<'_> {
@@ -69,7 +77,7 @@ impl<'d> LocalShard<'d> {
     /// The checkpoints: highest sequence number seen, persisted local
     /// checkpoint, and the global checkpoint last given.
     pub fn seq_no_stats(&self) -> crate::seqno::SeqNoStats {
-        self.tracker.stats(self.global_checkpoint())
+        self.tracker.stats(self.global_checkpoint)
     }
 
     /// The processed local checkpoint: every operation up to it is in
@@ -83,28 +91,52 @@ impl<'d> LocalShard<'d> {
     ///
     /// # Errors
     ///
-    /// A refresh or a segment failing.
+    /// A failed shard, or a refresh or a segment failing.
     pub fn get(
         &mut self,
         id: &str,
         realtime: bool,
     ) -> Result<Option<oss_shard_engine::Fetched>, EngineError> {
+        self.ensure_open()?;
+        if realtime {
+            self.refresh()?;
+        }
         let point = self.point();
         self.shard.set_commit_point(Some(point));
-        self.shard.get(id, realtime).map_err(EngineError::Engine)
+        self.shard.get(id, false).map_err(EngineError::Engine)
     }
 
     /// The global checkpoint the next translog sync writes.
     pub fn set_global_checkpoint(&mut self, global_checkpoint: i64) {
-        let previous = self
-            .global_checkpoint
-            .fetch_max(global_checkpoint, Ordering::AcqRel);
-        self.translog
-            .set_global_checkpoint(previous.max(global_checkpoint));
+        self.global_checkpoint = self.global_checkpoint.max(global_checkpoint);
+        self.translog.set_global_checkpoint(self.global_checkpoint);
     }
 
-    /// The global checkpoint last given, or read from the translog.
-    pub fn global_checkpoint(&self) -> i64 {
-        self.global_checkpoint.load(Ordering::Acquire)
+    /// The global checkpoint the translog last persisted.
+    pub fn synced_global_checkpoint(&self) -> i64 {
+        self.synced_global_checkpoint.load(Ordering::Acquire)
+    }
+
+    /// Why the shard failed, if it has.
+    pub fn failure(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
+    fn ensure_open(&self) -> Result<(), EngineError> {
+        match &self.failed {
+            // ALLOC: error path; the reason, once a refused call.
+            Some(reason) => Err(EngineError::Failed(reason.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Fails the shard with `error` (`failEngine`): every later call is
+    /// refused.
+    fn fail(&mut self, error: EngineError) -> EngineError {
+        if self.failed.is_none() {
+            // ALLOC: error path; one reason a shard's life.
+            self.failed = Some(error.to_string());
+        }
+        error
     }
 }

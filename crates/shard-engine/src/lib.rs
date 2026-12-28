@@ -25,7 +25,7 @@ pub use lucene_search::directory_reader::DirectoryReader;
 pub use plan::{
     Current, Expect, Plan, UNASSIGNED_SEQ_NO, plan, validate, validation_failed, version_errors,
 };
-pub use scan::{Scanned, scan_live};
+pub use scan::{Scanned, scan_live, seq_nos_above};
 pub use shard::growth::{DEFERRED_MARK, GROWTH_MARK, GrowthGate};
 pub use shard::{
     CommitPoint, Fetched, FlushCredit, FlushGate, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY,

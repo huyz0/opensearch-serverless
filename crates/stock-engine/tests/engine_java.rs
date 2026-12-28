@@ -108,3 +108,79 @@ fn a_shard_java_wrote_opens_and_replays_what_its_commit_missed() {
         .expect("writes on");
     assert_eq!(next.seq_no, 10);
 }
+
+/// The lines `ShardDump.java` prints after `CheckIndex`'s, read in Rust:
+/// the newest commit's user data (UUIDs masked) and the live documents.
+fn rust_dump(dir: &FsDirectory, shard: &mut LocalShard<'_>) -> Vec<String> {
+    let commits = lucene_index::index_file_deleter::list_commits(dir).expect("lists commits");
+    let newest = commits.last().expect("a commit");
+    let mut data: Vec<(String, String)> = newest.user_data().to_vec();
+    data.sort();
+    let mut lines: Vec<String> = data
+        .into_iter()
+        .map(|(k, v)| {
+            let v = if k.ends_with("_uuid") {
+                format!("<uuid {}>", v.len())
+            } else {
+                v
+            };
+            format!("commit {k}={v}")
+        })
+        .collect();
+    let mut docs = Vec::new();
+    oss_shard_engine::scan_live(dir, |d| {
+        docs.push((
+            d.id.to_owned(),
+            d.routing.map(str::to_owned),
+            d.source.to_vec(),
+        ));
+        Ok(())
+    })
+    .expect("scans");
+    lines.push(format!("live_docs {}", docs.len()));
+    let mut doc_lines = Vec::new();
+    for (id, routing, source) in docs {
+        // The reader of the newest commit: no refresh since the flush.
+        let found = shard.get(&id, false).expect("reads").expect("found");
+        doc_lines.push(format!(
+            "doc {id} seq_no={} term={} version={} routing={} source={}",
+            found.seq_no,
+            found.primary_term,
+            found.version,
+            routing.as_deref().unwrap_or("null"),
+            String::from_utf8(source).expect("utf-8"),
+        ));
+    }
+    doc_lines.sort();
+    lines.extend(doc_lines);
+    lines
+}
+
+/// AC-4 between recordings: the shard `examples/write_shard.rs` writes
+/// still reads, in Rust, as the dump Java made of it.
+#[test]
+fn a_shard_rust_writes_still_dumps_as_java_read_it() {
+    let tmp = TempDir::new("engine-rust-written");
+    let dir = FsDirectory::open(tmp.path().join("index"));
+    std::fs::create_dir_all(tmp.path().join("index")).expect("makes the index directory");
+    std::fs::create_dir_all(tmp.path().join("translog")).expect("makes the translog directory");
+    let disk: Arc<dyn TranslogDisk> =
+        Arc::new(FsDisk::new(tmp.path().join("translog")).expect("translog disk"));
+    let mut shard = LocalShard::create(&dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    engine_ops::run(&mut shard, &engine_ops::read_json("ops.json"));
+    let dumped = rust_dump(&dir, &mut shard);
+    #[allow(clippy::disallowed_methods)] // A small fixture, read whole.
+    let recorded = std::fs::read_to_string(engine_ops::fixtures().join("rust-written.java.txt"))
+        .expect("reads the dump");
+    let mut java: Vec<String> = recorded.lines().skip(1).map(str::to_owned).collect();
+    let docs = java.split_off(
+        java.iter()
+            .position(|l| l.starts_with("live_docs"))
+            .expect("docs")
+            + 1,
+    );
+    let mut docs = docs;
+    docs.sort();
+    java.extend(docs);
+    assert_eq!(dumped, java);
+}

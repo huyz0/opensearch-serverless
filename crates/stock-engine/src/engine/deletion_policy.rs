@@ -1,8 +1,13 @@
 //! `CombinedDeletionPolicy`: which Lucene commits a stock shard keeps. The
-//! newest commit whose operations are all at or below the global
+//! newest commit whose operations are all at or below the persisted global
 //! checkpoint is the safe commit, the one a copy can recover from without
-//! the rest of the group; it and every newer commit stay, older ones go.
-//! The translog keeps what the safe commit lacks.
+//! the rest of the group; older ones go. The translog keeps what the safe
+//! commit lacks.
+//!
+//! Java keeps every commit newer than the safe one too, as its commits are
+//! flushes. Here a refresh commits as well, so only the safe and the newest
+//! commit stay: a shard opens on one of them (`trimUnsafeCommits` rolls
+//! back to the safe one), never on one between.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -40,7 +45,7 @@ impl CombinedDeletionPolicy {
     }
 }
 
-fn user_value<'c>(commit: &'c IndexCommit, key: &str) -> Option<&'c str> {
+pub(super) fn user_value<'c>(commit: &'c IndexCommit, key: &str) -> Option<&'c str> {
     commit
         .user_data()
         .iter()
@@ -48,7 +53,7 @@ fn user_value<'c>(commit: &'c IndexCommit, key: &str) -> Option<&'c str> {
         .map(|(_, v)| v.as_str())
 }
 
-fn number(commit: &IndexCommit, key: &str) -> Result<i64> {
+pub(super) fn number(commit: &IndexCommit, key: &str) -> Result<i64> {
     user_value(commit, key)
         .and_then(|v| v.parse::<i64>().ok())
         .ok_or_else(|| {
@@ -60,10 +65,11 @@ fn number(commit: &IndexCommit, key: &str) -> Result<i64> {
         })
 }
 
-/// `indexOfKeptCommits`: commits are oldest first. A commit of another
+/// `indexOfKeptCommits`, the safe commit's position: commits are oldest
+/// first. A commit of another
 /// translog, and every older one, is not this shard's history; with no
 /// safe commit (one recovered from elsewhere) the oldest stays.
-fn index_of_kept_commits(
+pub(super) fn index_of_kept_commits(
     commits: &[IndexCommit],
     translog_uuid: &str,
     global_checkpoint: i64,
@@ -94,8 +100,11 @@ impl IndexDeletionPolicy for CombinedDeletionPolicy {
             return Ok(());
         };
         let safe_local_checkpoint = number(safe, LOCAL_CHECKPOINT_KEY)?;
-        for commit in commits.iter_mut().take(kept) {
-            commit.delete();
+        let newest = commits.len().saturating_sub(1);
+        for (i, commit) in commits.iter_mut().enumerate() {
+            if i != kept && i != newest {
+                commit.delete();
+            }
         }
         self.safe_local_checkpoint
             .store(safe_local_checkpoint, Ordering::Release);

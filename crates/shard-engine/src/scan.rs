@@ -164,3 +164,44 @@ fn scan_segment(
     }
     Ok(handed)
 }
+
+/// Hands `each` the `_seq_no` of every operation the commit in `dir` holds
+/// above `above`: documents, tombstones and no-ops alike, soft-deleted or
+/// not (`restoreVersionMapAndCheckpointTracker`). Nested children carry no
+/// primary term and are not operations of their own.
+///
+/// # Errors
+///
+/// A commit or segment that does not read.
+pub fn seq_nos_above(
+    dir: &dyn Directory,
+    above: i64,
+    mut each: impl FnMut(i64),
+) -> Result<(), String> {
+    let reader = DirectoryReader::open(dir).map_err(|e| fail(&e))?;
+    for segment in reader.segment_readers() {
+        let (Some(mut seq), Some(mut root)) = (
+            segment
+                .numeric_doc_values("_seq_no")
+                .map_err(|e| fail(&e))?,
+            segment
+                .numeric_doc_values("_primary_term")
+                .map_err(|e| fail(&e))?,
+        ) else {
+            continue;
+        };
+        let live = segment.live_docs();
+        for doc in 0..segment.max_doc {
+            if live.is_some_and(|bits| !bits.get_doc(doc)) {
+                continue;
+            }
+            if root.advance_exact(doc).map_err(|e| fail(&e))?
+                && seq.advance_exact(doc).map_err(|e| fail(&e))?
+                && seq.long_value() > above
+            {
+                each(seq.long_value());
+            }
+        }
+    }
+    Ok(())
+}

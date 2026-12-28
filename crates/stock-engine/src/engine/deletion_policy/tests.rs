@@ -30,11 +30,11 @@ fn deleted(commits: &[IndexCommit]) -> Vec<bool> {
     commits.iter().map(IndexCommit::is_deleted).collect()
 }
 
-/// `testKeepCommitsAfterGlobalCheckpoint`: every commit newer than the
-/// safe one stays; once the global checkpoint passes the newest, only it
-/// stays.
+/// `testKeepCommitsAfterGlobalCheckpoint`, with this port's one change:
+/// the safe and the newest commit stay, the ones between go; once the
+/// global checkpoint passes the newest, only it stays.
 #[test]
-fn commits_after_the_global_checkpoint_stay() {
+fn the_safe_and_the_newest_commit_stay() {
     let gcp = Arc::new(AtomicI64::new(-1));
     let policy = CombinedDeletionPolicy::new("t", Arc::clone(&gcp));
     let fresh = || {
@@ -48,8 +48,8 @@ fn commits_after_the_global_checkpoint_stay() {
     policy.on_commit(&mut commits).unwrap();
     assert_eq!(
         deleted(&commits),
-        [false, false, false],
-        "no safe commit: the oldest stays"
+        [false, true, false],
+        "no safe commit: the oldest stays, and the newest"
     );
     assert_eq!(policy.safe_local_checkpoint(), 9);
     gcp.store(25, Ordering::Release);

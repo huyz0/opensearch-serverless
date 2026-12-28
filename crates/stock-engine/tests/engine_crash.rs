@@ -53,11 +53,21 @@ fn workload(shard: &mut LocalShard<'_>, acked: &mut Acked) -> Result<(), EngineE
             Some((w.seq_no, w.version, source))
         };
         acked.in_doubt = Some((id.clone(), doc.clone()));
+        if i % 3 == 1 {
+            // A refresh commits operations no sync has reached yet.
+            shard.refresh()?;
+        }
         shard.sync()?;
         acked.last_synced_seq_no = shard.seq_no_stats().max_seq_no;
-        acked.docs.insert(id, doc);
+        acked.docs.insert(id.clone(), doc);
         acked.in_doubt = None;
+        if i % 4 == 2 {
+            shard.get(&id, true)?;
+        }
         if i % 5 == 4 {
+            // A primary alone: its global checkpoint is its own, persisted
+            // by the flush's sync.
+            shard.set_global_checkpoint(acked.last_synced_seq_no);
             shard.flush(false)?;
         }
     }
@@ -94,7 +104,17 @@ fn run_once(label: &str, torn: bool, arm: impl Fn(&CrashingDirectory, &FaultDisk
         LocalShard::create(&dir, shared, mapping(), 1, Box::new(|| 0)).expect("creates");
     let (ops_before, writes_before) = (dir.ops(), disk.writes_left.load(Ordering::SeqCst));
     arm(&dir, &disk);
-    let finished = workload(&mut shard, &mut acked).is_ok();
+    let outcome = workload(&mut shard, &mut acked);
+    if let Err(EngineError::Translog(_) | EngineError::Engine(_)) = &outcome {
+        assert!(
+            matches!(
+                shard.index("late", b"{}", None, false, &Expect::default()),
+                Err(EngineError::Failed(_))
+            ),
+            "{label}: a failed shard takes no more writes"
+        );
+    }
+    let finished = outcome.is_ok();
     drop(shard);
     let used = (
         dir.ops() - ops_before,
@@ -124,6 +144,13 @@ fn run_once(label: &str, torn: bool, arm: impl Fn(&CrashingDirectory, &FaultDisk
             "{label}: {id} is {found:?}"
         );
     }
+    shard.refresh().expect("commits");
+    let mut held = Vec::new();
+    oss_shard_engine::seq_nos_above(&dir, -1, |s| held.push(s)).expect("reads");
+    held.sort_unstable();
+    let len = held.len();
+    held.dedup();
+    assert_eq!(held.len(), len, "{label}: an operation applied twice");
     let stats = shard.seq_no_stats();
     assert!(
         stats.local_checkpoint >= acked.last_synced_seq_no,

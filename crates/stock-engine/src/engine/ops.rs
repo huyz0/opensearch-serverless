@@ -59,8 +59,8 @@ impl LocalShard<'_> {
     /// # Errors
     ///
     /// [`EngineError::Refused`] for a conflict or a refused document, which
-    /// took no sequence number; a translog failure, after which the shard
-    /// must be failed.
+    /// took no sequence number; a translog failure, which fails the shard;
+    /// [`EngineError::Failed`] once it has failed.
     pub fn index(
         &mut self,
         id: &str,
@@ -69,11 +69,13 @@ impl LocalShard<'_> {
         create: bool,
         expect: &Expect,
     ) -> Result<Written, EngineError> {
+        self.ensure_open()?;
         let written = self
             .shard
             .index_routed(id, source, routing, create, expect)?;
+        self.dirty = true;
         self.tracker.advance_max_seq_no(written.seq_no);
-        self.translog.add(&Operation::Index(IndexOp {
+        let added = self.translog.add(&Operation::Index(IndexOp {
             // ALLOC: the operation's id, routing and source, once a write.
             id: id.to_owned(),
             source: source.to_vec(),
@@ -82,8 +84,8 @@ impl LocalShard<'_> {
             auto_generated_id_timestamp: -1,
             seq_no: written.seq_no,
             primary_term: written.primary_term,
-        }))?;
-        self.tracker.mark_seq_no_as_processed(written.seq_no);
+        }));
+        self.logged(added, written.seq_no)?;
         Ok(written)
     }
 
@@ -99,47 +101,79 @@ impl LocalShard<'_> {
         routing: Option<&str>,
         expect: &Expect,
     ) -> Result<Written, EngineError> {
+        self.ensure_open()?;
         let written = self.shard.delete(id, expect)?;
+        self.dirty = true;
         self.tracker.advance_max_seq_no(written.seq_no);
-        self.translog.add(&Operation::Delete(DeleteOp {
+        let added = self.translog.add(&Operation::Delete(DeleteOp {
             // ALLOC: the operation's id and routing, once a write.
             id: id.to_owned(),
             routing: routing.map(str::to_owned),
             version: written.version,
             seq_no: written.seq_no,
             primary_term: written.primary_term,
-        }))?;
-        self.tracker.mark_seq_no_as_processed(written.seq_no);
+        }));
+        self.logged(added, written.seq_no)?;
         Ok(written)
     }
 
     /// Applies an operation a primary replicated, keeping its sequence
     /// identity: one this shard processed before changes Lucene no further
-    /// but is still logged, as Java's `processButSkipLucene` does.
+    /// but is still logged, as Java's `processButSkipLucene` does; one older
+    /// than its id's document is kept as soft-deleted history.
     ///
     /// # Errors
     ///
-    /// The document refused (the primary accepted it, so the mapping
-    /// differs) or the translog failing: either fails the shard.
+    /// [`EngineError::TermAhead`] before anything changes; the document
+    /// refused (the primary accepted it, so the mapping differs) or the
+    /// translog failing, either of which fails the shard.
     pub fn apply(&mut self, op: &Replicated<'_>) -> Result<(), EngineError> {
+        self.ensure_open()?;
         let op = to_operation(op);
-        let seq_no = op.seq_no();
+        let (seq_no, term) = (op.seq_no(), op.primary_term());
+        if term > self.shard.primary_term() {
+            return Err(EngineError::TermAhead {
+                operation: term,
+                shard: self.shard.primary_term(),
+            });
+        }
         self.tracker.advance_max_seq_no(seq_no);
         if !self.tracker.has_processed(seq_no) {
-            self.apply_to_lucene(&op)?;
+            self.dirty = true;
+            if let Err(e) = self.apply_to_lucene(&op) {
+                return Err(self.fail(e));
+            }
         }
-        self.translog.add(&op)?;
-        self.tracker.mark_seq_no_as_processed(seq_no);
-        Ok(())
+        let added = self.translog.add(&op);
+        self.logged(added, seq_no)
+    }
+
+    /// Marks `seq_no` processed once the translog took it; a translog
+    /// failure leaves Lucene ahead of it, so the shard fails.
+    fn logged<T>(
+        &mut self,
+        added: Result<T, crate::translog::TranslogError>,
+        seq_no: i64,
+    ) -> Result<(), EngineError> {
+        match added {
+            Ok(_) => {
+                self.tracker.mark_seq_no_as_processed(seq_no);
+                Ok(())
+            }
+            Err(e) => Err(self.fail(e.into())),
+        }
     }
 
     /// Writes `op` to Lucene with its own sequence identity, as recovery
-    /// and a replica do; logs nothing.
+    /// and a replica do; logs nothing. The caller checks that `op` was not
+    /// processed before.
     pub(super) fn apply_to_lucene(&mut self, op: &Operation) -> Result<(), EngineError> {
         match op {
             Operation::Index(i) => {
-                let source = std::str::from_utf8(&i.source)
-                    .map_err(|e| EngineError::Corrupted(format!("[{}]'s source: {e}", i.id)))?;
+                let source = std::str::from_utf8(&i.source).map_err(|e| {
+                    // ALLOC: error path; one message.
+                    EngineError::Corrupted(format!("[{}]'s source: {e}", i.id))
+                })?;
                 self.shard.apply_recovered(&Recovered {
                     id: &i.id,
                     source,
@@ -162,9 +196,7 @@ impl LocalShard<'_> {
                 })?;
             }
             Operation::NoOp(n) => {
-                if !self.tracker.has_processed(n.seq_no) {
-                    self.shard.no_op(n.seq_no, n.primary_term, &n.reason)?;
-                }
+                self.shard.no_op(n.seq_no, n.primary_term, &n.reason)?;
             }
         }
         Ok(())

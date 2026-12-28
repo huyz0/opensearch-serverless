@@ -35,7 +35,7 @@ Not changed: serverless behaviour, routes, request counts. Nothing in a default 
 
 - AC-1, AC-2: the existing suites plus `scripts/check-layering.py` and `scripts/selftest-checks.py`; red when the move leaves a bucket-format import in the new crate.
 - AC-3 to AC-5: `crates/stock-engine/tests/engine_java.rs` against `tests/fixtures/engine/`, recorded by `record.py` and `ShardDump.java` (recipe in its README); AC-4 by `record.py rust`, which needs Java and so runs at recording, not in `cargo test`.
-- AC-6: `crates/stock-engine/tests/engine_crash.rs`; seen red by adding to the translog before Lucene accepts the operation and by committing before the translog sync.
+- AC-6: `crates/stock-engine/tests/engine_crash.rs`; seen red by replaying the translog from one number late and by trimming the translog before the commit that holds its operations.
 - AC-7: `engine/deletion_policy/tests.rs` (named after the Java tests it ports) and `tests/engine_local.rs`. AC-8: `tests/engine_local.rs`.
 
 ## S3 request budget
@@ -50,4 +50,6 @@ None: the extraction changes no behaviour; the stock engine is unreachable until
 
 - The move touches many imports in `oss-node`; kept mechanical by the re-export.
 - Layer renumbering touches docs/architecture.md and the `architecture` skill's table, shared with other threads: one-line hunks, rebased.
+- The shared engine opens a reader only on a commit, so a refresh is a Lucene commit here (Java's is not). Bounded by refreshing only when Lucene changed, `CombinedDeletionPolicy` keeping only the safe and the newest commit, and `trimUnsafeCommits` on open rolling back to the safe one; a non-committing reader in the shared engine removes it.
+- Scope left to later slices, each named in VERIFIED: retention leases in `min_retained_seq_no` (Java 3.x always has peer-recovery leases; slice S4), merges (none run yet; when they do, soft-deletes retention must key on `min_retained_seq_no`), snapshotted commits, raising `max_unsafe_auto_id_timestamp` on retried auto-id writes, `fillSeqNoGaps` on promotion (the caller applies no-ops), and telling a tragic Lucene failure on a primary from a document refusal (both answer as refused, taking no sequence number).
 - Java's engine has behaviour the serverless port left out because the node's write log replaced the translog (`DiscardingTranslogManager`): `LocalShard` adds it, never `Shard`, so serverless stays unchanged.
