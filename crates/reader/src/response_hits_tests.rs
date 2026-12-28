@@ -18,8 +18,8 @@ use oss_testkit::index::{Spec, blobs, doc_source};
 use super::{write_response, write_response_with};
 use crate::dsl::parse_chunks;
 use crate::fetch::source_filter::scratch_bytes;
+use crate::open_shard;
 use crate::search::search;
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 20;
 
@@ -27,22 +27,12 @@ fn spec() -> Spec {
     Spec::new("hits", DOCS).segments_of(10).padded(40)
 }
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec()) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "hits", 0).expect("opens")
+fn shard() -> crate::test_shard::TestShard {
+    crate::test_shard::open(&spec())
 }
 
 /// The response body for `body`, and every reservation it made.
-fn respond(shard: &OpenShard<Emulator>, body: &str) -> (String, Vec<usize>) {
+fn respond(shard: &crate::test_shard::TestShard, body: &str) -> (String, Vec<usize>) {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     let hits = search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
     let mut out = Vec::new();

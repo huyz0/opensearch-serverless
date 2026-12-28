@@ -1,39 +1,23 @@
 //! Tests of `CountUpTo`, the counter a `size: 0` search runs; compiled only
 //! under `#[cfg(test)]`.
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
 use lucene_search::collector::{ScoreMode, ScoringCollector, TotalHitsRelation};
 use lucene_search::index_searcher::IndexSearcher;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::CountUpTo;
 use crate::dsl::parse_chunks;
 use crate::search::search;
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 3_000;
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(16 << 20)
-        .with_pool(Pool::Transport, 16 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(256 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("cnt", DOCS)
         .segments_of(1_000)
         .with_keywords(1)
         .with_texts(1);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "cnt", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 #[test]
@@ -83,7 +67,7 @@ fn a_constant_score_count_stops_soon_after_the_limit() {
 
 /// How many matches of `query` a size 0 search's counter sees before it
 /// stops, with a limit of `limit`.
-fn counted(shard: &OpenShard<Emulator>, query: &str, limit: u64) -> u64 {
+fn counted(shard: &crate::test_shard::TestShard, query: &str, limit: u64) -> u64 {
     let body = format!(r#"{{"size":0,"track_total_hits":{limit},"query":{query}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     let hits = search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
@@ -142,7 +126,12 @@ fn a_scored_or_filtered_count_stops_past_the_limit_too() {
 }
 
 /// `(total, exact)` of `query` with `size` and `track`.
-fn total(shard: &OpenShard<Emulator>, query: &str, size: usize, track: &str) -> (u64, bool) {
+fn total(
+    shard: &crate::test_shard::TestShard,
+    query: &str,
+    size: usize,
+    track: &str,
+) -> (u64, bool) {
     let body = format!(r#"{{"size":{size},"track_total_hits":{track},"query":{query}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     let hits = search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches");

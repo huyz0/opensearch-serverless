@@ -4,38 +4,22 @@
 // ARITH: test document ids over a handful of blocks.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{NESTED_CHILDREN, Spec, blobs};
+use oss_testkit::index::{NESTED_CHILDREN, Spec};
 
 use crate::dsl::parse_chunks;
 use crate::search::{Hits, ShardError, SortValue, search};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 6;
 /// Documents of one block: the children, then the parent.
 const BLOCK: i32 = NESTED_CHILDREN as i32 + 1;
 
-fn shard() -> OpenShard<Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("nsort", DOCS).segments_of(4).with_nested();
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", &spec.name, 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
-fn sorted(shard: &OpenShard<Emulator>, rest: &str) -> Result<Hits, ShardError> {
+fn sorted(shard: &crate::test_shard::TestShard, rest: &str) -> Result<Hits, ShardError> {
     let body = format!(r#"{{"size":20,"query":{{"match_all":{{}}}}{rest}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))

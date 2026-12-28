@@ -7,13 +7,8 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::sub_values::BucketSubs;
 use super::terms::{TermsOrder, TermsResult, TermsSpec, reduce};
@@ -21,30 +16,19 @@ use crate::aggs::metric::write_aggregations;
 use crate::aggs::partial::{Format, Partial, Value};
 use crate::dsl::parse_chunks;
 use crate::search::{ShardError, search};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 200;
 
-fn shard(name: &str) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &Spec::new(name, DOCS).segments_of(50).with_texts(1)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", name, 0).expect("opens")
+fn shard(name: &str) -> crate::test_shard::TestShard {
+    crate::test_shard::open(&Spec::new(name, DOCS).segments_of(50).with_texts(1))
 }
 
-fn run(shard: &OpenShard<Emulator>, body: &str) -> Result<Vec<Partial>, ShardError> {
+fn run(shard: &crate::test_shard::TestShard, body: &str) -> Result<Vec<Partial>, ShardError> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None)).map(|h| h.aggregations)
 }
 
-fn terms(shard: &OpenShard<Emulator>, body: &str) -> TermsResult {
+fn terms(shard: &crate::test_shard::TestShard, body: &str) -> TermsResult {
     match run(shard, body).expect("searches").remove(0).value {
         Value::Terms(t) => *t,
         other => panic!("not a terms: {other:?}"),

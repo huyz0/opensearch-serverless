@@ -7,18 +7,12 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::nested_tests::{first, range_of, run, shard, written};
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::partial::Value;
 use crate::dsl::parse_chunks;
-use crate::open_shard;
 
 fn terms_of(value: &Value) -> &super::terms::TermsResult {
     match value {
@@ -130,17 +124,7 @@ fn a_nested_numeric_terms_is_written_under_its_bucket() {
 #[test]
 fn a_nested_numeric_terms_past_the_bucket_limit_fails_instead_of_running() {
     let docs = BUCKET_LIMIT + 5_000;
-    let config = BudgetConfig::new(64 << 20)
-        .with_pool(Pool::Transport, 64 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(256 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &Spec::new("nested-over-limit", docs).segments_of(docs)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    let big = open_shard(Arc::new(store), cache, "", "nested-over-limit", 0).expect("opens");
+    let big = crate::test_shard::open(&Spec::new("nested-over-limit", docs).segments_of(docs));
     // Every document has its own `n`: one (range bucket, value) pair each.
     let err = run(
         &big,

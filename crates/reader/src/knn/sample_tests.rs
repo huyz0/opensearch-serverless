@@ -1,33 +1,17 @@
 //! The vector sample's tests; compiled only under `#[cfg(test)]`.
 
-use std::sync::Arc;
-
 use lucene_codecs::field_infos::VectorSimilarityFunction;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_vector};
+use oss_testkit::index::{Spec, doc_vector};
 
 use super::sample::{Reservoir, sample_shard};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 40;
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("kn", DOCS)
         .segments_of(15)
         .with_vectors(VectorSimilarityFunction::Euclidean);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "kn", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 fn rows(sample: &[f32]) -> Vec<[f32; 3]> {

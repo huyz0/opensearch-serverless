@@ -6,26 +6,11 @@ use super::*;
 use crate::custom_analysis::Defined;
 use crate::fetch::highlight_parse::parse_highlight;
 use lucene_search::{Clause, TermQuery};
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
-use crate::{OpenShard, open_shard};
-
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("ex", 20).segments_of(10).with_keywords(2);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "ex", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 fn parse(highlight: &str) -> Result<HighlightSpec, String> {

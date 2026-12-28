@@ -622,3 +622,5 @@ src/shard_files/register.rs	new		reading a whole register: from the object store
 src/search_sort_shape.rs	port	server/src/main/java/org/opensearch/common/lucene/Lucene.java@3.10.0	writeSortField: each sort key reduced to the plain SortField and DocValueFormat a shard answers its coordinator with
 src/search_sort_shape_tests.rs	new		tests of search_sort_shape.rs
 src/kind_tests.rs	new		tests of kind.rs
+src/test_shard.rs	new		unit-test shards opened from memory, a shard kind of their own
+src/percolate_given.rs	new		the documents a percolate query gives, as writes the in-memory segment indexes

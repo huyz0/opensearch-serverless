@@ -6,11 +6,9 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use oss_blob::Emulator;
 use oss_testkit::index::Spec;
 
 use super::tests::{DOCS, run, shard_of, source, values};
-use crate::OpenShard;
 use crate::aggs::bucket::composite::KeyPart;
 use crate::aggs::metric::Value;
 use crate::aggs::partial::Format;
@@ -29,7 +27,7 @@ fn compensated(values: impl Iterator<Item = f64>) -> f64 {
     sum
 }
 
-fn decimals_shard(name: &str) -> OpenShard<Emulator> {
+fn decimals_shard(name: &str) -> crate::test_shard::TestShard {
     shard_of(
         Spec::new(name, DOCS)
             .segments_of(50)
@@ -149,7 +147,7 @@ fn terms_of_a_float_key_by_the_widened_double() {
     );
 }
 
-fn histogram_of(shard: &OpenShard<Emulator>, body: &str) -> Vec<(f64, u64)> {
+fn histogram_of(shard: &crate::test_shard::TestShard, body: &str) -> Vec<(f64, u64)> {
     match values(shard, body).into_iter().next() {
         Some(Value::Histogram(h)) => h.buckets,
         other => panic!("not a histogram: {other:?}"),
@@ -207,7 +205,7 @@ fn a_date_aggregation_of_a_double_fails_as_opensearch_fails_it() {
     );
 }
 
-fn composite_keys(shard: &OpenShard<Emulator>, composite: &str) -> Vec<(KeyPart, u64)> {
+fn composite_keys(shard: &crate::test_shard::TestShard, composite: &str) -> Vec<(KeyPart, u64)> {
     let body = format!(r#"{{"size":0,"aggs":{{"c":{{"composite":{composite}}}}}}}"#);
     match values(shard, &body).into_iter().next() {
         Some(Value::Composite(c)) => c

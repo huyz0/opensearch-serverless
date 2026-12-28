@@ -17,9 +17,9 @@ use oss_testkit::index::{Spec, TAGS, blobs};
 use super::super::keyword_collect_tests::{keys, run, shard, terms};
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
 use crate::aggs::partial::Value;
+use crate::open_located_with;
 use crate::prefetch::OpenPrefetch;
 use crate::shard_files::ShardFiles;
-use crate::{OpenShard, open_located_with, open_shard};
 
 const DOCS: usize = 200;
 
@@ -234,18 +234,8 @@ fn an_order_through_a_bucket_sub_aggregation_is_still_refused() {
 }
 
 /// A shard of `docs` documents in one segment, with room for its buckets.
-fn big_shard(name: &str, docs: usize) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(512 << 20)
-        .with_pool(Pool::Transport, 512 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(256 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &Spec::new(name, docs).segments_of(docs)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", name, 0).expect("opens")
+fn big_shard(name: &str, docs: usize) -> crate::test_shard::TestShard {
+    crate::test_shard::open(&Spec::new(name, docs).segments_of(docs))
 }
 
 // AC-6

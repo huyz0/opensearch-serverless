@@ -17,7 +17,7 @@ use crate::aggs::partial::Value;
 /// 200 documents with `n` = 0 to 199 and the decimal fields, mapped with
 /// fields no document holds: `gone` (long), `gd` (double), `gf` (float),
 /// `gh` (half_float), `gs` (scaled_float) and `day` (date).
-fn shard() -> crate::OpenShard<oss_blob::Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let mut shard = shard_of(Spec::new("missing", 200).segments_of(50).with_decimals());
     let mut mapping = oss_testkit::index::mapping(&Spec::new("missing", 200).with_decimals());
     mapping.truncate(mapping.len() - 2);
@@ -28,12 +28,12 @@ fn shard() -> crate::OpenShard<oss_blob::Emulator> {
     shard
 }
 
-fn one(shard: &crate::OpenShard<oss_blob::Emulator>, agg: &str) -> Value {
+fn one(shard: &crate::test_shard::TestShard, agg: &str) -> Value {
     let body = format!(r#"{{"size":0,"aggs":{{"a":{agg}}}}}"#);
     values(shard, &body).remove(0)
 }
 
-fn refused(shard: &crate::OpenShard<oss_blob::Emulator>, agg: &str) -> String {
+fn refused(shard: &crate::test_shard::TestShard, agg: &str) -> String {
     let body = format!(r#"{{"size":0,"aggs":{{"a":{agg}}}}}"#);
     match run(shard, &body) {
         Err(e) => format!("{}: {}", e.failure.kind, e.failure.reason),

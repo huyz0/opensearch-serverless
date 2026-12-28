@@ -6,7 +6,6 @@
 use lucene_analysis::Analyzer;
 use oss_testkit::index::Spec;
 
-use crate::OpenShard;
 use crate::aggs::bucket::fixed_subs;
 use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::metric::collect::tests::shard_of;
@@ -15,7 +14,7 @@ use crate::aggs::partial::{Value, reduce};
 use crate::dsl::parse_chunks;
 use crate::search::search;
 
-fn parts(shard: &OpenShard<oss_blob::Emulator>, body: &str) -> Vec<crate::aggs::partial::Partial> {
+fn parts(shard: &crate::test_shard::TestShard, body: &str) -> Vec<crate::aggs::partial::Partial> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
         .expect("searches")

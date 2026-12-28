@@ -7,13 +7,8 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::BUCKET_LIMIT;
 use super::auto_date::{AutoDateResult, AutoDateSpec, add_empty, reduce_results};
@@ -22,7 +17,6 @@ use crate::aggs::partial::{Format, Value};
 use crate::date_pattern::DatePattern;
 use crate::dsl::parse_chunks;
 use crate::search::search;
-use crate::{OpenShard, open_shard};
 
 const RECORDED: &str =
     include_str!("../../../../../fixtures/auto-date-histogram/java-auto-date-3.10.0.txt");
@@ -222,21 +216,11 @@ fn typed_keys_name_the_result_by_its_type() {
     );
 }
 
-fn index(name: &str) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &Spec::new(name, 200).segments_of(50).with_texts(1)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", name, 0).expect("opens")
+fn index(name: &str) -> crate::test_shard::TestShard {
+    crate::test_shard::open(&Spec::new(name, 200).segments_of(50).with_texts(1))
 }
 
-fn auto(shard: &OpenShard<Emulator>, body: &str) -> AutoDateResult {
+fn auto(shard: &crate::test_shard::TestShard, body: &str) -> AutoDateResult {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     let mut parts = search(shard, "idx", &source, &Analyzer::standard(None))
         .expect("searches")

@@ -56,6 +56,7 @@ pub mod painless_switch;
 mod percolate;
 pub mod percolate_analyze;
 mod percolate_candidates;
+mod percolate_given;
 mod percolate_highlight;
 pub mod percolate_slots;
 pub mod pin_settings;
@@ -100,6 +101,8 @@ pub mod suggest_phrase_reduce;
 pub mod suggest_phrase_score;
 pub mod suggest_reduce;
 pub mod suggest_term;
+#[cfg(test)]
+mod test_shard;
 pub use search_collapse_inner::GroupHits;
 pub use search_inner_hits::{InnerResult, ParentInner};
 mod index_layout;

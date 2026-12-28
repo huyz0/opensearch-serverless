@@ -10,13 +10,12 @@
 use lucene_analysis::Analyzer;
 use oss_testkit::index::Spec;
 
-use crate::OpenShard;
 use crate::aggs::metric::collect::tests::shard_of;
 use crate::aggs::metric::write_aggregations;
 use crate::dsl::parse_chunks;
 use crate::search::search;
 
-fn written(shard: &OpenShard<oss_blob::Emulator>, aggs: &str) -> String {
+fn written(shard: &crate::test_shard::TestShard, aggs: &str) -> String {
     let body = format!(r#"{{"size":0,"aggs":{aggs}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     let parts = search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches");

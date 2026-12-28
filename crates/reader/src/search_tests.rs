@@ -2,16 +2,10 @@
 
 use super::*;
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use crate::dsl::parse_chunks;
-use crate::{OpenShard, open_shard};
 use lucene_search::collector::TotalHitsRelation;
 use lucene_search::{BooleanQuery, Clause};
 
@@ -127,37 +121,25 @@ fn a_nested_query_scores_the_fields_of_its_child_query() {
     assert_eq!(scored_fields(&must(nested)), vec!["c.w".to_owned()]);
 }
 
-fn text_shard() -> OpenShard<Emulator> {
+fn text_shard() -> crate::test_shard::TestShard {
     test_shard(Spec::new("ts", 30).segments_of(10).with_texts(1))
 }
 
-fn test_shard(spec: Spec) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, mut bytes) in blobs("", &spec) {
-        if spec.name == "point-count" && key == "indices/point-count" {
-            let (generation, descriptor) = bytes.split_at(8);
-            let json = std::str::from_utf8(descriptor).expect("descriptor JSON");
-            assert!(json.contains(r#"\"mv\":{\"type\":\"long\"}"#));
-            let json = json.replace(
-                r#"\"mv\":{\"type\":\"long\"}"#,
-                r#"\"mv\":{\"type\":\"long\",\"doc_values\":false}"#,
-            );
-            bytes = [generation, json.as_bytes()].concat();
-        }
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
+fn test_shard(spec: Spec) -> crate::test_shard::TestShard {
+    let mut mapping = oss_testkit::index::mapping(&spec);
+    if spec.name == "point-count" {
+        assert!(mapping.contains(r#""mv":{"type":"long"}"#));
+        mapping = mapping.replace(
+            r#""mv":{"type":"long"}"#,
+            r#""mv":{"type":"long","doc_values":false}"#,
+        );
     }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", &spec.name, 0).expect("opens")
+    crate::test_shard::open_with(&spec, &mapping, &[])
 }
 
 /// A search of the text field's two words, which four documents match with
 /// two different scores, and `rest` of the body.
-fn run(shard: &OpenShard<Emulator>, rest: &str) -> Result<Hits, ShardError> {
+fn run(shard: &crate::test_shard::TestShard, rest: &str) -> Result<Hits, ShardError> {
     let body = format!(r#"{{"query":{{"match":{{"x0":"w1 u1"}}}}{rest}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
@@ -358,7 +340,7 @@ fn terminate_after_is_refused_where_it_cannot_be_served() {
 #[path = "search_cutoff_tests.rs"]
 mod cutoff;
 
-fn search_body(shard: &OpenShard<Emulator>, body: &str) -> Result<Hits, ShardError> {
+fn search_body(shard: &crate::test_shard::TestShard, body: &str) -> Result<Hits, ShardError> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
 }

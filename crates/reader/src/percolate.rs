@@ -21,7 +21,6 @@ use lucene_search::{BooleanQuery, Clause};
 use oss_doc::mapping::json::{self, Json};
 use oss_doc::mapping::{FieldType as DocType, Mapping as DocMapping};
 use oss_rest::json::{Limits, Tokenizer};
-use oss_types::doc_write::DocWrite;
 
 use crate::IndexInfo as _;
 use crate::SearchShard;
@@ -35,6 +34,7 @@ use crate::knn::KnnResults;
 use crate::lucene_query::{QueryContext, to_lucene};
 use crate::overlay::{Overlay, estimate_bytes};
 use crate::percolate_candidates::candidates;
+use crate::percolate_given::records;
 use crate::search_query_fields::scored_fields;
 
 /// The most bytes a stored query's recorded tokens may take: a document's
@@ -177,55 +177,6 @@ pub(crate) fn parse_stored(query: &str) -> Result<Query, Failure> {
         .map_err(|e| e.into_failure())?;
     let source = SearchSource::parse(&rec).map_err(|e| e.into_failure())?;
     Ok(source.query.unwrap_or(Query::MatchAll { boost: 1.0 }))
-}
-
-/// A document given to `percolate`, indexed as a write numbered `seq_no`
-/// in term 1 at version 1, its id its number.
-struct Given<'a> {
-    id: String,
-    source: &'a str,
-    seq_no: i64,
-}
-
-impl DocWrite for Given<'_> {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn source(&self) -> &str {
-        self.source
-    }
-
-    fn is_deletion(&self) -> bool {
-        false
-    }
-
-    fn seq_no(&self) -> i64 {
-        self.seq_no
-    }
-
-    fn primary_term(&self) -> i64 {
-        1
-    }
-
-    fn version(&self) -> i64 {
-        1
-    }
-}
-
-/// The given documents as writes, numbered from 0.
-fn records(documents: &[String]) -> Vec<Given<'_>> {
-    documents
-        .iter()
-        .zip(0_i64..)
-        // ALLOC: one id a given document, bounded by the request body.
-        .map(|(doc, n)| Given {
-            id: n.to_string(),
-            source: doc.as_str(),
-            seq_no: n,
-        })
-        // ALLOC: one record a given document, as above.
-        .collect()
 }
 
 /// The given documents, indexed as the writer would index them.

@@ -6,7 +6,7 @@ use super::tests::{knn, l2};
 use crate::dsl::parse_chunks;
 use crate::search::search;
 
-fn run(shard: &crate::OpenShard<oss_blob::Emulator>, query: &str) {
+fn run(shard: &crate::test_shard::TestShard, query: &str) {
     let body = format!(r#"{{"query":{query}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "kn", &source, &Analyzer::standard(None)).expect("searches");

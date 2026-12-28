@@ -1,12 +1,7 @@
 //! Tests of the `terms_set` query; compiled only under `#[cfg(test)]`.
 
-use std::sync::Arc as StdArc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, TAGS, blobs, doc_tag, doc_words};
+use oss_testkit::index::{Spec, TAGS, doc_tag, doc_words};
 
 use super::*;
 use crate::dsl::Query;
@@ -14,7 +9,6 @@ use crate::dsl::parse_chunks;
 use crate::lucene_query::to_lucene;
 use crate::mapping::Mapping;
 use crate::search::{Hits, ShardError, search};
-use crate::{OpenShard, open_shard};
 
 fn parsed(body: &str) -> Result<More, Failure> {
     match parse_chunks([format!(r#"{{"query":{body}}}"#).as_bytes()]) {
@@ -256,28 +250,18 @@ fn terms_set_refuses_a_minimum_it_cannot_read() {
 
 const DOCS: usize = 40;
 
-fn shard() -> OpenShard<Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("tset", DOCS).segments_of(15).with_texts(1);
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = StdArc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(StdArc::new(store), cache, "", &spec.name, 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
-fn search_with(shard: &OpenShard<Emulator>, query: &str) -> Result<Hits, ShardError> {
+fn search_with(shard: &crate::test_shard::TestShard, query: &str) -> Result<Hits, ShardError> {
     let body = format!(r#"{{"size":100,"query":{query}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
 }
 
-fn matched(shard: &OpenShard<Emulator>, query: &str) -> Vec<usize> {
+fn matched(shard: &crate::test_shard::TestShard, query: &str) -> Vec<usize> {
     let hits = search_with(shard, query).unwrap_or_else(|e| panic!("{query}: {e:?}"));
     let mut docs: Vec<usize> = hits
         .hits

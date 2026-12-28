@@ -133,18 +133,17 @@ fn lucene_effort_improves_recall_without_widening_the_answer() {
         .with_vectors(VectorSimilarityFunction::Euclidean)
         .with_vector_dimension(32);
     let mut shard = super::tests::shard_of(&spec);
-    let query =
-        |shard: &crate::OpenShard<oss_blob::Emulator>, vector: &[f32], effort: Option<i32>| {
-            let vector = format!("{vector:?}");
-            let mut parameters = format!(r#""vector":{vector},"k":1"#);
-            if let Some(effort) = effort {
-                parameters.push_str(&format!(r#","method_parameters":{{"ef_search":{effort}}}"#));
-            }
-            let knn = super::tests::knn(&parameters);
-            let body = format!(r#"{{"query":{knn},"size":10}}"#);
-            let source = parse_chunks([body.as_bytes()]).expect("parses");
-            search(shard, "kn", &source, &Analyzer::standard(None)).expect("search")
-        };
+    let query = |shard: &crate::test_shard::TestShard, vector: &[f32], effort: Option<i32>| {
+        let vector = format!("{vector:?}");
+        let mut parameters = format!(r#""vector":{vector},"k":1"#);
+        if let Some(effort) = effort {
+            parameters.push_str(&format!(r#","method_parameters":{{"ef_search":{effort}}}"#));
+        }
+        let knn = super::tests::knn(&parameters);
+        let body = format!(r#"{{"query":{knn},"size":10}}"#);
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        search(shard, "kn", &source, &Analyzer::standard(None)).expect("search")
+    };
 
     let (doc, vector) = (0..spec.docs)
         .filter_map(|i| Some((i32::try_from(i).ok()?, spec_vector(&spec, i)?)))
@@ -154,8 +153,11 @@ fn lucene_effort_improves_recall_without_widening_the_answer() {
     let wider = query(&shard, &vector, Some(1024));
     assert_eq!(wider.total, 1);
     assert_eq!(ids(&wider), [(doc, Some(1.0_f32.to_bits()))]);
-    shard.meta.settings =
-        oss_format::ClusterSettings::parse(br#"{"index.knn.algo_param.ef_search":1024}"#).unwrap();
+    shard.meta.settings = [(
+        "index.knn.algo_param.ef_search".to_owned(),
+        "1024".to_owned(),
+    )]
+    .into();
     assert_eq!(ids(&query(&shard, &vector, None)), ids(&wider));
     assert_eq!(ids(&query(&shard, &vector, Some(1))), ids(&narrow));
     let implicit = format!(r#"{{"query":{{"knn":{{"v":{{"vector":{vector:?},"k":1}}}}}}}}"#);

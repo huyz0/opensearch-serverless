@@ -1,38 +1,23 @@
 //! Tests of `slice`; compiled only under `#[cfg(test)]`.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use crate::dsl::parse_chunks;
 use crate::search::search;
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 600;
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(16 << 20)
-        .with_pool(Pool::Transport, 16 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(256 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("sl", DOCS).segments_of(200);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "sl", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 /// The documents slice `id` of `max` holds, with `extra` in the body.
 fn slice(
-    shard: &OpenShard<Emulator>,
+    shard: &crate::test_shard::TestShard,
     id: u32,
     max: u32,
     field: &str,
@@ -47,7 +32,7 @@ fn slice(
     hits.hits.iter().map(|h| h.doc).collect()
 }
 
-fn partitions(shard: &OpenShard<Emulator>, field: &str) {
+fn partitions(shard: &crate::test_shard::TestShard, field: &str) {
     for max in [2, 3, 7] {
         let mut seen = BTreeSet::new();
         for id in 0..max {

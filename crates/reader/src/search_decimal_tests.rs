@@ -6,48 +6,32 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_double, doc_float};
+use oss_testkit::index::{Spec, doc_double, doc_float};
 
 use super::*;
 use crate::dsl::parse_chunks;
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 200;
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     // Four segments, so a sort merges across them.
-    for (key, bytes) in blobs("", &Spec::new("dec", DOCS).segments_of(50).with_decimals()) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "dec", 0).expect("opens")
+    crate::test_shard::open(&Spec::new("dec", DOCS).segments_of(50).with_decimals())
 }
 
-fn run(shard: &OpenShard<Emulator>, body: &str) -> Result<Hits, ShardError> {
+fn run(shard: &crate::test_shard::TestShard, body: &str) -> Result<Hits, ShardError> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
 }
 
-fn docs(shard: &OpenShard<Emulator>, body: &str) -> Vec<i32> {
+fn docs(shard: &crate::test_shard::TestShard, body: &str) -> Vec<i32> {
     let hits = run(shard, body).expect("searches");
     let mut docs: Vec<i32> = hits.hits.iter().map(|h| h.doc).collect();
     docs.sort_unstable();
     docs
 }
 
-fn refusal(shard: &OpenShard<Emulator>, body: &str) -> String {
+fn refusal(shard: &crate::test_shard::TestShard, body: &str) -> String {
     run(shard, body).expect_err("refused").failure.reason
 }
 
@@ -209,7 +193,7 @@ fn a_decimal_sort_puts_a_missing_value_last_in_either_direction() {
 }
 
 /// The hit's JSON as the response writes it.
-fn response(shard: &OpenShard<Emulator>, body: &str) -> String {
+fn response(shard: &crate::test_shard::TestShard, body: &str) -> String {
     let hits = run(shard, body).expect("searches");
     let mut out = Vec::new();
     crate::response::write_response(&mut out, shard, "idx", "node", &hits, 3, &mut |_| Ok(()))

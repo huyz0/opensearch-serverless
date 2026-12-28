@@ -2,35 +2,19 @@
 //!
 //! Tests; compiled only under `#[cfg(test)]` from the parent module.
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::*;
 use crate::dsl::parse_chunks;
 use crate::search::{Hits, search};
-use crate::{OpenShard, open_shard};
 
-fn shard(name: &str) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard(name: &str) -> crate::test_shard::TestShard {
     // Four segments of 50 documents; `x0` holds `w<i % 50> u<7i % 13>`.
-    for (key, bytes) in blobs("", &Spec::new(name, 200).segments_of(50).with_texts(1)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", name, 0).expect("opens")
+    crate::test_shard::open(&Spec::new(name, 200).segments_of(50).with_texts(1))
 }
 
-fn run_body(shard: &OpenShard<Emulator>, body: &str) -> Result<Hits, ShardError> {
+fn run_body(shard: &crate::test_shard::TestShard, body: &str) -> Result<Hits, ShardError> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
 }

@@ -11,7 +11,7 @@ use super::keyword_collect_tests::{keys, shard, terms};
 use super::keyword_subs_tests::{DOCS, inner};
 use crate::aggs::partial::Value;
 
-fn failure_of(shard: &crate::OpenShard<oss_blob::Emulator>, body: &str) -> String {
+fn failure_of(shard: &crate::test_shard::TestShard, body: &str) -> String {
     match crate::dsl::parse_chunks([body.as_bytes()]) {
         Err(e) => format!("{:?}", e.into_failure()),
         Ok(s) => format!(

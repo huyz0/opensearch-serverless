@@ -7,20 +7,14 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::filters::{FilterKind, FiltersResult};
 use super::filters_render::write_filters;
 use crate::aggs::partial::Value;
 use crate::dsl::parse_chunks;
 use crate::search::search;
-use crate::{OpenShard, open_shard};
 
 const RECORDED: &str =
     include_str!("../../../../../fixtures/adjacency-agg/java-adjacency-3.10.0.txt");
@@ -82,22 +76,12 @@ fn a_body_is_read_as_java_reads_it() {
     assert!((ok, failed) == (9, 14), "{ok} {failed}");
 }
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let name = "adjacency";
-    for (key, bytes) in blobs("", &Spec::new(name, 200).segments_of(50).with_texts(1)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", name, 0).expect("opens")
+    crate::test_shard::open(&Spec::new(name, 200).segments_of(50).with_texts(1))
 }
 
-fn counts(shard: &OpenShard<Emulator>, options: &str) -> Vec<(String, u64)> {
+fn counts(shard: &crate::test_shard::TestShard, options: &str) -> Vec<(String, u64)> {
     let body = r#"{"size":0,"aggs":{"p":{"adjacency_matrix":{OPTIONS"filters":{
             "low":{"range":{"n":{"lt":10}}},
             "t0":{"term":{"tag":"t0"}},

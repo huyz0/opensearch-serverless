@@ -1,42 +1,26 @@
 //! `knn` queries over a shard of three segments; `#[cfg(test)]` only.
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
 use lucene_codecs::field_infos::VectorSimilarityFunction;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_tag, doc_vector};
+use oss_testkit::index::{Spec, doc_tag, doc_vector};
 
 use crate::dsl::parse_chunks;
 use crate::search::{Hits, ShardError, search};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 40;
 
-pub(super) fn shard(similarity: VectorSimilarityFunction) -> OpenShard<Emulator> {
+pub(super) fn shard(similarity: VectorSimilarityFunction) -> crate::test_shard::TestShard {
     let spec = Spec::new("kn", DOCS)
         .segments_of(15)
         .with_vectors(similarity);
     shard_of(&spec)
 }
 
-pub(super) fn shard_of(spec: &Spec) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "kn", 0).expect("opens")
+pub(super) fn shard_of(spec: &Spec) -> crate::test_shard::TestShard {
+    crate::test_shard::open(spec)
 }
 
-fn run(shard: &OpenShard<Emulator>, query: &str, rest: &str) -> Result<Hits, ShardError> {
+fn run(shard: &crate::test_shard::TestShard, query: &str, rest: &str) -> Result<Hits, ShardError> {
     let body = format!(r#"{{"query":{query}{rest}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "kn", &source, &Analyzer::standard(None))
@@ -72,7 +56,7 @@ fn docs(hits: &Hits) -> Vec<i32> {
     docs
 }
 
-pub(super) fn l2() -> OpenShard<Emulator> {
+pub(super) fn l2() -> crate::test_shard::TestShard {
     shard(VectorSimilarityFunction::Euclidean)
 }
 

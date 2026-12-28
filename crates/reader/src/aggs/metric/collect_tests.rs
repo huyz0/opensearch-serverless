@@ -6,18 +6,12 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use crate::aggs::metric::{Partial, Value};
 use crate::dsl::parse_chunks;
 use crate::search::{ShardError, search};
-use crate::{OpenShard, open_shard};
 
 pub(crate) fn source(body: &str) -> crate::dsl::SearchSource {
     parse_chunks([body.as_bytes()]).expect("parses")
@@ -25,32 +19,24 @@ pub(crate) fn source(body: &str) -> crate::dsl::SearchSource {
 
 pub(crate) const DOCS: usize = 200;
 
-fn shard(name: &str) -> OpenShard<Emulator> {
+fn shard(name: &str) -> crate::test_shard::TestShard {
+    // Four segments, so each state carries across segments.
     shard_of(Spec::new(name, DOCS).segments_of(50).with_texts(1))
 }
 
-pub(crate) fn shard_of(spec: Spec) -> OpenShard<Emulator> {
-    let name = spec.name.clone();
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    // Four segments, so each state carries across segments.
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", &name, 0).expect("opens")
+pub(crate) fn shard_of(spec: Spec) -> crate::test_shard::TestShard {
+    crate::test_shard::open(&spec)
 }
 
-pub(crate) fn run(shard: &OpenShard<Emulator>, body: &str) -> Result<Vec<Partial>, ShardError> {
+pub(crate) fn run(
+    shard: &crate::test_shard::TestShard,
+    body: &str,
+) -> Result<Vec<Partial>, ShardError> {
     let source = source(body);
     search(shard, "idx", &source, &Analyzer::standard(None)).map(|h| h.aggregations)
 }
 
-pub(crate) fn values(shard: &OpenShard<Emulator>, body: &str) -> Vec<Value> {
+pub(crate) fn values(shard: &crate::test_shard::TestShard, body: &str) -> Vec<Value> {
     run(shard, body)
         .expect("searches")
         .into_iter()
@@ -269,7 +255,7 @@ fn each_metric_asks_for_what_it_reads() {
     assert_eq!(needs(Metric::ValueCount), NEED_COUNT);
 }
 
-fn cardinality(shard: &OpenShard<Emulator>, body: &str) -> u64 {
+fn cardinality(shard: &crate::test_shard::TestShard, body: &str) -> u64 {
     match values(shard, body).as_slice() {
         [Value::Cardinality(sketch)] => sketch.as_ref().map_or(0, |s| s.cardinality()),
         other => panic!("{body}: {other:?}"),
@@ -370,7 +356,7 @@ fn a_cardinality_reserves_its_sketch() {
 }
 
 /// The values a percentiles result writes, keyed by its keys.
-fn percentiles(shard: &OpenShard<Emulator>, body: &str) -> Vec<(f64, Option<f64>)> {
+fn percentiles(shard: &crate::test_shard::TestShard, body: &str) -> Vec<(f64, Option<f64>)> {
     match values(shard, body).as_slice() {
         [
             Value::Percentiles {

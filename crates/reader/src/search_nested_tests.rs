@@ -1,16 +1,10 @@
 //! Searches over an index of nested objects; compiled only under `#[cfg(test)]`.
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{NESTED_CHILDREN, Spec, blobs};
+use oss_testkit::index::{NESTED_CHILDREN, Spec};
 
 use crate::dsl::parse_chunks;
 use crate::search::{Hits, ShardError, search};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 6;
 /// Documents of one block: the children, then the parent.
@@ -19,25 +13,15 @@ const BLOCK: i32 = CHILDREN + 1;
 /// Documents that survive excluding one parent.
 const REST: u64 = DOCS as u64 - 1;
 
-fn shard(spec: &Spec) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", &spec.name, 0).expect("opens")
+fn shard(spec: &Spec) -> crate::test_shard::TestShard {
+    crate::test_shard::open(spec)
 }
 
-fn nested_shard() -> OpenShard<Emulator> {
+fn nested_shard() -> crate::test_shard::TestShard {
     shard(&Spec::new("ns", DOCS).segments_of(4).with_nested())
 }
 
-fn query(shard: &OpenShard<Emulator>, query: &str) -> Result<Hits, ShardError> {
+fn query(shard: &crate::test_shard::TestShard, query: &str) -> Result<Hits, ShardError> {
     let body = format!(r#"{{"size":20,"query":{query}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))
@@ -154,7 +138,7 @@ fn an_unmapped_path_fails_unless_it_is_ignored() {
     assert!(query(&flat, r#"{"nested":{"path":"c","query":{"match_all":{}}}}"#).is_err());
 }
 
-fn shard_flat() -> OpenShard<Emulator> {
+fn shard_flat() -> crate::test_shard::TestShard {
     shard(&Spec::new("flat", DOCS))
 }
 
