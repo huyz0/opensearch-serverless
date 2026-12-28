@@ -21,6 +21,8 @@ import cluster  # noqa: E402
 NODE_ID = "rust-bench-1"
 NAMES_TSV = HERE.parent.parent.parent / "crates" / "node" / "src" / "boot" / "persisted" / "node_settings" / "names.tsv"
 STOCK_SHARDS_KEY = "serverless.node.stock_shards"
+LOCAL_COPY_DIR_KEY = "serverless.node.local_copy_dir"
+LOCAL_COPY_BYTES_KEY = "serverless.node.local_copy_bytes"
 TRANSPORT_PORT = 19310
 HTTP_PORT = 19210
 
@@ -55,8 +57,11 @@ def stock_shards_env(names_tsv=None):
 def environment(rustfs_endpoint, bucket, access, secret, region, nodes, member=0, extra=None):
     """The environment of member `member` (0 first): stock coordination, the
     rig's seeds, the bucket, and the hybrid storage mode it holds shards of,
-    plus `extra` node-local values. Member i listens on the base ports plus i."""
-    return dict(extra or {}) | {
+    plus `extra` node-local values; an extra value of None removes the
+    bench's own (a member holding stock shards serves no storage mode).
+    Member i listens on the base ports plus i."""
+    extra = dict(extra or {})
+    env = {k: v for k, v in extra.items() if v is not None} | {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "OSS_NODE_COORDINATION": "stock",
         "OSS_CLUSTER": cluster.CLUSTER,
@@ -74,6 +79,9 @@ def environment(rustfs_endpoint, bucket, access, secret, region, nodes, member=0
         "OSS_S3_SECRET_KEY": secret,
         "OSS_S3_REGION": region,
     }
+    for key in [k for k, v in extra.items() if v is None]:
+        env.pop(key, None)
+    return env
 
 
 class RustNode:

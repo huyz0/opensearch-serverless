@@ -52,6 +52,8 @@ def setting_checks(check):
     env = rust_node.environment("e", "b", "a", "s", "r", 3, 0, {"OSS_NODE_STOCK_SHARDS": "true", "OSS_NODE_ID": "x"})
     check("extra values reach the member", env.get("OSS_NODE_STOCK_SHARDS") == "true")
     check("extra values never replace the bench's own", env["OSS_NODE_ID"] == rust_node.NODE_ID)
+    env = rust_node.environment("e", "b", "a", "s", "r", 3, 0, {"OSS_NODE_STOCK_STORAGE": None})
+    check("an extra None removes the bench's own value", "OSS_NODE_STOCK_STORAGE" not in env and "OSS_NODE_ID" in env)
 
 
 def verdict_checks(check):
@@ -83,6 +85,13 @@ def verdict_checks(check):
     out = datanode.table(java + [skipped], ["h"])
     check("the table has medians and skip reasons", "median" in out and "round 1 rust: not run: down" in out)
     check("the table has each side's spread", "100-800" in out and "10.0-60.0" in out)
+    loaded = result("rust", 0, 4242, 1)
+    loaded.p50_ms = loaded.p99_ms = None
+    out = datanode.table(java + [loaded], ["h"])
+    check(
+        "a side that loads but cannot search shows its throughput",
+        any(line.split()[:3] == ["median", "rust", "4,242"] for line in out.splitlines()),
+    )
 
 
 def rounds_checks(check, stub):

@@ -152,8 +152,15 @@ def wait_ready(java, name, timeout_s):
     return f"health {health} after {timeout_s} s, {unassigned} shards unassigned"
 
 
-def index_phase(addr, name, docs, batch, clients):
-    """(docs per second to searchable, documents counted) for one load."""
+def count_by_search(client, name):
+    """The documents `_count` finds in `name`, or None."""
+    status, body = client.call("GET", f"/{name}/_count")
+    return body.get("count") if status == 200 and isinstance(body, dict) else None
+
+
+def index_phase(addr, name, docs, batch, clients, count=count_by_search):
+    """(docs per second to searchable, documents counted) for one load;
+    `count(client, name)` checks the load after the clock stops."""
     # ALLOC: the whole corpus as encoded bulk bodies (about 200 bytes a document, 10 MB at 50,000
     # documents), built before the clock starts so it times the cluster.
     bodies = iter([body.encode() for _, body in corpus.Corpus(docs).bulk_bodies(name, batch)])
@@ -185,9 +192,8 @@ def index_phase(addr, name, docs, batch, clients):
     elapsed = time.monotonic() - began
     if status != 200:
         raise RuntimeError(f"refresh {name}: {status} {body}")
-    status, body = c.call("GET", f"/{name}/_count")
+    counted = count(c, name)
     c.close()
-    counted = body.get("count") if isinstance(body, dict) else None
     if counted != docs:
         raise RuntimeError(f"{name} via {addr} counts {counted} documents, sent {docs}")
     return docs / elapsed, counted

@@ -142,6 +142,10 @@ class Stub(BaseHTTPRequestHandler):
         if self.path.startswith("/_cluster/health"):
             red = Stub.mode == "red"
             self.answer(200, {"status": "red" if red else "green", "timed_out": red, "unassigned_shards": 1 if red else 0})
+        elif self.path.endswith("/_stats/docs"):
+            name = self.path.split("/")[1]
+            count = Stub.docs + (1 if Stub.mode == "bad_count" else 0)
+            self.answer(200, {"indices": {name: {"primaries": {"docs": {"count": count}}}}})
         elif self.path.endswith("/_count"):
             self.answer(200, {"count": Stub.docs + (1 if Stub.mode == "bad_count" else 0)})
         else:

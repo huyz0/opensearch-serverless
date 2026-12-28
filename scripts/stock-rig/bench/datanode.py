@@ -36,6 +36,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import shutil
 import signal
 import statistics
 import sys
@@ -63,6 +64,7 @@ def holder(side):
     return cluster.node_name(JAVA_DATA) if side == "java" else rust_node.NODE_ID
 
 
+LOCAL_COPY_BYTES = 8 << 30
 DURABILITY = "request"
 REFRESH = "1s"
 
@@ -121,6 +123,16 @@ class Result:
         return self
 
 
+def count_by_stats(client, name):
+    """The live documents of `name`'s primaries from index stats, which both
+    data nodes answer (a Rust data node does not serve `_count` yet)."""
+    status, body = client.call("GET", f"/{name}/_stats/docs")
+    try:
+        return body["indices"][name]["primaries"]["docs"]["count"] if status == 200 else None
+    except (KeyError, TypeError):
+        return None
+
+
 def peak_rss_mib(pid):
     """The peak resident memory (VmHWM) of process `pid` in MiB since it started, or None."""
     try:
@@ -150,7 +162,9 @@ def measure(side, round_no, coordinator, args, bodies, warmup, reference, pid=No
             if side == "rust":
                 why += "; the Rust member opted in, so its engine did not start the shards"
             return out.skip(why), None
-        out.docs_per_s, _ = bench.index_phase(coordinator, name, args.docs, args.batch, args.clients)
+        out.docs_per_s, _ = bench.index_phase(
+            coordinator, name, args.docs, args.batch, args.clients, count_by_stats
+        )
         latencies, keys, seconds = bench.search_phase(coordinator, name, bodies, warmup, args.clients)
         out.errors = sum(1 for k in keys if corpus.is_error(k))
         if reference is None and side == "java":
@@ -251,14 +265,17 @@ def table(results, header_lines):
         for r in results
     ]
     for side in SIDES:
-        m = medians(results, side)
-        lines.append(["median", side] + ([num(m[0], ",.0f"), "", num(m[1], ".1f"), "", "", "", ""] if m else ["-"] * 7))
-        done = measured(results, side)
-        if done:
-            docs = [r.docs_per_s for r in done]
-            p99 = [r.p99_ms for r in done]
-            spread = [f"{min(docs):,.0f}-{max(docs):,.0f}", "", f"{min(p99):.1f}-{max(p99):.1f}", "", "", "", ""]
-            lines.append(["spread", side] + spread)
+        # Throughput over every round that loaded, p99 over those whose
+        # searches answered: a side that loads but cannot search yet still
+        # shows its indexing numbers.
+        docs = [r.docs_per_s for r in results if r.side == side and not r.skipped and r.docs_per_s is not None]
+        p99 = [r.p99_ms for r in measured(results, side)]
+        med_docs = num(statistics.median(docs), ",.0f") if docs else "-"
+        med_p99 = num(statistics.median(p99), ".1f") if p99 else "-"
+        lines.append(["median", side, med_docs, "", med_p99, "", "", "", ""])
+        if docs:
+            p99_spread = f"{min(p99):.1f}-{max(p99):.1f}" if p99 else "-"
+            lines.append(["spread", side, f"{min(docs):,.0f}-{max(docs):,.0f}", "", p99_spread, "", "", "", ""])
     widths = [max(len(c), *(len(line[i]) for line in lines)) for i, c in enumerate(columns)]
     out = list(header_lines)
     out.append("  ".join(c.ljust(w) for c, w in zip(columns, widths)).rstrip())
@@ -293,12 +310,42 @@ def run_rounds(coordinator, rust_why, args, bodies, warmup, log=print, pids=None
     return results
 
 
+def set_rebalance(coordinator, value):
+    """Sets (or with None resets) the transient cluster.routing.rebalance.enable."""
+    c = bench.Client(coordinator)
+    try:
+        status, body = c.call("PUT", "/_cluster/settings", {"transient": {"cluster.routing.rebalance.enable": value}})
+    finally:
+        c.close()
+    if status != 200:
+        raise RuntimeError(f"cluster.routing.rebalance.enable {value}: {status} {str(body)[:200]}")
+
+
 def start_rust_side(args, coordinator, nodes, stops, pids):
     """(why the Rust side cannot run or None, its description). Starts RustFS
     and the member; without the opt-in the member joins but the placement
     installer's awareness attribute keeps every stock shard off it, so the
     side is skipped without waiting for shards."""
     extra = rust_node.stock_shards_env()
+    if extra:
+        copies = rig.rig_home() / "bench" / "rust-copies"
+        shutil.rmtree(copies, ignore_errors=True)
+        copies.mkdir(parents=True)
+        dir_name = rust_node.env_name(rust_node.LOCAL_COPY_DIR_KEY)
+        bytes_name = rust_node.env_name(rust_node.LOCAL_COPY_BYTES_KEY)
+        if dir_name:
+            extra[dir_name] = str(copies)
+        if bytes_name:
+            # The member's local copy budget, which a member with a storage
+            # mode needs once it has a local copy directory.
+            extra[bytes_name] = str(LOCAL_COPY_BYTES)
+        # Local copies run only on a member with no storage mode (or ebs,
+        # which stock shards refuse), so this member serves none.
+        extra["OSS_NODE_STOCK_STORAGE"] = None
+        # A member holding stock shards joins only a cluster that does not
+        # rebalance (it cannot move copies by peer recovery yet).
+        set_rebalance(coordinator, "none")
+        stops.append(lambda: set_rebalance(coordinator, None))
     start_args = types.SimpleNamespace(binary=args.binary, members=1)
     try:
         addr, why, _ = bench.start_rust(start_args, coordinator, nodes, rig.rig_home(), stops, extra)
@@ -318,7 +365,7 @@ def start_rust_side(args, coordinator, nodes, stops, pids):
             " placement awareness attribute and no stock shard can be placed on it"
         )
     else:
-        opt_in = ", ".join(f"{k}={v}" for k, v in extra.items())
+        opt_in = ", ".join(f"{k}={v}" for k, v in extra.items() if v is not None)
     return rust_why, f"{rust_node.NODE_ID} ({opt_in})" + (f": {rust_why}" if rust_why else "")
 
 
