@@ -457,7 +457,16 @@ fn a_start_is_refused_past_the_running_limit_or_on_an_index_already_migrating() 
     );
     assert_eq!(go.status, 200, "{}", go.text());
     wait_for(&node, "one", "cut_over");
-    let r = call(&node, "POST", "/_serverless/migrations/three", Some(other));
+    // The run frees its slot as its thread ends, just after it records the
+    // cutover: a start in between is still past the limit.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let r = loop {
+        let r = call(&node, "POST", "/_serverless/migrations/three", Some(other));
+        if r.status != 429 || std::time::Instant::now() > deadline {
+            break r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     assert_eq!(r.status, 200, "{}", r.text());
     wait_for(&node, "three", "cut_over");
 }

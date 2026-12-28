@@ -1,6 +1,9 @@
 //! Stock shard copies held by this member, when it holds them
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
+mod peers;
+mod primary_group;
+mod primary_writes;
 mod recovery;
 mod replica_permit;
 mod replica_syncs;
@@ -20,6 +23,7 @@ use super::committed::Committed;
 use super::config::MemberConfig;
 use super::data_plane::Engine;
 use super::shard_actions::cluster_growth::gate;
+use super::shard_actions::replicate::Replicate;
 use super::shard_actions::{Member, Shards};
 
 pub(crate) use shards::StockShards;
@@ -40,7 +44,10 @@ pub(crate) fn over(
     let recoveries = Arc::new(recovery::Recoveries::new(
         Arc::clone(committed),
         config.id.clone(),
-        Arc::new(recovery::OverClient(Arc::clone(client))),
+        (
+            Arc::new(recovery::OverClient(Arc::clone(client))),
+            Arc::new(peers::OverClient(Arc::clone(client))),
+        ),
     ));
     let stock = Arc::new(StockShards::new(
         root.clone(),
@@ -70,17 +77,24 @@ pub(crate) fn add_handlers(handlers: &mut Handlers, stock: Option<&Arc<StockShar
 
 /// Adds the shard actions' handlers over `shards` with what `member`
 /// gives them, then, on a member holding stock shards, the stock
-/// replica's, whose bulk replica phase takes the place of theirs.
+/// replica's, whose bulk replica phase takes the place of theirs; a stock
+/// primary's bulks are then sent to its copies.
 pub(crate) fn add_with_shard_actions(
     handlers: &mut Handlers,
     shards: Arc<dyn Shards>,
     member: Member,
     stock: Option<&Arc<StockShards>>,
 ) {
+    let member = Member {
+        replicate: stock.map(|s| Arc::clone(s) as Arc<dyn Replicate>),
+        ..member
+    };
     super::shard_actions::add(handlers, shards, member);
     add_handlers(handlers, stock);
 }
 
+#[cfg(test)]
+mod primary_writes_tests;
 #[cfg(test)]
 mod recovery_support;
 #[cfg(test)]

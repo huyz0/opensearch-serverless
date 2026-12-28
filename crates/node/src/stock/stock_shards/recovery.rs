@@ -217,6 +217,8 @@ pub(crate) struct Recoveries {
     pub(crate) local: String,
     /// The start request.
     pub(crate) caller: Arc<dyn StartCall>,
+    /// A primary's calls to its copies and the manager.
+    pub(crate) peers: Arc<dyn super::peers::PeerCall>,
     /// The next recovery id.
     next_id: AtomicI64,
     /// What names this process's recoveries' temporary files apart from an
@@ -293,11 +295,12 @@ pub(crate) struct Recovering {
 }
 
 impl Recoveries {
-    /// Recoveries of `local`'s copies, asking through `caller`.
+    /// Recoveries of `local`'s copies, asking through `caller`; a
+    /// primary's other calls go through `peers`.
     pub(crate) fn new(
         committed: Arc<Committed>,
         local: String,
-        caller: Arc<dyn StartCall>,
+        (caller, peers): (Arc<dyn StartCall>, Arc<dyn super::peers::PeerCall>),
     ) -> Self {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -306,6 +309,7 @@ impl Recoveries {
             committed,
             local,
             caller,
+            peers,
             next_id: AtomicI64::new(1),
             nonce,
         }

@@ -805,6 +805,7 @@ src/plugins/topic_route.rs	new		the route a plugin with no host call names a cha
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/drain.rs	new		a draining node hands the shards on node disks it writes to the writer placement names
+src/writer/hand_back/moving.rs	new		one busy shard moved: its owed commit published, its head handed to the new owner (or given back) under one quiesce and its writes pointed there; the shell has no such move
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager; the explicit info path shares the node and metric selector
@@ -1528,6 +1529,8 @@ src/stock/manager/mod.rs	new		a cluster-manager-eligible member: the role, the n
 src/stock/manager/files.rs	new		the persisted state's files on local disk, each written to a temporary, synced, renamed and the directory synced; the Java's PersistedClusterStateService writes a Lucene index
 src/stock/manager/tests.rs	new		tests of the eligible member's setting, files, kept id, restored term and stores
 src/stock/manager/stand.rs	new		an eligible member standing for election: the election timer of the Java's ElectionSchedulerFactory, the term lent from the follower to the caretaker and back, and the requests routed between them; the Java's Coordinator owns both in one object
+src/stock/manager/stand_admit.rs	port	server/src/main/java/org/opensearch/cluster/coordination/JoinHelper.java@3.10.0	the caretaker's answers while it leads: a join validated with join/validate_compressed then taken in, a peers request naming itself (PeerFinder deactivated with the leader), stale term-moving requests refused in the Java's words
+src/stock/manager/stand_admit_tests.rs	new		tests of a lone caretaker taking a Java joiner in and refusing others
 src/stock/manager/handing_on.rs	new		what an eligible member answers an action it has no handler for while it leads and until it follows again: the exception the Java sender retries after the next state (TransportClusterManagerNodeAction on NodeClosedException, ShardStateAction on NotClusterManagerException); a Java manager runs those actions itself
 src/stock/manager/stand_effects.rs	new		the caretaker's effects sent as transport calls, the committed state applied here, cluster.publish.timeout, and the random sources of election delays and state UUIDs
 src/stock/manager/stand_tests.rs	new		tests of standing, winning, publishing, handing the role on, the publish timeout and a failed write
@@ -1768,3 +1771,8 @@ src/stock/stock_shards/slot.rs	new		one stock copy's local directory and the eng
 src/stock/stock_shards/split.rs	new		sends each copy to the engine of its index's kind: marked indices to the serverless engines, the rest to the stock one
 src/stock/stock_shards/target_actions.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	the recovery target actions a primary sends a stock replica recovering here
 src/stock/stock_shards/tests.rs	new		tests of stock primaries on the local disk and of the split
+src/stock/shard_actions/replicate.rs	new		the hook a primary's shard bulk is sent to its copies through
+src/stock/stock_shards/peers.rs	new		the calls a stock shard makes to other nodes
+src/stock/stock_shards/primary_group.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	a stock primary's replication group over the applied state's in-sync ids and routing
+src/stock/stock_shards/primary_writes.rs	port	server/src/main/java/org/opensearch/action/support/replication/ReplicationOperation.java@b9f09249	a stock primary sending its bulks to its copies, failing a copy that fails the phase
+src/stock/stock_shards/primary_writes_tests.rs	new		tests of a stock primary sending its bulks to its replicas

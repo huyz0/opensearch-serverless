@@ -25,6 +25,7 @@ use oss_transport::server::{Defer, Handler, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::grow::{self, Answer, Grow};
+use super::replicate::{self, Replicate};
 use super::{Member, hop};
 use super::{Shards, refuse};
 
@@ -51,6 +52,7 @@ const NOT_FOUND: u8 = 3;
 pub(super) struct Primary {
     shards: Arc<dyn Shards>,
     grow: Option<Arc<dyn Grow>>,
+    replicate: Option<Arc<dyn Replicate>>,
 }
 
 impl Primary {
@@ -58,6 +60,7 @@ impl Primary {
         Self {
             shards,
             grow: member.grow.clone(),
+            replicate: member.replicate.clone(),
         }
     }
 }
@@ -78,12 +81,9 @@ impl Handler for Primary {
             ));
         }
         let until = hop::deadline(&concrete.request.header.timeout);
-        let response = apply(
-            (self.shards.as_ref(), self.grow.as_deref()),
-            &shard,
-            &concrete.request,
-            until,
-        )?;
+        let copies = self.replicate.as_deref();
+        let at = (self.shards.as_ref(), self.grow.as_deref(), copies);
+        let response = replicate::applied(at, &shard, &concrete.request, until)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
 }
@@ -149,7 +149,8 @@ impl Reroute {
         }
         hop::primary_held((self.shards.as_ref(), hop), &shard, &bulk.header, until)?;
         let grow = self.member.grow.as_deref();
-        let response = apply((self.shards.as_ref(), grow), &shard, &bulk, until)?;
+        let at = (self.shards.as_ref(), grow, self.member.replicate.as_deref());
+        let response = replicate::applied(at, &shard, &bulk, until)?;
         response.write(out).map_err(|e| refuse::malformed(&e))
     }
 }

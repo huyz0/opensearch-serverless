@@ -43,6 +43,7 @@ use super::super::committed::Committed;
 use super::super::data_plane::{Assigned, Engine, INDEX, Prepared, routing, test_state};
 use super::super::placement::UUID;
 use super::super::shard_actions::Copy;
+use super::peers::PeerCall;
 use super::recovery::{Recoveries, StartCall};
 use super::replica_support::sync_body;
 use super::{StockShards, add_handlers};
@@ -269,6 +270,19 @@ impl Primary {
     }
 }
 
+/// The primary calls no copy of its own: it is not one held here.
+impl PeerCall for Primary {
+    fn call(
+        &self,
+        _: &DiscoveryNode,
+        _: &'static str,
+        _: &[u8],
+        _: Instant,
+    ) -> Result<Vec<u8>, CallError> {
+        Err(CallError::Unreached)
+    }
+}
+
 impl StartCall for Primary {
     fn start(
         &self,
@@ -428,7 +442,10 @@ pub(super) fn member(
     let recoveries = Arc::new(Recoveries::new(
         Arc::clone(&committed),
         LOCAL.into(),
-        Arc::clone(primary) as Arc<dyn StartCall>,
+        (
+            Arc::clone(primary) as Arc<dyn StartCall>,
+            Arc::clone(primary) as Arc<dyn PeerCall>,
+        ),
     ));
     let stock = Arc::new(StockShards::new(
         root.path().join("stock"),

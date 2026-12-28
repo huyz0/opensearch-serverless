@@ -60,7 +60,15 @@ impl WriterRole {
         let generation = match &self.publishing {
             Some(publishing) => match self.publish_owed(publishing, (key, name), slot) {
                 Ok(generation) => generation.unwrap_or(0),
-                Err(_) => return Warm::Skip,
+                Err(e) => {
+                    waits(
+                        key,
+                        to,
+                        "its publish before the move failed",
+                        &format!("{e:?}"),
+                    );
+                    return Warm::Skip;
+                }
             },
             None => 0,
         };
@@ -75,7 +83,14 @@ impl WriterRole {
         {
             PrepareOutcome::Ready(ephemeral_id) => Warm::Ready(ephemeral_id),
             PrepareOutcome::Unsupported => Warm::Cold,
-            PrepareOutcome::Refused(_) | PrepareOutcome::Failed(_) => Warm::Skip,
+            PrepareOutcome::Refused(why) => {
+                waits(key, to, "the new owner refused to prepare it", &why);
+                Warm::Skip
+            }
+            PrepareOutcome::Failed(why) => {
+                waits(key, to, "asking the new owner to prepare it failed", &why);
+                Warm::Skip
+            }
         }
     }
 
@@ -112,4 +127,19 @@ impl WriterRole {
             .filter(|(_, until)| *until > now)
             .map(|(to, _)| to.clone())
     }
+}
+
+/// Logs why the shard `key` stays on this node this pass instead of moving
+/// to `to`: it is tried again after a back-off that doubles each time, so a
+/// join that never takes its share says why. At most [`PER_PASS`](super::PER_PASS) lines a
+/// refresh.
+pub(super) fn waits(key: &Key, to: &str, why: &str, detail: &str) {
+    oss_obs::info!(
+        "a busy shard stays for now",
+        index_uuid = key.0.as_str(),
+        shard = key.1,
+        to = to,
+        why = why,
+        detail = detail
+    );
 }

@@ -98,7 +98,7 @@ fn a_copy_failing_on_a_full_filesystem_answers_no_room() {
     );
     // The same failure with fewer bytes free than the file is no room.
     // (Room is made and the copy tried once more, which fails too.)
-    *copies.shared.disk.free.lock().unwrap() = Some(10);
+    copies.assume_free(Some(10));
     s3.fail_next(S3Op::GetRange, 2);
     assert_eq!(
         copies.copy(("i/0", None), key(6), Files::Whole, &files),

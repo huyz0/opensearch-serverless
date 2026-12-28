@@ -55,6 +55,11 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str) -> Self {
+        Self::with_voters(tag, &["j1", "j2"])
+    }
+
+    /// As [`Rig::new`], with `others` the other voters.
+    fn with_voters(tag: &str, others: &[&str]) -> Self {
         let dir = Scratch::new(tag);
         let config = member(&dir);
         let local = config.local(config.bind);
@@ -72,7 +77,11 @@ impl Rig {
             state.metadata.coordination.term = TERM;
             state.metadata.cluster_uuid = "c-1".into();
             state.metadata.cluster_uuid_committed = true;
-            let voters = Set::from_vec(vec![config.id.clone(), "j1".into(), "j2".into()]);
+            let voters = Set::from_vec(
+                std::iter::once(config.id.clone())
+                    .chain(others.iter().map(|id| (*id).to_owned()))
+                    .collect(),
+            );
             state.metadata.coordination.last_committed = voters.clone();
             state.metadata.coordination.last_accepted = voters;
             voter.store_state(&state).unwrap();
@@ -213,7 +222,7 @@ fn a_member_stands_wins_publishes_and_hands_the_role_on() {
         matches!(
             refused.first(),
             Some(Out::Reply { request: RequestId(3), result: Err(r) })
-                if r.message == "this node publishes only the state it was elected with and takes no later joiner"
+                if r.message.starts_with("this node takes a joiner only once it found no Java node")
         ),
         "{refused:?}"
     );
@@ -437,3 +446,6 @@ fn published_state(outs: &[Out]) -> oss_stock_cluster_state::ClusterState {
 
 #[path = "stand_route_tests.rs"]
 mod route;
+
+#[path = "stand_admit_tests.rs"]
+mod admit;

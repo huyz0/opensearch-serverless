@@ -71,8 +71,10 @@ fn lookup(
 
 /// The three voters at `ports`, started together (each waits for a
 /// quorum), with only the sandbox's disk check turned off first (its
-/// temporary disk can be past the watermarks).
-fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
+/// temporary disk can be past the watermarks). `Err` when another process
+/// held one of the ports: they are picked free and bound later, and a test
+/// running in parallel can take one in between. Any other failure panics.
+fn three(root: &Path, ports: &[u16]) -> Result<Vec<Node>, String> {
     let first = lookup(root, ("n1", ports[0]), ports);
     let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
     oss_node::boot::persisted::register(&first)
@@ -96,11 +98,55 @@ fn three(root: &Path, ports: &[u16]) -> Vec<Node> {
             std::thread::spawn(move || {
                 let id = format!("n{}", i + 1);
                 let config = seed::node_config(lookup(&root, (&id, ports[i]), &ports));
-                start(&config).expect("starts")
+                start(&config).map_err(|e| format!("{e:?}"))
             })
         })
         .collect();
-    started.into_iter().map(|t| t.join().unwrap()).collect()
+    let started: Vec<_> = started.into_iter().map(|t| t.join().unwrap()).collect();
+    if let Some(Err(taken)) = started.iter().find(|r| {
+        r.as_ref()
+            .is_err_and(|e| e.contains("Address already in use"))
+    }) {
+        return Err(taken.clone());
+    }
+    Ok(started
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|e| panic!("starts: {e}")))
+        .collect())
+}
+
+/// Three new voters on free ports, over a store under `dir`: on ports taken
+/// in between, again on other ports over a new store (the voters' addresses
+/// are part of the group).
+fn three_new(dir: &Path) -> (Vec<Node>, Vec<u16>, std::path::PathBuf) {
+    let mut last = String::new();
+    for attempt in 0..5 {
+        let root = dir.join(format!("store-{attempt}"));
+        let ports: Vec<u16> = (0..3).map(|_| free_port()).collect();
+        match three(&root, &ports) {
+            Ok(nodes) => return (nodes, ports, root),
+            Err(taken) => last = taken,
+        }
+    }
+    panic!("no three free ports in 5 tries: {last}");
+}
+
+/// The same three voters started again: a port another process took since
+/// is waited for, up to 30 seconds.
+fn three_again(root: &Path, ports: &[u16]) -> Vec<Node> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match three(root, ports) {
+            Ok(nodes) => return nodes,
+            Err(taken) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "a voter's port stays taken: {taken}"
+                );
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
 }
 
 fn free_port() -> u16 {
@@ -158,9 +204,7 @@ fn shard_registers(root: &Path) -> Vec<String> {
 #[test]
 fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     let dir = TempDir::new("shards-on-group");
-    let root = dir.path().join("store");
-    let ports: Vec<u16> = (0..3).map(|_| free_port()).collect();
-    let nodes = three(&root, &ports);
+    let (nodes, ports, root) = three_new(dir.path());
     let n = &nodes[0];
     let stored = until(n, "GET", "/_cluster/settings?flat_settings=true", "", 200);
     assert!(
@@ -242,7 +286,7 @@ fn three_voters_keep_their_shards_registers_on_the_group_and_find_them_again() {
     );
     drop(nodes);
 
-    let again = three(&root, &ports);
+    let again = three_again(&root, &ports);
     let got = until(&again[2], "GET", "/logs/_doc/1", "", 200);
     assert!(got.contains(r#""found":true"#), "{got}");
     // The first write after a full restart: its writer's peers have their

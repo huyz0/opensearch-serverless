@@ -157,9 +157,13 @@ pub(crate) fn role() -> NodeRole {
     NodeRole::new("cluster_manager", "m", false)
 }
 
-/// Announces the role on `node`.
+/// Announces the role on `node`, and that it is a caretaker.
 pub(crate) fn announce(node: &mut DiscoveryNode) {
     node.roles.push(role());
+    // Another caretaker never hands this one the role.
+    let (key, value) = oss_stock_manager::caretaker::CARETAKER_ATTRIBUTE;
+    // ALLOC: one attribute, once.
+    node.attributes.push((key.to_owned(), value.to_owned()));
 }
 
 /// A voter's durable term and last accepted state.

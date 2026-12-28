@@ -33,6 +33,7 @@ use super::super::catalog::mapping::inflate;
 use super::super::data_plane::{Assigned, Engine, Prepared};
 use super::super::placement::UUID;
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
+use super::primary_group::Group;
 use super::recovery::Recoveries;
 use super::slot::{From, Slot};
 use crate::writer::GrowthGate;
@@ -172,10 +173,10 @@ impl StockShards {
         &self,
         shard: &ShardId,
         slot: &Mutex<Slot>,
-        f: impl FnOnce(&mut LocalShard<'_>) -> Result<T, EngineError>,
+        f: impl FnOnce(&mut LocalShard<'_>, Option<&mut Group>) -> Result<T, EngineError>,
     ) -> Result<T, RemoteException> {
         let mut held = lock(slot);
-        let Some(answer) = held.with(f) else {
+        let Some(answer) = held.with_group(f) else {
             return Err(refuse::not_held(shard));
         };
         answer.map_err(|e| {
@@ -340,7 +341,8 @@ impl Engine for StockShards {
             mapping,
             (assigned.copy.primary_term, &assigned.copy.allocation_id),
             held,
-        )?;
+        )?
+        .leading(state, shard);
         let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         // ALLOC: one entry each a copy opened.
@@ -397,7 +399,7 @@ impl Engine for StockShards {
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         let uuid = request.index_uuid.as_deref();
         let (shard, slot) = self.requested(&request.index, uuid, request.shard)?;
-        let outcomes = self.run(&shard, &slot, |engine| {
+        let outcomes = self.run(&shard, &slot, |engine, group| {
             engine.begin_group();
             // ALLOC: one outcome an operation of the request.
             let outcomes = request
@@ -405,9 +407,9 @@ impl Engine for StockShards {
                 .iter()
                 .map(|op| apply(engine, op))
                 .collect::<Result<Vec<BulkOutcome>, EngineError>>()?;
-            // The only copy: every operation it processed is in sync.
+            // Bounded by every in-sync copy, this one at what it processed.
             let processed = engine.processed_checkpoint();
-            engine.set_global_checkpoint(processed);
+            engine.set_global_checkpoint(group.map_or(processed, |g| g.advance(processed)));
             engine.sync()?;
             if request.refresh {
                 engine.refresh()?;
@@ -425,7 +427,7 @@ impl Engine for StockShards {
     fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
         let uuid = request.index_uuid.as_deref();
         let (shard, slot) = self.requested(&request.index, uuid, request.shard)?;
-        let fetched = self.run(&shard, &slot, |engine| {
+        let fetched = self.run(&shard, &slot, |engine, _| {
             engine.get(&request.id, request.realtime)
         })?;
         Ok(match fetched {
@@ -461,7 +463,7 @@ impl Engine for StockShards {
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
         let slot = self.slot(shard).ok_or_else(|| refuse::not_held(shard))?;
-        self.run(shard, &slot, |engine| engine.refresh())
+        self.run(shard, &slot, |engine, _| engine.refresh())
     }
 
     fn stats(
