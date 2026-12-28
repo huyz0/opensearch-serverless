@@ -60,7 +60,15 @@ impl WriterRole {
         let generation = match &self.publishing {
             Some(publishing) => match self.publish_owed(publishing, (key, name), slot) {
                 Ok(generation) => generation.unwrap_or(0),
-                Err(_) => return Warm::Skip,
+                Err(e) => {
+                    super::waits(
+                        key,
+                        to,
+                        "its publish before the move failed",
+                        &format!("{e:?}"),
+                    );
+                    return Warm::Skip;
+                }
             },
             None => 0,
         };
@@ -75,7 +83,14 @@ impl WriterRole {
         {
             PrepareOutcome::Ready(ephemeral_id) => Warm::Ready(ephemeral_id),
             PrepareOutcome::Unsupported => Warm::Cold,
-            PrepareOutcome::Refused(_) | PrepareOutcome::Failed(_) => Warm::Skip,
+            PrepareOutcome::Refused(why) => {
+                super::waits(key, to, "the new owner refused to prepare it", &why);
+                Warm::Skip
+            }
+            PrepareOutcome::Failed(why) => {
+                super::waits(key, to, "asking the new owner to prepare it failed", &why);
+                Warm::Skip
+            }
         }
     }
 

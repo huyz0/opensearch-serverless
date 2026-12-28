@@ -366,6 +366,7 @@ impl WriterRole {
             return Moved::Gone;
         };
         if self.splits.is_moving(&key.0, key.1) {
+            waits(key, to, "it is splitting", "");
             return Moved::Failed;
         }
         // Before the pause: publish what the shard owes and have the new
@@ -388,8 +389,14 @@ impl WriterRole {
         let pipe = lock(&slot).pipeline();
         let _held_back = pipe.quiesce();
         if let Some(publishing) = &self.publishing
-            && self.publish_owed(publishing, (key, name), &slot).is_err()
+            && let Err(e) = self.publish_owed(publishing, (key, name), &slot)
         {
+            waits(
+                key,
+                to,
+                "its publish under the quiesce failed",
+                &format!("{e:?}"),
+            );
             return Moved::Failed;
         }
         // Held from here to the release: a publish that took its snapshot
@@ -406,6 +413,12 @@ impl WriterRole {
             // QUIESCED: `quiet_slot` above holds the shard's groups back.
             .is_some_and(|p| p.unpublished(key, held.max_seq_no()))
         {
+            waits(
+                key,
+                to,
+                "writes are still unpublished after the quiesce",
+                "",
+            );
             return Moved::Failed;
         }
         // The head goes first, under the slot's lock: no group of the shard
@@ -496,4 +509,19 @@ impl WriterRole {
         }
         Some(to)
     }
+}
+
+/// Logs why the shard `key` stays on this node this pass instead of moving
+/// to `to`: it is tried again after a back-off that doubles each time, so a
+/// join that never takes its share says why. At most [`PER_PASS`] lines a
+/// refresh.
+fn waits(key: &Key, to: &str, why: &str, detail: &str) {
+    oss_obs::info!(
+        "a busy shard stays for now",
+        index_uuid = key.0.as_str(),
+        shard = key.1,
+        to = to,
+        why = why,
+        detail = detail
+    );
 }
