@@ -34,12 +34,13 @@
 //!
 //! Unlike the Java, the hand-over happens at the commit, not once every
 //! node answered; the target is one of the nodes that accepted. With no
-//! Java target the caretaker stays the manager of what it published and
-//! takes no later joiner in: that is the full manager's work.
+//! Java target it stays the manager until a Java node joins (`admit`).
 
+mod admit;
 mod effects;
 mod follow;
 
+pub use admit::{CARETAKER_ATTRIBUTE, is_caretaker};
 pub use effects::Effect;
 
 use std::collections::VecDeque;
@@ -47,7 +48,7 @@ use std::collections::VecDeque;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_coordination::is_cluster_manager_eligible;
 use oss_stock_coordination::wire::{
-    ApplyCommitRequest, Join, PublishWithJoinResponse, StartJoinRequest,
+    ApplyCommitRequest, Join, PublishResponse, PublishWithJoinResponse, StartJoinRequest,
 };
 use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::TaskId;
@@ -81,6 +82,8 @@ pub struct Caretaker<P, S> {
     joiners: Vec<DiscoveryNode>,
     published: Option<ClusterState>,
     acked: Vec<DiscoveryNode>,
+    /// This node's acceptance of a joiner's publication, counted once the joiner accepted.
+    held_ack: Option<(String, PublishResponse)>,
     last_join: Option<Join>,
     standing_held: bool,
     new_uuid: Box<dyn FnMut() -> String + Send>,
@@ -106,6 +109,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
             joiners: Vec::new(),
             published: None,
             acked: Vec::new(),
+            held_ack: None,
             last_join: None,
             standing_held: false,
             new_uuid,
@@ -284,6 +288,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         self.mode = Mode::Candidate;
         self.published = None;
         self.acked.clear();
+        self.held_ack = None;
         self.joiners.clear();
     }
 
@@ -406,7 +411,7 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
             // ALLOC: one entry per node of the published state.
             self.acked.push(sender.clone());
         }
-        let Some(commit) = commit else {
+        let Some(commit) = self.admission_commit(sender, commit)? else {
             return Ok(());
         };
         self.commit_and_abdicate(&commit)
@@ -474,19 +479,6 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         });
         self.standing_held = true;
         Ok(())
-    }
-
-    fn abdication_target(&self) -> Option<DiscoveryNode> {
-        let committed = self.coordination.last_committed_configuration();
-        let accepted = self.coordination.last_accepted_configuration();
-        let eligible =
-            |node: &&DiscoveryNode| node.id != self.local.id && is_cluster_manager_eligible(node);
-        self.acked
-            .iter()
-            .filter(eligible)
-            .find(|node| committed.contains(&node.id) || accepted.contains(&node.id))
-            .or_else(|| self.acked.iter().find(eligible))
-            .cloned()
     }
 }
 

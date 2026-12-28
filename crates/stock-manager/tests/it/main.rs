@@ -6,6 +6,8 @@
 
 /// The caretaker: stand, publish, hand on, against Java-shaped voters.
 mod caretaker;
+/// A Java node taken in after the caretaker found no one to hand to.
+mod caretaker_admit;
 /// The caretaker's edges: newer terms, late answers, following.
 mod caretaker_edges;
 /// The caretaker under lost messages, down nodes and checks.

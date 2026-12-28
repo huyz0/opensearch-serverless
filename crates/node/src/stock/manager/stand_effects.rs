@@ -91,34 +91,53 @@ impl Stand {
         }
         if abdicated {
             self.hand_back(follower);
-            // The Java target needs its own election: no stand before the
-            // longest election delay passed.
-            // A new candidacy draws its delays afresh, as the Java's does.
-            self.scheduler = ElectionScheduler::new(self.times);
-            let hold = self.times.max.saturating_add(self.times.duration);
-            self.next_election = Some(now.saturating_add(millis(hold)));
+            self.hold(now);
         }
     }
 
+    /// The Java target needs its own election: no stand before the
+    /// longest election delay passed. A new candidacy draws its delays
+    /// afresh, as the Java's does.
+    pub(super) fn hold(&mut self, now: Millis) {
+        self.scheduler = ElectionScheduler::new(self.times);
+        let hold = self.times.max.saturating_add(self.times.duration);
+        self.next_election = Some(now.saturating_add(millis(hold)));
+    }
+
+    /// `state` as a publication's payload (`publication`: led by the
+    /// whole-state flag) or a join validation's (the state alone),
+    /// deflated, shared by every addressee.
+    pub(super) fn state_body(
+        &self,
+        state: &ClusterState,
+        publication: bool,
+    ) -> Result<Arc<[u8]>, String> {
+        let ctx = WireCtx::new(WireVersion::SHELL, &self.customs).map_err(|e| e.to_string())?;
+        // ALLOC: one encoded state, bounded by the state limit.
+        let mut bytes = Vec::new();
+        state
+            .write(&mut Output::new(&mut bytes, STATE_LIMIT), &ctx)
+            .map_err(|e| e.to_string())?;
+        if !publication {
+            return encode(STATE_LIMIT, |o| {
+                write_state_payload(o, &TaskId::EMPTY, &bytes)
+            })
+            .map(Arc::<[u8]>::from)
+            .map_err(|e| e.to_string());
+        }
+        // ALLOC: the flagged copy; the plain one goes before the deflated
+        // one is made.
+        let flagged = Publication::full(&bytes);
+        drop(bytes);
+        encode(STATE_LIMIT, |o| {
+            write_state_payload(o, &TaskId::EMPTY, flagged.payload())
+        })
+        .map(Arc::<[u8]>::from)
+        .map_err(|e| e.to_string())
+    }
+
     pub(super) fn publish(&mut self, to: Vec<DiscoveryNode>, state: &ClusterState, now: Millis) {
-        let body = WireCtx::new(WireVersion::SHELL, &self.customs)
-            .map_err(|e| e.to_string())
-            .and_then(|ctx| {
-                // ALLOC: one encoded state, bounded by the state limit.
-                let mut bytes = Vec::new();
-                state
-                    .write(&mut Output::new(&mut bytes, STATE_LIMIT), &ctx)
-                    .map_err(|e| e.to_string())?;
-                // ALLOC: the flagged copy; the plain one goes before the
-                // deflated one is made.
-                let publication = Publication::full(&bytes);
-                drop(bytes);
-                encode(STATE_LIMIT, |o| {
-                    write_state_payload(o, &TaskId::EMPTY, publication.payload())
-                })
-                .map(Arc::<[u8]>::from)
-                .map_err(|e| e.to_string())
-            });
+        let body = self.state_body(state, true);
         match body {
             Ok(body) => {
                 self.publish_deadline = Some(now.saturating_add(PUBLISH_TIMEOUT));

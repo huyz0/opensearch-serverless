@@ -23,12 +23,12 @@ use std::time::Duration;
 
 use oss_stock_cluster_state::{ClusterState, CustomRegistry};
 use oss_stock_coordination::actions::{
-    COMMIT_STATE, FOLLOWER_CHECK, JOIN, LEADER_CHECK, PUBLISH_STATE, REQUEST_PRE_VOTE, START_JOIN,
+    COMMIT_STATE, FOLLOWER_CHECK, JOIN, LEADER_CHECK, PUBLISH_STATE, REQUEST_PEERS,
+    REQUEST_PRE_VOTE, START_JOIN,
 };
 use oss_stock_coordination::wire::{
-    ApplyCommitRequest, FollowerCheckRequest, JoinRequest, MAX_MESSAGE_BYTES, PreVoteRequest,
-    PreVoteResponse, PublishWithJoinResponse, Rejection, RejectionKind, StartJoinRequest, decode,
-    encode,
+    JoinRequest, MAX_MESSAGE_BYTES, PreVoteRequest, PreVoteResponse, PublishWithJoinResponse,
+    Rejection, RejectionKind, decode, encode,
 };
 use oss_stock_coordination::{CallFailure, CallId, Follower, Millis, Mode, RequestId};
 use oss_stock_manager::caretaker::{Caretaker, Mode as Standing};
@@ -74,6 +74,11 @@ pub(crate) enum Out {
 enum Purpose {
     PreVote(DiscoveryNode),
     Publish(DiscoveryNode),
+    /// A joiner's validation, for the join request it answers.
+    Validate {
+        request: RequestId,
+        joiner: Box<DiscoveryNode>,
+    },
 }
 
 /// The standing machine of an eligible member.
@@ -92,6 +97,8 @@ pub(crate) struct Stand {
     /// The term it last led in, until this node applied a later term's
     /// state that names another manager.
     led: Option<i64>,
+    /// The term of the follower's last vote for a Java node.
+    voted_java: i64,
 }
 
 impl Stand {
@@ -112,6 +119,7 @@ impl Stand {
             customs: oss_stock_cluster_state::customs::registry(),
             random,
             led: None,
+            voted_java: 0,
         }
     }
 
@@ -184,6 +192,13 @@ impl Stand {
         ) {
             // A leader stands no more: the timer stops, as the Java's does.
             self.next_election = None;
+            return;
+        }
+        if !self.holds() && self.voted_for_java(follower) {
+            // A caretaker handed a Java node the role and this node voted
+            // for it: it holds off as the one that handed it on does, so
+            // the Java node's election is not cut short by a Rust one.
+            self.hold(now);
             return;
         }
         let candidate = follower.mode() == Some(Mode::Candidate);
@@ -280,7 +295,7 @@ impl Stand {
             .applier_mut()
             .give_voter(Voter::from_state(persisted));
         follower.resume(term, accepted, last_join);
-        self.calls.clear();
+        self.clear_calls();
         self.publish_deadline = None;
         oss_obs::debug!("stock cluster-manager term handed back", term = term);
     }
@@ -306,11 +321,10 @@ impl Stand {
                 }),
                 Err(e) => Err(unreadable(&e)),
             },
-            JOIN if *keeper.mode() == Standing::Leader => Err(Rejection::coordination(
-                // ALLOC: one message per refused join.
-                "this node publishes only the state it was elected with and takes no later joiner"
-                    .to_owned(),
-            )),
+            JOIN if *keeper.mode() == Standing::Leader => {
+                self.join_while_leading(follower, now, request, body);
+                return true;
+            }
             JOIN => match decode(body, "a join request", JoinRequest::read) {
                 Ok(JoinRequest {
                     join: Some(join), ..
@@ -339,6 +353,7 @@ impl Stand {
                 Err(e) => Err(unreadable(&e)),
             },
             LEADER_CHECK if *keeper.mode() == Standing::Leader => Ok(Vec::new()),
+            REQUEST_PEERS if *keeper.mode() == Standing::Leader => self.peers_answer(),
             START_JOIN | PUBLISH_STATE | COMMIT_STATE | FOLLOWER_CHECK => {
                 match stale(action, body, keeper.coordination().current_term()) {
                     // Older than the term held: refused as the Java's
@@ -371,6 +386,11 @@ impl Stand {
         let Some(purpose) = self.calls.remove(&call.0) else {
             return;
         };
+        if let Purpose::Validate { request, joiner } = purpose {
+            let answer = result.map(|_| ());
+            self.validated(follower, now, (request, &joiner), answer);
+            return;
+        }
         let (Some(keeper), Ok(body)) = (self.keeper.as_mut(), result) else {
             return;
         };
@@ -387,6 +407,7 @@ impl Stand {
                     Err(_) => Ok(()),
                 }
             }
+            Purpose::Validate { .. } => Ok(()),
         };
         if self.checked(follower, result) {
             self.drain(follower, now);
@@ -410,7 +431,7 @@ impl Stand {
 
     fn failed(&mut self, follower: &mut Follower<StateApplier>, error: &CoordinationError) {
         self.keeper = None;
-        self.calls.clear();
+        self.clear_calls();
         self.publish_deadline = None;
         self.next_election = None;
         // ALLOC: one message, once.
@@ -428,44 +449,6 @@ pub(crate) fn owns(call: CallId) -> bool {
     call.0 & CALLS != 0
 }
 
-/// The refusal of a term-moving request older than `current`, in the
-/// Java's words, or `None` for one the follower answers. A publication is
-/// always the follower's: its term is inside the compressed state.
-fn stale(action: &str, body: &[u8], current: i64) -> Option<Rejection> {
-    let message = match action {
-        START_JOIN => {
-            let term = decode(body, "a start-join", StartJoinRequest::read)
-                .ok()?
-                .term;
-            (term <= current)
-                .then(|| format!("incoming term {term} not greater than current term {current}"))
-        }
-        COMMIT_STATE => {
-            let term = decode(body, "a commit", ApplyCommitRequest::read)
-                .ok()?
-                .term;
-            (term < current)
-                .then(|| format!("incoming term {term} does not match current term {current}"))
-        }
-        FOLLOWER_CHECK => {
-            let term = decode(body, "a follower check", FollowerCheckRequest::read)
-                .ok()?
-                .term;
-            (term < current).then(|| {
-                format!(
-                    "onFollowerCheckRequest: current term is {current} but follower check request has term {term}"
-                )
-            })
-        }
-        _ => None,
-    }?;
-    Some(Rejection {
-        kind: RejectionKind::CoordinationState,
-        // ALLOC: one message per refused request.
-        message,
-    })
-}
-
 fn unreadable(error: &oss_transport::WireError) -> Rejection {
     Rejection {
         kind: RejectionKind::IllegalState,
@@ -474,6 +457,9 @@ fn unreadable(error: &oss_transport::WireError) -> Rejection {
     }
 }
 
+#[path = "stand_admit.rs"]
+mod admit;
+use admit::stale;
 #[path = "stand_effects.rs"]
 mod effects;
 
