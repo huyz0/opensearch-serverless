@@ -26,8 +26,8 @@ use oss_testkit::TempDir;
 const EBS: &str =
     r#"{"settings":{"index.serverless.storage.mode":"ebs","index.serverless.bucket":"off"}}"#;
 
-/// Node `id` in `zone` of a fleet whose holders confirm copies, its store
-/// at `root/store`.
+/// Node `id` in `zone` of a fleet whose holders confirm copies, store at `root/store`; 6 s
+/// leases (at 3 s a renewal's fsync under CI load had a node refuse its keeps `NotValid`).
 fn zoned(store: &Arc<dyn BlobStore>, root: &Path, id: &str, zone: &str) -> Node {
     zoned_with(store, root, id, zone, &[])
 }
@@ -53,7 +53,7 @@ fn zoned_with(
                     "cluster.routing.allocation.awareness.attributes",
                     Some("zone"),
                 ),
-                ("serverless.lease.ttl_millis", Some("3000")),
+                ("serverless.lease.ttl_millis", Some("6000")),
                 ("serverless.copies.holder.enabled", Some("true")),
                 ("serverless.wal.node_log.quorum.replica.workers", Some("2")),
                 (
