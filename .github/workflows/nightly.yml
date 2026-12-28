@@ -201,7 +201,11 @@ jobs:
           body="$(printf 'Lane %s missed %s mutants: %s\n\n```\n%s\n```\n' "$LANE" "$n" "$URL" "$(head -n 200 mutants.out/missed.txt)")"
           [ "$n" -le 200 ] || body="$body"$'\n'"($((n - 200)) more in the run's log.)"
           title="nightly: mutants"
-          i=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          find() { gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty'; }
+          i=$(find)
+          # Four lanes finish together: with no issue open, each waits its
+          # lane's turn and looks again, so one lane creates it.
+          if [ -z "$i" ]; then sleep $((LANE * 20)); i=$(find); fi
           if [ -n "$i" ]; then gh issue comment "$i" --body "$body"
           else gh issue create --title "$title" --body "$body"; fi
       - name: report failure
