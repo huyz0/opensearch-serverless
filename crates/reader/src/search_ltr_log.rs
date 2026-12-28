@@ -3,11 +3,9 @@
 //! the position of a rescore); its features are scored against every hit of
 //! the page and written under `fields._ltrlog`.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
@@ -15,7 +13,9 @@ use lucene_search::multi_segment::OpenSegment;
 use lucene_search::top_docs::ShardScoreDoc;
 use lucene_search::values_source::ValuesContext;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SearchSource;
 use crate::dsl::ltr_log::LogSpec;
 use crate::dsl::queries::More;

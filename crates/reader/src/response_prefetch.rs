@@ -2,9 +2,8 @@
 
 use std::io;
 
-use crate::ShardKind;
-
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::search::Hit;
 
 /// `StoredFields.prefetch` of the fetch phase: every hit's chunk of stored

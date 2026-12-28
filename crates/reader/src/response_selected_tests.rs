@@ -7,39 +7,23 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::{render_selected_hits, render_selected_result_hits, write_response};
 use crate::aggs::metric::{TopHitsResult, Value};
 use crate::dsl::parse_chunks;
 use crate::search::{Hits, search};
-use crate::{OpenShard, open_shard};
 
 fn spec() -> Spec {
     Spec::new("sel", 20).segments_of(10).padded(40)
 }
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec()) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "sel", 0).expect("opens")
+fn shard() -> crate::test_shard::TestShard {
+    crate::test_shard::open(&spec())
 }
 
-fn searched(shard: &OpenShard<Emulator>, top_hits: &str) -> Hits {
+fn searched(shard: &crate::test_shard::TestShard, top_hits: &str) -> Hits {
     let body = format!(r#"{{"size":0,"aggs":{{"t":{{"top_hits":{top_hits}}}}}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches")
@@ -52,11 +36,15 @@ fn result(hits: Hits) -> TopHitsResult {
     }
 }
 
-fn top(shard: &OpenShard<Emulator>, top_hits: &str) -> TopHitsResult {
+fn top(shard: &crate::test_shard::TestShard, top_hits: &str) -> TopHitsResult {
     result(searched(shard, top_hits))
 }
 
-fn render(shard: &OpenShard<Emulator>, result: &TopHitsResult, positions: &[usize]) -> Vec<String> {
+fn render(
+    shard: &crate::test_shard::TestShard,
+    result: &TopHitsResult,
+    positions: &[usize],
+) -> Vec<String> {
     render_selected_hits(shard, "idx", "node", result, positions, &mut |_| Ok(()))
         .expect("renders")
         .into_iter()
@@ -65,7 +53,7 @@ fn render(shard: &OpenShard<Emulator>, result: &TopHitsResult, positions: &[usiz
 }
 
 /// The `hits` list of the response's `top_hits`, as the response writes it.
-fn response_hits(shard: &OpenShard<Emulator>, top_hits: &str) -> String {
+fn response_hits(shard: &crate::test_shard::TestShard, top_hits: &str) -> String {
     let hits = searched(shard, top_hits);
     let mut out = Vec::new();
     write_response(&mut out, shard, "idx", "node", &hits, 0, &mut |_| Ok(())).expect("writes");
@@ -148,13 +136,13 @@ fn no_position_or_one_beyond_the_result_is_refused() {
     assert_eq!(run(&[2]).expect("last").len(), 1);
 }
 
-fn searched_top(shard: &OpenShard<Emulator>, body: &str) -> Hits {
+fn searched_top(shard: &crate::test_shard::TestShard, body: &str) -> Hits {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches")
 }
 
 /// The `hits` list of the response's top-level hits, as it is written.
-fn response_top(shard: &OpenShard<Emulator>, hits: &Hits) -> String {
+fn response_top(shard: &crate::test_shard::TestShard, hits: &Hits) -> String {
     let mut out = Vec::new();
     write_response(&mut out, shard, "idx", "node", hits, 0, &mut |_| Ok(())).expect("writes");
     let body = String::from_utf8(out).expect("utf-8");
@@ -163,7 +151,11 @@ fn response_top(shard: &OpenShard<Emulator>, hits: &Hits) -> String {
     body[from..end].to_string()
 }
 
-fn render_top(shard: &OpenShard<Emulator>, hits: &Hits, positions: &[usize]) -> Vec<String> {
+fn render_top(
+    shard: &crate::test_shard::TestShard,
+    hits: &Hits,
+    positions: &[usize],
+) -> Vec<String> {
     render_selected_result_hits(shard, "idx", "node", hits, positions, &mut |_| Ok(()))
         .expect("renders")
         .into_iter()
@@ -230,7 +222,7 @@ fn no_position_or_one_beyond_the_result_hits_is_refused() {
 }
 
 fn rows(
-    shard: &OpenShard<Emulator>,
+    shard: &crate::test_shard::TestShard,
     body: &str,
     reserve: &mut dyn FnMut(usize) -> std::io::Result<()>,
 ) -> std::io::Result<Vec<super::Row>> {

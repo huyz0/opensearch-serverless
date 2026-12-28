@@ -1,38 +1,22 @@
 //! What a search reserves for its `has_child` and `has_parent` joins;
 //! compiled only under `#[cfg(test)]`.
 
-use std::sync::Arc;
-
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::reserved;
 use crate::dsl::parse_chunks;
 use crate::search::hits_bytes;
-use crate::{OpenShard, open_shard};
 
 /// A shard of 18 Lucene documents (six blocks of three).
-fn shard() -> OpenShard<Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("jb", 6).segments_of(4).with_nested();
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "jb", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 /// The collected bits of 18 ordinals.
 const BITS: usize = 3;
 
-fn of(shard: &OpenShard<Emulator>, body: &str) -> usize {
+fn of(shard: &crate::test_shard::TestShard, body: &str) -> usize {
     reserved(&parse_chunks([body.as_bytes()]).expect("parses"), shard)
 }
 

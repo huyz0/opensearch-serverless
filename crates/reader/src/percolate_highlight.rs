@@ -10,15 +10,15 @@
 //! response has read, as the verification built it, with its scratch
 //! reserved first.
 
-use crate::IndexInfo as _;
 use std::io::{self, Write};
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::{BooleanQuery, Clause};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SearchSource;
 use crate::fetch::docvalue_fields::{HitField, ValueKind};
 use crate::fetch::highlight::{self, Highlighters, MAX_ANALYZED_OFFSET, Plan};

@@ -11,16 +11,16 @@
 //! `track_total_hits`' default; the first `from` are then skipped. A sort
 //! that is only `_score` descending is no sort.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::Explanation;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::filters_collect;
 use crate::aggs::metric::{self, Partial};
 use crate::aggs::metric::{top_hits, top_hits_sub};

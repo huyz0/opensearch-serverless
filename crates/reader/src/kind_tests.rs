@@ -2,91 +2,20 @@
 //! files are in memory and whose index metadata is a plain map, answers as
 //! the same shard read from the bucket does.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
-use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use lucene_store::{ByteBuffersDirectory, DataOutput, Directory};
 use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, lucene_files, mapping};
-use oss_types::settings::Source;
+use oss_testkit::index::{Spec, blobs, mapping};
 
-use crate::custom_analysis::Defined;
 use crate::dsl::parse_chunks;
-use crate::kind::{IndexInfo, SearchShard, ShardKind, apply_query_cache};
-use crate::shared_mapping::SharedMapping;
+use crate::test_shard::TestShard;
 use crate::{OpenShard, open_shard};
 
-/// Index metadata kept in memory, as a shard of another kind holds it.
-#[derive(Clone)]
-struct Plain {
-    uuid: String,
-    mapping: Arc<SharedMapping>,
-    analysis: Defined,
-    settings: BTreeMap<String, String>,
-}
-
-impl IndexInfo for Plain {
-    fn uuid(&self) -> &str {
-        &self.uuid
-    }
-
-    fn mapping(&self) -> &Arc<SharedMapping> {
-        &self.mapping
-    }
-
-    fn analysis(&self) -> &Defined {
-        &self.analysis
-    }
-
-    fn settings(&self) -> &dyn Source {
-        &self.settings
-    }
-}
-
-/// A shard whose files are in memory.
-struct Memory;
-
-impl ShardKind for Memory {
-    type Directory = ByteBuffersDirectory;
-    type Meta = Plain;
-
-    fn stages_disk_hnsw(_: &ByteBuffersDirectory) -> bool {
-        false
-    }
-}
-
-fn memory_shard(spec: &Spec, settings: &[(&str, &str)]) -> SearchShard<Memory> {
-    let directory = ByteBuffersDirectory::new();
-    for (name, bytes) in lucene_files(spec) {
-        let mut out = directory.create_output(&name).expect("creates");
-        out.write_bytes(&bytes);
-        out.close().expect("closes");
-    }
-    // ALLOC: test only; the uuid, the mapping and the settings of one test index.
-    let meta = Plain {
-        uuid: format!("{}-uuid", spec.name),
-        mapping: Arc::new(SharedMapping::from_json(&mapping(spec)).expect("mapping")),
-        analysis: Defined::default(),
-        settings: settings
-            .iter()
-            // ALLOC: test only; the few settings a test gives.
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect(),
-    };
-    let reader = DirectoryReader::open(&directory)
-        .and_then(|r| r.soft_deletes_wrapper("__soft_deletes"))
-        .expect("opens");
-    apply_query_cache(&reader, &meta);
-    SearchShard {
-        directory: Arc::new(directory),
-        reader,
-        meta,
-        shard: 0,
-    }
+fn memory_shard(spec: &Spec, settings: &[(&str, &str)]) -> TestShard {
+    crate::test_shard::open_with(spec, &mapping(spec), settings)
 }
 
 fn bucket_shard(spec: &Spec) -> OpenShard<Emulator> {

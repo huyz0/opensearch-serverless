@@ -4,28 +4,15 @@
 
 use std::sync::Arc;
 
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::resolve::{Resolved, resolve};
+use crate::SharedMapping;
 use crate::dsl::parse_chunks;
-use crate::{OpenShard, SharedMapping, open_shard};
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("gr", 10).segments_of(10);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "gr", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 fn resolved(agg: &str) -> Result<Resolved, String> {

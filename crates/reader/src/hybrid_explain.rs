@@ -4,16 +4,16 @@
 //! stock 3.10.0 recording (fixtures/compat/hybrid/hybrid-explain-one-shard.json).
 //! The value is the raw score, not the fused one in `_score`.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::{BooleanQuery, Explanation};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::Query;
 use crate::failure::Failure;
 use crate::fetch::explain;

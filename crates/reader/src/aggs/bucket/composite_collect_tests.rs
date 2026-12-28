@@ -9,14 +9,12 @@
 use super::composite::{CompositeResult, KeyPart, reduce_results};
 use super::composite_render::write_composite;
 use super::keyword_collect_tests::{run, shard};
-use crate::OpenShard;
 use crate::aggs::partial::Value;
-use oss_blob::Emulator;
 
 /// `tag` is `t<i % 16>` and `n` is `i`, two hundred documents.
 const DOCS: usize = 200;
 
-fn composite(shard: &OpenShard<Emulator>, aggs: &str) -> CompositeResult {
+fn composite(shard: &crate::test_shard::TestShard, aggs: &str) -> CompositeResult {
     let body = format!(r#"{{"size":0,"aggs":{{"c":{{"composite":{aggs}}}}}}}"#);
     let mut parts = run(shard, &body).expect("searches");
     match parts.remove(0).value {
@@ -25,7 +23,7 @@ fn composite(shard: &OpenShard<Emulator>, aggs: &str) -> CompositeResult {
     }
 }
 
-fn refused(shard: &OpenShard<Emulator>, aggs: &str) -> (u16, String) {
+fn refused(shard: &crate::test_shard::TestShard, aggs: &str) -> (u16, String) {
     let body = format!(r#"{{"size":0,"aggs":{{"c":{{"composite":{aggs}}}}}}}"#);
     let e = run(shard, &body).expect_err("refused");
     (e.status, e.failure.reason.clone())

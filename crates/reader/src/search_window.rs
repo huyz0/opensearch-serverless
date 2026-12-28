@@ -1,10 +1,10 @@
 //! The bytes a window of hits holds while a search builds them.
 
-use crate::IndexInfo as _;
-use crate::ShardKind;
 use lucene_search::top_field::FieldDoc;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SortKey;
 use crate::mapping::FieldType;
 use crate::search::{Hit, SortValue};

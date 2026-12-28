@@ -7,15 +7,13 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use lucene_util::half_float::{half_float_to_sortable_short, sortable_short_to_half_float};
-use oss_blob::Emulator;
 use oss_testkit::index::{Spec, doc_half};
 
 use super::tests::{DOCS, shard_of, values};
-use crate::OpenShard;
 use crate::aggs::bucket::composite::KeyPart;
 use crate::aggs::metric::Value;
 
-fn shard(name: &str) -> OpenShard<Emulator> {
+fn shard(name: &str) -> crate::test_shard::TestShard {
     shard_of(Spec::new(name, DOCS).segments_of(50).with_decimals())
 }
 

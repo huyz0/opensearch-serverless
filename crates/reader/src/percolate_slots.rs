@@ -12,13 +12,13 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::extended_query::ExtendedQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::{BooleanQuery, Clause};
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::Query;
 use crate::dsl::queries::nested_build::{non_nested, skip_nested};
 use crate::dsl::queries::percolate::Percolate;

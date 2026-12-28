@@ -5,11 +5,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, CardinalityKind};
 use lucene_search::global_ords::GlobalOrds;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::keyword_collect::{self, ORD_BYTES};
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::failure::Failure;

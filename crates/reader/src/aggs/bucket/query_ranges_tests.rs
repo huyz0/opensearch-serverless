@@ -186,7 +186,7 @@ fn a_global_aggregation_ignores_the_query() {
 
 /// How many buckets with a document `body`'s histogram `h` makes: the engine's,
 /// which hold the sketches.
-fn made(shard: &crate::OpenShard<oss_blob::Emulator>, body: &SearchSource) -> usize {
+fn made(shard: &crate::test_shard::TestShard, body: &SearchSource) -> usize {
     let parts = search(shard, "idx", body, &Analyzer::standard(None)).expect("searches");
     let mut out = Vec::new();
     write_aggregations(&mut out, &parts.aggregations).expect("writes");

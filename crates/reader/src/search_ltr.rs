@@ -5,11 +5,9 @@
 //! query and is scored against the window's hits. The evaluator handles
 //! missing features and its result combines with the first-pass score.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::ShardKind;
 use lucene_search::collector::{TotalHits, TotalHitsRelation};
 use lucene_search::function::valuesource::{QueryValueSource, SumFloatFunction};
 use lucene_search::function::{FunctionQuery, ValueSource};
@@ -18,7 +16,9 @@ use lucene_search::top_docs::{ShardScoreDoc, TopDocs};
 use lucene_search::values_source::ValuesContext;
 use lucene_search::{BooleanQuery, Clause, ConstantScoreQuery};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::sltr::Sltr;
 use crate::dsl::query::parse_inner;
 use crate::dsl::rescore::Rescorer;

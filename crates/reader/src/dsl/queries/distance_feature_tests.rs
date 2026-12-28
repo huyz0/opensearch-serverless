@@ -4,20 +4,14 @@
 // build, which fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc as StdArc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_geo};
+use oss_testkit::index::{Spec, doc_geo};
 
 use super::*;
 use crate::dsl::Query;
 use crate::dsl::parse_chunks;
 use crate::mapping::Mapping;
 use crate::search::{Hits, search};
-use crate::{OpenShard, open_shard};
 
 fn parsed(body: &str) -> Result<More, Failure> {
     match parse_chunks([format!(r#"{{"query":{{"distance_feature":{body}}}}}"#).as_bytes()]) {
@@ -330,22 +324,12 @@ fn other_fields_are_refused_and_an_unmapped_one_matches_nothing() {
 
 const DOCS: usize = 40;
 
-fn shard() -> OpenShard<Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("dfeat", DOCS).segments_of(15).with_geo();
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = StdArc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(StdArc::new(store), cache, "", &spec.name, 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
-fn hits(shard: &OpenShard<Emulator>, query: &str, size: usize) -> Hits {
+fn hits(shard: &crate::test_shard::TestShard, query: &str, size: usize) -> Hits {
     let body = format!(r#"{{"size":{size},"query":{query}}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None))

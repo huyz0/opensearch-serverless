@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock};
 
 use oss_doc::mapping::TextInterner;
 
-use crate::error::ReaderError;
 use crate::mapping::Mapping;
+use crate::mapping::MappingError;
 
 /// A parsed mapping and the JSON source it was parsed from.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl SharedMapping {
     /// # Errors
     ///
     /// When `json` is not a mapping.
-    pub fn from_json(json: &str) -> Result<Self, ReaderError> {
+    pub fn from_json(json: &str) -> Result<Self, MappingError> {
         Self::from_json_pinned(json, &[])
     }
 
@@ -51,11 +51,11 @@ impl SharedMapping {
     /// # Errors
     ///
     /// When `json` is not a mapping.
-    pub fn from_json_pinned(json: &str, pins: &[String]) -> Result<Self, ReaderError> {
+    pub fn from_json_pinned(json: &str, pins: &[String]) -> Result<Self, MappingError> {
         Self::parse(json, pins, false)
     }
 
-    fn parse(json: &str, pins: &[String], exact_knn: bool) -> Result<Self, ReaderError> {
+    fn parse(json: &str, pins: &[String], exact_knn: bool) -> Result<Self, MappingError> {
         Ok(Self {
             mapping: Mapping::parse(json, pins, exact_knn)?,
             json: Arc::from(json),
@@ -87,7 +87,7 @@ fn table(exact_knn: bool) -> &'static TextInterner<SharedMapping> {
 pub fn shared_of(
     escaped: Option<&[u8]>,
     exact_knn: bool,
-) -> Result<Arc<SharedMapping>, ReaderError> {
+) -> Result<Arc<SharedMapping>, MappingError> {
     let Some(escaped) = escaped else {
         // ALLOC: the empty mapping, a few words.
         return Ok(Arc::new(SharedMapping::empty()));
@@ -116,7 +116,7 @@ pub fn pinned_of(
     escaped: Option<&[u8]>,
     pins: &[String],
     exact_knn: bool,
-) -> Result<Arc<SharedMapping>, ReaderError> {
+) -> Result<Arc<SharedMapping>, MappingError> {
     let Some(escaped) = escaped else {
         // ALLOC: the empty mapping, a few words.
         return Ok(Arc::new(SharedMapping::empty()));

@@ -4,13 +4,12 @@
 
 use std::io;
 
-use crate::ShardKind;
-
 use lucene_search::Explanation;
 
 use super::values::write_id;
 use super::{Fetch, HitView, Stored, prefetch, write_hit_list};
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::metric::top_hits::TopHitsResult;
 use crate::fetch::docvalue_fields::HitField;
 use crate::fetch::highlight::Plan;

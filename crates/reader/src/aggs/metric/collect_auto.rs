@@ -7,12 +7,12 @@
 
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::auto_date::{AutoDateResult, AutoDateSpec};
 use crate::aggs::bucket::date_histogram::DateHistogramSpec;
 use crate::aggs::metric::collect::collect;

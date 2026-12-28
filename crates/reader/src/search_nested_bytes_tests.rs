@@ -1,33 +1,18 @@
 //! What a search reserves for its nested joins' parent bit sets; compiled
 //! only under `#[cfg(test)]`.
 
-use std::sync::Arc;
-
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+use oss_testkit::index::Spec;
 
 use crate::dsl::parse_chunks;
 use crate::search::hits_bytes;
 use crate::search_nested_bytes::{bytes, list_bytes};
-use crate::{OpenShard, open_shard};
 
 /// Six blocks of three documents in segments of four documents: two
 /// segments of 12 and 6 Lucene documents.
-fn shard() -> OpenShard<Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("nb", 6).segments_of(4).with_nested();
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "nb", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 /// One bit set: 18 documents are three bytes, and each of two segments adds
@@ -37,7 +22,7 @@ const ONE: usize = 3 + 8 * 2;
 const NESTED: &str = r#"{"nested":{"path":"c","query":{"match_all":{}}}}"#;
 
 /// What the nested joins of `body` reserve.
-fn of(shard: &OpenShard<Emulator>, body: &str) -> usize {
+fn of(shard: &crate::test_shard::TestShard, body: &str) -> usize {
     bytes(&parse_chunks([body.as_bytes()]).expect("parses"), shard)
 }
 
@@ -132,7 +117,7 @@ const LIST: usize = 4 * 18;
 /// aggregation's own state, from `hits_bytes` before the lists were counted.
 const OTHER: usize = 644 - ONE;
 
-fn lists(shard: &OpenShard<Emulator>, body: &str) -> usize {
+fn lists(shard: &crate::test_shard::TestShard, body: &str) -> usize {
     list_bytes(&parse_chunks([body.as_bytes()]).expect("parses"), shard)
 }
 

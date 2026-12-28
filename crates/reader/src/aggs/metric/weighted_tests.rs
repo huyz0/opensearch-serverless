@@ -23,7 +23,7 @@ const DOCS: usize = 200;
 /// 200 documents over four segments with `n` = 0 to 199, the decimal and
 /// multi-valued fields, and the mapped fields no document holds: `gone`
 /// (long) and `day` (date).
-fn shard() -> crate::OpenShard<oss_blob::Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     let spec = || {
         Spec::new("weighted", DOCS)
             .with_decimals()
@@ -37,12 +37,12 @@ fn shard() -> crate::OpenShard<oss_blob::Emulator> {
     shard
 }
 
-fn one(shard: &crate::OpenShard<oss_blob::Emulator>, agg: &str) -> Value {
+fn one(shard: &crate::test_shard::TestShard, agg: &str) -> Value {
     let body = format!(r#"{{"size":0,"aggs":{{"a":{{"weighted_avg":{agg}}}}}}}"#);
     values(shard, &body).remove(0)
 }
 
-fn refused(shard: &crate::OpenShard<oss_blob::Emulator>, agg: &str) -> String {
+fn refused(shard: &crate::test_shard::TestShard, agg: &str) -> String {
     let body = format!(r#"{{"size":0,"aggs":{{"a":{{"weighted_avg":{agg}}}}}}}"#);
     match run(shard, &body) {
         Err(e) => format!("{} {}: {}", e.status, e.failure.kind, e.failure.reason),

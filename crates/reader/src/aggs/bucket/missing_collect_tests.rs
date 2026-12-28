@@ -6,34 +6,18 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use crate::aggs::partial::Value;
 use crate::dsl::parse_chunks;
 use crate::search::search;
-use crate::{OpenShard, open_shard};
 
-fn shard(name: &str, docs: usize) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", &Spec::new(name, docs).segments_of(50).with_texts(1)) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", name, 0).expect("opens")
+fn shard(name: &str, docs: usize) -> crate::test_shard::TestShard {
+    crate::test_shard::open(&Spec::new(name, docs).segments_of(50).with_texts(1))
 }
 
-fn count(shard: &OpenShard<Emulator>, body: &str) -> (u64, Vec<Value>) {
+fn count(shard: &crate::test_shard::TestShard, body: &str) -> (u64, Vec<Value>) {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     let mut parts = search(shard, "idx", &source, &Analyzer::standard(None))
         .expect("searches")

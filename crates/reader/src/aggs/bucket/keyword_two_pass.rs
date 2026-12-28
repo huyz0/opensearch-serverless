@@ -14,7 +14,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_aggs::agg_reduce::reduce;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, Globals, aggregate_tree};
 use lucene_search::BooleanQuery;
@@ -24,6 +23,7 @@ use lucene_search::multi_segment::OpenSegment;
 use lucene_search::segment_match::MinScore;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::engine_slices;
 use crate::aggs::bucket::filters_collect::{self, Queries};
 use crate::aggs::bucket::{BUCKET_LIMIT, keyword_collect, keyword_subs, sub_order, terms_collect};

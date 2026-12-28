@@ -5,17 +5,13 @@ use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
 use lucene_ivf::{SharedModel, Similarity};
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use lucene_vector_quant::QuantizerFactory;
 use lucene_vector_quant::flat::FlatFactory;
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_tag, doc_vector};
+use oss_testkit::index::{Spec, doc_tag, doc_vector};
 
 use super::tests::best;
 use crate::dsl::parse_chunks;
 use crate::search::{Hits, ShardError, search};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 40;
 
@@ -33,22 +29,12 @@ fn model(id: &str) -> Arc<SharedModel> {
     .unwrap()
 }
 
-fn shard(id: &str) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard(id: &str) -> crate::test_shard::TestShard {
     let spec = Spec::new("kn", DOCS).segments_of(15).with_model(model(id));
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "kn", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
-fn run(shard: &OpenShard<Emulator>, params: &str) -> Result<Hits, ShardError> {
+fn run(shard: &crate::test_shard::TestShard, params: &str) -> Result<Hits, ShardError> {
     let body = format!(r#"{{"query":{{"knn":{{"v":{{{params}}}}}}},"size":100}}"#);
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "kn", &source, &Analyzer::standard(None))

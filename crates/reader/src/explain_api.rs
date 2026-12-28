@@ -6,10 +6,8 @@
 //! it, is explained against that one document. A document that does not
 //! match is explained too, as Lucene says why.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
@@ -18,7 +16,9 @@ use lucene_search::top_field::{SortField, SortType};
 use lucene_search::{BooleanQuery, Clause, Explanation};
 use oss_doc::lucene::uid;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::fetch::explain;

@@ -6,15 +6,15 @@
 //! on the shard the search already holds open, which a collapse is limited
 //! to, so they cost no object-store request on a warm shard.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::More;
 use crate::dsl::values::Value as DslValue;
 use crate::dsl::{BoolQuery, Query, SearchSource};

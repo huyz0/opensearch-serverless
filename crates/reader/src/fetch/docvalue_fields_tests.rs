@@ -5,16 +5,10 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-use std::sync::Arc;
-
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_keyword, doc_tag};
+use oss_testkit::index::{Spec, doc_keyword, doc_tag};
 
 use super::*;
 use crate::dsl::parse_chunks;
-use crate::{OpenShard, open_shard};
 
 fn parsed(body: &str) -> Vec<DocValueField> {
     parse_chunks([body.as_bytes()])
@@ -227,19 +221,9 @@ fn a_field_without_doc_values_fails_as_opensearch_fails() {
     assert_eq!(resolve(&mapped, &mapping()).expect("resolves").len(), 1);
 }
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("dv", 20).segments_of(10).with_keywords(2);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "dv", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 fn field(name: &str, kind: ValueKind, times: usize) -> HitField {
@@ -254,7 +238,12 @@ fn field(name: &str, kind: ValueKind, times: usize) -> HitField {
     }
 }
 
-fn written(shard: &OpenShard<Emulator>, fields: &[HitField], segment: usize, doc: i32) -> String {
+fn written(
+    shard: &crate::test_shard::TestShard,
+    fields: &[HitField],
+    segment: usize,
+    doc: i32,
+) -> String {
     let readers = shard.reader.segment_readers();
     let mut out = Vec::new();
     let mut opened = false;

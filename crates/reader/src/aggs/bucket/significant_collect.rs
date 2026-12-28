@@ -6,11 +6,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, SignificantKey};
 use lucene_search::global_ords::GlobalOrds;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::significant::{SigBucket, SignificantResult, SignificantSpec};
 use crate::aggs::bucket::terms::TermsSpec;

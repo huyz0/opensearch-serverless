@@ -1,16 +1,16 @@
 //! What `terminate_after` is served for.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::{OpenSegment, leaf_stats, rewrite_points_ranges};
 use lucene_search::segment_match::{ScoredRanges, plain_context};
 use lucene_search::terminate::terminate_after;
 use lucene_search::{BooleanQuery, Clause};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::More;
 use crate::dsl::{Query, SearchSource};
 use crate::failure::Failure;

@@ -12,16 +12,16 @@
 //! `InternalTopHits` holds; reducing several shards' is the coordinator's,
 //! which has to fetch the hits it keeps.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Explanation};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::metric::{MetricAgg, Partial, Value};
 use crate::dsl::SortKey;
 use crate::dsl::error::DslError;

@@ -10,11 +10,9 @@
 //! matches a given root document; its score is the query's best score
 //! there, as `PercolateQuery` scores with scores needed.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
@@ -22,10 +20,11 @@ use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
 use oss_doc::mapping::json::{self, Json};
 use oss_doc::mapping::{FieldType as DocType, Mapping as DocMapping};
-use oss_format::WalRecord;
 use oss_rest::json::{Limits, Tokenizer};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::queries::More;
 use crate::dsl::queries::nested_build::skip_nested;
 use crate::dsl::queries::percolate::Percolate;
@@ -35,6 +34,7 @@ use crate::knn::KnnResults;
 use crate::lucene_query::{QueryContext, to_lucene};
 use crate::overlay::{Overlay, estimate_bytes};
 use crate::percolate_candidates::candidates;
+use crate::percolate_given::records;
 use crate::search_query_fields::scored_fields;
 
 /// The most bytes a stored query's recorded tokens may take: a document's
@@ -177,17 +177,6 @@ pub(crate) fn parse_stored(query: &str) -> Result<Query, Failure> {
         .map_err(|e| e.into_failure())?;
     let source = SearchSource::parse(&rec).map_err(|e| e.into_failure())?;
     Ok(source.query.unwrap_or(Query::MatchAll { boost: 1.0 }))
-}
-
-/// The given documents as records of the writer's log, numbered from 0.
-fn records(documents: &[String]) -> Vec<WalRecord<'_>> {
-    documents
-        .iter()
-        .zip(0_i64..)
-        // ALLOC: one id a given document, bounded by the request body.
-        .map(|(doc, n)| WalRecord::index(n.to_string(), doc.as_str(), n, 1, 1))
-        // ALLOC: one record a given document, as above.
-        .collect()
 }
 
 /// The given documents, indexed as the writer would index them.

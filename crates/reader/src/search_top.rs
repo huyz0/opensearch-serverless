@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::collector::{ScoreMode, ScoringCollector, TopDocsCollector, TotalHitsRelation};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
@@ -16,6 +15,7 @@ use lucene_search::top_field::{
 use lucene_search::{BooleanQuery, ScoreDoc, TotalHits};
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::search::{Hit, ShardError, SortValue, SortValues, reported};
 use crate::search_sort::KeyKind;
 

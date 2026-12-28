@@ -3,43 +3,27 @@
 //!
 //! Tests; compiled only under `#[cfg(test)]` from the parent module.
 
-use std::sync::Arc;
-
 use lucene_analysis::Analyzer;
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use super::filters_render::write_filters;
 use crate::aggs::partial::{Partial, Value, reduce};
 use crate::dsl::parse_chunks;
 use crate::search::{ShardError, search};
-use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 6;
 /// Children of every document.
 const CHILDREN: u64 = 2;
 
-fn shard() -> OpenShard<Emulator> {
+fn shard() -> crate::test_shard::TestShard {
     shard_of(&Spec::new("na", DOCS).segments_of(4).with_nested())
 }
 
-fn shard_of(spec: &Spec) -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    for (key, bytes) in blobs("", spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", &spec.name, 0).expect("opens")
+fn shard_of(spec: &Spec) -> crate::test_shard::TestShard {
+    crate::test_shard::open(spec)
 }
 
-fn run(shard: &OpenShard<Emulator>, body: &str) -> Result<Vec<Partial>, ShardError> {
+fn run(shard: &crate::test_shard::TestShard, body: &str) -> Result<Vec<Partial>, ShardError> {
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     search(shard, "idx", &source, &Analyzer::standard(None)).map(|h| h.aggregations)
 }
@@ -53,7 +37,7 @@ fn written(value: &Value) -> String {
     String::from_utf8(out).expect("utf-8")
 }
 
-fn body_of(shard: &OpenShard<Emulator>, body: &str) -> String {
+fn body_of(shard: &crate::test_shard::TestShard, body: &str) -> String {
     written(&run(shard, body).expect("searches").remove(0).value)
 }
 

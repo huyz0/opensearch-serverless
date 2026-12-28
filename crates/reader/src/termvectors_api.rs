@@ -7,10 +7,8 @@
 //! shard already open; an artificial document is given whole. Nothing is
 //! read from the store beyond what opening the shard read.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::query::TermInSetQuery;
@@ -21,7 +19,9 @@ use oss_doc::lucene::term_vectors::{FieldVector, term_vectors};
 use oss_doc::lucene::uid;
 use oss_doc::mapping::Mapping;
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;

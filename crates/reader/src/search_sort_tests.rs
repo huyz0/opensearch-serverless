@@ -6,30 +6,16 @@
 
 use std::sync::Arc;
 
-use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{Emulator, PooledStore, SliceSource};
-use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs};
+use oss_testkit::index::Spec;
 
 use lucene_search::top_field::{SortField, SortType};
 use lucene_util::numeric_utils::{double_to_sortable_long, float_to_sortable_int};
 
 use super::*;
-use crate::{OpenShard, open_shard};
 
-fn shard() -> OpenShard<Emulator> {
-    let config = BudgetConfig::new(4 << 20)
-        .with_pool(Pool::Transport, 4 << 20)
-        .expect("fits");
-    let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
-    let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
+fn shard() -> crate::test_shard::TestShard {
     let spec = Spec::new("so", 20).segments_of(10).with_keywords(2);
-    for (key, bytes) in blobs("", &spec) {
-        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
-    }
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
-    open_shard(Arc::new(store), cache, "", "so", 0).expect("opens")
+    crate::test_shard::open(&spec)
 }
 
 #[test]
@@ -92,7 +78,7 @@ fn with(f: impl FnOnce(&mut FieldSortOptions)) -> FieldSortOptions {
 }
 
 fn sorted(
-    shard: &OpenShard<Emulator>,
+    shard: &crate::test_shard::TestShard,
     name: &str,
     reverse: bool,
     o: &FieldSortOptions,
@@ -101,7 +87,7 @@ fn sorted(
 }
 
 fn refused(
-    shard: &OpenShard<Emulator>,
+    shard: &crate::test_shard::TestShard,
     name: &str,
     o: &FieldSortOptions,
 ) -> (&'static str, String) {

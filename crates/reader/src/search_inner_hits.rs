@@ -4,17 +4,17 @@
 //! matched, found by a `ParentChildrenBlockJoinQuery` over the parent's own
 //! block, so a parent's work is bounded by its block and `from + size`.
 
-use crate::IndexInfo as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::join::{ParentChildrenBlockJoinQuery, QueryBitSetProducer};
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
 
+use crate::IndexInfo as _;
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::dsl::Query;
 use crate::dsl::queries::More;
 use crate::dsl::queries::nested::NestedQuery;

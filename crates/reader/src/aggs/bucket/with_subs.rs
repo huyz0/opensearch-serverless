@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 
-use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult};
 use lucene_search::global_ords::GlobalOrds;
 
 use crate::SearchShard;
+use crate::ShardKind;
 use crate::aggs::bucket::filters_collect::Queries;
 use crate::aggs::bucket::{fixed_subs, keyed_subs};
 use crate::aggs::metric::MetricAgg;
