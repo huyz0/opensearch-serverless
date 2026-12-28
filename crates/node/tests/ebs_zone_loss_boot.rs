@@ -62,6 +62,26 @@ fn degraded_count(text: &str, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// A count of the quorum log writer's stats, 0 when absent.
+fn writer_count(text: &str, key: &str) -> u64 {
+    let Some(at) = text.find(&format!("\"{key}\":")) else {
+        return 0;
+    };
+    text[at + key.len() + 3..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Whether a degraded epoch ended since the zone came back: by its return
+/// to three zones, or by an idle roll past a lagging peer that won the
+/// race to the same upkeep (it ends the degraded epoch too, and the next
+/// open picks peers in two other zones), counted from `idle_before`.
+fn degraded_ended(text: &str, idle_before: u64) -> bool {
+    degraded_count(text, "returns") >= 1 || writer_count(text, "rolled_idle") > idle_before
+}
+
 /// Whether `node` answers every id of `ids` (and document 1) as found.
 fn serves_all(addr: std::net::SocketAddr, ids: &[u32]) -> Result<(), String> {
     for id in std::iter::once(1).chain(ids.iter().copied()) {
@@ -330,6 +350,11 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
         f.restart(i);
     }
     let returned = Instant::now();
+    let idle_before: Vec<u64> = f
+        .live()
+        .iter()
+        .map(|n| writer_count(&quorum_stats(n), "rolled_idle"))
+        .collect();
     let back = f.nodes[lost[0]].as_ref().expect("restarted").addr();
     let mut last = String::new();
     assert!(
@@ -365,7 +390,8 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             until(60, || f
                 .live()
                 .iter()
-                .any(|n| degraded_count(&quorum_stats(n), "returns") >= 1)),
+                .zip(&idle_before)
+                .any(|(n, idle)| degraded_ended(&quorum_stats(n), *idle))),
             "a degraded epoch went back to three zones: {:?}",
             f.live().iter().map(|n| quorum_stats(n)).collect::<Vec<_>>()
         );
@@ -375,10 +401,14 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             until(60, || {
                 let put = support::request(addr, "PUT", "/kept/_doc/back", Some(br#"{"n":0}"#));
                 last = format!("{} {}", put.status, put.text());
-                let three = |t: String| {
-                    degraded_count(&t, "returns") >= 1 && t.contains("\"last_open\":false")
+                let three = |t: String, idle: u64| {
+                    degraded_ended(&t, idle) && t.contains("\"last_open\":false")
                 };
-                (200..300).contains(&put.status) && f.live().iter().any(|n| three(quorum_stats(n)))
+                (200..300).contains(&put.status)
+                    && f.live()
+                        .iter()
+                        .zip(&idle_before)
+                        .any(|(n, idle)| three(quorum_stats(n), *idle))
             }),
             "next epoch on three zones: last write {last}; {:?}",
             f.live().iter().map(|n| quorum_stats(n)).collect::<Vec<_>>()
