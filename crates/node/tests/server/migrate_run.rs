@@ -338,6 +338,7 @@ fn a_subset_run_under_writes_leaves_the_target_holding_exactly_the_matching_docu
         // Checked too: the counts agree under writes.
         let mut plan = plan(&src, Some(&subset), &kinds, Duration::from_secs(30));
         plan.check = Some(Check {
+            generation: None,
             target: &dst,
             matching: Some(&counter as &MatchCounter<'_>),
         });

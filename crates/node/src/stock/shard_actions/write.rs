@@ -341,6 +341,7 @@ fn index_operation(request: &IndexRequest) -> Result<(u8, BulkOperation<'static>
     Ok((
         op_type,
         BulkOperation {
+            version: None,
             // ALLOC: the id and source of one item, held until the writer answers.
             id: id.clone(),
             source: Cow::Owned(source.to_owned()),
@@ -365,6 +366,7 @@ fn auto_id_retry(request: &IndexRequest) -> bool {
 fn delete_operation(request: &DeleteRequest) -> Result<BulkOperation<'static>, String> {
     versioned(request.version, request.version_type, false, &request.id)?;
     Ok(BulkOperation {
+        version: None,
         // ALLOC: the id of one item, held until the writer answers.
         id: request.id.clone(),
         source: Cow::Borrowed(""),

@@ -1722,3 +1722,5 @@ src/stock/shard_actions/search_top.rs	port	server/src/main/java/org/opensearch/s
 src/plugin_proxy/divert/release/local.rs	new		this cluster's side of a release: the stock base through the checked source, the catalog through the index service, buffers reserved from the request-body pool
 src/plugin_proxy/divert/release/route.rs	new		POST and GET /{index}/_serverless/release: a release started, taken over when its claim ran out, run in its own thread or waited for
 src/plugin_proxy/divert/release/route_tests.rs	new		tests of the release routes over a scripted stock cluster and an emulated store
+src/writer/migrate/seal.rs	new		the target seal register a migration start moves on and its cutover closes, and the holder check that refuses a sealed run's bulk; no Java equivalent
+src/writer/migrate/seal_tests.rs	new		tests of the migration seal

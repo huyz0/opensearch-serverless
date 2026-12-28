@@ -146,6 +146,8 @@ pub(in crate::writer) struct Guards {
     any: AtomicBool,
     /// The migrations copying each index here: its shards stay open.
     migrating: Arc<Mutex<HashMap<String, usize>>>,
+    /// The targets' seals, read before a migration bulk is applied.
+    pub(in crate::writer) seals: super::seal::Seals,
 }
 
 /// One migration of an index counted as running until dropped.

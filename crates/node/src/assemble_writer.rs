@@ -67,5 +67,7 @@ pub(crate) fn role(
     if let Some((check, window)) = writer.incarnation {
         role = role.with_incarnation(check, window);
     }
+    // Every writer reads the seals of the migration targets it holds.
+    role.set_migration_seals(Arc::clone(store), config.base.clone());
     Arc::new(role)
 }

@@ -76,7 +76,7 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use apply_group::{Applied, apply_group};
+use apply_group::Applied;
 use oss_format::WalRecord;
 use oss_writer::admission::{Permit, WriteLimiter};
 use oss_writer::bulk::{IndexInfo, Planned};
@@ -466,7 +466,7 @@ impl WriterRole {
             mut outcomes,
             records,
             staged,
-        } = apply_group(&mut slot, group, self.splits.guards.get(&index.uuid));
+        } = self.apply_unsealed(&mut slot, index, group);
         let appended_at = self.limiter_now();
         let committed = self.commit_group(&mut slot, index, &records);
         if !records.is_empty() {

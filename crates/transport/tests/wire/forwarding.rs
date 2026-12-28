@@ -3,7 +3,7 @@
 
 use oss_transport::actions::write::{
     BulkOperation, BulkOutcome, BulkRequest, BulkResponse, IndexRequest, IndexResponse,
-    UNASSIGNED_SEQ_NO,
+    UNASSIGNED_SEQ_NO, Versioned,
 };
 use oss_transport::error::WireError;
 use oss_transport::stream::{Input, Output, TaskId};
@@ -90,6 +90,7 @@ fn every_recorded_forwarded_write_is_the_javas_both_ways() {
                         .map(|op| {
                             let f: Vec<&str> = op.split('|').collect();
                             BulkOperation {
+                                version: None,
                                 id: unhex(f[0]),
                                 source: unhex(f[1]).into(),
                                 deletion: flag(f[2]),
@@ -102,6 +103,7 @@ fn every_recorded_forwarded_write_is_the_javas_both_ways() {
                         .collect()
                 };
                 let expected = BulkRequest {
+                    migration: None,
                     parent: TaskId::EMPTY,
                     index: unhex(&row[1]),
                     shard: row[2].parse().unwrap(),
@@ -294,6 +296,7 @@ fn a_borrowed_request_writes_the_bytes_of_an_owned_one_and_the_hint_covers_them(
             .iter()
             .enumerate()
             .map(|(i, source)| BulkOperation {
+                version: None,
                 id: format!("id-{i}"),
                 source: cow(source),
                 deletion: i == 2,
@@ -322,4 +325,86 @@ fn a_borrowed_request_writes_the_bytes_of_an_owned_one_and_the_hint_covers_them(
     );
     let empty = BulkRequest::default();
     assert!(empty.encoded_size_hint() >= encode(|out| empty.write(out)).len());
+}
+
+fn versioned_request(
+    migration: Option<u64>,
+    versions: [Option<Versioned>; 3],
+) -> BulkRequest<'static> {
+    BulkRequest {
+        index: "dst".to_owned(),
+        shard: 1,
+        operations: versions
+            .into_iter()
+            .enumerate()
+            .map(|(i, version)| BulkOperation {
+                id: format!("d{i}"),
+                // A deletion travels without its source.
+                source: if i == 2 { "" } else { r#"{"a":1}"# }.into(),
+                deletion: i == 2,
+                if_seq_no: UNASSIGNED_SEQ_NO,
+                if_primary_term: 0,
+                require_absent: false,
+                routing: None,
+                version,
+            })
+            .collect(),
+        index_uuid: Some("u1".to_owned()),
+        migration,
+        ..BulkRequest::default()
+    }
+}
+
+#[test]
+fn versions_and_a_migration_run_travel_after_the_java_layout_and_only_when_set() {
+    let plain = versioned_request(None, [None, None, None]);
+    assert!(!plain.extended());
+    let java = encode(|o| plain.write(o));
+    let extended = versioned_request(
+        Some(0),
+        [
+            Some(Versioned::ExternalGte(5)),
+            None,
+            Some(Versioned::External(i64::MAX)),
+        ],
+    );
+    assert!(extended.extended());
+    let bytes = encode(|o| extended.write(o));
+    assert!(
+        bytes.starts_with(&java),
+        "the Java layout comes first, unchanged"
+    );
+    assert!(bytes.len() > java.len());
+    assert!(extended.encoded_size_hint() >= bytes.len());
+    // Every cut of the extension but none is refused: a reader reads the
+    // whole of it or none.
+    for cut in java.len().saturating_add(1)..bytes.len() {
+        assert!(
+            BulkRequest::read(&mut Input::new(&bytes[..cut])).is_err(),
+            "a cut at {cut} reads"
+        );
+    }
+    let mut input = Input::new(&bytes);
+    assert_eq!(BulkRequest::read(&mut input).unwrap(), extended);
+    assert_eq!(input.remaining(), 0);
+    for (migration, versions) in [
+        (Some(41), [None, None, None]),
+        (None, [None, Some(Versioned::External(-1)), None]),
+    ] {
+        let request = versioned_request(migration, versions);
+        let bytes = encode(|o| request.write(o));
+        assert_eq!(BulkRequest::read(&mut Input::new(&bytes)).unwrap(), request);
+    }
+}
+
+#[test]
+fn an_unknown_version_tag_or_bytes_after_the_extension_are_refused() {
+    let request = versioned_request(Some(3), [None, None, None]);
+    let bytes = encode(|o| request.write(o));
+    let mut tagged = bytes.clone();
+    *tagged.last_mut().unwrap() = 9;
+    assert!(BulkRequest::read(&mut Input::new(&tagged)).is_err());
+    let mut longer = bytes;
+    longer.push(0);
+    assert!(BulkRequest::read(&mut Input::new(&longer)).is_err());
 }

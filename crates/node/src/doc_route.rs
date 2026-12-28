@@ -195,6 +195,7 @@ impl DocService {
             expect: expect(req)?,
             pipeline: req.param("pipeline").map(|v| v.into_owned()),
             require_alias: req.param("require_alias").is_some_and(|v| v == "true"),
+            migration: None,
         };
         let source = if kind == Kind::Delete {
             Vec::new()

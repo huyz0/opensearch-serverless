@@ -11,8 +11,17 @@ use crate::stream::{Input, Output, TaskId};
 /// `internal:serverless/document/write`.
 pub const INDEX_ACTION: &str = "internal:serverless/document/write";
 
+#[path = "write_extension.rs"]
+mod extension;
+pub use extension::Versioned;
+
 /// `internal:serverless/document/bulk`.
 pub const BULK_ACTION: &str = "internal:serverless/document/bulk";
+
+/// A forwarded bulk with the extension ([`BulkRequest::extended`]), between
+/// Rust nodes of a build that reads it: a node that does not knows no such
+/// action and refuses it, rather than drop the extension unread.
+pub const BULK_EXTENDED_ACTION: &str = "internal:serverless/document/bulk_extended";
 
 /// `SequenceNumbers.UNASSIGNED_SEQ_NO`: no `if_seq_no` condition.
 pub const UNASSIGNED_SEQ_NO: i64 = -2;
@@ -177,6 +186,9 @@ pub struct BulkOperation<'a> {
     pub require_absent: bool,
     /// The custom routing value.
     pub routing: Option<String>,
+    /// A version the client gave, with how it compares; none for the
+    /// engine's own. Not in the Java layout: carried by the extension.
+    pub version: Option<Versioned>,
 }
 
 /// A shard's slice of a bulk, forwarded to its owner (`ForwardedBulkRequest`).
@@ -198,6 +210,10 @@ pub struct BulkRequest<'a> {
     pub steered: bool,
     /// Whether the owner pushes the tail to readers for this bulk.
     pub tail_push: bool,
+    /// The generation of the migration run that sends this bulk, which
+    /// the target refuses once sealed. Not in the Java layout: carried by
+    /// the extension.
+    pub migration: Option<u64>,
 }
 
 impl<'a> BulkRequest<'a> {
@@ -225,7 +241,8 @@ impl<'a> BulkRequest<'a> {
         out.bool(self.refresh)?;
         out.optional_string(self.index_uuid.as_deref())?;
         out.bool(self.steered)?;
-        out.bool(self.tail_push)
+        out.bool(self.tail_push)?;
+        self.write_extension(out)
     }
 
     /// The same request owning every string, to keep past the items it
@@ -243,6 +260,7 @@ impl<'a> BulkRequest<'a> {
                     if_primary_term: op.if_primary_term,
                     require_absent: op.require_absent,
                     routing: op.routing,
+                    version: op.version,
                 })
                 // ALLOC: one entry an operation, the request's own count.
                 .collect(),
@@ -253,6 +271,7 @@ impl<'a> BulkRequest<'a> {
             index_uuid: self.index_uuid,
             steered: self.steered,
             tail_push: self.tail_push,
+            migration: self.migration,
         }
     }
 
@@ -262,7 +281,8 @@ impl<'a> BulkRequest<'a> {
         // Per operation: a length for the id and the source (5 each at
         // most), the three flags and conditions (at most 1 + 10 + 10 + 1),
         // and the routing's presence byte.
-        const PER_OPERATION: usize = 5 + 5 + 1 + 10 + 10 + 1 + 1;
+        // The extension adds a tag and a version an operation at most.
+        const PER_OPERATION: usize = 5 + 5 + 1 + 10 + 10 + 1 + 1 + 1 + 10;
         let operations = self.operations.iter().fold(0usize, |n, op| {
             let source = if op.deletion { 0 } else { op.source.len() };
             n.saturating_add(PER_OPERATION)
@@ -309,9 +329,10 @@ impl<'a> BulkRequest<'a> {
                 if_primary_term: input.vlong(WHAT)?,
                 require_absent: input.bool(WHAT)?,
                 routing: input.optional_string(WHAT)?,
+                version: None,
             });
         }
-        Ok(BulkRequest {
+        let mut request = BulkRequest {
             parent,
             index,
             shard,
@@ -320,7 +341,10 @@ impl<'a> BulkRequest<'a> {
             index_uuid: input.optional_string(WHAT)?,
             steered: input.bool(WHAT)?,
             tail_push: input.bool(WHAT)?,
-        })
+            migration: None,
+        };
+        request.read_extension(input)?;
+        Ok(request)
     }
 }
 

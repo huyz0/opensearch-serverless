@@ -70,6 +70,7 @@ fn op_in(index: &str, id: &str) -> Op {
             expect: Expect::default(),
             pipeline: None,
             require_alias: false,
+            migration: None,
         },
         source: b"{\"n\":1}".to_vec(),
     }

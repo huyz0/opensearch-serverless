@@ -24,6 +24,7 @@ use crate::cluster_live::ClusterFeed;
 use crate::route_util::read_body;
 use crate::writer::WriterRole;
 use crate::writer::migrate::record::{self, Phase, Record};
+use crate::writer::migrate::seal;
 use crate::writer::migrate::settings::MAX_RUNNING;
 
 use runner::{Control, Job, Leave, Running, Tuning};
@@ -156,6 +157,15 @@ impl MigrationService {
         else {
             return Err(exists(&id));
         };
+        // Once the record is this run's, every earlier run into the target
+        // is sealed, so one this replaces writes no more into it.
+        let seal = match seal::begin(&*self.store, &self.base, &checked.target_info.uuid) {
+            Ok(seal) => seal,
+            Err(why) => {
+                runner::never_ran(&*self.store, &self.base, record, generation, &why);
+                return Err(unavailable(why));
+            }
+        };
         let job = Job {
             role: Arc::clone(&self.role),
             aliases: Arc::clone(&self.aliases),
@@ -169,6 +179,7 @@ impl MigrationService {
             kinds: checked.kinds,
             record: record.clone(),
             generation,
+            seal,
             control,
             copies: Arc::clone(&self.copies),
         };

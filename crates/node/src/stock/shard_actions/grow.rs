@@ -87,6 +87,7 @@ pub(super) fn bulk(
     let mut grown_at = None;
     while let Some(rest) = operations.get(from..).filter(|r| !r.is_empty()) {
         let answer = shards.bulk(BulkRequest {
+            migration: None,
             parent: TaskId::EMPTY,
             // ALLOC: the index name and uuid, once a round.
             index: shard.index.name.clone(),
@@ -194,6 +195,7 @@ fn put(
 
 fn borrowed<'a>(op: &'a BulkOperation<'static>) -> BulkOperation<'a> {
     BulkOperation {
+        version: None,
         // ALLOC: one id an operation a round.
         id: op.id.clone(),
         source: std::borrow::Cow::Borrowed(op.source.as_ref()),

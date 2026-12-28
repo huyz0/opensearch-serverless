@@ -53,6 +53,10 @@ pub struct Action {
     pub pipeline: Option<String>,
     /// `require_alias`, or the request's.
     pub require_alias: bool,
+    /// The generation of the migration run that sends this write, which
+    /// the target refuses once that generation is sealed; never set by a
+    /// client's bulk.
+    pub migration: Option<u64>,
 }
 
 /// The request's defaults for every action line.
@@ -187,6 +191,7 @@ impl<'d> ActionReader<'d> {
             },
             pipeline: None,
             require_alias: d.require_alias,
+            migration: None,
         });
         Ok(())
     }
