@@ -46,10 +46,15 @@ pub use store::StoreHealth;
 /// live node keeps copies of (docs/specs/ebs-health).
 type OnDisks = (Vec<bool>, u32);
 
+/// What `_cluster/health` shows under `serverless_warnings`, asked once an
+/// answer: a JSON object, or `None` to show nothing.
+pub type Warnings = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Serves the health routes over a [`HealthSource`].
 pub struct HealthService {
     source: Arc<dyn HealthSource>,
     cluster: String,
+    warnings: Option<Warnings>,
 }
 
 /// What a health request asked for, once read.
@@ -68,7 +73,17 @@ impl HealthService {
             source,
             // ALLOC: the name, once a node.
             cluster: cluster.to_owned(),
+            warnings: None,
         }
+    }
+
+    /// The service, showing what `warnings` gives under
+    /// `serverless_warnings` (a route node's check of the stock cluster,
+    /// ADR 0218 section 9); the key is left out when it gives nothing.
+    #[must_use]
+    pub fn with_warnings(mut self, warnings: Option<Warnings>) -> Self {
+        self.warnings = warnings;
+        self
     }
 
     /// The health of the whole cluster, as `GET /_cluster/health` answers it
@@ -304,6 +319,10 @@ impl HealthService {
             health.status == Status::Yellow,
         )?;
         ebs::presence(out, *at_least)?;
+        if let Some(warnings) = self.warnings.as_ref().and_then(|w| w()) {
+            out.write_all(b",\"serverless_warnings\":")?;
+            out.write_all(warnings.as_bytes())?;
+        }
         if scoped {
             out.write_all(b",\"indices\":{")?;
             for (i, (name, each)) in health.indices.iter().enumerate() {
@@ -365,6 +384,7 @@ impl crate::assemble::Assembled {
         source: Arc<dyn HealthSource>,
         (node, cluster, http): (&str, &str, std::net::SocketAddr),
         io: crate::nodes_route::io::NodeIo,
+        warnings: Option<Warnings>,
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
         let (role, repair) = (Arc::clone(&self.role), Arc::clone(&self.repair));
@@ -410,7 +430,8 @@ impl crate::assemble::Assembled {
                     copies_section(role.gating_copy_gates().map(|g| g.stats_json()), &parts)
                 })),
         );
-        let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
+        let health =
+            Arc::new(HealthService::new(Arc::clone(&source), cluster).with_warnings(warnings));
         let for_monitors = Arc::clone(&health);
         // A second node's set is not reached: the slot is set once.
         let _ = self

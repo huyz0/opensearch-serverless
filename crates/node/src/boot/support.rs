@@ -46,6 +46,7 @@ pub(super) fn health_routes(
         Arc::clone(&health) as _,
         node,
         node_io(config, client.traffic()),
+        assembly.live.stock_warnings(),
     )?;
     #[cfg(feature = "coordinator")]
     return assembled.with_cluster_state((store, assembly), health, &config.cluster);
