@@ -4,8 +4,8 @@ use oss_transport::stream::{Input, TaskId};
 
 use super::{Effect, Follower, Mode, RequestId};
 use crate::actions::{
-    COMMIT_STATE, FOLLOWER_CHECK, LEADER_CHECK, PUBLISH_STATE, REQUEST_PEERS, REQUEST_PRE_VOTE,
-    START_JOIN, VALIDATE_COMPRESSED_JOIN, VALIDATE_JOIN,
+    COMMIT_STATE, FOLLOWER_CHECK, JOIN, LEADER_CHECK, PUBLISH_STATE, REQUEST_PEERS,
+    REQUEST_PRE_VOTE, START_JOIN, VALIDATE_COMPRESSED_JOIN, VALIDATE_JOIN,
 };
 use crate::applier::Applier;
 use crate::settings::Millis;
@@ -53,6 +53,13 @@ impl<A: Applier> Follower<A> {
             FOLLOWER_CHECK => self.on_follower_check(request, body),
             LEADER_CHECK => self.on_leader_check(body),
             REQUEST_PRE_VOTE => self.on_pre_vote(request, body),
+            // An eligible host takes joins only while it stands; one that
+            // reaches the follower is refused as a Java follower refuses
+            // it (`FollowerJoinAccumulator`), which the joiner logs quietly.
+            JOIN => Err(Rejection::coordination(
+                // ALLOC: one message per refused join.
+                "join target is a follower".to_owned(),
+            )),
             _ => Err(Rejection {
                 kind: RejectionKind::IllegalState,
                 // ALLOC: one message per refused request.
