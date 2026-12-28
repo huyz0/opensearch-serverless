@@ -14,12 +14,14 @@
 //! detector, the reconfigurator, cluster bootstrap and a durable
 //! persisted state.
 
+pub mod disk;
 pub mod persisted;
 pub mod prevote;
 pub mod state;
 pub mod strategy;
 pub mod voting;
 
+pub use disk::{DiskPersistedState, Files, MemFiles};
 pub use persisted::{InMemoryPersistedState, PersistError, PersistedState};
 pub use prevote::{PreVoteAnswerer, PreVoteRequest, PreVoteResponse, PreVotingRound, RoundStep};
 pub use state::{CoordinationError, CoordinationState};
