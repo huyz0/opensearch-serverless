@@ -26,8 +26,9 @@ use oss_stock_coordination::actions::{
     COMMIT_STATE, FOLLOWER_CHECK, JOIN, LEADER_CHECK, PUBLISH_STATE, REQUEST_PRE_VOTE, START_JOIN,
 };
 use oss_stock_coordination::wire::{
-    JoinRequest, MAX_MESSAGE_BYTES, PreVoteRequest, PreVoteResponse, PublishWithJoinResponse,
-    Rejection, decode, encode,
+    ApplyCommitRequest, FollowerCheckRequest, JoinRequest, MAX_MESSAGE_BYTES, PreVoteRequest,
+    PreVoteResponse, PublishWithJoinResponse, Rejection, RejectionKind, StartJoinRequest, decode,
+    encode,
 };
 use oss_stock_coordination::{CallFailure, CallId, Follower, Millis, Mode, RequestId};
 use oss_stock_manager::caretaker::{Caretaker, Mode as Standing};
@@ -59,7 +60,7 @@ pub(crate) enum Out {
         call: CallId,
         to: Box<DiscoveryNode>,
         action: &'static str,
-        body: Vec<u8>,
+        body: Arc<[u8]>,
     },
     /// Answer a request the driver routed here.
     Reply {
@@ -264,15 +265,18 @@ impl Stand {
             return false;
         };
         let answer = match action {
-            REQUEST_PRE_VOTE => {
-                match decode(body, "a pre-vote request", PreVoteRequest::read) {
-                    Ok(asked) => keeper.pre_vote_request(&asked).map(|response| {
-                        // ALLOC: a pre-vote answer, three longs.
-                        encode(MAX_MESSAGE_BYTES, |o| response.write(o)).unwrap_or_default()
-                    }),
-                    Err(e) => Err(unreadable(&e)),
-                }
-            }
+            REQUEST_PRE_VOTE => match decode(body, "a pre-vote request", PreVoteRequest::read) {
+                Ok(asked) => keeper.pre_vote_request(&asked).and_then(|response| {
+                    // ALLOC: a pre-vote answer, three longs.
+                    encode(MAX_MESSAGE_BYTES, |o| response.write(o)).map_err(|e| unreadable(&e))
+                }),
+                Err(e) => Err(unreadable(&e)),
+            },
+            JOIN if *keeper.mode() == Standing::Leader => Err(Rejection::coordination(
+                // ALLOC: one message per refused join.
+                "this node publishes only the state it was elected with and takes no later joiner"
+                    .to_owned(),
+            )),
             JOIN => match decode(body, "a join request", JoinRequest::read) {
                 Ok(JoinRequest {
                     join: Some(join), ..
@@ -282,6 +286,14 @@ impl Stand {
                         Ok(()) => Ok(Vec::new()),
                         Err(CoordinationError::Rejected(rejection)) => Err(rejection),
                         Err(persist) => {
+                            self.out.push_back(Out::Reply {
+                                request,
+                                result: Err(Rejection {
+                                    kind: RejectionKind::IllegalState,
+                                    // ALLOC: one message, once.
+                                    message: persist.to_string(),
+                                }),
+                            });
                             self.failed(follower, &persist);
                             return true;
                         }
@@ -294,8 +306,15 @@ impl Stand {
             },
             LEADER_CHECK if *keeper.mode() == Standing::Leader => Ok(Vec::new()),
             START_JOIN | PUBLISH_STATE | COMMIT_STATE | FOLLOWER_CHECK => {
-                self.hand_back(follower);
-                return false;
+                match stale(action, body, keeper.coordination().current_term()) {
+                    // Older than the term held: refused as the Java's
+                    // rules would, and the stand goes on.
+                    Some(refused) => Err(refused),
+                    None => {
+                        self.hand_back(follower);
+                        return false;
+                    }
+                }
             }
             _ => return false,
         };
@@ -369,9 +388,53 @@ fn millis(delay: Duration) -> Millis {
     u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)
 }
 
+/// Whether a call's id is one this machine sent: the follower's never
+/// carry [`CALLS`].
+pub(crate) fn owns(call: CallId) -> bool {
+    call.0 & CALLS != 0
+}
+
+/// The refusal of a term-moving request older than `current`, in the
+/// Java's words, or `None` for one the follower answers. A publication is
+/// always the follower's: its term is inside the compressed state.
+fn stale(action: &str, body: &[u8], current: i64) -> Option<Rejection> {
+    let message = match action {
+        START_JOIN => {
+            let term = decode(body, "a start-join", StartJoinRequest::read)
+                .ok()?
+                .term;
+            (term <= current)
+                .then(|| format!("incoming term {term} not greater than current term {current}"))
+        }
+        COMMIT_STATE => {
+            let term = decode(body, "a commit", ApplyCommitRequest::read)
+                .ok()?
+                .term;
+            (term < current)
+                .then(|| format!("incoming term {term} does not match current term {current}"))
+        }
+        FOLLOWER_CHECK => {
+            let term = decode(body, "a follower check", FollowerCheckRequest::read)
+                .ok()?
+                .term;
+            (term < current).then(|| {
+                format!(
+                    "onFollowerCheckRequest: current term is {current} but follower check request has term {term}"
+                )
+            })
+        }
+        _ => None,
+    }?;
+    Some(Rejection {
+        kind: RejectionKind::CoordinationState,
+        // ALLOC: one message per refused request.
+        message,
+    })
+}
+
 fn unreadable(error: &oss_transport::WireError) -> Rejection {
     Rejection {
-        kind: oss_stock_coordination::wire::RejectionKind::IllegalState,
+        kind: RejectionKind::IllegalState,
         // ALLOC: one message per unreadable request.
         message: format!("failed to read the request: {error}"),
     }

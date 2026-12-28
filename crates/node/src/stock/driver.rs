@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use oss_stock_coordination::{CallFailure, CallId, Effect, Follower, Millis, Mode, RequestId};
 
-use super::manager::{CALLS, Out, Stand, random_long};
+use super::manager::{Out, Stand, random_long};
 use oss_transport::client::Client;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 use oss_transport::server::Later;
@@ -182,7 +182,7 @@ struct Run {
     seeds: Arc<[String]>,
     next_resolve: Millis,
     epoch: Instant,
-    /// An eligible member's standing machine; its calls carry [`CALLS`].
+    /// An eligible member's standing machine, which owns its own calls.
     stand: Option<Stand>,
 }
 
@@ -267,7 +267,7 @@ impl Run {
                     Err(failure) => Err(failure),
                 };
                 match self.stand.as_mut() {
-                    Some(stand) if call.0 & CALLS != 0 => {
+                    Some(stand) if super::manager::owns(call) => {
                         stand.answered(follower, now, call, result);
                     }
                     _ => follower.answered(now, call, result),
@@ -345,7 +345,13 @@ impl Run {
                 to,
                 action,
                 body,
-            } => self.jobs.send(call, to, action, body),
+            } => {
+                debug_assert!(
+                    !super::manager::owns(call),
+                    "the follower's call ids stay below the standing machine's"
+                );
+                self.jobs.send(call, to, action, body)
+            }
             Effect::Reply { request, result } => {
                 if let Some(later) = self.pending.remove(&request) {
                     match result {

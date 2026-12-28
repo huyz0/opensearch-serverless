@@ -191,6 +191,25 @@ fn a_member_stands_wins_publishes_and_hands_the_role_on() {
     ));
     let publishes = sent(&outs, PUBLISH_STATE);
     assert_eq!(publishes.len(), 1, "won: the state goes to j1");
+    let published = published_state(&outs);
+    assert_eq!(
+        (published.version, published.metadata.coordination.term),
+        (VERSION + 1, TERM + 1),
+        "the whole elected state, deflated, as the follower reads it"
+    );
+    assert!(
+        rig.ask(3, JOIN, &join_body(&j1, &local, TERM + 1)),
+        "a leader answers a join itself"
+    );
+    let refused = rig.outs();
+    assert!(
+        matches!(
+            refused.first(),
+            Some(Out::Reply { request: RequestId(3), result: Err(r) })
+                if r.message == "this node publishes only the state it was elected with and takes no later joiner"
+        ),
+        "{refused:?}"
+    );
     assert!(
         rig.ask(2, LEADER_CHECK, &[]),
         "a leader answers leader checks"
@@ -256,94 +275,15 @@ fn a_round_that_does_not_win_gives_the_term_back_at_the_next_firing() {
     );
     rig.fire();
     assert!(!rig.stand.holds(), "the follower may find a manager now");
+    rig.answer(refused, pre_vote(TERM));
+    assert!(
+        rig.outs().is_empty(),
+        "an answer to a call before the hand-back is dropped"
+    );
     assert!(!rig.follower.suspended());
     assert_eq!(rig.follower.current_term(), TERM);
     rig.fire();
     assert!(rig.stand.holds(), "and the next firing stands again");
-}
-
-#[test]
-fn requests_that_move_the_term_go_back_to_the_follower() {
-    let mut rig = Rig::new("stand-route");
-    rig.fire();
-    assert!(rig.stand.holds());
-    assert!(
-        !rig.ask(1, LEADER_CHECK, &[]),
-        "a candidate leaves leader checks to the follower"
-    );
-    assert!(rig.stand.holds());
-    assert!(!rig.ask(2, PUBLISH_STATE, &[]));
-    assert!(
-        !rig.stand.holds(),
-        "a publication from a manager ends standing"
-    );
-    assert!(rig.follower.applier().votes());
-    assert!(
-        !rig.ask(3, REQUEST_PRE_VOTE, &[]),
-        "the follower answers now"
-    );
-}
-
-#[test]
-fn a_join_without_a_vote_or_unreadable_is_refused() {
-    let mut rig = Rig::new("stand-join");
-    rig.fire();
-    rig.outs();
-    let request = JoinRequest {
-        parent: TaskId::EMPTY,
-        source: rig.j1.clone(),
-        minimum_term: TERM,
-        join: None,
-    };
-    let body = encode(MAX_MESSAGE_BYTES, |o| request.write(o)).unwrap();
-    assert!(rig.ask(1, JOIN, &body));
-    assert!(rig.ask(2, JOIN, b"\x01"));
-    assert!(rig.ask(3, REQUEST_PRE_VOTE, b"\x01"));
-    let outs = rig.outs();
-    let refusals: Vec<_> = outs
-        .iter()
-        .filter_map(|out| match out {
-            Out::Reply {
-                result: Err(rejection),
-                ..
-            } => Some((rejection.kind, rejection.message.clone())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(refusals.len(), 3);
-    assert_eq!(
-        refusals[0].1,
-        "this node stands for election and takes no joiner without a vote"
-    );
-    assert!(refusals[1].1.starts_with("failed to read the request: "));
-    assert_eq!(refusals[2].0, RejectionKind::IllegalState);
-    assert!(rig.stand.holds());
-}
-
-#[test]
-fn a_pre_vote_while_standing_is_answered_by_the_caretaker() {
-    let mut rig = Rig::new("stand-prevote");
-    rig.fire();
-    rig.outs();
-    let asked = oss_stock_coordination::wire::PreVoteRequest {
-        parent: TaskId::EMPTY,
-        source: rig.j1.clone(),
-        current_term: TERM,
-    };
-    let body = encode(MAX_MESSAGE_BYTES, |o| asked.write(o)).unwrap();
-    assert!(rig.ask(1, REQUEST_PRE_VOTE, &body));
-    let outs = rig.outs();
-    let Some(Out::Reply {
-        result: Ok(bytes), ..
-    }) = outs.first()
-    else {
-        panic!("an answer: {outs:?}");
-    };
-    let answer =
-        oss_stock_coordination::wire::decode(bytes, "a pre-vote answer", PreVoteResponse::read)
-            .unwrap();
-    assert_eq!(answer.current_term, TERM);
-    assert_eq!(answer.last_accepted_version, VERSION);
 }
 
 #[test]
@@ -356,13 +296,30 @@ fn a_publication_past_its_timeout_fails() {
     let local = rig.follower.local().clone();
     let j1 = rig.j1.clone();
     rig.ask(1, JOIN, &join_body(&j1, &local, TERM + 1));
-    rig.outs();
+    let publication = sent(&rig.outs(), PUBLISH_STATE)[0];
     let deadline = rig.stand.next_wake().expect("the publish timeout");
     assert_eq!(deadline, rig.now + super::PUBLISH_TIMEOUT);
     rig.now = deadline;
     rig.stand.tick(&mut rig.follower, rig.now);
     assert!(rig.stand.holds(), "a failed publication keeps the term");
+    assert!(rig.stand.next_wake().is_some(), "the timer runs again");
     assert_eq!(sent(&rig.outs(), COMMIT_STATE).len(), 0);
+    let late = encode(MAX_MESSAGE_BYTES, |o| {
+        PublishWithJoinResponse {
+            publish: PublishResponse {
+                term: TERM + 1,
+                version: VERSION + 1,
+            },
+            join: None,
+        }
+        .write(o)
+    })
+    .unwrap();
+    rig.answer(publication, late);
+    assert!(
+        sent(&rig.outs(), COMMIT_STATE).is_empty(),
+        "a late answer commits nothing"
+    );
 }
 
 #[test]
@@ -386,3 +343,50 @@ fn a_failed_write_while_standing_halts_the_member() {
         "a halted member stands no more"
     );
 }
+
+#[test]
+fn a_failed_write_on_a_join_answers_the_join() {
+    let mut rig = Rig::new("stand-join-halt");
+    rig.fire();
+    let pre = sent(&rig.outs(), REQUEST_PRE_VOTE)[0];
+    rig.answer(pre, pre_vote(TERM));
+    rig.outs();
+    // The win's publication cannot be written.
+    let dir = rig._dir.0.clone();
+    std::fs::remove_file(dir.join("manifest.st")).unwrap();
+    std::fs::create_dir(dir.join("manifest.st")).unwrap();
+    std::fs::write(dir.join("manifest.st").join("x"), b"x").unwrap();
+    let local = rig.follower.local().clone();
+    let j1 = rig.j1.clone();
+    assert!(rig.ask(7, JOIN, &join_body(&j1, &local, TERM + 1)));
+    let outs = rig.outs();
+    assert!(
+        matches!(
+            outs.first(),
+            Some(Out::Reply { request: RequestId(7), result: Err(r) })
+                if r.kind == RejectionKind::IllegalState && r.message.contains("manifest.st")
+        ),
+        "{outs:?}"
+    );
+    assert!(sent(&outs, PUBLISH_STATE).is_empty());
+    assert!(rig.follower.halted().is_some());
+}
+
+fn published_state(outs: &[Out]) -> oss_stock_cluster_state::ClusterState {
+    let body = outs
+        .iter()
+        .find_map(|out| match out {
+            Out::Send { action, body, .. } if *action == PUBLISH_STATE => Some(body.clone()),
+            _ => None,
+        })
+        .expect("a publication");
+    let (_, payload) = oss_stock_coordination::wire::read_state_payload(&body, 1 << 24).unwrap();
+    let publication = oss_stock_coordination::wire::Publication::from_payload(payload).unwrap();
+    assert!(publication.is_full());
+    let customs = oss_stock_cluster_state::customs::registry();
+    let ctx = oss_stock_cluster_state::WireCtx::new(WireVersion::SHELL, &customs).unwrap();
+    oss_stock_cluster_state::ClusterState::from_bytes(publication.state(), &ctx).unwrap()
+}
+
+#[path = "stand_route_tests.rs"]
+mod route;

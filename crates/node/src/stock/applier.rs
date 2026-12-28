@@ -23,6 +23,8 @@ pub(crate) struct StateApplier {
     placement_problem: Option<String>,
     /// The durable term and state of a cluster-manager-eligible member.
     voter: Option<super::manager::Voter>,
+    /// The voter is lent to the standing machine: nothing may be stored.
+    lent: bool,
 }
 
 impl StateApplier {
@@ -36,6 +38,7 @@ impl StateApplier {
             placement: super::placement::Placement::default(),
             placement_problem: None,
             voter: None,
+            lent: false,
         }
     }
 
@@ -54,12 +57,29 @@ impl StateApplier {
     /// Lends the voter's state to the standing machine; until it comes
     /// back nothing is stored here, so the follower must move no term.
     pub(crate) fn take_voter(&mut self) -> Option<super::manager::Voter> {
-        self.voter.take()
+        let voter = self.voter.take();
+        self.lent = voter.is_some();
+        voter
     }
 
     /// The voter's state, back from the standing machine.
     pub(crate) fn give_voter(&mut self, voter: super::manager::Voter) {
         self.voter = Some(voter);
+        self.lent = false;
+    }
+
+    /// A write while the voter is lent: the follower moved a term it does
+    /// not hold, which is refused rather than reported durable.
+    fn lent(&self) -> Result<(), Rejection> {
+        if self.lent {
+            return Err(Rejection {
+                kind: oss_stock_coordination::wire::RejectionKind::IllegalState,
+                // ALLOC: one message, a refused write.
+                message: "the term is held by this node's election; the follower stores nothing"
+                    .to_owned(),
+            });
+        }
+        Ok(())
     }
 
     /// The state this node published and committed as the manager: the
@@ -247,10 +267,12 @@ impl Applier for StateApplier {
     }
 
     fn store_term(&mut self, term: i64) -> Result<(), Rejection> {
+        self.lent()?;
         self.voter.as_mut().map_or(Ok(()), |v| v.store_term(term))
     }
 
     fn store_pending(&mut self) -> Result<(), Rejection> {
+        self.lent()?;
         match (self.voter.as_mut(), self.pending.as_ref()) {
             (Some(voter), Some(state)) => voter.store_state(state),
             _ => Ok(()),
@@ -258,6 +280,7 @@ impl Applier for StateApplier {
     }
 
     fn store_commit(&mut self, _term: i64, _version: i64) -> Result<(), Rejection> {
+        self.lent()?;
         self.voter
             .as_mut()
             .map_or(Ok(()), super::manager::Voter::store_commit)

@@ -12,6 +12,7 @@ use oss_stock_coordination::wire::{
 };
 use oss_stock_coordination::{CallId, Follower, Millis};
 use oss_stock_manager::caretaker::{Effect, Mode as Standing};
+use oss_stock_manager::election::ElectionScheduler;
 use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::{Output, TaskId};
 use oss_transport::version::WireVersion;
@@ -81,10 +82,6 @@ impl Stand {
                 }
             }
         }
-        let follows = matches!(
-            self.keeper.as_ref().map(Keeper::mode),
-            Some(Standing::Follower(_))
-        );
         if matches!(
             self.keeper.as_ref().map(Keeper::mode),
             Some(Standing::Leader)
@@ -92,12 +89,12 @@ impl Stand {
             // A leader stands no more: the timer stops, as the Java's does.
             self.next_election = None;
         }
-        if abdicated || follows {
-            self.hand_back(follower);
-        }
         if abdicated {
+            self.hand_back(follower);
             // The Java target needs its own election: no stand before the
             // longest election delay passed.
+            // A new candidacy draws its delays afresh, as the Java's does.
+            self.scheduler = ElectionScheduler::new(self.times);
             let hold = self.times.max.saturating_add(self.times.duration);
             self.next_election = Some(now.saturating_add(millis(hold)));
         }
@@ -112,10 +109,14 @@ impl Stand {
                 state
                     .write(&mut Output::new(&mut bytes, STATE_LIMIT), &ctx)
                     .map_err(|e| e.to_string())?;
+                // ALLOC: the flagged copy; the plain one goes before the
+                // deflated one is made.
                 let publication = Publication::full(&bytes);
+                drop(bytes);
                 encode(STATE_LIMIT, |o| {
                     write_state_payload(o, &TaskId::EMPTY, publication.payload())
                 })
+                .map(Arc::<[u8]>::from)
                 .map_err(|e| e.to_string())
             });
         match body {
@@ -123,12 +124,12 @@ impl Stand {
                 self.publish_deadline = Some(now.saturating_add(PUBLISH_TIMEOUT));
                 for node in to {
                     let call = self.call(Some(Purpose::Publish(node.clone())));
-                    // ALLOC: one copy of the publication a node.
+                    // One publication, shared by every addressee.
                     self.out.push_back(Out::Send {
                         call,
                         to: Box::new(node),
                         action: PUBLISH_STATE,
-                        body: body.clone(),
+                        body: Arc::clone(&body),
                     });
                 }
             }
@@ -168,7 +169,8 @@ impl Stand {
             call,
             to: Box::new(to),
             action,
-            body,
+            // ALLOC: one small message.
+            body: Arc::from(body),
         });
     }
 }

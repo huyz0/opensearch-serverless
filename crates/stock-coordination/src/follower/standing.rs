@@ -46,8 +46,11 @@ impl<A: Applier> Follower<A> {
     /// a candidate.
     pub fn resume(&mut self, term: i64, accepted: Accepted, last_join: Option<Join>) {
         self.state = CoordinationState::restored(term, accepted);
-        // A publish answer carries the vote only in the vote's own term.
-        self.last_join = last_join;
+        // A publish answer carries the vote only in the vote's own term;
+        // with no vote cast while standing, the follower's own stays.
+        if last_join.is_some() {
+            self.last_join = last_join;
+        }
         self.suspended = false;
     }
 

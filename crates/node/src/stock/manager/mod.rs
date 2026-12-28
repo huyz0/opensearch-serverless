@@ -7,12 +7,15 @@
 //!
 //! The member votes through the follower (`oss_stock_coordination`): the
 //! [`Voter`] makes each term and accepted state durable before the
-//! follower answers. It never stands for election itself.
+//! follower answers. When the follower finds no manager, the member
+//! stands for election ([`Stand`]): the term moves to the caretaker
+//! (`oss_stock_manager::caretaker`) until it handed the role to a Java
+//! node.
 
 mod files;
 mod stand;
 
-pub(crate) use stand::{CALLS, Out, Stand, random_long};
+pub(crate) use stand::{Out, Stand, owns, random_long};
 
 use std::path::{Path, PathBuf};
 

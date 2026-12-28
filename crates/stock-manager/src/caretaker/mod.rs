@@ -20,10 +20,10 @@
 //!   pass [`Caretaker::discovered`] every manager-eligible peer, in the
 //!   voting configuration or not.
 //! - Answer pre-votes through [`Caretaker::pre_vote_request`], follower
-//!   checks through [`Caretaker::follower_check`], and leader checks only
-//!   while [`Caretaker::mode`] is [`Mode::Leader`].
-//! - Answer a join request once [`Caretaker::join`] returns `Ok`, after
-//!   the Java's join validators (version, cluster UUID) passed.
+//!   checks through [`Caretaker::follower_check`] or a follower given the
+//!   term back, and leader checks only while it is [`Mode::Leader`].
+//! - Answer a join request once [`Caretaker::join`] returns `Ok`: as the
+//!   Java's candidate, it runs no join validator before it is elected.
 //! - Arm `cluster.publish.timeout` with each [`Effect::Publish`] and call
 //!   [`Caretaker::publication_failed`] when it fires before the commit.
 //! - Send each node's commit before its start-join: a commit of term `T`

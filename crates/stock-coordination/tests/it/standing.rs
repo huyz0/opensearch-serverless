@@ -165,3 +165,31 @@ fn discovery_names_the_peers_it_found() {
     let found: Vec<String> = f.found_peers().into_iter().map(|n| n.id).collect();
     assert_eq!(found, ["m1-id"]);
 }
+
+#[test]
+fn a_hand_back_with_no_vote_keeps_the_followers_own() {
+    let mut f = follower();
+    effects(&mut f);
+    let request = StartJoinRequest {
+        parent: TaskId::EMPTY,
+        source: node("m1", 1, true),
+        term: 2,
+    };
+    let body = encode(1 << 20, |o| request.write(o)).unwrap();
+    ask(&mut f, START_JOIN, &body).0.unwrap();
+    effects(&mut f);
+    f.suspend();
+    f.resume(2, accepted(1, 1), None);
+    let answer = ask(
+        &mut f,
+        PUBLISH_STATE,
+        &publish_body(&state(Some("m1"), 2, 3, "c")),
+    )
+    .0
+    .unwrap();
+    assert_eq!(
+        publish_join(&answer).map(|j| (j.term, j.target.id)),
+        Some((2, "m1-id".to_owned())),
+        "the vote for m1 still rides on the publish answer"
+    );
+}
