@@ -174,7 +174,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let client = Arc::new(Client::new(client_config, budget.clone()));
     // The bind names its port, so the node describes itself before binding.
     let me = config.local(config.bind);
-    let mut handlers = handlers::handlers(&events, QUEUED_BYTES);
+    let mut handlers = handlers::handlers(&events, QUEUED_BYTES, config.manager.is_some());
     let local = Arc::new(nodes::Local::new(
         me.clone(),
         &config.cluster,

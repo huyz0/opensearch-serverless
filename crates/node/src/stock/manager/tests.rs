@@ -305,3 +305,14 @@ fn one_process_holds_a_state_directory() {
     drop(held);
     DirFiles::open(&dir.0).unwrap();
 }
+
+#[test]
+fn only_an_eligible_member_takes_joins() {
+    let (events, _inbox) = std::sync::mpsc::sync_channel(1);
+    let join = oss_stock_coordination::actions::JOIN;
+    let eligible = super::super::handlers::handlers(&events, 1024, true);
+    let other = super::super::handlers::handlers(&events, 1024, false);
+    assert!(eligible.contains_key(join));
+    assert!(!other.contains_key(join));
+    assert_eq!(eligible.len(), other.len() + 1);
+}
