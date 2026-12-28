@@ -4,6 +4,10 @@
 // ARITH: test terms, versions and counters stay far below their types' bounds.
 #![allow(clippy::arithmetic_side_effects)]
 
+/// The caretaker: stand, publish, hand on, against Java-shaped voters.
+mod caretaker;
+/// A bus of one caretaker and Java-shaped voters.
+mod caretaker_sim;
 /// The persisted state on disk: restarts, incremental writes, damage.
 mod disk;
 /// The disk state under damage, limits and failing writes.

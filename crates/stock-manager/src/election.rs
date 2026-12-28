@@ -130,7 +130,10 @@ fn positive_at_most(random: u64, ceiling: u64) -> u64 {
     } else {
         signed.unsigned_abs()
     };
-    non_negative.checked_rem(ceiling).unwrap_or(0).saturating_add(1)
+    non_negative
+        .checked_rem(ceiling)
+        .unwrap_or(0)
+        .saturating_add(1)
 }
 
 #[cfg(test)]

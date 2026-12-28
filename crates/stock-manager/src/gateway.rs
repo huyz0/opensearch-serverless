@@ -33,7 +33,12 @@ pub fn state_not_recovered_block() -> ClusterBlock {
 
 /// Whether `state` holds a global block of `id`.
 pub fn has_global_block(state: &ClusterState, id: i32) -> bool {
-    state.blocks.global.as_slice().iter().any(|block| block.id == id)
+    state
+        .blocks
+        .global
+        .as_slice()
+        .iter()
+        .any(|block| block.id == id)
 }
 
 /// `state` with the global blocks of `id` removed.

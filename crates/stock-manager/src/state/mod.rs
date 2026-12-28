@@ -109,6 +109,11 @@ impl<P: PersistedState, S: ElectionStrategy> CoordinationState<P, S> {
         &self.persisted
     }
 
+    /// The election strategy.
+    pub fn strategy(&self) -> &S {
+        &self.strategy
+    }
+
     /// Gives the persisted state back, as a restart would find it.
     pub fn into_persisted(self) -> P {
         self.persisted
