@@ -300,3 +300,75 @@ fn an_applier_that_never_votes_stores_nothing() {
     applier.store_pending().unwrap();
     applier.store_commit(3, 1).unwrap();
 }
+
+#[test]
+fn a_halted_follower_ignores_every_later_event_and_never_wakes() {
+    use oss_stock_coordination::actions::{JOIN, REQUEST_PEERS};
+    use oss_stock_coordination::wire::PeersResponse;
+
+    let mut f = follower();
+    effects(&mut f);
+    let m1 = node("m1", 1, true);
+    f.connected(5, &m1.address, m1.clone());
+    let peers = sends(&effects(&mut f), REQUEST_PEERS);
+    assert_eq!(peers.len(), 1, "a peers request in flight");
+    f.applier_mut().fail_store = Some("full".into());
+    ask(&mut f, START_JOIN, &start_join(&node("m2", 2, true), 2))
+        .0
+        .unwrap_err();
+    assert_eq!(f.next_wake(), None, "no wake, so the host does not spin");
+    f.applier_mut().fail_store = None;
+    // Unhalted, this answer would move the term and send a join to m1.
+    let answer = PeersResponse {
+        cluster_manager: Some(m1.clone()),
+        known_peers: Vec::new(),
+        term: 3,
+    };
+    let body = encode(1 << 20, |o| answer.write(o)).unwrap();
+    f.answered(20, peers[0].0, Ok(&body));
+    let m3 = node("m3", 3, true);
+    f.connected(21, &m3.address, m3.clone());
+    f.connect_failed(22, &node("m4", 4, true).address);
+    f.disconnected(23, &m1);
+    let after = effects(&mut f);
+    assert!(sends(&after, JOIN).is_empty() && sends(&after, REQUEST_PEERS).is_empty());
+    assert!(after.is_empty(), "{after:?}");
+    assert_eq!(f.current_term(), 2, "in memory, never stored nor answered");
+    let (reply, _) = ask(&mut f, REQUEST_PRE_VOTE, &pre_vote(&m1, 2));
+    assert!(
+        reply
+            .unwrap_err()
+            .message
+            .starts_with("this node stopped coordinating")
+    );
+}
+
+#[test]
+fn a_follower_that_halts_follows_no_manager() {
+    let mut f = follower();
+    effects(&mut f);
+    ask(
+        &mut f,
+        PUBLISH_STATE,
+        &publish_body(&state(Some("m1"), 1, 1, "c")),
+    )
+    .0
+    .unwrap();
+    f.applier_mut().fail_store = Some("full".into());
+    let (reply, rest) = ask(&mut f, COMMIT_STATE, &commit(1, 1));
+    assert_eq!(reply.unwrap_err().message, "full");
+    assert_eq!(f.halted(), Some("full"));
+    assert_eq!(f.leader(), None);
+    assert_eq!(
+        rest,
+        [
+            Effect::Mode {
+                mode: oss_stock_coordination::Mode::Candidate,
+                leader: None,
+            },
+            Effect::Halted {
+                reason: "full".into(),
+            },
+        ]
+    );
+}

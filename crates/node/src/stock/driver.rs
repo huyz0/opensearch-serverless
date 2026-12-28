@@ -297,13 +297,14 @@ impl Run {
                     .filter(|state| state.version == version);
                 // ALLOC: one state UUID per applied state.
                 let uuid = applied.as_ref().map(|state| state.state_uuid.clone());
+                // A voter restarted with a state accepted before it holds
+                // no copy of it: nothing is applied, the view stays.
                 if let Some(state) = applied {
                     self.committed.applied(state);
+                    let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
+                    view.applied_version = Some(version);
+                    view.applied_uuid = uuid;
                 }
-                let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
-                view.applied_version = Some(version);
-                view.applied_uuid = uuid;
-                drop(view);
                 oss_obs::debug!(
                     "stock state applied",
                     version = version,

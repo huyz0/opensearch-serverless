@@ -125,9 +125,12 @@ pub enum Effect {
     },
     /// A term or a state could not be made durable
     /// ([`Applier::store_term`] and the like): the follower answers no
-    /// request after it and sends nothing more, so the managers drop this
-    /// node. The host reports `reason`; only a restart, which reads the
-    /// durable state again, brings the node back.
+    /// request after it, sends nothing more, ignores every later event and
+    /// has no next wake, so the managers drop this node; a follower first
+    /// reports [`Effect::Mode`] as a candidate. The term or state the
+    /// write was for may stand in memory, never answered. The host reports
+    /// `reason`; only a restart, which reads the durable state again,
+    /// brings the node back.
     Halted {
         /// The failed write.
         reason: String,
@@ -226,6 +229,9 @@ impl<A: Applier> Follower<A> {
     /// When [`Follower::tick`] next has work: a peer-finder round, a leader
     /// check, or a call's deadline.
     pub fn next_wake(&self) -> Option<Millis> {
+        if self.halted.is_some() {
+            return None;
+        }
         [
             self.peers.next_wake(),
             self.checker.next_wake(),
@@ -269,6 +275,9 @@ impl<A: Applier> Follower<A> {
     /// The host connected to `address` and the handshake named `node`.
     pub fn connected(&mut self, now: Millis, address: &TransportAddress, node: DiscoveryNode) {
         self.now = self.now.max(now);
+        if self.halted.is_some() {
+            return;
+        }
         let mut ctx = Ctx {
             now: self.now,
             local: &self.local,
@@ -281,6 +290,9 @@ impl<A: Applier> Follower<A> {
     /// The host could not connect to `address`.
     pub fn connect_failed(&mut self, now: Millis, address: &TransportAddress) {
         self.now = self.now.max(now);
+        if self.halted.is_some() {
+            return;
+        }
         self.peers.connect_failed(address);
     }
 
@@ -289,6 +301,9 @@ impl<A: Applier> Follower<A> {
     /// Java's `TransportService` fails their handlers.
     pub fn disconnected(&mut self, now: Millis, node: &DiscoveryNode) {
         self.now = self.now.max(now);
+        if self.halted.is_some() {
+            return;
+        }
         for call in self.out.calls_to(&node.ephemeral_id) {
             self.answered(now, call, Err(CallFailure::Disconnected));
         }
@@ -427,12 +442,20 @@ impl<A: Applier> Follower<A> {
         Ok(join)
     }
 
-    /// A durable write failed: answer nothing more. Returns the failure to
-    /// refuse the request that asked for the write.
+    /// A durable write failed: answer nothing more and follow no manager,
+    /// so the host applies its state with the no-cluster-manager block.
+    /// Returns the failure to refuse the request that asked for the write.
     fn halt(&mut self, failure: Rejection) -> Rejection {
         if self.halted.is_none() {
             // ALLOC: one message, once.
             self.halted = Some(failure.message.clone());
+            if self.mode == Some(Mode::Follower) {
+                self.out.push(Effect::Mode {
+                    mode: Mode::Candidate,
+                    leader: None,
+                });
+            }
+            self.mode = Some(Mode::Candidate);
             self.out.push(Effect::Halted {
                 reason: failure.message.clone(),
             });

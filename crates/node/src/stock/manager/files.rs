@@ -7,22 +7,50 @@ use std::path::{Path, PathBuf};
 
 use oss_stock_manager::{Files, PersistError};
 
-/// A directory of the node's own disk.
+/// A directory of the node's own disk, held by this process alone: two
+/// processes over one directory would be one voter voting twice.
 #[derive(Debug)]
 pub(crate) struct DirFiles {
     dir: PathBuf,
+    /// Locked for as long as this is open (the Java's `node.lock`).
+    _lock: File,
 }
 
+/// The lock file, never a state file.
+const LOCK: &str = "node.lock";
+
 impl DirFiles {
-    /// The files of `dir`, created if missing.
+    /// The files of `dir`, created if missing, locked until dropped.
     ///
     /// # Errors
     ///
-    /// The directory cannot be created.
+    /// The directory cannot be created or synced, or another process holds
+    /// its lock.
     pub(crate) fn open(dir: &Path) -> Result<Self, String> {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let shown = dir.display();
+        if !dir.is_dir() {
+            fs::create_dir_all(dir).map_err(|e| format!("{shown}: {e}"))?;
+            if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+                File::open(parent)
+                    .and_then(|parent| parent.sync_all())
+                    .map_err(|e| format!("{shown}: syncing its parent: {e}"))?;
+            }
+        }
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(LOCK))
+            .map_err(|e| format!("{shown}: {e}"))?;
+        lock.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => {
+                format!("{shown} is held by another process: one node keeps one state")
+            }
+            fs::TryLockError::Error(e) => format!("{shown}: locking {LOCK}: {e}"),
+        })?;
         Ok(Self {
             dir: dir.to_path_buf(),
+            _lock: lock,
         })
     }
 }
@@ -74,12 +102,14 @@ impl Files for DirFiles {
     fn write_durable(&mut self, name: &str, bytes: &[u8]) -> Result<(), PersistError> {
         // ALLOC: one path per write.
         let temporary = self.dir.join(format!("{name}{TEMPORARY}"));
-        let mut file = File::create(&temporary).map_err(|e| failed("writing", name, &e))?;
-        file.write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| failed("writing", name, &e))?;
-        drop(file);
-        fs::rename(&temporary, self.dir.join(name)).map_err(|e| failed("renaming", name, &e))?;
+        let written = File::create(&temporary).and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        });
+        if let Err(e) = written.and_then(|()| fs::rename(&temporary, self.dir.join(name))) {
+            fs::remove_file(&temporary).ok();
+            return Err(failed("writing", name, &e));
+        }
         File::open(&self.dir)
             .and_then(|dir| dir.sync_all())
             .map_err(|e| failed("syncing the directory after", name, &e))

@@ -16,6 +16,9 @@ impl<A: Applier> Follower<A> {
     /// to a call already timed out is ignored.
     pub fn answered(&mut self, now: Millis, call: CallId, result: Result<&[u8], CallFailure>) {
         self.now = self.now.max(now);
+        if self.halted.is_some() {
+            return;
+        }
         let Some(purpose) = self.out.answered(call) else {
             return;
         };

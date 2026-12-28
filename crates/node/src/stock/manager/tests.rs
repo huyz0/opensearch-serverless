@@ -92,7 +92,7 @@ fn files_land_whole_and_reads_are_bounded() {
     names.sort();
     assert_eq!(
         names,
-        ["index-a-1-1.st", "manifest.st"],
+        ["index-a-1-1.st", "manifest.st", "node.lock"],
         "no temporary left"
     );
     let over = files.read("manifest.st", 5).unwrap_err();
@@ -103,7 +103,9 @@ fn files_land_whole_and_reads_are_bounded() {
     files.remove("index-a-1-1.st").unwrap();
     files.remove("index-a-1-1.st").unwrap();
     // LIST: a local directory, in a test.
-    assert_eq!(files.list().unwrap(), ["manifest.st"]);
+    let mut names = files.list().unwrap();
+    names.sort();
+    assert_eq!(names, ["manifest.st", "node.lock"]);
 }
 
 #[test]
@@ -114,9 +116,13 @@ fn file_errors_name_the_file() {
     std::fs::write(dir.0.join("manifest.st").join("x"), b"x").unwrap();
     let refused = files.write_durable("manifest.st", b"x").unwrap_err();
     assert!(
-        refused.message.starts_with("renaming manifest.st: "),
+        refused.message.starts_with("writing manifest.st: "),
         "{}",
         refused.message
+    );
+    assert!(
+        !dir.0.join("manifest.st.tmp").exists(),
+        "the temporary is removed"
     );
     assert!(
         files
@@ -285,4 +291,17 @@ fn a_member_that_does_not_vote_stores_nothing() {
     applier.store_term(9).unwrap();
     applier.store_pending().unwrap();
     applier.store_commit(9, 1).unwrap();
+}
+
+#[test]
+fn one_process_holds_a_state_directory() {
+    let dir = Scratch::new("lock");
+    let held = DirFiles::open(&dir.0).unwrap();
+    let refused = DirFiles::open(&dir.0).unwrap_err();
+    assert!(
+        refused.ends_with("is held by another process: one node keeps one state"),
+        "{refused}"
+    );
+    drop(held);
+    DirFiles::open(&dir.0).unwrap();
 }

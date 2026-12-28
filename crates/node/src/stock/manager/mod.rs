@@ -93,6 +93,12 @@ impl Eligible {
             new_id,
         )
         .map_err(|e| format!("the cluster-manager state in {}: {e}", self.dir.display()))?;
+        let kept = state.last_accepted();
+        oss_obs::debug!(
+            "stock cluster-manager state read",
+            cluster_uuid = kept.metadata.cluster_uuid.as_str(),
+            committed = kept.metadata.cluster_uuid_committed
+        );
         Ok(Voter { state })
     }
 }
@@ -171,8 +177,11 @@ impl Voter {
     }
 
     /// The last accepted state's rule fields, as the follower restores
-    /// them. Whether it was committed is not kept; only the cluster UUID's
-    /// commit matters to a follower's rules.
+    /// them. Whether it was committed is not kept: no rule of the
+    /// follower's reads it, only the cluster UUID's commit. The version is
+    /// the state's, which the Java's `getVersionOrMetadataVersion` also
+    /// gives at every term but the Zen1 one, which a 3.10.0 cluster never
+    /// publishes in.
     pub(crate) fn accepted(&self) -> Accepted {
         let state = self.state.last_accepted();
         Accepted {
