@@ -183,40 +183,40 @@ fn a_sweep_of_tenants_costs_the_same_requests_each() {
             Some(admin),
             &headers,
         )
-        .status
     };
-    assert_eq!(
-        send(
-            "PUT",
-            "/.kibana",
-            &[],
-            Some(r#"{"mappings":{"properties":{"a":{"type":"integer"}}}}"#)
-        ),
-        200
+    // A refusal names its reason in the body: keep it in the message.
+    let said = |reply: &support::Reply| {
+        format!("{} {}", reply.status, String::from_utf8_lossy(&reply.body))
+    };
+    let made = send(
+        "PUT",
+        "/.kibana",
+        &[],
+        Some(r#"{"mappings":{"properties":{"a":{"type":"integer"}}}}"#),
     );
+    assert_eq!(made.status, 200, "{}", said(&made));
     let on = r#"{"persistent":{"serverless.security.multitenancy.enabled":true}}"#;
-    assert_eq!(send("PUT", "/_cluster/settings", &[], Some(on)), 200);
+    let set = send("PUT", "/_cluster/settings", &[], Some(on));
+    assert_eq!(set.status, 200, "{}", said(&set));
     let total = |server: &S3Server| counts(server).iter().sum::<u64>();
     let mut firsts: Vec<(usize, u64)> = Vec::new();
     for i in 0..tenants {
         let name = format!("t{i}");
-        assert!(matches!(
-            send(
-                "PUT",
-                &format!("/_plugins/_security/api/tenants/{name}"),
-                &[],
-                Some("{}")
-            ),
-            200 | 201
-        ));
+        let made = send(
+            "PUT",
+            &format!("/_plugins/_security/api/tenants/{name}"),
+            &[],
+            Some("{}"),
+        );
+        assert!(matches!(made.status, 200 | 201), "{name}: {}", said(&made));
         let before = total(&server);
-        let status = send(
+        let wrote = send(
             "PUT",
             "/.kibana/_doc/1",
             &[name.as_str()],
             Some(r#"{"a":1}"#),
         );
-        assert_eq!(status, 201, "{name}");
+        assert_eq!(wrote.status, 201, "{name}: {}", said(&wrote));
         if i % (tenants / 8).max(1) == 0 || i + 1 == tenants {
             firsts.push((i, total(&server) - before));
         }
@@ -226,7 +226,8 @@ fn a_sweep_of_tenants_costs_the_same_requests_each() {
     for i in [0, tenants / 2, tenants - 1] {
         let name = format!("t{i}");
         let before = total(&server);
-        assert_eq!(send("GET", "/.kibana/_doc/1", &[name.as_str()], None), 200);
+        let read = send("GET", "/.kibana/_doc/1", &[name.as_str()], None);
+        assert_eq!(read.status, 200, "{name}: {}", said(&read));
         warm.push((i, total(&server) - before));
     }
     eprintln!("warm read requests by tenant ordinal: {warm:?}");
@@ -249,9 +250,13 @@ fn a_sweep_of_tenants_costs_the_same_requests_each() {
                 };
                 let headers: &[&str] = if tenant { &[name.as_str()] } else { &[] };
                 let started = std::time::Instant::now();
-                let status = send(method, &path, headers, body);
+                let reply = send(method, &path, headers, body);
                 micros.push(started.elapsed().as_micros());
-                assert!(status < 300, "{method} {path} {status} round {round}");
+                assert!(
+                    reply.status < 300,
+                    "{method} {path} round {round}: {}",
+                    said(&reply)
+                );
             }
         }
         micros.sort_unstable();
