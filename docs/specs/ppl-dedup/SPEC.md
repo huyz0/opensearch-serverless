@@ -10,8 +10,8 @@
 
 ## Acceptance criteria
 
-- AC-1: `ppl-dedup` gives stock's rows and schema over the recorded documents (`crates/query/tests/recorded_ppl.rs`, no longer on its `LATER` list).
-- AC-2: the body is `size` 0 with a `composite` of one `terms` source (`missing_bucket` false) and a `top_hits` of size 1 named `dedup`, asking `_source` only for the other columns; it holds no `script` key (`crates/query/tests/ppl_dedup.rs`).
+- AC-1: `ppl-dedup` gives stock's rows and schema over the recorded documents (`crates/query/tests/it/recorded_ppl.rs`, no longer on its `LATER` list).
+- AC-2: the body is `size` 0 with a `composite` of one `terms` source (`missing_bucket` false) and a `top_hits` of size 1 named `dedup`, asking `_source` only for the other columns; it holds no `script` key (`crates/query/tests/it/ppl_dedup.rs`).
 - AC-3: a count (`dedup 2 f`), several fields, options (`keepempty=true`), and a `where`, `sort` or `stats` after it are a 400 and no search runs.
 - AC-4: over a built index through the node, `dedup tag | fields tag, n` returns one row per tag carrying the first document's `n`.
 

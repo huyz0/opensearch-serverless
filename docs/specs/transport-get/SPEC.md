@@ -17,7 +17,7 @@ R7 cluster-wide reads: a `GET /{index}/_doc/{id}` that names a shard another nod
 
 ## Test plan
 
-`crates/transport/tests/wire/read.rs`: byte layouts written out from the Java source (the empty task id is the empty string; the optional string is a presence byte), and round trips with every shorter cut refused. Not recorded from a build of the Java classes (no jars here), so the layout is provisional until `ForwardingRecordings.java` records it.
+`crates/transport/tests/it/wire/read.rs`: byte layouts written out from the Java source (the empty task id is the empty string; the optional string is a presence byte), and round trips with every shorter cut refused. Not recorded from a build of the Java classes (no jars here), so the layout is provisional until `ForwardingRecordings.java` records it.
 
 ## S3 request budget
 

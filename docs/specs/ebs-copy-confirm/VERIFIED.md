@@ -3,10 +3,10 @@
 Sub-parts 2a, 2b-i and 2b-ii-a.
 
 - AC-1: `a_split_commit_fits_its_peer_calls_and_round_trips`, `bad_requests_are_refused_written_or_read`, `each_answer_round_trips_and_unknown_ones_are_refused` in crates/transport/src/actions/copy_confirm.rs
-- AC-2: `ac2_each_live_holder_counts_once_and_nothing_else_counts` in crates/cluster/tests/copies.rs
-- AC-3: `ac3_copies_must_span_the_rules_zones` in crates/cluster/tests/copies.rs
-- AC-4: `ac4_the_holders_asked_cover_the_zones_first_then_follow_the_ranking`, `ac4_the_holders_asked_never_pass_the_bound_and_meet_a_rule_the_fleet_can` in crates/cluster/tests/copies.rs
-- AC-5: `ac5_a_rule_out_of_bounds_is_refused` in crates/cluster/tests/copies.rs
+- AC-2: `ac2_each_live_holder_counts_once_and_nothing_else_counts` in crates/cluster/tests/it/copies.rs
+- AC-3: `ac3_copies_must_span_the_rules_zones` in crates/cluster/tests/it/copies.rs
+- AC-4: `ac4_the_holders_asked_cover_the_zones_first_then_follow_the_ranking`, `ac4_the_holders_asked_never_pass_the_bound_and_meet_a_rule_the_fleet_can` in crates/cluster/tests/it/copies.rs
+- AC-5: `ac5_a_rule_out_of_bounds_is_refused` in crates/cluster/tests/it/copies.rs
 - AC-6: `ac6_a_confirmation_comes_after_every_file_is_copied_and_the_shard_recorded` in crates/node/src/copy_confirm/tests.rs
 - AC-7: `ac7_a_draining_or_invalid_holder_or_a_failed_copy_is_refused` in crates/node/src/copy_confirm/tests.rs
 - AC-8: `ac8_a_holder_whose_record_another_process_owns_confirms_nothing` in crates/node/src/copy_confirm/tests.rs
@@ -19,13 +19,13 @@ Sub-parts 2a, 2b-i and 2b-ii-a.
 - AC-18: `ac18_a_later_generation_lets_superseded_files_go_and_stale_requests_copy_nothing` in crates/node/src/local_copy/tests/held.rs
 - AC-20: `ac20_pins_and_their_files_survive_a_restart`, `ac20_a_release_and_a_release_held_survive_a_restart`, `ac20_each_change_is_fsynced_before_its_copies_and_a_failed_fsync_stops_confirming` in crates/node/src/local_copy/tests/pin_restart.rs
 - AC-21: `ac21_a_torn_append_is_cut_and_foreign_files_are_removed`, `ac21_a_log_that_cannot_be_written_changes_nothing_and_a_lost_one_is_rewritten`, `ac21_a_key_past_the_log_bounds_is_refused_and_pins_nothing` in crates/node/src/local_copy/tests/pin_restart.rs; `ac21_every_op_and_the_shard_round_trip`, `ac21_a_short_or_corrupt_frame_and_a_bad_payload_are_refused`, `ac21_each_shard_has_its_own_log_name`, `ac21_a_frame_past_its_bounds_is_refused_and_appends_nothing` in crates/node/src/local_copy/pin_log/tests.rs
-- AC-22: `ac22_a_growing_log_is_rewritten_and_replays_the_same`, `ac22_a_set_of_more_runs_than_a_frame_holds_replays_whole`, `ac22_replay_reproduces_the_live_pins_over_random_histories` in crates/node/src/local_copy/tests/pin_restart.rs; `ac15_the_published_commit_a_holder_confirmed_stays_pinned` (its restart step) in crates/cluster/tests/pins.rs
+- AC-22: `ac22_a_growing_log_is_rewritten_and_replays_the_same`, `ac22_a_set_of_more_runs_than_a_frame_holds_replays_whole`, `ac22_replay_reproduces_the_live_pins_over_random_histories` in crates/node/src/local_copy/tests/pin_restart.rs; `ac15_the_published_commit_a_holder_confirmed_stays_pinned` (its restart step) in crates/cluster/tests/it/pins.rs
 - AC-23: `copy_confirmations_are_off_by_default_and_need_local_copies` in crates/node/src/boot/config/local_copy.rs; `the_lane_is_added_only_with_the_switch_on` in crates/node/src/boot/copy_confirm.rs; `off_by_default_a_confirmation_is_refused_off`, `on_the_holder_confirms_and_a_duplicate_process_leaves_it_owning_its_record` in crates/node/tests/ebs_copy_confirm_boot.rs
-- AC-24: `a_full_lane_refuses_its_actions_and_the_shared_workers_still_serve`, `an_action_in_two_lanes_or_an_empty_lane_is_refused_at_bind` in crates/transport/tests/wire/lanes.rs
+- AC-24: `a_full_lane_refuses_its_actions_and_the_shared_workers_still_serve`, `an_action_in_two_lanes_or_an_empty_lane_is_refused_at_bind` in crates/transport/tests/it/wire/lanes.rs
 - AC-19: `ac19_one_copy_of_an_extent_runs_at_a_time`, `ac19_a_copy_whose_commit_was_superseded_meanwhile_is_not_confirmed_nor_kept` in crates/node/src/local_copy/tests/held.rs
-- AC-13: `ac13_a_commit_stays_pinned_until_a_later_generation_proves_it_superseded`, `ac13_a_deposed_writer_that_still_publishes_keeps_its_commit_pinned`, `ac13_writers_over_one_generation_are_capped_and_a_publish_frees_them`, `ac13_what_a_request_pins_again_is_not_released` in crates/cluster/tests/pins.rs
-- AC-14: `ac14_stale_requests_and_broken_chains_add_nothing` in crates/cluster/tests/pins.rs
-- AC-15: `ac15_the_published_commit_a_holder_confirmed_stays_pinned` in crates/cluster/tests/pins.rs
+- AC-13: `ac13_a_commit_stays_pinned_until_a_later_generation_proves_it_superseded`, `ac13_a_deposed_writer_that_still_publishes_keeps_its_commit_pinned`, `ac13_writers_over_one_generation_are_capped_and_a_publish_frees_them`, `ac13_what_a_request_pins_again_is_not_released` in crates/cluster/tests/it/pins.rs
+- AC-14: `ac14_stale_requests_and_broken_chains_add_nothing` in crates/cluster/tests/it/pins.rs
+- AC-15: `ac15_the_published_commit_a_holder_confirmed_stays_pinned` in crates/cluster/tests/it/pins.rs
 - AC-25: `the_gate_is_asked_over_the_generation_each_swap_is_over`, `a_lost_swap_asks_again_over_the_generation_the_retry_is_over` in crates/writer/tests/it/publish_gate.rs; `scripts/check-register-swaps.py`
 - AC-26: `a_short_commit_leaves_the_register_and_is_swapped_by_the_next_try_with_no_upload`, `a_short_commit_keeps_a_handed_over_adoption`, `a_short_commit_keeps_a_commit_adopted_from_the_log`, `a_short_first_publish_keeps_the_generation_it_read`, `a_staging_publish_is_not_gated_and_a_short_flush_keeps_its_commit` in crates/writer/tests/it/publish_gate.rs
 - AC-27: `a_stale_answer_forgets_the_generation_and_the_next_publish_reads_the_register`, `a_stale_flush_forgets_the_generation`, `a_stale_answer_over_a_commit_adopted_from_the_log_loses_the_adoption`, `a_refusal_never_publishes_whatever_the_register_does` in crates/writer/tests/it/publish_gate.rs
@@ -35,7 +35,7 @@ Sub-parts 2a, 2b-i and 2b-ii-a.
 - AC-31: `ac31_a_refusing_holder_is_replaced_and_cools_down`, `ac31_a_fleet_that_cannot_meet_the_rule_is_not_ready`, `ac31_a_short_backs_the_shard_off_doubling_and_enough_resets_it`, `ac31_the_ranking_widens_when_its_cut_spans_too_few_zones` in crates/node/src/copy_gate/tests.rs; `ac31_a_rule_the_writer_meets_alone_asks_nobody_and_is_enough` in crates/node/src/copy_gate/tests/increments.rs
 - AC-32: `ac32_a_holder_that_confirmed_gets_increments`, `ac32_need_whole_and_a_restarted_holder_get_the_whole_list`, `ac32_plan_and_the_remembered_bound`, `ac32_a_holder_that_lost_its_set_at_the_same_key_gets_the_whole_list`, `ac32_a_holder_that_confirmed_only_some_parts_is_not_remembered` in crates/node/src/copy_gate/tests/increments.rs
 - AC-33: `ac33_observe_asks_and_counts_and_publishes_anyway`, `ac33_calls_in_flight_are_bounded_and_a_late_slot_is_busy`, `ac33_a_holder_skipped_for_want_of_a_slot_does_not_cool_down` in crates/node/src/copy_gate/tests.rs
-- AC-34: `the_copy_gate_is_off_by_default_and_checks_its_rule` in crates/node/src/boot/config/copy_gate.rs; `ac34_a_writer_with_no_zone_spans_one_zone_and_no_more` in crates/cluster/tests/copies.rs
+- AC-34: `the_copy_gate_is_off_by_default_and_checks_its_rule` in crates/node/src/boot/config/copy_gate.rs; `ac34_a_writer_with_no_zone_spans_one_zone_and_no_more` in crates/cluster/tests/it/copies.rs
 - AC-35: `a_lone_writer_publishes_only_when_the_rule_needs_no_other_copy_or_it_observes` in crates/node/tests/ebs_publish_after_copies_boot.rs
 - AC-37: `a_restarted_holder_records_exactly_what_its_disk_holds` in crates/node/tests/ebs_copy_confirm_boot.rs
 - AC-36: `ac36_nothing_publishes_before_the_gates_and_readiness_follows_the_fleet` in crates/node/src/writer/publishing/copy_gates_tests.rs

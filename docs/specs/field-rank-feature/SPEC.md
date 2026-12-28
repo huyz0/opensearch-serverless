@@ -19,7 +19,7 @@ Query DSL breadth against the Java shell, which ships the `mapper-extras` module
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/doc/tests/rank_feature.rs`; AC-3 and AC-4 by `crates/search/src/dsl/queries/rank_feature_tests.rs`. Each red before its code: the field type was refused as not supported, and the query too.
+AC-1 and AC-2 by `crates/doc/tests/it/rank_feature.rs`; AC-3 and AC-4 by `crates/search/src/dsl/queries/rank_feature_tests.rs`. Each red before its code: the field type was refused as not supported, and the query too.
 
 ## S3 request budget
 

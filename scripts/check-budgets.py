@@ -69,20 +69,28 @@ def rows(text, problems):
 
 
 def target_problem(path):
-    """Why `path` is not compiled into a test binary, or None."""
+    """Why `path` is not compiled into a test binary, or None.
+
+    A test target is `tests/<name>.rs` or `tests/<dir>/main.rs`; a file below
+    a target's directory is compiled when each module on the way down is
+    declared by its parent (`mod x;` in main.rs, x/mod.rs or x.rs).
+    """
     crate, rest = path.split("/tests/", 1)
     parts = rest.split("/")
     if len(parts) == 1:
         return None
-    if len(parts) == 2:
-        if parts[1] == "main.rs":
-            return None
-        main = f"{crate}/tests/{parts[0]}/main.rs"
-        stem = parts[1][:-3]
-        if (ROOT / main).is_file() and re.search(rf"^\s*(pub(\(crate\))?\s+)?mod\s+{stem}\s*;", read(main), re.M):
-            return None
-        return f"{path} is declared by no test target ({main} has no `mod {stem};`)"
-    return f"{path} is nested too deep to be a test target this check can follow"
+    if parts[-1] in ("main.rs", "mod.rs"):
+        parts = parts[:-1]
+    else:
+        parts[-1] = parts[-1][:-3]
+    base = f"{crate}/tests/{parts[0]}"
+    parent = f"{base}/main.rs"
+    for depth, stem in enumerate(parts[1:], start=1):
+        if not (ROOT / parent).is_file() or not re.search(rf"^\s*(pub(\(crate\))?\s+)?mod\s+{stem}\s*;", read(parent), re.M):
+            return f"{path} is declared by no test target ({parent} has no `mod {stem};`)"
+        here = f"{base}/{'/'.join(parts[1:depth + 1])}"
+        parent = f"{here}/mod.rs" if (ROOT / f"{here}/mod.rs").is_file() else f"{here}.rs"
+    return None
 
 
 def gate_problem(source, name, key):

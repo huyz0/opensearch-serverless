@@ -160,11 +160,11 @@ Sub-part 2a; later sub-parts add theirs here.
 
 - AC-1: unit tests in `crates/transport/src/actions/copy_confirm.rs`.
 - AC-30 to AC-33: unit tests in `crates/node/src/copy_gate/tests.rs` (AC-32 in `tests/increments.rs`) over hand-built leases and a scripted link that records every request.
-- AC-34: `crates/node/src/boot/config/copy_gate.rs` unit test and `crates/cluster/tests/copies.rs`. AC-35: a booted node over the fs store in `crates/node/tests/ebs_publish_after_copies_boot.rs`. AC-36: `crates/node/src/writer/publishing/copy_gates_tests.rs` over the emulator. AC-37: `crates/node/tests/ebs_copy_confirm_boot.rs` over the fs store.
+- AC-34: `crates/node/src/boot/config/copy_gate.rs` unit test and `crates/cluster/tests/it/copies.rs`. AC-35: a booted node over the fs store in `crates/node/tests/ebs_publish_after_copies_boot.rs`. AC-36: `crates/node/src/writer/publishing/copy_gates_tests.rs` over the emulator. AC-37: `crates/node/tests/ebs_copy_confirm_boot.rs` over the fs store.
 - AC-25 to AC-29: `crates/writer/tests/it/publish_gate.rs` over the emulator and a scripted gate, counting requests; AC-25's one swap site by `scripts/check-register-swaps.py`.
-- AC-2 to AC-5: `crates/cluster/tests/copies.rs` over hand-built leases.
-- AC-13 to AC-15: `crates/cluster/tests/pins.rs`, AC-15 a proptest.
-- AC-23: `crates/node/src/boot/config/local_copy.rs` and `boot/copy_confirm.rs` unit tests; a booted node over the fs store in `crates/node/tests/ebs_copy_confirm_boot.rs`. AC-24: `crates/transport/tests/wire/lanes.rs` over loopback.
+- AC-2 to AC-5: `crates/cluster/tests/it/copies.rs` over hand-built leases.
+- AC-13 to AC-15: `crates/cluster/tests/it/pins.rs`, AC-15 a proptest.
+- AC-23: `crates/node/src/boot/config/local_copy.rs` and `boot/copy_confirm.rs` unit tests; a booted node over the fs store in `crates/node/tests/ebs_copy_confirm_boot.rs`. AC-24: `crates/transport/tests/it/wire/lanes.rs` over loopback.
 - AC-20 to AC-22: `crates/node/src/local_copy/tests/pin_restart.rs` over the emulator and a temp directory, restarting the copies on it; the codec in `local_copy/pin_log/tests.rs`; AC-22's snapshot in AC-15's proptest.
 - AC-16 to AC-19: `crates/node/src/local_copy/tests/held.rs` over the emulator and a temp directory, counting requests; the held names' bound in `local_copy/named.rs`'s unit tests.
 - AC-6 to AC-12: unit tests in `crates/node/src/copy_confirm/tests.rs` and `tests/batch.rs` over a fake copier and a `MemState` that counts swaps and owner reads and can hold, fail or panic a swap and fail owner reads.

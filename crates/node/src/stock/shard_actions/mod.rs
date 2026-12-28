@@ -21,7 +21,7 @@
 pub(crate) mod aggs;
 mod aggs_tree;
 mod block;
-mod broadcast;
+pub(crate) mod broadcast;
 mod close;
 pub(crate) mod cluster_growth;
 mod contexts;

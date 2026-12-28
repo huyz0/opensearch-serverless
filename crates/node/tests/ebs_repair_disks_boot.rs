@@ -140,23 +140,17 @@ fn pending(root: &Path) -> Vec<String> {
     entries.into_iter().map(|e| e.node_id).collect()
 }
 
-/// Removes every segment blob of index `index` from the store at `root`.
-fn drop_segment_blobs(root: &Path, index: &str) -> usize {
-    let mut dropped = 0;
-    for shard in std::fs::read_dir(root.join("segments")).unwrap().flatten() {
-        let name = shard.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(&format!("{index}#")) {
-            continue;
-        }
-        for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
-            // Term directories hold the blobs; the commit register is a file.
-            if entry.file_type().unwrap().is_dir() {
-                dropped += std::fs::read_dir(entry.path()).unwrap().count();
-                std::fs::remove_dir_all(entry.path()).unwrap();
-            }
+/// Removes every segment blob of `index` from the store at `root`, keeping
+/// its registers and the lock files a live node may hold. A gated `ebs`
+/// publish uploads none, so there may be none: only a commit published
+/// before the writer's copy gate was installed is uploaded.
+fn drop_segment_blobs(root: &Path, index: &str) {
+    for blob in support::segment_objects(root, index) {
+        match std::fs::remove_file(&blob) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{blob}: {e}"),
+            _ => {}
         }
     }
-    dropped
 }
 
 // docs/specs/ebs-accept AC-7 (EA-v-b)
@@ -253,10 +247,7 @@ fn ebs_fleet(fleet: usize) -> Fleet {
         nodes.iter().flatten().map(stats).collect::<Vec<_>>()
     );
     let (writer, holder) = (writer.expect("a writer"), holder.expect("a holder"));
-    assert!(
-        drop_segment_blobs(&root, "kept") > 0,
-        "segment blobs in the bucket"
-    );
+    drop_segment_blobs(&root, "kept");
     Fleet {
         dir,
         root,

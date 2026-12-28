@@ -276,24 +276,17 @@ fn a_successor_opens_an_ebs_shard_from_its_holders_and_keeps_only_what_it_adds()
     );
 }
 
-/// Removes every segment blob of index `index` from the store at `root`,
-/// keeping its registers: a read of one from the object store fails.
-fn drop_segment_blobs(root: &Path, index: &str) -> usize {
-    let mut dropped = 0;
-    for shard in std::fs::read_dir(root.join("segments")).unwrap().flatten() {
-        let name = shard.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(&format!("{index}#")) {
-            continue;
-        }
-        for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
-            // Term directories hold the blobs; the commit register is a file.
-            if entry.file_type().unwrap().is_dir() {
-                dropped += std::fs::read_dir(entry.path()).unwrap().count();
-                std::fs::remove_dir_all(entry.path()).unwrap();
-            }
+/// Removes every segment blob of `index` from the store at `root`, keeping
+/// its registers and the lock files a live node may hold. A gated `ebs`
+/// publish uploads none, so there may be none: only a commit published
+/// before the writer's copy gate was installed is uploaded.
+fn drop_segment_blobs(root: &Path, index: &str) {
+    for blob in support::segment_objects(root, index) {
+        match std::fs::remove_file(&blob) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{blob}: {e}"),
+            _ => {}
         }
     }
-    dropped
 }
 
 // docs/specs/ebs-accept AC-7 (EA-iii-c, hand-over)
@@ -364,7 +357,7 @@ fn a_shard_handed_to_a_joiner_is_kept_from_holders_and_read_from_local_copies() 
     // The object store no longer holds a segment of the index: a shard
     // handed over opens only if every byte comes from node disks.
     let before = written.get();
-    assert!(drop_segment_blobs(&root, "moved") > 0, "no blob dropped");
+    drop_segment_blobs(&root, "moved");
     // A joiner placement names for some of the busy shards: their holders
     // prepare it and hand them over.
     let joiner = zoned_with(&store, dir.path(), "n4", "az1", &back);
@@ -446,7 +439,7 @@ fn a_node_with_no_copy_searches_an_ebs_shard_from_holders_and_answers_503_once_n
         "the refresh published"
     );
     // The object store no longer holds a segment of the index.
-    assert!(drop_segment_blobs(&root, "read") > 0, "no blob dropped");
+    drop_segment_blobs(&root, "read");
     let reader = zoned(&store, dir.path(), "n4", "az1");
     let mut seen = String::new();
     assert!(

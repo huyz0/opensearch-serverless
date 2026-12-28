@@ -9,10 +9,12 @@ use oss_transport::actions::read::GetRequest;
 use oss_transport::actions::write::{BulkOperation, BulkRequest};
 use oss_writer::index::{DEFERRED_MARK, GROWTH_MARK};
 
+use super::super::committed::Committed;
 use super::super::data_plane::{Assigned, Engine, NoBucket, test_state};
 use super::super::placement::UUID;
 use super::super::shard_actions::Copy;
-use super::shards::{CLOSED_LATER, RECOVERY_LATER, REPLICA_LATER};
+use super::recovery::{Recoveries, StartCall};
+use super::shards::{CLOSED_LATER, NOT_RECOVERED, RECOVERY_LATER};
 use super::{Split, StockShards};
 use crate::writer::GrowthGate;
 
@@ -27,11 +29,35 @@ impl GrowthGate for Holds {
     }
 }
 
+/// Recoveries no test of this file starts.
+pub(super) fn idle_recoveries() -> Arc<Recoveries> {
+    Arc::new(Recoveries::new(
+        Arc::new(Committed::default()),
+        "rust-1".into(),
+        Arc::new(NoStart),
+    ))
+}
+
+/// A start request no primary answers.
+pub(super) struct NoStart;
+
+impl StartCall for NoStart {
+    fn start(
+        &self,
+        _: &oss_transport::node::DiscoveryNode,
+        _: &oss_stock_wire::recovery::StartRecoveryRequest,
+        _: &dyn Fn() -> bool,
+    ) -> Result<(), oss_transport::client::CallError> {
+        Err(oss_transport::client::CallError::Refused)
+    }
+}
+
 fn shards(root: &TempDir) -> StockShards {
     StockShards::new(
         root.path().join("stock"),
         "rust-1".into(),
         Arc::new(Holds(true)),
+        idle_recoveries(),
     )
 }
 
@@ -217,7 +243,7 @@ fn replicas_and_other_recoveries_are_failed_by_name() {
     let engine = shards(&root);
     assert_eq!(
         engine.open(&state(), &assigned(false, "peer recovery", "r0")),
-        Err(REPLICA_LATER.to_owned())
+        Err(NOT_RECOVERED.to_owned())
     );
     assert_eq!(
         engine.open(&state(), &assigned(true, "snapshot recovery", "a0")),
@@ -290,6 +316,7 @@ fn a_new_field_waits_for_the_cluster_mapping() {
         root.path().join("stock"),
         "rust-1".into(),
         Arc::new(Holds(false)),
+        idle_recoveries(),
     );
     engine
         .open(&state(), &assigned(true, "new shard recovery", "a0"))

@@ -46,69 +46,13 @@ oss-testkit = { workspace = true }
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "=1.1.4", default-features = false, features = ["fs", "std"] }
 
-[[test]]
-name = "emulator"
-required-features = ["emulator"]
-
 # Its own binary: the counting allocator is process-wide.
 [[test]]
 name = "fs_streaming_peak"
 
-[[test]]
-name = "shared"
-required-features = ["emulator"]
-
-[[test]]
-name = "hedge_get_rustfs"
-required-features = ["emulator"]
-
-[[test]]
-name = "rounds"
-required-features = ["emulator"]
-
-[[test]]
-name = "registers"
-required-features = ["emulator"]
-
-[[test]]
-name = "state_conformance"
-required-features = ["emulator", "conformance"]
-
-[[test]]
-name = "state_shaped"
-required-features = ["emulator"]
-
-[[test]]
-name = "state_watch"
-required-features = ["emulator"]
-
-[[test]]
-name = "state_list_values"
-required-features = ["emulator"]
-
-[[test]]
-name = "state_conformance_faults"
-required-features = ["conformance"]
-
-[[test]]
-name = "shard_copy"
-required-features = ["emulator"]
-
-[[test]]
-name = "shard_copy_faults"
-required-features = ["emulator"]
-
-[[test]]
-name = "shard_copy_extents"
-required-features = ["emulator"]
-
 # Its own binary: the counting allocator is process-wide.
 [[test]]
 name = "shard_copy_peak"
-required-features = ["emulator"]
-
-[[test]]
-name = "s3"
 required-features = ["emulator"]
 
 # Its own binary: the counting allocator is process-wide.

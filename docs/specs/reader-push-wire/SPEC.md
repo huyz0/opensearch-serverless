@@ -20,7 +20,7 @@ Not changed, by design and listed: the handlers that receive these (the reader's
 
 ## Test plan
 
-`crates/transport/tests/wire/push.rs` over `fixtures/transport/push.txt`, recorded from the shell's classes by `PushRecordings.java`.
+`crates/transport/tests/it/wire/push.rs` over `fixtures/transport/push.txt`, recorded from the shell's classes by `PushRecordings.java`.
 
 ## S3 request budget
 

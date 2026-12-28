@@ -109,7 +109,7 @@ The checks run at index time and when a stored query is verified.
 - Tests by part:
   - A: `crates/search/src/percolate_analyze/tests*.rs`.
   - B: `crates/search/src/percolate_candidates_tests.rs`, `percolate_duel_tests.rs` and, with part C, `crates/node/tests/percolate.rs`.
-  - C: `crates/doc/tests/percolator.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/src/writer/percolator_check_tests.rs`.
+  - C: `crates/doc/tests/it/percolator.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/src/writer/percolator_check_tests.rs`.
   - D: `percolator_check_tests.rs` and `crates/node/tests/percolator.rs`.
 - Each test fails first. Planted faults:
   - disjunction msm summed over all clauses;

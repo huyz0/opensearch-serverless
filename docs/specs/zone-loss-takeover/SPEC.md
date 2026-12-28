@@ -176,7 +176,7 @@ Blocker (5) of the Z13 decision, its AC-4 and AC-5 part: `crates/node/src/boot/h
 - A paused observer back suspects every node it watches; its peers clear them, and when they too say silent, its held copies look lapsed and the one store read finds them renewed (`NotMissed`): no verdict.
 - A peer the dead notice never reached: the verdict takes the node off the members index, and the peer drops it at its next refresh.
 
-Found: the cap is worked out from the observer's view after the verdicts it already took, so at exactly 150 nodes it falls from 3 to 2 after the first verdicts (the test uses 160). Tested elsewhere: a lost revoke swap re-reads and decides on what is there (`crates/cluster/tests/leases/revoke.rs`), and a revoked live node renews at its next tick (`crates/cluster/tests/leases/nudge.rs`, with the 5 s tick in `crates/node/src/boot/renew.rs`). Left of blocker (5): AC-2 self-fencing, not built; the cap of three tries per verdict is not tested on its own.
+Found: the cap is worked out from the observer's view after the verdicts it already took, so at exactly 150 nodes it falls from 3 to 2 after the first verdicts (the test uses 160). Tested elsewhere: a lost revoke swap re-reads and decides on what is there (`crates/cluster/tests/it/leases/revoke.rs`), and a revoked live node renews at its next tick (`crates/cluster/tests/it/leases/nudge.rs`, with the 5 s tick in `crates/node/src/boot/renew.rs`). Left of blocker (5): AC-2 self-fencing, not built; the cap of three tries per verdict is not tested on its own.
 
 ## Z17. A node stops holding its lease before a verdict can take it (decided 2026-12-15)
 

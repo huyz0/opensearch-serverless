@@ -140,13 +140,14 @@ impl Jobs {
         )
     }
 
-    /// Sends `body` as `action` to `to`.
+    /// Sends `body` as `action` to `to`; a publication's body is shared by
+    /// every addressee.
     pub(crate) fn send(
         &self,
         call: CallId,
         to: DiscoveryNode,
         action: &'static str,
-        body: Vec<u8>,
+        body: impl AsRef<[u8]> + Send + 'static,
     ) -> Option<Event> {
         let refused = Event::Answered {
             call,
@@ -178,7 +179,7 @@ impl Jobs {
                         CALL_TIMEOUT
                     }),
                 };
-                match client.call(&peer, call_spec, |out| out.bytes(&body)) {
+                match client.call(&peer, call_spec, |out| out.bytes(body.as_ref())) {
                     Ok(answer) => Event::Answered {
                         call,
                         result: Ok(answer.message().to_vec()),

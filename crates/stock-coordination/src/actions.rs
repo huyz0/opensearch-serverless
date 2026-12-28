@@ -25,10 +25,11 @@ pub const FOLLOWER_CHECK: &str = "internal:coordination/fault_detection/follower
 /// `LeaderChecker.LEADER_CHECK_ACTION_NAME`.
 pub const LEADER_CHECK: &str = "internal:coordination/fault_detection/leader_check";
 /// `PreVoteCollector.REQUEST_PRE_VOTE_ACTION_NAME`: sent only to
-/// cluster-manager-eligible nodes; not answered.
+/// cluster-manager-eligible nodes.
 pub const REQUEST_PRE_VOTE: &str = "internal:cluster/request_pre_vote";
 
-/// The actions a follower answers: the host registers exactly these.
+/// The actions a follower answers: the host registers these, and [`JOIN`]
+/// on a cluster-manager-eligible node, which stands for election.
 pub const ANSWERED: [&str; 9] = [
     REQUEST_PEERS,
     VALIDATE_JOIN,

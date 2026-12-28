@@ -10,8 +10,8 @@
 
 ## Acceptance criteria
 
-- AC-1: `ppl-grok` gives stock's rows and schema (`crates/query/tests/recorded_ppl.rs`, `ppl-grok` leaves `LATER`).
-- AC-2: an alias-less piece adds no column, several pieces add their columns in order, and a non-matching row gives empty strings (`crates/query/tests/ppl_grok.rs`).
+- AC-1: `ppl-grok` gives stock's rows and schema (`crates/query/tests/it/recorded_ppl.rs`, `ppl-grok` leaves `LATER`).
+- AC-2: an alias-less piece adds no column, several pieces add their columns in order, and a non-matching row gives empty strings (`crates/query/tests/it/ppl_grok.rs`).
 - AC-3: an unknown name and an unclosed `%{` are a 400 and no search runs.
 
 ## S3 request budget

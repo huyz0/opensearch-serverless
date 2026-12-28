@@ -295,9 +295,18 @@ fn leader_checks_unknown_actions_and_unreadable_requests_are_refused() {
             .contains("rejecting leader check from [r2]")
     );
     let (reply, _) = ask(&mut f, "internal:cluster/coordination/join", &[]);
+    let rejection = reply.unwrap_err();
+    assert_eq!(
+        (rejection.kind, rejection.message.as_str()),
+        (
+            RejectionKind::CoordinationState,
+            "join target is a follower"
+        )
+    );
+    let (reply, _) = ask(&mut f, "internal:cluster/unknown", &[]);
     assert_eq!(
         reply.unwrap_err().message,
-        "no handler for action [internal:cluster/coordination/join]"
+        "no handler for action [internal:cluster/unknown]"
     );
     let (reply, _) = ask(&mut f, FOLLOWER_CHECK, &[1, 2]);
     let rejection = reply.unwrap_err();

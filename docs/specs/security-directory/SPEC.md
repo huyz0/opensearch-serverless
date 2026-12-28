@@ -39,7 +39,7 @@ In a moved tenants set the administrator's tenant lists (`authinfo`, account) na
 
 ## Test plan
 
-`crates/meta/tests/descriptors/directory.rs` over the emulator with exact request counts; `crates/format/src/directory.rs` unit tests.
+`crates/meta/tests/it/descriptors/directory.rs` over the emulator with exact request counts; `crates/format/src/directory.rs` unit tests.
 
 ## S3 request budget
 

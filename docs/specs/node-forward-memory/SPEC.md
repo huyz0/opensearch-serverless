@@ -26,7 +26,7 @@ No setting: nothing is slower and no byte on the wire changes (principles: no do
 
 ## Test plan
 
-`crates/node/tests/forward_peak.rs` (own binary: the counting allocator is process-wide) for AC-2; `crates/transport/tests/wire/forwarding.rs` for AC-1 and AC-4; the existing role tests for AC-3.
+`crates/node/tests/forward_peak.rs` (own binary: the counting allocator is process-wide) for AC-2; `crates/transport/tests/it/wire/forwarding.rs` for AC-1 and AC-4; the existing role tests for AC-3.
 
 ## S3 request budget
 

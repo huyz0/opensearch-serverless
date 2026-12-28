@@ -10,10 +10,10 @@ use super::{Eligible, follower};
 use crate::boot::persisted::node_settings::{Inputs, NodeSettings};
 
 /// A directory removed when dropped.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         Self(std::env::temp_dir().join(format!("stock-manager-{tag}-{}-{n}", std::process::id())))
@@ -37,7 +37,7 @@ fn settings(args: &[String]) -> Result<NodeSettings, String> {
     })
 }
 
-fn member(dir: &Scratch) -> MemberConfig {
+pub(super) fn member(dir: &Scratch) -> MemberConfig {
     let settings = settings(&[
         "cluster.name=prod".into(),
         "discovery.seed_hosts=java-1".into(),
@@ -304,4 +304,15 @@ fn one_process_holds_a_state_directory() {
     );
     drop(held);
     DirFiles::open(&dir.0).unwrap();
+}
+
+#[test]
+fn only_an_eligible_member_takes_joins() {
+    let (events, _inbox) = std::sync::mpsc::sync_channel(1);
+    let join = oss_stock_coordination::actions::JOIN;
+    let eligible = super::super::handlers::handlers(&events, 1024, true);
+    let other = super::super::handlers::handlers(&events, 1024, false);
+    assert!(eligible.contains_key(join));
+    assert!(!other.contains_key(join));
+    assert_eq!(eligible.len(), other.len() + 1);
 }

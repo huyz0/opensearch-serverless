@@ -12,7 +12,7 @@ A computed name cannot yet be used by a later `sort` or `stats`: those would nee
 
 ## Acceptance criteria
 
-- AC-1: `ppl-eval` gives stock's rows and schema over the recorded documents (`crates/query/tests/recorded_ppl.rs`, no longer on its `LATER` list).
+- AC-1: `ppl-eval` gives stock's rows and schema over the recorded documents (`crates/query/tests/it/recorded_ppl.rs`, no longer on its `LATER` list).
 - AC-2: an `eval` adds only the fields its expression reads to the search body's `_source`, and the body is the plain select's apart from that (compared body for body, no `script` key).
 - AC-3: with no `fields`, the columns are every field then each computed column in order; a repeated name keeps the last expression; a computed column shadows nothing in the mapping unless it reuses a field's name, in which case the later `fields` item is the computed one.
 - AC-4: a computed name used in `sort` or `stats` is a 400 and no search runs.

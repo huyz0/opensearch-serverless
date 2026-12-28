@@ -25,7 +25,7 @@ The fast ingest path leaves an `ip` field to the complete path, as it does a `ge
 
 ## Test plan
 
-`crates/doc/tests/ip.rs` (AC-1 to AC-4) and `crates/doc/src/ip_tests.rs` (AC-5).
+`crates/doc/tests/it/ip.rs` (AC-1 to AC-4) and `crates/doc/src/ip_tests.rs` (AC-5).
 
 ## S3 request budget
 

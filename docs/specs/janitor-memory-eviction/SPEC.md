@@ -21,7 +21,7 @@ A shard whose index was deleted is no longer held once the role lets it go, so i
 
 ## Tests
 
-`crates/janitor/tests/gc_scope.rs` (AC-1, AC-2) and `crates/node/tests/roles/writer_janitor.rs` (AC-3, AC-4).
+`crates/janitor/tests/it/gc_scope.rs` (AC-1, AC-2) and `crates/node/tests/roles/writer_janitor.rs` (AC-3, AC-4).
 
 ## S3 request budget
 

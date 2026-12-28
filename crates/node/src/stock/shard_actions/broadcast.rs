@@ -27,6 +27,12 @@ use super::{Shards, refuse};
 pub(super) const REFRESH_SHARD: &str = "indices:admin/refresh[s]";
 /// `FlushAction.NAME` + `[s]`: `TransportShardFlushAction`'s hop.
 pub(super) const FLUSH_SHARD: &str = "indices:admin/flush[s]";
+/// `TransportShardRefreshAction`'s replica phase, which a stock replica
+/// held here takes.
+pub(crate) const REFRESH_REPLICA: &str = "indices:admin/refresh[s][r]";
+/// `TransportShardFlushAction`'s replica phase, which a stock replica held
+/// here takes.
+pub(crate) const FLUSH_REPLICA: &str = "indices:admin/flush[s][r]";
 
 /// More values than either of `IndicesOptions`' enums has.
 const ENUM_SET_MAX: i32 = 16;

@@ -33,7 +33,7 @@ Not here: the REST handlers, the node wiring.
 
 ## Tests
 
-`crates/meta/tests/descriptors/point_in_time_capture.rs` over every backend; unit tests in `crates/meta/src/pit/capture.rs`.
+`crates/meta/tests/it/descriptors/point_in_time_capture.rs` over every backend; unit tests in `crates/meta/src/pit/capture.rs`.
 
 ## S3 request budget
 

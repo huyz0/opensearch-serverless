@@ -88,6 +88,7 @@ impl Engine for Split {
 
     fn tidy(&self) {
         self.marked.tidy();
+        self.stock.tidy();
     }
 
     fn closes_at_once(&self) -> usize {

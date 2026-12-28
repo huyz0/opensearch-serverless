@@ -78,7 +78,7 @@ The writer's fence that reads stripes, `onChanged` and the routing cache.
 ## Test plan
 
 - AC-1: `crates/format/tests/change_stripes.rs` against `fixtures/change-stripes/`, which is written by `Stripes.java` running the Java's `State` code.
-- AC-2 to AC-4: `crates/meta/tests/descriptors/changes.rs` over the three backends, with exact meter counts. A store wrapper conflicts or fails chosen requests.
+- AC-2 to AC-4: `crates/meta/tests/it/descriptors/changes.rs` over the three backends, with exact meter counts. A store wrapper conflicts or fails chosen requests.
 - Planted defects, each seen failing:
   - trimming pending entries along with applied ones;
   - a `Deleted` bump that does not finish the pending entry;
