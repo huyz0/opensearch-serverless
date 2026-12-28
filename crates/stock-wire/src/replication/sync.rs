@@ -9,7 +9,7 @@
 //! `action/resync/ResyncReplicationRequest.java`, `ResyncReplicationResponse.java`
 //! and `action/support/replication/ReplicationResponse.java` at 3.10.0. The
 //! primary (`[p]`) and replica (`[r]`) phases wrap each request in
-//! [`Concrete`](crate::bulk::Concrete).
+//! [`Concrete`].
 
 use oss_transport::stream::{Input, Output};
 
