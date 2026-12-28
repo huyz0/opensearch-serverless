@@ -1,14 +1,14 @@
 //! A shard applying a predecessor's records: their own identities kept,
 //! stale ones ignored, unsequenced ones numbered after what is held.
 
+use crate::ops::Op;
+use crate::ops::Replay;
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::ByteBuffersDirectory;
-use oss_format::WalRecord;
-use oss_writer::index::ReplayWal;
-use oss_writer::index::{Expect, NO_OPS_PERFORMED, Refused, Shard};
-use oss_writer::mapping::Mapping;
+use oss_doc::mapping::Mapping;
+use oss_shard_engine::{Expect, NO_OPS_PERFORMED, Refused, Shard};
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
@@ -23,8 +23,8 @@ fn shard(dir: &ByteBuffersDirectory) -> Shard<'_> {
     Shard::new(dir, w, mapping, 5, Box::new(|| 0)).expect("shard")
 }
 
-fn index(id: &str, n: i64, seq: i64, term: i64, version: i64) -> WalRecord<'static> {
-    WalRecord::index(id.to_owned(), format!("{{\"n\":{n}}}"), seq, term, version)
+fn index(id: &str, n: i64, seq: i64, term: i64, version: i64) -> Op {
+    Op::index(id.to_owned(), format!("{{\"n\":{n}}}"), seq, term, version)
 }
 
 fn create(s: &mut Shard<'_>, id: &str) -> Result<(), Refused> {
@@ -58,7 +58,7 @@ fn a_replayed_delete_leaves_a_tombstone_a_create_may_pass() {
     let dir = ByteBuffersDirectory::new();
     let mut s = shard(&dir);
     s.replay(&index("a", 1, 0, 2, 1)).expect("index");
-    s.replay(&WalRecord::deletion("a".to_owned(), 1, 2, 2))
+    s.replay(&Op::deletion("a".to_owned(), 1, 2, 2))
         .expect("delete");
     assert_eq!(s.max_seq_no(), 1);
     create(&mut s, "a").expect("a is deleted: a create goes ahead");
@@ -71,7 +71,7 @@ fn a_stale_record_changes_nothing_and_an_unsequenced_one_takes_the_next_number()
     s.replay(&index("a", 1, 3, 2, 1)).expect("first");
     // Older than what `a` holds: ignored, even though it deletes.
     assert!(
-        !s.replay(&WalRecord::deletion("a".to_owned(), 2, 2, 9))
+        !s.replay(&Op::deletion("a".to_owned(), 2, 2, 9))
             .expect("stale"),
         "reported as not applied"
     );
@@ -80,7 +80,7 @@ fn a_stale_record_changes_nothing_and_an_unsequenced_one_takes_the_next_number()
         "a is still live"
     );
     assert_eq!(s.max_seq_no(), 3, "a refusal takes no number");
-    s.replay(&WalRecord::index_unsequenced(
+    s.replay(&Op::index_unsequenced(
         "c".to_owned(),
         r#"{"n":9}"#.to_owned(),
     ))
@@ -114,7 +114,7 @@ fn a_replayed_delete_removes_the_document_a_segment_holds() {
     let mut s = shard(&dir);
     s.replay(&index("a", 1, 0, 2, 1)).expect("index");
     s.refresh().expect("commits");
-    s.replay(&WalRecord::deletion("a".to_owned(), 1, 2, 2))
+    s.replay(&Op::deletion("a".to_owned(), 1, 2, 2))
         .expect("delete");
     s.refresh().expect("commits");
     // Only segments know `a` now, and the delete soft-deleted its document.
@@ -140,7 +140,7 @@ fn replayed_updates_and_deletes_leave_one_live_document_an_id_and_none_after_a_d
     s.replay(&index("a", 2, 2, 2, 2)).expect("update");
     s.refresh().expect("commits");
     assert_eq!(live_docs(&dir), 2, "the update replaced a's document");
-    s.replay(&WalRecord::deletion("b".to_owned(), 3, 2, 2))
+    s.replay(&Op::deletion("b".to_owned(), 3, 2, 2))
         .expect("delete");
     s.refresh().expect("commits");
     assert_eq!(live_docs(&dir), 1, "the delete removed b's");
@@ -155,7 +155,7 @@ fn repeatedly_replaying_older_records_cannot_undo_an_expired_delete() {
     engine.refresh().unwrap();
     assert!(
         engine
-            .replay(&WalRecord::deletion("a".to_owned(), 1, 2, 2))
+            .replay(&Op::deletion("a".to_owned(), 1, 2, 2))
             .unwrap()
     );
     assert!(!engine.replay(&older).unwrap());

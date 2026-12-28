@@ -9,9 +9,9 @@
 Part 1, extraction (no behaviour change):
 
 - New crate `oss-shard-engine` (`crates/shard-engine`, family `core`, layer 3) holds what is today `oss_writer::index`: `Shard`, `VersionMap`, `plan`, `VersionType`, `scan_live`, the merge, flush, growth and partition gates, k-NN mode, percolation, and `Shard::apply_recovered`, which applies one recovered operation given as plain fields (`Recovered`: id, source, deletion, sequence number, term, version, routing).
-- Layers 3 and up shift by one (`oss-reader`, `oss-writer`, `oss-janitor`, `oss-replication`, `oss-ml`, `oss-stock-engine` to 4, `oss-coordinator` to 5, `oss-node` to 6, `oss-compat` to 7) so a core crate fits between `oss-doc` and its users.
+- Layers 3 and up shift by one (`oss-reader`, `oss-writer`, `oss-janitor`, `oss-replication`, `oss-stock-engine` to 4, `oss-coordinator` to 5, `oss-node` to 6, `oss-compat` to 7) so a core crate fits between `oss-doc` and its users.
 - `oss-writer` keeps only the bucket-format parts: the pruning digest (`oss_format::PruningDigest`, `GeoRange`) and replay of a `WalRecord`, both as an extension trait over the moved `Shard`, and re-exports the crate as `oss_writer::index`, so every caller compiles unchanged except for one `use` of the extension trait.
-- Commit ids today come from `oss_meta::new_id`; the core crate takes a `fn() -> String` id source instead.
+- Commit ids today come from `oss_meta::new_id`; the core crate has its own copy of that `randomBase64UUID` (`ids.rs`), since `oss-meta` is serverless.
 
 Part 2, the stock engine:
 

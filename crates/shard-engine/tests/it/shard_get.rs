@@ -1,14 +1,15 @@
 //! docs/specs/node-doc-read-routes: a shard's realtime get.
 
-use oss_writer::index::ReplayWal;
+use crate::ops::Op;
+use crate::ops::Replay;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::{Expect, Shard};
-use oss_writer::mapping::Mapping;
+use oss_doc::mapping::Mapping;
+use oss_shard_engine::{Expect, Shard};
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
@@ -149,7 +150,7 @@ fn a_routed_document_returns_its_routing_and_one_indexed_without_clears_it() {
 fn a_replayed_record_keeps_its_routing() {
     let dir = ByteBuffersDirectory::new();
     let mut s = shard(&dir, &Arc::new(AtomicU64::new(0)));
-    let record = oss_format::WalRecord::index("a".to_owned(), r#"{"n":1}"#.to_owned(), 0, 3, 1)
+    let record = Op::index("a".to_owned(), r#"{"n":1}"#.to_owned(), 0, 3, 1)
         .with_routing(Some("r1"))
         .expect("routing");
     assert!(s.replay(&record).expect("replays"));

@@ -35,34 +35,6 @@ pub struct Recovered<'a> {
 }
 
 impl Recovered<'_> {
-    fn id(&self) -> &str {
-        self.id
-    }
-
-    fn source(&self) -> &str {
-        self.source
-    }
-
-    fn is_deletion(&self) -> bool {
-        self.deletion
-    }
-
-    fn seq_no(&self) -> i64 {
-        self.seq_no
-    }
-
-    fn primary_term(&self) -> i64 {
-        self.primary_term
-    }
-
-    fn version(&self) -> i64 {
-        self.version
-    }
-
-    fn routing(&self) -> Option<&str> {
-        self.routing
-    }
-
     fn has_sequence_identity(&self) -> bool {
         self.seq_no != UNASSIGNED_SEQ_NO && self.primary_term != UNASSIGNED_PRIMARY_TERM
     }
@@ -81,7 +53,7 @@ impl Shard<'_> {
     ///
     /// The document or the mapping refusing it, or the engine failing.
     pub fn apply_recovered(&mut self, record: &Recovered<'_>) -> Result<bool, Refused> {
-        let id = record.id();
+        let id = record.id;
         let key = uid(id).map_err(Refused::Mapping)?;
         let sequenced = record.has_sequence_identity();
         let current = if sequenced {
@@ -92,28 +64,28 @@ impl Shard<'_> {
         } else {
             self.current(id, &key)?
         };
-        if sequenced && current.is_some_and(|c| c.seq_no >= record.seq_no()) {
+        if sequenced && current.is_some_and(|c| c.seq_no >= record.seq_no) {
             // Stale or already held: only the high-water mark may move.
-            self.max_seq_no = self.max_seq_no.max(record.seq_no());
+            self.max_seq_no = self.max_seq_no.max(record.seq_no);
             return Ok(false);
         }
         let seq_no = if sequenced {
-            record.seq_no()
+            record.seq_no
         } else {
             self.max_seq_no.saturating_add(1)
         };
         let primary_term = if sequenced {
-            record.primary_term()
+            record.primary_term
         } else {
             self.primary_term
         };
         let version = if sequenced {
-            record.version()
+            record.version
         } else {
             current.map_or(1, |c| c.version.saturating_add(1))
         };
         let live = current.is_some_and(|c| !c.deleted);
-        if record.is_deletion() {
+        if record.deletion {
             if live {
                 self.indexer
                     .soft_deletes(&mut self.writer)
@@ -139,8 +111,8 @@ impl Shard<'_> {
             }
             .map_err(|e| Self::engine(&e))?;
         } else {
-            let source = record.source().as_bytes();
-            let routing = record.routing();
+            let source = record.source.as_bytes();
+            let routing = record.routing;
             let fast = if routing.is_some() {
                 None
             } else {
@@ -222,7 +194,7 @@ impl Shard<'_> {
                 version,
                 seq_no,
                 term: primary_term,
-                deleted: record.is_deletion(),
+                deleted: record.deletion,
             },
             now,
         );

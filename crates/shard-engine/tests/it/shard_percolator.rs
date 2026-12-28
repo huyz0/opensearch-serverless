@@ -4,17 +4,17 @@
 //! log never fails, whatever the replaying node holds: it indexes what the
 //! analyzer extracts, or `failed` when there is no analyzer or it refuses.
 
-use oss_writer::index::ReplayWal;
+use crate::ops::Replay;
 use std::sync::Arc;
 
+use crate::ops::Op;
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::ByteBuffersDirectory;
-use oss_format::WalRecord;
-use oss_writer::document::{Extracted, PercolatorAnalyzer};
-use oss_writer::index::{Expect, Refused, Shard};
-use oss_writer::mapping::{Mapping, MappingError};
+use oss_doc::document::{Extracted, PercolatorAnalyzer};
+use oss_doc::mapping::{Mapping, MappingError};
+use oss_shard_engine::{Expect, Refused, Shard};
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
@@ -91,7 +91,7 @@ fn a_live_write_is_checked_or_refused_without_an_analyzer() {
 
 #[test]
 fn a_replay_indexes_the_logged_value_unchecked_on_any_node() {
-    let record = WalRecord::index("1".to_owned(), DOC.to_owned(), 0, 1, 1);
+    let record = Op::index("1".to_owned(), DOC.to_owned(), 0, 1, 1);
     let dir = ByteBuffersDirectory::new();
     let mut bare = shard(&dir);
     assert!(bare.replay(&record).expect("replays without an analyzer"));
