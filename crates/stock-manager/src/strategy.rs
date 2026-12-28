@@ -20,7 +20,8 @@ pub struct LocalTerms {
     pub accepted_version: i64,
 }
 
-/// An election strategy: the stock rule plus an extra constraint.
+/// An election strategy: a constraint added to the stock quorum rule,
+/// which [`is_election_quorum`] applies.
 pub trait ElectionStrategy {
     /// `satisfiesAdditionalQuorumConstraints`, asked only once the votes
     /// are a quorum of both configurations.
@@ -32,26 +33,27 @@ pub trait ElectionStrategy {
         last_accepted: &Set<String>,
         votes: &VoteCollection,
     ) -> bool;
+}
 
-    /// `isElectionQuorum`.
-    fn is_election_quorum(
-        &self,
-        local: &DiscoveryNode,
-        terms: LocalTerms,
-        last_committed: &Set<String>,
-        last_accepted: &Set<String>,
-        votes: &VoteCollection,
-    ) -> bool {
-        votes.is_quorum(last_committed)
-            && votes.is_quorum(last_accepted)
-            && self.satisfies_additional_constraints(
-                local,
-                terms,
-                last_committed,
-                last_accepted,
-                votes,
-            )
-    }
+/// `ElectionStrategy.isElectionQuorum`, final in the Java: a strategy can
+/// only add a constraint to the quorum of both configurations.
+pub fn is_election_quorum(
+    strategy: &impl ElectionStrategy,
+    local: &DiscoveryNode,
+    terms: LocalTerms,
+    last_committed: &Set<String>,
+    last_accepted: &Set<String>,
+    votes: &VoteCollection,
+) -> bool {
+    votes.is_quorum(last_committed)
+        && votes.is_quorum(last_accepted)
+        && strategy.satisfies_additional_constraints(
+            local,
+            terms,
+            last_committed,
+            last_accepted,
+            votes,
+        )
 }
 
 /// `ElectionStrategy.DEFAULT_INSTANCE`: no further constraint.

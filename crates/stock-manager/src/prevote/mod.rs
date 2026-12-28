@@ -18,17 +18,23 @@ use std::net::IpAddr;
 use oss_transport::node::{DiscoveryNode, TransportAddress};
 
 use crate::state::{term_of, version_or_metadata_version};
-use crate::strategy::{ElectionStrategy, LocalTerms};
+use crate::strategy::{ElectionStrategy, LocalTerms, is_election_quorum};
 use crate::voting::VoteCollection;
 
-/// The answering side of `PreVoteCollector`.
-#[derive(Debug, Clone, Default)]
+/// The answering side of `PreVoteCollector`. It exists only once the
+/// node knows its response (the Java asserts it is set before a request).
+#[derive(Debug, Clone)]
 pub struct PreVoteAnswerer {
     leader: Option<DiscoveryNode>,
     response: PreVoteResponse,
 }
 
 impl PreVoteAnswerer {
+    /// An answerer giving `response`, following `leader` if any.
+    pub fn new(response: PreVoteResponse, leader: Option<DiscoveryNode>) -> Self {
+        Self { leader, response }
+    }
+
     /// `update`: the response to give and the known leader, if any.
     pub fn update(&mut self, response: PreVoteResponse, leader: Option<DiscoveryNode>) {
         self.response = response;
@@ -60,8 +66,9 @@ impl PreVoteAnswerer {
     }
 }
 
-/// `DiscoveryNode.toString`. Attributes print in the node's order; the
-/// Java prints its hash map's, the same for one attribute.
+/// `DiscoveryNode.toString`. Attributes print in the node's order, those
+/// under a remote-store prefix left out as the Java does; the Java prints
+/// its hash map's order, the same for one attribute.
 pub fn node_text(node: &DiscoveryNode) -> String {
     let mut text = String::new();
     if !node.name.is_empty() {
@@ -84,15 +91,20 @@ pub fn node_text(node: &DiscoveryNode) -> String {
         text.push_str(&format!("{{{}}}", roles.concat()));
     }
     if !node.attributes.is_empty() {
+        // ALLOC: one string per attribute of one node, for a message.
         let pairs: Vec<String> = node
             .attributes
             .iter()
+            .filter(|(k, _)| !REMOTE_STORE_PREFIXES.iter().any(|p| k.starts_with(p)))
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         text.push_str(&format!("{{{}}}", pairs.join(", ")));
     }
     text
 }
+
+/// `RemoteStoreNodeAttribute.REMOTE_STORE_NODE_ATTRIBUTE_KEY_PREFIX`.
+const REMOTE_STORE_PREFIXES: [&str; 2] = ["remote_store", "remote_publication"];
 
 /// `TransportAddress.toString`: `NetworkAddress.format` of the IP and port.
 fn address_text(address: &TransportAddress) -> String {
@@ -126,24 +138,23 @@ pub struct PreVotingRound {
     accepted_version: i64,
     last_committed: Set<String>,
     last_accepted: Set<String>,
-    own: PreVoteResponse,
+    current_term: i64,
     received: Vec<(DiscoveryNode, PreVoteResponse)>,
     election_started: bool,
     closed: bool,
 }
 
 impl PreVotingRound {
-    /// A round for `local` over its last accepted `state`, with `own` the
-    /// response this node itself would give. The request to broadcast is
-    /// [`Self::request`].
-    pub fn new(local: DiscoveryNode, state: &ClusterState, own: PreVoteResponse) -> Self {
+    /// A round for `local` over its last accepted `state`, started at
+    /// `current_term`. The request to broadcast is [`Self::request`].
+    pub fn new(local: DiscoveryNode, state: &ClusterState, current_term: i64) -> Self {
         Self {
             local,
             accepted_term: term_of(state),
             accepted_version: version_or_metadata_version(state),
             last_committed: state.metadata.coordination.last_committed.clone(),
             last_accepted: state.metadata.coordination.last_accepted.clone(),
-            own,
+            current_term,
             received: Vec::new(),
             election_started: false,
             closed: false,
@@ -155,17 +166,19 @@ impl PreVotingRound {
         PreVoteRequest {
             parent: oss_transport::stream::TaskId::EMPTY,
             source: self.local.clone(),
-            current_term: self.own.current_term,
+            current_term: self.current_term,
         }
     }
 
     /// `handlePreVoteResponse`: counts `sender`'s answer unless the round
     /// is closed or the sender is fresher, and says whether to start the
-    /// election.
+    /// election. `own` is the response this node gives now, read afresh
+    /// for every answer as the Java does.
     pub fn handle(
         &mut self,
         sender: &DiscoveryNode,
         response: PreVoteResponse,
+        own: PreVoteResponse,
         strategy: &impl ElectionStrategy,
     ) -> RoundStep {
         if self.closed {
@@ -186,6 +199,7 @@ impl PreVotingRound {
             // ALLOC: one entry per eligible peer that answers, a handful.
             None => self.received.push((sender.clone(), response)),
         }
+        // ALLOC: a vote and a join per answer so far, a handful.
         let mut votes = VoteCollection::new();
         for (node, answer) in &self.received {
             votes.add_join_vote(&Join {
@@ -197,11 +211,12 @@ impl PreVotingRound {
             });
         }
         let terms = LocalTerms {
-            current_term: self.own.current_term,
-            accepted_term: self.own.last_accepted_term,
-            accepted_version: self.own.last_accepted_version,
+            current_term: own.current_term,
+            accepted_term: own.last_accepted_term,
+            accepted_version: own.last_accepted_version,
         };
-        if !strategy.is_election_quorum(
+        if !is_election_quorum(
+            strategy,
             &self.local,
             terms,
             &self.last_committed,

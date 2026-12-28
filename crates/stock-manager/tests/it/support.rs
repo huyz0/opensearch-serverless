@@ -1,10 +1,12 @@
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use oss_stock_cluster_state::blocks::ClusterBlocks;
 use oss_stock_cluster_state::metadata::coordination::CoordinationMetadata;
 use oss_stock_cluster_state::metadata::parts::StringMap;
 use oss_stock_cluster_state::{
-    ClusterState, DiscoveryNodes, GenericValue, Map, Metadata, RoutingTable, Set, Settings,
+    ClusterState, DiscoveryNodes, GenericValue, Map, Metadata, RoutingTable, Set, SettingValue,
+    Settings,
 };
 use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
 use oss_transport::version::WireVersion;
@@ -46,8 +48,12 @@ pub(crate) fn config(ids: &[&str]) -> Set<String> {
     Set::from_vec(ids.iter().map(|id| (*id).to_owned()).collect())
 }
 
+/// Hands out state UUIDs, as the Java draws a fresh random one per state.
+static NEXT_UUID: AtomicU64 = AtomicU64::new(1);
+
 /// `CoordinationStateTestCluster.clusterState`: `value` stands for the
-/// state's content and names its UUID.
+/// state's content, kept as the persistent setting `value`; the state UUID
+/// is fresh.
 pub(crate) fn state(
     term: i64,
     version: i64,
@@ -61,7 +67,7 @@ pub(crate) fn state(
     ClusterState {
         cluster_name: "opensearch".into(),
         version,
-        state_uuid: format!("value-{value}"),
+        state_uuid: format!("uuid-{}", NEXT_UUID.fetch_add(1, Ordering::Relaxed)),
         metadata: Metadata {
             version: 0,
             cluster_uuid: "cluster-uuid".into(),
@@ -73,7 +79,11 @@ pub(crate) fn state(
                 exclusions: Set::default(),
             },
             transient_settings: Settings::default(),
-            persistent_settings: Settings::default(),
+            persistent_settings: Settings(
+                [("value".to_owned(), SettingValue::String(value.to_string()))]
+                    .into_iter()
+                    .collect(),
+            ),
             hashes_of_consistent_settings: StringMap(GenericValue::Map {
                 tag: 9,
                 entries: Vec::new(),
@@ -96,8 +106,9 @@ pub(crate) fn state(
 /// The value [`state`] was given.
 pub(crate) fn value(state: &ClusterState) -> i64 {
     state
-        .state_uuid
-        .strip_prefix("value-")
+        .metadata
+        .persistent_settings
+        .get("value")
         .and_then(|v| v.parse().ok())
         .expect("a test state")
 }

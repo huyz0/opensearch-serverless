@@ -117,7 +117,12 @@ fn a_nodes_text_has_every_part() {
         port: 9300,
     };
     n.stream_address = Some(n.address.clone());
-    n.attributes = vec![("a".into(), "1".into()), ("b".into(), "2".into())];
+    n.attributes = vec![
+        ("a".into(), "1".into()),
+        ("remote_store.state.repository".into(), "r".into()),
+        ("b".into(), "2".into()),
+        ("remote_publication.x".into(), "y".into()),
+    ];
     assert_eq!(
         node_text(&n),
         "{name}{n}{n-eph}{10.0.0.1}{[::1]:9300}{[::1]:9300}{dm}{a=1, b=2}"
@@ -132,7 +137,7 @@ fn a_nodes_text_has_every_part() {
 
 #[test]
 fn the_answerer_gives_what_it_was_told() {
-    let mut answerer = PreVoteAnswerer::default();
+    let mut answerer = PreVoteAnswerer::new(PreVoteResponse::default(), None);
     let response = PreVoteResponse {
         current_term: 4,
         last_accepted_term: 3,
@@ -148,4 +153,40 @@ fn the_answerer_gives_what_it_was_told() {
         oss_stock_coordination::wire::Rejection::coordination("no".into()),
     );
     assert_eq!(rejected.to_string(), "no");
+}
+
+#[test]
+fn a_bootstrap_state_must_be_a_bootstrap_state() {
+    let n1 = node("node1", true);
+    let (empty, c) = (oss_stock_cluster_state::Set::default(), config(&["node1"]));
+    let mut cs = CoordinationState::new(
+        n1.clone(),
+        InMemoryPersistedState::new(0, state(0, 0, &n1, &empty, &empty, 1)),
+        DefaultElectionStrategy,
+    );
+    for bad in [
+        state(1, 0, &n1, &c, &c, 1),
+        state(0, 4, &n1, &c, &c, 1),
+        state(0, 0, &n1, &empty, &c, 1),
+        state(0, 0, &n1, &c, &empty, 1),
+    ] {
+        let refused = cs.set_initial_state(bad).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .starts_with("initial state must have term 0, version 0")
+        );
+    }
+    cs.set_initial_state(state(0, 0, &n1, &c, &c, 1)).unwrap();
+}
+
+#[test]
+fn a_repeat_vote_keeps_the_newest_node() {
+    let mut votes = oss_stock_manager::VoteCollection::new();
+    let first = node("node1", true);
+    let restarted = crate::support::node_with_ephemeral("node1", "again", true);
+    assert!(votes.add_vote(&first));
+    assert!(!votes.add_vote(&restarted));
+    assert_eq!(votes.nodes().len(), 1);
+    assert_eq!(votes.nodes()[0].ephemeral_id, "again");
 }

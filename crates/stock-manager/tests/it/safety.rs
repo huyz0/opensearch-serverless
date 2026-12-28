@@ -10,14 +10,10 @@ use oss_stock_coordination::wire::{Join, PublishResponse};
 use oss_stock_manager::state::term_of;
 use oss_stock_manager::{
     CoordinationError, CoordinationState, DefaultElectionStrategy, InMemoryPersistedState,
-    PersistedState,
 };
 use oss_transport::node::{DiscoveryNode, NodeRole};
 
 use crate::support::{Rng, node_with_ephemeral, state, value};
-
-/// `VotingConfiguration.MUST_JOIN_ELECTED_CLUSTER_MANAGER`.
-const MUST_JOIN: &str = "_must_join_elected_cluster_manager_";
 
 #[derive(Clone)]
 enum Payload {
@@ -64,25 +60,11 @@ impl ClusterNode {
     }
 
     fn reboot(&mut self, rng: &mut Rng) {
-        let mut persisted = self.state.take().expect("a state").into_persisted();
+        // The Java's reboot may replace an ineligible node's persisted state,
+        // but its registry keeps the old one, so nothing is lost: a node
+        // that voted while eligible must not forget it after a role change.
+        let persisted = self.state.take().expect("a state").into_persisted();
         let eligible = oss_stock_coordination::is_cluster_manager_eligible(&self.local);
-        if !eligible && rng.rarely() {
-            // An ineligible node may lose what it persisted, but not that it
-            // was bootstrapped.
-            let ids: &[&str] = if persisted
-                .last_accepted()
-                .metadata
-                .coordination
-                .last_accepted
-                .is_empty()
-            {
-                &[]
-            } else {
-                &[MUST_JOIN]
-            };
-            let c = Set::from_vec(ids.iter().map(|s| (*s).to_owned()).collect());
-            persisted = InMemoryPersistedState::new(0, state(0, 0, &self.local, &c, &c, 0));
-        }
         let manager = if rng.coin() { !eligible } else { eligible };
         self.restarts += 1;
         let ephemeral = format!("{}-eph{}", self.local.id, self.restarts);
@@ -115,6 +97,9 @@ impl ClusterNode {
 struct Cluster {
     nodes: Vec<ClusterNode>,
     messages: Vec<Message>,
+    // Every publication and commit sent, kept when a delivered message is
+    // dropped from `messages`.
+    history: Vec<Message>,
     initial: Set<String>,
     initial_value: i64,
     rng: Rng,
@@ -122,7 +107,7 @@ struct Cluster {
 
 impl Cluster {
     fn new(seed: u64, count: usize) -> Self {
-        let mut rng = Rng::new(seed);
+        let rng = Rng::new(seed);
         let nodes: Vec<ClusterNode> = (0..count)
             .map(|i| {
                 let id = format!("node_{i}");
@@ -132,14 +117,13 @@ impl Cluster {
         let mut cluster = Self {
             nodes,
             messages: Vec::new(),
+            history: Vec::new(),
             initial: Set::default(),
             initial_value: 0,
             rng,
         };
         cluster.initial = cluster.random_config();
         cluster.initial_value = i64::try_from(cluster.rng.next() >> 2).expect("small");
-        rng = Rng::new(seed.wrapping_add(1));
-        let _ = rng.next();
         cluster
     }
 
@@ -158,6 +142,13 @@ impl Cluster {
     }
 
     fn broadcast(&mut self, source: &DiscoveryNode, payload: Payload) {
+        if matches!(payload, Payload::Publish(_) | Payload::Commit(..)) {
+            self.history.push(Message {
+                source: source.clone(),
+                target: source.clone(),
+                payload: payload.clone(),
+            });
+        }
         for n in &self.nodes {
             self.messages.push(Message {
                 source: source.clone(),
@@ -208,8 +199,18 @@ impl Cluster {
         Ok(())
     }
 
-    fn step(&mut self, next_term: &mut i64, max_term: i64) -> Result<(), CoordinationError> {
-        if self.rng.rarely() && *next_term < max_term {
+    fn step(
+        &mut self,
+        next_term: &mut i64,
+        max_term: i64,
+        races: bool,
+    ) -> Result<(), CoordinationError> {
+        let new_term = if races {
+            self.rng.rarely() && self.rng.rarely()
+        } else {
+            self.rng.rarely()
+        };
+        if new_term && *next_term < max_term {
             let term = if self.rng.rarely() {
                 self.rng.between(0, max_term + 1)
             } else {
@@ -219,6 +220,12 @@ impl Cluster {
             let i = self.rng.index(self.nodes.len());
             let source = self.nodes[i].local.clone();
             self.broadcast(&source, Payload::StartJoin(term));
+            if races && self.rng.coin() {
+                // A second candidate in the same term, as after a lost leader.
+                let j = self.rng.index(self.nodes.len());
+                let rival = self.nodes[j].local.clone();
+                self.broadcast(&rival, Payload::StartJoin(term));
+            }
         } else if self.rng.rarely() {
             let i = self.rng.index(self.nodes.len());
             let (initial, value) = (self.initial.clone(), self.initial_value);
@@ -261,16 +268,25 @@ impl Cluster {
                 self.broadcast(&local, Payload::Publish(Box::new(s)));
             }
         } else if !self.messages.is_empty() {
-            let m = self.messages[self.rng.index(self.messages.len())].clone();
+            let at = self.rng.index(self.messages.len());
+            // The Java's runs redeliver every message forever; races drop a
+            // delivered one unless it is duplicated, so elections finish.
+            let m = if races && !self.rng.rarely() {
+                self.messages.swap_remove(at)
+            } else {
+                self.messages[at].clone()
+            };
             self.apply(m)?;
         }
         Ok(())
     }
 
-    fn run(&mut self, max_term: i64) {
+    /// Runs the steps, checks the outcome, and says how many terms had a
+    /// committed publication.
+    fn run(&mut self, max_term: i64, races: bool) -> usize {
         let mut next_term = 1;
         for _ in 0..10_000 {
-            match self.step(&mut next_term, max_term) {
+            match self.step(&mut next_term, max_term, races) {
                 Ok(()) | Err(CoordinationError::Rejected(_)) => {}
                 Err(CoordinationError::Persist(e)) => panic!("in-memory persist failed: {e}"),
             }
@@ -279,12 +295,20 @@ impl Cluster {
             }
         }
         self.check();
+        self.history
+            .iter()
+            .filter_map(|m| match m.payload {
+                Payload::Commit(term, _) => Some(term),
+                _ => None,
+            })
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     fn check(&self) {
         let mut publishers: HashMap<i64, HashSet<String>> = HashMap::new();
         let mut states: HashMap<(i64, i64), HashSet<(String, i64)>> = HashMap::new();
-        for m in &self.messages {
+        for m in &self.history {
             if let Payload::Publish(s) = &m.payload {
                 publishers
                     .entry(term_of(s))
@@ -313,16 +337,22 @@ impl Cluster {
 fn one_manager_and_one_state_per_term_and_version() {
     for seed in 1..=40u64 {
         let count = usize::try_from(seed % 5 + 1).expect("small");
-        Cluster::new(seed, count).run(4);
+        Cluster::new(seed, count).run(4, false);
     }
 }
 
-/// The Java's runs reach only four terms, so two candidates rarely share
-/// one; more terms make the races that a wrong quorum would lose likely.
+/// The Java's runs reach only four terms and rarely put two candidates in
+/// one; these runs reach many terms and often race two candidates, and
+/// must commit in several terms to count.
 #[test]
-fn the_same_holds_over_many_terms() {
+fn the_same_holds_over_many_terms_with_rival_candidates() {
+    let mut committed_terms = 0;
     for seed in 100..=160u64 {
         let count = usize::try_from(seed % 4 + 2).expect("small");
-        Cluster::new(seed, count).run(200);
+        committed_terms += Cluster::new(seed, count).run(200, true);
     }
+    assert!(
+        committed_terms >= 200,
+        "only {committed_terms} terms committed"
+    );
 }

@@ -10,6 +10,12 @@ use std::fmt;
 use oss_stock_cluster_state::ClusterState;
 
 /// A persisted write failed: the node must not answer as if it succeeded.
+///
+/// After one, the persisted state is poisoned: what is durable may differ
+/// from what it holds (a term written but not synced, or synced but not
+/// acknowledged). The host stops this coordination state, makes no further
+/// call on it, and builds a new one from what a fresh read of the store
+/// finds, as a restart would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistError {
     /// What failed, for the log and the refusal sent to the peer.
@@ -24,7 +30,8 @@ impl fmt::Display for PersistError {
 
 impl std::error::Error for PersistError {}
 
-/// The persisted term and last accepted state.
+/// The persisted term and last accepted state. A write returns only once
+/// durable; after an error the instance is poisoned ([`PersistError`]).
 pub trait PersistedState {
     /// `getCurrentTerm`.
     fn current_term(&self) -> i64;

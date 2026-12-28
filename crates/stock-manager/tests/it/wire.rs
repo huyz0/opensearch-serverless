@@ -118,8 +118,8 @@ fn the_refusal_and_node_text_are_the_javas() {
         node_text(&node("m1", 1, 9300, true)),
         text("manager_node_text")
     );
-    let mut answerer = PreVoteAnswerer::default();
-    answerer.update(PreVoteResponse::default(), Some(node("m1", 1, 9300, true)));
+    let answerer =
+        PreVoteAnswerer::new(PreVoteResponse::default(), Some(node("m1", 1, 9300, true)));
     let refused = answerer
         .answer(&PreVoteRequest {
             parent: TaskId::EMPTY,

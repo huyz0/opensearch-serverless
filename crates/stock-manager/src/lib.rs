@@ -23,5 +23,5 @@ pub mod voting;
 pub use persisted::{InMemoryPersistedState, PersistError, PersistedState};
 pub use prevote::{PreVoteAnswerer, PreVoteRequest, PreVoteResponse, PreVotingRound, RoundStep};
 pub use state::{CoordinationError, CoordinationState};
-pub use strategy::{DefaultElectionStrategy, ElectionStrategy, LocalTerms};
+pub use strategy::{DefaultElectionStrategy, ElectionStrategy, LocalTerms, is_election_quorum};
 pub use voting::{VoteCollection, has_quorum};

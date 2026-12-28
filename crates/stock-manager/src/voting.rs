@@ -23,7 +23,7 @@ pub fn has_quorum<'a>(configuration: &Set<String>, votes: impl Fn(&str) -> bool 
 
 /// `VoteCollection`: one vote per cluster-manager-eligible node, and the
 /// joins that carried them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct VoteCollection {
     nodes: Vec<DiscoveryNode>,
     joins: Vec<Join>,
@@ -38,7 +38,13 @@ impl VoteCollection {
     /// `addVote`: counts `source` once by node id, and only when it is
     /// cluster-manager-eligible. Whether it was added.
     pub fn add_vote(&mut self, source: &DiscoveryNode) -> bool {
-        if !is_cluster_manager_eligible(source) || self.contains_vote_for(source) {
+        if !is_cluster_manager_eligible(source) {
+            return false;
+        }
+        // A repeat vote replaces the node kept, as the Java's map put does.
+        if let Some(kept) = self.nodes.iter_mut().find(|n| n.id == source.id) {
+            // ALLOC: one node copy per repeated vote.
+            *kept = source.clone();
             return false;
         }
         // ALLOC: one entry per distinct eligible node that votes, a handful.
