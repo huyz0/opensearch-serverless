@@ -184,6 +184,7 @@ fn handlers(gated: &Arc<Gated>, grow: bool) -> Handlers {
     let member = Member {
         grow: grow.then(|| Arc::clone(gated) as Arc<dyn Grow>),
         hop: None,
+        ..Member::default()
     };
     add(&mut handlers, Arc::clone(gated) as Arc<dyn Shards>, member);
     handlers

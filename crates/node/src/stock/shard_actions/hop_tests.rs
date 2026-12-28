@@ -100,6 +100,7 @@ fn handlers(shards: Arc<dyn Shards>, hop: &Arc<Hop>) -> Handlers {
     let member = Member {
         grow: None,
         hop: Some(Arc::clone(hop)),
+        ..Member::default()
     };
     add(&mut handlers, shards, member);
     handlers

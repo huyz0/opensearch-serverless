@@ -90,6 +90,7 @@ fn rig(version: i64, workers: usize, bounds: Bounds, opening: Arc<Opening>) -> R
     let member = Member {
         grow: None,
         hop: Some(Arc::clone(&hop)),
+        ..Member::default()
     };
     add(
         &mut handlers,

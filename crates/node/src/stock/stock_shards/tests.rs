@@ -34,7 +34,7 @@ pub(super) fn idle_recoveries() -> Arc<Recoveries> {
     Arc::new(Recoveries::new(
         Arc::new(Committed::default()),
         "rust-1".into(),
-        Arc::new(NoStart),
+        (Arc::new(NoStart), Arc::new(super::peers::NoPeers)),
     ))
 }
 

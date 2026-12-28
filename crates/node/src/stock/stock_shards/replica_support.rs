@@ -13,10 +13,20 @@ use oss_stock_wire::replication::{
     GlobalCheckpointSyncRequest, ResyncReplicationRequest, RetentionLeaseBackgroundSyncRequest,
     RetentionLeases,
 };
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use oss_stock_wire::cluster_shard::actions;
+use oss_transport::client::CallError;
+use oss_transport::exception::RemoteException;
+use oss_transport::node::DiscoveryNode;
+use oss_transport::server::Handlers;
 use oss_transport::stream::{Output, TaskId};
 
+use super::peers::PeerCall;
+
 use super::super::data_plane::INDEX;
-use super::recovery_support::{encode, remote, shard};
+use super::recovery_support::{call, encode, remote, shard};
 
 /// The copy, term and global checkpoint a replica phase is sent with.
 #[derive(Clone, Copy)]
@@ -297,4 +307,94 @@ pub(super) fn resync_body(to: To<'_>) -> Vec<u8> {
         },
     );
     encode(|o| c.write(o, |r, o| r.write(o)))
+}
+
+/// A shard bulk as a coordinator sends it to the primary, indexing `ids`.
+pub(super) fn shard_bulk_body(ids: &[&str]) -> Vec<u8> {
+    encode(|o| shard_bulk(ids).write(o))
+}
+
+/// The primary phase of a shard bulk indexing `ids`, sent to `to`.
+pub(super) fn primary_bulk_body(to: To<'_>, ids: &[&str]) -> Vec<u8> {
+    let c = Concrete {
+        replica: None,
+        ..concrete(to, shard_bulk(ids))
+    };
+    encode(|o| BulkShardRequest::write_concrete(&c, o))
+}
+
+fn shard_bulk(ids: &[&str]) -> BulkShardRequest {
+    BulkShardRequest {
+        header: full(),
+        refresh: RefreshPolicy::None,
+        items: (0..)
+            .zip(ids)
+            .map(|(i, id)| {
+                Some(BulkItemRequest {
+                    id: i,
+                    request: DocWriteRequest::Index(index_request(id)),
+                    primary_response: None,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// What the network does with a replica phase.
+pub(super) enum Replica {
+    /// The replica member's handlers take it.
+    Takes(Handlers),
+    /// It fails with this.
+    Fails(RemoteException),
+}
+
+/// The primary's network: replica phases to the replica, shard failures to
+/// a manager that takes them unless `refuses`.
+pub(super) struct Network {
+    replica: Replica,
+    refuses: bool,
+    sent: Mutex<Vec<(String, &'static str, Vec<u8>)>>,
+}
+
+impl Network {
+    pub(super) fn new(replica: Replica, refuses: bool) -> Arc<Self> {
+        Arc::new(Self {
+            replica,
+            refuses,
+            sent: Mutex::default(),
+        })
+    }
+
+    pub(super) fn sent(&self, action: &str) -> Vec<(String, Vec<u8>)> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, a, _)| *a == action)
+            .map(|(to, _, body)| (to.clone(), body.clone()))
+            .collect()
+    }
+}
+
+impl PeerCall for Network {
+    fn call(
+        &self,
+        to: &DiscoveryNode,
+        action: &'static str,
+        body: &[u8],
+        _: Instant,
+    ) -> Result<Vec<u8>, CallError> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((to.id.clone(), action, body.to_vec()));
+        match action {
+            actions::FAILURE if self.refuses => Err(CallError::Refused),
+            actions::FAILURE => Ok(Vec::new()),
+            _ => match &self.replica {
+                Replica::Takes(handlers) => call(handlers, action, body).map_err(CallError::Remote),
+                Replica::Fails(e) => Err(CallError::Remote(e.clone())),
+            },
+        }
+    }
 }

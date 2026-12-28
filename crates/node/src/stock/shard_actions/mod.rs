@@ -32,6 +32,7 @@ pub(crate) mod mapping_put;
 mod park;
 mod read;
 pub(crate) mod refuse;
+pub(crate) mod replicate;
 mod search;
 mod search_top;
 mod settled_wait;
@@ -327,6 +328,9 @@ pub(crate) const ACTIONS: [&str; 14] = [
 pub(crate) struct Member {
     pub(crate) grow: Option<Arc<dyn Grow>>,
     pub(crate) hop: Option<Arc<hop::Hop>>,
+    /// What sends a primary's bulk to the shard's other copies, on a
+    /// member holding stock shards.
+    pub(crate) replicate: Option<Arc<dyn replicate::Replicate>>,
 }
 
 impl Member {
@@ -345,6 +349,7 @@ impl Member {
                 settled,
                 Arc::new(move || closed.is_closed()),
             ))),
+            replicate: None,
         }
     }
 }

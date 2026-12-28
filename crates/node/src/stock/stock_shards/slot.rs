@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use lucene_store::FsDirectory;
 use oss_doc::mapping::Mapping;
+use oss_stock_cluster_state::ClusterState;
 use oss_stock_engine::engine::{EngineError, LocalShard};
 use oss_stock_engine::recovery::{RecoveryTarget, start_metadata, starting_seq_no};
 use oss_stock_engine::translog::{FsDisk, TranslogDisk};
 use oss_stock_wire::gateway::store::MetadataSnapshot;
+use oss_stock_wire::shard::ShardId;
 
 /// What a copy's directory holds open: the engine, or the recovery
 /// writing into it, whose engine opens part way.
@@ -60,6 +62,8 @@ pub(crate) struct Slot {
     /// Shut for good: let go by the data plane or by its recovery, so no
     /// recovery opens its directory again.
     released: bool,
+    /// A primary's replication group.
+    pub(super) group: Option<super::primary_group::Group>,
 }
 
 /// How a copy is opened.
@@ -131,6 +135,7 @@ impl Slot {
             dir: dir.to_path_buf(),
             job: None,
             released: false,
+            group: None,
         })
     }
 
@@ -144,6 +149,7 @@ impl Slot {
             dir: dir.to_path_buf(),
             job: None,
             released: false,
+            group: None,
         }
     }
 
@@ -242,6 +248,44 @@ impl Slot {
         self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|_, held| match held {
                 Held::Open(shard) => Some(f(shard)),
+                Held::Recovering(_) | Held::Gone => None,
+            })
+        })
+    }
+
+    /// Runs `f` over the open engine and, for a primary, its replication
+    /// group; `None` once the copy is shut, or while it recovers.
+    pub(super) fn with_group<T>(
+        &mut self,
+        f: impl FnOnce(&mut LocalShard<'_>, Option<&mut super::primary_group::Group>) -> T,
+    ) -> Option<T> {
+        let group = self.group.as_mut();
+        self.cell.as_mut().and_then(|cell| {
+            cell.with_dependent_mut(|_, held| match held {
+                Held::Open(shard) => Some(f(shard, group)),
+                Held::Recovering(_) | Held::Gone => None,
+            })
+        })
+    }
+
+    /// A primary opened here, leading its replication group over `state`.
+    pub(super) fn leading(mut self, state: &ClusterState, shard: &ShardId) -> Self {
+        let own = self.allocation_id.clone();
+        self.group =
+            self.with(|engine| super::primary_group::Group::lead(&own, engine, state, shard));
+        self
+    }
+
+    /// Runs `f` over an open primary's engine and replication group; `None`
+    /// for a replica, or once the copy is shut.
+    pub(super) fn with_primary<T>(
+        &mut self,
+        f: impl FnOnce(&mut LocalShard<'_>, &mut super::primary_group::Group) -> T,
+    ) -> Option<T> {
+        let group = self.group.as_mut()?;
+        self.cell.as_mut().and_then(|cell| {
+            cell.with_dependent_mut(|_, held| match held {
+                Held::Open(shard) => Some(f(shard, group)),
                 Held::Recovering(_) | Held::Gone => None,
             })
         })
