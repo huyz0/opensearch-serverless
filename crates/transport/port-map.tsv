@@ -89,3 +89,4 @@ src/secure.rs	new		the channel seam a transport security wraps every socket with
 src/secure_tests.rs	new		tests of the channel halves: writes, flushes, shared timeouts and what a reader holds
 src/actions/search_shard/query_text.rs	port	server/src/main/java/org/opensearch/index/query/MultiMatchQueryBuilder.java@429b4cbc	the StreamInput constructors of MatchPhraseQueryBuilder, MultiMatchQueryBuilder, QueryStringQueryBuilder, SimpleQueryStringBuilder, PrefixQueryBuilder and WildcardQueryBuilder
 src/actions/write_extension.rs	new		the forwarded bulk's trailing extension between Rust nodes: client versions and the migration run; written only when set, so a Java peer is sent its own layout
+src/client/socket_tests.rs	new		tests that a request is never written to a socket its peer closed or one already dead

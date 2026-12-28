@@ -137,6 +137,28 @@ impl ChannelWriter {
         }
     }
 
+    /// Whether the peer closed the socket: the end of its stream is the next
+    /// thing to read, with no byte before it. Asks without blocking and
+    /// without taking anything from the read half; any other answer (a byte
+    /// waiting, nothing yet, an error) is `false`.
+    #[must_use]
+    pub fn peer_closed(&self) -> bool {
+        #[cfg(unix)]
+        {
+            use rustix::net::{RecvFlags, recv};
+            let (Self::Plain(stream) | Self::Secured(_, stream)) = self;
+            let mut byte = [0u8; 1];
+            matches!(
+                recv(stream, &mut byte, RecvFlags::PEEK | RecvFlags::DONTWAIT),
+                Ok((_, 0))
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
     /// Shuts the socket down both ways, as a broken channel is.
     ///
     /// # Errors
