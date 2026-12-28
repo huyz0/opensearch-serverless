@@ -6,6 +6,8 @@
 
 /// The caretaker: stand, publish, hand on, against Java-shaped voters.
 mod caretaker;
+/// The caretaker's edges: newer terms, late answers, following.
+mod caretaker_edges;
 /// A bus of one caretaker and Java-shaped voters.
 mod caretaker_sim;
 /// The persisted state on disk: restarts, incremental writes, damage.
