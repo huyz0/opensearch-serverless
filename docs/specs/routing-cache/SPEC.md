@@ -60,7 +60,7 @@ The callers: the coordinator and reader request paths route through this once th
 
 ## Test plan
 
-`crates/meta/tests/descriptors/routing.rs`, with exact meter counts. The race is planted through the test store's hook, which runs this node's change during the cache's read.
+`crates/meta/tests/it/descriptors/routing.rs`, with exact meter counts. The race is planted through the test store's hook, which runs this node's change during the cache's read.
 
 ## S3 request budget
 

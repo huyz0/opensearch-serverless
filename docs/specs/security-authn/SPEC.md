@@ -14,7 +14,7 @@ Not in this change: authorization of any request ([security-authz](../security-a
 
 ## Acceptance criteria
 
-- AC-1: The guard sees every request before routing: a path no route serves, an unknown method and a request with a body are all refused when the guard refuses, a refused request with a body closes the connection, and an admitted one reaches its handler with its name. Tests: `crates/rest/tests/guard.rs`.
+- AC-1: The guard sees every request before routing: a path no route serves, an unknown method and a request with a body are all refused when the guard refuses, a refused request with a body closes the connection, and an admitted one reaches its handler with its name. Tests: `crates/rest/tests/it/guard.rs`.
 - AC-2: A request with no credentials, a wrong password, an unknown user or a malformed header is `401` with the text `Unauthorized` and a `WWW-Authenticate: Basic` challenge, identical for each. The recorded steps replay. Tests: `an_assembled_node_refuses_every_request_without_valid_credentials_alike`, the 401 steps of `security-access.json` in `crates/compat/tests/node_cluster.rs`.
 - AC-3: A user with a stored hash authenticates with the password that hashes to it; a user created through the API authenticates at once on the node that created it. Test: `a_user_created_through_the_api_authenticates_at_once_on_that_node`.
 - AC-4: `authinfo` for a mapped user answers the recorded body (`user`, `user_name`, `backend_roles`, `roles`, `tenants`). Tests: the `whoami` step of `security-access.json`, `a_user_holds_the_roles_its_mappings_name`.

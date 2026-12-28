@@ -1,6 +1,6 @@
 # Verified
 
-Emulator, 4 cores, release build, so every timing is provisional. Numbers from `crates/reader/tests/segment_slices.rs` (ignored runs `timings` and `under_load`, `SLICE_DOCS=1500000`: 1.5M documents in 150 segments).
+Emulator, 4 cores, release build, so every timing is provisional. Numbers from `crates/reader/tests/it/segment_slices.rs` (ignored runs `timings` and `under_load`, `SLICE_DOCS=1500000`: 1.5M documents in 150 segments).
 
 - AC-1: the existing reader and node search tests at the default; `a_search_takes_the_idle_cores_and_no_more` (setting 1 gives one slice).
 - AC-2: `slices_return_the_hits_and_totals_of_one_collector` (every search forced to split after four segments), `reduce_keeps_the_best_window_and_sums_the_counts`, `reduce_reports_a_lower_bound_when_a_slice_stopped_counting` in crates/reader/src/search_slices_tests.rs; lucene-rust's index_searcher_fixtures test for the search itself against Java-recorded hits.

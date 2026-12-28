@@ -38,7 +38,7 @@ The setting above is the knob; a search that sets no limit pays nothing, so ther
 
 ## Measured
 
-Provisional: in-process emulator, 4 cores, release build, 1,000,000 documents in 4 segments, median of 15 runs, `crates/reader/tests/search_stop_bench.rs`.
+Provisional: in-process emulator, 4 cores, release build, 1,000,000 documents in 4 segments, median of 15 runs, `crates/reader/tests/it/search_stop_bench.rs`.
 
 | Search | No limit | N=0 (default) | N=64 | N=256 | N=1024 | N=4096 | N=16384 | N=65536 |
 |---|---|---|---|---|---|---|---|---|
@@ -63,4 +63,4 @@ Sixteen threads on four cores wait for a core after the cancel, which is most of
 
 ## Tests
 
-`crates/reader/src/{stop_tests,stop_shard_tests}.rs`, `crates/node/tests/it/search_limits.rs`, the lucene-rust tests named in PR 791, and the benchmark `crates/reader/tests/search_stop_bench.rs` (ignored; prints the tables).
+`crates/reader/src/{stop_tests,stop_shard_tests}.rs`, `crates/node/tests/it/search_limits.rs`, the lucene-rust tests named in PR 791, and the benchmark `crates/reader/tests/it/search_stop_bench.rs` (ignored; prints the tables).

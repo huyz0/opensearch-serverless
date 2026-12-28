@@ -70,7 +70,7 @@ src/directory/page.rs	new		listing a moved set by whole shards
 src/directory/write.rs	new		a change to a moved set: shard swap then root swap
 src/doc_set/moved.rs	new		a flat set that moved to shards answers Moved; the Java has no such marker
 src/doc_set/names.rs	new		validate_doc_name, moved out of doc_set.rs unchanged to keep it under the size limit
-tests/descriptors/directory.rs	new		directory set request counts over the emulator
+tests/it/descriptors/directory.rs	new		directory set request counts over the emulator
 src/descriptors/wiring.rs	new		the descriptor store's register store, change stripes and listener wiring, split out of descriptors.rs
 src/grow_buf.rs	new		a register buffer that starts small and grows, reserving first, only for a record that does not fit
 src/release_copy.rs	new		a release's copy of a hybrid shard from the stock members' base to this cluster's: every committed file whole into the first term, footer CRC checked, followed while the commit moves, manifest created from absent

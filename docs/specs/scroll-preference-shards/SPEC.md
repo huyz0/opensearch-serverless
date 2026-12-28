@@ -20,7 +20,7 @@ Stock compatibility for a scroll started with `preference=_shards:<ids>`, the wa
 
 ## Test plan
 
-`crates/node/tests/search_preference.rs` (AC-1 to AC-3); `crates/meta/tests/descriptors/point_in_time_capture.rs` (AC-4).
+`crates/node/tests/search_preference.rs` (AC-1 to AC-3); `crates/meta/tests/it/descriptors/point_in_time_capture.rs` (AC-4).
 
 ## S3 request budget
 

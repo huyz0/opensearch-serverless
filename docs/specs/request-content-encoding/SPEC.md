@@ -23,7 +23,7 @@ The HTTP edge inflates a request body whose `Content-Encoding` is `gzip` (RFC 19
 
 ## Test plan
 
-`crates/rest/src/body_encoding_tests.rs` (unit, AC-1 to AC-3) and `crates/rest/tests/content_encoding.rs` (real server, AC-1 to AC-5).
+`crates/rest/src/body_encoding_tests.rs` (unit, AC-1 to AC-3) and `crates/rest/tests/it/content_encoding.rs` (real server, AC-1 to AC-5).
 
 ## S3 request budget
 

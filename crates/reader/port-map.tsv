@@ -587,7 +587,7 @@ src/alias_resolve.rs	new		field aliases in a search resolved to their targets be
 src/mapping_dates.rs	new		the pattern formats of a date field, kept for range bounds (docs/specs/date-format-reader)
 src/date_bound.rs	new		a range bound read in a date field's pattern format (docs/specs/date-format-reader)
 src/lucene_text.rs	new		the analysed text of a query on one field, split out of lucene_query.rs
-tests/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
+tests/it/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
 src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostJsonParser.java@3.10.0.0	named numeric tree dumps and missing feature routing
 src/ltr/xgboost/raw.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostRawJsonParser.java@3.10.0.0	saved XGBoost model with named features and base weights
 src/ltr/derived.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/query/DerivedExpressionQuery.java@3.10.0.0	expression over feature scores and numeric params

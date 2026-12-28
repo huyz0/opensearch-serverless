@@ -26,7 +26,7 @@ Selecting templates by pattern and composing them, a setting for the budget, and
 
 ## Test plan
 
-`crates/meta/tests/descriptors/doc_cache.rs` over the emulator, S3 on loopback and the filesystem store, with exact request counts.
+`crates/meta/tests/it/descriptors/doc_cache.rs` over the emulator, S3 on loopback and the filesystem store, with exact request counts.
 
 ## S3 request budget
 
