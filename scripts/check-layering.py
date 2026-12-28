@@ -68,6 +68,7 @@ LAYERS = {
     "oss-stock-wire": (2, "stock"),
     "oss-stock-tls": (2, "stock"),
     "oss-stock-allocation": (2, "stock"),
+    "oss-stock-manager": (4, "stock"),
     "oss-stock-engine": (3, "stock"),
     "oss-node": (5, "root"),
     "oss-compat": (6, "root"),
