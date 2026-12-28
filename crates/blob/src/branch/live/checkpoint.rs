@@ -170,7 +170,7 @@ fn merge(msg: &[u8], reply: &[u8], values: &mut [u64]) {
     if body.len() > WIDE * ENTRY || !body.len().is_multiple_of(ENTRY) {
         return;
     }
-    for entry in body.chunks_exact(ENTRY) {
+    for entry in body.as_chunks::<ENTRY>().0 {
         let lane = usize::from(u16::from_le_bytes([entry[0], entry[1]]));
         let Some(slot) = values.get_mut(lane) else {
             continue;

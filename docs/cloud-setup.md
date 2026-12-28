@@ -8,7 +8,7 @@ Nothing needs Docker. Tests run against an in-process S3 emulator; RustFS as a p
 scripts/bootstrap.sh
 ```
 
-It installs what is missing (rustup, the toolchain pinned in `rust-toolchain.toml` with rustfmt, clippy and llvm-tools, and `cargo-llvm-cov`), points git at `.githooks/`, and runs the gate. `--no-gate` installs only.
+It installs what is missing (rustup, the toolchain pinned in `rust-toolchain.toml` with rustfmt, clippy and llvm-tools, `cargo-llvm-cov` and `sccache`), sets sccache as the rustc wrapper in the user's Cargo config (`$CARGO_HOME/config.toml`) unless a wrapper is already set, points git at `.githooks/`, and runs the gate. `--no-gate` installs only; `--no-sccache` leaves sccache out. The wrapper applies to every Rust project of that user, and sccache's local cache takes up to 10 GiB (`~/.cache/sccache` on Linux); to undo it, delete the `rustc-wrapper` line bootstrap names. sccache caches library compiles by the hash of their inputs, including the directory, so a return to an earlier branch reuses them, and another target directory, worktree or copy of the tree reuses its crates.io and git dependencies. Incremental compiles (workspace crates in a plain dev build) and anything that links are not cached.
 
 Requirements: `bash`, `git`, `curl`, Python 3.9 or newer. On Windows use Git Bash; the scripts probe for a working `python3` or `python` because `python3` is often the Store stub there.
 

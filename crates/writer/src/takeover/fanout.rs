@@ -71,7 +71,7 @@ impl ReadFanout {
     pub(super) fn helper(&self) -> Option<Helper<'_>> {
         let most = self.fanout.saturating_sub(1);
         self.helpers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |out| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |out| {
                 (out < most).then(|| out.saturating_add(1))
             })
             .ok()
@@ -96,7 +96,7 @@ impl Drop for Helper<'_> {
         let _ = self
             .fanout
             .helpers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |out| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |out| {
                 Some(out.saturating_sub(1))
             });
     }

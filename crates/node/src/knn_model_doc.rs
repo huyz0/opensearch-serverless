@@ -216,7 +216,7 @@ pub(crate) fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
     // ALLOC: the decoded bytes, three for every four of the text.
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let last = text.len() / 4;
-    for (i, quad) in text.chunks_exact(4).enumerate() {
+    for (i, quad) in text.as_chunks::<4>().0.iter().enumerate() {
         let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
         if pad > 2 || (pad > 0 && i + 1 != last) {
             return None;

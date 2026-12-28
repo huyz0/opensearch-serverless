@@ -25,7 +25,7 @@ impl ShardVectors for Fake {
     }
     fn sample(&self, shard: u32, reservoir: &mut Reservoir) -> Result<(), String> {
         let rows = self.shards.get(shard as usize).ok_or("no such shard")?;
-        for v in rows.chunks_exact(4) {
+        for v in rows.as_chunks::<4>().0 {
             reservoir.offer(v);
         }
         Ok(())

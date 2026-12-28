@@ -144,7 +144,7 @@ impl ShardGate {
         for lease in spares {
             let taken = g
                 .spares_out
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                     (n < SPARES_IN_FLIGHT).then(|| n.saturating_add(1))
                 })
                 .is_ok();

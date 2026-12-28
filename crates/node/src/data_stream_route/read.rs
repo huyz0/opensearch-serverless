@@ -210,7 +210,7 @@ fn store_row(
     match target {
         Target::Alias(alias) if alias.data_stream && selected => {
             remaining
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
                     left.checked_sub(alias.indices.len())
                 })
                 .map_err(|_| {

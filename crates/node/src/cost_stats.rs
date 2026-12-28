@@ -145,7 +145,6 @@ pub(crate) fn state_of(
 
 /// The section's drawing for node stats: `cost`'s counters once boot set
 /// them, else zeros, with `search`'s local copies when it keeps them.
-#[must_use]
 pub fn stats_section(
     cost: Arc<OnceLock<Arc<CostParts>>>,
     search: Arc<SearchService<Shared>>,

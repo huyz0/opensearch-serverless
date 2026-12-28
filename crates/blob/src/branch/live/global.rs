@@ -265,10 +265,10 @@ fn merge(
     else {
         return;
     };
-    let lane = |e: &[u8]| usize::from(u16::from_le_bytes([e[0], e[1]]));
+    let lane = |e: &[u8; ENTRY]| usize::from(u16::from_le_bytes([e[0], e[1]]));
     if body.len() > WIDE * ENTRY
         || !body.len().is_multiple_of(ENTRY)
-        || body.chunks_exact(ENTRY).any(|e| lane(e) >= WIDE)
+        || body.as_chunks::<ENTRY>().0.iter().any(|e| lane(e) >= WIDE)
     {
         return;
     }
@@ -281,7 +281,7 @@ fn merge(
         CutStep::Report if armed.contains(cookie) => {}
         _ => return,
     }
-    for e in body.chunks_exact(ENTRY) {
+    for e in body.as_chunks::<ENTRY>().0 {
         let i = lane(e);
         let mut n = [0; 8];
         n.copy_from_slice(&e[2..10]);

@@ -99,7 +99,7 @@ impl Kv {
         for (k, n) in served {
             if seen.saturating_mul(2) >= total && prev.is_some() {
                 crossing = crossing.or(Some(k));
-                let dir = |s: &str| s.rfind('/').map_or(0, |i| i);
+                let dir = |s: &str| s.rfind('/').unwrap_or(0);
                 if prev.is_some_and(|p| p[..dir(p)] != k[..dir(k)]) {
                     return Some(k.clone());
                 }

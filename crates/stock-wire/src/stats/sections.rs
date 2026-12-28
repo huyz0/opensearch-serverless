@@ -55,12 +55,19 @@ fn vint(value: i64) -> Result<i32, Error> {
 
 counters!(
     /// `DocsStats`.
-    DocsStats { count: vlong, deleted: vlong, total_size_in_bytes: vlong }
+    DocsStats {
+        count: vlong,
+        deleted: vlong,
+        total_size_in_bytes: vlong
+    }
 );
 
 counters!(
     /// `StoreStats`.
-    StoreStats { size_in_bytes: vlong, reserved_size: zlong }
+    StoreStats {
+        size_in_bytes: vlong,
+        reserved_size: zlong
+    }
 );
 
 counters!(
@@ -87,12 +94,20 @@ counters!(
 
 counters!(
     /// `FlushStats`.
-    FlushStats { total: vlong, total_time_in_millis: vlong, periodic: vlong }
+    FlushStats {
+        total: vlong,
+        total_time_in_millis: vlong,
+        periodic: vlong
+    }
 );
 
 counters!(
     /// `WarmerStats`.
-    WarmerStats { current: vlong, total: vlong, total_time_in_millis: vlong }
+    WarmerStats {
+        current: vlong,
+        total: vlong,
+        total_time_in_millis: vlong
+    }
 );
 
 counters!(
@@ -108,12 +123,21 @@ counters!(
 
 counters!(
     /// `RequestCacheStats`.
-    RequestCacheStats { memory_size: vlong, evictions: vlong, hit_count: vlong, miss_count: vlong }
+    RequestCacheStats {
+        memory_size: vlong,
+        evictions: vlong,
+        hit_count: vlong,
+        miss_count: vlong
+    }
 );
 
 counters!(
     /// `RecoveryStats`.
-    RecoveryStats { current_as_source: vint, current_as_target: vint, throttle_time_in_nanos: long }
+    RecoveryStats {
+        current_as_source: vint,
+        current_as_target: vint,
+        throttle_time_in_nanos: long
+    }
 );
 
 counters!(
@@ -168,7 +192,11 @@ counters!(
 
 counters!(
     /// `ReplicationStats`, inside `SegmentsStats`.
-    ReplicationStats { max_bytes_behind: vlong, total_bytes_behind: vlong, max_replication_lag: vlong }
+    ReplicationStats {
+        max_bytes_behind: vlong,
+        total_bytes_behind: vlong,
+        max_replication_lag: vlong
+    }
 );
 
 counters!(
@@ -185,7 +213,11 @@ counters!(
 
 counters!(
     /// One phase's counters in the search request stats (`PhaseStatsLongHolder`).
-    PhaseStats { current: vlong, total: vlong, time_in_millis: vlong }
+    PhaseStats {
+        current: vlong,
+        total: vlong,
+        time_in_millis: vlong
+    }
 );
 
 /// The search request phases stock reports, in the order its `HashMap`

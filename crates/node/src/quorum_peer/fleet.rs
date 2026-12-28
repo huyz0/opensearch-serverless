@@ -64,7 +64,6 @@ impl LeasePeers {
 
     /// The live process a node id names, for the transport peer: an
     /// expired or revoked lease names none.
-    #[must_use]
     pub fn process_of(leases: Arc<dyn Leases>, clock: LeaseClock) -> Box<LeaseOf> {
         Self::process_of_asking(leases, clock, Box::new(|| {}))
     }
@@ -74,7 +73,6 @@ impl LeasePeers {
     /// may have lapsed only in this view while the store was out, so the
     /// node asks for a membership refresh at its next lease tick, one flag
     /// however often. A node the view does not list asks nothing.
-    #[must_use]
     pub fn process_of_asking(
         leases: Arc<dyn Leases>,
         clock: LeaseClock,
@@ -87,7 +85,6 @@ impl LeasePeers {
     /// with the view's copies. Of the live copies, the latest expiry names
     /// the process: a restarted node is listed twice until its old
     /// process's lease runs out.
-    #[must_use]
     pub fn process_of_fresh(
         leases: Arc<dyn Leases>,
         clock: LeaseClock,

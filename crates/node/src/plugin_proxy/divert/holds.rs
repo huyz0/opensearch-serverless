@@ -153,7 +153,7 @@ impl Holds {
         }
         let asking = self
             .asking
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < max_asking.max(1)).then(|| n.saturating_add(1))
             });
         if asking.is_err() {

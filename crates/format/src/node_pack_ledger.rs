@@ -59,7 +59,7 @@ impl NodePackLedger {
         }
         // ALLOC: one entry an epoch, at most the value's length / 24 (checked above).
         let mut epochs = Vec::with_capacity(count);
-        for chunk in body.chunks_exact(EPOCH_BYTES) {
+        for chunk in body.as_chunks::<EPOCH_BYTES>().0 {
             let number = |from: usize| {
                 chunk
                     .get(from..from.saturating_add(8))

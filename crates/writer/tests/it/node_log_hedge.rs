@@ -195,7 +195,7 @@ impl Spawn for Refusing {
     fn spawn(&self, job: Box<dyn FnOnce() + Send>) -> bool {
         if self
             .allow
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_err()
         {
             return false;

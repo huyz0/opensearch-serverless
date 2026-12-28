@@ -162,8 +162,10 @@ fn text(id: u8, data: &[u8]) -> Result<Option<String>, ()> {
             if !data.len().is_multiple_of(4) {
                 return Err(());
             }
-            data.chunks_exact(4)
-                .map(|q| char::from_u32(u32::from_be_bytes([q[0], q[1], q[2], q[3]])).ok_or(()))
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|q| char::from_u32(u32::from_be_bytes(*q)).ok_or(()))
                 .collect::<Result<String, ()>>()?
         }
         // BMPString: UTF-16.
@@ -172,8 +174,10 @@ fn text(id: u8, data: &[u8]) -> Result<Option<String>, ()> {
                 return Err(());
             }
             let units = data
-                .chunks_exact(2)
-                .map(|p| u16::from_be_bytes([p[0], p[1]]));
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| u16::from_be_bytes(*p));
             char::decode_utf16(units)
                 .collect::<Result<String, _>>()
                 .map_err(|_| ())?

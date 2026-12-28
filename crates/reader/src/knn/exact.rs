@@ -212,8 +212,10 @@ fn magnitude_squared(vector: &[f32]) -> f32 {
 fn score(query: &[f32], bytes: &[u8], query_norm: f32, space: ScriptSpace) -> f32 {
     let pairs = query.iter().copied().zip(
         bytes
-            .chunks_exact(4)
-            .map(|chunk| f32::from_be_bytes(chunk.try_into().expect("four bytes"))),
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_be_bytes(*chunk)),
     );
     match space {
         ScriptSpace::L2 => {

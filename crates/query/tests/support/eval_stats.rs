@@ -37,7 +37,7 @@ pub(super) fn extended_stats(n: &[f64]) -> Value {
     let squares: f64 = n.iter().map(|x| x * x).sum();
     let top = squares - (sum * sum) / count;
     let pop = top / count;
-    let samp = (n.len() > 1).then(|| top / (count - 1.0));
+    let samp = (n.len() > 1).then_some(top / (count - 1.0));
     json!({"variance_population": pop, "variance_sampling": samp,
         "std_deviation_population": pop.sqrt(), "std_deviation_sampling": samp.map(f64::sqrt)})
 }

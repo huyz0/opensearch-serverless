@@ -7,7 +7,7 @@ A review of each project's engineering practices and AI harness (agent instructi
 | Item | Verdict | Why |
 |---|---|---|
 | `AGENTS.md` as a short router plus invariants, skills hold the procedures | Adopted | Keeps always-loaded context small; a human reads the same file |
-| Exact toolchain pin in `rust-toolchain.toml` | Adopted (1.97.1) | Same pin as hsearch and lucene-rust, so git dependencies build together |
+| Exact toolchain pin in `rust-toolchain.toml` | Adopted (1.101.0) | An exact pin, so a compiler bump is a one-line diff CI evaluates; a newer pin than lucene-rust's still builds it as a git dependency (lints in dependencies are capped) |
 | One `scripts/gate.sh` that the hook, CI and docs all call | Adopted | The definition cannot drift |
 | `commit-msg` hook: conventional subject | Adopted, without the `Co-Authored-By` rule | The owner wants no AI attribution in commits; a `Spec:` trailer is required instead |
 | `pre-commit` hook running the gate | Adopted, native | No Docker in the cloud sandboxes (lucene-rust's capped container is rejected below) |

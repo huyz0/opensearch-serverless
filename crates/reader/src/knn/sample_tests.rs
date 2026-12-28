@@ -15,7 +15,7 @@ fn shard() -> crate::test_shard::TestShard {
 }
 
 fn rows(sample: &[f32]) -> Vec<[f32; 3]> {
-    sample.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+    sample.as_chunks::<3>().0.to_vec()
 }
 
 #[test]

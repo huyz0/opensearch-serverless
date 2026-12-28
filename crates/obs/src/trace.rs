@@ -76,8 +76,8 @@ fn decode(text: &str, out: &mut [u8]) -> Option<()> {
     if bytes.len() != out.len() * 2 {
         return None;
     }
-    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        *slot = (nibble(*pair.first()?)? << 4).wrapping_add(nibble(*pair.get(1)?)?);
+    for (slot, &[hi, lo]) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *slot = (nibble(hi)? << 4).wrapping_add(nibble(lo)?);
     }
     Some(())
 }

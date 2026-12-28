@@ -252,8 +252,10 @@ pub fn read_request(r: &mut impl Read) -> Result<Request, ProtoError> {
                 let raw = t.bytes(len.checked_mul(8).ok_or(ProtoError::Bad("too long"))?)?;
                 // ALLOC: len values, at most MAX_INPUT_ELEMENTS, backed by the frame's bytes.
                 let values = raw
-                    .chunks_exact(8)
-                    .filter_map(|c| <[u8; 8]>::try_from(c).ok().map(i64::from_be_bytes))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|c| i64::from_be_bytes(*c))
                     .collect();
                 inputs.push((name, values));
             }
@@ -363,13 +365,17 @@ pub fn read_response(r: &mut impl Read) -> Result<Response, ProtoError> {
                 let data = match kind {
                     // ALLOC: len values, at most MAX_OUTPUT_ELEMENTS, backed by the frame's bytes.
                     0 => Data::I64(
-                        raw.chunks_exact(8)
-                            .filter_map(|c| <[u8; 8]>::try_from(c).ok().map(i64::from_be_bytes))
+                        raw.as_chunks::<8>()
+                            .0
+                            .iter()
+                            .map(|c| i64::from_be_bytes(*c))
                             .collect(),
                     ),
                     1 => Data::F32(
-                        raw.chunks_exact(4)
-                            .filter_map(|c| <[u8; 4]>::try_from(c).ok().map(f32::from_be_bytes))
+                        raw.as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|c| f32::from_be_bytes(*c))
                             .collect(),
                     ),
                     _ => return Err(ProtoError::Bad("an unknown tensor type")),

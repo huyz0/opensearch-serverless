@@ -120,9 +120,11 @@ fn ip(octets: &[u8]) -> Option<String> {
         )),
         16 => {
             let groups: Vec<String> = octets
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 // ALLOC: one field of one certificate, on an administrator request or a load.
-                .map(|p| format!("{:x}", u16::from_be_bytes([p[0], p[1]])))
+                .map(|p| format!("{:x}", u16::from_be_bytes(*p)))
                 // ALLOC: one field of one certificate, on an administrator request or a load.
                 .collect();
             Some(groups.join(":"))

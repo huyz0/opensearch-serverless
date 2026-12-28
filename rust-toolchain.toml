@@ -1,5 +1,5 @@
-# Pin the exact toolchain the gate is defined against, the same one
-# lucene-rust pins, so it builds here as a git dependency.
+# Pin the exact toolchain the gate is defined against. lucene-rust may pin
+# an older one: it still builds here as a git dependency, its lints capped.
 #
 # An exact patch version, not "stable": different machines resolving "stable"
 # differently once let new clippy lints into lucene-rust unnoticed. A pinned
@@ -9,6 +9,6 @@
 # one commit.
 
 [toolchain]
-channel = "1.97.1"
+channel = "1.101.0"
 profile = "minimal"
 components = ["rustfmt", "clippy", "llvm-tools"]
