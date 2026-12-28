@@ -37,4 +37,5 @@ fn an_unknown_action_goes_to_the_unknown_handler_and_a_known_one_to_its_own() {
     );
     assert_eq!(failure.root().message.as_deref(), Some("test:missing"));
     assert_eq!(echo(&client, &peer(&server), b"x", false).unwrap(), b"x");
+    assert_eq!(format!("{:?}", Unknown(Arc::new(Named))), "Unknown");
 }
