@@ -202,7 +202,9 @@ fn a_change_another_node_makes_is_seen_before_the_window_ends() {
     let (cache, counts) = cache(&rig, Duration::from_secs(30));
     assert!(!look(&cache));
     assert!(eventually(|| look(&cache)));
-    thread::sleep(Duration::from_millis(50));
+    // A change made before the head call is answered is in no answer: the
+    // window alone (30 s) would show it.
+    started(watch_of(&cache));
     let reads = counts.count(StateOp::Read);
     stripes(Arc::clone(&rig) as Arc<dyn StateStore>)
         .bump("logs", ChangeKind::Changed)
@@ -214,6 +216,20 @@ fn a_change_another_node_makes_is_seen_before_the_window_ends() {
     );
     assert!(began.elapsed() < Duration::from_secs(10));
     assert!(counts.count(StateOp::Read) > reads, "the stripe read again");
+}
+
+/// Keeps `watch` in use until its head call is answered: a change from
+/// then on is named by an answer, and a stripe read from then on can be
+/// confirmed. A fixed wait is not enough on a loaded runner, where the
+/// watcher's thread may not run for longer than any wait a test can afford.
+fn started(watch: &StripeWatch) {
+    assert!(
+        eventually(|| {
+            watch.touch();
+            watch.chain_started()
+        }),
+        "the watcher's head call was answered"
+    );
 }
 
 /// Keeps `watch` in use for `long`.
@@ -238,7 +254,7 @@ fn a_broken_chain_confirms_nothing_read_before_it_broke() {
         let watch = StripeWatch::new(Arc::clone(&rig) as Arc<dyn StateStore>, "", WINDOW);
         let s = stripes(Arc::clone(&rig) as Arc<dyn StateStore>);
         let stripe = ChangeStripes::stripe_of("logs");
-        keep_using(&watch, Duration::from_millis(100));
+        started(&watch);
         let r = s.read(stripe).unwrap().read_started;
         assert!(
             eventually(|| {
@@ -267,7 +283,7 @@ fn a_cut_page_confirms_nothing() {
     let watch = StripeWatch::with_page(Arc::clone(&rig) as Arc<dyn StateStore>, "", WINDOW, 1);
     let s = stripes(Arc::clone(&rig) as Arc<dyn StateStore>);
     let stripe = ChangeStripes::stripe_of("logs");
-    keep_using(&watch, Duration::from_millis(100));
+    started(&watch);
     let r = s.read(stripe).unwrap().read_started;
     keep_using(&watch, WINDOW * 2);
     assert!(
