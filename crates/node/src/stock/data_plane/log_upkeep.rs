@@ -7,7 +7,7 @@
 //! A pass on its own thread, only while the fence holds and a state is
 //! applied, fences exactly those epochs, and drops them once every shard
 //! they hold records of is published past them or its index is gone and
-//! tombstoned in the applied state ([`super::deleted`]); never because a
+//! tombstoned in the applied state ([`super::deleted()`]); never because a
 //! descriptor is missing. Their slots are deleted while the lease still
 //! names them, then the lease drops them: a stop in between leaves them
 //! named for the next judgment. Nothing is read while nothing is inherited.

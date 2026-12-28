@@ -1744,7 +1744,13 @@ src/stock/repo_verify.rs	port	server/src/main/java/org/opensearch/repositories/V
 src/stock/repo_check.rs	port	server/src/main/java/org/opensearch/repositories/blobstore/BlobStoreRepository.java@3.10.0	verify(seed, node) read-only: master.dat compared with the seed, index.latest for a read-only repository, no test file written; repositories the member does not read are left unchecked
 src/stock/repo_verify_tests.rs	new		tests of the member's repository verification: verdicts, Java's exceptions and the deadline
 src/stock/stock_shards/mod.rs	new		the member's stock shard engine, set beside the serverless engines when it holds stock shards
-src/stock/stock_shards/shards.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a primary copy's open from an empty or existing store, its writes, real-time gets, refresh, close and live document count over oss-stock-engine's LocalShard; replicas and peer recoveries wait for the replica wiring
-src/stock/stock_shards/slot.rs	new		one stock copy's local directory and the engine over it, owned together
+src/stock/stock_shards/recovery.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	a replica's start request to its primary, its retries and the hand-over of the recovered engine
+src/stock/stock_shards/recovery_support.rs	new		a primary in memory that drives a replica's recovery through the target handlers, for the recovery tests
+src/stock/stock_shards/recovery_tests.rs	new		tests of a stock replica's recovery driven by oss-stock-engine's recovery source through the target handlers
+src/stock/stock_shards/replica_syncs.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	the replica phase of the global checkpoint and retention lease syncs on a stock replica held here
+src/stock/stock_shards/replicas.rs	new		the replica side of the stock engine: a replica's recovery started, waited for, opened, and let go
+src/stock/stock_shards/shards.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a primary copy's open from an empty or existing store, its writes, real-time gets, refresh, close and live document count over oss-stock-engine's LocalShard, and a replica's open once its peer recovery finished
+src/stock/stock_shards/slot.rs	new		one stock copy's local directory and the engine or peer recovery over it, owned together
 src/stock/stock_shards/split.rs	new		sends each copy to the engine of its index's kind: marked indices to the serverless engines, the rest to the stock one
+src/stock/stock_shards/target_actions.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	the recovery target actions a primary sends a stock replica recovering here
 src/stock/stock_shards/tests.rs	new		tests of stock primaries on the local disk and of the split

@@ -348,6 +348,13 @@ impl<'d> RecoveryTarget<'d> {
             .ok_or_else(|| self.order("hand over the shard"))
     }
 
+    /// The engine once `prepare_for_translog` opened it, for what a
+    /// recovering copy takes besides the source's requests: the primary's
+    /// replicated writes and checkpoint syncs.
+    pub fn engine(&mut self) -> Option<&mut LocalShard<'d>> {
+        self.shard.as_mut()
+    }
+
     fn shard_mut(&mut self) -> Result<&mut LocalShard<'d>, EngineError> {
         self.shard
             .as_mut()

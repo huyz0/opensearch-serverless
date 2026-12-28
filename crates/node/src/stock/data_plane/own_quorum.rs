@@ -11,7 +11,7 @@
 //! current writer, fencing through the takeover's shared readers (never
 //! sealing the live epoch), forgetting the closed epochs by one swap on
 //! the register as judged. Only the judgment is the member's: a shard is settled by a commit at or past the log, or
-//! by its index's tombstone in the applied state ([`super::deleted`]); a
+//! by its index's tombstone in the applied state ([`super::deleted()`]); a
 //! head an earlier process of this member holds waits for the open of
 //! whichever member Java assigns the primary, and nothing is taken.
 

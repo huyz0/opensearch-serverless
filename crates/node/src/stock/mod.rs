@@ -186,7 +186,8 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let settled = Arc::new(data_plane::Settled::default());
     let engine: Arc<dyn data_plane::Engine> = Arc::clone(&later) as Arc<dyn data_plane::Engine>;
     let committed = Arc::new(committed::Committed::default());
-    let engine = stock_shards::over(config, engine, &committed);
+    let (engine, stock) = stock_shards::over(config, engine, (&committed, &client));
+    stock_shards::add_handlers(&mut handlers, stock.as_ref());
     let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
     let (engine, guard) =
         placement::guard::guard(&config.placement, engine, &committed, reporter.clone());

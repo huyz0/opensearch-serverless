@@ -64,6 +64,7 @@ use oss_stock_cluster_state::ClusterState;
 use oss_transport::node::DiscoveryNode;
 use oss_transport::server::Handlers;
 
+pub(crate) use deleted::deleted;
 pub(crate) use engine::{Engine, Held, Later, Prepared};
 #[cfg(test)]
 pub(crate) use engine::{NO_BUCKET, NoBucket};
@@ -429,7 +430,7 @@ impl Plane {
 }
 
 #[cfg(test)]
-pub(crate) use support::{INDEX, test_state};
+pub(crate) use support::{INDEX, routing, test_state, without_logs};
 
 #[cfg(test)]
 #[path = "support.rs"]
