@@ -1,7 +1,7 @@
 //! docs/specs/blob-get-hedge AC-12: p99, extra GETs and CPU of hedged GETs
 //! against an emulator behind a slow tail. Provisional; never real S3.
 //!
-//! `cargo test -p oss-blob --release --features emulator --test hedge_get_bench -- --ignored --nocapture`
+//! `cargo test -p oss-blob --release --features emulator --test it hedge_get_bench:: -- --ignored --nocapture`
 
 // ARITH: sizes and counts here are small bench constants.
 #![allow(clippy::arithmetic_side_effects, clippy::print_stdout)]

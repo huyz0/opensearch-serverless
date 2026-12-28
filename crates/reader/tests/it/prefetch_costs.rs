@@ -3,7 +3,7 @@
 //! cache's download window over a disk tier (none, a page, 1 MiB, 4 MiB).
 //! Requests, round trips and bytes from the store, and the pages read ahead.
 //!
-//! `cargo test -p oss-reader --release --test prefetch_costs -- --ignored --nocapture`
+//! `cargo test -p oss-reader --release --test it prefetch_costs:: -- --ignored --nocapture`
 //! (provisional: in-process emulator, the test kit's one blob per file).
 
 // ARITH: test sizes are small constants.

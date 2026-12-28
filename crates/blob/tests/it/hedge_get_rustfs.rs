@@ -4,7 +4,7 @@
 //! names the binary and `--ignored` is given; nothing reaches beyond
 //! 127.0.0.1 and never real S3. Provisional: loopback RustFS, WSL2-class box.
 //!
-//! `RUSTFS_BIN=/path/rustfs cargo test -p oss-blob --release --features emulator --test hedge_get_rustfs -- --ignored --nocapture`
+//! `RUSTFS_BIN=/path/rustfs cargo test -p oss-blob --release --features emulator --test it hedge_get_rustfs:: -- --ignored --nocapture`
 
 // ARITH: sizes and counts here are small bench constants.
 #![allow(clippy::arithmetic_side_effects, clippy::print_stdout)]

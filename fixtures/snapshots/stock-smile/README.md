@@ -14,7 +14,7 @@ The cases cover every value type, long and unicode strings, binary of every tail
 `CheckSmileWrite.java` reads what the Rust encoder wrote (`smile_from_json`) with Jackson's `SmileFactory` and compares the tree with the case's `.json`:
 
 ```
-OSS_WRITE_SMILE=/tmp/smw cargo test -p oss-format --test smile_write every_recorded
+OSS_WRITE_SMILE=/tmp/smw cargo test -p oss-format --test it smile_write:: every_recorded
 javac -proc:none -cp "$CP" -d /tmp/csw CheckSmileWrite.java
 java -cp "$CP:/tmp/csw" CheckSmileWrite /tmp/smw fixtures/snapshots/stock-smile
 ```

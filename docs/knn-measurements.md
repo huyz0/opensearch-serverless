@@ -11,7 +11,7 @@ Harnesses (ignored tests, run by hand, never part of `cargo test`):
 KNN_N=100000 KNN_DIM=128 KNN_SPACE=l2 KNN_DATA=clustered \
   cargo test -p oss-writer --release --test knn_measure -- --ignored --nocapture
 KNN_DOCS=100000 KNN_DIM=128 KNN_SEGMENT=10000 \
-  cargo test -p oss-reader --release --test knn_requests -- --ignored --nocapture
+  cargo test -p oss-reader --release --test it knn_requests:: -- --ignored --nocapture
 ```
 
 ## Recall against exact search

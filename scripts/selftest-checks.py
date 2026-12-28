@@ -194,6 +194,8 @@ CASES = [
     (["check-test-binaries.py"], "proptest seeds for no test",
      {"crates/reader/tests/it/main.rs": "mod a;\n", "crates/reader/tests/it/a.rs": "#[test]\nfn t() {}\n",
       "crates/reader/tests/proptest-regressions/feed.txt": "cc 00\n"}),
+    (["check-test-binaries.py"], "a run recipe naming a test target that merged",
+     {"crates/reader/tests/it/main.rs": "mod bench;\n", "crates/reader/tests/it/bench.rs": "//! Run: `cargo test -p oss-reader --test bench -- --ignored`.\n#[test]\nfn t() {}\n"}),
     (["check-pack-references.py"], "a new persister of a manifest not in the list",
      {"crates/writer/src/clone.rs": "//! Clone.\nuse oss_format::CommitManifest;\n"}),
     (["check-pack-references.py"], "a listed file that no longer names a manifest or location",
@@ -353,6 +355,11 @@ CASES = [
 
 # (argv, description, overrides) that must pass: a rule moved, not dropped.
 OK_CASES = [
+    (["check-test-binaries.py"], "run recipes naming targets that exist, and a dated record",
+     {"crates/reader/tests/it/main.rs": "mod bench;\n", "crates/reader/tests/it/bench.rs": "//! Run: `cargo test -p oss-reader --test it bench:: -- --ignored`.\n#[test]\nfn t() {}\n",
+      "crates/reader/tests/solo.rs": "#[global_allocator]\nstatic A: std::alloc::System = std::alloc::System;\n",
+      "docs/x.md": "cargo test --test solo\n",
+      "docs/specs/x/VERIFIED.md": "ran cargo test --test bench\n"}),
     (["check-test-binaries.py"], "proptest seeds where proptest reads them",
      {"crates/reader/tests/it/main.rs": "mod feed;\nmod emu;\n", "crates/reader/tests/it/feed.rs": "#[test]\nfn t() {}\n",
       "crates/reader/tests/it/emu/mod.rs": "mod reads;\n", "crates/reader/tests/it/emu/reads.rs": "#[test]\nfn t() {}\n",
