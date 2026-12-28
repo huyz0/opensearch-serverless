@@ -216,3 +216,176 @@ fn a_pin_whose_time_passes_the_clock_never_lapses() {
         "still pinned"
     );
 }
+
+/// docs/specs/index-migration AC-7: a holder that read the shard's records
+/// advances its pin past them across an epoch roll; exactly the runs at or
+/// below the position go, later and unpublished ones stay, and the ended
+/// epoch is then complete.
+#[test]
+fn an_advance_lets_go_of_exactly_what_was_read_across_an_epoch_roll() {
+    let r = rig(window(0));
+    let pin = r.committer.pin(&shard(1), LONG, 100).expect("pinned");
+    let a = r
+        .committer
+        .commit(&shard(1), 1, &[rec("a", 1)])
+        .expect("lands")
+        .expect("some");
+    r.committer.on_published(&shard(1), a);
+    // A fence ends epoch 7; the next commits land in epoch 8.
+    assert_eq!(r.log.fence(7, 0, "node-2", 1), Ok(1));
+    assert!(r.committer.commit(&shard(2), 1, &[rec("x", 1)]).is_err());
+    let b = r
+        .committer
+        .commit(&shard(1), 1, &[rec("b", 2)])
+        .expect("lands")
+        .expect("some");
+    let c = r
+        .committer
+        .commit(&shard(1), 1, &[rec("c", 3)])
+        .expect("lands")
+        .expect("some");
+    r.committer.on_published(&shard(1), b);
+    r.committer
+        .commit(&shard(1), 1, &[rec("d", 4)])
+        .expect("lands");
+    assert_eq!((b.epoch, c.epoch), (8, 8));
+    let all = r.committer.pinned_runs(&shard(1), pin).expect("held");
+    assert_eq!(all.len(), 2, "{all:?}");
+    // Read through b: epoch 7 whole and b go; c and d, unpublished, stay.
+    r.committer
+        .advance_pin(&shard(1), pin, Some(b))
+        .expect("advanced");
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), pin),
+        Ok([(
+            8,
+            vec![OrdinalRange {
+                from: c.ordinal,
+                to: c.ordinal + 1
+            }]
+        )]
+        .into())
+    );
+    assert_eq!(
+        r.committer
+            .take_complete()
+            .iter()
+            .map(|e| e.epoch)
+            .collect::<Vec<_>>(),
+        [7],
+        "nothing read holds epoch 7 back"
+    );
+    // Read through c while c is still unpublished: its publish keeps none
+    // of it, as nobody reads it again; d stays.
+    r.committer
+        .advance_pin(&shard(1), pin, Some(c))
+        .expect("advanced");
+    r.committer.on_published(&shard(1), c);
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), pin),
+        Ok([(
+            8,
+            vec![OrdinalRange {
+                from: c.ordinal + 1,
+                to: c.ordinal + 1
+            }]
+        )]
+        .into()),
+        "what was read is not kept again by its publish"
+    );
+}
+
+/// docs/specs/index-migration AC-7: an advance restarts the bounds, so they
+/// bound the gap between two reads; it never revives a lapsed pin, and a
+/// holder whose pin was taken again by another reads and advances nothing.
+#[test]
+fn an_advance_restarts_the_bounds_but_never_revives_or_takes_another_pin() {
+    let r = rig(window(0));
+    let pin = r.committer.pin(&shard(1), LONG, 2).expect("pinned");
+    for n in 0..2 {
+        r.committer
+            .commit(&shard(2), 1, &[rec(&format!("x{n}"), n + 1)])
+            .expect("lands");
+    }
+    r.committer
+        .advance_pin(&shard(1), pin, None)
+        .expect("advanced");
+    for n in 2..4 {
+        r.committer
+            .commit(&shard(2), 1, &[rec(&format!("x{n}"), n + 1)])
+            .expect("lands");
+    }
+    assert!(
+        r.committer.pinned_runs(&shard(1), pin).is_ok(),
+        "four blobs since the pin, two since the advance"
+    );
+    r.committer
+        .commit(&shard(2), 1, &[rec("x4", 5)])
+        .expect("lands");
+    assert_eq!(
+        r.committer.advance_pin(&shard(1), pin, None),
+        Err(PinLapsed::Blobs(2)),
+        "a lapsed pin stays lapsed"
+    );
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), pin),
+        Err(PinLapsed::Blobs(2))
+    );
+    let other = r.committer.pin(&shard(1), LONG, 100).expect("pinned again");
+    let a = r
+        .committer
+        .commit(&shard(1), 1, &[rec("a", 1)])
+        .expect("lands")
+        .expect("some");
+    r.committer.on_published(&shard(1), a);
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), pin),
+        Err(PinLapsed::Replaced),
+        "the other holder's runs are not this one's"
+    );
+    assert_eq!(
+        r.committer.advance_pin(&shard(1), pin, Some(a)),
+        Err(PinLapsed::Replaced)
+    );
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), other),
+        Ok([(
+            a.epoch,
+            vec![OrdinalRange {
+                from: a.ordinal,
+                to: a.ordinal
+            }]
+        )]
+        .into()),
+        "the stale advance let go of nothing of the other pin"
+    );
+    r.committer.unpin(&shard(1), other);
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), other),
+        Err(PinLapsed::Replaced),
+        "a pin let go of reads nothing"
+    );
+}
+
+/// An advance restarts the time bound too: past the time since the pin but
+/// not since the advance, the pin holds.
+#[test]
+fn an_advance_restarts_the_time_bound() {
+    let r = rig(window(0));
+    let ttl = Duration::from_secs(1);
+    let pin = r.committer.pin(&shard(1), ttl, 100).expect("pinned");
+    std::thread::sleep(Duration::from_millis(600));
+    r.committer
+        .advance_pin(&shard(1), pin, None)
+        .expect("advanced");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        r.committer.pinned_runs(&shard(1), pin).is_ok(),
+        "1.2 s since the pin, 0.6 s since the advance"
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        r.committer.pinned_runs(&shard(1), pin),
+        Err(PinLapsed::Time(ttl))
+    );
+}

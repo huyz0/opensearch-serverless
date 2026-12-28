@@ -98,26 +98,28 @@ pub const CHECKPOINT_BYTES: LongSetting = LongSetting::new(
 .dynamic();
 
 /// `serverless.migration.pin_millis`: the longest a source shard's log
-/// records stay pinned for one copy.
+/// records stay pinned between two reads of its tail, the copy being the
+/// first.
 pub const PIN_MILLIS: LongSetting = LongSetting::new(
     "serverless.migration.pin_millis",
     1_800_000,
     1_000,
     86_400_000,
     Scope::Node,
-    "Milliseconds a migration may keep a source shard's log records pinned; past it the migration fails naming this setting.",
+    "Milliseconds a migration may keep a source shard's log records pinned between two reads of its tail, the copy being the first; past it the migration fails naming this setting.",
 )
 .dynamic();
 
 /// `serverless.migration.max_pinned_blobs`: the most node-log blobs the
-/// node may write while a migration's pin holds.
+/// node may write between two reads of a migration's tail, the copy being
+/// the first.
 pub const MAX_PINNED_BLOBS: LongSetting = LongSetting::new(
     "serverless.migration.max_pinned_blobs",
     1 << 20,
     64,
     1 << 30,
     Scope::Node,
-    "The most node-log blobs the node may write while a migration's pin holds; past it the migration fails naming this setting.",
+    "The most node-log blobs the node may write between two reads of a migration's source tail, the copy being the first; past it the migration fails naming this setting.",
 )
 .dynamic();
 

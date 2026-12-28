@@ -11,14 +11,20 @@
 //! bounded amount. Reading a shard whose pin lapsed fails until it is
 //! unpinned or pinned again, rather than missing records. Nothing is read
 //! or written for a pin.
+//!
+//! A holder that reads the shard's records as they come, such as a
+//! migration's tail, advances its pin past what it read
+//! ([`NodeLogCommitter::advance_pin`]): those runs are let go of, and the
+//! bounds count again from there, so they bound the gap between two reads
+//! rather than the pin's whole life.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use oss_format::{OrdinalRange, ShardKey};
+use oss_format::{OrdinalRange, ShardKey, trim_below};
 
-use super::{Inner, NodeLogCommitter};
+use super::{Inner, NodeLogCommitter, Position};
 
 /// The deadline of a pin whose time would pass the clock's range.
 const FAR: Duration = Duration::from_secs(100 * 365 * 24 * 3600);
@@ -42,6 +48,9 @@ struct Pin {
     blobs_at: u64,
     /// How many more blobs the log may write before it lapses.
     max_blobs: u64,
+    /// How far its holder has read: a publish keeps nothing at or below
+    /// it.
+    read: Option<Position>,
 }
 
 /// The pins of one committer, under its lock.
@@ -65,6 +74,9 @@ pub enum PinLapsed {
     Blobs(u64),
     /// The log keeps no pin: the quorum log.
     Unpinned,
+    /// The shard holds no pin of this holder's: it lapsed and the shard was
+    /// pinned again since, or the holder let go of it.
+    Replaced,
 }
 
 impl fmt::Display for PinLapsed {
@@ -80,6 +92,9 @@ impl fmt::Display for PinLapsed {
                 "the pin on the shard's node-log records lapsed once the log wrote more than {max} blobs; records it kept may be gone"
             ),
             Self::Unpinned => f.write_str("the quorum log keeps no pin on a shard's records"),
+            Self::Replaced => f.write_str(
+                "the shard no longer holds this pin on its node-log records: it lapsed and the shard was pinned again, or it was let go of; records it kept may be gone",
+            ),
         }
     }
 }
@@ -94,8 +109,9 @@ impl NodeLogCommitter {
     /// so a caller pins first and then reads the commit it starts from.
     ///
     /// It lapses after `ttl` (a `ttl` past what the clock can hold never
-    /// does), or once the log has written more than `max_blobs` blobs
-    /// since. `None` when the shard is pinned already, or always on the
+    /// does), or once the log has written more than `max_blobs` blobs,
+    /// counted since it was taken or last advanced
+    /// ([`Self::advance_pin`]). `None` when the shard is pinned already, or always on the
     /// quorum log, which no split reads yet.
     pub fn pin(&self, shard: &ShardKey, ttl: Duration, max_blobs: u64) -> Option<PinId> {
         if self.backend.is_quorum() {
@@ -120,6 +136,7 @@ impl NodeLogCommitter {
             ttl,
             blobs_at: blobs,
             max_blobs,
+            read: None,
         };
         // ALLOC: one entry a shard being split, a handful.
         inner.pins.pins.insert(shard.clone(), pin);
@@ -160,7 +177,12 @@ impl NodeLogCommitter {
         if let Some(lapsed) = inner.pins.lapsed.get(shard) {
             return Err(*lapsed);
         }
-        Ok(inner
+        Ok(Self::held_locked(&inner, shard))
+    }
+
+    /// The runs of `shard` the log keeps readable, under the lock.
+    fn held_locked(inner: &Inner, shard: &ShardKey) -> BTreeMap<u64, Vec<OrdinalRange>> {
+        inner
             .epochs
             .iter()
             .filter_map(|(epoch, state)| {
@@ -171,7 +193,99 @@ impl NodeLogCommitter {
                 (!runs.is_empty()).then_some((*epoch, runs))
             })
             // ALLOC: one entry an epoch holding the shard, a handful.
-            .collect())
+            .collect()
+    }
+
+    /// [`Self::held_runs`] for the holder of pin `id`: fails as well when
+    /// the shard no longer holds that pin, so a holder whose pin lapsed and
+    /// was taken again by another never reads the other's runs as its own.
+    ///
+    /// # Errors
+    ///
+    /// [`PinLapsed`] when the pin lapsed, [`PinLapsed::Replaced`] when the
+    /// shard holds another pin or none.
+    pub fn pinned_runs(
+        &self,
+        shard: &ShardKey,
+        id: PinId,
+    ) -> Result<BTreeMap<u64, Vec<OrdinalRange>>, PinLapsed> {
+        if self.backend.is_quorum() {
+            return Err(PinLapsed::Unpinned);
+        }
+        let blobs = self.blobs();
+        let mut inner = self.lock();
+        Self::expire_locked(&mut inner, Instant::now(), blobs);
+        Self::current_locked(&inner, shard, id)?;
+        Ok(Self::held_locked(&inner, shard))
+    }
+
+    /// Advances pin `id` of `shard` past `read`, where its holder has read
+    /// the shard's records through: the runs it kept at or below `read` are
+    /// let go of, a later publish keeps none at or below it, and its time
+    /// and blob bounds count again from now. Unpublished runs are left as
+    /// they are. With `read` `None` nothing is let go of, and the bounds
+    /// still count again.
+    ///
+    /// # Errors
+    ///
+    /// [`PinLapsed`] when the pin lapsed (an advance never revives one),
+    /// [`PinLapsed::Replaced`] when the shard holds another pin or none.
+    pub fn advance_pin(
+        &self,
+        shard: &ShardKey,
+        id: PinId,
+        read: Option<Position>,
+    ) -> Result<(), PinLapsed> {
+        if self.backend.is_quorum() {
+            return Err(PinLapsed::Unpinned);
+        }
+        let blobs = self.blobs();
+        let now = Instant::now();
+        let mut inner = self.lock();
+        Self::expire_locked(&mut inner, now, blobs);
+        Self::current_locked(&inner, shard, id)?;
+        if let Some(pin) = inner.pins.pins.get_mut(shard) {
+            pin.until = now
+                .checked_add(pin.ttl)
+                .or_else(|| now.checked_add(FAR))
+                .unwrap_or(now);
+            pin.blobs_at = blobs;
+            pin.read = pin.read.max(read);
+        }
+        if let Some(read) = read {
+            for (epoch, state) in inner.epochs.range_mut(..=read.epoch) {
+                let Some(runs) = state.retained.get(shard) else {
+                    continue;
+                };
+                let left = if *epoch < read.epoch {
+                    // ALLOC: empty, allocates nothing.
+                    Vec::new()
+                } else {
+                    trim_below(runs, read.ordinal.saturating_add(1))
+                };
+                if left.is_empty() {
+                    state.retained.remove(shard);
+                } else {
+                    state.retained.insert(shard.clone(), left);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `id` is `shard`'s pin now, its pins expired already: the
+    /// bound it lapsed on when it lapsed and nothing pinned it since.
+    fn current_locked(inner: &Inner, shard: &ShardKey, id: PinId) -> Result<(), PinLapsed> {
+        match inner.pins.pins.get(shard) {
+            Some(pin) if pin.id == id => Ok(()),
+            Some(_) => Err(PinLapsed::Replaced),
+            None => Err(inner
+                .pins
+                .lapsed
+                .get(shard)
+                .copied()
+                .unwrap_or(PinLapsed::Replaced)),
+        }
     }
 
     /// A reader of this node's own log, for the runs [`Self::held_runs`]
@@ -191,10 +305,15 @@ impl NodeLogCommitter {
         Self::expire_locked(&mut self.lock(), Instant::now(), blobs);
     }
 
-    /// Whether `shard` is pinned now, its pins expired first.
-    pub(super) fn pinned_locked(&self, inner: &mut Inner, shard: &ShardKey) -> bool {
+    /// Whether `shard` is pinned now, its pins expired first, and how far
+    /// its holder read: `None` when it is not pinned.
+    pub(super) fn pinned_locked(
+        &self,
+        inner: &mut Inner,
+        shard: &ShardKey,
+    ) -> Option<Option<Position>> {
         Self::expire_locked(inner, Instant::now(), self.blobs());
-        inner.pins.pins.contains_key(shard)
+        inner.pins.pins.get(shard).map(|pin| pin.read)
     }
 
     fn expire_locked(inner: &mut Inner, now: Instant, blobs: u64) {
@@ -227,6 +346,21 @@ impl NodeLogCommitter {
                 state.retained.remove(shard);
             }
         }
+    }
+}
+
+/// The part of `runs` of `epoch` above `read`: what a holder that read
+/// through `read` has yet to read.
+pub(super) fn unread(
+    runs: Vec<OrdinalRange>,
+    epoch: u64,
+    read: Option<Position>,
+) -> Vec<OrdinalRange> {
+    match read {
+        // ALLOC: empty, allocates nothing.
+        Some(read) if epoch < read.epoch => Vec::new(),
+        Some(read) if epoch == read.epoch => trim_below(&runs, read.ordinal.saturating_add(1)),
+        _ => runs,
     }
 }
 
