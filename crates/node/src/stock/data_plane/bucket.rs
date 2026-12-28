@@ -110,6 +110,8 @@ impl Bucket {
         let inherited = leases::epochs(&config, &membership, Duration::ZERO).map_err(text)?;
         let first_epoch = support::next_epoch(&inherited, clock.now_millis());
         let mut lease = support::own_lease(&config, ephemeral, advertise, &inherited);
+        // A member runs no route node's check of the stock cluster.
+        lease.caps.stock_route = false;
         // The Java manager routes to the member, and no serverless node
         // shares its bucket (`formed`). A member that holds copies names
         // `search`, as the copy gate, peer reads and repair pick holders by
