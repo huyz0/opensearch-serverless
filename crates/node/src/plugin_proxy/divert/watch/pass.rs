@@ -3,7 +3,7 @@
 //! indices are still listed past their bound.
 //!
 //! The catalog is read only for a name not yet settled. A name is settled
-//! once a read found the catalog without it at least [`SETTLE`] after the
+//! once a read found the catalog without it at least [`SETTLE_MILLIS`] after the
 //! stock cluster created it, by then a create here could no longer have
 //! taken a route node's kept answer that the stock cluster lacked the name
 //! (its window is seconds). A settled name stays so while the stock
