@@ -28,7 +28,7 @@ mod contexts;
 mod grow;
 mod hop;
 mod lanes;
-mod mapping_put;
+pub(crate) mod mapping_put;
 mod park;
 mod read;
 pub(crate) mod refuse;

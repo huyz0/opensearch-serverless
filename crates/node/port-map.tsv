@@ -1748,3 +1748,8 @@ src/plugin_proxy/divert/watch/report.rs	new		the health check's register and its
 src/plugin_proxy/divert/watch/report_tests.rs	new		tests of the health check's report; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/java_names_tests.rs	new		tests of reading the stock cluster's indices; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/tests.rs	new		tests of the owned health check against a scripted stock cluster; the Java shell has no stock cluster beside it
+src/stock/stock_shards/mod.rs	new		the member's stock shard engine, set beside the serverless engines when it holds stock shards
+src/stock/stock_shards/shards.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a primary copy's open from an empty or existing store, its writes, real-time gets, refresh, close and live document count over oss-stock-engine's LocalShard; replicas and peer recoveries wait for the replica wiring
+src/stock/stock_shards/slot.rs	new		one stock copy's local directory and the engine over it, owned together
+src/stock/stock_shards/split.rs	new		sends each copy to the engine of its index's kind: marked indices to the serverless engines, the rest to the stock one
+src/stock/stock_shards/tests.rs	new		tests of stock primaries on the local disk and of the split

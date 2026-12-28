@@ -283,3 +283,63 @@ fn an_awareness_value_no_other_data_node_has_is_refused() {
     state.nodes.nodes.insert(id, java);
     p.check_join(&state).unwrap();
 }
+
+#[test]
+fn a_member_holding_stock_shards_announces_the_sentinel_and_the_data_role() {
+    let on = placement("", "zone:a").unwrap().with_stock_shards(true);
+    let mut announced = node();
+    on.announce(&mut announced);
+    assert_eq!(announced.roles, vec![NodeRole::data()]);
+    assert!(
+        announced
+            .attributes
+            .contains(&(SENTINEL.to_owned(), "true".to_owned()))
+    );
+    assert!(
+        announced
+            .attributes
+            .contains(&("zone".to_owned(), "a".to_owned()))
+    );
+    // No awareness list is asked for: stock copies may reach it.
+    let mut state = recorded();
+    put(
+        &mut state.metadata.persistent_settings,
+        super::REBALANCE,
+        string("none"),
+    );
+    assert_eq!(on.check_join(&state), Ok(()));
+    let off = placement("", "").unwrap();
+    let mut quiet = node();
+    off.announce(&mut quiet);
+    assert!(quiet.roles.is_empty() && quiet.attributes.is_empty());
+}
+
+#[test]
+fn stock_shards_is_true_or_false() {
+    use super::parse_stock_shards;
+    assert_eq!(parse_stock_shards(None), Ok(false));
+    assert_eq!(parse_stock_shards(Some("false")), Ok(false));
+    assert_eq!(parse_stock_shards(Some(" true ")), Ok(true));
+    assert!(
+        parse_stock_shards(Some("yes"))
+            .unwrap_err()
+            .contains("true or false")
+    );
+}
+
+#[test]
+fn a_member_holding_stock_shards_joins_only_a_cluster_that_does_not_rebalance() {
+    let on = placement("", "").unwrap().with_stock_shards(true);
+    let refused = on.check_join(&recorded()).unwrap_err();
+    assert!(
+        refused.contains("cluster.routing.rebalance.enable"),
+        "{refused}"
+    );
+    let mut state = recorded();
+    put(
+        &mut state.metadata.persistent_settings,
+        super::REBALANCE,
+        string("none"),
+    );
+    assert_eq!(on.check_join(&state), Ok(()));
+}
