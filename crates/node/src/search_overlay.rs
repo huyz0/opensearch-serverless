@@ -6,7 +6,7 @@ use std::sync::Arc;
 use lucene_search::directory_reader::DirectoryReader;
 use oss_blob::BlobStore;
 use oss_reader::OpenShard;
-use oss_reader::failure::{Failure, SearchError, ShardFailure};
+use oss_reader::failure::{Failure, Meta, SearchError, ShardFailure};
 use oss_reader::overlay::{CommitAccess, OverlaySource, Ready, local_checkpoint};
 
 use super::{Held, SearchService};
@@ -151,6 +151,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             return Ok(());
         };
         let uuid = &held.shard.meta.uuid;
+        // The pool's refusal of the latest overlay this search waited on.
+        let no_room: Cell<Option<oss_mem::Exhausted>> = Cell::new(None);
         let enough = if let Some(writer) = held.stage.writer() {
             // The engine is known to the source before the writer is asked for
             // a subscription: a shard opened after refreshed writes would
@@ -159,10 +161,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 let commit: Arc<dyn CommitAccess> = Arc::clone(held) as _;
                 let _ = source.ready(uuid, held.shard_no, &held.stage, &commit, self.now_millis());
             }
+            // A full pool is made room in as an open would: the search waits
+            // on this overlay, and without it the shard is refused as behind.
             let take = || {
                 if let Some(source) = self.overlay.get() {
                     let commit: Arc<dyn CommitAccess> = Arc::clone(held) as _;
-                    source.apply_pending(uuid, held.shard_no, &held.stage, &commit);
+                    let trimmed = Cell::new(false);
+                    let make_room = |e: &oss_mem::Exhausted| self.make_room(e, &trimmed);
+                    // A refusal stays the reason for the whole check: the
+                    // shard it marked holds no grant until it opens afresh.
+                    if let Err(e) =
+                        source.apply_pending(uuid, held.shard_no, &held.stage, &commit, &make_room)
+                    {
+                        no_room.set(Some(e));
+                    }
                 }
             };
             fresh.ensure_required(
@@ -200,6 +212,27 @@ impl<S: BlobStore + 'static> SearchService<S> {
             return Err(Box::new(SearchError::on_shard(
                 status,
                 Failure::plain(ty, refusal.reason),
+                ShardFailure {
+                    index: held.index.clone(),
+                    shard: held.shard_no,
+                    node: self.node_id.clone(),
+                },
+            )));
+        }
+        // Behind for want of memory, not of writes: the open_indexes pool
+        // answers as it does to an open it cannot hold, 429, which is not
+        // the refusal that reopening the shard at once is tried for.
+        if let Some(e) = no_room.get() {
+            // ALLOC: error path; one box and the names.
+            return Err(Box::new(SearchError::on_shard(
+                oss_mem::Exhausted::HTTP_STATUS,
+                Failure::opensearch(
+                    "circuit_breaking_exception",
+                    "the open_indexes pool cannot hold the overlay of the shard's refreshed writes",
+                )
+                .with_meta("bytes_wanted", bytes(e.in_use.saturating_add(e.requested)))
+                .with_meta("bytes_limit", bytes(e.limit))
+                .with_meta("durability", Meta::Str("TRANSIENT".into())),
                 ShardFailure {
                     index: held.index.clone(),
                     shard: held.shard_no,
@@ -303,6 +336,11 @@ fn refusal_answer(ty: &str) -> (u16, &'static str) {
     } else {
         (503, "extension_unavailable")
     }
+}
+
+/// A byte count as a failure's meta value.
+fn bytes(n: usize) -> Meta {
+    Meta::Int(u64::try_from(n).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

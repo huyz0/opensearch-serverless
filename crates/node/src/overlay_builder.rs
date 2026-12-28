@@ -24,13 +24,14 @@ use oss_reader::overlay::{
     BuildError, CommitAccess, ExtensionRefusal, OverlaySource, Ready, build_ready_defined,
     estimate_bytes, kept_bytes, local_checkpoint, mask_bytes,
 };
-use oss_transport::actions::tail::{FetchRequest, FetchResponse, NEW, ShardRef};
-use oss_transport::stream::TaskId;
+use oss_transport::actions::tail::{FetchRequest, FetchResponse};
 
 use crate::newest_ask::LiveWriters;
 use crate::overlay_parts::{Flights, wal};
 use crate::tail_held::TailHeld;
 use crate::tail_reader_link::{Clock, TransportTailFetch};
+
+mod fetch;
 
 /// Asks a writer for the records it acknowledged past a commit.
 pub trait TailFetcher: Send + Sync {
@@ -303,7 +304,8 @@ impl OverlaySource for OverlayBuilder {
         shard: u32,
         stage: &Stage,
         commit: &Arc<dyn CommitAccess>,
-    ) {
+        make_room: &dyn Fn(&oss_mem::Exhausted) -> bool,
+    ) -> Result<(), oss_mem::Exhausted> {
         let inner = &self.inner;
         let next = inner.held.next_ordinal(index_uuid, shard);
         // ALLOC: one key a shard asked about, bounded by the open indexes.
@@ -324,19 +326,33 @@ impl OverlaySource for OverlayBuilder {
             || covers(&lock(&inner.slots)) != Some(false)
             || !inner.held.has_records(index_uuid, shard)
         {
-            return;
+            return Ok(());
         }
-        inner.build(&Job {
+        let job = Job {
             key: key.clone(),
             stage: stage.clone(),
             commit: Arc::clone(commit),
             fetch: false,
-        });
+        };
+        // A search waits on this build: where the pool is full, the caller
+        // may close idle indexes (each drops its own overlay) for it, as an
+        // open does. `make_room` runs with no lock of the builder held.
+        let mut refused = inner.build(&job);
+        while let Some(e) = refused {
+            if covers(&lock(&inner.slots)) != Some(false) || !make_room(&e) {
+                break;
+            }
+            refused = inner.build(&job);
+        }
         if covers(&lock(&inner.slots)) == Some(false) {
             // The overlay could not take every record: whoever answers must
             // not claim it holds them.
             inner.held.skipped(index_uuid, shard);
+            if let Some(e) = refused {
+                return Err(e);
+            }
         }
+        Ok(())
     }
 
     fn extension_refusal(
@@ -396,47 +412,17 @@ impl Inner {
             if job.fetch {
                 self.fetch(&job);
             }
-            self.build(&job);
+            // The worker's builds never close an index for room: an overlay
+            // nobody waits on is worth less than an open index.
+            let _ = self.build(&job);
             self.finish();
         }
     }
 
-    /// Asks the writer the job's stage names for the records past the
-    /// commit, and holds its answer.
-    fn fetch(&self, job: &Job) {
-        let Some(fetching) = &self.fetching else {
-            return;
-        };
-        let Some(writer) = job.stage.writer() else {
-            return;
-        };
-        let (uuid, shard) = (&job.key.0, job.key.1);
-        let current = lock(&self.slots)
-            .get(&job.key)
-            .is_some_and(|slot| slot.stage == job.stage);
-        if !current {
-            return;
-        }
-        // ALLOC: one request a shard open, a few short strings.
-        let request = FetchRequest {
-            parent: TaskId::EMPTY,
-            shard: ShardRef {
-                index_name: job.commit.index_name().to_owned(),
-                index_uuid: uuid.clone(),
-                shard: i32::try_from(shard).unwrap_or(i32::MAX),
-            },
-            after_seq_no: local_checkpoint(job.commit.reader()),
-            subscriber: fetching.subscriber.clone(),
-            subscription: NEW,
-        };
-        let sent_at = (fetching.clock)();
-        if let Some(answer) = fetching.fetcher.fetch(writer, &request) {
-            self.held
-                .answered(uuid, shard, writer, NEW, sent_at, &answer);
-        }
-    }
-
-    fn build(&self, job: &Job) {
+    /// Builds `job`'s overlay over every record held; the pool's refusal
+    /// when it could not reserve the overlay, `None` otherwise (built, not
+    /// needed, or failed for another reason).
+    fn build(&self, job: &Job) -> Option<oss_mem::Exhausted> {
         let (uuid, shard) = (&job.key.0, job.key.1);
         // A search that builds for itself and the worker may want the same
         // shard: the second finds the first's overlay covering the records
@@ -444,27 +430,29 @@ impl Inner {
         // the pool refuses, and the search would then serve the commit alone).
         let _one = self.flights.begin(&job.key);
         let held = self.held.from(uuid, shard, 0);
-        let Some(through) = held.last().map(|(ordinal, _)| ordinal.saturating_add(1)) else {
-            return;
-        };
+        let through = held.last().map(|(ordinal, _)| ordinal.saturating_add(1))?;
         if lock(&self.slots).get(&job.key).is_some_and(|slot| {
             slot.stage == job.stage && slot.built.as_ref().is_some_and(|b| b.through >= through)
         }) {
-            return;
+            return None;
         }
         // ALLOC: one record a held record, at most MAX_RECORDS; borrowed text.
         let records: Vec<WalRecord<'_>> = held.iter().map(|(_, r)| wal(r)).collect();
         let estimate = estimate_bytes(&records);
-        // Never evicts an open index: an overlay is worth less than one.
+        // The build itself never closes an open index: a search that waits
+        // on it may, through `apply_pending`'s `make_room`.
         // The view a search caches also holds a mask of every commit segment.
         let charged = estimate.saturating_add(mask_bytes(job.commit.reader()));
-        let Ok(mut charge) = self.budget.try_reserve(Pool::OpenIndexes, charged) else {
-            if let Some(slot) = lock(&self.slots).get_mut(&job.key)
-                && slot.stage == job.stage
-            {
-                slot.refused = Some(charged);
+        let mut charge = match self.budget.try_reserve(Pool::OpenIndexes, charged) {
+            Ok(charge) => charge,
+            Err(e) => {
+                if let Some(slot) = lock(&self.slots).get_mut(&job.key)
+                    && slot.stage == job.stage
+                {
+                    slot.refused = Some(charged);
+                }
+                return Some(e);
             }
-            return;
         };
         self.builds.fetch_add(1, Ordering::Relaxed);
         let ready = match build_ready_defined(
@@ -478,7 +466,7 @@ impl Inner {
             Ok(ready) => ready,
             Err(e) => {
                 self.note_extension(job, &e);
-                return;
+                return None;
             }
         };
         // The peak is over: the pool holds what the finished overlay keeps.
@@ -496,5 +484,6 @@ impl Inner {
                 _charge: charge,
             });
         }
+        None
     }
 }

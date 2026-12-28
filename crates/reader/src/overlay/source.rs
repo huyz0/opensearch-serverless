@@ -226,16 +226,21 @@ pub trait OverlaySource: Send + Sync {
 
     /// Has the overlay of shard `shard` of `index_uuid` cover every record
     /// held for it now, before this returns, so a search that follows
-    /// serves them. A source that cannot (no room, a record the engine
-    /// refuses) marks the shard so it holds no grant. Nothing by default:
-    /// [`Self::ready`] answers with what is finished.
+    /// serves them. When the memory pool refuses the overlay, `make_room`
+    /// is asked to free what the refusal names and, when it says it did,
+    /// the build is tried again. A source that still cannot (no room, a
+    /// record the engine refuses) marks the shard so it holds no grant, and
+    /// answers the pool's refusal when room was what it lacked. Nothing by
+    /// default: [`Self::ready`] answers with what is finished.
     fn apply_pending(
         &self,
         _index_uuid: &str,
         _shard: u32,
         _stage: &Stage,
         _commit: &Arc<dyn CommitAccess>,
-    ) {
+        _make_room: &dyn Fn(&oss_mem::Exhausted) -> bool,
+    ) -> Result<(), oss_mem::Exhausted> {
+        Ok(())
     }
 
     /// The module failure that stopped the latest build of this shard's
