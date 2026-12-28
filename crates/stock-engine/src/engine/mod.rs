@@ -128,6 +128,18 @@ impl<'d> LocalShard<'d> {
         self.failed.as_deref()
     }
 
+    /// Takes a document's new fields only once `gate` holds them
+    /// ([`Shard::set_growth_gate`]): the cluster's mapping on a stock node.
+    pub fn set_growth_gate(&mut self, gate: oss_shard_engine::GrowthGate) {
+        self.shard.set_growth_gate(gate);
+    }
+
+    /// Starts a group of writes ([`Shard::begin_group`]): writes are taken
+    /// again after a group that stopped at the gate.
+    pub fn begin_group(&mut self) {
+        self.shard.begin_group();
+    }
+
     fn ensure_open(&self) -> Result<(), EngineError> {
         match &self.failed {
             // ALLOC: error path; the reason, once a refused call.

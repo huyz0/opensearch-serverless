@@ -11,16 +11,26 @@
 //! Serverless indices are such indices; a stock one must exclude the
 //! storage attributes. Join validation refuses a cluster where either is
 //! missing, naming the command that sets both.
+//!
+//! A member holding stock shards (`serverless.node.stock_shards`) announces
+//! the sentinel itself, so the manager places stock copies here as on a
+//! Java node. It holds primaries only so far, so it joins only a cluster
+//! that does not rebalance (`cluster.routing.rebalance.enable: none`): a
+//! rebalance would move copies here by peer recovery, which fails.
 
 use oss_stock_cluster_state::{ClusterState, SettingValue, Settings};
 use oss_transport::node::{DiscoveryNode, NodeRole};
 
 /// The attribute every Java 3.10.0 node carries (`Node.java` forces it
-/// after the operator's settings) and a Rust node never announces.
+/// after the operator's settings), and a Rust node announces only when it
+/// holds stock shards.
 pub(crate) const SENTINEL: &str = "shard_indexing_pressure_enabled";
 
 /// The cluster setting listing the awareness attributes.
 pub(crate) const AWARENESS: &str = "cluster.routing.allocation.awareness.attributes";
+
+/// The cluster setting that turns rebalancing on or off.
+pub(crate) const REBALANCE: &str = "cluster.routing.rebalance.enable";
 
 /// The index setting that makes awareness ignore an index.
 const AUTO_EXPAND: &str = "index.auto_expand_replicas";
@@ -43,6 +53,10 @@ pub(crate) struct Placement {
     attributes: Vec<(String, String)>,
     /// The exclude key of each mode served.
     excludes: Vec<String>,
+    /// Whether this member holds stock shards (`serverless.node.stock_shards`):
+    /// it then announces the sentinel, so the awareness decider places stock
+    /// copies here as on a Java node.
+    stock_shards: bool,
 }
 
 impl Placement {
@@ -54,10 +68,32 @@ impl Placement {
     pub(crate) fn read(
         settings: &crate::boot::persisted::node_settings::NodeSettings,
     ) -> Result<Self, String> {
-        Self::parse(
+        let mut placement = Self::parse(
             &settings.get("OSS_NODE_STOCK_STORAGE").unwrap_or_default(),
             &settings.get("OSS_NODE_ATTRIBUTES").unwrap_or_default(),
-        )
+        )?;
+        placement.stock_shards =
+            parse_stock_shards(settings.get("OSS_NODE_STOCK_SHARDS").as_deref())?;
+        if placement.stock_shards && placement.serves_mode("ebs") {
+            // An ebs index counts its zones on nodes without the sentinel.
+            return Err(
+                "[serverless.node.stock_shards] and the ebs mode of [serverless.node.stock_storage] are not served together yet: an ebs index counts its copies' zones on nodes without the stock sentinel".to_owned(),
+            );
+        }
+        Ok(placement)
+    }
+
+    /// This placement, holding stock shards or not.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_stock_shards(mut self, on: bool) -> Self {
+        self.stock_shards = on;
+        self
+    }
+
+    /// Whether this member holds stock shards.
+    pub(crate) fn holds_stock(&self) -> bool {
+        self.stock_shards
     }
 
     /// The modes, a comma list of `hybrid` and `ebs`, and the attributes,
@@ -103,7 +139,7 @@ impl Placement {
             }
             if key == SENTINEL {
                 return Err(format!(
-                    "[serverless.node.attributes] names [{SENTINEL}]: a Rust node must never carry it, as the cluster's awareness keeps stock shards off this node by its absence"
+                    "[serverless.node.attributes] names [{SENTINEL}]: it is announced only by [serverless.node.stock_shards], as the cluster's awareness keeps stock shards off this node by its absence"
                 ));
             }
             if key.starts_with(STORAGE_PREFIX) {
@@ -127,6 +163,11 @@ impl Placement {
         !self.modes.is_empty()
     }
 
+    /// Whether this member holds any data: a storage mode or stock shards.
+    pub(crate) fn holds_data(&self) -> bool {
+        self.serves() || self.stock_shards
+    }
+
     /// The value of the attribute named `key` this member announces.
     pub(crate) fn attribute(&self, key: &str) -> Option<&str> {
         self.attributes
@@ -144,7 +185,7 @@ impl Placement {
     /// attribute; else the `data` role, its attributes and the storage
     /// attributes.
     pub(crate) fn announce(&self, node: &mut DiscoveryNode) {
-        if !self.serves() {
+        if !self.holds_data() {
             return;
         }
         node.roles = vec![NodeRole::data()];
@@ -154,6 +195,11 @@ impl Placement {
             // ALLOC: as above.
             node.attributes
                 .push((format!("{STORAGE_PREFIX}{mode}"), "true".to_owned()));
+        }
+        if self.stock_shards {
+            // ALLOC: as above.
+            node.attributes
+                .push((SENTINEL.to_owned(), "true".to_owned()));
         }
     }
 
@@ -170,15 +216,23 @@ impl Placement {
     /// nodes and not marked for a storage mode does not exclude every mode
     /// served. Each names what fixes it.
     pub(crate) fn check_join(&self, state: &ClusterState) -> Result<(), String> {
-        if !self.serves() {
+        if !self.holds_data() {
             return Ok(());
         }
         let metadata = &state.metadata;
-        let listed = match value(&metadata.transient_settings, AWARENESS) {
+        let cluster = |key: &str| match value(&metadata.transient_settings, key) {
             Some(list) => list,
-            None => value(&metadata.persistent_settings, AWARENESS).unwrap_or_default(),
+            None => value(&metadata.persistent_settings, key).unwrap_or_default(),
         };
-        if !listed.iter().any(|a| a == SENTINEL) {
+        let listed = cluster(AWARENESS);
+        if self.stock_shards && !cluster(REBALANCE).iter().any(|v| v == "none") {
+            return Err(format!(
+                "a member holding stock shards holds primaries only so far, and a rebalance would move copies onto it by peer recovery, which it cannot do yet: set [{REBALANCE}: none] first"
+            ));
+        }
+        // A member holding stock shards announces the sentinel: the stock
+        // copies the manager places reach it as a Java node.
+        if !self.stock_shards && !listed.iter().any(|a| a == SENTINEL) {
             return Err(format!(
                 "[{AWARENESS}] does not name [{SENTINEL}], so the manager could place stock shards on this data node, which cannot hold them; run `{INSTALL}` once"
             ));
@@ -203,7 +257,7 @@ impl Placement {
             }
         }
         for (name, index) in metadata.indices.iter() {
-            if !to_all(&index.settings) || is_marked(&index.settings) {
+            if !self.serves() || !to_all(&index.settings) || is_marked(&index.settings) {
                 continue;
             }
             if let Some(key) = self.missing_exclude(&index.settings) {
@@ -237,7 +291,7 @@ impl Placement {
     /// name and UUID: stock indices whose copies awareness does not keep
     /// off this node.
     pub(crate) fn unguarded(&self, state: &ClusterState) -> Vec<(String, String)> {
-        if !self.serves() {
+        if !self.serves() || self.stock_shards {
             return Vec::new();
         }
         // ALLOC: the unguarded indices, rare, once a committed state.
@@ -298,3 +352,18 @@ pub(crate) mod guard;
 
 #[cfg(test)]
 mod tests;
+
+/// `serverless.node.stock_shards`: `true` or `false`, absent is `false`.
+///
+/// # Errors
+///
+/// Any other value.
+pub(crate) fn parse_stock_shards(value: Option<&str>) -> Result<bool, String> {
+    match value.map(str::trim) {
+        None | Some("" | "false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(other) => Err(format!(
+            "[serverless.node.stock_shards] is [{other}]: it is true or false"
+        )),
+    }
+}
