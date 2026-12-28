@@ -130,7 +130,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-23: `crates/node/tests/server/registers_held.rs`, `crates/node/src/meta_registers_tests.rs`.
 - AC-24: `crates/node/tests/ebs_metadata_on_group_boot.rs`, `crates/node/src/boot/config/local_copy/state_role/tests.rs`.
 - AC-25: `crates/node/src/boot/formation_tests.rs`, `crates/meta/tests/it/descriptors/cluster_config.rs`, `crates/node/tests/ebs_metadata_on_group_boot.rs`, `crates/node/src/snapshot_restore_global.rs`.
-- AC-26: `crates/node/tests/ebs_metadata_on_group_nodes.rs`, `crates/node/src/meta_registers_tests.rs`, `crates/state/tests/ranges_watch.rs`.
+- AC-26: `crates/node/tests/ebs_metadata_on_group_nodes.rs`, `crates/node/src/meta_registers_tests.rs`, `crates/state/tests/it/ranges_watch.rs`.
 - AC-28: `crates/node/src/state_role/tests/breaker.rs`, `crates/node/src/state_role/address_book_tests.rs`, `crates/node/src/state_role/settings/voters.rs`.
 - AC-27: `crates/cluster/tests/it/leases/on_state.rs`, `crates/node/src/meta_registers_tests.rs`, `crates/node/src/boot/leases_tests.rs`, `crates/node/src/boot/checkpoint.rs`, `scripts/selftest-checks.py`.
 - AC-29: `crates/node/src/boot/formation_tests.rs`, `crates/node/src/boot/config/local_copy/state_role/tests.rs`, `crates/meta/src/cluster_config.rs`.
@@ -138,25 +138,25 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-31: `crates/cluster/tests/it/leases/outage_grace.rs`, `crates/node/src/boot/heartbeat/decide_tests.rs`, `crates/node/src/boot/leases_tests.rs`.
 - AC-32: `crates/node/src/boot/leases_tests.rs`.
 - AC-33: `crates/blob/tests/it/state_list_values.rs`, `crates/blob/src/state/mem.rs`, `crates/blob/src/state/metered_tests.rs`.
-- AC-34: `crates/state/src/kv/tests.rs`, `crates/state/tests/range_edges.rs`, `crates/state/tests/wire.rs`, `crates/state/tests/ranges_values.rs`, `crates/node/src/state_role/tests/watch.rs`, `crates/cluster/tests/it/leases/listed.rs`, `crates/cluster/src/lease/refresh/listed.rs`.
+- AC-34: `crates/state/src/kv/tests.rs`, `crates/state/tests/it/range_edges.rs`, `crates/state/tests/it/wire.rs`, `crates/state/tests/it/ranges_values.rs`, `crates/node/src/state_role/tests/watch.rs`, `crates/cluster/tests/it/leases/listed.rs`, `crates/cluster/src/lease/refresh/listed.rs`.
 - AC-35: `crates/node/src/state_role/process_gate_tests.rs`, `crates/node/src/state_role/tests/breaker.rs`.
 - AC-36: `crates/node/tests/ebs_leases_on_group_outage.rs`.
 - AC-37: `crates/node/src/state_role/tests/idle/costs.rs`, run by hand.
 - AC-39: `crates/node/tests/server/index_route/ebs_create.rs`, `crates/node/src/boot/config/local_copy.rs`, `crates/node/tests/ebs_shards_on_group_boot.rs`.
 - AC-40: `crates/node/src/boot/formation_tests.rs`, `crates/meta/tests/it/descriptors/cluster_config.rs`.
 - AC-41: `crates/janitor/tests/it/orphans/group.rs`, `crates/node/tests/roles/orphan_timer.rs`, `crates/node/src/boot/persisted_replay_tests.rs`.
-- AC-42: `crates/state/src/kv/recent.rs`, `crates/state/tests/split_point.rs`, `crates/node/src/state_role/split_rate.rs`, `crates/node/src/state_role/splitter.rs`, `crates/node/src/state_role/tests/split_hot.rs`.
+- AC-42: `crates/state/src/kv/recent.rs`, `crates/state/tests/it/split_point.rs`, `crates/node/src/state_role/split_rate.rs`, `crates/node/src/state_role/splitter.rs`, `crates/node/src/state_role/tests/split_hot.rs`.
 - AC-43: `crates/node/tests/ebs_zone_loss_on_group_boot.rs`, `crates/node/tests/ebs_rig/mod.rs`.
 - AC-44: `crates/node/tests/ebs_shards_on_group_outage.rs`, `crates/node/src/copy_gate/tests/own_keep.rs`, `crates/node/src/copy_gate/tests/taken.rs`, `crates/node/src/copy_confirm/tests/own.rs`, `crates/node/src/local_copy/tests/let_go.rs`, `crates/cluster/tests/it/pins.rs`.
 - AC-45: `crates/node/src/state_role/tests/split_load.rs`.
 - AC-46: `crates/node/tests/server/slow_registers.rs`.
 - AC-51: `crates/cluster/tests/it/pins_claim.rs`, `crates/node/tests/ebs_takeover_boot.rs`, `crates/writer/tests/it/publish_claim.rs`, `crates/node/src/copy_gate/tests/taken.rs`, `crates/node/src/local_copy/tests/pin_claim.rs`, `crates/node/src/local_copy/pin_log/tests.rs`, `crates/transport/src/actions/copy_confirm/tests.rs`.
-- AC-49: `crates/state/tests/host_background.rs`, `crates/state/src/kv/tests.rs`; the node's state-role tests run on the pool; measurement `crates/node/src/state_role/tests/idle/costs.rs`.
+- AC-49: `crates/state/tests/it/host_background.rs`, `crates/state/src/kv/tests.rs`; the node's state-role tests run on the pool; measurement `crates/node/src/state_role/tests/idle/costs.rs`.
 - AC-50: `crates/node/src/state_role/settings.rs`.
-- AC-52: `crates/state/tests/host_background.rs`, `crates/node/src/state_role/settings.rs`; measurement `crates/node/src/state_role/tests/idle/snapshot_stall.rs`.
+- AC-52: `crates/state/tests/it/host_background.rs`, `crates/node/src/state_role/settings.rs`; measurement `crates/node/src/state_role/tests/idle/snapshot_stall.rs`.
 - AC-53: `crates/node/src/boot/config/local_copy/state_role/tests.rs`, `crates/node/src/state_role/settings/profile.rs`.
 - AC-54: measurement `crates/node/src/state_role/tests/idle/orphan_cost.rs`; `crates/node/tests/roles/orphan_timer.rs`, `crates/node/src/boot/persisted_replay_tests.rs`.
-- AC-47, AC-48: `crates/state/tests/host_log_bytes.rs`; measurements `crates/state/tests/snapshot_cost.rs`, `crates/node/src/state_role/tests/idle/costs.rs`.
+- AC-47, AC-48: `crates/state/tests/it/host_log_bytes.rs`; measurements `crates/state/tests/it/snapshot_cost.rs`, `crates/node/src/state_role/tests/idle/costs.rs`.
 - AC-38: `crates/node/src/boot/formation_tests.rs`, `crates/node/src/boot/config/local_copy/state_role/tests.rs`, `crates/node/src/ebs_drain/tests/wiring.rs`, `crates/meta/tests/it/descriptors/snapshot_on_disks_compact.rs`, `crates/node/tests/ebs_shards_on_group_boot.rs`.
 
 ## S3 request budget
