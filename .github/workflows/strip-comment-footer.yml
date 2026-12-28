@@ -6,7 +6,14 @@
 # forms is removed (scripts/strip-pr-footer.py), nothing else.
 #
 # The job runs the default branch's script, never a PR's: comment events
-# carry a write token, and a PR branch could change the script.
+# carry a write token. For the two pull-request events GitHub takes this file
+# itself from the PR's merge ref, so a branch of this repository could change
+# it; only its pushers can, and they are trusted. Fork PRs get a read-only
+# token for those events, so the job skips them.
+#
+# The body is read at run time, not from the event, and runs for one comment
+# queue behind each other: a run for an older version never writes back over
+# a newer edit.
 name: strip-comment-footer
 
 on:
@@ -17,6 +24,10 @@ on:
   pull_request_review:
     types: [submitted, edited]
 
+concurrency:
+  group: strip-comment-footer-${{ github.event.comment.id || github.event.review.id }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   issues: write
@@ -25,8 +36,10 @@ permissions:
 jobs:
   strip:
     if: >-
-      contains(github.event.comment.body, '[Claude Code](') ||
-      contains(github.event.review.body, '[Claude Code](')
+      (contains(github.event.comment.body, '[Claude Code](') ||
+       contains(github.event.review.body, '[Claude Code](')) &&
+      (github.event_name == 'issue_comment' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -35,28 +48,26 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/strip-pr-footer.py
           sparse-checkout-cone-mode: false
+          persist-credentials: false
 
       - name: remove the footer
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          COMMENT_BODY: ${{ github.event.comment.body }}
           COMMENT_ID: ${{ github.event.comment.id }}
-          REVIEW_BODY: ${{ github.event.review.body }}
           REVIEW_ID: ${{ github.event.review.id }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           case "$EVENT" in
             issue_comment)
-              printf '%s' "$COMMENT_BODY" > "$RUNNER_TEMP/body.md"
               endpoint="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"; method=PATCH ;;
             pull_request_review_comment)
-              printf '%s' "$COMMENT_BODY" > "$RUNNER_TEMP/body.md"
               endpoint="repos/$GITHUB_REPOSITORY/pulls/comments/$COMMENT_ID"; method=PATCH ;;
             pull_request_review)
-              printf '%s' "$REVIEW_BODY" > "$RUNNER_TEMP/body.md"
               endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR/reviews/$REVIEW_ID"; method=PUT ;;
           esac
+          # The body as it is now: a later edit may have changed it since the event.
+          gh api "$endpoint" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
           if python3 scripts/strip-pr-footer.py "$RUNNER_TEMP/body.md"; then
             gh api -X "$method" "$endpoint" -F "body=@$RUNNER_TEMP/body.md" > /dev/null
             echo "removed the footer from $endpoint"

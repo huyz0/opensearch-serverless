@@ -98,5 +98,10 @@ mod tests {
         assert_eq!(store.puts_under("a/"), 2);
         assert_eq!(store.puts_under("b/1"), 1);
         assert_eq!(store.puts_under("c/"), 0);
+        let refused = store
+            .create_if_absent("a/1", &mut SliceSource::new(b"y"), &mut buf)
+            .expect("create");
+        assert_eq!(refused, crate::store::CreateOutcome::AlreadyExists);
+        assert_eq!(store.puts_under("a/"), 3, "a refused create counts");
     }
 }
