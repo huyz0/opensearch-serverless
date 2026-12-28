@@ -17,9 +17,24 @@ const INDICES: usize = 24;
 /// Rounds of timed writes, each one document to every index.
 const WRITE_ROUNDS: usize = 4;
 
-/// Every request kind's count, in `S3Op::ALL` order.
+/// The membership traffic: lease renewals, the members list and its digest.
+/// A node sends it a few times a second whatever the buckets switch says, so
+/// how much of it lands in a timed window moves a count by a dozen requests
+/// between two runs of one mode.
+const MEMBERSHIP: &str = "cluster/members/";
+
+/// Every request kind's count but the membership traffic, in `S3Op::ALL` order.
 fn counts(cluster: &Cluster) -> Vec<u64> {
-    S3Op::ALL.iter().map(|op| cluster.sent(*op)).collect()
+    S3Op::ALL
+        .iter()
+        .map(|op| {
+            let membership = match op {
+                S3Op::Put => cluster.puts_under(MEMBERSHIP),
+                _ => cluster.sent_under(*op, MEMBERSHIP),
+            };
+            cluster.sent(*op) - membership
+        })
+        .collect()
 }
 
 fn minus(now: &[u64], before: &[u64]) -> Vec<u64> {

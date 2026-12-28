@@ -1,6 +1,6 @@
 # Transport recordings
 
-What OpenSearch's own transport classes put on the wire, at the Java shell's version id (3.10.0, `3100099`): `StreamOutput`'s primitives, `DiscoveryNode`, and whole frames from `NativeOutboundMessage` (both handshakes, generic requests and responses, each uncompressed and compressed). `WireRecordings.java` is compiled against the OpenSearch 3.3.0 jars `fixtures/cluster-config/README.md` lists, in package `org.opensearch.transport` so it reaches the package-private messages. `crates/transport/tests/wire/` checks every row.
+What OpenSearch's own transport classes put on the wire, at the Java shell's version id (3.10.0, `3100099`): `StreamOutput`'s primitives, `DiscoveryNode`, and whole frames from `NativeOutboundMessage` (both handshakes, generic requests and responses, each uncompressed and compressed). `WireRecordings.java` is compiled against the OpenSearch 3.3.0 jars `fixtures/cluster-config/README.md` lists, in package `org.opensearch.transport` so it reaches the package-private messages. `crates/transport/tests/it/wire/` checks every row.
 
 ```bash
 CP="$(ls jars/*.jar | tr '\n' ':')"
@@ -26,7 +26,7 @@ javac -proc:none -nowarn -cp "$CP" -sourcepath src -d out fixtures/transport/For
 java -cp "$CP:out" org.opensearch.serverless.transport.ForwardingRecordings fixtures/transport
 ```
 
-`crates/transport/tests/wire/{forwarding,macs,mac_rotation}.rs` check every row.
+`crates/transport/tests/it/wire/{forwarding,macs,mac_rotation}.rs` check every row.
 
 `PushRecordings.java` records the reader-push messages the same way: `push.txt` holds commit push requests (with and without blocks, a writer and a parent task) and answers, newest-commit requests, and newest-commit answers (a commit, or none), each round-tripped through the shell's class. Hex is as above, a commit is its register value in hex, `~` is none. It compiles against the shell's sources and the 3.10 snapshot's jars (`build/distribution/local/.../lib/*.jar`) with the shell's source root as `-sourcepath`, in package `org.opensearch.serverless.transport`:
 
@@ -35,7 +35,7 @@ javac -proc:none -nowarn -cp "$CP" -sourcepath serverless/shell/src/main/java -d
 java -cp "$CP:out" org.opensearch.serverless.transport.PushRecordings fixtures/transport
 ```
 
-`crates/transport/tests/wire/push.rs` checks every row.
+`crates/transport/tests/it/wire/push.rs` checks every row.
 
 `TailRecordings.java` records the tail overlay messages the same way: `tail.txt` holds tail fetch requests (a new subscription, a renewal, a check), fetch answers, tail push requests (one shard, several, none) and answers. Hex is as above, `~` is none, `-` is empty; a record is `id,deleted,source,seq_no,primary_term,version,routing`, records are `;`-separated, and a push row's shards are `/`-separated with `|` between a shard's index name, uuid, number and records. It compiles as `PushRecordings.java` does, with the shell's source root as `-sourcepath`, in package `org.opensearch.serverless.transport`:
 
@@ -44,7 +44,7 @@ javac -proc:none -nowarn -cp "$CP" -sourcepath serverless/shell/src/main/java -d
 java -cp "$CP:out" org.opensearch.serverless.transport.TailRecordings fixtures/transport
 ```
 
-`crates/transport/tests/wire/tail.rs` checks every row.
+`crates/transport/tests/it/wire/tail.rs` checks every row.
 
 ## Live interop
 

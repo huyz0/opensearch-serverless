@@ -23,7 +23,7 @@ Not here: the descriptor-backed `BucketHeads`, renew of a member, the publish pa
 
 ## Tests
 
-`crates/cluster/tests/leases/bucket_heads.rs`, with `others_open_on` answered from a test map.
+`crates/cluster/tests/it/leases/bucket_heads.rs`, with `others_open_on` answered from a test map.
 
 ## S3 request budget
 

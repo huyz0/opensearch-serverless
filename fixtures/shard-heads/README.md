@@ -16,4 +16,4 @@ java -cp "$CP:out" fixtures/shard-heads/ShardHeads.java fixtures/shard-heads
 | `cases.txt` | heads to read, one a line, written by hand: every field, a null owner, writers, unknown fields, escapes, and heads the Java refuses (a missing index, a negative shard, a term below 1, a null index, an array, truncated JSON) |
 | `parsed.txt` | for each case, what `toBytes` writes for the head read, or `refused` |
 
-The key `shards/<hex>-<index>#<shard>` is checked against `RegisterMap.shardHeadBlob` over `Murmur3HashFunction` in `crates/cluster/tests/leases/heads.rs`.
+The key `shards/<hex>-<index>#<shard>` is checked against `RegisterMap.shardHeadBlob` over `Murmur3HashFunction` in `crates/cluster/tests/it/leases/heads.rs`.

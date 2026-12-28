@@ -29,7 +29,7 @@ Refused by name, as before: a sub-aggregation, a pipeline aggregation (read sinc
 
 ## Test plan
 
-Unit tests in `oss-transport` (`aggs.rs`: AC-1 to AC-3 and AC-5), the Java recordings in `crates/transport/tests/search_shard_aggs.rs` (AC-1, AC-3, AC-5 to AC-7) and `oss-node` (`search_shard_action/tests.rs`, `convert_tests.rs`: AC-4, AC-6). `AggRecordings.java` records the bytes of the 3.10.0 classes (`AggregatorFactories.Builder`, `InternalAggregations`); the first two slices were written from reading the Java source and the recordings agree with them.
+Unit tests in `oss-transport` (`aggs.rs`: AC-1 to AC-3 and AC-5), the Java recordings in `crates/transport/tests/it/search_shard_aggs.rs` (AC-1, AC-3, AC-5 to AC-7) and `oss-node` (`search_shard_action/tests.rs`, `convert_tests.rs`: AC-4, AC-6). `AggRecordings.java` records the bytes of the 3.10.0 classes (`AggregatorFactories.Builder`, `InternalAggregations`); the first two slices were written from reading the Java source and the recordings agree with them.
 
 ## S3 request budget
 

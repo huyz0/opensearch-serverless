@@ -35,7 +35,7 @@ Parity plan R8.4, first slice (the garbage collector), invariants I-1 (every sto
 
 ## Test plan
 
-`crates/janitor/tests/gc.rs` over the in-process emulator with its meter, writing manifests with `oss_format::manifest::encode` and blobs with `put` (AC-1 to AC-16). A test for each mutation of the rule: strict `<` of the term, the two-pass condition, the pin set, the reference set. The setting's default and bounds in `settings.rs`.
+`crates/janitor/tests/it/gc.rs` over the in-process emulator with its meter, writing manifests with `oss_format::manifest::encode` and blobs with `put` (AC-1 to AC-16). A test for each mutation of the rule: strict `<` of the term, the two-pass condition, the pin set, the reference set. The setting's default and bounds in `settings.rs`.
 
 ## S3 request budget
 

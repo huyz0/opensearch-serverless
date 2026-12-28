@@ -19,7 +19,7 @@ Not changed: a register holding another process's lease, a revoked copy, an abse
 
 ## Test plan
 
-- AC-1: `a_renewal_whose_answer_was_lost_does_not_mark_the_node_to_let_go` in `crates/cluster/tests/leases/nudge.rs`.
+- AC-1: `a_renewal_whose_answer_was_lost_does_not_mark_the_node_to_let_go` in `crates/cluster/tests/it/leases/nudge.rs`.
 - AC-2: `a_register_moved_by_another_process_or_a_revoke_still_marks_the_node`, `a_live_copy_of_another_process_or_an_expired_own_copy_still_marks_the_node` and `a_lost_renewal_then_a_lapse_still_marks_the_node` in the same file, and the existing `a_listed_lease_that_is_gone_is_pruned_and_a_renewal_re_enrols` in `refresh.rs`.
 
 ## S3 request budget

@@ -1,6 +1,6 @@
 # Verified: ip field, mapping and indexing
 
-- AC-1: `an_address_is_its_sixteen_bytes` (`crates/doc/tests/ip.rs`)
+- AC-1: `an_address_is_its_sixteen_bytes` (`crates/doc/tests/it/ip.rs`)
 - AC-2: `text_that_is_not_an_address_fails_or_is_ignored`
 - AC-3: `the_field_holds_a_point_and_a_sorted_set_doc_value`
 - AC-4: `the_mapping_reads_and_writes_the_ip_parameters`

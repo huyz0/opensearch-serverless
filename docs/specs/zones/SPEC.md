@@ -19,9 +19,9 @@ The parity plan's zones item, after the cluster stage ([roadmap](../../roadmap.m
 
 ## Test plan
 
-- AC-1, AC-3: `crates/cluster/tests/zones/{attribute,traffic}.rs`. A missing array-form read, or the comma split not trimming, fails AC-1; a counted zero, an unknown counted as cross, or a dropped overflow fails AC-3.
-- AC-2: `crates/cluster/tests/leases/zone.rs` on the emulator, with the lease tests' clock.
-- AC-4: `crates/cluster/tests/zones/cost.rs`. A preference that never moves a local reader first leaves the ratio near the fleet's two-thirds and fails.
+- AC-1, AC-3: `crates/cluster/tests/it/zones/{attribute,traffic}.rs`. A missing array-form read, or the comma split not trimming, fails AC-1; a counted zero, an unknown counted as cross, or a dropped overflow fails AC-3.
+- AC-2: `crates/cluster/tests/it/leases/zone.rs` on the emulator, with the lease tests' clock.
+- AC-4: `crates/cluster/tests/it/zones/cost.rs`. A preference that never moves a local reader first leaves the ratio near the fleet's two-thirds and fails.
 
 ## S3 request budget
 

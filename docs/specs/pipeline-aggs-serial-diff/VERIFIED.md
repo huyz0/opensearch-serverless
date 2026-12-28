@@ -8,6 +8,6 @@ Recorded on 2026-11-27 against the 3.10.0 jars from Maven Central: `PipelineSeri
 - AC-4: `a_body_is_read_as_java_reads_it`
 - AC-5: `serial_diff_is_validated_as_java_validates_it`
 - AC-6: `a_serial_diff_works_on_the_buckets_that_hold_it` (`crates/node/tests/it/search_pipelines.rs`)
-- AC-7: `a_serial_diff_reads_from_java_bytes` (`crates/transport/tests/search_shard_pipeline.rs`)
+- AC-7: `a_serial_diff_reads_from_java_bytes` (`crates/transport/tests/it/search_shard_pipeline.rs`)
 
 Not run locally: the full gate, coverage and mutation (left to CI).

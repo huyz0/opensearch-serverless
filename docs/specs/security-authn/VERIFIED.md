@@ -1,6 +1,6 @@
 # Security authentication: evidence
 
-- AC-1: `a_refused_request_gets_the_guards_answer_and_a_challenge`, `a_path_no_route_serves_is_refused_before_it_is_found`, `an_admitted_request_reaches_its_handler_knowing_who_it_is` and `a_refused_request_with_a_body_closes_the_connection` in crates/rest/tests/guard.rs
+- AC-1: `a_refused_request_gets_the_guards_answer_and_a_challenge`, `a_path_no_route_serves_is_refused_before_it_is_found`, `an_admitted_request_reaches_its_handler_knowing_who_it_is` and `a_refused_request_with_a_body_closes_the_connection` in crates/rest/tests/it/guard.rs
 - AC-2: `an_assembled_node_refuses_every_request_without_valid_credentials_alike` in crates/node/tests/server/security_authn.rs; `an_assembled_node_authenticates_and_authorizes_as_the_stock_plugin_did` in crates/compat/tests/node_cluster.rs (the recorded `no credentials`, `wrong password` and `unknown user` steps); `a_basic_header_is_a_user_and_a_password_and_nothing_else_is` in crates/coordinator/tests/it/security_authn.rs
 - AC-3: `a_user_created_through_the_api_authenticates_at_once_on_that_node` in crates/node/tests/server/security_authn.rs
 - AC-4: `an_assembled_node_authenticates_and_authorizes_as_the_stock_plugin_did` (the recorded whoami step); `a_user_holds_the_roles_its_mappings_name` and `authinfo_is_the_recorded_shape` in crates/coordinator/tests/it/security_authn.rs

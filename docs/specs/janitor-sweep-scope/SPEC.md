@@ -26,7 +26,7 @@ No switch: the sweep deletes what a listing sweep would have judged worth deleti
 
 ## Tests
 
-`crates/janitor/tests/gc_scope.rs` on the emulator with its meter; the existing `gc.rs`, `point_in_time_pins.rs` and `crates/node/tests/writer_janitor.rs` run with the interval at 0.
+`crates/janitor/tests/it/gc_scope.rs` on the emulator with its meter; the existing `gc.rs`, `point_in_time_pins.rs` and `crates/node/tests/writer_janitor.rs` run with the interval at 0.
 
 ## S3 request budget
 

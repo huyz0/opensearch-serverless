@@ -17,7 +17,7 @@ Parity plan R7.6, node assembly: the reader wants its store inside a `PooledStor
 
 ## Test plan
 
-`crates/blob/tests/shared.rs` over the emulator.
+`crates/blob/tests/it/shared.rs` over the emulator.
 
 ## S3 request budget
 

@@ -20,7 +20,7 @@ Not changed, by design and listed: the fetch handler, the push sender and the re
 
 ## Test plan
 
-`crates/transport/tests/wire/tail.rs` over `fixtures/transport/tail.txt`, recorded from the shell's classes by `TailRecordings.java`.
+`crates/transport/tests/it/wire/tail.rs` over `fixtures/transport/tail.txt`, recorded from the shell's classes by `TailRecordings.java`.
 
 ## S3 request budget
 

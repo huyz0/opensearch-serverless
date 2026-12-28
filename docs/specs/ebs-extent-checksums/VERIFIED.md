@@ -2,10 +2,10 @@
 
 Each planted fault named was put in, seen to fail the tests named, and taken out.
 
-- AC-1: `a_run_of_files_is_checked_file_by_file` in crates/blob/tests/shard_copy_checksums.rs; `a_run_of_whole_files_passes_whatever_the_chunks` in crates/blob/src/copy/footer.rs (chunks of 1 to 4,096 bytes, empty files between).
-- AC-2: `a_flip_in_a_middle_file_or_a_crc_leaves_nothing_and_gives_the_slot_back` in crates/blob/tests/shard_copy_checksums.rs (a middle file's byte, the last file's CRC, the first file's footer magic; a one-slot index takes a new extent after); `any_byte_flipped_in_any_file_fails` in crates/blob/src/copy/footer.rs (every byte of a three-file run). Red with the copier never checking.
-- AC-3: `a_file_with_no_footer_is_refused_and_an_empty_one_copies` in crates/blob/tests/shard_copy_checksums.rs and `a_file_with_no_valid_footer_is_corrupt` in crates/blob/src/copy/footer.rs. Red with the copier never checking.
-- AC-4: `an_extent_that_names_no_files_copies_unchecked` in crates/blob/tests/shard_copy_checksums.rs, and `cargo test -p oss-blob --all-features` (the earlier copy tests unchanged).
+- AC-1: `a_run_of_files_is_checked_file_by_file` in crates/blob/tests/it/shard_copy_checksums.rs; `a_run_of_whole_files_passes_whatever_the_chunks` in crates/blob/src/copy/footer.rs (chunks of 1 to 4,096 bytes, empty files between).
+- AC-2: `a_flip_in_a_middle_file_or_a_crc_leaves_nothing_and_gives_the_slot_back` in crates/blob/tests/it/shard_copy_checksums.rs (a middle file's byte, the last file's CRC, the first file's footer magic; a one-slot index takes a new extent after); `any_byte_flipped_in_any_file_fails` in crates/blob/src/copy/footer.rs (every byte of a three-file run). Red with the copier never checking.
+- AC-3: `a_file_with_no_footer_is_refused_and_an_empty_one_copies` in crates/blob/tests/it/shard_copy_checksums.rs and `a_file_with_no_valid_footer_is_corrupt` in crates/blob/src/copy/footer.rs. Red with the copier never checking.
+- AC-4: `an_extent_that_names_no_files_copies_unchecked` in crates/blob/tests/it/shard_copy_checksums.rs, and `cargo test -p oss-blob --all-features` (the earlier copy tests unchanged).
 - AC-5: `runs_join_touching_files_only_and_keep_each_files_length` in crates/blob/src/copy/extent.rs.
 - AC-6: `a_peer_serving_corrupt_bytes_is_blamed_and_s3_copies_in_the_same_batch` in crates/node/src/local_copy/tests/checksums.rs. Red with the peer's `Corrupt` arm taken out.
 - AC-7: `a_holders_corrupt_copy_fails_and_is_counted` and `a_readers_run_of_files_copies_checked_and_a_corrupt_one_is_counted_apart` in crates/node/src/local_copy/tests/checksums.rs. Red with the holder's `Corrupt` arm taken out, with the reader counting it with the other failures, and (all three node tests) with the node building unchecked blobs.

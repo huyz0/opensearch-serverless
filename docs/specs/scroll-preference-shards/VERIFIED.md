@@ -5,4 +5,4 @@ Run on 2026-12-02 in a Linux sandbox: `cargo test -p oss-node --all-features --t
 - AC-1: `a_scroll_reads_only_the_shards_its_preference_names` in crates/node/tests/search_preference.rs
 - AC-2: `a_scroll_reads_only_the_shards_its_preference_names` in crates/node/tests/search_preference.rs
 - AC-3: `a_scroll_reads_only_the_shards_its_preference_names` in crates/node/tests/search_preference.rs
-- AC-4: `a_narrowed_capture_freezes_and_reads_only_the_shards_it_names` in crates/meta/tests/descriptors/point_in_time_capture.rs
+- AC-4: `a_narrowed_capture_freezes_and_reads_only_the_shards_it_names` in crates/meta/tests/it/descriptors/point_in_time_capture.rs

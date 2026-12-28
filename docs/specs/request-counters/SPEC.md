@@ -29,7 +29,7 @@ Not here: per-index or per-tenant series (they would scale with indices), a kind
 
 - AC-2 to AC-5: unit tests in `crates/node/src/request_stats.rs`.
 - AC-1: `a_booted_node_counts_its_requests_by_kind_and_times_them` in `crates/node/tests/server/boot_usage.rs`.
-- AC-6: `an_observer_sees_the_route_the_status_and_the_time` in `crates/rest/tests/observer.rs`.
+- AC-6: `an_observer_sees_the_route_the_status_and_the_time` in `crates/rest/tests/it/observer.rs`.
 - The scrape grammar test in `tests/metrics_route.rs` accepts the histogram type.
 
 ## S3 request budget

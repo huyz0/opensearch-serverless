@@ -24,7 +24,7 @@ Not here: the node's `Descriptors` over the descriptor store, `with_bucket_heads
 
 ## Tests
 
-`crates/cluster/tests/leases/descriptor_heads.rs`, with a counting `Descriptors` over a map and a clock the test moves.
+`crates/cluster/tests/it/leases/descriptor_heads.rs`, with a counting `Descriptors` over a map and a clock the test moves.
 
 ## S3 request budget
 

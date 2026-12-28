@@ -32,7 +32,7 @@ Decided by two independent reviews and a tie-break (2026-12-07). One review chos
 ## Test plan
 
 - AC-1, AC-6: unit tests in `crates/blob/src/copy/extent.rs`.
-- AC-2 to AC-5: `crates/blob/tests/shard_copy.rs` and `crates/blob/tests/shard_copy_extents.rs`.
+- AC-2 to AC-5: `crates/blob/tests/it/shard_copy.rs` and `crates/blob/tests/it/shard_copy_extents.rs`.
 - AC-7: `crates/node/src/peer_blob/tests.rs`.
 
 ## S3 request budget

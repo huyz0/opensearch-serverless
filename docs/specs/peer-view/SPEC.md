@@ -44,7 +44,7 @@
 
 ## Test plan
 
-`crates/cluster/tests/leases/peer_view.rs` (AC-1 to 7) over the emulator on a simulated clock; `crates/transport/src/actions/lease.rs` (AC-8); `crates/node/src/lease_view.rs` (AC-9); `crates/node/tests/server/boot_peer_view.rs` (AC-10); `boot/config/tests/switches.rs` (AC-11). Each was written first against the missing API.
+`crates/cluster/tests/it/leases/peer_view.rs` (AC-1 to 7) over the emulator on a simulated clock; `crates/transport/src/actions/lease.rs` (AC-8); `crates/node/src/lease_view.rs` (AC-9); `crates/node/tests/server/boot_peer_view.rs` (AC-10); `boot/config/tests/switches.rs` (AC-11). Each was written first against the missing API.
 
 ## S3 request budget
 

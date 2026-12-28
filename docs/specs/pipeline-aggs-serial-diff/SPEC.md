@@ -22,7 +22,7 @@ Refused by name: `format` (no `DecimalFormat` port yet), a `lag` beyond 2^31, a 
 
 ## Test plan
 
-`oss-reader` unit tests (`pipeline/serial_tests.rs`: AC-1 to AC-5), the node integration test `a_serial_diff_works_on_the_buckets_that_hold_it` (AC-6) and `crates/transport/tests/search_shard_pipeline.rs` (AC-7).
+`oss-reader` unit tests (`pipeline/serial_tests.rs`: AC-1 to AC-5), the node integration test `a_serial_diff_works_on_the_buckets_that_hold_it` (AC-6) and `crates/transport/tests/it/search_shard_pipeline.rs` (AC-7).
 
 ## S3 request budget
 

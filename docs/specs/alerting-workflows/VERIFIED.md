@@ -1,6 +1,6 @@
 # Verified: alerting-workflows
 
-- AC-1: `the_stock_workflow_recording_replays_with_only_the_listed_gaps` in crates/node/tests/server/alerting_workflow_stock.rs (steps 3 to 25); `a_workflow_needs_monitor_delegates_and_pins_them_against_deletion` in crates/meta/tests/descriptors/monitors.rs.
+- AC-1: `the_stock_workflow_recording_replays_with_only_the_listed_gaps` in crates/node/tests/server/alerting_workflow_stock.rs (steps 3 to 25); `a_workflow_needs_monitor_delegates_and_pins_them_against_deletion` in crates/meta/tests/it/descriptors/monitors.rs.
 - AC-2: the same replay (steps 26, 43 to 51) and `a_workflow_needs_monitor_delegates_and_pins_them_against_deletion`.
 - AC-3: `the_stock_workflow_recording_replays_with_only_the_listed_gaps` in crates/node/tests/server/alerting_workflow_stock.rs (steps 47 to 51; the order is the gap).
 - AC-4: the same replay (steps 27 to 37, 52 to 87); `operators_group_and_negate_over_the_delegates_that_triggered` in crates/node/src/alerting_route/workflow_expr.rs.
