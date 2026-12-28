@@ -193,6 +193,8 @@ mod metadata_block;
 mod migrate_check;
 mod migrate_guard;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod migrate_lapse;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod migrate_run;
 mod migration_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
