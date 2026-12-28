@@ -90,8 +90,7 @@ pub trait Applier {
     /// # Errors
     ///
     /// The write did not become durable; the follower answers nothing more.
-    fn store_term(&mut self, term: i64) -> Result<(), Rejection> {
-        let _ = term;
+    fn store_term(&mut self, _term: i64) -> Result<(), Rejection> {
         Ok(())
     }
 
@@ -112,8 +111,7 @@ pub trait Applier {
     /// # Errors
     ///
     /// As [`Applier::store_term`].
-    fn store_commit(&mut self, term: i64, version: i64) -> Result<(), Rejection> {
-        let _ = (term, version);
+    fn store_commit(&mut self, _term: i64, _version: i64) -> Result<(), Rejection> {
         Ok(())
     }
 }

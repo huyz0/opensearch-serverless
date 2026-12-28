@@ -238,10 +238,8 @@ fn a_candidate_answers_pre_votes_with_its_terms() {
     let (reply, _) = ask(&mut f, REQUEST_PRE_VOTE, &pre_vote(&m2, 3));
     assert_eq!(
         reply.unwrap_err().message,
-        format!(
-            "rejecting PreVoteRequest{{sourceNode={}, currentTerm=3}} as there is already a leader",
-            node_text(&m2)
-        )
+        "rejecting PreVoteRequest{sourceNode={m2}{m2-id}{m2-eph}{m2}{10.0.0.2:9300}{m}, \
+         currentTerm=3} as there is already a leader"
     );
     let (reply, _) = ask(&mut f, REQUEST_PRE_VOTE, &pre_vote(&node("m1", 1, true), 3));
     let answer = decode(&reply.unwrap(), "answer", PreVoteResponse::read).unwrap();
@@ -371,4 +369,36 @@ fn a_follower_that_halts_follows_no_manager() {
             },
         ]
     );
+}
+
+#[test]
+fn a_nodes_text_has_every_part() {
+    use oss_transport::node::TransportAddress;
+    use std::net::{IpAddr, Ipv6Addr};
+
+    let mut n = node("n", 1, false);
+    n.name = "name".into();
+    n.address = TransportAddress {
+        ip: IpAddr::V6(Ipv6Addr::LOCALHOST),
+        host: "::1".into(),
+        port: 9300,
+    };
+    n.stream_address = Some(n.address.clone());
+    n.roles
+        .push(oss_transport::node::NodeRole::new("master", "m", false));
+    n.attributes = vec![
+        ("a".into(), "1".into()),
+        ("remote_store.state.repository".into(), "r".into()),
+        ("b".into(), "2".into()),
+        ("remote_publication.x".into(), "y".into()),
+    ];
+    assert_eq!(
+        node_text(&n),
+        "{name}{n-id}{n-eph}{n}{[::1]:9300}{[::1]:9300}{dm}{a=1, b=2}"
+    );
+    n.name.clear();
+    n.roles.clear();
+    n.attributes.clear();
+    n.stream_address = None;
+    assert_eq!(node_text(&n), "{n-id}{n-eph}{n}{[::1]:9300}");
 }
