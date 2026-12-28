@@ -105,19 +105,19 @@ pub const PIN_MILLIS: LongSetting = LongSetting::new(
     1_000,
     86_400_000,
     Scope::Node,
-    "Milliseconds a migration may keep a source shard's log records pinned; past it the shard bridges to a newer commit.",
+    "Milliseconds a migration may keep a source shard's log records pinned; past it the migration fails naming this setting.",
 )
 .dynamic();
 
-/// `serverless.migration.max_pinned_blobs`: the most node-log blobs kept
-/// while a migration's pin holds.
+/// `serverless.migration.max_pinned_blobs`: the most node-log blobs the
+/// node may write while a migration's pin holds.
 pub const MAX_PINNED_BLOBS: LongSetting = LongSetting::new(
     "serverless.migration.max_pinned_blobs",
     1 << 20,
     64,
     1 << 30,
     Scope::Node,
-    "The most node-log blobs kept for a migration's pin; past it the shard bridges to a newer commit or the migration fails.",
+    "The most node-log blobs the node may write while a migration's pin holds; past it the migration fails naming this setting.",
 )
 .dynamic();
 

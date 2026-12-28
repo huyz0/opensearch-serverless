@@ -273,6 +273,9 @@ fn a_whole_copy_cuts_over_and_moves_the_alias() {
     assert_eq!(again.status, 409, "{}", again.text());
     let record = wait_for(&node, "whole", "cut_over");
     assert_eq!(record["copied"], 30, "{record}");
+    // A resume reads where the run ran and which run of the target's seal it was.
+    assert_eq!(record["node"], "n1", "{record}");
+    assert_eq!(record["seal_generation"], 1, "{record}");
     assert_eq!(count(&node, "dst", "{}"), 30);
     assert_eq!(alias_members(&node), ["dst"]);
     let done = call(&node, "POST", "/_serverless/migrations/whole/_cancel", None);

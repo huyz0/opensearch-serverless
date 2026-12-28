@@ -16,6 +16,8 @@ fn record() -> Record {
         copied: 3,
         tail: 1,
         started_millis: 7,
+        node: Some("node-1".into()),
+        seal: Some(4),
     }
 }
 
@@ -28,6 +30,8 @@ fn a_record_reads_back_as_written() {
         wait_for_signal: None,
         phase: Phase::Failed,
         reason: Some("a \"quoted\" reason".into()),
+        node: None,
+        seal: None,
         ..r
     };
     assert_eq!(Record::parse(bare.to_json().as_bytes()), Ok(bare));

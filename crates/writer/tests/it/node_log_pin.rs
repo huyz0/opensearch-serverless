@@ -106,7 +106,11 @@ fn a_pin_lapses_after_its_time_and_reading_it_fails_until_it_is_unpinned() {
         .expect("lands")
         .expect("some");
     r.committer.on_published(&shard(1), a);
-    assert_eq!(r.committer.held_runs(&shard(1)), Err(PinLapsed));
+    assert_eq!(
+        r.committer.held_runs(&shard(1)),
+        Err(PinLapsed::Time(Duration::ZERO)),
+        "the lapse names its time"
+    );
     assert_eq!(r.committer.trim_point(), Some(1), "nothing retained");
     r.committer.unpin(&shard(1), pin);
     assert_eq!(r.committer.held_runs(&shard(1)), Ok([].into()));
@@ -133,7 +137,11 @@ fn a_pin_lapses_once_the_log_writes_past_its_blob_bound() {
         .commit(&shard(2), 1, &[rec("y", 2)])
         .expect("lands");
     r.committer.expire_pins();
-    assert_eq!(r.committer.held_runs(&shard(1)), Err(PinLapsed));
+    assert_eq!(
+        r.committer.held_runs(&shard(1)),
+        Err(PinLapsed::Blobs(2)),
+        "the lapse names its blob bound"
+    );
     assert!(
         r.committer.pin(&shard(1), LONG, 2).is_some(),
         "a new pin starts its own reckoning"

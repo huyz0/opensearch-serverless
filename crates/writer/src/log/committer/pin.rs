@@ -12,7 +12,7 @@
 //! unpinned or pinned again, rather than missing records. Nothing is read
 //! or written for a pin.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,8 @@ struct Pin {
     id: PinId,
     /// When it lapses.
     until: Instant,
+    /// The time it was given.
+    ttl: Duration,
     /// The log's blob count when it was taken.
     blobs_at: u64,
     /// How many more blobs the log may write before it lapses.
@@ -49,18 +51,36 @@ pub(crate) struct Pins {
     /// The id the next pin takes.
     next: u64,
     /// Shards whose pin lapsed and that were neither unpinned nor pinned
-    /// again since: reading them fails.
-    lapsed: BTreeSet<ShardKey>,
+    /// again since, with the bound it passed: reading them fails.
+    lapsed: BTreeMap<ShardKey, PinLapsed>,
 }
 
 /// Why a pinned shard's runs cannot be read: its pin lapsed, so runs it
-/// kept may have been let go of.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PinLapsed;
+/// kept may have been let go of, naming the bound it passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinLapsed {
+    /// The time it was pinned for passed.
+    Time(Duration),
+    /// The log wrote more than this many blobs since it was pinned.
+    Blobs(u64),
+    /// The log keeps no pin: the quorum log.
+    Unpinned,
+}
 
 impl fmt::Display for PinLapsed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the pin on the shard's node-log records lapsed; records it kept may be gone")
+        match self {
+            Self::Time(ttl) => write!(
+                f,
+                "the pin on the shard's node-log records lapsed after its {} ms; records it kept may be gone",
+                ttl.as_millis()
+            ),
+            Self::Blobs(max) => write!(
+                f,
+                "the pin on the shard's node-log records lapsed once the log wrote more than {max} blobs; records it kept may be gone"
+            ),
+            Self::Unpinned => f.write_str("the quorum log keeps no pin on a shard's records"),
+        }
     }
 }
 
@@ -97,6 +117,7 @@ impl NodeLogCommitter {
                 .checked_add(ttl)
                 .or_else(|| now.checked_add(FAR))
                 .unwrap_or(now),
+            ttl,
             blobs_at: blobs,
             max_blobs,
         };
@@ -131,13 +152,13 @@ impl NodeLogCommitter {
         shard: &ShardKey,
     ) -> Result<BTreeMap<u64, Vec<OrdinalRange>>, PinLapsed> {
         if self.backend.is_quorum() {
-            return Err(PinLapsed);
+            return Err(PinLapsed::Unpinned);
         }
         let blobs = self.blobs();
         let mut inner = self.lock();
         Self::expire_locked(&mut inner, Instant::now(), blobs);
-        if inner.pins.lapsed.contains(shard) {
-            return Err(PinLapsed);
+        if let Some(lapsed) = inner.pins.lapsed.get(shard) {
+            return Err(*lapsed);
         }
         Ok(inner
             .epochs
@@ -177,20 +198,26 @@ impl NodeLogCommitter {
     }
 
     fn expire_locked(inner: &mut Inner, now: Instant, blobs: u64) {
-        let gone: Vec<ShardKey> = inner
+        let gone: Vec<(ShardKey, PinLapsed)> = inner
             .pins
             .pins
             .iter()
-            .filter(|(_, pin)| {
-                now >= pin.until || blobs.saturating_sub(pin.blobs_at) > pin.max_blobs
+            .filter_map(|(shard, pin)| {
+                let bound = if now >= pin.until {
+                    PinLapsed::Time(pin.ttl)
+                } else if blobs.saturating_sub(pin.blobs_at) > pin.max_blobs {
+                    PinLapsed::Blobs(pin.max_blobs)
+                } else {
+                    return None;
+                };
+                Some((shard.clone(), bound))
             })
-            .map(|(shard, _)| shard.clone())
             // ALLOC: the pins that lapsed, a handful.
             .collect();
-        for shard in gone {
+        for (shard, bound) in gone {
             Self::drop_pin_locked(inner, &shard);
             // ALLOC: one entry a lapsed pin, until it is unpinned.
-            inner.pins.lapsed.insert(shard);
+            inner.pins.lapsed.insert(shard, bound);
         }
     }
 
