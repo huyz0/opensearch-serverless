@@ -92,6 +92,7 @@ fn an_ebs_members_replica_answers_on_its_transport_and_reopens_after_a_stop() {
         placement: crate::profile::stock::placement::Placement::parse("hybrid,ebs", "zone:az1")
             .unwrap(),
         data: Some(std::sync::Arc::clone(&data)),
+        manager: None,
     };
     let running = start(&config(free_port())).unwrap();
     let first = replica_answers(&store, running.address());

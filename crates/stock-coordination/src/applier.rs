@@ -5,6 +5,13 @@
 //! The follower never decodes a cluster state itself; it needs only the
 //! few fields in [`StateSummary`]. The model behind the trait (the
 //! `oss-cluster-state` crate, in the node) decodes the rest.
+//!
+//! A cluster-manager-eligible node is a voter: its term and last accepted
+//! state must survive a restart, or it could vote twice in one term. The
+//! `store_` methods make them durable; the follower calls each after its
+//! rules pass and before it answers, and answers nothing more once one
+//! fails. A node that never votes keeps their defaults, which store
+//! nothing.
 
 use oss_transport::node::DiscoveryNode;
 
@@ -76,4 +83,37 @@ pub trait Applier {
     ///
     /// As [`Applier::read`].
     fn validate(&mut self, state: &[u8]) -> Result<StateSummary, Rejection>;
+
+    /// `PersistedState.setCurrentTerm`: `term` is the current term, durable
+    /// on return.
+    ///
+    /// # Errors
+    ///
+    /// The write did not become durable; the follower answers nothing more.
+    fn store_term(&mut self, term: i64) -> Result<(), Rejection> {
+        let _ = term;
+        Ok(())
+    }
+
+    /// `PersistedState.setLastAcceptedState`: the pending state is the last
+    /// accepted, durable on return. [`Applier::accept`] follows.
+    ///
+    /// # Errors
+    ///
+    /// As [`Applier::store_term`].
+    fn store_pending(&mut self) -> Result<(), Rejection> {
+        Ok(())
+    }
+
+    /// `PersistedState.markLastAcceptedStateAsCommitted`: the last accepted
+    /// state, at `term` and `version`, is committed, durable on return.
+    /// [`Applier::commit`] follows.
+    ///
+    /// # Errors
+    ///
+    /// As [`Applier::store_term`].
+    fn store_commit(&mut self, term: i64, version: i64) -> Result<(), Rejection> {
+        let _ = (term, version);
+        Ok(())
+    }
 }

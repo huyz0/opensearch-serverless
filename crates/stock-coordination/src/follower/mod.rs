@@ -123,6 +123,15 @@ pub enum Effect {
         /// The manager followed.
         leader: Option<DiscoveryNode>,
     },
+    /// A term or a state could not be made durable
+    /// ([`Applier::store_term`] and the like): the follower answers no
+    /// request after it and sends nothing more, so the managers drop this
+    /// node. The host reports `reason`; only a restart, which reads the
+    /// durable state again, brings the node back.
+    Halted {
+        /// The failed write.
+        reason: String,
+    },
 }
 
 /// The most joins in flight at once (`pendingOutgoingJoins`).
@@ -146,6 +155,7 @@ pub struct Follower<A: Applier> {
     next_join: u64,
     now: Millis,
     max_state_bytes: usize,
+    halted: Option<String>,
 }
 
 impl<A: Applier> Follower<A> {
@@ -174,7 +184,20 @@ impl<A: Applier> Follower<A> {
             next_join: 0,
             now: 0,
             max_state_bytes: inbound::MAX_STATE_BYTES,
+            halted: None,
         }
+    }
+
+    /// Takes up the durable `term` and last `accepted` state a voter kept
+    /// across its restart, before [`Follower::start`]: a term it voted in
+    /// is never voted in again.
+    pub fn restore(&mut self, term: i64, accepted: Accepted) {
+        self.state = CoordinationState::restored(term, accepted);
+    }
+
+    /// Why the follower halted ([`Effect::Halted`]), if it did.
+    pub fn halted(&self) -> Option<&str> {
+        self.halted.as_deref()
     }
 
     /// Sets the largest cluster state accepted, once inflated: the host
@@ -217,6 +240,9 @@ impl<A: Applier> Follower<A> {
     /// due.
     pub fn tick(&mut self, now: Millis) {
         self.now = self.now.max(now);
+        if self.halted.is_some() {
+            return;
+        }
         for purpose in self.out.expired(self.now) {
             self.call_failed(purpose, CallFailure::TimedOut);
         }
@@ -373,11 +399,15 @@ impl<A: Applier> Follower<A> {
     }
 
     /// `ensureTermAtLeast`: a higher term seen makes this node join it.
-    fn ensure_term_at_least(&mut self, source: &DiscoveryNode, term: i64) {
+    ///
+    /// # Errors
+    ///
+    /// The new term could not be made durable; the follower has halted.
+    fn ensure_term_at_least(&mut self, source: &DiscoveryNode, term: i64) -> Result<(), Rejection> {
         if self.state.current_term() < term {
-            // A term above the current one is always accepted.
-            let _ = self.join_leader_in_term(source, term);
+            self.join_leader_in_term(source, term)?;
         }
+        Ok(())
     }
 
     /// `joinLeaderInTerm`.
@@ -387,11 +417,27 @@ impl<A: Applier> Follower<A> {
         term: i64,
     ) -> Result<Join, Rejection> {
         let join = self.state.handle_start_join(&self.local, source, term)?;
+        if let Err(failure) = self.applier.store_term(term) {
+            return Err(self.halt(failure));
+        }
         self.last_join = Some(join.clone());
         if self.mode != Some(Mode::Candidate) {
             self.become_candidate();
         }
         Ok(join)
+    }
+
+    /// A durable write failed: answer nothing more. Returns the failure to
+    /// refuse the request that asked for the write.
+    fn halt(&mut self, failure: Rejection) -> Rejection {
+        if self.halted.is_none() {
+            // ALLOC: one message, once.
+            self.halted = Some(failure.message.clone());
+            self.out.push(Effect::Halted {
+                reason: failure.message.clone(),
+            });
+        }
+        failure
     }
 
     /// `joinWithDestination`.

@@ -331,6 +331,13 @@ impl Run {
                     .leader = leader;
                 None
             }
+            Effect::Halted { reason } => {
+                oss_obs::error!(
+                    "stock coordination halted: restart the node",
+                    reason = reason.as_str()
+                );
+                None
+            }
         };
         if let Some(event) = refused {
             self.own.push_back(event);

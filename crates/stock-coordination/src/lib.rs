@@ -11,10 +11,14 @@
 //! for byte the Java's at 3.10.0; [`actions`] their names; [`settings`] the
 //! stock settings with their defaults and bounds.
 //!
-//! Not built: anything only a cluster manager does (elections, pre-votes,
-//! publication quorums, the followers checker's sending side, the lag
-//! detector), remote publication, and persisting the term across a
-//! restart (a restarted follower joins at term 0 and moves up).
+//! A cluster-manager-eligible node votes through the same follower: its
+//! [`Applier`] makes each term and accepted state durable before the
+//! follower answers ([`Applier::store_term`]), the host restores them at
+//! start ([`Follower::restore`]), and the follower answers pre-votes.
+//!
+//! Not built: anything only a cluster manager does (elections, pre-vote
+//! rounds, publication quorums, the followers checker's sending side, the
+//! lag detector) and remote publication.
 
 pub mod actions;
 pub mod applier;

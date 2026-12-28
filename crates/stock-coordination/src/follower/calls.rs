@@ -76,7 +76,9 @@ impl<A: Applier> Follower<A> {
         if self.mode != Some(Mode::Candidate) {
             return;
         }
-        self.ensure_term_at_least(manager, term);
+        if self.ensure_term_at_least(manager, term).is_err() {
+            return;
+        }
         let join = self.join_for(manager, term);
         let current = self.state.current_term();
         self.send_join(manager, current, join);
