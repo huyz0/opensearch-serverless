@@ -151,6 +151,8 @@ impl MigrationService {
             copied: 0,
             tail: 0,
             started_millis: crate::writer::now_millis(),
+            node: None,
+            seal: None,
         };
         let Some(generation) =
             record::create(&*self.store, &self.base, &record).map_err(unavailable)?

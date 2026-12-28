@@ -15,7 +15,7 @@ use std::time::Duration;
 use oss_format::ShardKey;
 use oss_writer::bulk::{IndexInfo, Op};
 use oss_writer::index::scan_live;
-use oss_writer::log::{PinId, Position};
+use oss_writer::log::{PinId, PinLapsed, Position};
 use oss_writer::split::read_shard_tail;
 
 use super::super::slot::ShardSlot;
@@ -56,6 +56,9 @@ pub struct Converged {
     pub(in crate::writer) slot: Arc<Mutex<ShardSlot>>,
     /// The shard's key in the node log.
     pub log_key: ShardKey,
+    /// The slot's term when the copy began: a slot at another term was
+    /// let go and opened again, and its records since are not all here.
+    pub term: i64,
     /// The pin keeping its records.
     pub pin: PinId,
     /// The commit's checkpoint: records at or below it were copied.
@@ -126,7 +129,7 @@ impl WriterRole {
         let slot = self
             .slot_or_open(job.index, job.shard)
             .map_err(|e| e.reason)?;
-        let log_key = {
+        let (log_key, term) = {
             let held = lock(&slot);
             if held.ebs() {
                 // ALLOC: error path; one message.
@@ -135,7 +138,7 @@ impl WriterRole {
                     job.index.name, job.shard
                 ));
             }
-            held.key().clone()
+            (held.key().clone(), held.term())
         };
         let pin = self
             .committer
@@ -148,11 +151,12 @@ impl WriterRole {
                     job.index.name, job.shard
                 )
             })?;
-        match self.copy_and_converge(job, sink, &slot, &log_key) {
+        match self.copy_and_converge(job, sink, &slot, (&log_key, term)) {
             Ok((through, end, copied, tail, rounds)) => Ok(Converged {
                 _migrating: migrating,
                 slot,
                 log_key,
+                term,
                 pin,
                 through,
                 end,
@@ -177,7 +181,8 @@ impl WriterRole {
     ///
     /// # Errors
     ///
-    /// The pin lapsed, a log read failed, or the target refused a write.
+    /// The shard was let go here, the pin lapsed, a log read failed, or
+    /// the target refused a write.
     pub fn migrate_tail_round(
         &self,
         job: &ShardJob<'_>,
@@ -187,9 +192,9 @@ impl WriterRole {
         let (end, n) = self.tail_round(
             job,
             sink,
+            (&converged.slot, converged.term),
             &converged.log_key,
-            converged.end,
-            converged.through,
+            (converged.end, converged.through),
         )?;
         converged.end = end;
         converged.tail = converged.tail.saturating_add(n);
@@ -202,7 +207,7 @@ impl WriterRole {
         job: &ShardJob<'_>,
         sink: &mut dyn Sink,
         slot: &Arc<Mutex<ShardSlot>>,
-        log_key: &ShardKey,
+        (log_key, term): (&ShardKey, i64),
     ) -> Result<(i64, Option<Position>, u64, u64, u64), String> {
         // The commit is taken after the pin, under the slot's lock: every
         // record above its sequence numbers landed after the pin.
@@ -253,7 +258,8 @@ impl WriterRole {
         let mut tail = 0u64;
         let mut rounds = 0u64;
         loop {
-            let (next, n) = self.tail_round(job, batch.sink, log_key, end, through)?;
+            let (next, n) =
+                self.tail_round(job, batch.sink, (slot, term), log_key, (end, through))?;
             end = next;
             tail = tail.saturating_add(n);
             rounds = rounds.saturating_add(1);
@@ -270,19 +276,26 @@ impl WriterRole {
         }
     }
 
+    /// Reads the shard's tail past `after` into `sink`, once the shard is
+    /// still this node's: `slot` not let go (released, failed, asleep or
+    /// moved), under a standing lease. A shard let go here, or a lease
+    /// run out, stops the run now rather than reading a log that may no
+    /// longer get the shard's writes. A slot opened again is a new slot,
+    /// so the one the copy began with reads as released.
     fn tail_round(
         &self,
         job: &ShardJob<'_>,
         sink: &mut dyn Sink,
+        (slot, term): (&Arc<Mutex<ShardSlot>>, i64),
         log_key: &ShardKey,
-        after: Option<Position>,
-        through: i64,
+        (after, through): (Option<Position>, i64),
     ) -> Result<(Option<Position>, u64), String> {
+        self.still_mine(job, &lock(slot), term)?;
         let held = self
             .committer
             .s3()
             .held_runs(log_key)
-            .map_err(|e| e.to_string())?;
+            .map_err(|lapsed| lapse_reason(job, lapsed))?;
         let own = self.committer.s3().own_reader(job.node);
         let mut batch = Batch {
             sink,
@@ -360,7 +373,7 @@ impl WriterRole {
         let slot = Arc::clone(&converged.slot);
         let (held, quiet) = super::super::pipelined::quiet_slot(&slot);
         let holding = std::time::Instant::now();
-        let term = held.term();
+        let term = converged.term;
         self.still_mine(job, &held, term)?;
         // The slot's lock is let go so the tail read and the target's writes
         // (perhaps to a shard on this node) can run; the pipeline stays quiet.
@@ -416,12 +429,40 @@ impl WriterRole {
             || held.moved_to().is_some()
             || held.term() != term
         {
-            // ALLOC: error path; one message.
-            return Err(format!(
-                "[{}][{}] was let go while it was migrated",
-                job.index.name, job.shard
-            ));
+            return Err(let_go(job));
         }
         Ok(())
     }
+}
+
+/// Why a run stops when the pin of `job`'s shard lapsed, naming the
+/// setting whose bound it passed.
+fn lapse_reason(job: &ShardJob<'_>, lapsed: PinLapsed) -> String {
+    let (index, shard) = (&job.index.name, job.shard);
+    // ALLOC: error path; one message.
+    match lapsed {
+        PinLapsed::Time(ttl) => format!(
+            "[{index}][{shard}]: the pin on its log records passed its time, [{}] ({} ms), \
+             so records it kept may be gone; raise the setting, or copy in less time \
+             (fewer documents a shard, or no long wait for a signal)",
+            super::settings::PIN_MILLIS.key(),
+            ttl.as_millis()
+        ),
+        PinLapsed::Blobs(max) => format!(
+            "[{index}][{shard}]: the pin on its log records passed its blob bound, [{}] ({max}), \
+             so records it kept may be gone; raise the setting, or migrate while the node \
+             takes fewer writes",
+            super::settings::MAX_PINNED_BLOBS.key()
+        ),
+        PinLapsed::Unpinned => format!("[{index}][{shard}]: {lapsed}"),
+    }
+}
+
+/// Why a run stops when `job`'s shard is no longer this node's.
+fn let_go(job: &ShardJob<'_>) -> String {
+    // ALLOC: error path; one message.
+    format!(
+        "[{}][{}] was let go while it was migrated",
+        job.index.name, job.shard
+    )
 }

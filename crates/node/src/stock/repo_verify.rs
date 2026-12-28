@@ -3,7 +3,7 @@
 //! is registered or on `POST _snapshot/<repo>/_verify`, and any node's
 //! failure fails the whole verification
 //! (`docs/specs/stock-repository-verify`). A member answers what
-//! [`plan`](repo_check::plan) and its read find, on a lane of its own, within
+//! [`plan`] and its read find, on a lane of its own, within
 //! [`DEADLINE`]: the manager sets no timeout on the request, so a member
 //! that never answered would hang the client's call.
 

@@ -81,6 +81,13 @@ pub struct Record {
     pub tail: u64,
     /// When it started, in milliseconds since the epoch.
     pub started_millis: u64,
+    /// The node the run runs on, written as the run begins: a resume asks
+    /// whether that run still can.
+    pub node: Option<String>,
+    /// The run's generation in its target's seal, written as the run
+    /// begins: a resume refuses a run its target sealed (it passed its
+    /// cutover) or a later run replaced.
+    pub seal: Option<u64>,
 }
 
 impl Record {
@@ -109,6 +116,13 @@ impl Record {
         if let Some(reason) = &self.reason {
             out.push_str(",\"reason\":");
             write_str(&mut out, reason);
+        }
+        if let Some(node) = &self.node {
+            out.push_str(",\"node\":");
+            write_str(&mut out, node);
+        }
+        if let Some(seal) = self.seal {
+            out.push_str(&format!(",\"seal_generation\":{seal}"));
         }
         out.push_str(&format!(
             ",\"copied\":{},\"tail\":{},\"started_millis\":{}}}",
@@ -152,6 +166,8 @@ impl Record {
             copied: number("copied").unwrap_or(0),
             tail: number("tail").unwrap_or(0),
             started_millis: number("started_millis").unwrap_or(0),
+            node: text_of("node"),
+            seal: number("seal_generation"),
         })
     }
 }

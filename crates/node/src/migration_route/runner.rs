@@ -284,7 +284,13 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     };
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut sink = RoleSink::new(&job.role, &mut ids).with_generation(job.seal);
-    let ran = job.role.migrate_run(&plan, &mut sink, &kept);
+    // Where the run runs and which run of the target's seal it is, before
+    // anything is copied: a resume reads both.
+    let begun = kept.advance(|r| {
+        r.node = Some(job.node.clone());
+        r.seal = Some(job.seal);
+    });
+    let ran = begun.and_then(|()| job.role.migrate_run(&plan, &mut sink, &kept));
     if let Err(reason) = &ran {
         oss_obs::warn!(
             "migration failed",
