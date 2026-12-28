@@ -6,14 +6,15 @@
 //! on the shard the search already holds open, which a collapse is limited
 //! to, so they cost no object-store request on a warm shard.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::queries::More;
 use crate::dsl::values::Value as DslValue;
 use crate::dsl::{BoolQuery, Query, SearchSource};
@@ -79,9 +80,9 @@ fn refuse(reason: &str) -> ShardError {
 /// window over [`MAX_INNER_RESULT_WINDOW`], more than [`MAX_GROUP_SEARCHES`]
 /// group searches, named queries or a nested query's `inner_hits` beside
 /// them, or a sort the shard cannot build.
-pub(crate) fn plan<S: BlobStore + 'static>(
+pub(crate) fn plan<S: ShardKind>(
     source: &SearchSource,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     cx: &QueryContext<'_>,
     nested_inner: bool,
@@ -95,7 +96,7 @@ pub(crate) fn plan<S: BlobStore + 'static>(
         return Ok(None);
     };
     let field = source.collapse.as_ref().map_or("", |c| c.field.as_str());
-    if shard.meta.mapping.get(field).is_some_and(|f| !f.indexed) {
+    if shard.meta.mapping().get(field).is_some_and(|f| !f.indexed) {
         // ALLOC: error path; one message.
         return Err(refuse(&format!(
             "cannot expand `inner_hits` for collapse field `{field}`, only indexed field can \
@@ -153,10 +154,7 @@ pub(crate) fn plan<S: BlobStore + 'static>(
 /// The most bytes the group hits of `source` hold until the response is
 /// written: for each group (no more than `size` or the shard's documents),
 /// each definition's window with its sort values.
-pub(crate) fn reserved<S: BlobStore + 'static>(
-    source: &SearchSource,
-    shard: &OpenShard<S>,
-) -> usize {
+pub(crate) fn reserved<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     let Some(collapse) = &source.collapse else {
         return 0;
     };
@@ -192,15 +190,15 @@ impl ExpandPlan {
     /// stock adds the query only when the search has one, a search without
     /// one scores its group hits 0: its query, which still holds what the
     /// shard adds to every search, is then a filter.
-    pub(crate) fn fill<S: BlobStore + 'static>(
+    pub(crate) fn fill<S: ShardKind>(
         &self,
         collapse: &Plan,
-        (shard, segments, norms): (&OpenShard<S>, &[OpenSegment<'_>], Norms<'_, '_>),
+        (shard, segments, norms): (&SearchShard<S>, &[OpenSegment<'_>], Norms<'_, '_>),
         (source, query): (&SearchSource, &BooleanQuery),
         hits: &Hits,
         (cx, index): (&QueryContext<'_>, &str),
     ) -> Result<Vec<ParentInner>, ShardError> {
-        let failed = |f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid));
+        let failed = |f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid()));
         let post = source
             .post_filter
             .as_ref()

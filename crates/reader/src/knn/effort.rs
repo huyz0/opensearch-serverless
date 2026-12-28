@@ -1,7 +1,8 @@
 //! Candidate breadth for Lucene HNSW and its per-request memory reservation.
 
 use super::{Engine, Failure, Knn, KnnField, Mode, More, Query, visit};
-use crate::OpenShard;
+use crate::IndexInfo as _;
+use crate::SearchShard;
 use crate::dsl::queries::knn::{MAX_K, Rescore};
 use crate::mapping::Mapping;
 
@@ -20,13 +21,14 @@ impl From<Option<usize>> for SearchEffort {
     }
 }
 
+/// `index.knn.algo_param.ef_search`: the index's HNSW search effort.
+pub const KNN_EF_SEARCH: &str = "index.knn.algo_param.ef_search";
+
 /// The index's configured effort, shared by admission and execution.
-pub fn index_effort(settings: &oss_format::ClusterSettings) -> Option<usize> {
-    use oss_format::Setting;
-    let Setting::Value(text) = settings.get(oss_format::KNN_EF_SEARCH)? else {
-        return None;
-    };
-    text.trim()
+pub fn index_effort<T: oss_types::settings::Source + ?Sized>(settings: &T) -> Option<usize> {
+    settings
+        .value(KNN_EF_SEARCH)?
+        .trim()
         .parse::<i32>()
         .ok()
         .filter(|&effort| effort >= 2)
@@ -165,13 +167,13 @@ pub(super) struct Residency {
     _fallback: Option<lucene_store::PrefetchHold>,
 }
 
-pub(super) fn hold<S: oss_blob::BlobStore + 'static>(
+pub(super) fn hold<S: crate::ShardKind>(
     query: &Query,
     nodes: &[&Knn],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     effort: SearchEffort,
 ) -> Result<Option<Residency>, Failure> {
-    let mapping = &shard.meta.mapping;
+    let mapping = &shard.meta.mapping();
     if !nodes
         .iter()
         .any(|knn| widened(knn, mapping, effort).is_some())
@@ -223,9 +225,9 @@ fn pin(ranges: &[&[u8]]) -> Result<lucene_store::PrefetchHold, Failure> {
 /// Extra scratch needed when a query or index effort widens a Lucene query.
 /// Prepared graph searches run sequentially. Nested expansion can also retain
 /// every child of the selected parents until the entire query is built.
-pub(crate) fn reserved<S: oss_blob::BlobStore + 'static>(
+pub(crate) fn reserved<S: crate::ShardKind>(
     query: Option<&Query>,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     effort: SearchEffort,
 ) -> usize {
     let Some(query) = query else {
@@ -235,11 +237,11 @@ pub(crate) fn reserved<S: oss_blob::BlobStore + 'static>(
     let mut expanded = 0usize;
     let mut account = |query: &Query, copies| {
         visit(query, None, &mut |knn, scope| {
-            if let Some(width) = widened(knn, &shard.meta.mapping, effort) {
+            if let Some(width) = widened(knn, shard.meta.mapping(), effort) {
                 widest = widest.max(width);
                 if knn.expand_nested_docs
                     && scope.is_some()
-                    && shard.meta.mapping.nested_parent(&knn.field).is_some()
+                    && shard.meta.mapping().nested_parent(&knn.field).is_some()
                 {
                     expanded = expanded.saturating_add(copies);
                 }
@@ -253,7 +255,7 @@ pub(crate) fn reserved<S: oss_blob::BlobStore + 'static>(
 
     let mut field_refs = 0usize;
     visit_parts(query, &mut |part, copies| {
-        super::traversal::warm_fields(part, &shard.meta.mapping, |_| {
+        super::traversal::warm_fields(part, shard.meta.mapping(), |_| {
             field_refs = field_refs.saturating_add(copies);
         });
     });

@@ -8,12 +8,13 @@
 //! not keep scores zero in it, and the total counts every document any
 //! sub-query matches.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_analysis::Analyzer;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::queries::More;
 use crate::dsl::queries::hybrid::Hybrid;
 use crate::dsl::queries::knn::Knn;
@@ -171,8 +172,8 @@ fn narrowed(h: &Hybrid) -> Vec<Query> {
 ///
 /// A refused option, a `pagination_depth` past the result window, or what a
 /// sub-query's own search fails with.
-pub fn search<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn search<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     source: &SearchSource,
     analyzer: &Analyzer,
@@ -186,12 +187,12 @@ pub fn search<S: BlobStore + 'static>(
         analyzer,
         pinned,
         h,
-        crate::knn::index_effort(&shard.meta.settings).into(),
+        crate::knn::index_effort(shard.meta.settings()).into(),
     )
 }
 
-pub(crate) fn search_at_effort<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn search_at_effort<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     source: &SearchSource,
     analyzer: &Analyzer,
@@ -203,7 +204,7 @@ pub(crate) fn search_at_effort<S: BlobStore + 'static>(
     let meta = &shard.meta;
     let depth_refusal = match h.pagination_depth {
         Some(0) => Some("pagination_depth must not be zero"),
-        Some(d) if d > meta.max_result_window() => {
+        Some(d) if d > crate::result_window::max_result_window(meta) => {
             Some("pagination_depth should be less than or equal to index.max_result_window setting")
         }
         _ => None,
@@ -212,7 +213,7 @@ pub(crate) fn search_at_effort<S: BlobStore + 'static>(
         return Err(ShardError::bad_request(shard_failure(
             Failure::plain("illegal_argument_exception", reason),
             index,
-            &meta.uuid,
+            meta.uuid(),
         )));
     }
     let depth = h.pagination_depth.unwrap_or(source.size);
@@ -325,7 +326,7 @@ pub(crate) fn search_at_effort<S: BlobStore + 'static>(
         // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
         Vec::new()
     } else {
-        crate::fetch::script_fields::all(source, (&meta.mapping, &meta.analysis))?
+        crate::fetch::script_fields::all(source, (meta.mapping(), meta.analysis()))?
     };
     // The total and the aggregations cover every document any sub-query
     // matches: one pass over the sub-queries as a `should`, no hits.
@@ -370,13 +371,13 @@ pub(crate) fn search_at_effort<S: BlobStore + 'static>(
 
 /// The group of each of `hits` under the search's `collapse`, or `None`
 /// without one.
-fn collapse_keys<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn collapse_keys<S: ShardKind>(
+    shard: &SearchShard<S>,
     source: &SearchSource,
     hits: &[Hit],
 ) -> Result<Option<Vec<Option<Vec<u8>>>>, ShardError> {
     use crate::fetch::docvalue_fields::Value;
-    let Some(plan) = crate::search_collapse::plan(source, &shard.meta.mapping)? else {
+    let Some(plan) = crate::search_collapse::plan(source, shard.meta.mapping())? else {
         return Ok(None);
     };
     // ALLOC: one reader a segment.
@@ -402,8 +403,8 @@ fn collapse_keys<S: BlobStore + 'static>(
 
 /// The `knn` answers of every sub-query of `tree`, found once, or none when
 /// it holds no `knn` or `percolate` node to answer.
-fn shared_knn<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn shared_knn<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     tree: &Query,
     now_millis: Option<i64>,
@@ -412,14 +413,14 @@ fn shared_knn<S: BlobStore + 'static>(
     index_effort: crate::knn::SearchEffort,
 ) -> Result<Option<crate::knn::KnnResults>, ShardError> {
     let meta = &shard.meta;
-    crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
+    crate::knn::models::ensure(meta.mapping()).map_err(ShardError::engine)?;
     let cx = crate::lucene_query::QueryContext {
-        mapping: &meta.mapping,
+        mapping: meta.mapping(),
         analyzer,
         max_doc: shard.reader.max_doc(),
         knn: None,
         pinned,
-        custom: meta.analysis.registry(),
+        custom: meta.analysis().registry(),
         now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,
@@ -427,7 +428,7 @@ fn shared_knn<S: BlobStore + 'static>(
     };
     Ok(
         crate::knn::prepare_at_effort(shard, Some(tree), &cx, true, index_effort)
-            .map_err(|f| ShardError::of_prepared_query(f, index, &meta.uuid))?
+            .map_err(|f| ShardError::of_prepared_query(f, index, meta.uuid()))?
             .map(|(answers, _segments)| answers),
     )
 }

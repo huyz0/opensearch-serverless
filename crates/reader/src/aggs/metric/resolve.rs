@@ -1,10 +1,11 @@
 //! Resolving an aggregation's field as `ValuesSourceConfig.resolve` and
 //! `ValuesSourceRegistry.getAggregator` resolve it, at OpenSearch 3.10.0.
 
+use crate::IndexInfo as _;
+use crate::ShardKind;
 use crate::mapping_served::Served;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::composite_collect;
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::aggs::partial::Format;
@@ -98,11 +99,8 @@ fn reads_decimal(metric: Metric) -> bool {
 
 /// `ip_range` reads an `ip` field's values (`CoreValuesSourceType.IP`); an
 /// unmapped field counts nothing, as its range filters match nothing.
-fn check_ip_range<S: BlobStore + 'static>(
-    agg: &MetricAgg,
-    shard: &OpenShard<S>,
-) -> Result<(), ShardError> {
-    match shard.meta.mapping.get(&agg.field) {
+fn check_ip_range<S: ShardKind>(agg: &MetricAgg, shard: &SearchShard<S>) -> Result<(), ShardError> {
+    match shard.meta.mapping().get(&agg.field) {
         None => Ok(()),
         Some(f) if f.ty == FieldType::Ip => Ok(()),
         Some(f) => Err(bad_request(Failure::plain(
@@ -118,15 +116,15 @@ fn check_ip_range<S: BlobStore + 'static>(
 }
 
 /// How the engine reads the values of `agg`'s field.
-pub(crate) fn value_kind<S: BlobStore + 'static>(
+pub(crate) fn value_kind<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> lucene_aggs::metric_aggs::ValueKind {
     use lucene_aggs::metric_aggs::ValueKind;
     if agg.script.is_some() || agg.scripted.is_some() || agg.metric == Metric::GeoDistance {
         return ValueKind::Double;
     }
-    match shard.meta.mapping.get(&agg.field).map(|f| &f.ty) {
+    match shard.meta.mapping().get(&agg.field).map(|f| &f.ty) {
         Some(FieldType::Double) => ValueKind::Double,
         Some(FieldType::Float) => ValueKind::Float,
         Some(FieldType::HalfFloat) => ValueKind::HalfFloat,
@@ -149,9 +147,9 @@ pub(super) fn served_read(metric: Metric) -> Option<Served> {
 }
 
 /// Resolves `agg`'s field in `shard`'s mapping.
-pub(crate) fn resolve<S: BlobStore + 'static>(
+pub(crate) fn resolve<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<Resolved, ShardError> {
     if agg.metric == Metric::IpRange {
         check_ip_range(agg, shard)?;
@@ -178,7 +176,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
             Format::Raw
         }));
     }
-    let Some(field) = shard.meta.mapping.get(&agg.field) else {
+    let Some(field) = shard.meta.mapping().get(&agg.field) else {
         super::missing::check(agg, super::missing::Over::Unmapped)?;
         return Ok(Resolved::Unmapped);
     };

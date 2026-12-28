@@ -31,6 +31,9 @@ pub mod hits_total;
 pub mod hybrid;
 mod hybrid_explain;
 mod ip_query;
+pub mod kind;
+#[cfg(test)]
+mod kind_tests;
 pub mod knn;
 pub mod ltr;
 pub mod lucene_normalized;
@@ -60,10 +63,9 @@ pub mod pinned;
 pub mod prefetch;
 pub mod prune_judge;
 mod prune_judge_geo;
-mod query_cache_setting;
 pub mod rank_eval;
 pub mod response;
-mod result_window;
+pub mod result_window;
 mod script_failure;
 pub mod search;
 mod search_collapse;
@@ -128,6 +130,7 @@ use oss_blob::{BlobStore, PooledStore};
 
 pub use engine_store::EngineStore;
 pub use error::ReaderError;
+pub use kind::{IndexInfo, SearchShard, ShardKind};
 pub use prefetch::OpenPrefetch;
 pub use shard_files::{
     Committed, FileRange, IndexMeta, MAX_REGISTER_BYTES, ReadAhead, RegisterAhead, ShardFiles,
@@ -136,23 +139,19 @@ pub use shard_files::{
 pub use shared_mapping::SharedMapping;
 
 /// One shard's latest published commit, open for search.
-pub struct OpenShard<S: BlobStore + 'static> {
-    /// The directory the reader's files come from; it outlives the reader.
-    pub directory: Arc<CachedBlobDirectory<EngineStore<S>>>,
-    /// The engine's reader over the commit's segments.
-    pub reader: DirectoryReader,
-    /// The index's uuid, shard count and fields.
-    pub meta: IndexMeta,
-    /// Which shard of the index this is.
-    pub shard: u32,
-}
+pub type OpenShard<S> = SearchShard<Bucket<S>>;
 
-impl<S: BlobStore + 'static> std::fmt::Debug for OpenShard<S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenShard")
-            .field("max_doc", &self.reader.max_doc())
-            .field("num_docs", &self.reader.num_docs())
-            .finish()
+/// The kind of shard a reader opens: its files are read from the object
+/// store, through the page cache, and its index's metadata is read from the
+/// descriptor register.
+pub struct Bucket<S>(std::marker::PhantomData<S>);
+
+impl<S: BlobStore + 'static> ShardKind for Bucket<S> {
+    type Directory = CachedBlobDirectory<EngineStore<S>>;
+    type Meta = IndexMeta;
+
+    fn stages_disk_hnsw(directory: &Self::Directory) -> bool {
+        prefetch::stages_disk_hnsw(directory.cache())
     }
 }
 
@@ -269,7 +268,7 @@ pub fn open_located_with<S: BlobStore + 'static>(
         .and_then(|r| r.soft_deletes_wrapper(SOFT_DELETES_FIELD));
     directory.store().release();
     let reader = opened?;
-    query_cache_setting::apply(&reader, &meta);
+    kind::apply_query_cache(&reader, &meta);
     Ok(OpenShard {
         directory,
         reader,

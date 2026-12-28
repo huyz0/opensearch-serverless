@@ -12,15 +12,16 @@
 //! `InternalTopHits` holds; reducing several shards' is the coordinator's,
 //! which has to fetch the hits it keeps.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{BooleanQuery, Explanation};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::{MetricAgg, Partial, Value};
 use crate::dsl::SortKey;
 use crate::dsl::error::DslError;
@@ -239,9 +240,9 @@ impl TopHitsPlan {
 /// for each `top_hits` of `aggs` in request order: the result window, a
 /// size of zero (which Lucene's collectors refuse), the sort and the
 /// `docvalue_fields` count.
-pub(crate) fn plan<S: BlobStore + 'static>(
+pub(crate) fn plan<S: ShardKind>(
     aggs: &[MetricAgg],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
 ) -> Result<Vec<TopHitsPlan>, ShardError> {
     // ALLOC: one plan a `top_hits`, bounded by the request's aggregations.
@@ -289,11 +290,11 @@ const EXACT: u64 = i32::MAX as u64;
 /// Runs each `top_hits` of `aggs` over `query` and puts its result in its
 /// place among `parts` (which `collect` filled in request order).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn fill<S: BlobStore + 'static>(
+pub(crate) fn fill<S: ShardKind>(
     parts: &mut [Partial],
     aggs: &[MetricAgg],
     plans: &[TopHitsPlan],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     query: &BooleanQuery,
@@ -353,9 +354,9 @@ pub(crate) fn fill<S: BlobStore + 'static>(
         // shard whose hits are written.
         let fetches = !result.hits.is_empty();
         if fetches || !result.before.is_empty() {
-            let fields = hit_fields(spec, (&shard.meta.mapping, &shard.meta.analysis));
+            let fields = hit_fields(spec, (shard.meta.mapping(), shard.meta.analysis()));
             let plan = match &spec.highlight {
-                Some(h) => highlight::plan(h, (&shard.meta.mapping, &shard.meta.analysis), query),
+                Some(h) => highlight::plan(h, (shard.meta.mapping(), shard.meta.analysis()), query),
                 None => Ok(None),
             };
             match (fields, plan) {

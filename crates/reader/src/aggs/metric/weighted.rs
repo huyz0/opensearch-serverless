@@ -11,10 +11,11 @@
 //! reads nothing, and a `missing` takes the column's encoding as on the
 //! other numeric metrics (`missing.rs`).
 
+use crate::IndexInfo as _;
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::AggNode;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::missing::{self, Over};
 use crate::aggs::metric::resolve::{Resolved, bad_request, text_fielddata, type_name, value_kind};
 use crate::aggs::metric::{Metric, MetricAgg};
@@ -197,9 +198,9 @@ fn weight_side(agg: &MetricAgg) -> MetricAgg {
 
 /// Resolves `agg`'s value and weight fields in `shard`'s mapping: a number
 /// shown raw when both are mapped, nothing when either is not.
-pub(crate) fn resolve<S: BlobStore + 'static>(
+pub(crate) fn resolve<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
 ) -> Result<Resolved, ShardError> {
     let value = mapped(agg, shard)?;
     let weight = mapped(&weight_side(agg), shard)?;
@@ -211,11 +212,8 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
 }
 
 /// Whether `side`'s field is mapped, once it is one `weighted_avg` reads.
-fn mapped<S: BlobStore + 'static>(
-    side: &MetricAgg,
-    shard: &OpenShard<S>,
-) -> Result<bool, ShardError> {
-    let Some(field) = shard.meta.mapping.get(&side.field) else {
+fn mapped<S: ShardKind>(side: &MetricAgg, shard: &SearchShard<S>) -> Result<bool, ShardError> {
+    let Some(field) = shard.meta.mapping().get(&side.field) else {
         missing::check(side, Over::Unmapped)?;
         return Ok(false);
     };
@@ -257,7 +255,7 @@ fn mapped<S: BlobStore + 'static>(
 }
 
 /// The engine's node for `agg`, once [`resolve`] found both fields.
-pub(crate) fn node<S: BlobStore + 'static>(agg: &MetricAgg, shard: &OpenShard<S>) -> AggNode {
+pub(crate) fn node<S: ShardKind>(agg: &MetricAgg, shard: &SearchShard<S>) -> AggNode {
     let side = weight_side(agg);
     let (kind, weight_kind) = (value_kind(agg, shard), value_kind(&side, shard));
     AggNode::WeightedAvg {

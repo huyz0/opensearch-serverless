@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::collector::{ScoreMode, ScoringCollector, TopDocsCollector, TotalHitsRelation};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
@@ -13,9 +14,8 @@ use lucene_search::top_field::{
     FieldDoc, SortField, search_sorted_escalating, search_sorted_min_score,
 };
 use lucene_search::{BooleanQuery, ScoreDoc, TotalHits};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::search::{Hit, ShardError, SortValue, SortValues, reported};
 use crate::search_sort::KeyKind;
 
@@ -60,9 +60,9 @@ impl TopOptions {
 /// `None`), counting matches exactly up to `limit`, and drops the first
 /// `from`. `after` resumes a sorted page.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn collect_top<S: BlobStore + 'static>(
+pub(crate) fn collect_top<S: ShardKind>(
     segments: &[OpenSegment<'_>],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     query: &BooleanQuery,
     sort: Option<&(Vec<SortField>, Vec<KeyKind>)>,
@@ -255,9 +255,9 @@ fn collect_count_cutoff(
 /// The top `window` of the first `n` matches in index order, by score:
 /// `terminate_after`'s collector chain. The caller has refused what it does
 /// not serve (a sort, `min_score`, a window of 0, a total below `n`).
-fn collect_terminated<S: BlobStore + 'static>(
+fn collect_terminated<S: ShardKind>(
     segments: &[OpenSegment<'_>],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     query: &BooleanQuery,
     (window, from, limit): (usize, usize, u64),

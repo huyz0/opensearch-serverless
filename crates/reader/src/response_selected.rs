@@ -4,13 +4,13 @@
 
 use std::io;
 
-use oss_blob::BlobStore;
+use crate::ShardKind;
 
 use lucene_search::Explanation;
 
 use super::values::write_id;
 use super::{Fetch, HitView, Stored, prefetch, write_hit_list};
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::top_hits::TopHitsResult;
 use crate::fetch::docvalue_fields::HitField;
 use crate::fetch::highlight::Plan;
@@ -27,8 +27,8 @@ use crate::search::{Hit, Hits};
 ///
 /// An error when no position is given, when one lies beyond the result, or
 /// when a hit cannot be fetched or written.
-pub fn render_selected_hits<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn render_selected_hits<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     result: &TopHitsResult,
@@ -88,8 +88,8 @@ pub fn render_selected_hits<S: BlobStore + 'static>(
 ///
 /// An error when no position is given, when one lies beyond the result, or
 /// when a hit cannot be fetched or written.
-pub fn render_selected_result_hits<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn render_selected_result_hits<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     hits: &Hits,
@@ -157,8 +157,8 @@ type Writing<'a> = (
 );
 
 /// Writes each of `hits`, whose explanations are `explanations` when asked.
-fn render_picked<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn render_picked<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     hits: &[Hit],
@@ -200,8 +200,8 @@ fn render_picked<S: BlobStore + 'static>(
 /// # Errors
 ///
 /// An error when a hit cannot be fetched or written.
-pub(crate) fn render_nested<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn render_nested<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     parts: &[crate::aggs::metric::Partial],
@@ -285,8 +285,8 @@ pub struct Row {
 /// # Errors
 ///
 /// An error when a hit cannot be fetched.
-pub fn fetch_rows<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn fetch_rows<S: ShardKind>(
+    shard: &SearchShard<S>,
     hits: &Hits,
     reserve: &mut dyn FnMut(usize) -> io::Result<()>,
 ) -> io::Result<Vec<Row>> {

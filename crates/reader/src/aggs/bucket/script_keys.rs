@@ -53,10 +53,7 @@ pub fn max_keys(agg: &MetricAgg) -> usize {
 /// The most keys `agg` makes on `shard`, under one parent bucket: no more
 /// than it holds, and no more than the documents that can give one, each read
 /// as giving one value as a field's metadata counts them.
-pub fn buckets<S: oss_blob::BlobStore + 'static>(
-    shard: &crate::OpenShard<S>,
-    agg: &MetricAgg,
-) -> usize {
+pub fn buckets<S: crate::ShardKind>(shard: &crate::SearchShard<S>, agg: &MetricAgg) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(usize::MAX);
     max_keys(agg).min(docs)
 }

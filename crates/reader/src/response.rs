@@ -12,11 +12,11 @@
 
 use std::io::{self, Write};
 
+use crate::ShardKind;
 use lucene_codecs::stored_fields::{StoredFieldVisitor, VisitStatus};
-use oss_blob::BlobStore;
 use oss_rest::write_json_str;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::{Value, write_aggregations_piped};
 use crate::fetch::docvalue_fields::{self, HitField};
 use crate::fetch::highlight::{self, Highlighters, Plan};
@@ -118,8 +118,8 @@ impl StoredFieldVisitor for Stored<'_> {
 /// `,"_ignored":[...]`: the fields a document could not index.
 /// The stored `_source` of document `doc` (numbered across the shard) of
 /// `shard`; none when it stores none.
-pub(crate) fn stored_source<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub(crate) fn stored_source<S: ShardKind>(
+    shard: &SearchShard<S>,
     doc: i32,
 ) -> io::Result<Option<Vec<u8>>> {
     let readers = shard.reader.segment_readers();
@@ -159,9 +159,9 @@ fn write_ignored(out: &mut dyn Write, ignored: &[String]) -> io::Result<()> {
 /// each hit's stored fields in turn. The buffers holding a hit's `_id` and
 /// `_source` grow to the largest in the window, and only by what `reserve`
 /// grants; a refusal ends the response with an error.
-pub fn write_response<S: BlobStore + 'static>(
+pub fn write_response<S: ShardKind>(
     out: &mut dyn Write,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     hits: &Hits,
@@ -175,9 +175,9 @@ pub fn write_response<S: BlobStore + 'static>(
 /// response names first, under `id`'s key, the view or the scroll to go on
 /// with: `("pit_id", id)` or `("_scroll_id", id)`.
 #[allow(clippy::too_many_arguments)]
-pub fn write_response_with<S: BlobStore + 'static>(
+pub fn write_response_with<S: ShardKind>(
     out: &mut dyn Write,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     hits: &Hits,
@@ -192,9 +192,9 @@ pub fn write_response_with<S: BlobStore + 'static>(
 
 /// [`write_response_with`] inside the scope of its totals.
 #[allow(clippy::too_many_arguments)]
-fn write_scoped<S: BlobStore + 'static>(
+fn write_scoped<S: ShardKind>(
     out: &mut dyn Write,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     hits: &Hits,
@@ -322,9 +322,9 @@ struct Fetch<'a> {
 
 /// Writes the hits of `view`, comma separated, fetching each hit's stored
 /// fields in turn.
-fn write_hit_list<S: BlobStore + 'static>(
+fn write_hit_list<S: ShardKind>(
     out: &mut dyn Write,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     node_id: &str,
     view: &HitView<'_>,

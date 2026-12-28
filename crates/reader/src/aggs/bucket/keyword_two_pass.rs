@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_aggs::agg_reduce::reduce;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, Globals, aggregate_tree};
 use lucene_search::BooleanQuery;
@@ -21,9 +22,8 @@ use lucene_search::field_norms::FieldNorms;
 use lucene_search::global_ords::GlobalOrds;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::segment_match::MinScore;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::engine_slices;
 use crate::aggs::bucket::filters_collect::{self, Queries};
 use crate::aggs::bucket::{BUCKET_LIMIT, keyword_collect, keyword_subs, sub_order, terms_collect};
@@ -45,9 +45,9 @@ pub enum Plan {
 }
 
 /// What the passes run over: the query's live matches in `segments`.
-pub struct Run<'a, 's, S: BlobStore + 'static> {
+pub struct Run<'a, 's, S: ShardKind> {
     /// The shard searched.
-    pub shard: &'a OpenShard<S>,
+    pub shard: &'a SearchShard<S>,
     /// Its open segments, in order.
     pub segments: &'a [OpenSegment<'s>],
     /// The request's query.
@@ -56,7 +56,7 @@ pub struct Run<'a, 's, S: BlobStore + 'static> {
     pub norms: &'a [Option<&'a HashMap<String, FieldNorms<'a>>>],
 }
 
-impl<S: BlobStore + 'static> Run<'_, '_, S> {
+impl<S: ShardKind> Run<'_, '_, S> {
     /// One pass of the engine over `nodes`: one result a node, in order.
     pub fn engine(
         &self,
@@ -121,9 +121,9 @@ fn engine_error(reason: &str) -> ShardError {
 /// How the keyword `terms` `agg` at the top of a request runs on `shard`,
 /// building its field's ordinals into `ords`. Bucket sub-aggregations of a
 /// `terms` ordered through one of them stay refused.
-pub fn plan<S: BlobStore + 'static>(
+pub fn plan<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, Arc<GlobalOrds>>,
 ) -> Result<Plan, ShardError> {
     let Some(spec) = agg.terms.as_deref() else {
@@ -169,10 +169,10 @@ pub fn plan<S: BlobStore + 'static>(
 /// The engine's node for `agg`'s first (or only) pass under `plan`, with
 /// `filters` the queries planned for `agg`'s tree and `queries` a cursor
 /// over them.
-pub fn node<S: BlobStore + 'static>(
+pub fn node<S: ShardKind>(
     agg: &MetricAgg,
     plan: &Plan,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, Arc<GlobalOrds>>,
     filters: Option<&Vec<BooleanQuery>>,
     queries: &mut Queries<'_>,
@@ -189,9 +189,9 @@ pub fn node<S: BlobStore + 'static>(
 
 /// The queries of the sub-aggregations of `agg` the first pass keeps, from
 /// `filters`, those of its whole tree in order.
-fn first_queries<S: BlobStore + 'static>(
+fn first_queries<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     filters: Option<&Vec<BooleanQuery>>,
 ) -> Vec<BooleanQuery> {
     let mut rest = filters.map_or(&[][..], Vec::as_slice);
@@ -212,7 +212,7 @@ fn first_queries<S: BlobStore + 'static>(
 /// `result`: for two passes, the second runs over `run` with every
 /// sub-aggregation, restricted to the terms the first kept, and its buckets
 /// carry the first pass's counts of the terms not kept.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
     plan: &Plan,
     run: &Run<'_, '_, S>,

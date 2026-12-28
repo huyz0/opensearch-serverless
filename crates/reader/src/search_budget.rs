@@ -1,9 +1,10 @@
 //! Heap reservation for collecting and preparing a shard search.
 
-use oss_blob::BlobStore;
+use crate::IndexInfo as _;
+use crate::ShardKind;
 
 use super::{MAX_RESULT_WINDOW, TERMS_BYTES_PER_VALUE, window_bytes};
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::{
     composite_collect, fixed_subs, keyed_subs, keyword_collect, keyword_subs, query_ranges,
 };
@@ -20,18 +21,18 @@ use crate::mapping::FieldType;
 /// engine's slot and hit, then its hit and this module's, are alive at once.
 /// A full window of 10,000 hits sorted by a long was measured at 157 bytes a
 /// hit beyond a one-hit search; this counts 192.
-pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenShard<S>) -> usize {
+pub fn hits_bytes<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     hits_bytes_at_effort(
         source,
         shard,
-        crate::knn::index_effort(&shard.meta.settings).into(),
+        crate::knn::index_effort(shard.meta.settings()).into(),
     )
 }
 
 /// Reserves the search using the captured index effort that execution will use.
-pub fn hits_bytes_at_effort<S: BlobStore + 'static>(
+pub fn hits_bytes_at_effort<S: ShardKind>(
     source: &SearchSource,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index_effort: crate::knn::SearchEffort,
 ) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(0);
@@ -63,7 +64,7 @@ pub fn hits_bytes_at_effort<S: BlobStore + 'static>(
         .iter()
         .filter_map(|agg| agg.terms.as_deref().map(|spec| (agg, spec)))
         .fold(0usize, |total, (agg, _)| {
-            let keyword = shard.meta.mapping.get(&agg.field).is_some_and(|f| {
+            let keyword = shard.meta.mapping().get(&agg.field).is_some_and(|f| {
                 *f.read_ty(crate::mapping_served::Served::TermsAgg) == FieldType::Keyword
             });
             total.saturating_add(if keyword {
@@ -118,21 +119,18 @@ pub fn hits_bytes_at_effort<S: BlobStore + 'static>(
 /// The extra candidate scratch of an explicitly widened Lucene HNSW query.
 /// Consumers that bound their ordinary search scratch separately reserve
 /// these bytes before executing the query.
-pub fn knn_effort_bytes<S: BlobStore + 'static>(
-    source: &SearchSource,
-    shard: &OpenShard<S>,
-) -> usize {
+pub fn knn_effort_bytes<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     knn_effort_bytes_at_effort(
         source,
         shard,
-        crate::knn::index_effort(&shard.meta.settings).into(),
+        crate::knn::index_effort(shard.meta.settings()).into(),
     )
 }
 
 /// The candidate scratch for the captured index effort.
-pub fn knn_effort_bytes_at_effort<S: BlobStore + 'static>(
+pub fn knn_effort_bytes_at_effort<S: ShardKind>(
     source: &SearchSource,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index_effort: crate::knn::SearchEffort,
 ) -> usize {
     if source.explain && crate::hybrid::of(source).is_some() {

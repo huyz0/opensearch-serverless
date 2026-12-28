@@ -5,11 +5,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::{AggNode, CardinalityKind};
 use lucene_search::global_ords::GlobalOrds;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::keyword_collect::{self, ORD_BYTES};
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::failure::Failure;
@@ -17,9 +17,9 @@ use crate::search::ShardError;
 
 /// The engine's node for the keyword `cardinality` `agg`, building the
 /// ordinals of its field into `ords`.
-pub fn node<S: BlobStore + 'static>(
+pub fn node<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     ords: &mut HashMap<String, Arc<GlobalOrds>>,
 ) -> Result<AggNode, ShardError> {
     let precision = agg.cardinality.precision().map_err(|m| ShardError {
@@ -58,7 +58,7 @@ fn collect<'a>(aggs: &'a [MetricAgg], out: &mut Vec<&'a MetricAgg>) {
 /// beyond their sketches (which `state_bytes` counts): the global ordinals of each distinct field
 /// ([`ORD_BYTES`] a term), the bit a term of the one owning bucket, and the
 /// term buffers read while hashing.
-pub fn reserved<S: BlobStore + 'static>(aggs: &[MetricAgg], shard: &OpenShard<S>) -> usize {
+pub fn reserved<S: ShardKind>(aggs: &[MetricAgg], shard: &SearchShard<S>) -> usize {
     // ALLOC: one name a distinct field, bounded by the request's.
     let mut seen: Vec<&str> = Vec::new();
     // ALLOC: one entry an aggregation, bounded by the request's.

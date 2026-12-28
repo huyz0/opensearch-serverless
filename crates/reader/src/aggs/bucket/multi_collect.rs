@@ -3,11 +3,12 @@
 //! shard keeps the best `shard_size` of them by the order, as
 //! `MultiTermsAggregator` does.
 
+use crate::IndexInfo as _;
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::AggResult;
 use lucene_search::global_ords::keyword_column;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
 use crate::aggs::bucket::composite::{CompositeSpec, KeyPart, SourceKind};
 use crate::aggs::bucket::composite_collect;
@@ -23,7 +24,7 @@ use crate::search::ShardError;
 /// The most distinct values `field` holds on `shard`, from its doc values'
 /// metadata: each segment's terms or values, summed. A field this cannot
 /// count is the bucket limit's worth.
-fn field_values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> usize {
+fn field_values<S: ShardKind>(shard: &SearchShard<S>, field: &str) -> usize {
     let mut total = 0usize;
     for segment in shard.reader.segment_readers() {
         let Some(info) = segment
@@ -59,7 +60,7 @@ fn field_values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> us
 /// `shard`: no more than the product of each field's distinct values, and
 /// no more than the bucket limit and the one past it that tells the shard
 /// it overflowed.
-pub fn combinations<S: BlobStore + 'static>(shard: &OpenShard<S>, spec: &CompositeSpec) -> usize {
+pub fn combinations<S: ShardKind>(shard: &SearchShard<S>, spec: &CompositeSpec) -> usize {
     spec.sources
         .iter()
         .fold(1usize, |product, source| {
@@ -85,10 +86,7 @@ fn engine_error(reason: &str) -> ShardError {
 /// the field's format, and a `composite`'s `histogram` source, whose key is
 /// the formatted double. A `composite`'s `terms` and `date_histogram`
 /// sources key a date by its milliseconds, as a long field's.
-pub fn check<S: BlobStore + 'static>(
-    agg: &MetricAgg,
-    shard: &OpenShard<S>,
-) -> Result<(), ShardError> {
+pub fn check<S: ShardKind>(agg: &MetricAgg, shard: &SearchShard<S>) -> Result<(), ShardError> {
     let Some(composite) = agg.composite.as_deref() else {
         return Ok(());
     };
@@ -96,7 +94,7 @@ pub fn check<S: BlobStore + 'static>(
     for source in &composite.sources {
         let date = shard
             .meta
-            .mapping
+            .mapping()
             .get(&source.field)
             .is_some_and(|f| f.ty == FieldType::Date);
         if !date {
@@ -132,9 +130,9 @@ pub fn empty(agg: &MetricAgg) -> Value {
 }
 
 /// The shard-level result of `agg` from the engine's `composite` `result`.
-pub fn value<S: BlobStore + 'static>(
+pub fn value<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
     let Value::Composite(composite) = composite_collect::value_from(agg, shard, result)? else {

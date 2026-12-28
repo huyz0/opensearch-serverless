@@ -10,13 +10,13 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 
+use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::top_field::SortField;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::fetch::docvalue_fields::{self, Value, ValueKind};
@@ -156,10 +156,10 @@ impl Plan {
 
     /// The top `window` groups of `query`, less the first `from`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn collect<S: BlobStore + 'static>(
+    pub(crate) fn collect<S: ShardKind>(
         &self,
         segments: &[OpenSegment<'_>],
-        shard: &OpenShard<S>,
+        shard: &SearchShard<S>,
         norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
         query: &BooleanQuery,
         sort: Option<&(Vec<SortField>, Vec<KeyKind>)>,
@@ -200,11 +200,11 @@ impl Plan {
 /// The top hits of a search, as its collapse and rescore ask: the groups'
 /// first hits, the rescored window, or the plain top documents.
 #[allow(clippy::type_complexity)]
-pub(crate) fn top<S: BlobStore + 'static>(
+pub(crate) fn top<S: ShardKind>(
     (collapse, rescore): (Option<&Plan>, Option<&crate::search_rescore::Plan>),
     (segments, shard, norms): (
         &[OpenSegment<'_>],
-        &OpenShard<S>,
+        &SearchShard<S>,
         &[Option<&HashMap<String, FieldNorms<'_>>>],
     ),
     (query, sort): (&BooleanQuery, Option<&(Vec<SortField>, Vec<KeyKind>)>),

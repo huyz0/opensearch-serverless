@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::ShardKind;
 use lucene_analysis::Analyzer;
 use lucene_search::multi_terms::MultiTerms;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::suggest::TermSpec;
 use crate::dsl::suggest_phrase::{PhraseSpec, default_generator};
 use crate::search::ShardError;
@@ -168,8 +168,8 @@ fn entry(spec: &PhraseSpec, cutoff: f64, options: Vec<PhraseOption>) -> PhraseEn
 }
 
 /// The answer of one suggestion.
-fn one<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn one<S: ShardKind>(
+    shard: &SearchShard<S>,
     spec: &PhraseSpec,
     analyzer: &Analyzer,
     (budget, used): (&mut usize, &mut usize),
@@ -308,8 +308,8 @@ fn one<S: BlobStore + 'static>(
 ///
 /// A field the mapping lacks, as stock; an analyzer or a search this node
 /// does not serve; and a failed read of the terms.
-pub fn run<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn run<S: ShardKind>(
+    shard: &SearchShard<S>,
     specs: &[PhraseSpec],
     analyzer: &Analyzer,
     (budget, used): (&mut usize, &mut usize),

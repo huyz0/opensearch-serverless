@@ -7,12 +7,12 @@
 
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::auto_date::{AutoDateResult, AutoDateSpec};
 use crate::aggs::bucket::date_histogram::DateHistogramSpec;
 use crate::aggs::metric::collect::collect;
@@ -39,9 +39,9 @@ fn start_index(spec: &AutoDateSpec, min: i64, max: i64) -> usize {
 }
 
 /// One auto aggregation's shard result.
-fn run_auto<S: BlobStore + 'static>(
+fn run_auto<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     query: &BooleanQuery,
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
@@ -116,9 +116,9 @@ fn run_auto<S: BlobStore + 'static>(
 /// [`collect_with_global`] over the aggregations that are not an
 /// `auto_date_histogram`, each of those run by its own passes; the results
 /// are put back in request order.
-pub fn collect_with_auto<S: BlobStore + 'static>(
+pub fn collect_with_auto<S: ShardKind>(
     aggs: &[MetricAgg],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     queries: (&BooleanQuery, &BooleanQuery),
     filters: &[Vec<BooleanQuery>],

@@ -1,15 +1,16 @@
 //! What `terminate_after` is served for.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::{OpenSegment, leaf_stats, rewrite_points_ranges};
 use lucene_search::segment_match::{ScoredRanges, plain_context};
 use lucene_search::terminate::terminate_after;
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::queries::More;
 use crate::dsl::{Query, SearchSource};
 use crate::failure::Failure;
@@ -84,14 +85,11 @@ pub(crate) fn collection_window(source: &SearchSource) -> usize {
 }
 
 /// Bytes held while counting on a shard, on top of the standard query state.
-pub(crate) fn count_scratch<S: BlobStore + 'static>(
-    source: &SearchSource,
-    shard: &OpenShard<S>,
-) -> usize {
+pub(crate) fn count_scratch<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     if !counts_only(source) {
         return 0;
     }
-    let mapping = &shard.meta.mapping;
+    let mapping = &shard.meta.mapping();
     let shapes = source
         .query
         .iter()
@@ -131,7 +129,7 @@ pub(crate) fn count_scratch<S: BlobStore + 'static>(
     bitsets.saturating_add(sets).saturating_add(collector)
 }
 
-fn max_points<S: BlobStore + 'static>(shard: &OpenShard<S>) -> Option<usize> {
+fn max_points<S: ShardKind>(shard: &SearchShard<S>) -> Option<usize> {
     shard
         .reader
         .segment_readers()

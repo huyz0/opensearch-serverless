@@ -5,9 +5,9 @@
 //! `QueryBitSetProducer`, which marks the root documents of a segment in one
 //! bit a Lucene document, lazily and cached for the search.
 
-use oss_blob::BlobStore;
+use crate::ShardKind;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::dsl::SearchSource;
 use crate::dsl::queries::More;
@@ -78,7 +78,7 @@ pub(crate) fn joins(source: &SearchSource) -> usize {
 
 /// The most bytes the parent bit sets of `source`'s joins hold on `shard`: a
 /// bit a document and a word of slack a segment, for each join.
-pub(crate) fn bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenShard<S>) -> usize {
+pub(crate) fn bytes<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(usize::MAX);
     let segments = shard.reader.segment_readers().len();
     let one = docs
@@ -104,10 +104,7 @@ fn agg_nodes(agg: &MetricAgg) -> usize {
 /// for a segment, its parents and (a `nested`) its children, which are
 /// distinct documents, so at most every document once, four bytes each. A
 /// query's join builds a bit set only, counted by [`bytes`].
-pub(crate) fn list_bytes<S: BlobStore + 'static>(
-    source: &SearchSource,
-    shard: &OpenShard<S>,
-) -> usize {
+pub(crate) fn list_bytes<S: ShardKind>(source: &SearchSource, shard: &SearchShard<S>) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(usize::MAX);
     let nodes = source
         .aggs

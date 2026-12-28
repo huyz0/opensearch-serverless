@@ -5,12 +5,12 @@
 
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::metric::collect::collect;
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::aggs::partial::Partial;
@@ -25,9 +25,9 @@ fn has_top_hits(agg: &MetricAgg) -> bool {
 
 /// [`collect`] over `aggs`, the `global` ones over `match_all` instead of
 /// `query`. `filters` is one list a top-level aggregation, as `collect` takes it.
-pub fn collect_with_global<S: BlobStore + 'static>(
+pub fn collect_with_global<S: ShardKind>(
     aggs: &[MetricAgg],
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     segments: &[OpenSegment<'_>],
     (query, match_all): (&BooleanQuery, &BooleanQuery),
     filters: &[Vec<BooleanQuery>],

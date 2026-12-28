@@ -7,20 +7,21 @@
 //! shard already open; an artificial document is given whole. Nothing is
 //! read from the store beyond what opening the shard read.
 
+use crate::IndexInfo as _;
 use std::collections::HashMap;
 
+use crate::ShardKind;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::query::TermInSetQuery;
 use lucene_search::similarities::{CollectionStatistics, TermStatistics};
 use lucene_search::top_field::{SortField, SortType};
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 use oss_doc::lucene::term_vectors::{FieldVector, term_vectors};
 use oss_doc::lucene::uid;
 use oss_doc::mapping::Mapping;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;
@@ -81,8 +82,8 @@ pub struct FieldAnswer {
 /// A source the mapping refuses, a field whose analyzer is pinned, a field
 /// past [`MAX_FIELD_TOKENS`] or an answer past [`MAX_TOKENS`], or the
 /// engine's failure.
-pub fn shard_term_vectors<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn shard_term_vectors<S: ShardKind>(
+    shard: &SearchShard<S>,
     index: &str,
     (doc, visible): (Doc<'_>, Option<&crate::dsl::Query>),
     fields: Option<&[String]>,
@@ -90,7 +91,7 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Option<Found>, ShardError> {
     let meta = &shard.meta;
-    let json = meta.mapping.json();
+    let json = meta.mapping().json();
     let text = (!json.trim().is_empty()).then_some(json);
     let mapping = Mapping::from_descriptor_pinned(text).map_err(|e| refused(&e.reason))?;
     // ALLOC: one entry a segment.
@@ -109,12 +110,12 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
         Doc::Id(id) => {
             let analyzer = lucene_analysis::Analyzer::standard(None);
             let cx = QueryContext {
-                mapping: &meta.mapping,
+                mapping: meta.mapping(),
                 analyzer: &analyzer,
                 max_doc: shard.reader.max_doc(),
                 knn: None,
                 pinned,
-                custom: meta.analysis.registry(),
+                custom: meta.analysis().registry(),
                 now_millis: None,
                 shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
                 volatile: None,
@@ -129,7 +130,7 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
         }
     };
     let vectors =
-        term_vectors(&mapping, id, source, &[], meta.analysis.0.as_ref()).map_err(|e| {
+        term_vectors(&mapping, id, source, &[], meta.analysis().0.as_ref()).map_err(|e| {
             if e.ty.starts_with("extension_") {
                 refused("term vectors of a field whose analyzer is pinned")
             } else {
@@ -191,8 +192,8 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
 
 /// The stored `_source` and `_version` of the live document `id`, found as
 /// `_explain` finds it.
-fn find_source<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+fn find_source<S: ShardKind>(
+    shard: &SearchShard<S>,
     searcher: &IndexSearcher<'_, '_>,
     cx: &QueryContext<'_>,
     (id, visible): (&str, Option<&crate::dsl::Query>),
@@ -212,7 +213,7 @@ fn find_source<S: BlobStore + 'static>(
     };
     if let Some(v) = visible {
         let filter = to_lucene(v, cx)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
         // ALLOC: one box for the filter's query.
         lookup.filter.push(Clause::Boolean(Box::new(filter)));
     }

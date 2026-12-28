@@ -5,10 +5,10 @@
 //!
 //! [ADR 0022]: ../../../../../docs/adr/0022-nested-bucket-aggregations.md
 
+use crate::ShardKind;
 use lucene_aggs::bucket_aggs::AggResult;
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::aggs::bucket::keyword_collect::SUB_COPIES;
 use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::sub_values::{BucketSubs, SubValues};
@@ -54,9 +54,9 @@ fn other_kind() -> ShardError {
 
 /// The values of `agg`'s own sub-aggregations over `total` buckets, from the
 /// engine's `subs`: their names and formats, and a list of values a bucket.
-fn inner<S: BlobStore + 'static>(
+fn inner<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     subs: Vec<AggResult>,
     total: usize,
 ) -> Result<SubValues, ShardError> {
@@ -70,9 +70,9 @@ fn inner<S: BlobStore + 'static>(
 /// One value an owning bucket for the nested bucket aggregation `agg` from
 /// the engine's `result` (none for an unmapped field), which holds `owners`
 /// owning buckets.
-pub fn build<S: BlobStore + 'static>(
+pub fn build<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {
@@ -93,9 +93,9 @@ pub fn build<S: BlobStore + 'static>(
     }
 }
 
-fn fixed<S: BlobStore + 'static>(
+fn fixed<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {
@@ -142,9 +142,9 @@ fn fixed<S: BlobStore + 'static>(
     Ok(out)
 }
 
-fn histogram<S: BlobStore + 'static>(
+fn histogram<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {
@@ -180,9 +180,9 @@ fn histogram<S: BlobStore + 'static>(
     Ok(out)
 }
 
-fn date_histogram<S: BlobStore + 'static>(
+fn date_histogram<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {
@@ -225,8 +225,8 @@ fn date_histogram<S: BlobStore + 'static>(
 /// for each of the `fanout` parent buckets the document is in; never past the
 /// bucket limit, which the engine's key cap enforces), each with the states
 /// and values of its sub-aggregations, and theirs beneath.
-pub fn reserved<S: BlobStore + 'static>(
-    shard: &OpenShard<S>,
+pub fn reserved<S: ShardKind>(
+    shard: &SearchShard<S>,
     agg: &MetricAgg,
     parents: usize,
     fanout: usize,
@@ -268,9 +268,9 @@ pub fn reserved<S: BlobStore + 'static>(
 /// engine's `result` (none for an unmapped field), which holds `owners`
 /// owning buckets: each owner's kept buckets, with their own
 /// sub-aggregations beneath.
-pub fn numeric_terms<S: BlobStore + 'static>(
+pub fn numeric_terms<S: ShardKind>(
     agg: &MetricAgg,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     result: Option<AggResult>,
     owners: usize,
 ) -> Result<Vec<Value>, ShardError> {

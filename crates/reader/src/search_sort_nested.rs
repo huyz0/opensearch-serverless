@@ -2,16 +2,17 @@
 //! `SortBuilder.resolveNested` and `FieldSortBuilder.build` at OpenSearch
 //! 3.10.0, over the engine's `ToParentBlockJoinSortField`.
 
+use crate::IndexInfo as _;
 use std::sync::Arc;
 
+use crate::ShardKind;
 use lucene_search::join::{
     JoinMissing, JoinSortType, QueryBitSetProducer, ToParentBlockJoinSortField,
 };
 use lucene_search::top_field::{SortField, SortType};
 use lucene_search::{BooleanQuery, Clause};
-use oss_blob::BlobStore;
 
-use crate::OpenShard;
+use crate::SearchShard;
 use crate::dsl::SortKey;
 use crate::dsl::queries::nested_build::{non_nested, type_filter};
 use crate::dsl::sort::NestedSort;
@@ -67,15 +68,15 @@ pub(crate) fn refuse_script(sort: &[SortKey], where_: &str) -> Result<(), ShardE
 }
 
 /// The sort key for the field `name` under the nested object `nested`.
-pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
+pub(crate) fn nested_field_sort<S: ShardKind>(
     name: &str,
     reverse: bool,
     nested: &NestedSort,
-    shard: &OpenShard<S>,
+    shard: &SearchShard<S>,
     index: &str,
     cx: Option<&QueryContext<'_>>,
 ) -> Result<(SortField, KeyKind), ShardError> {
-    let mapping = &shard.meta.mapping;
+    let mapping = &shard.meta.mapping();
     if !mapping.is_nested(&nested.path) {
         return Err(ShardError::bad_request(
             Failure::opensearch(
@@ -89,7 +90,7 @@ pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
             // ALLOC: error path; the index name.
             .with_meta("index", Meta::Str(index.to_owned()))
             // ALLOC: error path; the index uuid.
-            .with_meta("index_uuid", Meta::Str(shard.meta.uuid.clone())),
+            .with_meta("index_uuid", Meta::Str(shard.meta.uuid().to_owned())),
         ));
     }
     if name == "_doc" || name == "_seq_no" {
@@ -134,7 +135,7 @@ pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
                 )));
             };
             let clause = build(filter, cx)
-                .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
+                .map_err(|f| ShardError::of_query(shard_failure(f, index, shard.meta.uuid())))?;
             filtered(unscored(clause))
         }
     };
