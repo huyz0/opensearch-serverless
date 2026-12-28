@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{MIB, assert_counts, emulator};
+use crate::emulator::{MIB, assert_counts, emulator};
 use oss_blob::emulator::faults::{Faults, Latency};
 use oss_blob::*;
 
@@ -194,6 +194,6 @@ fn a_held_request_waits_for_its_release_and_takes_the_outcome_given() {
         "a landed one is stored, though it failed"
     );
     // A fourth request is not held.
-    crate::put(&*e, "d", b"x");
+    crate::emulator::put(&*e, "d", b"x");
     assert_eq!(e.object_count(), 3);
 }

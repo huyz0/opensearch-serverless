@@ -4,7 +4,7 @@
 use oss_blob::S3Op::{Delete, Get, GetRange, Put};
 use oss_blob::{S3Op, SwapOutcome};
 
-use crate::{Kind, all, counted, plant, read};
+use crate::registers::{Kind, all, counted, plant, read};
 
 fn applied(outcome: SwapOutcome) -> u64 {
     match outcome {

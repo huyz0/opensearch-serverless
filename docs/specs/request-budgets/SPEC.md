@@ -38,7 +38,7 @@ A simulated clock: no periodic job exists in Rust yet, so the Java's idle-hour r
 
 ## Test plan
 
-`crates/testkit/tests/budget.rs` for the table and the verdicts; `crates/blob/tests/rounds.rs` for depth; the gates beside each crate's suite (`crates/node/tests/it/budgets.rs`, `crates/meta/tests/descriptors/budgets.rs`); the tree check by its planted violations.
+`crates/testkit/tests/budget.rs` for the table and the verdicts; `crates/blob/tests/it/rounds.rs` for depth; the gates beside each crate's suite (`crates/node/tests/it/budgets.rs`, `crates/meta/tests/descriptors/budgets.rs`); the tree check by its planted violations.
 
 ## S3 request budget
 

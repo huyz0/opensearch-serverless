@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::{MIB, get_all, pattern, put};
+use crate::emulator::{MIB, get_all, pattern, put};
 use oss_blob::usage::{Classifier, Ledger, NODE, ONE_REQUEST, OTHER};
 use oss_blob::{BlobStore, ByteRange, Emulator, S3Op, UsageStore};
 

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::time::{Duration, SystemTime};
 
-use crate::{BUCKET, REGION, credentials, fixture, put};
+use crate::s3::{BUCKET, REGION, credentials, fixture, put};
 use oss_blob::emulator::http::MAX_CONNECTIONS;
 use oss_blob::s3::sigv4::{self, Scope, UNSIGNED_PAYLOAD};
 use oss_blob::*;

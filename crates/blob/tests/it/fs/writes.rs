@@ -219,9 +219,9 @@ fn a_key_that_is_also_a_prefix_is_refused() {
 // docs/specs/blob-batch-delete/SPEC.md AC-5
 #[test]
 fn a_batch_delete_on_disk_is_one_delete_a_key_after_checking_them_all() {
-    let (s, _dir) = crate::store("batch");
+    let (s, _dir) = crate::fs::store("batch");
     for k in ["d/a", "d/b"] {
-        crate::put(&s, k, b"x");
+        crate::fs::put(&s, k, b"x");
     }
     assert!(matches!(
         s.delete_many(&["d/a", ""]),

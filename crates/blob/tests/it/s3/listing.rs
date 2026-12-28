@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{assert_counts, fixture, get_all, put};
+use crate::s3::{assert_counts, fixture, get_all, put};
 use oss_blob::*;
 
 // AC-7

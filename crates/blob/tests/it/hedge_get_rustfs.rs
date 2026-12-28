@@ -9,7 +9,7 @@
 // ARITH: sizes and counts here are small bench constants.
 #![allow(clippy::arithmetic_side_effects, clippy::print_stdout)]
 
-mod hedge_bench;
+use crate::hedge_bench;
 
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};

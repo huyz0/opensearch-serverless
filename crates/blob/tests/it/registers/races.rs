@@ -4,7 +4,7 @@ use std::sync::{Arc, Barrier};
 
 use oss_blob::SwapOutcome;
 
-use crate::{all, read};
+use crate::registers::{all, read};
 
 const WRITERS: usize = 8;
 

@@ -4,9 +4,9 @@
 use oss_blob::S3Op::{Get, GetRange, Head, Put};
 use oss_blob::{BlobStore, S3Op, SwapOutcome};
 
-use crate::{client, counted, read, s3};
+use crate::registers::{client, counted, read, s3};
 
-fn server(b: &crate::Backend) -> &oss_blob::emulator::http::S3Server {
+fn server(b: &crate::registers::Backend) -> &oss_blob::emulator::http::S3Server {
     b.server.as_ref().unwrap()
 }
 

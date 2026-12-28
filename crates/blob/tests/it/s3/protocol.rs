@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread::JoinHandle;
 
-use crate::{config, credentials, get_all};
+use crate::s3::{config, credentials, get_all};
 use oss_blob::*;
 
 /// A server that answers each connection with the next canned response

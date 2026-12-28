@@ -7,8 +7,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::gate::Gate;
-use crate::{config, credentials, fixture, get_all, pattern, put};
+use crate::s3::gate::Gate;
+use crate::s3::{config, credentials, fixture, get_all, pattern, put};
 use oss_blob::*;
 
 /// Fetches in flight at once: the 256-thread cap ADR 0005 sizes a node

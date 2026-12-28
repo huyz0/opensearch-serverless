@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::{MIB, emulator, get_all, put};
+use crate::emulator::{MIB, emulator, get_all, put};
 use oss_blob::*;
 
 // AC-5

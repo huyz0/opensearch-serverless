@@ -107,7 +107,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 
 ## Test plan
 
-- AC-1, AC-2: `crates/blob/tests/state_shaped.rs`.
+- AC-1, AC-2: `crates/blob/tests/it/state_shaped.rs`.
 - AC-3, AC-4: `crates/meta/tests/descriptors/catalog_on_state.rs`; seen red with the stripes' `with_state` planted as a no-op (5 GETs and 5 PUTs reached the bucket), and with the per-kind expectation wrong before the sweep ran on a conditional store.
 - AC-5: `cargo test -p oss-meta`.
 - AC-6: `crates/cluster/tests/it/leases/heads_on_state.rs`.
@@ -137,7 +137,7 @@ Three independent reviews of how a deployment's register store reaches every cal
 - AC-30: `crates/node/tests/ebs_leases_on_group_boot.rs`, `crates/node/src/boot/leases_tests.rs`, `crates/node/src/state_role/tests/breaker.rs`, `crates/meta/tests/descriptors/cluster_config.rs`.
 - AC-31: `crates/cluster/tests/it/leases/outage_grace.rs`, `crates/node/src/boot/heartbeat/decide_tests.rs`, `crates/node/src/boot/leases_tests.rs`.
 - AC-32: `crates/node/src/boot/leases_tests.rs`.
-- AC-33: `crates/blob/tests/state_list_values.rs`, `crates/blob/src/state/mem.rs`, `crates/blob/src/state/metered_tests.rs`.
+- AC-33: `crates/blob/tests/it/state_list_values.rs`, `crates/blob/src/state/mem.rs`, `crates/blob/src/state/metered_tests.rs`.
 - AC-34: `crates/state/src/kv/tests.rs`, `crates/state/tests/range_edges.rs`, `crates/state/tests/wire.rs`, `crates/state/tests/ranges_values.rs`, `crates/node/src/state_role/tests/watch.rs`, `crates/cluster/tests/it/leases/listed.rs`, `crates/cluster/src/lease/refresh/listed.rs`.
 - AC-35: `crates/node/src/state_role/process_gate_tests.rs`, `crates/node/src/state_role/tests/breaker.rs`.
 - AC-36: `crates/node/tests/ebs_leases_on_group_outage.rs`.

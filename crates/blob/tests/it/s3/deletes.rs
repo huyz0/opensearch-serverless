@@ -3,8 +3,8 @@
 
 use std::io::Write;
 
-use crate::server::{connect, exchange, read_to_close, signed, status};
-use crate::{BUCKET, assert_counts, fixture, put};
+use crate::s3::server::{connect, exchange, read_to_close, signed, status};
+use crate::s3::{BUCKET, assert_counts, fixture, put};
 use oss_blob::*;
 
 /// Keys an XML body must escape or carry as UTF-8.

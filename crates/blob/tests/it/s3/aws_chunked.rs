@@ -1,8 +1,8 @@
 //! `aws-chunked` bodies on the front end: the object is the decoded bytes
 //! (docs/specs/s3-aws-chunked/SPEC.md).
 
-use crate::server::{exchange, signed, status};
-use crate::{BUCKET, fixture, get_all};
+use crate::s3::server::{exchange, signed, status};
+use crate::s3::{BUCKET, fixture, get_all};
 use oss_blob::*;
 
 /// A PUT whose body is `aws-chunked`, as the AWS SDKs send a payload they

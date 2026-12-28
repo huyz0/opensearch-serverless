@@ -10,7 +10,7 @@ use std::time::Duration;
 use oss_blob::{BlobStore, FsStore, SwapOutcome};
 use oss_testkit::TempDir;
 
-use crate::read;
+use crate::registers::read;
 
 /// The environment variable that turns the test binary into a lock holder.
 const HOLD: &str = "OSS_REGISTER_LOCK_HOLD";
@@ -34,7 +34,7 @@ fn a_register_the_java_shell_wrote_reads_with_its_generation() {
         generation,
         u64::from_be_bytes(bytes[..8].try_into().unwrap())
     );
-    assert!(crate::is_initial(generation), "{generation:#x}");
+    assert!(crate::registers::is_initial(generation), "{generation:#x}");
     assert_eq!(value, &bytes[8..]);
     assert!(value.starts_with(b"{\"name\":\"fixture\""));
     assert_eq!(
@@ -100,7 +100,7 @@ fn a_swap_waits_for_another_processes_posix_lock() {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "fs::lock_holder",
+            "registers::fs::lock_holder",
             "--nocapture",
             "--test-threads=1",
         ])

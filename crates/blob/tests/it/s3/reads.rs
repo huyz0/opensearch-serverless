@@ -1,6 +1,6 @@
 //! GETs, HEADs and DELETEs over HTTP.
 
-use crate::{assert_counts, fixture, get_all, pattern, put};
+use crate::s3::{assert_counts, fixture, get_all, pattern, put};
 use oss_blob::*;
 use std::time::{Duration, Instant};
 

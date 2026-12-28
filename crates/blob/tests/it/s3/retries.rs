@@ -2,7 +2,7 @@
 
 use std::net::TcpListener;
 
-use crate::{BUCKET, REGION, assert_counts, config, fixture, get_all, put};
+use crate::s3::{BUCKET, REGION, assert_counts, config, fixture, get_all, put};
 use oss_blob::*;
 
 // AC-8
@@ -96,7 +96,7 @@ fn a_connection_that_never_opens_is_retried_and_counted() {
         .port();
     let client = S3Store::new(config(
         &format!("http://127.0.0.1:{port}"),
-        crate::credentials(),
+        crate::s3::credentials(),
     ))
     .unwrap();
     assert_eq!(client.head("k"), Err(BlobError::Unavailable));
@@ -123,7 +123,7 @@ fn a_request_signed_with_the_wrong_secret_is_denied_once() {
         get_all(&wrong, "k", ByteRange::Full),
         Err(BlobError::Denied)
     );
-    let mut other = config(&f.server.endpoint(), crate::credentials());
+    let mut other = config(&f.server.endpoint(), crate::s3::credentials());
     other.region = "eu-west-1".into();
     let other = S3Store::new(other).unwrap();
     assert_eq!(other.delete("k"), Err(BlobError::Denied));
@@ -136,7 +136,7 @@ fn a_request_signed_with_the_wrong_secret_is_denied_once() {
 #[test]
 fn a_bucket_the_server_does_not_hold_is_not_found() {
     let f = fixture();
-    let mut c = config(&f.server.endpoint(), crate::credentials());
+    let mut c = config(&f.server.endpoint(), crate::s3::credentials());
     c.bucket = "other-bucket".into();
     let other = S3Store::new(c).unwrap();
     assert_eq!(

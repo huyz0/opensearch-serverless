@@ -10,7 +10,7 @@
 #             twin of a test that already runs on the emulator. Perf, scale
 #             and lifecycle tests run on the emulator or the fs store; a new
 #             twin needs a reason in the PR, so none is added casually.
-crates/blob/tests/rustfs.rs                       compat
+crates/blob/tests/it/rustfs.rs                       compat
 crates/node/tests/server/rustfs_rig.rs            compat
 crates/node/tests/server/stock_restore.rs         compat
 crates/node/tests/server/stock_export_budget.rs   compat
@@ -31,7 +31,7 @@ crates/node/tests/search_slots_cold.rs            twin
 crates/reader/tests/it/knn_requests.rs               twin
 crates/node/tests/warm_scale_evidence.rs   twin
 crates/node/tests/warm_interleaved_evidence.rs   twin
-crates/blob/tests/hedge_get_rustfs.rs            twin
+crates/blob/tests/it/hedge_get_rustfs.rs            twin
 crates/node/tests/server/wildcard_rustfs.rs       twin
 crates/node/tests/ebs_state_role_boot.rs         twin
 crates/node/src/state_role/backup/scale_tests.rs  twin

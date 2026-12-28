@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use crate::{BUCKET, REGION, assert_counts, config, credentials, fixture, get_all, put};
+use crate::s3::{BUCKET, REGION, assert_counts, config, credentials, fixture, get_all, put};
 use oss_blob::emulator::http::S3Server;
 use oss_blob::*;
 

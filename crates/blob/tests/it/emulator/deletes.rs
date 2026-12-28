@@ -1,7 +1,7 @@
 //! Batch deletes: one request a thousand keys, every key checked first
 //! (docs/specs/blob-batch-delete/SPEC.md).
 
-use crate::{assert_counts, emulator, put};
+use crate::emulator::{assert_counts, emulator, put};
 use oss_blob::*;
 
 fn keys(n: usize) -> Vec<String> {

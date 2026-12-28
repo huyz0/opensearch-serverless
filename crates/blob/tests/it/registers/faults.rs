@@ -4,7 +4,7 @@
 use oss_blob::S3Op::{GetRange, Put};
 use oss_blob::{BlobError, BlobStore, S3Op, SliceSource, SwapOutcome};
 
-use crate::{Kind, all, counted, emulator, read, s3};
+use crate::registers::{Kind, all, counted, emulator, read, s3};
 
 #[test]
 fn a_failed_swap_changes_nothing_and_is_not_remembered() {
@@ -40,7 +40,7 @@ fn a_failed_swap_changes_nothing_and_is_not_remembered() {
 
 /// Replaces the register with a plain PUT, so nothing is remembered.
 fn plant_other(s: &dyn BlobStore, key: &str) {
-    crate::plant(s, key, 9, b"other");
+    crate::registers::plant(s, key, 9, b"other");
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn an_empty_object_is_no_register() {
 
 #[test]
 fn a_directory_is_no_register_on_the_filesystem() {
-    let b = crate::fs();
+    let b = crate::registers::fs();
     let s = &*b.store;
     s.create_register("d/inner/r", b"v").unwrap();
     assert_eq!(read(s, "d/inner"), None);

@@ -2,7 +2,7 @@
 
 use oss_blob::{BlobError, SwapOutcome};
 
-use crate::{all, is_initial, plant, read};
+use crate::registers::{all, is_initial, plant, read};
 
 // AC-1
 #[test]

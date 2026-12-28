@@ -1,6 +1,6 @@
 //! Bounded, paginated LIST.
 
-use crate::{MIB, emulator, put};
+use crate::emulator::{MIB, emulator, put};
 use oss_blob::*;
 
 // AC-7

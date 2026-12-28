@@ -1,6 +1,6 @@
 //! GETs, HEADs and what every request records.
 
-use crate::{MIB, assert_counts, emulator, get_all, pattern, put};
+use crate::emulator::{MIB, assert_counts, emulator, get_all, pattern, put};
 use oss_blob::*;
 
 // AC-1
