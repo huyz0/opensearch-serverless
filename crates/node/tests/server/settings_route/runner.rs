@@ -73,7 +73,7 @@ fn the_runner_reads_a_stored_index_setting_flat_or_not_at_all() {
 #[test]
 fn the_runner_sets_any_replica_count_and_the_index_still_reads_zero() {
     // Counts above 0 are accepted by default and dropped; the switch off
-    // refuses them in `crates/coordinator/tests/it/replicas_switch.rs`.
+    // refuses them in `crates/coordinator/tests/replicas_switch.rs`.
     let r = rig();
     r.settings.set_replicas("a", 0).expect("zero");
     r.settings

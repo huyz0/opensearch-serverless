@@ -13,6 +13,14 @@ its reason, in scripts/test-binaries.txt, and a line there whose file is gone,
 merged, or installs an allocator is stale. A crate not merged yet is not
 checked, so its merge is one change of its own.
 
+A file under tests/it/ whose doc header says it needs its own binary or
+process (it sets process-wide state) is refused: it stays a target of its own,
+listed `own-state`. A proptest seed file must still be read: proptest looks for
+`tests/<name>.proptest-regressions` beside a test target `tests/<name>.rs`, and
+for `tests/proptest-regressions/<path>.txt` under a binary whose main.rs sits
+in `tests/<dir>/` beside `<path>.rs`; a seed file a moved test no longer reads
+is refused.
+
 Cannot catch: a test that reads process-global state (an environment variable,
 a static) and breaks beside the others; the suite run under both runners does.
 """
@@ -24,6 +32,7 @@ from checklib import read, report, tracked
 ALLOCATOR = re.compile(r"#\[\s*global_allocator\s*\]")
 TARGET = re.compile(r"^(crates|plugins|tools)/[^/]+/tests/(?!it/main\.rs$)([^/]+\.rs|[^/]+/main\.rs)$")
 LIST = "scripts/test-binaries.txt"
+OWN = re.compile(r"(?i)\bits own (test )?binary\b|(^|[.:]\s*)own process:|owns the process-wide")
 REASONS = {"unmerged", "own-state", "harness"}
 
 
@@ -56,6 +65,24 @@ def main():
     for rel in files:
         if "/tests/it/" in rel and ALLOCATOR.search(read(rel)):
             hits.append(f"{rel}: a global allocator in the merged test binary; make it a test target of its own outside tests/it/")
+    for rel in files:
+        if "/tests/it/" in rel and not rel.endswith("/main.rs"):
+            header = " ".join(l[3:].strip() for l in read(rel).splitlines()[:8] if l.startswith("//!"))
+            if OWN.search(header):
+                hits.append(f"{rel}: its header says it needs a process of its own; keep it a test target outside tests/it/, listed own-state")
+    for rel in tracked():
+        seed = re.match(r"^(.*/tests)/(?:([^/]+)\.proptest-regressions|proptest-regressions/(.+)\.txt)$", rel)
+        if not seed:
+            continue
+        tests, beside, parallel = seed.groups()
+        if beside and f"{tests}/{beside}.rs" in files:
+            continue
+        if parallel and any(f.startswith(tests + "/") and f.endswith(f"/{parallel}.rs")
+                            and f[: -len(parallel) - 3] + "main.rs" in files
+                            and f[len(tests) + 1:].count("/") == parallel.count("/") + 1
+                            for f in files):
+            continue
+        hits.append(f"{rel}: no test proptest would read these seeds for; move it beside the test's new path")
     rows = listed(hits)
     merged = {rel[: -len("it/main.rs")] for rel in files if re.search(r"/tests/it/main\.rs$", rel)}
     targets = {rel for rel in files if TARGET.match(rel) and rel[: rel.index("/tests/") + 7] in merged}

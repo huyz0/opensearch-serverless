@@ -184,6 +184,14 @@ CASES = [
     (["check-test-binaries.py"], "a listed test target with no known reason",
      {"crates/reader/tests/it/main.rs": "mod a;\n", "scripts/test-binaries.txt": "crates/reader/tests/old.rs  because\n",
       "crates/reader/tests/old.rs": "#[test]\nfn t() {}\n"}),
+    (["check-test-binaries.py"], "a test that needs its own process merged into tests/it",
+     {"crates/reader/tests/it/main.rs": "mod switch;\n", "crates/reader/tests/it/switch.rs": "//! A switch. Its own test binary: the switch is process-wide.\n#[test]\nfn t() {}\n"}),
+    (["check-test-binaries.py"], "proptest seeds left beside a test that moved into tests/it",
+     {"crates/reader/tests/it/main.rs": "mod feed;\n", "crates/reader/tests/it/feed.rs": "#[test]\nfn t() {}\n",
+      "crates/reader/tests/feed.proptest-regressions": "cc 00\n"}),
+    (["check-test-binaries.py"], "proptest seeds for no test",
+     {"crates/reader/tests/it/main.rs": "mod a;\n", "crates/reader/tests/it/a.rs": "#[test]\nfn t() {}\n",
+      "crates/reader/tests/proptest-regressions/feed.txt": "cc 00\n"}),
     (["check-pack-references.py"], "a new persister of a manifest not in the list",
      {"crates/writer/src/clone.rs": "//! Clone.\nuse oss_format::CommitManifest;\n"}),
     (["check-pack-references.py"], "a listed file that no longer names a manifest or location",
@@ -341,6 +349,13 @@ CASES = [
 
 # (argv, description, overrides) that must pass: a rule moved, not dropped.
 OK_CASES = [
+    (["check-test-binaries.py"], "proptest seeds where proptest reads them",
+     {"crates/reader/tests/it/main.rs": "mod feed;\nmod emu;\n", "crates/reader/tests/it/feed.rs": "#[test]\nfn t() {}\n",
+      "crates/reader/tests/it/emu/mod.rs": "mod reads;\n", "crates/reader/tests/it/emu/reads.rs": "#[test]\nfn t() {}\n",
+      "crates/reader/tests/proptest-regressions/feed.txt": "cc 00\n",
+      "crates/reader/tests/proptest-regressions/emu/reads.txt": "cc 00\n",
+      "crates/reader/tests/solo.rs": "#[global_allocator]\nstatic A: std::alloc::System = std::alloc::System;\n",
+      "crates/reader/tests/solo.proptest-regressions": "cc 00\n"}),
     (["check-test-binaries.py"], "a new test file in a crate whose tests are not merged yet",
      {"crates/writer/tests/fresh.rs": "#[test]\nfn t() {}\n"}),
     (["check-test-binaries.py"], "a test target with a global allocator, a listed one, and tests/it",

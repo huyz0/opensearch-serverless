@@ -3,8 +3,6 @@
 //! binary links once, where 13 linked 13 times.
 
 mod ad_checkpoint;
-mod change_hook;
-mod change_hook_scoped;
 mod descriptors;
 mod stock_delta;
 mod stock_delta_refusals;

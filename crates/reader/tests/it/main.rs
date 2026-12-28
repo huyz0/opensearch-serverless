@@ -13,7 +13,6 @@ mod frozen;
 mod frozen_bucket;
 mod hybrid;
 mod inner_hits;
-mod knn_explain_preflight;
 mod knn_requests;
 mod named;
 mod nested_requests;

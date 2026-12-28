@@ -19,7 +19,7 @@ Stock-client compatibility sweep, REST gap G-60. Logstash, Beats, many client te
 
 ## Test plan
 
-`crates/coordinator/tests/it/replicas_switch.rs` (own binary, the switch is process-wide) holds AC-1 and AC-2 over the three entry points; `crates/coordinator/src/indices/replicas.rs` holds the grammar; `crates/node/tests/server/settings_route.rs` holds AC-3.
+`crates/coordinator/tests/replicas_switch.rs` (own binary, the switch is process-wide) holds AC-1 and AC-2 over the three entry points; `crates/coordinator/src/indices/replicas.rs` holds the grammar; `crates/node/tests/server/settings_route.rs` holds AC-3.
 
 ## S3 request budget
 
