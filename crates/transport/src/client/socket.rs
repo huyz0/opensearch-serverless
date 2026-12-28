@@ -5,6 +5,7 @@
 use std::io::{self, Write};
 use std::net::TcpStream;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,13 @@ pub(super) fn send_and_wait(
             .writer
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        // The kernel takes a write on a socket the peer already closed, and
+        // the call fails only once the reader sees the end, with the peer
+        // never having read it: such a socket is written nothing.
+        if connection.dead.load(Ordering::Acquire) || writer.peer_closed() {
+            connection.dead.store(true, Ordering::Release);
+            return Err(CallError::Unreached);
+        }
         writer
             .set_write_timeout(Some(remaining(deadline)?))
             .map_err(io_error)?;

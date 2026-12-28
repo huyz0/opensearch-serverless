@@ -137,3 +137,38 @@ fn a_security_names_no_headers_unless_it_says_so_and_prints_no_secrets() {
     assert!(security.0.request_headers().is_empty());
     assert_eq!(format!("{security:?}"), "Security");
 }
+
+/// Asks `writer` until it says the peer closed, for up to two seconds: the
+/// end reaches the socket a moment after the far end closes.
+fn closed_soon(writer: &ChannelWriter) -> bool {
+    let until = std::time::Instant::now()
+        .checked_add(Duration::from_secs(2))
+        .unwrap();
+    while std::time::Instant::now() < until {
+        if writer.peer_closed() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_peer_is_seen_without_taking_a_byte_from_the_read_half() {
+    for (writer, mut theirs, _) in writers() {
+        assert!(!writer.peer_closed(), "open, nothing sent");
+        theirs.write_all(b"z").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!writer.peer_closed(), "a byte waits before any end");
+        drop(theirs);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!writer.peer_closed(), "the byte still comes first");
+        let (ChannelWriter::Plain(stream) | ChannelWriter::Secured(_, stream)) = &writer;
+        let mut byte = [0u8; 1];
+        (&*stream).read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"z", "the peek took nothing");
+        assert!(closed_soon(&writer), "the end is next");
+        assert!(writer.peer_closed(), "and stays");
+    }
+}
