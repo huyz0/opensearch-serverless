@@ -6,11 +6,11 @@ Query DSL breadth against the Java shell, which ships the `parent-join` module; 
 
 ## Change
 
-`oss-reader` serves `has_child` and `has_parent` (`crates/reader/src/dsl/queries/has_join.rs`), ported from `HasChildQueryBuilder` and `HasParentQueryBuilder` (modules/parent-join) at OpenSearch 3.10.0:
+`oss-reader` serves `has_child` and `has_parent` (`crates/search/src/dsl/queries/has_join.rs`), ported from `HasChildQueryBuilder` and `HasParentQueryBuilder` (modules/parent-join) at OpenSearch 3.10.0:
 
 - `has_child` takes `type`, `query`, `score_mode` (`none`, `avg`, `max`, `sum`, `min`; default `none`), `min_children` (default 1), `max_children` (default unbounded), `ignore_unmapped`, `boost` and `_name`. `has_parent` takes `parent_type`, `query`, `score` (default false), `ignore_unmapped`, `boost` and `_name`.
 - Each builds the engine's late join, as Java's `LateParsingQuery` does: `has_child` joins the inner query's documents of the child relation to the parents by the parent-id field `<join>#<parent>`; `has_parent` joins the inner query's parents to their children of any relation, constant-scored, and scores them with the parent's score under `score: true`.
-- The search resolves each late join against its segments before it runs (`crates/reader/src/search_join.rs`): a global-ordinals join over the parent-id field, mapped across segments by the reader's cached global ordinals of that field.
+- The search resolves each late join against its segments before it runs (`crates/search/src/search_join.rs`): a global-ordinals join over the parent-id field, mapped across segments by the reader's cached global ordinals of that field.
 
 ## Acceptance criteria
 
@@ -22,7 +22,7 @@ Query DSL breadth against the Java shell, which ships the `parent-join` module; 
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/reader/src/dsl/queries/has_join_tests.rs`; AC-3 and AC-4 by `crates/node/tests/join_queries.rs`; AC-5 by `crates/reader/src/search_join_tests.rs`. Red before its code: the queries were unknown; without the resolution step the end-to-end test fails with the engine's `LateParsingQuery must be resolved` error.
+AC-1 and AC-2 by `crates/search/src/dsl/queries/has_join_tests.rs`; AC-3 and AC-4 by `crates/node/tests/join_queries.rs`; AC-5 by `crates/search/src/search_join_tests.rs`. Red before its code: the queries were unknown; without the resolution step the end-to-end test fails with the engine's `LateParsingQuery must be resolved` error.
 
 ## S3 request budget
 

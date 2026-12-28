@@ -29,7 +29,7 @@ Not here, refused with 400 "... is not supported by this node yet": `profile`, a
 
 ## Test plan
 
-Unit: `crates/reader/src/template/tests.rs` replays `fixtures/mustache/render.json` and tests refusals, limits and the request parser. Integration: `crates/node/tests/it/search_template.rs` over the compat blobs through HTTP.
+Unit: `crates/search/src/template/tests.rs` replays `fixtures/mustache/render.json` and tests refusals, limits and the request parser. Integration: `crates/node/tests/it/search_template.rs` over the compat blobs through HTTP.
 
 ## S3 request budget
 

@@ -27,9 +27,9 @@ What does not change: no caller moves, no blob format changes, no request patter
 
 ## Test plan
 
-- AC-1, AC-3, AC-4, AC-6: `crates/blob/tests/state_conformance.rs` runs the kit over each backend. Before the kit exists the test does not compile; then each check is seen failing against a planted fault (AC-2).
-- AC-2: `crates/blob/tests/state_conformance_faults.rs` runs the kit over 31 planted faults and asserts the check each one fails.
-- AC-5: `crates/blob/tests/state_conformance.rs` compares meter snapshots, direct against adapted.
+- AC-1, AC-3, AC-4, AC-6: `crates/blob/tests/it/state_conformance.rs` runs the kit over each backend. Before the kit exists the test does not compile; then each check is seen failing against a planted fault (AC-2).
+- AC-2: `crates/blob/tests/it/state_conformance_faults.rs` runs the kit over 31 planted faults and asserts the check each one fails.
+- AC-5: `crates/blob/tests/it/state_conformance.rs` compares meter snapshots, direct against adapted.
 
 ## S3 request budget
 

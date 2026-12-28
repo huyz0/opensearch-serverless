@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell. OpenSearch Dashboards' Discover sends 
 
 ## Change
 
-A field sort reads `missing`, `mode`, `unmapped_type` and `numeric_type` as `FieldSortBuilder.PARSER` reads them (`crates/reader/src/dsl/sort_options.rs`). It builds them as `FieldSortBuilder.build`, `IndexFieldData.sortField` and `XFieldComparatorSource.missingObject` do at OpenSearch 3.10.0 (`crates/reader/src/search_sort_field.rs`):
+A field sort reads `missing`, `mode`, `unmapped_type` and `numeric_type` as `FieldSortBuilder.PARSER` reads them (`crates/search/src/dsl/sort_options.rs`). It builds them as `FieldSortBuilder.build`, `IndexFieldData.sortField` and `XFieldComparatorSource.missingObject` do at OpenSearch 3.10.0 (`crates/search/src/search_sort_field.rs`):
 
 - **`unmapped_type`.** A field this index does not map sorts as the named type's field `__anonymous_<type>`. It has no values, so every document sorts as missing.
   - `long` and `date` sort as longs. `boolean` and the integer types sort as ints, `float` and `half_float` as floats, `double` as doubles, and `keyword` (or `string`) as terms.
@@ -33,8 +33,8 @@ A field sort reads `missing`, `mode`, `unmapped_type` and `numeric_type` as `Fie
 
 ## Test plan
 
-- AC-1 is covered by `crates/reader/src/dsl/sort_options_tests.rs`.
-- AC-2 to AC-5 are covered by `crates/reader/src/search_sort_tests.rs`, and AC-6 by `crates/node/tests/it/search_sort_options.rs`. AC-4 across shards, and the default mode on a multi-valued keyword, are covered by `crates/node/tests/sort_missing_first.rs` over three shards.
+- AC-1 is covered by `crates/search/src/dsl/sort_options_tests.rs`.
+- AC-2 to AC-5 are covered by `crates/search/src/search_sort_tests.rs`, and AC-6 by `crates/node/tests/it/search_sort_options.rs`. AC-4 across shards, and the default mode on a multi-valued keyword, are covered by `crates/node/tests/sort_missing_first.rs` over three shards.
 - Planted faults turned the tests red:
   - the old default mode (`min` in both orders);
   - missing values that ignore the order.

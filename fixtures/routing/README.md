@@ -1,6 +1,6 @@
 # Routing recordings
 
-What the shell's routing classes answer: `RoutingHash`, `UnitLayout`, `UnitLayoutFormat`, `ShardMode` and `RoutingSettings` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/routing/` at `429b4cbc`, with `settings/SettingsProvider`, compiled unchanged against the OpenSearch 3.3.0 jars that `fixtures/cluster-config/README.md` lists, and core's `OperationRouting.generateShardId` over the `IndexMetadata` the shell renders for an index without a shard mode (routing shards equal to the shard count). `crates/cluster/tests/routing/` checks every answer.
+What the shell's routing classes answer: `RoutingHash`, `UnitLayout`, `UnitLayoutFormat`, `ShardMode` and `RoutingSettings` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/routing/` at `429b4cbc`, with `settings/SettingsProvider`, compiled unchanged against the OpenSearch 3.3.0 jars that `fixtures/cluster-config/README.md` lists, and core's `OperationRouting.generateShardId` over the `IndexMetadata` the shell renders for an index without a shard mode (routing shards equal to the shard count). `crates/cluster/tests/it/routing/` checks every answer.
 
 ```bash
 for f in routing/ShardMode routing/RoutingHash routing/UnitLayout routing/UnitLayoutFormat routing/RoutingSettings settings/SettingsProvider; do

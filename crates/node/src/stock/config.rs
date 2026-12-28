@@ -51,6 +51,10 @@ pub(crate) struct MemberConfig {
     pub(crate) data: Option<Arc<NodeConfig>>,
     /// Where it keeps its term and state, when cluster-manager-eligible.
     pub(crate) manager: Option<super::manager::Eligible>,
+    /// Where the stock shards this member holds live, when it holds them
+    /// (`serverless.node.stock_shards`): `stock/` under its local copy
+    /// directory.
+    pub(crate) stock_dir: Option<std::path::PathBuf>,
 }
 
 impl MemberConfig {
@@ -102,6 +106,14 @@ impl MemberConfig {
         } else {
             None
         };
+        let stock_dir = if placement.holds_stock() {
+            let dir = get("OSS_LOCAL_COPY_DIR").filter(|d| !d.trim().is_empty()).ok_or(
+                "a member holding stock shards ([serverless.node.stock_shards]) keeps them under [serverless.node.local_copy_dir]: name one",
+            )?;
+            Some(std::path::Path::new(dir.trim()).join("stock"))
+        } else {
+            None
+        };
         Ok(Self {
             cluster,
             name: get("OSS_NODE_ID").unwrap_or_else(|| id.clone()),
@@ -114,6 +126,7 @@ impl MemberConfig {
             placement,
             data,
             manager,
+            stock_dir,
         })
     }
 

@@ -76,30 +76,30 @@ What does not change: no caller moves, no blob format, no request pattern; the c
 
 ## Test plan
 
-- AC-1, AC-2: `crates/state/tests/sim.rs`: a calm group, one and five replicas, 40 rough 3-replica seeds and 20 rough 5-replica seeds, progress after the chaos stops.
+- AC-1, AC-2: `crates/state/tests/it/sim.rs`: a calm group, one and five replicas, 40 rough 3-replica seeds and 20 rough 5-replica seeds, progress after the chaos stops.
 - AC-3: `a_deposed_leader_never_answers_a_stale_read`, `the_stale_read_is_served_without_the_quorum_round`.
 - AC-4, AC-5: `answering_before_the_persist_is_synced_is_caught`, `a_vote_that_is_never_written_down_is_caught`, `a_follower_keeping_an_entry_that_conflicts_is_caught`: each planted fault was put in, seen to fail, and is a test that it is found.
-- AC-6: `crates/state/tests/conformance.rs`.
+- AC-6: `crates/state/tests/it/conformance.rs`.
 - AC-7, AC-8, AC-10: unit tests in `crates/state/src/raft/tests.rs` and `crates/state/src/kv/tests.rs`.
-- AC-12 to AC-14: `crates/state/tests/wal.rs`.
-- AC-16: `crates/state/tests/snapfile.rs`.
-- AC-17 to AC-20: `crates/state/tests/snapshot.rs` and `crates/state/tests/wal.rs`.
-- AC-21: `crates/state/tests/wire.rs` and the simulation in AC-20.
-- AC-22: `crates/state/tests/fsdisk.rs` and `crates/state/tests/host.rs`.
+- AC-12 to AC-14: `crates/state/tests/it/wal.rs`.
+- AC-16: `crates/state/tests/it/snapfile.rs`.
+- AC-17 to AC-20: `crates/state/tests/it/snapshot.rs` and `crates/state/tests/it/wal.rs`.
+- AC-21: `crates/state/tests/it/wire.rs` and the simulation in AC-20.
+- AC-22: `crates/state/tests/it/fsdisk.rs` and `crates/state/tests/it/host.rs`.
 - AC-23 to AC-25: `crates/node/src/state_role/tests.rs` and `settings.rs`.
-- AC-27: `crates/state/src/raft/feed_tests.rs`, the simulation's `check_feeds`, `crates/state/tests/wire.rs`, and the conformance test in `crates/node/src/state_role/tests.rs`.
-- AC-28: `crates/state/tests/members.rs`, `crates/state/src/members.rs`, `crates/state/src/raft/membership.rs`, the simulation's `check_members`, and the transport test in `crates/node/src/state_role/tests.rs`. A configuration read from a snapshot or a reply must pass `Members::check`; a snapshot that carries the configuration in effect instead of the one at its index (`SnapBug::ConfigNotAtIndex`) is caught by the simulation.
-- AC-29: `crates/state/tests/range.rs`, `crates/state/tests/range_edges.rs`, `crates/state/src/range.rs`, the range parts of `crates/state/src/kv.rs`.
-- AC-30: `crates/state/tests/ranges.rs`, `crates/state/src/ranges.rs`.
-- AC-31: `crates/state/tests/host_split.rs`, `crates/state/src/host/mod.rs`.
+- AC-27: `crates/state/src/raft/feed_tests.rs`, the simulation's `check_feeds`, `crates/state/tests/it/wire.rs`, and the conformance test in `crates/node/src/state_role/tests.rs`.
+- AC-28: `crates/state/tests/it/members.rs`, `crates/state/src/members.rs`, `crates/state/src/raft/membership.rs`, the simulation's `check_members`, and the transport test in `crates/node/src/state_role/tests.rs`. A configuration read from a snapshot or a reply must pass `Members::check`; a snapshot that carries the configuration in effect instead of the one at its index (`SnapBug::ConfigNotAtIndex`) is caught by the simulation.
+- AC-29: `crates/state/tests/it/range.rs`, `crates/state/tests/it/range_edges.rs`, `crates/state/src/range.rs`, the range parts of `crates/state/src/kv.rs`.
+- AC-30: `crates/state/tests/it/ranges.rs`, `crates/state/src/ranges.rs`.
+- AC-31: `crates/state/tests/it/host_split.rs`, `crates/state/src/host/mod.rs`.
 - AC-32: `crates/node/src/state_role/tests/split.rs`, `groups.rs`, `children.rs`, `node_groups.rs`, `handlers.rs`.
 - AC-33: `crates/node/src/state_role/tests/plugins.rs`, `backend.rs`, `crates/node/src/boot/config/local_copy/state_role/tests.rs`, `crates/node/src/cost_stats.rs`.
 - AC-34: `crates/state/src/raft/figure8_tests.rs`, `crates/node/src/cost_stats_tests.rs`.
 - AC-35: `crates/node/src/state_role/tests/breaker.rs`, `client.rs`.
-- AC-36: `crates/state/tests/split_point.rs`, `crates/node/src/state_role/splitter.rs`, `settings.rs`, `tests/split.rs`.
+- AC-36: `crates/state/tests/it/split_point.rs`, `crates/node/src/state_role/splitter.rs`, `settings.rs`, `tests/split.rs`.
 - AC-26: `crates/node/tests/ebs_state_role_boot.rs`, `crates/node/src/boot/config/state_role.rs`, `crates/node/src/boot/copy_confirm/state_role.rs`.
-- AC-15: `crates/state/tests/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
-- AC-49, AC-50: `crates/state/src/backup_tests.rs`, `crates/state/tests/backup.rs`, `crates/state/src/raft/restore_term_tests.rs`, `crates/node/src/state_role/tests/backup.rs`, `crates/node/src/state_role/settings/backup.rs`, `crates/node/tests/ebs_state_role_boot.rs`.
+- AC-15: `crates/state/tests/it/sim.rs` (rough runs use 2 KiB segments and 0.3 percent failing syncs; `a_sync_that_does_not_sync_is_caught`, `a_new_segment_not_made_durable_is_caught`, `a_truncation_never_written_is_caught`).
+- AC-49, AC-50: `crates/state/src/backup_tests.rs`, `crates/state/tests/it/backup.rs`, `crates/state/src/raft/restore_term_tests.rs`, `crates/node/src/state_role/tests/backup.rs`, `crates/node/src/state_role/settings/backup.rs`, `crates/node/tests/ebs_state_role_boot.rs`.
 - AC-9, AC-11: `one_seed_makes_one_run`, `the_crate_makes_no_object_store_request`.
 - AC-56: `crates/state/src/raft/pipeline_tests.rs`; the counts over the transport in `crates/node/src/state_role/tests/idle/costs.rs`.
 - AC-57: `crates/node/src/state_role/link/batch_tests.rs`; `crates/node/src/state_role/tests/idle/costs.rs`.

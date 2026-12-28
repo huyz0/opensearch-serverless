@@ -49,7 +49,7 @@ PUT, LIST, HEAD: none. GET: down by the opening read on the first search after a
 
 ## Amendment: the push carries files, not page blocks
 
-Findings after the reader side merged (#1491), measured on the emulator at 20 ms a request (`crates/reader/tests/prefetch_costs.rs`, provisional): a cold open is 43 requests at depth 7 with the disk tier at a page, and its first search 10 requests at depth 2, 42 ms. The page-keyed design above cannot be built: a page's cache key carries the store version, the reader's page size and codec, none of which a writer knows.
+Findings after the reader side merged (#1491), measured on the emulator at 20 ms a request (`crates/reader/tests/it/prefetch_costs.rs`, provisional): a cold open is 43 requests at depth 7 with the disk tier at a page, and its first search 10 requests at depth 2, 42 ms. The page-keyed design above cannot be built: a page's cache key carries the store version, the reader's page size and codec, none of which a writer knows.
 
 What a reopen after a push reads is the open prefetch's round (`crates/reader/src/prefetch`): every small or pinned file of the commit, merged per blob, straight from the store, not through the page cache. Pushing only the new segment's bytes leaves the old segments' ranges in that round, so its depth does not change. The round is gone only when every picked file is held locally. So:
 

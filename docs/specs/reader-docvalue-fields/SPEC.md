@@ -6,7 +6,7 @@ Parity task R10.4 (hit features), third part; invariant I-13 (REST matches OpenS
 
 ## Change
 
-`oss-reader` serves the search body's `docvalue_fields`: each hit carries a `fields` object with the values of the fields asked for, read from their doc values. It is ported at OpenSearch 3.10.0 from `FieldAndFormat.fromXContent`, the `index.max_docvalue_fields_search` check of `SearchService.parseSource`, and `DocValueFieldsFetchSubPhase` (`crates/reader/src/fetch/docvalue_fields.rs`, wired in `dsl/source.rs`, `search.rs` and `response.rs`).
+`oss-reader` serves the search body's `docvalue_fields`: each hit carries a `fields` object with the values of the fields asked for, read from their doc values. It is ported at OpenSearch 3.10.0 from `FieldAndFormat.fromXContent`, the `index.max_docvalue_fields_search` check of `SearchService.parseSource`, and `DocValueFieldsFetchSubPhase` (`crates/search/src/fetch/docvalue_fields.rs`, wired in `dsl/source.rs`, `search.rs` and `response.rs`).
 
 - An entry is a name, a `*` pattern, or an object with `field` and an optional `format`; a number or boolean entry is read as its text.
 - A name or pattern resolves over the mapping; an unmapped one adds nothing.

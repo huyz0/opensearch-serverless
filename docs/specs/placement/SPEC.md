@@ -21,8 +21,8 @@ Roadmap R4.2 ([plan](../../roadmap.md)): which node owns a shard's writes, which
 
 ## Test plan
 
-- AC-1 to AC-5: `crates/cluster/tests/placement/{java,fleet}.rs` over `fixtures/placement/`, recorded by `Placements.java` from the shell's classes compiled unchanged (FleetPlacement's decisions copied, since that class needs the metadata plane). Fails if a hash, tie-break, zone rule or room check differs.
-- AC-6: `crates/cluster/tests/placement/spread.rs`, by properties, since the picks are random.
+- AC-1 to AC-5: `crates/cluster/tests/it/placement/{java,fleet}.rs` over `fixtures/placement/`, recorded by `Placements.java` from the shell's classes compiled unchanged (FleetPlacement's decisions copied, since that class needs the metadata plane). Fails if a hash, tie-break, zone rule or room check differs.
+- AC-6: `crates/cluster/tests/it/placement/spread.rs`, by properties, since the picks are random.
 - Mutants over the diff; planted defects: a tie broken the other way, a takeover start from murmur3 instead of `hashCode`.
 
 ## S3 request budget

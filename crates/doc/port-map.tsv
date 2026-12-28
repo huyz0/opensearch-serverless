@@ -82,16 +82,16 @@ src/ip.rs	port	libs/common/src/main/java/org/opensearch/common/network/InetAddre
 src/ip_tests.rs	new		IP text parsed and written as InetAddresses and InetAddressPoint do
 src/mapping/date_pattern.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatters.java@3.10.0	java.time patterns and the strict named formats read to milliseconds, with the resolver defaults of DateFormatters.from
 src/mapping/alias.rs	port	server/src/main/java/org/opensearch/index/mapper/FieldAliasMapper.java@3.10.0	the alias path checks of FieldAliasMapper and MappingLookup.checkFieldAliases
-tests/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)
+tests/it/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)
 src/lucene/builtin.rs	new		the keyword, whitespace, simple and stop analyzers a text field may name (docs/specs/builtin-analyzers)
 src/mapping/analyzers.rs	new		the check that a built-in analyzer reads and searches a field alike (docs/specs/builtin-analyzers)
 src/mapping/knn_origin.rs	new		borrow stored mapper trees to retain omitted-engine provenance without changing records
-tests/knn_engine_origin.rs	new		stored engine omission, parameter retention, fixed-field echoes and public privilege boundary
+tests/it/knn_engine_origin.rs	new		stored engine omission, parameter retention, fixed-field echoes and public privilege boundary
 src/mapping/render.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java	leaf parameter rendering moved unchanged from mapping/field.rs, with stored omitted-engine provenance
 src/mapping/knn_admission.rs	new		fresh Faiss HNSW refusal, borrowed exact-location legacy eligibility, retained dynamic-template prefixes and lazy comparison reservation
 src/mapping/parsing.rs	new		mapping parse policy moved from mapping/mod.rs, with a per-update legacy admission context
 src/mapping/knn_template_compare.rs	new		indexed borrowed-member comparison preserving duplicate-key relative order and array priority
-tests/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditional reservation, template priority and duplicate-key semantics
+tests/it/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditional reservation, template priority and duplicate-key semantics
 tests/knn_faiss_compare_memory.rs	new		production comparator heap measured against its callback reservation for empty, wide and deep objects
 src/mapping/knn_quantization.rs	new		k-NN mode and compression_level parsing, kept as written (opensearch-project/k-NN 3.10.0.0)
 src/mapping/knn_extended.rs	new		which parameters an extended k-NN method takes

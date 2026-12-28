@@ -1,6 +1,6 @@
 # Placement recordings
 
-What the shell's placement classes answer for one fixed fleet: `Rendezvous`, `ReaderPlacement`, `HotShardSpread`, `ZonePreference` and `Zones` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/cluster/` at `1455ff58`, with `membership/NodeLease`, `nodelog/NodeLogEpoch` and `settings/SettingsProvider`, compiled unchanged against the OpenSearch 3.3.0 jars that `fixtures/cluster-config/README.md` lists. `node/FleetPlacement` needs the metadata plane to compile, so its decisions are copied into `Placements.java` over a fixed view, line for line. `crates/cluster/tests/placement/` reads the same fleet in Rust and checks every answer.
+What the shell's placement classes answer for one fixed fleet: `Rendezvous`, `ReaderPlacement`, `HotShardSpread`, `ZonePreference` and `Zones` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/cluster/` at `1455ff58`, with `membership/NodeLease`, `nodelog/NodeLogEpoch` and `settings/SettingsProvider`, compiled unchanged against the OpenSearch 3.3.0 jars that `fixtures/cluster-config/README.md` lists. `node/FleetPlacement` needs the metadata plane to compile, so its decisions are copied into `Placements.java` over a fixed view, line for line. `crates/cluster/tests/it/placement/` reads the same fleet in Rust and checks every answer.
 
 ```bash
 for f in cluster/Rendezvous cluster/ReaderPlacement cluster/ReaderPlacementSettings cluster/HotShardSpread \

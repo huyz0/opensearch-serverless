@@ -21,7 +21,7 @@ R10.6: searching a point in time. The request half: a `_search` body's `pit` is 
 
 ## Test plan
 
-`crates/reader/src/dsl/source_tests.rs`, and `crates/reader/src/response_hits_tests.rs` for AC-3.
+`crates/search/src/dsl/source_tests.rs`, and `crates/search/src/response_hits_tests.rs` for AC-3.
 
 ## S3 request budget
 

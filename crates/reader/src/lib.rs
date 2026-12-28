@@ -7,122 +7,27 @@
 //! records pushed by the writer and the search endpoint come next
 //! (docs/roadmap.md).
 
-pub mod aggs;
-pub mod alias_resolve;
-mod boolean_query;
+#[cfg(test)]
+mod bucket_rounds_tests;
 pub mod commit_push;
-pub mod custom_analysis;
-pub mod date;
-mod date_bound;
-pub mod date_math;
-pub mod date_pattern;
-pub mod date_zone;
-pub mod dsl;
 mod empty_commit;
 pub mod engine_store;
 pub mod error;
-pub mod explain_api;
-pub mod failure;
-pub mod fetch;
-pub mod field_guard;
 mod frozen;
-pub mod fusion;
-pub mod hits_total;
-pub mod hybrid;
-mod hybrid_explain;
-mod ip_query;
-pub mod kind;
+mod index_layout;
 #[cfg(test)]
 mod kind_tests;
-pub mod knn;
-pub mod ltr;
-pub mod lucene_normalized;
-pub mod lucene_query;
-mod lucene_range;
-mod lucene_text;
-pub mod mapping;
-mod mapping_alias;
-mod mapping_dates;
-mod mapping_error;
-mod mapping_served;
-mod mapping_types;
-mod mapping_unescape;
-pub mod numbers;
-pub mod numbers_decimal;
 pub mod open_cost;
 pub mod overlay;
-pub mod painless_cache;
-pub mod painless_switch;
-mod percolate;
-pub mod percolate_analyze;
-mod percolate_candidates;
-mod percolate_given;
-mod percolate_highlight;
-pub mod percolate_slots;
 pub mod pin_settings;
-pub mod pinned;
 pub mod prefetch;
 pub mod prune_judge;
 mod prune_judge_geo;
-pub mod rank_eval;
-pub mod response;
-pub(crate) mod result_window;
-mod script_failure;
-pub mod search;
-mod search_collapse;
-mod search_collapse_inner;
-mod search_error;
-mod search_explain;
-mod search_finish;
-mod search_inner_hits;
-#[cfg(test)]
-mod search_inner_hits_tests;
-mod search_join;
-mod search_ltr;
-pub mod search_ltr_log;
-mod search_ltr_query;
-mod search_named;
-mod search_nested_bytes;
-mod search_options;
-pub mod search_pipeline;
-mod search_pipeline_phase;
-mod search_post_filter;
-mod search_query_fields;
-mod search_rescore;
-mod search_sort;
-mod search_sort_field;
-mod search_sort_geo;
-mod search_window;
-pub mod stored_scripts;
-pub mod subset_count;
-pub mod suggest_phrase;
-pub mod suggest_phrase_channel;
-pub mod suggest_phrase_reduce;
-pub mod suggest_phrase_score;
-pub mod suggest_reduce;
-pub mod suggest_term;
-#[cfg(test)]
-mod test_shard;
-pub use search_collapse_inner::GroupHits;
-pub use search_inner_hits::{InnerResult, ParentInner};
-mod index_layout;
-pub mod search_slices;
-mod search_sort_missing;
-mod search_sort_nested;
-pub mod search_sort_shape;
-mod search_sort_value;
-mod search_terminate;
-mod search_top;
 #[cfg(test)]
 mod settings_tests;
 pub mod shard_files;
-pub mod shard_ref;
-mod shared_mapping;
-pub mod stop;
-pub mod template;
-pub mod termvectors_api;
-pub mod unmapped;
-pub mod vector_warm;
+#[cfg(test)]
+mod test_shard;
 
 use std::sync::Arc;
 
@@ -133,13 +38,13 @@ use oss_blob::{BlobStore, PooledStore};
 
 pub use engine_store::EngineStore;
 pub use error::ReaderError;
-pub use kind::{IndexInfo, SearchShard, ShardKind};
+// The search code, at the paths it had when it lived in this crate.
+pub use oss_search::*;
 pub use prefetch::OpenPrefetch;
 pub use shard_files::{
     Committed, FileRange, IndexMeta, MAX_REGISTER_BYTES, ReadAhead, RegisterAhead, ShardFiles,
     committed, read_commit_register, read_descriptor, read_shard_head, register_key,
 };
-pub use shared_mapping::SharedMapping;
 
 /// One shard's latest published commit, open for search.
 pub type OpenShard<S> = SearchShard<Bucket<S>>;
@@ -279,17 +184,3 @@ pub fn open_located_with<S: BlobStore + 'static>(
         shard,
     })
 }
-
-#[cfg(test)]
-#[path = "search_nested_bytes_tests.rs"]
-mod search_nested_bytes_tests;
-#[cfg(test)]
-#[path = "search_nested_tests.rs"]
-mod search_nested_tests;
-
-#[cfg(test)]
-#[path = "stop_shard_tests.rs"]
-mod stop_shard_tests;
-#[cfg(test)]
-#[path = "stop_tests.rs"]
-mod stop_tests;

@@ -30,7 +30,7 @@ The first lazy publish of a shard can still be in flight when a refresh and a co
 
 ## Test plan
 
-AC-2, `crates/node/tests/refresh_large_tail.rs`, was red six runs of six before the change (a count of 3, the commit alone) and green six of six after. AC-1, `crates/transport/tests/wire/stream.rs`, guards the fast path's bytes; the recorded Java rows there cover the rest.
+AC-2, `crates/node/tests/refresh_large_tail.rs`, was red six runs of six before the change (a count of 3, the commit alone) and green six of six after. AC-1, `crates/transport/tests/it/wire/stream.rs`, guards the fast path's bytes; the recorded Java rows there cover the rest.
 
 ## S3 request budget
 

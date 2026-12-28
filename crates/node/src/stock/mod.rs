@@ -6,8 +6,7 @@
 //! thread, and applies each published state with `oss-stock-cluster-state`.
 //! The data plane acts on each applied state for the `hybrid` and `ebs`
 //! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`).
-//! A member advertises no data role yet, so none is assigned; one placed
-//! anyway is failed by name, and the member makes no object-store request.
+//! Stock copies are held only with `serverless.node.stock_shards` on.
 
 mod applier;
 mod calls;
@@ -31,11 +30,11 @@ mod placement;
 mod repo_verify;
 mod rest;
 mod shard_actions;
+mod stock_shards;
 mod tls;
 
-use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
+use std::{process::ExitCode, sync::Arc};
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_transport::client::{Client, ClientConfig};
@@ -187,6 +186,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let settled = Arc::new(data_plane::Settled::default());
     let engine: Arc<dyn data_plane::Engine> = Arc::clone(&later) as Arc<dyn data_plane::Engine>;
     let committed = Arc::new(committed::Committed::default());
+    let engine = stock_shards::over(config, engine, &committed);
     let reporter = Arc::new(data_plane::OverTransport(Arc::clone(&client)));
     let (engine, guard) =
         placement::guard::guard(&config.placement, engine, &committed, reporter.clone());

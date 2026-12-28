@@ -23,6 +23,14 @@ impl Cluster {
         }
     }
 
+    /// How many PUTs the emulator has counted for keys starting with `prefix`.
+    pub fn puts_under(&self, prefix: &str) -> u64 {
+        match &self._backing {
+            Backing::Emulated(server) => server.store().puts_under(prefix),
+            Backing::RustFs(..) => panic!("RustFS has no per-key count"),
+        }
+    }
+
     /// Every key reads named (GET, ranged GET, HEAD), by kind, with how
     /// many; PUT, Copy, List and Delete are counted by kind only.
     pub fn reads_by_key(&self) -> Vec<(S3Op, String, u64)> {

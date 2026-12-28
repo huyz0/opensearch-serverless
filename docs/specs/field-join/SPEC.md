@@ -13,7 +13,7 @@ Query DSL breadth against the Java shell, which ships the `parent-join` module; 
 - A document's value is a relation name, or `{"name": ..., "parent": ...}` (the parent a string or a number). The field indexes the name as one untokenized term with sorted doc values. A child also indexes its parent's id, and a parent its own `_id`, in the same way in `<field>#<parent name>`. Nothing goes in `_field_names`.
 - An unknown name, a child without `parent`, a child written without routing, and a value of another shape are refused with Java's messages. Routing is checked where the writer has it (`document::parse_routed`); the reader's overlay re-reads documents that the writer accepted.
 
-`oss-reader` reads the join field from the mapping. It serves the `parent_id` query (`crates/reader/src/dsl/queries/parent_id.rs`), ported from `ParentIdQueryBuilder` at 3.10.0: a term query on the child's parent-id field, with the child's relation name as a filter on the join field. It takes `type`, `id`, `ignore_unmapped`, `boost` and `_name`. The join field and its parent-id fields are searched as untokenized string fields (`term`, `terms`, `exists`).
+`oss-reader` reads the join field from the mapping. It serves the `parent_id` query (`crates/search/src/dsl/queries/parent_id.rs`), ported from `ParentIdQueryBuilder` at 3.10.0: a term query on the child's parent-id field, with the child's relation name as a filter on the join field. It takes `type`, `id`, `ignore_unmapped`, `boost` and `_name`. The join field and its parent-id fields are searched as untokenized string fields (`term`, `terms`, `exists`).
 
 ## Acceptance criteria
 
@@ -24,7 +24,7 @@ Query DSL breadth against the Java shell, which ships the `parent-join` module; 
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/doc/tests/join.rs`; AC-3 and AC-4 by `crates/reader/src/dsl/queries/parent_id_tests.rs` and `crates/node/tests/join.rs`. Each red before its code: the field type was refused as not supported, and the query was unknown.
+AC-1 and AC-2 by `crates/doc/tests/it/join.rs`; AC-3 and AC-4 by `crates/search/src/dsl/queries/parent_id_tests.rs` and `crates/node/tests/join.rs`. Each red before its code: the field type was refused as not supported, and the query was unknown.
 
 ## S3 request budget
 

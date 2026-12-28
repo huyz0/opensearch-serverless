@@ -24,7 +24,7 @@
 
 ## Test plan
 
-`crates/ext/tests/membership.rs` for AC-1 and AC-2 (red against a catalogue without the row and a codec that accepts what the criterion refuses). `crates/node/src/plugins/membership_tests.rs` for AC-3 to AC-6 with a linked-in plugin, the registry's guard and the emulator's meter. gRPC and the dynamic library carry the same bytes through `NativeInstance::call`; the existing conformance of those adapters covers the transport, and no membership-specific gRPC server is added here.
+`crates/ext/tests/it/membership.rs` for AC-1 and AC-2 (red against a catalogue without the row and a codec that accepts what the criterion refuses). `crates/node/src/plugins/membership_tests.rs` for AC-3 to AC-6 with a linked-in plugin, the registry's guard and the emulator's meter. gRPC and the dynamic library carry the same bytes through `NativeInstance::call`; the existing conformance of those adapters covers the transport, and no membership-specific gRPC server is added here.
 
 ## S3 request budget
 

@@ -31,7 +31,7 @@ Not changed: the formats, a change whose swap applied or was definitely refused,
 
 ## Test plan
 
-`crates/meta/tests/descriptors/ambiguous_swaps.rs` with the probe store's `LoseSwap` and `LoseSwapAsConflict` quirks (apply, then answer an error or `Conflict(None)`). Removing the "landed" check in `put.rs` fails `a_document_create_that_finds_its_own_swap_landed_is_done`.
+`crates/meta/tests/it/descriptors/ambiguous_swaps.rs` with the probe store's `LoseSwap` and `LoseSwapAsConflict` quirks (apply, then answer an error or `Conflict(None)`). Removing the "landed" check in `put.rs` fails `a_document_create_that_finds_its_own_swap_landed_is_done`.
 
 ## S3 request budget
 

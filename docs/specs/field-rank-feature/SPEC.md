@@ -8,7 +8,7 @@ Query DSL breadth against the Java shell, which ships the `mapper-extras` module
 
 `oss-doc` maps and indexes the `rank_feature` field type, ported from `RankFeatureFieldMapper` and `RankFeatureMetaFieldMapper` (modules/mapper-extras) at OpenSearch 3.10.0: the parameters `positive_score_impact` (default true, not updateable) and `meta`; a value read as `parser.floatValue()` (a number, or a string coerced with `Float.parseFloat`; `null` skipped); a second value for the same field in one document refused; `1 / value` indexed when `positive_score_impact` is false; and the value indexed as Lucene's `FeatureField("_feature", <full name>, value)`: one term, the field's full name, in the `_feature` field, at the frequency `floatToIntBits(value) >>> 15`. The field adds no field of its own and no `_field_names` term. Both the writer and the reader's overlay index through it.
 
-`oss-reader` reads `rank_feature` fields from the mapping and serves the `rank_feature` query (`crates/reader/src/dsl/queries/rank_feature.rs`), ported from `RankFeatureQueryBuilder` at 3.10.0, over the engine's `FeatureQuery`: `saturation` (with or without a `pivot`; without, the pivot is the feature's mean value over the shard's reader), `log`, `sigmoid` and `linear`, with `boost` and `_name`. `exists` on a `rank_feature` field is a term query on `_feature`; a term-level query on it is refused as Java refuses it. Both were refused as not supported.
+`oss-reader` reads `rank_feature` fields from the mapping and serves the `rank_feature` query (`crates/search/src/dsl/queries/rank_feature.rs`), ported from `RankFeatureQueryBuilder` at 3.10.0, over the engine's `FeatureQuery`: `saturation` (with or without a `pivot`; without, the pivot is the feature's mean value over the shard's reader), `log`, `sigmoid` and `linear`, with `boost` and `_name`. `exists` on a `rank_feature` field is a term query on `_feature`; a term-level query on it is refused as Java refuses it. Both were refused as not supported.
 
 ## Acceptance criteria
 
@@ -19,7 +19,7 @@ Query DSL breadth against the Java shell, which ships the `mapper-extras` module
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/doc/tests/rank_feature.rs`; AC-3 and AC-4 by `crates/reader/src/dsl/queries/rank_feature_tests.rs`. Each red before its code: the field type was refused as not supported, and the query too.
+AC-1 and AC-2 by `crates/doc/tests/it/rank_feature.rs`; AC-3 and AC-4 by `crates/search/src/dsl/queries/rank_feature_tests.rs`. Each red before its code: the field type was refused as not supported, and the query too.
 
 ## S3 request budget
 

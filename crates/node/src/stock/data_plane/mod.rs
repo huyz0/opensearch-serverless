@@ -64,9 +64,9 @@ use oss_stock_cluster_state::ClusterState;
 use oss_transport::node::DiscoveryNode;
 use oss_transport::server::Handlers;
 
-#[cfg(test)]
-pub(crate) use engine::NoBucket;
 pub(crate) use engine::{Engine, Held, Later, Prepared};
+#[cfg(test)]
+pub(crate) use engine::{NO_BUCKET, NoBucket};
 pub(crate) use plan::{Assigned, Ledger};
 pub(crate) use report::{OverTransport, Reporter};
 
@@ -429,7 +429,7 @@ impl Plane {
 }
 
 #[cfg(test)]
-pub(crate) use support::test_state;
+pub(crate) use support::{INDEX, test_state};
 
 #[cfg(test)]
 #[path = "support.rs"]

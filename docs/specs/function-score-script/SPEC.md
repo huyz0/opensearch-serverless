@@ -22,7 +22,7 @@ R14.6's remaining gap, "runs no script". Stock `function_score` takes `script_sc
 
 ## Tests
 
-Unit: `crates/reader/src/dsl/queries/function_score_tests.rs`. Integration: `crates/node/tests/it/function_score_script.rs`.
+Unit: `crates/search/src/dsl/queries/function_score_tests.rs`. Integration: `crates/node/tests/it/function_score_script.rs`.
 
 ## S3 request budget
 

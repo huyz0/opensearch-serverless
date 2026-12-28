@@ -46,7 +46,7 @@ Slice 1:
 
 ## Test plan
 
-AC-1 to AC-3: counters unit-tested in `crates/reader/src/knn`, the routes by HTTP in `crates/node/tests/server`. Each test is written first and seen red against a stub that answers `{}`. AC-4 to AC-6: a node test over the emulator with the request meter and the pool's reserved bytes before and after.
+AC-1 to AC-3: counters unit-tested in `crates/search/src/knn`, the routes by HTTP in `crates/node/tests/server`. Each test is written first and seen red against a stub that answers `{}`. AC-4 to AC-6: a node test over the emulator with the request meter and the pool's reserved bytes before and after.
 
 ## S3 request budget
 

@@ -33,7 +33,7 @@ Not in this change, each refused as "not supported by this node yet": `format`; 
 
 ## Test plan
 
-`crates/reader/src/aggs/pipeline/parent_tests.rs` (AC-1 to AC-9) and `crates/node/tests/it/search_pipelines.rs` (AC-10). The recorders `PipelineParent.java`, `PipelineParentParse.java` and `PipelineOrder.java` compile against the OpenSearch 3.10.0 jars as `PipelineRecordings.java` does and run the real builders, aggregators, parsers, request validation and final reduce.
+`crates/search/src/aggs/pipeline/parent_tests.rs` (AC-1 to AC-9) and `crates/node/tests/it/search_pipelines.rs` (AC-10). The recorders `PipelineParent.java`, `PipelineParentParse.java` and `PipelineOrder.java` compile against the OpenSearch 3.10.0 jars as `PipelineRecordings.java` does and run the real builders, aggregators, parsers, request validation and final reduce.
 
 ## S3 request budget
 

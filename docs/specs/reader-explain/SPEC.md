@@ -6,7 +6,7 @@ Parity task R10.4 (hit features), fourth part; invariant I-13 (REST matches Open
 
 ## Change
 
-`oss-reader` serves the search body's `explain`: each hit carries the explanation of its score. It is ported at OpenSearch 3.10.0 from `ExplainPhase` and `SearchHit.toInnerXContent` (`crates/reader/src/fetch/explain.rs`, wired in `dsl/source.rs`, `search.rs` and `response.rs`).
+`oss-reader` serves the search body's `explain`: each hit carries the explanation of its score. It is ported at OpenSearch 3.10.0 from `ExplainPhase` and `SearchHit.toInnerXContent` (`crates/search/src/fetch/explain.rs`, wired in `dsl/source.rs`, `search.rs` and `response.rs`).
 
 - `explain` is a boolean or a string of one; `false` is the default.
 - A hit then starts with `"_shard":"[index][0]","_node":"<node id>"` before `_index`, and ends with `"_explanation":{"value","description","details"}` after `sort`.

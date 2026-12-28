@@ -21,7 +21,7 @@ Not changed: the point catalogue, the wire codec, the status codes, any blob for
 
 ## Test plan
 
-AC-1 and AC-2 `crates/ext/tests/manifest.rs`, red with the keys unknown (refused as unknown keys today). AC-3 and AC-4 `crates/node/tests/it/plugin_route_ceilings.rs`, seen red with the point's ceiling used for every route.
+AC-1 and AC-2 `crates/ext/tests/it/manifest.rs`, red with the keys unknown (refused as unknown keys today). AC-3 and AC-4 `crates/node/tests/it/plugin_route_ceilings.rs`, seen red with the point's ceiling used for every route.
 
 ## S3 request budget
 

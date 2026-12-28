@@ -237,6 +237,7 @@ fn member(manager: &Manager) -> Running {
         placement: super::placement::Placement::default(),
         data: None,
         manager: None,
+        stock_dir: None,
     };
     start(&config).unwrap()
 }
@@ -458,6 +459,7 @@ fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
         placement: super::placement::Placement::parse("hybrid", "").unwrap(),
         data: Some(std::sync::Arc::new(data)),
         manager: None,
+        stock_dir: None,
     };
     let running = start(&config).unwrap();
     let store = crate::boot::support::store_of(&crate::boot::StoreChoice::Fs {

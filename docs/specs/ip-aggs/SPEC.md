@@ -26,7 +26,7 @@ A `terms` is marked as one over an `ip` field once at the start of the shard's c
 
 ## Test plan
 
-`crates/node/tests/server/boot_ip_search.rs` (AC-1 to AC-4, AC-6), the unit test in `crates/reader/src/aggs/bucket/ip_keys.rs` (AC-5), and `crates/reader/src/aggs/metric/ordinal_values_tests.rs` (AC-6, across four segments).
+`crates/node/tests/server/boot_ip_search.rs` (AC-1 to AC-4, AC-6), the unit test in `crates/search/src/aggs/bucket/ip_keys.rs` (AC-5), and `crates/search/src/aggs/metric/ordinal_values_tests.rs` (AC-6, across four segments).
 
 ## S3 request budget
 

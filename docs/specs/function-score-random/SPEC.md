@@ -24,7 +24,7 @@ The first two entries of `docs/compatibility.md`'s `function_score` refusal list
 
 ## Tests
 
-Unit: `crates/reader/src/dsl/queries/function_score_tests.rs`, `function_score_build_tests.rs`. Integration: `crates/node/tests/it/function_score_random.rs`.
+Unit: `crates/search/src/dsl/queries/function_score_tests.rs`, `function_score_build_tests.rs`. Integration: `crates/node/tests/it/function_score_random.rs`.
 
 ## S3 request budget
 

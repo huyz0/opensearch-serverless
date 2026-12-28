@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds `span_multi` (`crates/reader/src/dsl/queries/span_multi.rs`), ported from `SpanMultiTermQueryBuilder` at OpenSearch 3.10.0 over the engine's span multi-term wrapper (lucene-rust `SpanNode::multi_term`), alone or as a clause of any span query. The engine's searcher holds the expanded span tree to its clause-count visitor's limit as the terms arrive, and rewrites a span wrapper under `function_score` or `nested` (lucene-rust #682, #683).
+`oss-reader` reads and builds `span_multi` (`crates/search/src/dsl/queries/span_multi.rs`), ported from `SpanMultiTermQueryBuilder` at OpenSearch 3.10.0 over the engine's span multi-term wrapper (lucene-rust `SpanNode::multi_term`), alone or as a clause of any span query. The engine's searcher holds the expanded span tree to its clause-count visitor's limit as the terms arrive, and rewrites a span wrapper under `function_score` or `nested` (lucene-rust #682, #683).
 
 ## Acceptance criteria
 
@@ -16,7 +16,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Test plan
 
-AC-1, AC-2 and AC-3 by `crates/reader/src/dsl/queries/span_multi_tests.rs`  AC-3 on a three-segment shard on the emulator against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the query was dispatched: all 5 tests failed. The clause limit on the expanded tree is the engine's, tested there at its exact boundary, across wrappers and as terms arrive; the test kit's shards hold too few distinct words to reach it here.
+AC-1, AC-2 and AC-3 by `crates/search/src/dsl/queries/span_multi_tests.rs`  AC-3 on a three-segment shard on the emulator against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the query was dispatched: all 5 tests failed. The clause limit on the expanded tree is the engine's, tested there at its exact boundary, across wrappers and as terms arrive; the test kit's shards hold too few distinct words to reach it here.
 
 ## S3 request budget
 

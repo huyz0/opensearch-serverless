@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` parses and runs two queries it refused before (`crates/reader/src/dsl/queries/`):
+`oss-reader` parses and runs two queries it refused before (`crates/search/src/dsl/queries/`):
 
 - `wrapper` (`wrapper.rs`), ported from `WrapperQueryBuilder.fromXContent` and `doRewrite` at OpenSearch 3.10.0. Its `query` is base64 of a query; the reader decodes it and parses it in the wrapper's place, as OpenSearch's rewrite does, so the search runs the held query. Spring Data Elasticsearch sends its string queries this way. Before the held source is decoded, what it and its recording can take is reserved from the request body's pool through the parse's `Reserve` hook (`SearchSource::parse_reserving`, wired on `_search` in `crates/node/src/search_body.rs`) and given back once it is parsed; it is recorded within what is left of the request's recording limit (`Parser::remaining`) and at the depth the wrapper sits (`Recorder::nested`), so wrappers nested in wrappers never take more memory or stack than one body may. A parse with no hook (`_msearch`, templates, async search, the forwarded shard search) refuses a wrapper as not served there. The base64 is read as Jackson reads it: blanks between groups skipped, padding required.
 - `terms_set` (`terms_set.rs`), ported from `TermsSetQueryBuilder.fromXContent`, its setters and `doToQuery`: a covering query over the field's term queries, each document needing at least its own number of them, read from `minimum_should_match_field` (the field's first value, as `FieldValuesSource` reads it; a null there is Java's "unknown token [VALUE_NULL]") or computed by `minimum_should_match_script` with `params.num_terms` added.
@@ -26,7 +26,7 @@ Messages: every parse and build refusal is OpenSearch's (build failures are wrap
 
 ## Test plan
 
-AC-1 to AC-3 by `crates/reader/src/dsl/queries/wrapper_tests.rs` with a counting `Reserve`, and `tokens_tests.rs` for the depth and remaining counts (red before `wrapper` was dispatched: every case came back "the [wrapper] query is not supported"). AC-4 and AC-5 by `terms_set_tests.rs`'s parse and build tests, AC-6 by its search tests over an emulator-held index (`oss_testkit::index::Spec`), whose oracle counts each document's words.
+AC-1 to AC-3 by `crates/search/src/dsl/queries/wrapper_tests.rs` with a counting `Reserve`, and `tokens_tests.rs` for the depth and remaining counts (red before `wrapper` was dispatched: every case came back "the [wrapper] query is not supported"). AC-4 and AC-5 by `terms_set_tests.rs`'s parse and build tests, AC-6 by its search tests over an emulator-held index (`oss_testkit::index::Spec`), whose oracle counts each document's words.
 
 ## S3 request budget
 

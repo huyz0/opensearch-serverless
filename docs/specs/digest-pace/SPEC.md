@@ -22,8 +22,8 @@ Not changed on main: everything below the fleet size (the usual pace), the membe
 
 ## Test plan
 
-- AC-1: `crates/cluster/tests/leases/digest_pace.rs`.
-- AC-2: `crates/cluster/tests/leases/phase.rs`.
+- AC-1: `crates/cluster/tests/it/leases/digest_pace.rs`.
+- AC-2: `crates/cluster/tests/it/leases/phase.rs`.
 - AC-3: `crates/node/src/boot/renew_pace_tests.rs`.
 
 ## S3 request budget

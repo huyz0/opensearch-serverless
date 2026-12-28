@@ -6,7 +6,7 @@
 
 ## Change
 
-- `Control` (the cancel flag, `cancel_after`, `timeout`) moves to `oss-reader` (`crates/reader/src/stop.rs`); the node re-exports it, so its API is unchanged.
+- `Control` (the cancel flag, `cancel_after`, `timeout`) moves to `oss-reader` (`crates/search/src/stop.rs`); the node re-exports it, so its API is unchanged.
 - A shard's search enters an engine scope for the thread (`Control::enter_shard`): the scope carries the search's `cancel_after` and `timeout` as the time left at that moment, and the node's cancel reaches it through the control (`Control::cancel` cancels every scope entered). lucene-rust's collecting loops (scoring windows, aggregation collection, the HNSW walk) look at the scope between windows of documents and stop.
 - A `timeout` that passes inside a shard ends its collection and the shard answers what it had; the response says `timed_out: true`, on the coordinated and the one-shard path. A cancel or `cancel_after` inside a shard fails the shard, and the search fails whole with `task_cancelled_exception`, as it does between shards.
 - The window of documents between two looks is the persisted dynamic node setting `serverless.search.check_interval_docs`. 0 (the default) keeps the engine's windows: 4,096 documents, doubling to 1,048,576.
@@ -38,7 +38,7 @@ The setting above is the knob; a search that sets no limit pays nothing, so ther
 
 ## Measured
 
-Provisional: in-process emulator, 4 cores, release build, 1,000,000 documents in 4 segments, median of 15 runs, `crates/reader/tests/search_stop_bench.rs`.
+Provisional: in-process emulator, 4 cores, release build, 1,000,000 documents in 4 segments, median of 15 runs, `crates/reader/tests/it/search_stop_bench.rs`.
 
 | Search | No limit | N=0 (default) | N=64 | N=256 | N=1024 | N=4096 | N=16384 | N=65536 |
 |---|---|---|---|---|---|---|---|---|
@@ -63,4 +63,4 @@ Sixteen threads on four cores wait for a core after the cancel, which is most of
 
 ## Tests
 
-`crates/reader/src/{stop_tests,stop_shard_tests}.rs`, `crates/node/tests/it/search_limits.rs`, the lucene-rust tests named in PR 791, and the benchmark `crates/reader/tests/search_stop_bench.rs` (ignored; prints the tables).
+`crates/reader/src/{stop_tests,stop_shard_tests}.rs`, `crates/node/tests/it/search_limits.rs`, the lucene-rust tests named in PR 791, and the benchmark `crates/reader/tests/it/search_stop_bench.rs` (ignored; prints the tables).

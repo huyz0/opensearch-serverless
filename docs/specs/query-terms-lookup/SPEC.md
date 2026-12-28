@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads a `terms` query whose values come from another document (`crates/reader/src/dsl/queries/terms_lookup.rs`), ported from `TermsLookup`'s parser, the lookup branch of `TermsQueryBuilder.fromXContent`, `TermsQueryBuilder.fetch` for a lookup by `id`, and `XContentMapValues.extractRawValues` over the source its get filters to the path, at OpenSearch 3.10.0.
+`oss-reader` reads a `terms` query whose values come from another document (`crates/search/src/dsl/queries/terms_lookup.rs`), ported from `TermsLookup`'s parser, the lookup branch of `TermsQueryBuilder.fromXContent`, `TermsQueryBuilder.fetch` for a lookup by `id`, and `XContentMapValues.extractRawValues` over the source its get filters to the path, at OpenSearch 3.10.0.
 
 OpenSearch reads the document while the request is rewritten on the coordinating node, after the whole body is parsed and before any shard sees it. Here a body holding a lookup is parsed twice (`SearchSource::parse_hosted`): the first parse notes each lookup and refuses a malformed body before any document is read; the documents are read, each distinct lookup once, through the parse's host; the second parse takes their values in the same order, so every shard runs a plain `terms` query (and its 65,536-term limit). A body without a lookup is parsed once, as before.
 
@@ -26,7 +26,7 @@ Not in this change: a lookup by `query` (OpenSearch 3.x runs a search of the loo
 
 ## Test plan
 
-AC-1 to AC-4 by `crates/reader/src/dsl/queries/terms_lookup_tests.rs` with a document-holding `ParseHost` that counts its gets and charges (red before the lookup was wired into `terms`: 11 of 14 failed with "the [terms] lookup is not supported"). AC-5 by `crates/node/tests/terms_lookup.rs` on a real node over the emulator (red with the document source not installed: "the [terms] lookup here is not supported"), `crates/node/tests/it/search_terms_lookup.rs`, and `terms_lookups_read_the_installed_documents_unless_security_is_on` in `crates/node/src/search_tests.rs`.
+AC-1 to AC-4 by `crates/search/src/dsl/queries/terms_lookup_tests.rs` with a document-holding `ParseHost` that counts its gets and charges (red before the lookup was wired into `terms`: 11 of 14 failed with "the [terms] lookup is not supported"). AC-5 by `crates/node/tests/terms_lookup.rs` on a real node over the emulator (red with the document source not installed: "the [terms] lookup here is not supported"), `crates/node/tests/it/search_terms_lookup.rs`, and `terms_lookups_read_the_installed_documents_unless_security_is_on` in `crates/node/src/search_tests.rs`.
 
 ## S3 request budget
 

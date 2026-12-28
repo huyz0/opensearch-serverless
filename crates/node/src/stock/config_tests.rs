@@ -201,3 +201,29 @@ fn a_member_serving_ebs_with_a_copy_directory_runs_the_quorum_log_and_holds_copi
     assert_eq!(hybrid.zone.as_deref(), Some("az3"));
     assert!(hybrid.quorum_log.is_none() && hybrid.local_copy.is_none());
 }
+
+#[test]
+fn a_member_holding_stock_shards_keeps_them_under_its_local_copy_directory() {
+    let base = [
+        "serverless.node.transport_addr=10.0.0.5:9300",
+        "discovery.seed_hosts=java-1",
+        "serverless.node.stock_shards=true",
+    ];
+    let refused = read(&base).err().unwrap();
+    assert!(
+        refused.contains("serverless.node.local_copy_dir"),
+        "{refused}"
+    );
+    let mut named = base.to_vec();
+    named.push("serverless.node.local_copy_dir=/data/rust-1");
+    let config = read(&named).unwrap();
+    assert_eq!(
+        config.stock_dir.as_deref(),
+        Some(std::path::Path::new("/data/rust-1/stock"))
+    );
+    assert!(config.placement.holds_stock());
+    let refused = read(&[&base[..], &["serverless.node.stock_storage=ebs"]].concat())
+        .err()
+        .unwrap();
+    assert!(refused.contains("not served together"), "{refused}");
+}

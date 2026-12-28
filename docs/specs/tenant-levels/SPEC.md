@@ -24,7 +24,7 @@ Roadmap R13.4, the first piece: the policy of the shell's `Guardrails` (levels f
 
 ## Test plan
 
-`crates/blob/tests/guard.rs`, seen failing with the first-level wait halved, the level-down wait cut to 100 s and the longest wait times ten.
+`crates/blob/tests/it/guard.rs`, seen failing with the first-level wait halved, the level-down wait cut to 100 s and the longest wait times ten.
 
 ## S3 request budget
 

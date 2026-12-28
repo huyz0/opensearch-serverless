@@ -78,7 +78,7 @@ The alias mutation protocol that prepares members' `aliased_by` hints (`AliasMut
 ## Test plan
 
 - AC-1 and AC-2: `crates/format/tests/alias_records.rs` against `fixtures/aliases/`, written by the shell's own `AliasRecord` compiled against the OpenSearch 3.3.0 jars, and `crates/format/tests/records.rs`.
-- AC-3 and AC-4: `crates/meta/tests/descriptors/aliases.rs` and `lifecycle.rs` over the three backends, with exact meter counts.
+- AC-3 and AC-4: `crates/meta/tests/it/descriptors/aliases.rs` and `lifecycle.rs` over the three backends, with exact meter counts.
 
 ## S3 request budget
 

@@ -34,7 +34,7 @@ Ported from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serv
 
 - AC-1 to AC-4: `crates/format/tests/records.rs`, against the fixture and the Jackson recordings; seen failing against a planted escape of `/` and a planted field-order swap.
 - AC-5: unit tests in `crates/meta/src/names.rs`, one per rule, with messages compared to the Java's text.
-- AC-6, AC-7, AC-8: `crates/meta/tests/descriptors/`, one suite over the three backends, exact meter counts per backend; seen failing against a planted create that reads first and a planted delete that skips the marker.
+- AC-6, AC-7, AC-8: `crates/meta/tests/it/descriptors/`, one suite over the three backends, exact meter counts per backend; seen failing against a planted create that reads first and a planted delete that skips the marker.
 
 ## S3 request budget
 

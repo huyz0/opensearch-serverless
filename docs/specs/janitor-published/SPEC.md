@@ -28,7 +28,7 @@ Parity plan R8.4, third piece, invariants I-1 and the S3 rule (requests scale wi
 
 ## Test plan
 
-`crates/janitor/tests/published.rs` over the emulator with its meter, as the gc tests: manifests written with `encode_manifest`, blobs with `put`, one test for each criterion.
+`crates/janitor/tests/it/published.rs` over the emulator with its meter, as the gc tests: manifests written with `encode_manifest`, blobs with `put`, one test for each criterion.
 
 ## S3 request budget
 

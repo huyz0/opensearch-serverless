@@ -6,7 +6,7 @@ Parity task R10.4 (hit features), fifth part; invariant I-13 (REST matches OpenS
 
 ## Change
 
-`oss-reader` serves the search body's `highlight` of the unified highlighter, at OpenSearch 3.10.0 from `HighlightBuilder.fromXContent`, `HighlightPhase` and `UnifiedHighlighter` over the engine's port of the Lucene highlighters (`crates/reader/src/fetch/highlight_parse.rs` and `highlight.rs`, wired in `dsl/source.rs`, `search.rs` and `response.rs`; the dependency is `lucene-highlighter` at the revision of the other engine crates).
+`oss-reader` serves the search body's `highlight` of the unified highlighter, at OpenSearch 3.10.0 from `HighlightBuilder.fromXContent`, `HighlightPhase` and `UnifiedHighlighter` over the engine's port of the Lucene highlighters (`crates/search/src/fetch/highlight_parse.rs` and `highlight.rs`, wired in `dsl/source.rs`, `search.rs` and `response.rs`; the dependency is `lucene-highlighter` at the revision of the other engine crates).
 
 - Options, each on the highlight or on a field with the field's winning: `pre_tags` and `post_tags` (the first of each), `fragment_size`, `number_of_fragments`, `no_match_size`, `order` (`score` or `none`), `encoder` (`html` or `default`), `require_field_match`, `boundary_scanner` (`sentence` or `word`) and `type: unified`.
 - A field entry names a mapped text or keyword field, or a pattern of them. An unmapped name is skipped; a named field of another type is refused.

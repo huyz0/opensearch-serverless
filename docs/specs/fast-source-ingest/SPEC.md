@@ -31,7 +31,7 @@ Not changed: sequence numbers, versions, deletes, soft deletes, tombstones, the 
 
 ## Test plan
 
-AC-1, AC-2, AC-4: `crates/doc/tests/fast_differential.rs`, which runs both paths over the corpora above (seen failing against a plan that drops norms). AC-5: the same file counts compiles. AC-3, AC-8: the writer's segment fixture and replay tests. AC-6: `crates/doc/tests/fast_bench.rs`, an ignored release test. AC-7: the same loop through `Shard::index`, run by hand with the plan declining every source and again with it on (the comparison needs the plan switched off, so it is a recorded measurement). AC-9: the existing bulk budget tests.
+AC-1, AC-2, AC-4: `crates/doc/tests/it/fast_differential.rs`, which runs both paths over the corpora above (seen failing against a plan that drops norms). AC-5: the same file counts compiles. AC-3, AC-8: the writer's segment fixture and replay tests. AC-6: `crates/doc/tests/it/fast_bench.rs`, an ignored release test. AC-7: the same loop through `Shard::index`, run by hand with the plan declining every source and again with it on (the comparison needs the plan switched off, so it is a recorded measurement). AC-9: the existing bulk budget tests.
 
 ## S3 request budget
 

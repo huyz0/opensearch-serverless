@@ -26,7 +26,7 @@ Ported from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serv
 
 ## Test plan
 
-- AC-1 to AC-3, AC-5: `crates/meta/tests/descriptors/listing.rs` over the three backends, with exact meter counts. Seen failing against a planted page that does not resume from the last name read, and one that takes a name past its limit.
+- AC-1 to AC-3, AC-5: `crates/meta/tests/it/descriptors/listing.rs` over the three backends, with exact meter counts. Seen failing against a planted page that does not resume from the last name read, and one that takes a name past its limit.
 - AC-4: unit tests in `crates/meta/src/names.rs` and `listing.rs`.
 
 ## S3 request budget

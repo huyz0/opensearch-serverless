@@ -18,7 +18,7 @@ Refused (400, "[post_filter] with ... is not supported by this node yet"): `min_
 
 ## Test plan
 
-Reader unit tests in `crates/reader/src/search_tests.rs`; `crates/node/tests/it/search_hits.rs` end to end over `compat-term`. Seen failing with the filter not given to the collectors (hits and total were the plain search's). Expected bodies are derived from the equivalent filter query, not recorded from OpenSearch: provisional.
+Reader unit tests in `crates/search/src/search_tests.rs`; `crates/node/tests/it/search_hits.rs` end to end over `compat-term`. Seen failing with the filter not given to the collectors (hits and total were the plain search's). Expected bodies are derived from the equivalent filter query, not recorded from OpenSearch: provisional.
 
 ## S3 request budget
 

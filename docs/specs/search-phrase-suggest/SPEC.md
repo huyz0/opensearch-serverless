@@ -44,4 +44,4 @@ None: a refusal becomes an answer.
 
 ## Tests
 
-`crates/reader/src/dsl/suggest_phrase_tests.rs`, `crates/reader/src/suggest_phrase_tests.rs`, `crates/reader/src/suggest_all_tests.rs`, `crates/node/tests/it/phrase_suggest.rs`.
+`crates/search/src/dsl/suggest_phrase_tests.rs`, `crates/search/src/suggest_phrase_tests.rs`, `crates/reader/src/suggest_all_tests.rs`, `crates/node/tests/it/phrase_suggest.rs`.

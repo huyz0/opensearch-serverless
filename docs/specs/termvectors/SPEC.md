@@ -28,7 +28,7 @@ Stock compatibility for `GET|POST /{index}/_termvectors[/{id}]` (`client.termvec
 
 ## Test plan
 
-`crates/node/tests/termvectors_api.rs` (AC-1 to AC-6), `crates/node/tests/server/boot_security_dls.rs` and `boot_security_fls.rs` (AC-7); unit tests in `crates/doc/src/lucene/term_vectors.rs` (terms, positions and offsets of an inverted source) and `crates/reader/src/termvectors_api.rs` (field patterns).
+`crates/node/tests/termvectors_api.rs` (AC-1 to AC-6), `crates/node/tests/server/boot_security_dls.rs` and `boot_security_fls.rs` (AC-7); unit tests in `crates/doc/src/lucene/term_vectors.rs` (terms, positions and offsets of an inverted source) and `crates/search/src/termvectors_api.rs` (field patterns).
 
 ## S3 request budget
 

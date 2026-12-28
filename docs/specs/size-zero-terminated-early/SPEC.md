@@ -18,7 +18,7 @@ Not served, and recorded as such: a one-word `match` (stock counts it as a term 
 
 ## Test plan
 
-`a_size_zero_search_with_an_aggregation_is_terminated_early_as_stock_marks_it` (crates/reader/src/search_tests.rs); the breadth replay `an_assembled_node_answers_every_breadth_fixture_as_stock_opensearch_did` over a third fixture; the nested replay is the existing one.
+`a_size_zero_search_with_an_aggregation_is_terminated_early_as_stock_marks_it` (crates/search/src/search_tests.rs); the breadth replay `an_assembled_node_answers_every_breadth_fixture_as_stock_opensearch_did` over a third fixture; the nested replay is the existing one.
 
 ## S3 request budget
 

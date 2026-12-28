@@ -31,7 +31,7 @@ How it works. A hedged GET stages its range in memory (at most `MAX_HEDGE_BYTES`
 
 ## Test plan
 
-Each AC is a test in `crates/blob/tests/hedge_get.rs` (emulator holds decide which leg answers first), written and seen red before `HedgedGets` exists. AC-8 catches a leg thread that drops the scope; AC-9 a reservation leaked by the loser; AC-7 a path that allocates or spawns past a bound. AC-10 lives with the node (`crates/node`), AC-11 with the moved unit tests.
+Each AC is a test in `crates/blob/tests/it/hedge_get.rs` (emulator holds decide which leg answers first), written and seen red before `HedgedGets` exists. AC-8 catches a leg thread that drops the scope; AC-9 a reservation leaked by the loser; AC-7 a path that allocates or spawns past a bound. AC-10 lives with the node (`crates/node`), AC-11 with the moved unit tests.
 
 ## S3 request budget
 
