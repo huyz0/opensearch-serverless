@@ -2,7 +2,7 @@
 //! core `Settings` read them (docs/specs/cluster-config/SPEC.md, AC-1 and
 //! AC-2).
 
-mod common;
+use crate::common;
 
 use common::settings_fixture;
 use oss_format::{

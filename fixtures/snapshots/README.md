@@ -10,7 +10,7 @@ Written by `Gen.java` against the shell's own classes (`RepositoryDescriptor.toB
 | `record-with-global-state.json` | a record the shell wrote with a `global_state` member (ADR 0068), carried through opaquely |
 | `state-finished.bin`, `state-in-progress.bin` | the register value for each (marker, record, finished flag) |
 
-Tests: `crates/format/tests/snapshot_java_fixtures.rs`.
+Tests: `crates/format/tests/it/snapshot_java_fixtures.rs`.
 
 ## What a Rust take wrote
 

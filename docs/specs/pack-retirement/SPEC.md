@@ -31,7 +31,7 @@ Not changed: the judge, the reference sources.
 
 ## Test plan
 
-`crates/format/tests/pack_retired.rs` (AC-8), `crates/writer/tests/it/pack_retire.rs` over the emulator and its meter (AC-1 to AC-7), each written first and seen failing, with the planted violations named in each test.
+`crates/format/tests/it/pack_retired.rs` (AC-8), `crates/writer/tests/it/pack_retire.rs` over the emulator and its meter (AC-1 to AC-7), each written first and seen failing, with the planted violations named in each test.
 
 ## S3 request budget
 

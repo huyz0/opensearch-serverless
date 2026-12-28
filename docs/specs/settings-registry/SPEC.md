@@ -49,7 +49,7 @@ The settings REST endpoints, and refreshing `Live` from the register on a timer,
 
 ## Test plan
 
-`crates/types/tests/settings/` for the kinds, layers, registry and live settings; `crates/format/tests/cluster_settings.rs` for the source; `crates/node` for the registry. Each refusal is checked against the Java's message text.
+`crates/types/tests/settings/` for the kinds, layers, registry and live settings; `crates/format/tests/it/cluster_settings.rs` for the source; `crates/node` for the registry. Each refusal is checked against the Java's message text.
 
 ## S3 request budget
 

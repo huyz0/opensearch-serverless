@@ -7,7 +7,7 @@ CP=lucene-core-10.5.1.jar:jackson-core-3.2.3.jar:jackson-dataformat-smile-3.2.3.
 javac -cp $CP GenEnvelope.java && java -cp $CP:. GenEnvelope fixtures/snapshots/stock-envelope
 ```
 
-They are not blobs a stock node wrote; a recorded stock snapshot joins them (`fixtures/snapshots/stock/README.md`). Test: `crates/format/tests/stock_envelope.rs`.
+They are not blobs a stock node wrote; a recorded stock snapshot joins them (`fixtures/snapshots/stock/README.md`). Test: `crates/format/tests/it/stock_envelope.rs`.
 
 ## The writers' output, read by Lucene and the server
 

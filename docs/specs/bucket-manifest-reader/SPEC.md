@@ -25,7 +25,7 @@ Stricter than the Java, each refused as corrupt: a string past 1,024 characters,
 
 ## Tests
 
-`crates/format/tests/bucket_manifests.rs`. Manifests are built by a test-only encoder that follows the Java's `CompactManifestFormat.body` byte for byte, and by hand-written JSON in the shape of `BucketManifest.toBytes`; no Java process wrote them (the shell build is not available in this sandbox), which `VERIFIED.md` says.
+`crates/format/tests/it/bucket_manifests.rs`. Manifests are built by a test-only encoder that follows the Java's `CompactManifestFormat.body` byte for byte, and by hand-written JSON in the shape of `BucketManifest.toBytes`; no Java process wrote them (the shell build is not available in this sandbox), which `VERIFIED.md` says.
 
 ## S3 request budget
 

@@ -9,4 +9,4 @@ Emulator behind the in-process S3 front end, so request counts are exact. The te
 - AC-5: `at_most_four_nodes_are_retired_a_pass` (4, then 6 the next pass).
 - AC-6: `a_live_node_and_a_node_with_a_sidecar_are_not_retired`.
 - AC-7: `without_retirement_the_hidden_pack_stays` (no LIST made).
-- AC-8: `the_bytes_are_pinned` and `truncated_and_corrupt_records_are_refused` in crates/format/tests/pack_retired.rs.
+- AC-8: `the_bytes_are_pinned` and `truncated_and_corrupt_records_are_refused` in crates/format/tests/it/pack_retired.rs.

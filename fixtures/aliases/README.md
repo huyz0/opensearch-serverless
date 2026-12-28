@@ -1,6 +1,6 @@
 # Alias recordings
 
-Alias records read and written by the shell's own `AliasRecord`, from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/cluster/AliasRecord.java` at `3920dc36`, compiled unchanged against the OpenSearch 3.3.0 jars. `crates/format/tests/alias_records.rs` reads the same inputs in Rust and checks it gets the same record and bytes.
+Alias records read and written by the shell's own `AliasRecord`, from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/cluster/AliasRecord.java` at `3920dc36`, compiled unchanged against the OpenSearch 3.3.0 jars. `crates/format/tests/it/alias_records.rs` reads the same inputs in Rust and checks it gets the same record and bytes.
 
 The jars are those `fixtures/cluster-config/README.md` lists. They carry Jackson 2, which escapes a character outside the BMP as a surrogate pair where the shell's Jackson 3 writes it as UTF-8, so the cases hold none. `fixtures/jackson/every-character.json` pins the escaping against Jackson 3.
 

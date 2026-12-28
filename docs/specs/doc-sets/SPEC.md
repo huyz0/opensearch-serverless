@@ -39,7 +39,7 @@ The form a store had before its marker held entries (a bare counter), which a Ja
 
 ## Test plan
 
-- AC-1 and AC-2: `crates/format/tests/doc_sets.rs`. ⚠️ The Java marker there is the bytes `TemplateStore.writeMarker` produces by reading its source (compact `XContentBuilder` output, `TreeMap` order); it was not recorded from a running Java node, so a fixture from one is the open follow-up.
+- AC-1 and AC-2: `crates/format/tests/it/doc_sets.rs`. ⚠️ The Java marker there is the bytes `TemplateStore.writeMarker` produces by reading its source (compact `XContentBuilder` output, `TreeMap` order); it was not recorded from a running Java node, so a fixture from one is the open follow-up.
 - AC-3 to AC-6: `crates/meta/tests/it/descriptors/doc_sets.rs` over the emulator, S3 on loopback and the filesystem store. Conflicts are planted by the suite's `Quirky` store and a hook that plays the other writer.
 
 ## S3 request budget

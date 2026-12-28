@@ -4,7 +4,7 @@
 // ARITH: counts and generations here are small test constants.
 #![allow(clippy::arithmetic_side_effects)]
 
-mod common;
+use crate::common;
 
 use common::stripe_fixture;
 use oss_format::ChangeKind::{Changed, Deleted, PendingDelete};

@@ -32,7 +32,7 @@ Ported from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serv
 ## Test plan
 
 - AC-1 to AC-6: `crates/meta/tests/it/descriptors/` (new modules `probe.rs` and `sweep.rs`) over the three backends, with exact meter counts; a store wrapper that turns `delete_register` into a plain delete for the ignoring-store case. Seen failing against a planted sweep that skips the deadline check and a planted probe that skips its stale delete.
-- AC-7: `crates/format/tests/records.rs`.
+- AC-7: `crates/format/tests/it/records.rs`.
 
 ## S3 request budget
 

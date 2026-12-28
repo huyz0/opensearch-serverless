@@ -24,7 +24,7 @@ Stricter than the Java, each refused: more than `MAX_BUCKET_MEMBERS` (1,024) mem
 
 ## Tests
 
-`crates/format/tests/bucket_manifest_writer.rs`.
+`crates/format/tests/it/bucket_manifest_writer.rs`.
 
 ## S3 request budget
 

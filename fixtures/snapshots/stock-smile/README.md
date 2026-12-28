@@ -7,7 +7,7 @@ javac -cp jackson-core-3.2.3.jar:jackson-dataformat-smile-3.2.3.jar GenSmile.jav
 java  -cp jackson-core-3.2.3.jar:jackson-dataformat-smile-3.2.3.jar:. GenSmile fixtures/snapshots/stock-smile
 ```
 
-The cases cover every value type, long and unicode strings, binary of every tail length, shared names and strings (including past 31 and past 1,024 entries, where the table restarts) and long names. Test: `crates/format/tests/smile_fixtures.rs`. They are not documents a stock OpenSearch node wrote; a recorded stock snapshot joins them when the repository reader lands.
+The cases cover every value type, long and unicode strings, binary of every tail length, shared names and strings (including past 31 and past 1,024 entries, where the table restarts) and long names. Test: `crates/format/tests/it/smile_fixtures.rs`. They are not documents a stock OpenSearch node wrote; a recorded stock snapshot joins them when the repository reader lands.
 
 ## The encoder's output, read by Jackson
 

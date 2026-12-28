@@ -23,7 +23,7 @@ Differences from the Java, each stricter or lossy and said so: a string past 1,0
 
 ## Tests
 
-`crates/format/tests/bucket_manifest_compact_writer.rs`, with the encoder in `tests/bucket_support`, and unit tests in `compact_write.rs` for `locate`, `node_pack` and the body bound.
+`crates/format/tests/it/bucket_manifest_compact_writer.rs`, with the encoder in `tests/bucket_support`, and unit tests in `compact_write.rs` for `locate`, `node_pack` and the body bound.
 
 ## S3 request budget
 

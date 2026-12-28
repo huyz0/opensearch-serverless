@@ -50,7 +50,7 @@ Where it differs from the Java, on purpose: records are bounded; `begin`'s check
 
 ## Tests
 
-AC-1 to AC-3: `crates/format/tests/point_in_time.rs`. AC-4 to AC-10: `crates/meta/tests/it/descriptors/point_in_time.rs` over the emulator, S3 on loopback and the filesystem store, with request counts.
+AC-1 to AC-3: `crates/format/tests/it/point_in_time.rs`. AC-4 to AC-10: `crates/meta/tests/it/descriptors/point_in_time.rs` over the emulator, S3 on loopback and the filesystem store, with request counts.
 
 ## S3 request budget
 

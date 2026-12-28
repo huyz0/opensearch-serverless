@@ -1,6 +1,6 @@
 # Cluster-config recordings
 
-Cluster settings read and written by OpenSearch 3.3.0's own `Settings`. `ClusterSettings.java` copies `parse`, `toBytes` and the merge in `update` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/metadata/ClusterConfig.java` at `3920dc36`, without the register. `crates/format/tests/cluster_settings.rs` reads the same inputs in Rust and checks it gets the same settings.
+Cluster settings read and written by OpenSearch 3.3.0's own `Settings`. `ClusterSettings.java` copies `parse`, `toBytes` and the merge in `update` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/metadata/ClusterConfig.java` at `3920dc36`, without the register. `crates/format/tests/it/cluster_settings.rs` reads the same inputs in Rust and checks it gets the same settings.
 
 It needs these jars from Maven Central on the class path: `org.opensearch:opensearch`, `opensearch-common`, `opensearch-core` and `opensearch-x-content` 3.3.0; `jackson-core`, `jackson-dataformat-smile`, `-yaml` and `-cbor` 2.18.2; `snakeyaml` 2.3; `log4j-api` 2.24.3; `lucene-core` 10.3.1.
 

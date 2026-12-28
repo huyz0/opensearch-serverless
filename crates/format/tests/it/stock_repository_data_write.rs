@@ -4,7 +4,7 @@
 
 use oss_format::{StockNewIndex, StockNewSnapshot, StockRepositoryData};
 
-const RECORDED: &str = include_str!("../../../fixtures/snapshots/stock/repo/index-0");
+const RECORDED: &str = include_str!("../../../../fixtures/snapshots/stock/repo/index-0");
 
 fn new<'a>(name: &'a str, uuid: &'a str, indices: &'a [StockNewIndex<'a>]) -> StockNewSnapshot<'a> {
     StockNewSnapshot {
