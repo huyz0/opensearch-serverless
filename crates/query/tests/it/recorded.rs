@@ -6,8 +6,7 @@
 // which fails it as it should. The fixtures are a few small recorded files, read once.
 #![allow(clippy::arithmetic_side_effects, clippy::disallowed_methods)]
 
-#[path = "support/eval.rs"]
-mod eval;
+use crate::eval;
 
 use oss_query::{Format, Limits, Mapping, Statement, parse, plan, rows, write};
 use serde_json::{Value, json};

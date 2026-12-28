@@ -1,7 +1,7 @@
 //! docs/specs/ppl-bin: `bin <field> span=<n>` labels a number with its bucket as text.
 //! Provisional (hand-written); the rows are held by `recorded_ppl.rs`.
 
-mod common;
+use crate::common;
 
 use oss_query::{Limits, parse_ppl, plan};
 

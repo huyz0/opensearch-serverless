@@ -1,7 +1,7 @@
 //! docs/specs/ppl-percentile: `percentile(field, p)` in PPL `stats`. Provisional
 //! (hand-written); the rows are held by `recorded_ppl.rs`.
 
-mod common;
+use crate::common;
 
 use oss_query::{Limits, parse, parse_ppl, plan, rows};
 use serde_json::json;

@@ -1,7 +1,7 @@
 //! docs/specs/ppl-span: `stats ... by span(field, n)` buckets a number. Provisional
 //! (hand-written); the rows are held by `recorded_ppl.rs`.
 
-mod common;
+use crate::common;
 
 use oss_query::{Limits, parse_ppl, plan};
 use serde_json::{Value, json};

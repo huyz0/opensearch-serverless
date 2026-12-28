@@ -1,7 +1,7 @@
 //! AC-5, AC-9, AC-10: result rows and the three text formats (provisional:
 //! hand-written from the plugin's documented output).
 
-mod common;
+use crate::common;
 
 use common::mapping;
 use oss_query::{Format, Limits, Statement, parse, plan, rows, write};

@@ -10,8 +10,8 @@
 
 ## Acceptance criteria
 
-- AC-1: the four recorded statements give stock's rows and schema (`crates/query/tests/recorded_ppl.rs`, `ppl-flatten` off its `LATER` list).
-- AC-2: the lifted names resolve in a later `fields` and in `fields -`; a name that is also a mapped field keeps meaning the field (`crates/query/tests/ppl_flatten.rs`).
+- AC-1: the four recorded statements give stock's rows and schema (`crates/query/tests/it/recorded_ppl.rs`, `ppl-flatten` off its `LATER` list).
+- AC-2: the lifted names resolve in a later `fields` and in `fields -`; a name that is also a mapped field keeps meaning the field (`crates/query/tests/it/ppl_flatten.rs`).
 - AC-3: a non-object, a nested object, a wrong count of names, and a flattened name in `where` are a 400 and no search runs.
 
 ## S3 request budget

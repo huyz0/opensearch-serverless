@@ -16,8 +16,8 @@ A field is a mapped field; a name the mapping lacks is a 400, as in `fields`. Th
 
 ## Acceptance criteria
 
-- AC-1: the three recorded statements give stock's rows and schema (`crates/query/tests/recorded_ppl.rs`, no longer on its `LATER` list).
-- AC-2: the body is the plain select's apart from `_source` holding the filled fields, with no `script` key (`crates/query/tests/ppl_fillnull.rs`).
+- AC-1: the three recorded statements give stock's rows and schema (`crates/query/tests/it/recorded_ppl.rs`, no longer on its `LATER` list).
+- AC-2: the body is the plain select's apart from `_source` holding the filled fields, with no `script` key (`crates/query/tests/it/ppl_fillnull.rs`).
 - AC-3: a value the field already has is kept, a missing field and a null both take the fill, and the column keeps its mapped type.
 - AC-4: an unknown field, a value of the wrong kind, no field list, and a `fillnull` before `stats` or `dedup` are a 400 and no search runs.
 

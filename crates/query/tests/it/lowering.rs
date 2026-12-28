@@ -3,7 +3,7 @@
 //! translation, noise keys such as `boost` and `adjust_pure_negative` left out),
 //! and what cannot be pushed is refused.
 
-mod common;
+use crate::common;
 
 use common::lower;
 use serde_json::{Value, json};

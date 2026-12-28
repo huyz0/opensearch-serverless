@@ -1,7 +1,7 @@
 //! docs/specs/ppl-stats-where AC-6: `where` after `stats` with comparisons joined by `or`.
 //! Provisional (hand-written); the rows are held by `recorded_ppl.rs`.
 
-mod common;
+use crate::common;
 
 use oss_query::{Limits, parse_ppl, plan};
 use serde_json::{Value, json};

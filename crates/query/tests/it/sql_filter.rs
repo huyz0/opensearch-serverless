@@ -1,7 +1,7 @@
 //! docs/specs/sql-filter: a request's `filter` is ANDed to a statement that reads rows.
 //! Provisional (hand-written); that stock leaves an aggregate alone was read from 3.10.0.
 
-mod common;
+use crate::common;
 
 use oss_query::{Limits, Statement, parse, plan};
 use serde_json::{Value, json};
