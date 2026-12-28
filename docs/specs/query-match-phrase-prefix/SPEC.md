@@ -32,4 +32,4 @@ None: a refusal becomes an answer.
 
 ## Tests
 
-`crates/reader/src/dsl/queries/phrase_prefix_tests.rs` and `crates/node/tests/it/search_match_phrase_prefix.rs` through HTTP. No stock recording exists, so the expected parts are derived from the Java named above and are provisional.
+`crates/search/src/dsl/queries/phrase_prefix_tests.rs` and `crates/node/tests/it/search_match_phrase_prefix.rs` through HTTP. No stock recording exists, so the expected parts are derived from the Java named above and are provisional.

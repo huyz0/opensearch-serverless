@@ -445,6 +445,9 @@ impl World {
                 self.log.push(format!("{} r1 {mode:?} {name}", self.now));
                 self.modes.push((self.now, format!("{mode:?} {name}")));
             }
+            Effect::Halted { reason } => {
+                self.log.push(format!("{} r1 halted: {reason}", self.now));
+            }
         }
     }
 

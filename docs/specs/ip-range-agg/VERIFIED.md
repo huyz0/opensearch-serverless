@@ -1,6 +1,6 @@
 # Verified: ip_range aggregation
 
-- AC-1: `an_ip_range_counts_addresses_in_ranges_and_blocks` (`crates/node/tests/server/boot_ip_search.rs`) and `ranges_sort_by_bounds_and_are_keyed_by_them_or_their_block` (`crates/reader/src/aggs/bucket/ip_range_parse_tests.rs`)
+- AC-1: `an_ip_range_counts_addresses_in_ranges_and_blocks` (`crates/node/tests/server/boot_ip_search.rs`) and `ranges_sort_by_bounds_and_are_keyed_by_them_or_their_block` (`crates/search/src/aggs/bucket/ip_range_parse_tests.rs`)
 - AC-2: `an_ip_range_counts_addresses_in_ranges_and_blocks`
 - AC-3: `an_ip_range_counts_addresses_in_ranges_and_blocks`
 - AC-4: `bad_bodies_are_refused_with_the_javas_messages`

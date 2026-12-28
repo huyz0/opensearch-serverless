@@ -53,6 +53,26 @@ fn counts(cluster: &Cluster) -> Vec<u64> {
     S3Op::ALL.iter().map(|op| cluster.sent(*op)).collect()
 }
 
+/// The membership traffic: lease renewals, the members list and its digest.
+/// A node sends it a few times a second whatever the commit switches say, so
+/// how much of it lands in a timed window moves a count by a dozen requests
+/// between two runs of one mode.
+const MEMBERSHIP: &str = "cluster/members/";
+
+/// Every request but the membership traffic, by kind.
+fn commit_counts(cluster: &Cluster) -> Vec<u64> {
+    S3Op::ALL
+        .iter()
+        .map(|op| {
+            let membership = match op {
+                S3Op::Put => cluster.puts_under(MEMBERSHIP),
+                _ => cluster.sent_under(*op, MEMBERSHIP),
+            };
+            cluster.sent(*op) - membership
+        })
+        .collect()
+}
+
 fn minus(now: &[u64], before: &[u64]) -> Vec<u64> {
     now.iter().zip(before).map(|(a, b)| a - b).collect()
 }
@@ -174,7 +194,8 @@ fn keeps_documents(cluster: &Cluster, slot: usize) {
 }
 
 struct Measured {
-    /// Continuous writes to the hot indices, then 4 s idle.
+    /// Continuous writes to the hot indices, then 4 s idle, without the
+    /// membership traffic.
     steady: Vec<u64>,
     times: Vec<Duration>,
     /// The second node writing to every index after the first was killed.
@@ -245,7 +266,7 @@ fn measure(mode: Mode) -> Measured {
     }
     write_all(&cluster, 0, "1", false);
     std::thread::sleep(Duration::from_millis(3_500));
-    let start = counts(&cluster);
+    let start = commit_counts(&cluster);
     // Continuous writes without refresh: the background pass publishes them.
     let mut times: Vec<Duration> = std::thread::scope(|scope| {
         let cluster = &cluster;
@@ -274,7 +295,7 @@ fn measure(mode: Mode) -> Measured {
             .collect()
     });
     std::thread::sleep(Duration::from_secs(4));
-    let steady = minus(&counts(&cluster), &start);
+    let steady = minus(&commit_counts(&cluster), &start);
     times.sort();
     // The last document each index took was acknowledged and may be only in the log.
     write_all(&cluster, 0, "last", false);

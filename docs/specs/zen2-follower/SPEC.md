@@ -52,4 +52,4 @@ None at this slice: the crate is not wired into any node. The stock-mode thread 
 
 - **A state model that reads differently from the Java** shows here only through the `Applier`; slice A's fixtures hold that model to Java bytes.
 - **Behaviour the scripted manager does not exercise**: the scripted manager is written from the Java source, not run from it. A run against real 3.10.0 nodes (slice G's rig) is the check that remains; the wiring slice runs it.
-- **A term not persisted**: a restarted Rust follower starts at term 0 and is moved up by the first publication or follower check, which the Java accepts; a node holding a vote across a restart is a manager's concern.
+- **A term not persisted**: a restarted Rust follower starts at term 0 and is moved up by the first publication or follower check, which the Java accepts; a node holding a vote across a restart is a manager's concern. (Later: a cluster-manager-eligible member persists them through its `Applier`, spec `docs/specs/stock-manager`, slice 3b-i.)

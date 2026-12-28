@@ -37,4 +37,4 @@ None: a limit exists only when the request or a setting asks for one, and the de
 
 ## Tests
 
-`crates/reader/src/dsl/{source_tests,url_params}.rs`, `crates/node/src/search_stop_tests.rs` and `crates/node/tests/it/search_limits.rs`.
+`crates/search/src/dsl/{source_tests,url_params}.rs`, `crates/node/src/search_stop_tests.rs` and `crates/node/tests/it/search_limits.rs`.

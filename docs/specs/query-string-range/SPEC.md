@@ -26,7 +26,7 @@ A `range` query on a `text` or `keyword` field was refused ("a range query on th
 
 ## Test plan
 
-- `crates/reader/src/lucene_query_tests.rs`: the built query for each bound form and value kind.
+- `crates/search/src/lucene_query_tests.rs`: the built query for each bound form and value kind.
 - `crates/node/tests/string_range.rs`: end to end through the writer and a search.
 
 ## S3 request budget

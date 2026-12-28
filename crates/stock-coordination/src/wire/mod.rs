@@ -8,12 +8,14 @@
 mod checks;
 mod join;
 mod peers;
+mod prevote;
 mod publish;
 mod rejection;
 
 pub use checks::{FollowerCheckRequest, LeaderCheckRequest};
 pub use join::{Join, JoinRequest, StartJoinRequest};
 pub use peers::{PeersRequest, PeersResponse};
+pub use prevote::{PreVoteRequest, PreVoteResponse, node_text};
 pub use publish::{
     ApplyCommitRequest, Publication, PublishResponse, PublishWithJoinResponse, read_state_payload,
     write_state_payload,

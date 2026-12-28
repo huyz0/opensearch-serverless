@@ -22,7 +22,7 @@
 
 ## Test plan
 
-`crates/reader/src/dsl/slice_tests.rs` (AC-1 to AC-3), `crates/node/tests/it/scroll_slice.rs` (AC-4, AC-5).
+`crates/search/src/dsl/slice_tests.rs` (AC-1 to AC-3), `crates/node/tests/it/scroll_slice.rs` (AC-4, AC-5).
 
 ## S3 request budget
 

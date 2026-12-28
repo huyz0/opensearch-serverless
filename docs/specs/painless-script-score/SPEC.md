@@ -33,7 +33,7 @@
 
 ## Tests
 
-AC-1: `crates/node/src/boot/config/tests/switches.rs`, `painless_is_served_only_while_the_switch_is_on` in `crates/reader/src/dsl/queries/script_switch_tests.rs`, and `what_is_not_served_is_refused` in `crates/node/tests/it/function_score_script.rs` (switch off). AC-2 to AC-5: `crates/node/tests/script_score_painless.rs`, a process of its own because the switch is process-wide; AC-11 and AC-12: `crates/node/tests/script_terms_painless.rs`, for the same reason, and the reader's `script_keys` tests.
+AC-1: `crates/node/src/boot/config/tests/switches.rs`, `painless_is_served_only_while_the_switch_is_on` in `crates/search/src/dsl/queries/script_switch_tests.rs`, and `what_is_not_served_is_refused` in `crates/node/tests/it/function_score_script.rs` (switch off). AC-2 to AC-5: `crates/node/tests/script_score_painless.rs`, a process of its own because the switch is process-wide; AC-11 and AC-12: `crates/node/tests/script_terms_painless.rs`, for the same reason, and the reader's `script_keys` tests.
 
 ## S3 request budget
 

@@ -6,7 +6,7 @@
 
 A reader serves a published commit, so a write is searchable on it only after its writer publishes: a refresh interval at the soonest, and every publish costs PUTs ([request budgets](../request-budgets.md)). The writer holds every write it acknowledged and, since the tail work ([writer-tail-keep](../specs/writer-tail-keep/SPEC.md), [writer-tail-push](../specs/writer-tail-push/SPEC.md), [reader-tail-held](../specs/reader-tail-held/SPEC.md)), pushes it node to node to the readers subscribed to the shard. What is missing is how the reader makes those held writes searchable. The Java shell's `OverlayReadOnlyEngine` indexes them into a small in-memory index and searches it with the commit, hiding every commit document the overlay replaces or deletes.
 
-The Rust reader searches with `IndexSearcher::new(segments, norms)` over the segments `shard.reader.open_segments()` gives (`crates/reader/src/search.rs`); aggregations, top hits and fetch take the same segment list. `oss-reader` already depends on `lucene-index`, `lucene-store` and `lucene-codecs`.
+The Rust reader searches with `IndexSearcher::new(segments, norms)` over the segments `shard.reader.open_segments()` gives (`crates/search/src/search.rs`); aggregations, top hits and fetch take the same segment list. `oss-reader` already depends on `lucene-index`, `lucene-store` and `lucene-codecs`.
 
 Principles this must keep: no request on the push or search path (pushes are node to node); the one place the build reads the object store is bounded below, bounded memory ([ADR 0004](0004-bounded-memory-and-streaming.md)), idle shards free, and a reader never answers with a version older than its commit's.
 

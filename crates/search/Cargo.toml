@@ -1,0 +1,45 @@
+[package]
+name = "oss-search"
+description = "opensearch-serverless: the search half of a shard, whatever holds its files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+blake2 = "0.10"
+regex = { workspace = true }
+sha2 = "=0.11.1"
+self_cell = { workspace = true }
+smallvec = "1.16"
+oss-types = { workspace = true }
+oss-blob = { workspace = true }
+oss-doc = { workspace = true }
+oss-ext = { workspace = true }
+oss-rest = { workspace = true }
+lucene-store = { workspace = true }
+lucene-index = { workspace = true }
+lucene-search = { workspace = true }
+lucene-expressions = { workspace = true }
+lucene-painless = { workspace = true }
+lucene-analysis = { workspace = true }
+lucene-codecs = { workspace = true }
+lucene-util = { workspace = true }
+lucene-aggs = { workspace = true }
+lucene-highlighter = { workspace = true }
+lucene-queryparser = { workspace = true }
+lucene-engine = { workspace = true }
+lucene-ivf = { workspace = true }
+# The term suggester: `DirectSpellChecker` and its string distances.
+lucene-suggest = { workspace = true }
+h3o = { workspace = true }
+
+[dev-dependencies]
+oss-mem = { workspace = true }
+lucene-vector-quant = { workspace = true }
+oss-testkit = { workspace = true, features = ["index"] }
+
+[lints]
+workspace = true

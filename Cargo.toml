@@ -19,6 +19,7 @@ members = [
     "crates/edge",
     "crates/doc",
     "crates/reader",
+    "crates/search",
     "crates/writer",
     "crates/quorum-log",
     "crates/state",
@@ -107,6 +108,7 @@ bcrypt = { version = "=0.17.1", default-features = false, features = ["std"] }
 # Signature checks of JSON Web Tokens (ADR 0090): already in the build through rustls.
 ring = "=0.17.14"
 oss-reader = { path = "crates/reader" }
+oss-search = { path = "crates/search" }
 oss-writer = { path = "crates/writer" }
 oss-janitor = { path = "crates/janitor" }
 oss-coordinator = { path = "crates/coordinator" }

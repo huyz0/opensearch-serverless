@@ -110,6 +110,11 @@ pub struct ToyApplier {
     pub pending_validations: u32,
     /// When set, the join validators refuse with this message.
     pub refuse_validation: Option<String>,
+    /// Every durable write asked for, in order: `term 3`, `pending 2/1`,
+    /// `commit 2/1`.
+    pub stored: Vec<String>,
+    /// When set, every durable write fails with this message.
+    pub fail_store: Option<String>,
 }
 
 impl ToyApplier {
@@ -137,7 +142,34 @@ impl ToyApplier {
     }
 }
 
+impl ToyApplier {
+    fn store(&mut self, what: String) -> Result<(), Rejection> {
+        if let Some(message) = &self.fail_store {
+            return Err(Rejection {
+                kind: RejectionKind::IllegalState,
+                message: message.clone(),
+            });
+        }
+        self.stored.push(what);
+        Ok(())
+    }
+}
+
 impl Applier for ToyApplier {
+    fn store_term(&mut self, term: i64) -> Result<(), Rejection> {
+        self.store(format!("term {term}"))
+    }
+
+    fn store_pending(&mut self) -> Result<(), Rejection> {
+        let pending = self.pending.as_ref().expect("a pending state is stored");
+        let what = format!("pending {}/{}", pending.term, pending.version);
+        self.store(what)
+    }
+
+    fn store_commit(&mut self, term: i64, version: i64) -> Result<(), Rejection> {
+        self.store(format!("commit {term}/{version}"))
+    }
+
     fn read(&mut self, publication: &Publication) -> Result<StateSummary, Rejection> {
         let unreadable = |err: WireError| Rejection {
             kind: RejectionKind::IllegalArgument,

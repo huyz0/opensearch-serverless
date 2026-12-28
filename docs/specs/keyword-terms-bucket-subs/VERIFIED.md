@@ -2,7 +2,7 @@
 
 Recorded on 2026-12-03.
 
-- AC-1: `a_histogram_under_a_keyword_terms_counts_each_kept_terms_documents`, `a_range_filters_and_numeric_terms_under_a_keyword_terms_are_each_terms` (`crates/reader/src/aggs/bucket/keyword_two_pass_tests.rs`)
+- AC-1: `a_histogram_under_a_keyword_terms_counts_each_kept_terms_documents`, `a_range_filters_and_numeric_terms_under_a_keyword_terms_are_each_terms` (`crates/search/src/aggs/bucket/keyword_two_pass_tests.rs`)
 - AC-2: `a_field_with_no_more_terms_than_the_shard_size_gives_the_same_buckets_in_one_pass` (`keyword_two_pass_tests.rs`)
 - AC-3: `an_order_by_a_metric_keeps_the_best_terms_and_their_histograms` (`keyword_two_pass_tests.rs`)
 - AC-4: `include_missing_and_zero_count_terms_keep_their_buckets_and_counts` (`keyword_two_pass_tests.rs`)

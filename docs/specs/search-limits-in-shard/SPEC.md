@@ -6,7 +6,7 @@
 
 ## Change
 
-- `Control` (the cancel flag, `cancel_after`, `timeout`) moves to `oss-reader` (`crates/reader/src/stop.rs`); the node re-exports it, so its API is unchanged.
+- `Control` (the cancel flag, `cancel_after`, `timeout`) moves to `oss-reader` (`crates/search/src/stop.rs`); the node re-exports it, so its API is unchanged.
 - A shard's search enters an engine scope for the thread (`Control::enter_shard`): the scope carries the search's `cancel_after` and `timeout` as the time left at that moment, and the node's cancel reaches it through the control (`Control::cancel` cancels every scope entered). lucene-rust's collecting loops (scoring windows, aggregation collection, the HNSW walk) look at the scope between windows of documents and stop.
 - A `timeout` that passes inside a shard ends its collection and the shard answers what it had; the response says `timed_out: true`, on the coordinated and the one-shard path. A cancel or `cancel_after` inside a shard fails the shard, and the search fails whole with `task_cancelled_exception`, as it does between shards.
 - The window of documents between two looks is the persisted dynamic node setting `serverless.search.check_interval_docs`. 0 (the default) keeps the engine's windows: 4,096 documents, doubling to 1,048,576.

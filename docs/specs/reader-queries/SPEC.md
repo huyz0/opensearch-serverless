@@ -6,7 +6,7 @@ Parity task R10.1 (search breadth), first part; invariant I-13 (REST matches Ope
 
 ## Change
 
-`oss-reader` parses and runs `terms`, `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`, `constant_score`, `dis_max` and `match_none`, ported from their builders' `fromXContent` and `doToQuery` and the field types' query factories at OpenSearch 3.10.0 (`crates/reader/src/dsl/queries/`). They nest inside `bool` and each other like the first subset's queries.
+`oss-reader` parses and runs `terms`, `prefix`, `wildcard`, `regexp`, `fuzzy`, `exists`, `ids`, `constant_score`, `dis_max` and `match_none`, ported from their builders' `fromXContent` and `doToQuery` and the field types' query factories at OpenSearch 3.10.0 (`crates/search/src/dsl/queries/`). They nest inside `bool` and each other like the first subset's queries.
 
 Not in this change: `terms` lookups and `value_type: bitmap`, `case_insensitive: true`, a `rewrite` other than the default, `regexp` flags other than `ALL`, `_name` (all refused as not served yet); the full-text queries (`match_phrase`, `multi_match`, `query_string`) and the hit features come in later changes. A keyword's index-or-doc-values query is searched by its index alone, which matches the same documents.
 

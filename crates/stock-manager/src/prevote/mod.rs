@@ -7,15 +7,12 @@
 //! host's to feed to its `updateMaxTermSeen`. The node health refusal is
 //! the host's too: it answers before asking the answerer.
 
-mod wire;
-
-pub use wire::{PreVoteRequest, PreVoteResponse};
+pub use oss_stock_coordination::wire::{PreVoteRequest, PreVoteResponse, node_text};
 
 use oss_stock_cluster_state::{ClusterState, Set};
 use oss_stock_coordination::wire::{Join, Rejection};
-use std::net::IpAddr;
 
-use oss_transport::node::{DiscoveryNode, TransportAddress};
+use oss_transport::node::DiscoveryNode;
 
 use crate::state::{term_of, version_or_metadata_version};
 use crate::strategy::{ElectionStrategy, LocalTerms, is_election_quorum};
@@ -63,54 +60,6 @@ impl PreVoteAnswerer {
             }
             _ => Ok(self.response),
         }
-    }
-}
-
-/// `DiscoveryNode.toString`. Attributes print in the node's order, those
-/// under a remote-store prefix left out as the Java does; the Java prints
-/// its hash map's order, the same for one attribute.
-pub fn node_text(node: &DiscoveryNode) -> String {
-    let mut text = String::new();
-    if !node.name.is_empty() {
-        text.push_str(&format!("{{{}}}", node.name));
-    }
-    text.push_str(&format!(
-        "{{{}}}{{{}}}{{{}}}{{{}}}",
-        node.id,
-        node.ephemeral_id,
-        node.host_name,
-        address_text(&node.address)
-    ));
-    if let Some(stream) = &node.stream_address {
-        text.push_str(&format!("{{{}}}", address_text(stream)));
-    }
-    if !node.roles.is_empty() {
-        // ALLOC: one string per role of one node.
-        let mut roles: Vec<&str> = node.roles.iter().map(|r| r.abbreviation.as_str()).collect();
-        roles.sort_unstable();
-        text.push_str(&format!("{{{}}}", roles.concat()));
-    }
-    if !node.attributes.is_empty() {
-        // ALLOC: one string per attribute of one node, for a message.
-        let pairs: Vec<String> = node
-            .attributes
-            .iter()
-            .filter(|(k, _)| !REMOTE_STORE_PREFIXES.iter().any(|p| k.starts_with(p)))
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
-        text.push_str(&format!("{{{}}}", pairs.join(", ")));
-    }
-    text
-}
-
-/// `RemoteStoreNodeAttribute.REMOTE_STORE_NODE_ATTRIBUTE_KEY_PREFIX`.
-const REMOTE_STORE_PREFIXES: [&str; 2] = ["remote_store", "remote_publication"];
-
-/// `TransportAddress.toString`: `NetworkAddress.format` of the IP and port.
-fn address_text(address: &TransportAddress) -> String {
-    match address.ip {
-        IpAddr::V4(ip) => format!("{ip}:{}", address.port),
-        IpAddr::V6(ip) => format!("[{ip}]:{}", address.port),
     }
 }
 

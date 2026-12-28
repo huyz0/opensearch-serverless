@@ -20,7 +20,7 @@ The `sampler` aggregation, which was refused as not supported: sub-aggregations 
 
 ## Test plan
 
-`crates/reader/src/aggs/bucket/sampler_tests.rs`, on a real index of four segments.
+`crates/search/src/aggs/bucket/sampler_tests.rs`, on a real index of four segments.
 
 ## S3 request budget
 

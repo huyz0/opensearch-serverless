@@ -26,7 +26,7 @@ After a top-level aggregation renders, the pipelines beneath it run over the ren
 
 ## Test plan
 
-`crates/reader/src/aggs/pipeline/nested_tests.rs` (AC-1 to AC-4, AC-6, AC-7), `crates/node/tests/it/search_pipelines.rs` (AC-5).
+`crates/search/src/aggs/pipeline/nested_tests.rs` (AC-1 to AC-4, AC-6, AC-7), `crates/node/tests/it/search_pipelines.rs` (AC-5).
 
 ## S3 request budget
 

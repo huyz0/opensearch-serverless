@@ -10,7 +10,7 @@ Four parts land in the order A, B, D, C, one PR each. The order matters. A reade
 
 ### A. The `QueryAnalyzer` port
 
-It lives in `crates/reader/src/percolate_analyze/` and is pure code; nothing is wired to it yet. It is ported from `QueryAnalyzer` (modules/percolator) at 3.10.0.
+It lives in `crates/search/src/percolate_analyze/` and is pure code; nothing is wired to it yet. It is ported from `QueryAnalyzer` (modules/percolator) at 3.10.0.
 
 The walk runs over the reader's built `Clause` the way Lucene's `visit` walks the matching Java query, and Java's `ResultBuilder` receives what it reports.
 
@@ -39,7 +39,7 @@ The walk runs over the reader's built `Clause` the way Lucene's `visit` walks th
 
 ### B. The candidate query on the reader
 
-This is in `crates/reader/src/percolate.rs`. It is sound over today's data, where every stored query is `failed`.
+This is in `crates/search/src/percolate.rs`. It is sound over today's data, where every stored query is `failed`.
 
 - **The terms.** After the in-memory segment is built, its terms are walked as `field\0term`, over every field (nested documents included), in `TermsEnum` order. They are streamed into one reused key buffer, never listed.
 - **The candidates, per segment of the percolator index,** are what Java's candidate query matches. That query is a `CoveringQuery` with one `TermQuery` per document term on `<field>.extracted_terms`, whose minimum is the numeric doc value `<field>.minimum_should_match_field`, ORed with `extraction_result:failed`:
@@ -107,8 +107,8 @@ The checks run at index time and when a stored query is verified.
 ## Test plan
 
 - Tests by part:
-  - A: `crates/reader/src/percolate_analyze/tests*.rs`.
-  - B: `crates/reader/src/percolate_candidates_tests.rs`, `percolate_duel_tests.rs` and, with part C, `crates/node/tests/percolate.rs`.
+  - A: `crates/search/src/percolate_analyze/tests*.rs`.
+  - B: `crates/search/src/percolate_candidates_tests.rs`, `percolate_duel_tests.rs` and, with part C, `crates/node/tests/percolate.rs`.
   - C: `crates/doc/tests/it/percolator.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/src/writer/percolator_check_tests.rs`.
   - D: `percolator_check_tests.rs` and `crates/node/tests/percolator.rs`.
 - Each test fails first. Planted faults:

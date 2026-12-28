@@ -29,4 +29,4 @@ None: a refusal becomes an answer.
 
 ## Tests
 
-`crates/reader/src/dsl/queries/case_insensitive_tests.rs`, `parse_tests.rs` and `crates/node/tests/it/search_case_insensitive.rs`. No stock recording exists, so the expected parts are derived from the Java named above and are provisional; the error text of an unparseable pattern follows the engine, not a recording.
+`crates/search/src/dsl/queries/case_insensitive_tests.rs`, `parse_tests.rs` and `crates/node/tests/it/search_case_insensitive.rs`. No stock recording exists, so the expected parts are derived from the Java named above and are provisional; the error text of an unparseable pattern follows the engine, not a recording.

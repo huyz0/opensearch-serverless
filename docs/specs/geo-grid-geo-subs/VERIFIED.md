@@ -2,7 +2,7 @@
 
 Recorded on 2026-12-03.
 
-- AC-1: `each_cell_answers_the_centroid_and_bounds_of_its_points` (`crates/reader/src/aggs/bucket/geo_grid_subs_tests.rs`)
+- AC-1: `each_cell_answers_the_centroid_and_bounds_of_its_points` (`crates/search/src/aggs/bucket/geo_grid_subs_tests.rs`)
 - AC-2: `each_cell_reserves_a_geo_state` (`geo_grid_subs_tests.rs`)
 - AC-3: `a_grids_cells_answer_their_centroids_over_three_shards` (`crates/node/tests/geo_aggs.rs`)
 

@@ -23,7 +23,7 @@ A mapping with a percolator field is accepted only where `ParseOptions::percolat
 
 `oss-node` implements the analyzer for the writer (`crates/node/src/writer/percolator_check.rs`), in a build that includes the reader. The query is parsed as a search body's `query` and built against the index mapping with the reader's query builder. The reader's form of the mapping is kept between documents of one shard. A field an extension analyses is read with the index's pins, its text as no tokens: the check keeps only whether the query builds, and the reader verifies the query with the field's own module.
 
-The reader serves the `percolate` query (`crates/reader/src/dsl/queries/percolate.rs`, `crates/reader/src/percolate.rs`), ported from `PercolateQueryBuilder` and `PercolateQuery` at 3.10.0:
+The reader serves the `percolate` query (`crates/search/src/dsl/queries/percolate.rs`, `crates/search/src/percolate.rs`), ported from `PercolateQueryBuilder` and `PercolateQuery` at 3.10.0:
 
 - The body takes `field`, one of `document` or `documents` (an array of objects, or one object as `ObjectParser.parseArray` takes it), `name`, `boost` and `_name`, with `ConstructingObjectParser`'s messages. `index`, `id`, `routing`, `preference` and `version` (percolating an indexed document) are served by slice 4 ([query-percolate-indexed](../query-percolate-indexed/SPEC.md)).
 - `doToQuery`'s checks: `no document to percolate` for an empty `documents`, then `field [<f>] does not exist`, and `expected field [<f>] to be of type [percolator], but is of type [<t>]`.
@@ -47,7 +47,7 @@ The reader serves the `percolate` query (`crates/reader/src/dsl/queries/percolat
 
 ## Test plan
 
-- AC-3 is covered by `crates/reader/src/dsl/queries/percolate_tests.rs`, and AC-4 and AC-5 by `crates/node/tests/percolate.rs` over a real writer and reader. `crates/reader/src/percolate_tests.rs` covers the reservation. Planted faults turned the tests red: leaving nested documents in the match, scoring every match 1, skipping the prefetch (11 ranged reads for 400 stored queries, against 1), dropping the `no document to percolate` or `_explain` refusal, and counting a byte instead of 72 a document.
+- AC-3 is covered by `crates/search/src/dsl/queries/percolate_tests.rs`, and AC-4 and AC-5 by `crates/node/tests/percolate.rs` over a real writer and reader. `crates/search/src/percolate_tests.rs` covers the reservation. Planted faults turned the tests red: leaving nested documents in the match, scoring every match 1, skipping the prefetch (11 ranged reads for 400 stored queries, against 1), dropping the `no document to percolate` or `_explain` refusal, and counting a byte instead of 72 a document.
 - AC-1 and AC-2 are covered by `crates/doc/tests/it/percolator.rs`, `crates/node/src/writer/percolator_check_tests.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/tests/percolator.rs`.
 - Each test was red before its code, with the field type refused as unsupported. Planted faults turned them red again:
   - skipping the analyzer;

@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds the deprecated `common` query (`crates/reader/src/dsl/queries/common.rs`), ported from `CommonTermsQueryBuilder` at OpenSearch 3.10.0 over the engine's `CommonTermsQuery` (lucene-rust #685), which the searcher rewrites against the shard's document frequencies. It was refused as not supported.
+`oss-reader` reads and builds the deprecated `common` query (`crates/search/src/dsl/queries/common.rs`), ported from `CommonTermsQueryBuilder` at OpenSearch 3.10.0 over the engine's `CommonTermsQuery` (lucene-rust #685), which the searcher rewrites against the shard's document frequencies. It was refused as not supported.
 
 ## Acceptance criteria
 
@@ -16,7 +16,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Test plan
 
-AC-1, AC-2 and AC-3 by `crates/reader/src/dsl/queries/common_tests.rs`, AC-3 on a three-segment shard on the emulator against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the query was dispatched: all 5 tests failed.
+AC-1, AC-2 and AC-3 by `crates/search/src/dsl/queries/common_tests.rs`, AC-3 on a three-segment shard on the emulator against the documents' words computed independently (`oss_testkit::index::doc_words`). Red before the query was dispatched: all 5 tests failed.
 
 ## S3 request budget
 

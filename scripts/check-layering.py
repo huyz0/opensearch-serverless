@@ -54,6 +54,7 @@ LAYERS = {
     "oss-doc": (2, "core"),
     "oss-ml": (3, "core"),
     "oss-shard-engine": (3, "core"),
+    "oss-search": (3, "core"),
     "oss-format": (1, "serverless"),
     "oss-meta": (2, "serverless"),
     "oss-cluster": (2, "serverless"),
