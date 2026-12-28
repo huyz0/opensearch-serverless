@@ -167,8 +167,8 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           # A missed mutant is a gap to close, not a broken build: it is
-          # listed in the "nightly: mutants" issue and the lane stays green
-          # (Huy, 28 Dec). A tree that does not build, a failing baseline
+          # listed in the "nightly: mutants" issue and the lane stays green.
+          # A tree that does not build, a failing baseline
           # (exit 4) or any other failure still fails the lane.
           if [ "$rc" -eq 2 ] || { [ "$rc" -eq 124 ] && [ -s mutants.out/missed.txt ]; }; then
             echo "::warning::mutants: slice $slice missed $(grep -c . mutants.out/missed.txt) mutants; listed in the nightly: mutants issue"
