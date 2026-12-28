@@ -2,7 +2,7 @@
 //! field an index pins an analyzer for; the complete path takes it, with the
 //! module.
 
-mod fast_common;
+use crate::fast_common;
 
 use std::sync::Arc;
 

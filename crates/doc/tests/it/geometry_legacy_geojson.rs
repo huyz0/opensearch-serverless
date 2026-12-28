@@ -4,7 +4,7 @@
 //! it. Expectations are read off those files; the builders need JTS and
 //! spatial4j, which cannot be fetched to run them.
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::legacy;
 

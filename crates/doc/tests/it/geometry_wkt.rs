@@ -3,13 +3,13 @@
 //! `fixtures/geometry/wkt.tsv` was written by the Java itself
 //! (`fixtures/geometry/WktFixtures.java` over `libs/geo`), never by this code.
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::dump;
 use oss_doc::geometry::{self, Options};
 use oss_doc::mapping::json::Json;
 
-const FIXTURES: &str = include_str!("fixtures/geometry/wkt.tsv");
+const FIXTURES: &str = include_str!("../fixtures/geometry/wkt.tsv");
 
 fn unescape(s: &str) -> String {
     s.replace("\\n", "\n")

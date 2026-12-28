@@ -6,7 +6,7 @@
 
 use oss_doc::mapping::java_parse_double;
 
-const FIXTURES: &str = include_str!("fixtures/numbers/hex-doubles.tsv");
+const FIXTURES: &str = include_str!("../fixtures/numbers/hex-doubles.tsv");
 
 #[test]
 fn hexadecimal_doubles_parse_as_the_java_parses_them() {

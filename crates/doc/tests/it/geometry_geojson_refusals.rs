@@ -3,7 +3,7 @@
 //! `ObjectParser.java` and `ConstructingObjectParser.java` as
 //! `geometry_geojson.rs`'s expectations are.
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::{BUILD, DEFAULT, check};
 

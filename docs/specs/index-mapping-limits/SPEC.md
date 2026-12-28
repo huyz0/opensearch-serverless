@@ -25,7 +25,7 @@ No switch: an unset setting gives the old limits exactly.
 
 ## Test plan
 
-`crates/doc/tests/limits.rs`, `crates/doc/src/mapping/limits.rs` (unit), `crates/node/tests/server/index_route/create_settings.rs`, `mapping_put.rs` and `crates/node/tests/server/settings_route.rs`.
+`crates/doc/tests/it/limits.rs`, `crates/doc/src/mapping/limits.rs` (unit), `crates/node/tests/server/index_route/create_settings.rs`, `mapping_put.rs` and `crates/node/tests/server/settings_route.rs`.
 
 ## S3 request budget
 

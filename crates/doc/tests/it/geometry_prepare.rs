@@ -6,13 +6,13 @@
 //! messages. Every expected line in `fixtures/geometry/prepare.tsv` was
 //! written by the Java itself (`fixtures/geometry/PrepareFixtures.java`).
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::dump;
 use oss_doc::geometry::{self, Options};
 use oss_doc::mapping::json::Json;
 
-const FIXTURES: &str = include_str!("fixtures/geometry/prepare.tsv");
+const FIXTURES: &str = include_str!("../fixtures/geometry/prepare.tsv");
 
 #[test]
 fn geometries_are_prepared_as_the_java_prepares_them() {

@@ -3,7 +3,7 @@
 // ARITH: test sizes are small; an overflow panics the test, which fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-mod fast_common;
+use crate::fast_common;
 
 use fast_common::*;
 use lucene_store::ByteBuffersDirectory;

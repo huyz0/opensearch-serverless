@@ -8,7 +8,7 @@ use lucene_util::geo::{Line as LuceneLine, Polygon as LucenePolygon};
 use oss_doc::geometry::{self, Geometry, Line, Options, Polygon};
 use oss_doc::mapping::json::Json;
 
-const FIXTURES: &str = include_str!("fixtures/geometry/prepare.tsv");
+const FIXTURES: &str = include_str!("../fixtures/geometry/prepare.tsv");
 
 const OPTIONS: Options = Options {
     right_orientation: true,

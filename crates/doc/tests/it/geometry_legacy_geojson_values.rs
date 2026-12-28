@@ -2,7 +2,7 @@
 //! values, for what no JSON text this node accepts can say: a repeated key,
 //! and nesting deeper than the JSON reader allows.
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::legacy_value;
 use oss_doc::mapping::json::Json;

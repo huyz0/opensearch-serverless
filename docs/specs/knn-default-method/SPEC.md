@@ -24,7 +24,7 @@ Stock-client compatibility sweep, gap K-1 (high impact): `{"type":"knn_vector","
 
 ## Test plan
 
-`crates/doc/tests/knn_mapping.rs` (AC-1), `crates/doc/tests/knn_graph_spec.rs` (AC-3) and `crates/node/tests/server/boot_knn_default_method.rs` (AC-2, observed red without the space fix: it ranked by L2).
+`crates/doc/tests/it/knn_mapping.rs` (AC-1), `crates/doc/tests/it/knn_graph_spec.rs` (AC-3) and `crates/node/tests/server/boot_knn_default_method.rs` (AC-2, observed red without the space fix: it ranked by L2).
 
 ## S3 request budget
 

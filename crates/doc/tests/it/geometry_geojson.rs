@@ -5,7 +5,7 @@
 //! each names the Java line it follows. Java prefixes an
 //! `XContentParseException` with the token's location, which these leave out.
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::{BUILD, COERCE, COORDS, DEFAULT, check};
 use oss_doc::geometry::Options;

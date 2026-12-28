@@ -3,7 +3,7 @@
 //! builds it. Expectations are read off `GeoWKTParser.java` and the
 //! builders; the tokenizer is checked against the JDK's own by a unit test.
 
-mod geometry_common;
+use crate::geometry_common;
 
 use geometry_common::legacy_wkt;
 
