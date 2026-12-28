@@ -1758,3 +1758,8 @@ src/stock/stock_shards/slot.rs	new		one stock copy's local directory and the eng
 src/stock/stock_shards/split.rs	new		sends each copy to the engine of its index's kind: marked indices to the serverless engines, the rest to the stock one
 src/stock/stock_shards/target_actions.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	the recovery target actions a primary sends a stock replica recovering here
 src/stock/stock_shards/tests.rs	new		tests of stock primaries on the local disk and of the split
+src/stock/shard_actions/replicate.rs	new		the hook a primary's shard bulk is sent to its copies through
+src/stock/stock_shards/peers.rs	new		the calls a stock shard makes to other nodes
+src/stock/stock_shards/primary_group.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	a stock primary's replication group over the applied state's in-sync ids and routing
+src/stock/stock_shards/primary_writes.rs	port	server/src/main/java/org/opensearch/action/support/replication/ReplicationOperation.java@b9f09249	a stock primary sending its bulks to its copies, failing a copy that fails the phase
+src/stock/stock_shards/primary_writes_tests.rs	new		tests of a stock primary sending its bulks to its replicas
