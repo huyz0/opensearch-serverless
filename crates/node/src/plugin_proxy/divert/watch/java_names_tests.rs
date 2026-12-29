@@ -21,21 +21,21 @@ fn every_index_with_a_uuid_and_a_creation_time_is_read() {
                 uuid: "U1".to_owned(),
                 created_millis: 1_700_000_000_000,
                 hybrid: true,
-                releasing: false,
+                mark: None,
             },
             JavaIndex {
                 name: "moving".to_owned(),
                 uuid: "U2".to_owned(),
                 created_millis: 1_700_000_000_001,
                 hybrid: true,
-                releasing: true,
+                mark: Some("U2:r1".to_owned()),
             },
             JavaIndex {
                 name: "plain".to_owned(),
                 uuid: "U3".to_owned(),
                 created_millis: 5,
                 hybrid: false,
-                releasing: false,
+                mark: None,
             },
         ]
     );

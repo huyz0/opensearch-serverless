@@ -30,8 +30,15 @@ pub(crate) struct JavaIndex {
     pub created_millis: i64,
     /// Whether it carries the hybrid marker set to `true`.
     pub hybrid: bool,
+    /// The release mark it carries, `<uuid>:<release id>`, when not empty.
+    pub mark: Option<String>,
+}
+
+impl JavaIndex {
     /// Whether a release marks it.
-    pub releasing: bool,
+    pub(crate) fn releasing(&self) -> bool {
+        self.mark.is_some()
+    }
 }
 
 /// The indices the stock cluster at `origin` holds, hidden and closed
@@ -116,7 +123,9 @@ pub(crate) fn read(body: &[u8]) -> Result<Vec<JavaIndex>, String> {
             uuid: uuid.to_owned(),
             created_millis: created,
             hybrid: text(HYBRID).is_some_and(|v| v.eq_ignore_ascii_case("true")),
-            releasing: text(RELEASE_MARK).is_some_and(|v| !v.is_empty()),
+            mark: text(RELEASE_MARK)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
         });
     }
     Ok(out)

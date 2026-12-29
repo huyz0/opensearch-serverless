@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 
 use super::java_names::JavaIndex;
+use super::releases::Release;
 
 /// How long after the stock cluster creates an index a read that finds
 /// this cluster without the name settles it: past a route node's kept
@@ -30,12 +31,12 @@ pub(crate) trait Look {
     /// The register could not be read.
     fn held(&self, name: &str) -> Result<bool, String>;
 
-    /// Whether a release of `name` is recorded: one read.
+    /// The release of `name` recorded, if any: one read.
     ///
     /// # Errors
     ///
     /// The register could not be read.
-    fn releasing(&self, name: &str) -> Result<bool, String>;
+    fn release(&self, name: &str) -> Result<Option<Release>, String>;
 
     /// Waits until the next catalog read is allowed.
     fn pace(&self);
@@ -61,6 +62,9 @@ pub(crate) struct Found {
     pub shadowed: Vec<String>,
     /// Listed hybrid indices past their bound, no release marking them.
     pub placeholders: Vec<String>,
+    /// The release records the check read, by name, so a release check
+    /// reads none of them again.
+    pub records: Vec<(String, Release)>,
     /// How many catalog and release reads the check made.
     pub reads: u64,
 }
@@ -84,7 +88,7 @@ pub(crate) fn check(
     let mut next = HashMap::with_capacity(settled.uuids.len());
     for index in java {
         let age = now_millis.saturating_sub(index.created_millis);
-        if index.hybrid && !index.releasing && age > bound_millis {
+        if index.hybrid && !index.releasing() && age > bound_millis {
             found.placeholders.push(index.name.clone());
         }
         // Dot names are never this cluster's (the divert never sends them).
@@ -98,13 +102,14 @@ pub(crate) fn check(
         look.pace();
         found.reads = found.reads.saturating_add(1);
         if look.held(&index.name)? {
-            if index.releasing {
+            if index.releasing() {
                 continue;
             }
             look.pace();
             found.reads = found.reads.saturating_add(1);
-            if !look.releasing(&index.name)? {
-                found.shadowed.push(index.name.clone());
+            match look.release(&index.name)? {
+                Some(release) => found.records.push((index.name.clone(), release)),
+                None => found.shadowed.push(index.name.clone()),
             }
         } else if age >= SETTLE_MILLIS {
             next.insert(index.name.clone(), index.uuid.clone());

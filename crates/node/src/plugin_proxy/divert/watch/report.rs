@@ -5,8 +5,9 @@ use oss_doc::mapping::json::{Json, parse, write_str};
 
 /// The most names a warning keeps; the count is exact past it.
 pub(crate) const MAX_NAMES: usize = 256;
-/// The most bytes of names a warning keeps, so the register's kinds fit it.
-pub(crate) const NAME_BYTES: usize = 24 << 10;
+/// The most bytes of names a warning keeps, so the register's five kinds
+/// fit it.
+pub(crate) const NAME_BYTES: usize = 11 << 10;
 /// The most names a warning shows in `_cluster/health`.
 pub(crate) const SHOWN_NAMES: usize = 10;
 /// The most bytes a reason takes, cut past it.
@@ -61,6 +62,13 @@ pub(crate) struct Report {
     /// Hybrid indices still listed in the stock cluster past
     /// `serverless.stock.placeholder_warn_seconds`.
     pub placeholders: Kind,
+    /// Names whose release is stuck, or whose runner's claim lapsed past
+    /// the grace with no takeover.
+    pub stuck: Kind,
+    /// Release fence templates in the stock cluster no live release holds.
+    pub fences: Kind,
+    /// Stock indices carrying a release mark no live release set.
+    pub marks: Kind,
     /// Why the last check could not finish, when it could not.
     pub failed: Option<String>,
 }
@@ -68,14 +76,24 @@ pub(crate) struct Report {
 impl Report {
     /// Whether it says the same as `other`, whoever checked and when.
     pub(crate) fn same_warnings(&self, other: &Self) -> bool {
-        self.shadowed == other.shadowed
-            && self.placeholders == other.placeholders
-            && self.failed == other.failed
+        self.kind_list() == other.kind_list() && self.failed == other.failed
     }
 
     /// Whether it warns of anything.
     pub(crate) fn warns(&self) -> bool {
-        !self.shadowed.is_empty() || !self.placeholders.is_empty() || self.failed.is_some()
+        self.kind_list().iter().any(|(_, k)| !k.is_empty()) || self.failed.is_some()
+    }
+
+    /// Every kind with its key, in the order the register and health
+    /// print them.
+    fn kind_list(&self) -> [(&'static str, &Kind); 5] {
+        [
+            ("shadowed", &self.shadowed),
+            ("placeholders", &self.placeholders),
+            ("stuck_releases", &self.stuck),
+            ("leftover_fences", &self.fences),
+            ("stale_release_marks", &self.marks),
+        ]
     }
 
     /// The register's text.
@@ -112,10 +130,7 @@ impl Report {
     }
 
     fn kinds(&self, out: &mut String, most: usize) {
-        for (key, kind) in [
-            ("shadowed", &self.shadowed),
-            ("placeholders", &self.placeholders),
-        ] {
+        for (key, kind) in self.kind_list() {
             if kind.is_empty() {
                 continue;
             }
@@ -165,6 +180,9 @@ impl Report {
             changed_millis,
             shadowed: kind(doc.get("shadowed"))?,
             placeholders: kind(doc.get("placeholders"))?,
+            stuck: kind(doc.get("stuck_releases"))?,
+            fences: kind(doc.get("leftover_fences"))?,
+            marks: kind(doc.get("stale_release_marks"))?,
             failed,
         })
     }

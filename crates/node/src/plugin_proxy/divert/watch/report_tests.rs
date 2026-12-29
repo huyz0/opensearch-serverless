@@ -11,9 +11,27 @@ fn a_report_reads_back_as_written() {
         changed_millis: 42,
         shadowed: Kind::of(vec!["b".to_owned(), "a\"q".to_owned()]),
         placeholders: Kind::of(names(3)),
+        stuck: Kind::of(names(1)),
+        fences: Kind::of(vec!["oss-release-x-r".to_owned()]),
+        marks: Kind::of(names(2)),
         failed: Some("java said 503".to_owned()),
     };
-    assert_eq!(Report::parse(report.to_json().as_bytes()), Ok(report));
+    assert_eq!(
+        Report::parse(report.to_json().as_bytes()),
+        Ok(report.clone())
+    );
+    let doc: serde_json::Value = serde_json::from_str(
+        &Report {
+            failed: None,
+            ..report.clone()
+        }
+        .health()
+        .expect("warns"),
+    )
+    .expect("json");
+    for key in ["stuck_releases", "leftover_fences", "stale_release_marks"] {
+        assert!(doc[key]["count"].as_u64() > Some(0), "{key}");
+    }
     assert!(Report::parse(br#"{"format":"2","owner":"x","changed_millis":1}"#).is_err());
     assert!(Report::parse(b"not json").is_err());
 }
@@ -63,6 +81,23 @@ fn warnings_compare_whoever_checked_and_when() {
     };
     assert!(a.same_warnings(&b));
     assert!(!a.same_warnings(&Report::default()));
+    for other in [
+        Report {
+            stuck: Kind::of(names(1)),
+            ..b.clone()
+        },
+        Report {
+            fences: Kind::of(names(1)),
+            ..b.clone()
+        },
+        Report {
+            marks: Kind::of(names(1)),
+            ..b.clone()
+        },
+    ] {
+        assert!(!a.same_warnings(&other));
+        assert!(other.warns());
+    }
 }
 
 #[test]
@@ -74,7 +109,10 @@ fn the_longest_names_still_fit_the_register() {
         owner: "route-1".to_owned(),
         changed_millis: 1,
         shadowed: Kind::of(long.clone()),
-        placeholders: Kind::of(long),
+        placeholders: Kind::of(long.clone()),
+        stuck: Kind::of(long.clone()),
+        fences: Kind::of(long.clone()),
+        marks: Kind::of(long),
         failed: Some("y".repeat(5_000)),
     };
     assert_eq!(report.shadowed.count, (MAX_NAMES + 10) as u64);

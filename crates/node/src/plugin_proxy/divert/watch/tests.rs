@@ -31,12 +31,16 @@ impl oss_types::settings::Source for Held {
 }
 
 /// The stock cluster: answers its indices' settings with `body`, or with
-/// `status` when it is not 200, counting requests.
+/// `status` when it is not 200, counting requests, and its release fences
+/// with `templates`, counting those apart.
 struct Java {
     origin: String,
     body: Arc<Mutex<String>>,
     status: Arc<AtomicU16>,
     asked: Arc<AtomicU64>,
+    templates: Arc<Mutex<String>>,
+    templates_status: Arc<AtomicU16>,
+    fences_asked: Arc<AtomicU64>,
 }
 
 fn java() -> Java {
@@ -45,7 +49,12 @@ fn java() -> Java {
     let body = Arc::new(Mutex::new("{}".to_owned()));
     let status = Arc::new(AtomicU16::new(200));
     let asked = Arc::new(AtomicU64::new(0));
+    let templates = Arc::new(Mutex::new(r#"{"index_templates":[]}"#.to_owned()));
+    let fences_asked = Arc::new(AtomicU64::new(0));
+    let templates_status = Arc::new(AtomicU16::new(200));
+    let ts = Arc::clone(&templates_status);
     let (b, s, a) = (Arc::clone(&body), Arc::clone(&status), Arc::clone(&asked));
+    let (t, f) = (Arc::clone(&templates), Arc::clone(&fences_asked));
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { return };
@@ -59,6 +68,17 @@ fn java() -> Java {
                 if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
                     break;
                 }
+            }
+            if line.starts_with("GET /_index_template/oss-release-*") {
+                f.fetch_add(1, Ordering::SeqCst);
+                let text = t.lock().expect("templates").clone();
+                let code = ts.load(Ordering::SeqCst);
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                continue;
             }
             assert!(line.starts_with("GET /_all/_settings/"), "{line}");
             a.fetch_add(1, Ordering::SeqCst);
@@ -76,20 +96,26 @@ fn java() -> Java {
         body,
         status,
         asked,
+        templates,
+        templates_status,
+        fences_asked,
     }
 }
 
-/// The catalog: the names it holds.
+/// The catalog: the names it holds, and the releases recorded.
 #[derive(Default)]
-struct Names(Mutex<BTreeSet<String>>);
+struct Names(
+    Mutex<BTreeSet<String>>,
+    Mutex<BTreeMap<String, releases::Release>>,
+);
 
 impl Look for Arc<Names> {
     fn held(&self, name: &str) -> Result<bool, String> {
         Ok(self.0.lock().expect("names").contains(name))
     }
 
-    fn releasing(&self, _: &str) -> Result<bool, String> {
-        Ok(false)
+    fn release(&self, name: &str) -> Result<Option<releases::Release>, String> {
+        Ok(self.1.lock().expect("releases").get(name).cloned())
     }
 
     fn pace(&self) {}
@@ -270,6 +296,67 @@ fn a_placeholder_past_the_bound_setting_is_shown_at_the_first_check() {
         shown.contains(r#""placeholders":{"count":1,"names":["hybrid-old"]}"#),
         "{shown}"
     );
+}
+
+#[test]
+fn a_fence_and_a_mark_no_release_holds_are_shown_once_two_checks_found_them() {
+    let rig = rig("1");
+    let node = rig.node("a");
+    *rig.java.body.lock().expect("body") = format!(
+        r#"{{"left":{{"settings":{{"index.creation_date":"{}","index.uuid":"U",
+        "index.routing.allocation.exclude.oss_release":"U:r9"}}}}}}"#,
+        NOW - 7_200_000
+    );
+    *rig.java.templates.lock().expect("templates") = r#"{"index_templates":[
+        {"name":"oss-release-gone-r1","index_template":{"index_patterns":["gone"],
+         "_meta":{"release":"r1","uuid":"G"}}}]}"#
+        .to_owned();
+    node.tick(&leases(&["a"]), NOW);
+    assert_eq!(rig.java.fences_asked.load(Ordering::SeqCst), 1);
+    assert_eq!(node.warnings(), None, "one check found them");
+    later();
+    node.tick(&leases(&["a"]), NOW + 1_000);
+    assert_eq!(rig.java.fences_asked.load(Ordering::SeqCst), 2);
+    let shown = node.warnings().expect("warns");
+    assert!(
+        shown.contains(r#""leftover_fences":{"count":1,"names":["oss-release-gone-r1"]}"#),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(r#""stale_release_marks":{"count":1,"names":["left"]}"#),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_stuck_release_is_shown_at_the_first_check_and_no_fence_is_none() {
+    let rig = rig("1");
+    let node = rig.node("a");
+    rig.java.templates_status.store(404, Ordering::SeqCst);
+    *rig.java.templates.lock().expect("templates") = r#"{"index_templates":[]}"#.to_owned();
+    rig.java_holds(&["moving"]);
+    rig.names
+        .0
+        .lock()
+        .expect("names")
+        .insert("moving".to_owned());
+    rig.names.1.lock().expect("releases").insert(
+        "moving".to_owned(),
+        releases::Release {
+            id: "r".to_owned(),
+            uuid: "u-moving".to_owned(),
+            expires_millis: NOW - 1,
+            stuck: true,
+        },
+    );
+    node.tick(&leases(&["a"]), NOW);
+    let shown = node.warnings().expect("warns");
+    assert!(
+        shown.contains(r#""stuck_releases":{"count":1,"names":["moving"]}"#),
+        "{shown}"
+    );
+    assert!(!shown.contains("shadowed"), "{shown}");
+    assert!(!shown.contains("failed"), "a 404 is no fence: {shown}");
 }
 
 #[test]
