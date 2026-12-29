@@ -24,6 +24,7 @@ pub use error::EngineError;
 pub use history::HeldCommit;
 pub use open::Clock;
 pub use ops::Replicated;
+pub use oss_doc::fast::{Fast, FastPlan};
 pub use schema::Schema;
 
 use crate::seqno::LocalCheckpointTracker;

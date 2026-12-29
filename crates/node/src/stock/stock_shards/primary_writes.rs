@@ -385,17 +385,19 @@ impl Replicate for StockShards {
         for stale in &plan.stale {
             self.fail_copy((shard, plan.term), (stale, None, None), WRITE_REPORT)?;
         }
-        let mut phase = replica_phase(&plan, request, response);
         // ALLOC: one replica phase a copy, each bounded as MAX_FRAME says.
         let mut bodies = Vec::with_capacity(plan.targets.len());
-        for target in &plan.targets {
-            phase.target_allocation_id.clone_from(&target.allocation_id);
-            let mut body = Vec::new();
-            BulkShardRequest::write_concrete(&phase, &mut Output::new(&mut body, MAX_FRAME))
-                .map_err(|e| refuse::malformed(&e))?;
-            bodies.push(body);
+        // With no copy to send to, the request is not copied into a phase.
+        if !plan.targets.is_empty() {
+            let mut phase = replica_phase(&plan, request, response);
+            for target in &plan.targets {
+                phase.target_allocation_id.clone_from(&target.allocation_id);
+                let mut body = Vec::new();
+                BulkShardRequest::write_concrete(&phase, &mut Output::new(&mut body, MAX_FRAME))
+                    .map_err(|e| refuse::malformed(&e))?;
+                bodies.push(body);
+            }
         }
-        drop(phase);
         let answers = self.send_all(
             (BULK_SHARD_REPLICA, REPLICA_DEADLINE),
             &plan.targets,

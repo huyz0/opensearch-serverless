@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_mem::MemoryBudget;
 use oss_stock_cluster_state::ClusterState;
-use oss_stock_engine::engine::{EngineError, LocalShard};
+use oss_stock_engine::engine::{EngineError, Fast, LocalShard};
 use oss_stock_engine::seqno::UNASSIGNED_SEQ_NO;
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_stock_wire::stats::{CommonStats, CommonStatsFlags, DocsStats, Flag, StoreStats};
@@ -240,18 +240,23 @@ fn refused(op: &BulkOperation<'_>, status: u16, reason: &str) -> BulkOutcome {
 /// # Errors
 ///
 /// The engine failing, which fails the request.
-fn apply(engine: &mut LocalShard<'_>, op: &BulkOperation<'_>) -> Result<BulkOutcome, EngineError> {
+fn apply(
+    engine: &mut LocalShard<'_>,
+    op: &BulkOperation<'_>,
+    ahead: Option<Fast>,
+) -> Result<BulkOutcome, EngineError> {
     let expect = expect(op);
     let routing = op.routing.as_deref();
     let written = if op.deletion {
         engine.delete(&op.id, routing, &expect)
     } else {
-        engine.index(
+        engine.index_read(
             &op.id,
             op.source.as_bytes(),
             routing,
             op.require_absent,
             &expect,
+            ahead,
         )
     };
     Ok(match written {
@@ -377,13 +382,28 @@ impl Engine for StockShards {
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         let uuid = request.index_uuid.as_deref();
         let (shard, slot) = self.requested(&request.index, uuid, request.shard)?;
+        // The sources are read against the mapping's plan before the copy
+        // is locked, so the next bulk's reading overlaps this one's
+        // indexing; one the plan no longer covers is read again inside.
+        let plan = self.run(&shard, &slot, |engine, _| Ok(engine.fast_plan()))?;
+        // ALLOC: one read document an operation of the request, as the
+        // request's own sources bound them.
+        let mut ahead: Vec<Option<Fast>> = request
+            .operations
+            .iter()
+            .map(|op| {
+                let plan = plan.as_ref().filter(|_| !op.deletion)?;
+                LocalShard::read_ahead(plan, &op.id, op.source.as_bytes(), op.routing.as_deref())
+            })
+            .collect();
         let outcomes = self.run(&shard, &slot, |engine, group| {
             engine.begin_group();
             // ALLOC: one outcome an operation of the request.
             let outcomes = request
                 .operations
                 .iter()
-                .map(|op| apply(engine, op))
+                .zip(ahead.iter_mut())
+                .map(|(op, read)| apply(engine, op, read.take()))
                 .collect::<Result<Vec<BulkOutcome>, EngineError>>()?;
             // Bounded by every in-sync copy, this one at what it processed.
             let processed = engine.processed_checkpoint();

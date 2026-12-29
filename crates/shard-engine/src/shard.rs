@@ -10,7 +10,7 @@ use lucene_search::directory_reader::DirectoryReader;
 use lucene_store::Directory;
 
 use oss_doc::document;
-use oss_doc::fast::FastIngest;
+use oss_doc::fast::{Fast, FastIngest};
 use oss_doc::lucene::{Indexer, Meta, uid};
 use oss_doc::mapping::{Mapping, MappingError};
 
@@ -24,6 +24,7 @@ mod knn_mode;
 mod merge;
 mod partition;
 mod percolate;
+mod read_ahead;
 mod replay;
 mod retention;
 mod sequenced;
@@ -310,19 +311,21 @@ impl<'d> Shard<'d> {
         .map_err(|e| Self::engine(&e))
     }
 
-    /// As [`Shard::index`], keeping the custom `routing` value so a get
-    /// returns it. A routed document takes the complete path.
+    /// As [`Shard::index_routed`], with `ahead` the source already read by
+    /// [`Shard::read_ahead`]: used when the plan it was read against is
+    /// still current, else the source is read again here.
     ///
     /// # Errors
     ///
     /// As [`Shard::index`].
-    pub fn index_routed(
+    pub fn index_read(
         &mut self,
         id: &str,
         source: &[u8],
         routing: Option<&str>,
         create: bool,
         expect: &Expect,
+        ahead: Option<Fast>,
     ) -> Result<Written, Refused> {
         let expect = if create {
             Expect {
@@ -341,7 +344,10 @@ impl<'d> Shard<'d> {
             .as_ref()
             .ok()
             .filter(|_| routing.is_none())
-            .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, k));
+            .and_then(|k| match ahead {
+                Some(read) if self.fast.admits(&read, &self.indexer) => Some(read),
+                _ => self.fast.prepare(&self.indexer, &self.mapping, source, k),
+            });
         let trusted = fast.is_some();
         let parsed = match fast {
             Some(_) => None,
