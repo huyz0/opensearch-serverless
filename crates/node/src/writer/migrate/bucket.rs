@@ -14,6 +14,8 @@ use oss_blob::BlobStore;
 use oss_blob::register::SwapOutcome;
 use oss_doc::mapping::json::{Json, parse, write_str};
 
+pub use super::bucket_read::{count, count_if_set, scan};
+
 /// The bucket count of a cluster that has none recorded yet.
 pub const DEFAULT_BUCKETS: u32 = 1024;
 
@@ -25,7 +27,7 @@ pub const MAX_PAGE_BYTES: usize = 32 << 10;
 pub const MAX_PAGES: u32 = 256;
 
 /// Times a page write is made again on a page another node moved.
-const TRIES: u32 = 16;
+pub(super) const TRIES: u32 = 16;
 
 /// Waits a little after a lost conditional write, longer each try and
 /// spread by the clock, so writers racing on one page fall out of step.
@@ -102,6 +104,9 @@ pub struct Entry {
     /// fences a final mark to the run that wrote it, and lets an owner
     /// wait out a start still between its entry and its record.
     pub started_millis: u64,
+    /// The node its run runs on, and that process's ephemeral id: a bucket
+    /// owner adopts the run once no live lease names them.
+    pub runner: Option<(String, String)>,
 }
 
 impl Entry {
@@ -119,6 +124,12 @@ impl Entry {
         out.push_str(self.state.name());
         out.push_str("\",\"started_millis\":");
         out.push_str(&self.started_millis.to_string());
+        if let Some((node, ephemeral)) = &self.runner {
+            out.push_str(",\"node\":");
+            write_str(out, node);
+            out.push_str(",\"node_ephemeral_id\":");
+            write_str(out, ephemeral);
+        }
         out.push('}');
     }
 
@@ -137,6 +148,7 @@ impl Entry {
                 Some(Json::Num(n)) => n.parse().ok()?,
                 _ => return None,
             },
+            runner: text("node").zip(text("node_ephemeral_id")),
         })
     }
 }
@@ -208,56 +220,10 @@ impl Page {
     }
 }
 
-/// The key of the register holding the cluster's bucket count.
-fn count_key(base: &str) -> String {
-    // ALLOC: one key a call.
-    format!("{base}migration-buckets/count")
-}
-
 /// The key of page `page` of bucket `bucket`.
 pub fn page_key(base: &str, bucket: u32, page: u32) -> String {
     // ALLOC: one key a call.
     format!("{base}migration-buckets/{bucket}/{page}")
-}
-
-/// The cluster's bucket count: one GET, and one conditional create the
-/// first time any node asks.
-///
-/// # Errors
-///
-/// The store failing, or a count register that holds no count.
-pub fn count(store: &dyn BlobStore, base: &str) -> Result<u32, String> {
-    let key = count_key(base);
-    for _ in 0..TRIES {
-        let mut buf = [0u8; 64];
-        if let Some(read) = store
-            .read_register(&key, &mut buf)
-            .map_err(|e| e.to_string())?
-        {
-            let text = buf.get(..read.len).unwrap_or_default();
-            let doc =
-                parse(text).map_err(|e| format!("the bucket count is not JSON: {}", e.reason))?;
-            return match doc.get("count") {
-                Some(Json::Num(n)) => n
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("the bucket count [{n}] is not a count")),
-                _ => Err("the bucket count register holds no count".to_owned()),
-            };
-        }
-        // ALLOC: one short body, once for the cluster.
-        let body = format!("{{\"count\":{DEFAULT_BUCKETS}}}");
-        match store
-            .create_register(&key, body.as_bytes())
-            .map_err(|e| e.to_string())?
-        {
-            SwapOutcome::Applied(_) => return Ok(DEFAULT_BUCKETS),
-            // Another node chose it first: read what it chose.
-            SwapOutcome::Conflict(_) => {}
-        }
-    }
-    Err("the bucket count kept changing".to_owned())
 }
 
 /// The bucket of run `id` among `count`: FNV-1a over its bytes, so every
@@ -440,14 +406,26 @@ pub fn mark_final(
     })
 }
 
-/// Drops run `id`'s entry: one GET a page walked to it, and one
-/// conditional write.
+/// Drops run `id`'s entry if it is still the run started at
+/// `started_millis`: one GET a page walked to it, and one conditional write.
 ///
 /// # Errors
 ///
 /// The store failing, or pages that kept changing.
-pub fn remove(store: &dyn BlobStore, base: &str, count: u32, id: &str) -> Result<(), String> {
+pub fn remove(
+    store: &dyn BlobStore,
+    base: &str,
+    count: u32,
+    id: &str,
+    started_millis: u64,
+) -> Result<(), String> {
     change(store, base, count, id, |entries, at| {
+        if entries
+            .get(at)
+            .is_none_or(|e| e.started_millis != started_millis)
+        {
+            return false;
+        }
         entries.remove(at);
         true
     })

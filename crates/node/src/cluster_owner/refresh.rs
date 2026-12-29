@@ -69,16 +69,21 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
         }
     }
 
-    /// Tells `node` that migration `id`'s record changed: whether its run
-    /// is there.
-    pub(super) fn ask_nudge(&self, node: &str, id: &str) -> Result<bool, String> {
+    /// Tells `node` that migration `id`'s record changed, by `action`:
+    /// whether its run is there.
+    pub(super) fn ask_nudge(
+        &self,
+        node: &str,
+        action: &'static str,
+        id: &str,
+    ) -> Result<bool, String> {
         let request = oss_transport::actions::migrate::NudgeRequest {
             parent: oss_transport::stream::TaskId::default(),
             // ALLOC: one id, bounded by the route's check.
             id: id.to_owned(),
         };
         self.send
-            .nudge(node, &request)
+            .nudge(node, action, &request)
             .map(|answer| answer.running)
             // ALLOC: error path; one message.
             .map_err(|e| format!("[{node}] could not be told: {e:?}"))

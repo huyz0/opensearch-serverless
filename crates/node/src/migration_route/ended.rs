@@ -4,7 +4,43 @@
 
 use oss_blob::BlobStore;
 
+use crate::writer::migrate::bucket::{self, Entry, Kind, State};
 use crate::writer::migrate::record::{self, Phase, Record};
+
+/// The registry entry `record` calls for.
+pub(super) fn entry_of(record: &Record) -> Entry {
+    Entry {
+        id: record.id.clone(),
+        kind: Kind::Migration,
+        source: record.source.clone(),
+        target: record.target.clone(),
+        state: if record.phase.is_final() {
+            State::Final
+        } else {
+            State::Active
+        },
+        started_millis: record.started_millis,
+        runner: record.node.clone().zip(record.ephemeral.clone()),
+    }
+}
+
+/// Makes migration `id`'s registry entry say what its record says, after
+/// a start or resume lost the record to another: the entry it put names
+/// the loser. Best effort; the owner of the bucket mends it too.
+pub(super) fn restore_entry(store: &dyn BlobStore, (base, buckets): (&str, u32), id: &str) {
+    let restored = match record::read(store, base, id) {
+        Ok(Some((record, _))) => bucket::put(store, base, buckets, &entry_of(&record)),
+        Ok(None) => Ok(()),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = restored {
+        oss_obs::warn!(
+            "migration entry not made its record's again",
+            id = id,
+            reason = e.as_str()
+        );
+    }
+}
 
 /// Marks `record`'s run final in its registry bucket once the record is,
 /// if the entry is still that run's: best effort, as the record is the
@@ -25,24 +61,44 @@ pub(super) fn mark_final(store: &dyn BlobStore, (base, buckets): (&str, u32), re
 /// Moves the record of a migration whose thread never started to `failed`.
 pub(super) fn never_ran(
     store: &dyn BlobStore,
-    (base, buckets): (&str, u32),
-    mut record: Record,
+    buckets: (&str, u32),
+    record: Record,
     generation: u64,
     why: &str,
 ) {
-    record.phase = Phase::Failed;
     // ALLOC: error path; one message.
-    record.reason = Some(format!("the migration's thread did not start: {why}"));
+    let why = format!("the migration's thread did not start: {why}");
+    end(store, buckets, record, generation, (Phase::Failed, &why));
+}
+
+/// Moves `record`, at `generation`, to `phase` for `why`, and marks it final
+/// in its bucket: whether it moved. A cancel written meanwhile is kept.
+pub(super) fn end(
+    store: &dyn BlobStore,
+    (base, buckets): (&str, u32),
+    mut record: Record,
+    generation: u64,
+    (phase, why): (Phase, &str),
+) -> bool {
+    record.phase = phase;
+    record.reason = Some(why.to_owned());
     let mut at = generation;
     let mut last = Ok(None);
-    // A cancel written meanwhile moved it: read once more and end it.
+    // A cancel written meanwhile moved it: read once more and end it, unless
+    // a run started or resumed since made it its own.
     for attempt in 0..2 {
         last = record::swap(store, base, at, &record);
         if attempt == 1 || !matches!(last, Ok(None)) {
             break;
         }
         match record::read(store, base, &record.id) {
-            Ok(Some((fresh, moved))) if !fresh.phase.is_final() => {
+            Ok(Some((fresh, moved)))
+                if !fresh.phase.is_final()
+                    && fresh.started_millis == record.started_millis
+                    && fresh.node == record.node
+                    && fresh.ephemeral == record.ephemeral
+                    && fresh.seal == record.seal =>
+            {
                 record.cancel_requested = fresh.cancel_requested;
                 record.signals = fresh.signals;
                 at = moved;
@@ -53,11 +109,12 @@ pub(super) fn never_ran(
     if matches!(last, Ok(Some(_))) {
         mark_final(store, (base, buckets), &record);
     }
-    if let Err(e) = last {
+    if let Err(e) = &last {
         oss_obs::warn!(
             "migration record not moved to its end",
             id = record.id.as_str(),
             reason = e.as_str()
         );
     }
+    matches!(last, Ok(Some(_)))
 }

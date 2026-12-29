@@ -24,6 +24,7 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 - AC-10: the request counts are within the budget below, counted by the emulator's meter, and the run lists nothing.
 - AC-11: each `serverless.migration.*` setting is a dynamic persisted cluster setting with the stated default and bounds, refused out of bounds, and read with no environment variable.
 - AC-12: every run has an entry in one of a fixed count of registry buckets, written before its record and marked final after it; `GET /_serverless/migrations` (administrators only) pages through the buckets by cursor, reading at most 16 bucket pages a call and never a record or a LIST, and counts the entries it returns by state.
+- AC-13: a run whose node's process is gone is taken over with no write and no resume asked: the owner of its registry bucket, on its first view of the live members and on each departure, ends it as its record says (final: marked final; a cancel asked: `cancelled`; no seal generation yet: `failed`) or has the node writing source shard 0 open the source and resume it, which cuts over; a resume refused for good is written `failed` with why; an entry with no record past 10 minutes is removed; the run of the stopped process, once it reaches the store again, writes nothing more. The pass reads the bucket count once, then one GET an owned bucket page, and writes and lists nothing until it judges a run.
 
 ## Test plan
 

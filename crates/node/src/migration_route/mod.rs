@@ -7,6 +7,7 @@
 //! reads it. A cancel or a signal is written into the record on any node,
 //! and the node running the migration is told.
 
+mod adopt;
 mod ended;
 mod fields;
 mod launch;
@@ -103,7 +104,8 @@ impl MigrationService {
         }
         let checked =
             start::check(&self.role, &self.aliases, &body).map_err(RestError::illegal_argument)?;
-        self.launch(&id, checked, None, resp)
+        self.launch(&id, checked, None)?;
+        resp.send(200, JSON, br#"{"accepted":true}"#)
     }
 
     fn read(&self, id: &str) -> Result<Record, RestError> {
@@ -370,5 +372,13 @@ pub(crate) fn mount(
         copies: Arc::default(),
         buckets: std::sync::OnceLock::new(),
     };
-    routes(router, Arc::new(service)).map_err(crate::assemble::AssembleError::Route)
+    let service = Arc::new(service);
+    let weak = Arc::downgrade(&service);
+    role.migration_nudges().set_adopt(Box::new(move |id: &str| {
+        weak.upgrade()
+            .ok_or_else(|| "the migration routes are gone".to_owned())?
+            .adopt(id)
+    }));
+    adopt::watch(&service);
+    routes(router, service).map_err(crate::assemble::AssembleError::Route)
 }

@@ -3,6 +3,7 @@
 //! aliases moved. Each source shard's worker runs on that shard's writer.
 
 pub mod bucket;
+mod bucket_read;
 pub mod count;
 mod divert;
 pub mod guard;

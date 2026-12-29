@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use suite_rig::{Cluster, wait_for};
 
+mod adopt;
 /// A lease lifetime short enough that a killed node is seen to go in seconds.
 const TTL_MS: u64 = 3_000;
 const SHARDS: u32 = 6;

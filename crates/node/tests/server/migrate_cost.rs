@@ -90,6 +90,7 @@ fn a_runs_registry_entry_costs_one_read_and_one_write_at_each_step() {
         target: "dst".to_owned(),
         state: State::Active,
         started_millis: 1,
+        runner: None,
     };
     // Another run already in the bucket.
     let other = Entry {
@@ -130,4 +131,55 @@ fn a_runs_registry_entry_costs_one_read_and_one_write_at_each_step() {
         start.2 + end.2 + resume.2,
         detail,
     );
+}
+
+/// docs/specs/index-migration AC-13: what a takeover pass reads before it
+/// judges any run. A cluster that never registered a run reads its bucket
+/// count once and nothing more; an owned bucket of one page is one read,
+/// and a bucket never written is one read too. Nothing is written or listed.
+#[test]
+fn a_takeover_pass_reads_the_count_and_one_page_an_owned_bucket() {
+    use oss_node::writer::migrate::bucket::{self, Entry, Kind, State};
+    let store = Emulator::new(1 << 24, 7);
+    let meter = store.meter();
+    let counts = || {
+        (
+            meter.class_total(PriceClass::GetClass),
+            meter
+                .count(S3Op::Put)
+                .saturating_add(meter.count(S3Op::Copy)),
+            meter.count(S3Op::List),
+        )
+    };
+    let before = counts();
+    assert_eq!(bucket::count_if_set(&store, "").expect("reads"), None);
+    let unused = counts();
+    let detail = "a takeover pass on a cluster that never registered a run";
+    oss_testkit::budget::check("migration.adopt.unused.gets", unused.0 - before.0, detail);
+
+    let count = bucket::count(&store, "").expect("count");
+    let entry = Entry {
+        id: "m".to_owned(),
+        kind: Kind::Migration,
+        source: "src".to_owned(),
+        target: "dst".to_owned(),
+        state: State::Active,
+        started_millis: 1,
+        runner: Some(("n1".to_owned(), "gone".to_owned())),
+    };
+    bucket::put(&store, "", count, &entry).expect("puts");
+    let b = bucket::bucket_of("m", count);
+    let before = counts();
+    let active = bucket::scan(&store, "", b).expect("scans");
+    assert_eq!(active, [entry]);
+    let written = counts();
+    let empty = bucket::scan(&store, "", (b + 1) % count).expect("scans");
+    assert!(empty.is_empty());
+    let after = counts();
+    let detail = "a takeover pass reading an owned bucket of one page, and one never written";
+    for gets in [written.0 - before.0, after.0 - written.0] {
+        oss_testkit::budget::check("migration.adopt.bucket.gets", gets, detail);
+    }
+    oss_testkit::budget::check("migration.adopt.puts", after.1 - before.1, detail);
+    oss_testkit::budget::check("migration.adopt.lists", after.2 - before.2, detail);
 }

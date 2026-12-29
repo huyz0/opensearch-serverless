@@ -3,10 +3,14 @@
 //! the record names (`internal:serverless/migrate/nudge`), whose run reads
 //! its record at its next check rather than at its next checkpoint, so a
 //! waiting run reads nothing on a timer.
+//!
+//! The same ask, as `internal:serverless/migrate/adopt`, asks the node that
+//! writes a migration's source to resume a run whose node is gone: the
+//! migration routes answer it through the hook they set here.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use oss_transport::actions::migrate::{NudgeRequest, NudgeResponse};
 use oss_transport::exception::RemoteException;
@@ -15,9 +19,17 @@ use oss_transport::stream::{Input, Output};
 
 use super::super::WriterRole;
 
-/// The migrations running on this node, each with the flag a nudge sets.
+/// Resumes a migration whose node is gone, here: whether its run now runs
+/// here.
+pub type Adopt = Box<dyn Fn(&str) -> Result<bool, String> + Send + Sync>;
+
+/// The migrations running on this node, each with the flag a nudge sets,
+/// and what resumes one whose node is gone.
 #[derive(Default)]
-pub struct Nudges(Mutex<HashMap<String, Arc<AtomicBool>>>);
+pub struct Nudges {
+    seats: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    adopt: OnceLock<Adopt>,
+}
 
 /// A run's place in [`Nudges`], left when dropped.
 pub struct Seat<'a> {
@@ -36,7 +48,11 @@ impl Seat<'_> {
 
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
-        let mut map = self.nudges.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = self
+            .nudges
+            .seats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if map
             .get(&self.id)
             .is_some_and(|f| Arc::ptr_eq(f, &self.flag))
@@ -51,7 +67,7 @@ impl Nudges {
     pub fn enter(&self, id: &str) -> Seat<'_> {
         let flag = Arc::new(AtomicBool::new(false));
         // ALLOC: one entry a migration running here, bounded by max_running.
-        self.0
+        self.seats
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.to_owned(), Arc::clone(&flag));
@@ -64,11 +80,30 @@ impl Nudges {
 
     /// Nudges the run of migration `id`: whether it runs here.
     pub fn nudge(&self, id: &str) -> bool {
-        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let map = self.seats.lock().unwrap_or_else(PoisonError::into_inner);
         map.get(id).is_some_and(|flag| {
             flag.store(true, Ordering::Release);
             true
         })
+    }
+
+    /// Sets what resumes a migration whose node is gone; the first set
+    /// stays.
+    pub fn set_adopt(&self, adopt: Adopt) {
+        let _ = self.adopt.set(adopt);
+    }
+
+    /// Resumes migration `id` here: whether its run now runs here.
+    ///
+    /// # Errors
+    ///
+    /// Nothing set to resume it, or the resume failing.
+    pub fn adopt(&self, id: &str) -> Result<bool, String> {
+        let adopt = self
+            .adopt
+            .get()
+            .ok_or("this node does not run migrations")?;
+        adopt(id)
     }
 }
 
@@ -87,6 +122,35 @@ impl WriterRole {
     /// The node not reached.
     pub fn migration_nudge_remote(&self, node: &str, id: &str) -> Result<bool, String> {
         self.routes.nudge_remote(node, id)
+    }
+
+    /// Asks node `node` to resume migration `id`, whose node is gone:
+    /// whether its run now runs there.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached, or the resume failing there.
+    pub fn migration_adopt_remote(&self, node: &str, id: &str) -> Result<bool, String> {
+        self.routes.adopt_remote(node, id)
+    }
+
+    /// Opens here every shard of `index` not open here, as a run taking
+    /// over from a node that is gone needs them: a shard whose head the
+    /// gone node's claim still holds is refused until the claim lapses.
+    ///
+    /// # Errors
+    ///
+    /// A shard that could not be opened here: why, and the live node whose
+    /// head holds it when that is why.
+    pub fn migration_open_source(
+        &self,
+        index: &oss_writer::bulk::IndexInfo,
+    ) -> Result<(), (String, Option<String>)> {
+        for shard in 0..index.shards {
+            self.slot_or_open(index, shard)
+                .map_err(|e| (e.reason, e.holder))?;
+        }
+        Ok(())
     }
 }
 
@@ -111,6 +175,37 @@ impl Handler for NudgeHandler {
             RemoteException::status(&format!("bad nudge: {e}"), "BAD_REQUEST")
         })?;
         let running = self.role.migration_nudges().nudge(&ask.id);
+        NudgeResponse { running }.write(out).map_err(|_| {
+            RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
+        })
+    }
+}
+
+/// Answers [`oss_transport::actions::migrate::ADOPT_ACTION`]: resumes the
+/// migration here.
+pub struct AdoptHandler {
+    role: Arc<WriterRole>,
+}
+
+impl AdoptHandler {
+    /// A handler resuming migrations on `role`.
+    #[must_use]
+    pub fn new(role: Arc<WriterRole>) -> Self {
+        Self { role }
+    }
+}
+
+impl Handler for AdoptHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let ask = NudgeRequest::read(&mut Input::new(request.message)).map_err(|e| {
+            // ALLOC: error path; one message.
+            RemoteException::status(&format!("bad adopt: {e}"), "BAD_REQUEST")
+        })?;
+        let running = self
+            .role
+            .migration_nudges()
+            .adopt(&ask.id)
+            .map_err(|e| RemoteException::status(&e, "SERVICE_UNAVAILABLE"))?;
         NudgeResponse { running }.write(out).map_err(|_| {
             RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
         })
