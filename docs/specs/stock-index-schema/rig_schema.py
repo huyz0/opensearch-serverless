@@ -34,7 +34,11 @@ ANALYSIS = {
     "analyzer": {
         "whole": {"type": "custom", "tokenizer": "keyword", "filter": ["lowercase"]},
         "folded": {"type": "custom", "tokenizer": "standard", "filter": ["lowercase", "asciifolding"]},
+        # Wider than the default `index.max_ngram_diff` of 1: built only
+        # because the index raises it.
+        "grams": {"type": "custom", "tokenizer": "grams", "filter": ["lowercase"]},
     },
+    "tokenizer": {"grams": {"type": "ngram", "min_gram": 2, "max_gram": 4}},
     "normalizer": {"lower": {"type": "custom", "filter": ["lowercase"]}},
 }
 
@@ -46,6 +50,7 @@ MAPPING = {
         "body": {"type": "text", "analyzer": "folded"},
         "title": {"type": "text", "analyzer": "whole"},
         "code": {"type": "keyword", "normalizer": "lower"},
+        "gram": {"type": "text", "analyzer": "grams"},
     }
 }
 # Exact-only: no method, as `index.knn` unset allows. With graphs, the
@@ -66,6 +71,7 @@ def documents():
             "body": " ".join(words),
             "title": " ".join(words[:2]),
             "code": CODES[i % len(CODES)],
+            "gram": " ".join(words[:2]),
             "v": [round(rng.uniform(-1, 1), 3) for _ in range(3)],
         }
         if not VECTORS:
@@ -80,6 +86,8 @@ SEARCHES = {
     "whole term": {"query": {"term": {"title": "café naïve"}}, "size": 100, "sort": ["n"]},
     "whole is not split": {"query": {"term": {"title": "café"}}, "size": 0, "track_total_hits": True},
     "normalized term": {"query": {"term": {"code": "AB-1"}}, "size": 0, "track_total_hits": True},
+    "ngram match": {"query": {"match": {"gram": "rown"}}, "size": 0, "track_total_hits": True},
+    "ngram term": {"query": {"term": {"gram": "dog"}}, "size": 0, "track_total_hits": True},
     "normalized terms agg": {"size": 0, "aggs": {"codes": {"terms": {"field": "code", "size": 10}}}},
 }
 def knn_score(vector):
@@ -114,6 +122,7 @@ def case(index, primary, replica, extra, vectors=None):
         "index.translog.durability": "request",
         "index.refresh_interval": "-1",
         "analysis": ANALYSIS,
+        "index.max_ngram_diff": 2,
         **extra,
     }
     mapping = {"properties": {**MAPPING["properties"], **(vectors or {})}}

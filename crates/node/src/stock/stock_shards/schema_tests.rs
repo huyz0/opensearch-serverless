@@ -114,3 +114,27 @@ fn analysis_listed_as_java_stores_it_builds() {
     let names: Vec<&str> = schema.analysis.as_deref().unwrap().names().collect();
     assert_eq!(names, ["whole"]);
 }
+
+#[test]
+fn an_index_s_ngram_diff_widens_the_grams_its_analyzers_build() {
+    let grams = [
+        ("index.analysis.analyzer.whole.tokenizer", "grams"),
+        ("index.analysis.tokenizer.grams.type", "ngram"),
+        ("index.analysis.tokenizer.grams.min_gram", "2"),
+        ("index.analysis.tokenizer.grams.max_gram", "4"),
+    ];
+    let refused = schema_of(state(WHOLE, &grams).metadata.indices.get(INDEX).unwrap());
+    assert!(refused.unwrap_err().contains("index.max_ngram_diff"));
+    let mut widened = grams.to_vec();
+    widened.push(("index.max_ngram_diff", "2"));
+    let state = state(WHOLE, &widened);
+    let schema = schema_of(state.metadata.indices.get(INDEX).unwrap()).unwrap();
+    let terms = schema
+        .analysis
+        .as_deref()
+        .unwrap()
+        .get("whole")
+        .unwrap()
+        .analyze("abcd");
+    assert_eq!(terms.len(), 3 + 2 + 1);
+}

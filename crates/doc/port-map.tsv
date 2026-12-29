@@ -109,6 +109,7 @@ src/lucene/custom/normalizer.rs	new		the normalizers an index defines in index.a
 src/lucene/custom/stages.rs	new		the parts of one custom analyzer, built stage by stage for _analyze explain (docs/specs/custom-analyzers)
 src/lucene/custom/special.rs	new		list-valued and language-named components translated to the Lucene analysis factories
 src/lucene/custom/table.rs	new		OpenSearch component names and parameters translated to the Lucene analysis factories
+src/lucene/custom/limits.rs	new		The index settings index.max_ngram_diff and index.max_shingle_diff that bound ngram and shingle definitions
 src/lucene/custom/tests_components.rs	new		tests of the word delimiter, stemmer, list and synonym filters
 src/lucene/custom/tests_stages.rs	new		tests of the stages of an analyzer
 src/lucene/custom/tests.rs	new		tests of the custom analyzer resolver

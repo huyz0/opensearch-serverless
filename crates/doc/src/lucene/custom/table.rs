@@ -4,6 +4,7 @@
 
 use lucene_analysis::factory::{JavaArgs, MapResourceLoader};
 
+use super::limits::Limits;
 use super::special;
 use super::{AnalysisError, Params};
 
@@ -28,6 +29,18 @@ impl Kind {
 #[derive(Default)]
 pub(super) struct Resources {
     files: Vec<(String, String)>,
+    /// The index's gram and shingle size differences.
+    pub(super) limits: Limits,
+}
+
+impl Resources {
+    /// No resources yet, sizes bounded by `limits`.
+    pub(super) fn bounded_by(limits: Limits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
 }
 
 impl Resources {
@@ -353,7 +366,7 @@ pub(super) fn translate(
             "Unknown {label} type [{ty}] for [{name}]: this node does not have it"
         )));
     };
-    bounded(kind, ty, params, name)?;
+    bounded(kind, ty, params, name, resources.limits)?;
     // Parameters OpenSearch refuses a definition without, so none silently
     // falls back to a default list.
     let required = match (kind, ty) {
@@ -428,12 +441,18 @@ pub(super) fn translate(
 const MAX_SIZE: i64 = 100;
 
 /// OpenSearch's `index.max_ngram_diff` and `index.max_shingle_diff` defaults.
-const MAX_NGRAM_DIFF: i64 = 1;
-const MAX_SHINGLE_DIFF: i64 = 3;
+pub(super) const MAX_NGRAM_DIFF: i64 = 1;
+pub(super) const MAX_SHINGLE_DIFF: i64 = 3;
 
 /// The size limits a definition must hold, as the Java checks the diffs at
 /// create, and an absolute bound the Java does not have.
-fn bounded(kind: Kind, ty: &str, params: &Params, name: &str) -> Result<(), AnalysisError> {
+fn bounded(
+    kind: Kind,
+    ty: &str,
+    params: &Params,
+    name: &str,
+    limits: Limits,
+) -> Result<(), AnalysisError> {
     let num = |key: &str, default: i64| -> Result<i64, AnalysisError> {
         match params.get(key).and_then(|v| v.first()) {
             None => Ok(default),
@@ -454,18 +473,20 @@ fn bounded(kind: Kind, ty: &str, params: &Params, name: &str) -> Result<(), Anal
                     "min_gram and max_gram must satisfy 1 <= min_gram <= max_gram <= {MAX_SIZE}"
                 )));
             }
-            if ty == "ngram" && max.saturating_sub(min) > MAX_NGRAM_DIFF {
+            if ty == "ngram" && max.saturating_sub(min) > limits.ngram_diff {
                 return Err(refuse(format!(
-                    "the difference between max_gram and min_gram must be at most {MAX_NGRAM_DIFF}"
+                    "the difference between max_gram and min_gram must be at most {} (index.max_ngram_diff)",
+                    limits.ngram_diff
                 )));
             }
         }
         "shingle" => {
             let (min, max) = (num("min_shingle_size", 2)?, num("max_shingle_size", 2)?);
-            if min < 2 || max < min || max > MAX_SIZE || max.saturating_sub(min) > MAX_SHINGLE_DIFF
-            {
+            let diff = Limits::shingle_span(min, max, params.get("output_unigrams"));
+            if min < 2 || max < min || max > MAX_SIZE || diff > limits.shingle_diff {
                 return Err(refuse(format!(
-                    "shingle sizes must satisfy 2 <= min <= max, with a difference of at most {MAX_SHINGLE_DIFF}"
+                    "shingle sizes must satisfy 2 <= min <= max, with max - min (plus 1 with output_unigrams) at most {} (index.max_shingle_diff)",
+                    limits.shingle_diff
                 )));
             }
         }

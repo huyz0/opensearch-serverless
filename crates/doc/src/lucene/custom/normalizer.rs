@@ -41,7 +41,7 @@ pub(super) fn build(
         }
     }
     let empty = Params::new();
-    let mut resources = Resources::default();
+    let mut resources = Resources::bounded_by(defs.limits);
     let tok = table::translate(
         Kind::Tokenizer,
         "keyword",
