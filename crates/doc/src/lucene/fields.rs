@@ -46,8 +46,8 @@ pub enum Shape {
     Bool,
     /// A float vector, in a Lucene HNSW graph.
     Vector,
-    /// A float vector stored as a binary doc value.
-    ExactVector,
+    /// A vector as a binary doc value, encoded as its `data_type` says.
+    ExactVector(super::exact_kind::ExactKind),
     /// An `ip`: a 16-byte point and a sorted-set doc value of the same bytes.
     Ip,
     /// A `geo_point`: a two-dimension point and a packed doc value.
@@ -215,10 +215,10 @@ fn text_options(leaf: &Leaf) -> IndexOptions {
 }
 
 impl Spec {
-    /// The field schema for an exact-only vector.
-    pub(super) fn exact_vector() -> Self {
+    /// The field schema for an exact-only vector of `leaf`.
+    pub(super) fn exact_vector(leaf: &Leaf) -> Self {
         Self {
-            shape: Shape::ExactVector,
+            shape: Shape::ExactVector(super::exact_kind::ExactKind::of(leaf)),
             index_options: IndexOptions::None,
             points: false,
             norms: false,
@@ -382,7 +382,7 @@ impl Spec {
             let ty = match self.shape {
                 Shape::Keyword | Shape::Ip => DocValuesType::SortedSet,
                 Shape::Join => DocValuesType::Sorted,
-                Shape::Triangles | Shape::ExactVector | Shape::Wildcard { .. } => {
+                Shape::Triangles | Shape::ExactVector(_) | Shape::Wildcard { .. } => {
                     DocValuesType::Binary
                 }
                 Shape::Numeric => DocValuesType::Numeric,

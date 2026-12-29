@@ -20,6 +20,7 @@ const WILDCARD_SEPARATOR: u8 = lucene_codecs::substring::VALUE_SEPARATOR;
 use super::encode::{
     double_to_sortable_long, float_to_sortable_int, int_point, long_point, short_point,
 };
+use super::exact_kind::ExactKind;
 use super::fields::{MetaField, Spec};
 use super::invert::Inverted;
 use super::numbers::FieldNumbers;
@@ -178,12 +179,24 @@ impl Builder {
         number: i32,
         name: &str,
         components: &[f32],
+        kind: ExactKind,
     ) -> Result<(), MappingError> {
         self.binary_doc_value(number, name, || {
-            // ALLOC: four bytes per mapped vector component, charged to the document.
-            let mut bytes = Vec::with_capacity(components.len().saturating_mul(4));
-            for component in components {
-                bytes.extend_from_slice(&component.to_be_bytes());
+            let width = match kind {
+                ExactKind::Float => 4,
+                ExactKind::HalfFloat => 2,
+                ExactKind::Bytes => 1,
+            };
+            // ALLOC: at most four bytes per mapped vector component, charged to the document.
+            let mut bytes = Vec::with_capacity(components.len().saturating_mul(width));
+            for &component in components {
+                match kind {
+                    ExactKind::Float => bytes.extend_from_slice(&component.to_be_bytes()),
+                    ExactKind::HalfFloat => bytes.extend_from_slice(&half_float_bits(component)),
+                    // The components were checked whole and within the byte range when the value was read.
+                    #[allow(clippy::cast_possible_truncation)]
+                    ExactKind::Bytes => bytes.push(component as i8 as u8),
+                }
             }
             bytes
         })
@@ -430,4 +443,12 @@ impl Indexer {
         out.term(n, name.as_bytes());
         Ok(())
     }
+}
+
+/// `Float.floatToFloat16`'s bits, low byte first, as the k-NN plugin's half
+/// float serializer writes them.
+fn half_float_bits(component: f32) -> [u8; 2] {
+    let sortable = half_float_to_sortable_short(component);
+    // `sortableShortBits` is its own inverse.
+    (sortable ^ ((sortable >> 15) & 0x7fff)).to_le_bytes()
 }

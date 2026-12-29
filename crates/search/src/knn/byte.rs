@@ -30,6 +30,12 @@ pub(super) fn check_query(knn: &Knn, binary: bool) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Whether a `knn` query's vector leaves a half float field's FP16 range;
+/// the plugin's script takes any float.
+pub(super) fn half_float_out_of_range(knn: &Knn, field: crate::mapping::KnnField) -> bool {
+    field.half_float && knn.script_space.is_none() && knn.vector.iter().any(|c| c.abs() > 65504.0)
+}
+
 /// The query vector as the field stores its vectors: bytes for a byte field.
 pub(super) fn target_of(knn: &Knn, cx: &QueryContext<'_>) -> KnnTarget {
     let byte = cx

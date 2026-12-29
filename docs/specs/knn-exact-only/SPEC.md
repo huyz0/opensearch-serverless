@@ -3,7 +3,9 @@
 OpenSearch 3.10.0 with k-NN 3.10.0.0 accepts dimension-only float vectors at
 `index.knn=false`. It stores binary doc values and exposes them to the
 `knn_score` script. This supports migrating exact-score workloads with no
-ANN graph build or graph storage. The stock requests and normalized responses
+ANN graph build or graph storage. Byte, binary and half-float vectors are
+held the same way, each encoded as the plugin encodes its `data_type`
+([stock-index-schema](../stock-index-schema/SPEC.md) AC-8). The stock requests and normalized responses
 are in the [create replay](../../../fixtures/stock-plugins/exact-only-recording.json) and [mapping update replay](../../../fixtures/stock-plugins/exact-only-update-recording.json).
 
 ## Acceptance criteria

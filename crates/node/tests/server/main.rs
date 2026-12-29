@@ -78,6 +78,7 @@ mod boot_knn_binary_encoder;
 mod boot_knn_byte_vectors;
 mod boot_knn_default_method;
 mod boot_knn_exact_only;
+mod boot_knn_exact_types;
 mod boot_knn_faiss_admission;
 mod boot_knn_half_float;
 mod boot_knn_model_fields;

@@ -13,6 +13,7 @@ use lucene_search::values_source::{
 };
 use lucene_search::{Clause, Error, Result};
 
+use super::exact_score::{Stored, magnitude_squared, score};
 use crate::dsl::queries::knn::{Knn, Mode, ScriptSpace};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build, match_all};
@@ -39,6 +40,12 @@ pub(super) fn check_storage(knn: &Knn, field: KnnField) -> std::result::Result<(
         (false, Some(_)) => Err(super::illegal(
             "[script_score] [knn_score] on an ANN field supports only [l2]".into(),
         )),
+        // Java names the data types it takes in a set's unordered text.
+        // ALLOC: error path; one message.
+        (true, Some(space)) if field.binary => Err(super::illegal(format!(
+            "Incompatible field_type for {} space. The data type should be [FLOAT, BYTE, HALF_FLOAT] but got BINARY",
+            script_space_name(space)
+        ))),
         (true, Some(ScriptSpace::Cosine)) if knn.vector.iter().all(|&value| value == 0.0) => Err(
             super::illegal("zero vector is not supported when space type is [cosinesimil]".into()),
         ),
@@ -46,8 +53,20 @@ pub(super) fn check_storage(knn: &Knn, field: KnnField) -> std::result::Result<(
     }
 }
 
+/// The name the plugin's scoring space gives itself in its messages.
+fn script_space_name(space: ScriptSpace) -> &'static str {
+    match space {
+        ScriptSpace::L2 => "l2",
+        ScriptSpace::L1 => "l1",
+        ScriptSpace::LInf => "l-inf",
+        ScriptSpace::Cosine => "cosine",
+        ScriptSpace::InnerProduct => "innerproduct",
+    }
+}
+
 pub(super) fn query(
     knn: &Knn,
+    field: KnnField,
     cx: &QueryContext<'_>,
     scope: Option<&str>,
 ) -> std::result::Result<Clause, Failure> {
@@ -65,6 +84,7 @@ pub(super) fn query(
         vector: Arc::from(knn.vector.as_slice()),
         query_norm: magnitude_squared(&knn.vector),
         space,
+        stored: Stored::of(field),
     };
     let floor = match knn.mode {
         Mode::MinScore(floor) => floor,
@@ -93,6 +113,7 @@ struct ExactScore {
     vector: Arc<[f32]>,
     query_norm: f32,
     space: ScriptSpace,
+    stored: Stored,
 }
 
 impl DoubleValuesSource for ExactScore {
@@ -111,7 +132,9 @@ impl DoubleValuesSource for ExactScore {
             vector: Arc::clone(&self.vector),
             query_norm: self.query_norm,
             space: self.space,
+            stored: self.stored,
             present: false,
+            doc: 0,
         }))
     }
 
@@ -126,8 +149,8 @@ impl DoubleValuesSource for ExactScore {
     fn describe(&self) -> String {
         // ALLOC: one query description bounded by the query vector and field.
         format!(
-            "knn_score({},{:?},{:?})",
-            self.field, self.space, self.vector
+            "knn_score({},{:?},{:?},{:?})",
+            self.field, self.space, self.stored, self.vector
         )
     }
 }
@@ -168,7 +191,9 @@ struct ExactValues<'a> {
     vector: Arc<[f32]>,
     query_norm: f32,
     space: ScriptSpace,
+    stored: Stored,
     present: bool,
+    doc: i32,
 }
 
 impl DoubleValues for ExactValues<'_> {
@@ -183,6 +208,7 @@ impl DoubleValues for ExactValues<'_> {
             };
             self.values = Some(values);
         }
+        self.doc = doc;
         self.present = self
             .values
             .as_mut()
@@ -202,71 +228,31 @@ impl DoubleValues for ExactValues<'_> {
             .as_ref()
             .expect("a matching vector has open values")
             .binary_value();
-        if bytes.len() != self.vector.len().saturating_mul(4) {
+        // A half float field written before its values were half floats
+        // holds floats.
+        let stored = match self.stored {
+            Stored::HalfFloat if bytes.len() == Stored::Float.len(self.vector.len()) => {
+                Stored::Float
+            }
+            stored => stored,
+        };
+        if bytes.len() != stored.len(self.vector.len()) {
             // ALLOC: error path; one message.
             return Err(Error::IllegalState(
                 "invalid length for a binary vector value".to_owned(),
             ));
         }
-        Ok(f64::from(score(
-            &self.vector,
-            bytes,
-            self.query_norm,
-            self.space,
-        )))
-    }
-}
-
-// ARITH: float operations follow the stock score formulas, including IEEE overflow.
-#[allow(clippy::arithmetic_side_effects)]
-fn magnitude_squared(vector: &[f32]) -> f32 {
-    vector.iter().map(|&value| value * value).sum()
-}
-
-// ARITH: all intermediates are floats; reciprocal distances have a denominator of at least one.
-#[allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
-fn score(query: &[f32], bytes: &[u8], query_norm: f32, space: ScriptSpace) -> f32 {
-    let pairs = query.iter().copied().zip(
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|chunk| f32::from_be_bytes(*chunk)),
-    );
-    match space {
-        ScriptSpace::L2 => {
-            let distance: f32 = pairs.map(|(q, v)| (q - v) * (q - v)).sum();
-            1.0 / (1.0 + distance)
+        let value = score(&self.vector, bytes, self.query_norm, self.space, stored);
+        // `ScriptScoreQuery`'s check of every script value: a byte cosine
+        // over a zero vector is NaN.
+        if value.is_nan() || value < 0.0 {
+            // ALLOC: error path; one message.
+            return Err(Error::IllegalArgument(format!(
+                "script_score script returned an invalid score [{value}] for doc [{}]. Must be a non-negative score!",
+                self.doc
+            )));
         }
-        ScriptSpace::L1 => {
-            let distance: f32 = pairs.map(|(q, v)| (q - v).abs()).sum();
-            1.0 / (1.0 + distance)
-        }
-        ScriptSpace::LInf => {
-            let distance = pairs.map(|(q, v)| (q - v).abs()).fold(0.0, f32::max);
-            1.0 / (1.0 + distance)
-        }
-        ScriptSpace::InnerProduct => {
-            let dot: f32 = pairs.map(|(q, v)| q * v).sum();
-            if dot <= 0.0 {
-                1.0 / (1.0 - dot)
-            } else {
-                1.0 + dot
-            }
-        }
-        ScriptSpace::Cosine => {
-            let (dot, input_norm) = pairs.fold((0.0, 0.0), |(dot, norm), (q, v)| {
-                (dot + q * v, norm + v * v)
-            });
-            let norm = query_norm * input_norm;
-            let cos = if norm == 0.0 {
-                0.0
-            } else {
-                (f64::from(dot) / f64::from(norm).sqrt()) as f32
-            };
-            let score = (1.0 + cos) / 2.0;
-            if score < 0.0 { 0.0 } else { score }
-        }
+        Ok(f64::from(value))
     }
 }
 
@@ -289,7 +275,7 @@ mod tests {
             (ScriptSpace::InnerProduct, 3.0),
         ] {
             assert_eq!(
-                score(&q, &bytes, magnitude_squared(&q), space).to_bits(),
+                score(&q, &bytes, magnitude_squared(&q), space, Stored::Float).to_bits(),
                 expected.to_bits(),
                 "{space:?}"
             );
@@ -333,10 +319,54 @@ mod tests {
             vector: Arc::from([1.0]),
             query_norm: 1.0,
             space: ScriptSpace::L2,
+            stored: Stored::Float,
         };
         let mut values = source.get_values(&context, 0, None).unwrap();
         let error = values.advance_exact(0).unwrap_err();
         assert!(error.to_string().contains("plain binary doc values"));
+    }
+
+    #[test]
+    fn a_half_float_field_holding_floats_still_reads() {
+        use lucene_index::document::{BinaryDocValuesField, Document};
+        use lucene_index::index_writer::IndexWriter;
+        use lucene_index::segment_info::LuceneVersion;
+        use lucene_search::directory_reader::DirectoryReader;
+        use lucene_search::index_searcher::IndexSearcher;
+        use lucene_store::ByteBuffersDirectory;
+
+        let dir = ByteBuffersDirectory::new();
+        let version = LuceneVersion {
+            major: 10,
+            minor: 4,
+            bugfix: 0,
+        };
+        let mut writer = IndexWriter::open(&dir, Vec::new(), "Lucene104", version).unwrap();
+        // [1, 0] as floats, as a half float field was written before; then as half floats.
+        for bytes in [vec![0x3f, 0x80, 0, 0, 0, 0, 0, 0], vec![0x00, 0x3c, 0, 0]] {
+            let mut doc = Document::new();
+            doc.add(BinaryDocValuesField::new("v", bytes));
+            writer.add_fields_document(&doc).unwrap();
+            // One segment each: a segment of both widths is refused.
+            writer.commit().unwrap();
+        }
+        let reader = DirectoryReader::open(&dir).unwrap();
+        let segments = reader.open_segments().unwrap();
+        let leaves = segments.as_open_segments();
+        let searcher = IndexSearcher::new(&leaves, &[None, None]).unwrap();
+        let context = ValuesContext::new(&searcher);
+        let source = ExactScore {
+            field: Arc::from("v"),
+            vector: Arc::from([1.0, 0.0]),
+            query_norm: 1.0,
+            space: ScriptSpace::L2,
+            stored: Stored::HalfFloat,
+        };
+        for leaf in [0, 1] {
+            let mut values = source.get_values(&context, leaf, None).unwrap();
+            assert!(values.advance_exact(0).unwrap());
+            assert_eq!(values.double_value().unwrap(), 1.0, "leaf {leaf}");
+        }
     }
 
     #[test]
@@ -424,6 +454,7 @@ mod tests {
             vector: Arc::from([1.0, 0.0]),
             query_norm: 1.0,
             space: ScriptSpace::L2,
+            stored: Stored::Float,
         };
         let query = BooleanQuery {
             must: vec![Clause::Extended(Box::new(ExtendedQuery::FunctionScore(

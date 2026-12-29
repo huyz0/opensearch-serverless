@@ -178,7 +178,7 @@ fn entry(name: &str, leaf: &Leaf, spec: Spec, number: i32) -> Option<Entry> {
         // The ingest has no ip kind.
         Shape::Ip
         | Shape::Vector
-        | Shape::ExactVector
+        | Shape::ExactVector(_)
         | Shape::GeoPoint
         | Shape::Triangles
         | Shape::Feature

@@ -76,7 +76,7 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     let scope = cx.knn.and_then(|r| r.scope(knn));
     let field = check(knn, cx, scope)?;
     if field.exact_only {
-        return exact::query(knn, cx, scope);
+        return exact::query(knn, field, cx, scope);
     }
     let walk = walk(knn);
     let min_score = threshold(walk, field.space, field.engine)?;
