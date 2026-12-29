@@ -20,7 +20,12 @@ struct Fake {
 impl Ask for Arc<Fake> {
     fn ask(&self, name: &str, _: Option<&str>) -> Says {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        *self.says.lock().unwrap().get(name).unwrap_or(&Says::Lacks)
+        self.says
+            .lock()
+            .unwrap()
+            .get(name)
+            .cloned()
+            .unwrap_or(Says::Lacks)
     }
 
     fn secured(&self) -> Option<bool> {
@@ -38,7 +43,11 @@ impl oss_types::settings::Source for Held {
 
 fn check(says: &[(&str, Says)], origin: &str) -> (NotHeldThere, Arc<Fake>) {
     let fake = Arc::new(Fake {
-        says: Mutex::new(says.iter().map(|(n, s)| ((*n).to_owned(), *s)).collect()),
+        says: Mutex::new(
+            says.iter()
+                .map(|(n, s)| ((*n).to_owned(), s.clone()))
+                .collect(),
+        ),
         asked: AtomicUsize::new(0),
         secured: Mutex::new(Some(false)),
     });
@@ -68,12 +77,14 @@ fn a_name_java_holds_is_never_created_here() {
     let (c, fake) = check(
         &[
             ("java-logs", Says::Holds),
+            ("piped-logs", Says::Reroutes("by-date".into())),
             ("locked", Says::Denied(401)),
             ("down", Says::Unsure),
         ],
         "http://stock:9200",
     );
     assert_eq!(status(c.check("java-logs")), Some(400));
+    assert_eq!(status(c.check("piped-logs")), Some(400));
     assert_eq!(status(c.check("new-logs")), None);
     assert_eq!(status(c.check("locked")), Some(503));
     assert_eq!(status(c.check("down")), Some(503));
@@ -82,9 +93,39 @@ fn a_name_java_holds_is_never_created_here() {
         None,
         "a dot name is this cluster's"
     );
-    assert_eq!(fake.asked.load(Ordering::SeqCst), 4);
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 5);
     assert_eq!(status(c.check("new-logs")), None);
-    assert_eq!(fake.asked.load(Ordering::SeqCst), 4, "an answer is kept");
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        6,
+        "each create asks afresh"
+    );
+}
+
+#[test]
+fn a_create_never_rests_on_an_answer_kept_for_a_write() {
+    let (c, fake) = check(&[], "http://stock:9200");
+    let holds = c.upstream.holds.get().expect("mounted");
+    assert_eq!(
+        holds.place(
+            "logs",
+            Some("Basic dTpw"),
+            c.upstream.generation.load(Ordering::Acquire),
+            8
+        ),
+        super::super::holds::Place::Here,
+        "a client's write was told 404"
+    );
+    fake.says
+        .lock()
+        .unwrap()
+        .insert("logs".to_owned(), Says::Holds);
+    assert_eq!(
+        status(c.check("logs")),
+        Some(400),
+        "the create asked again and saw Java's index"
+    );
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
 }
 
 #[test]

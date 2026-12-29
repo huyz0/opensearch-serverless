@@ -33,7 +33,7 @@ use oss_meta::{ChangeStripes, DescriptorStore, Snapshot, Target};
 use oss_rest::{Diverting, Exception, Request, Response, RestError, Router};
 
 use super::relay;
-use ask::{ASK_TIMEOUT, HeadOfName};
+use ask::{ASK_TIMEOUT, SettingsOfName};
 use forward::Forward;
 use holds::{Holds, Place};
 use misses::{Catalog, Found, Misses, Unread};
@@ -114,6 +114,24 @@ impl oss_rest::Divert for Unheld {
             .place(&name, req.header("authorization"), origin, most)
         {
             Place::There => Ok(true),
+            Place::Reroutes(_)
+                if self
+                    .upstream
+                    .forward_default_pipeline
+                    .load(Ordering::Relaxed) =>
+            {
+                Ok(true)
+            }
+            // ALLOC: error path; one message.
+            Place::Reroutes(pipeline) => Err(RestError::exception(
+                400,
+                Exception::new(
+                    "illegal_argument_exception",
+                    format!(
+                        "[{name}] is a stock index whose default pipeline [{pipeline}] may send documents to another index, which the stock cluster would create; write to it through the stock cluster's endpoint (serverless.stock.forward_default_pipeline)"
+                    ),
+                ),
+            )),
             Place::Here => Ok(false),
             // ALLOC: error path; one message.
             Place::Denied(status) => Err(RestError::exception(
@@ -191,7 +209,7 @@ pub(crate) fn mount(
         descriptors,
         stripes,
     };
-    let ask = HeadOfName {
+    let ask = SettingsOfName {
         upstream: Arc::clone(upstream),
         agent: relay::agent(CONNECT, ASK_TIMEOUT),
     };

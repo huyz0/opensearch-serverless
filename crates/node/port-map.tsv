@@ -1824,3 +1824,5 @@ src/replication_route/stop.rs	new		a follow's stop: record stopped, each followe
 src/settings_route/follow_guard.rs	new		the refusal to lift a write block an active follow holds (ADR 0085 as amended)
 src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart
 src/writer/migrate/followed.rs	new		the follower shards a follow step landed on here, swept by this node's janitor until the follow ends; no Java counterpart
+src/plugin_proxy/divert/ask_tests.rs	new		tests of reading the stock cluster's answer whether it holds a name
+src/plugin_proxy/divert/write_tests.rs	new		tests of writes to a stock-held name the route node refuses

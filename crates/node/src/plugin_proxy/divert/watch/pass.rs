@@ -62,6 +62,9 @@ pub(crate) struct Found {
     pub shadowed: Vec<String>,
     /// Listed hybrid indices past their bound, no release marking them.
     pub placeholders: Vec<String>,
+    /// Stock indices with a default pipeline, which may send a forwarded
+    /// document to another index.
+    pub pipelines: Vec<String>,
     /// The release records the check read, by name, so a release check
     /// reads none of them again.
     pub records: Vec<(String, Release)>,
@@ -94,6 +97,9 @@ pub(crate) fn check(
         // Dot names are never this cluster's (the divert never sends them).
         if index.name.starts_with('.') {
             continue;
+        }
+        if index.default_pipeline {
+            found.pipelines.push(index.name.clone());
         }
         if settled.uuids.get(&index.name) == Some(&index.uuid) {
             next.insert(index.name.clone(), index.uuid.clone());

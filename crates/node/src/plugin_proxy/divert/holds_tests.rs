@@ -30,7 +30,12 @@ impl Ask for Arc<Fake> {
             .lock()
             .unwrap()
             .push(authorization.map(str::to_owned));
-        *self.says.lock().unwrap().get(name).unwrap_or(&Says::Lacks)
+        self.says
+            .lock()
+            .unwrap()
+            .get(name)
+            .cloned()
+            .unwrap_or(Says::Lacks)
     }
 
     fn secured(&self) -> Option<bool> {

@@ -45,6 +45,7 @@ fn index(name: &str, mark: Option<&str>) -> JavaIndex {
         created_millis: 0,
         hybrid: true,
         mark: mark.map(str::to_owned),
+        default_pipeline: false,
     }
 }
 

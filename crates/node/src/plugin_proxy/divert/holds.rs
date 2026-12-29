@@ -1,17 +1,28 @@
 //! Whether the stock cluster holds a name, asked before a write to a name
-//! the catalog does not hold is placed: a `HEAD /<name>` carrying the
-//! client's credentials. Only Java's `200` sends the write there, and only
+//! the catalog does not hold is placed: a
+//! `GET /<name>/_settings/index.default_pipeline` carrying the client's
+//! credentials. Only Java's `200` sends the write there, and only
 //! its `404` serves it here, so an auto-create makes an unlisted index and
 //! never an index on Java (ADR 0218 section 9). Any other answer refuses
 //! the write: Java's `401` or `403` as Java's own judgement, anything else
 //! or no answer as unavailable. Guessing either way would create an index
 //! on Java, or a local one shadowing Java's.
 //!
+//! A `200` naming an index with a default pipeline is told apart: such a
+//! pipeline may change a document's `_index`, and Java then auto-creates
+//! the new name, which a route node cannot see or stop (a final pipeline
+//! cannot change it). The divert refuses such a write unless
+//! `serverless.stock.forward_default_pipeline` allows it.
+//!
 //! A `200` or `404` is kept for one window and for the origin it came from,
 //! so a busy writer asks once a window a node, not once a request, and a
-//! changed upstream is asked afresh. Questions in flight are bounded.
+//! changed upstream is asked afresh. A create asks afresh each time
+//! ([`Holds::place_fresh`]): a kept answer may have been given to one
+//! client's credentials, and a create must not rest on it. Questions in
+//! flight are bounded.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -20,10 +31,14 @@ use std::time::{Duration, Instant};
 pub(crate) const MAX_KEPT: usize = 4_096;
 
 /// What the stock cluster says of a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Says {
-    /// `200`: an index, alias or data stream has it.
+    /// `200`: an index, alias or data stream has it, and no index of it
+    /// has a default pipeline.
     Holds,
+    /// `200`, and an index of it has this default pipeline, which may
+    /// send a document to another index.
+    Reroutes(Arc<str>),
     /// `404`: nothing has it.
     Lacks,
     /// `401` or `403`: Java would not say, to these credentials.
@@ -33,10 +48,12 @@ pub(crate) enum Says {
 }
 
 /// Where a write goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Place {
     /// To the stock cluster.
     There,
+    /// The stock cluster holds it under this default pipeline.
+    Reroutes(Arc<str>),
     /// Here.
     Here,
     /// Refused with Java's status.
@@ -47,7 +64,7 @@ pub(crate) enum Place {
     Busy,
 }
 
-/// One `HEAD /<name>` to the stock cluster.
+/// One question to the stock cluster: whether it holds a name.
 pub(crate) trait Ask: Send + Sync {
     /// Java's answer for `name`, asked with `authorization`.
     fn ask(&self, name: &str, authorization: Option<&str>) -> Says;
@@ -64,7 +81,7 @@ pub(crate) struct Holds {
     now: Box<dyn Fn() -> Instant + Send + Sync>,
     /// Each name's answer, when it was given, and the origin generation it
     /// came from.
-    kept: Mutex<HashMap<String, (bool, Instant, u64)>>,
+    kept: Mutex<HashMap<String, (Place, Instant, u64)>>,
     asking: AtomicUsize,
     /// The last look at Java's plugins: whether it runs the security
     /// plugin (`None`: it did not say), when, and the origin generation
@@ -133,7 +150,8 @@ impl Holds {
     }
 
     /// Where a write to `name` goes, asked of the origin numbered `origin`
-    /// with `authorization`, at most `max_asking` questions in flight.
+    /// with `authorization`, at most `max_asking` questions in flight; an
+    /// answer kept a window is taken.
     pub(crate) fn place(
         &self,
         name: &str,
@@ -144,13 +162,37 @@ impl Holds {
         let now = (self.now)();
         {
             let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((holds, at, from)) = kept.get(name)
+            if let Some((place, at, from)) = kept.get(name)
                 && *from == origin
                 && now.saturating_duration_since(*at) < self.window
             {
-                return if *holds { Place::There } else { Place::Here };
+                return place.clone();
             }
         }
+        self.ask(name, authorization, origin, max_asking, now)
+    }
+
+    /// As [`Holds::place`], always asked: no kept answer is taken, since
+    /// one may have been given to another client's credentials. The answer
+    /// is kept for writes as any other.
+    pub(crate) fn place_fresh(
+        &self,
+        name: &str,
+        authorization: Option<&str>,
+        origin: u64,
+        max_asking: usize,
+    ) -> Place {
+        self.ask(name, authorization, origin, max_asking, (self.now)())
+    }
+
+    fn ask(
+        &self,
+        name: &str,
+        authorization: Option<&str>,
+        origin: u64,
+        max_asking: usize,
+        now: Instant,
+    ) -> Place {
         let asking = self
             .asking
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
@@ -161,9 +203,10 @@ impl Holds {
         }
         let says = self.ask.ask(name, authorization);
         self.asking.fetch_sub(1, Ordering::AcqRel);
-        let holds = match says {
-            Says::Holds => true,
-            Says::Lacks => false,
+        let place = match says {
+            Says::Holds => Place::There,
+            Says::Reroutes(pipeline) => Place::Reroutes(pipeline),
+            Says::Lacks => Place::Here,
             Says::Denied(status) => return Place::Denied(status),
             Says::Unsure => return Place::Unknown,
         };
@@ -172,8 +215,8 @@ impl Holds {
             kept.clear();
         }
         // ALLOC: one answer a name asked, at most MAX_KEPT.
-        kept.insert(name.to_owned(), (holds, now, origin));
-        if holds { Place::There } else { Place::Here }
+        kept.insert(name.to_owned(), (place.clone(), now, origin));
+        place
     }
 }
 

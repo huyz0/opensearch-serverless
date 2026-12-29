@@ -12,9 +12,10 @@
 //! an auto-create by a write or a bulk item, an alias create and every
 //! derived target. Java's `200` refuses the create; its `404` lets it go
 //! on; anything else, or no answer, refuses it as unavailable. A dot name
-//! is always this cluster's and is not asked. The answers are the
-//! divert's, kept a window, so a name a write already asked about costs
-//! nothing more.
+//! is always this cluster's and is not asked. Each create asks afresh,
+//! one request to Java and none to the object store: an answer the divert
+//! keeps a window may have been given to one client's credentials, and
+//! would stretch the window in which Java may create the name unseen.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -62,10 +63,10 @@ impl CreateCheck for NotHeldThere {
             None => return Err(unavailable(name)),
         }
         let most = self.upstream.max_forwards.load(Ordering::Relaxed);
-        match holds.place(name, None, origin, most) {
+        match holds.place_fresh(name, None, origin, most) {
             Place::Here => Ok(()),
             // ALLOC: error path; one message.
-            Place::There => Err(MetaError::Refused {
+            Place::There | Place::Reroutes(_) => Err(MetaError::Refused {
                 status: 400,
                 kind: "resource_already_exists_exception",
                 reason: format!(

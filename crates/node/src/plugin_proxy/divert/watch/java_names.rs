@@ -1,6 +1,6 @@
 //! The stock cluster's indices as a health check needs them: each index's
-//! name, uuid, creation time, whether it is a listed hybrid index and
-//! whether a release marks it, read in one
+//! name, uuid, creation time, whether it is a listed hybrid index, whether
+//! a release marks it and whether it has a default pipeline, read in one
 //! `GET /_all/_settings/<those settings>` of metadata only.
 
 use oss_doc::mapping::json::{Json, parse};
@@ -18,6 +18,7 @@ pub(crate) const HYBRID: &str = "index.routing.allocation.require.oss_storage_hy
 pub(crate) const RELEASE_MARK: &str = "index.routing.allocation.exclude.oss_release";
 const CREATED: &str = "index.creation_date";
 const UUID: &str = "index.uuid";
+const DEFAULT_PIPELINE: &str = "index.default_pipeline";
 
 /// One index the stock cluster holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,9 @@ pub(crate) struct JavaIndex {
     pub hybrid: bool,
     /// The release mark it carries, `<uuid>:<release id>`, when not empty.
     pub mark: Option<String>,
+    /// Whether it has a default pipeline other than `_none`, which may send
+    /// a forwarded document to another index.
+    pub default_pipeline: bool,
 }
 
 impl JavaIndex {
@@ -63,7 +67,7 @@ pub(crate) fn fetch(
         .map_err(|e| format!("the stock cluster's indices cannot be read now: {e}"))?;
     // ALLOC: one URL a check.
     let url = format!(
-        "{origin}/_all/_settings/{CREATED},{UUID},{HYBRID},{RELEASE_MARK}\
+        "{origin}/_all/_settings/{CREATED},{UUID},{HYBRID},{RELEASE_MARK},{DEFAULT_PIPELINE}\
          ?expand_wildcards=all&flat_settings=true&local=true"
     );
     let mut answer = agent
@@ -126,6 +130,7 @@ pub(crate) fn read(body: &[u8]) -> Result<Vec<JavaIndex>, String> {
             mark: text(RELEASE_MARK)
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned),
+            default_pipeline: text(DEFAULT_PIPELINE).is_some_and(|v| v != "_none"),
         });
     }
     Ok(out)
