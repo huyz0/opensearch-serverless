@@ -452,6 +452,11 @@ public final class AllocationRecordings {
         }
         trim.sync(0, trimIds.toArray(new String[0])).term(0, 1);
         started("trim_in_sync_to_twelve", state(none, thirteen, trim), "i/0/r11");
+        // "a" and "q" share a bucket: the new table lists them as its copies
+        // are first met, node by node, not as the old table did.
+        started("order_indices_as_copies_are_met", state(none, n3,
+            new Idx("a", 1, 0).c(0, "n2", true, 'S', "a0").sync(0, "a0").term(0, 1),
+            new Idx("q", 1, 1).c(0, "n1", true, 'S', "q0").c(0, "n2", false, 'I', "q1").sync(0, "q0").term(0, 1)), "q/0/q1");
     }
 
     /** The replica the node left with, marked delayed though its index's timeout is 0. */

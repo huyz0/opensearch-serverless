@@ -338,7 +338,10 @@ impl RoutingNodes {
     /// `updateAssigned`: the copy in `slot` becomes `copy`, on the same
     /// node and in the same place in its shard's list.
     pub(crate) fn update_assigned(&mut self, slot: Slot, copy: Copy) {
-        if let Some(node) = copy.node().and_then(|n| self.nodes.get_mut(n)) {
+        // `RoutingNode.update` does nothing for a copy already taken off.
+        if let Some(node) = copy.node().and_then(|n| self.nodes.get_mut(n))
+            && node.shards.contains_key(&copy.shard)
+        {
             node.bucket_put(&copy.shard, copy.primary());
         }
         if let Some(entry) = self.slots.get_mut(slot) {

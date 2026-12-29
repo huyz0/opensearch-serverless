@@ -43,14 +43,15 @@ impl JavaHashSet {
         }
     }
 
-    /// `new HashSet<>(c)`: room for `c` at three quarters full, at least
-    /// sixteen buckets, then `c` added in its order.
+    /// `new HashSet<>(c)` as JDK 19 and later size it (3.10.0 ships on
+    /// a later JDK): room for at least twelve keys at three quarters full,
+    /// rounded up to a power of two, then `c` added in its order.
     pub fn from_ordered<'a>(items: impl ExactSizeIterator<Item = &'a str>) -> Self {
-        // (int) (c.size() / .75f) + 1, as float arithmetic truncates it.
-        let wanted = items.len().saturating_mul(4) / 3;
+        // HashMap.newHashMap(max(n, 12)): (int) Math.ceil(n / 0.75).
+        let wanted = items.len().max(12).saturating_mul(4).div_ceil(3);
         let mut set = Self {
             keys: Vec::new(),
-            capacity: table_size_for(wanted.saturating_add(1).max(16)),
+            capacity: table_size_for(wanted),
         };
         for item in items {
             set.insert(item);
@@ -191,6 +192,9 @@ mod tests {
         assert_eq!(set.capacity, 32);
         assert_eq!(set.ordered().last(), Some(&"p"));
         let copied = JavaHashSet::from_ordered(["x"; 0].into_iter());
+        assert_eq!(copied.capacity, 16);
+        let twelve: Vec<String> = (0..12).map(|i| i.to_string()).collect();
+        let copied = JavaHashSet::from_ordered(twelve.iter().map(String::as_str));
         assert_eq!(copied.capacity, 16);
         let many: Vec<String> = (0..13).map(|i| i.to_string()).collect();
         let copied = JavaHashSet::from_ordered(many.iter().map(String::as_str));

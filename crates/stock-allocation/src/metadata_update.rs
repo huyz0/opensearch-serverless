@@ -241,7 +241,11 @@ fn in_sync_after(
     if ids.is_empty() {
         return Ok(None);
     }
-    Ok(Some(ids.ordered().into_iter().map(str::to_owned).collect()))
+    // `putInSyncAllocationIds` keeps `new HashSet<>(ids)`, sized afresh.
+    let stored = JavaHashSet::from_ordered(ids.ordered().into_iter());
+    Ok(Some(
+        stored.ordered().into_iter().map(str::to_owned).collect(),
+    ))
 }
 
 #[cfg(test)]

@@ -76,7 +76,9 @@ impl RoutingNode {
             .shards
             .iter()
             .map(|(shard, slot)| {
-                let (primary, place) = self.buckets.get(shard).copied().unwrap_or((false, 0));
+                let bucket = self.buckets.get(shard).copied();
+                debug_assert!(bucket.is_some(), "{shard} on a node without a bucket");
+                let (primary, place) = bucket.unwrap_or((false, 0));
                 (!primary, place, *slot)
             })
             .collect();

@@ -28,6 +28,7 @@ use crate::copy::{Copy, ShardId};
 use crate::delay::DelayClock;
 use crate::error::AllocationError;
 use crate::ids::AllocationIds;
+use crate::java_hash::JavaHashSet;
 use crate::metadata_update::{StaleShard, apply_changes, index_safe, remove_stale_ids};
 use crate::nodes::RoutingNodes;
 use crate::settings::{cluster_settings, migrating_to_remote_store};
@@ -310,16 +311,22 @@ fn table_of(old: &RoutingTable, nodes: &RoutingNodes) -> RoutingTable {
         .chain(nodes.ignored());
     let mut by_index: std::collections::HashMap<&str, Vec<&Copy>> =
         std::collections::HashMap::new();
+    // Java's map of index builders, filled as copies are met, then put
+    // into a fresh map of the table: that map's order is the wire's.
+    let mut met = JavaHashSet::new();
     for copy in all {
+        let name = copy.shard.index.name.as_str();
+        met.insert(name);
         // ALLOC: one entry per copy of the table.
-        by_index
-            .entry(copy.shard.index.name.as_str())
-            .or_default()
-            .push(copy);
+        by_index.entry(name).or_default().push(copy);
+    }
+    let mut table_names = JavaHashSet::new();
+    for name in met.ordered() {
+        table_names.insert(name);
     }
     let mut indices = Map::new();
-    for (name, table) in old.indices.iter() {
-        let Some(copies) = by_index.remove(name.as_str()) else {
+    for name in table_names.ordered() {
+        let (Some(copies), Some(table)) = (by_index.remove(name), old.indices.get(name)) else {
             continue;
         };
         let mut numbers: Vec<i32> = copies.iter().map(|c| c.shard.id).collect();
@@ -341,7 +348,7 @@ fn table_of(old: &RoutingTable, nodes: &RoutingNodes) -> RoutingTable {
             );
         }
         indices.insert(
-            name.clone(),
+            name.to_owned(),
             IndexRoutingTable {
                 index: table.index.clone(),
                 shards,
