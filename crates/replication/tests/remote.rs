@@ -202,3 +202,23 @@ fn an_ebs_leader_is_refused_by_its_setting_or_its_format() {
     }
     assert!(remote.index_descriptor("plain").is_ok());
 }
+
+#[test]
+fn a_bucketed_leader_is_refused_by_name_not_read_as_missing() {
+    let emulator = Arc::new(Emulator::new(64 << 20, 1));
+    let store = Arc::clone(&emulator) as Arc<dyn BlobStore>;
+    let descriptors =
+        DescriptorStore::new(Arc::clone(&store), BASE, DeleteMode::Conditional).unwrap();
+    let bucketed = IndexRecord {
+        bucket: Some("b7".into()),
+        ..IndexRecord::new("small", UUID, 1)
+    };
+    descriptors
+        .create(&bucketed, 1, &mut vec![0u8; 1 << 16])
+        .unwrap();
+    let remote = RemoteStore::new(store, BASE).unwrap();
+    assert_eq!(
+        remote.index_descriptor("small").unwrap_err(),
+        RemoteError::Bucketed
+    );
+}

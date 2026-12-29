@@ -1,0 +1,301 @@
+//! One step of following a leader shard from another cluster's store (ADR
+//! 0085, replication slice 6a): make the follower shard's published commit
+//! name the leader's files.
+//!
+//! The leader shard's commit register is read through a read-only view of
+//! its store, so nothing of the leader is ever written. When the follower's
+//! manifest names the same files at the same lengths, the step writes
+//! nothing. Otherwise every leader file the follower manifest does not name
+//! at that length is created whole, only if absent, in term container
+//! `t=W`, where W is one past the follower manifest's term, each checked
+//! against its Lucene footer's CRC as it streams. Then the follower manifest
+//! is swapped, by compare-and-swap from the generation read, to term W
+//! naming the kept files where they were and the copied ones in `t=W`.
+//!
+//! Why `t=W`: the follower's janitor deletes an unnamed blob only in a term
+//! container older than its manifest's term, so files copied above that
+//! term are never taken while the copy runs, and two followers racing on
+//! one shard write the same keys with the same bytes (a file's name never
+//! names other bytes) while only one swap lands; a key already taken at
+//! another length is refused, never named. The caller reports the landed
+//! term and files as published, so the files a later commit drops are
+//! reclaimed by the janitor's usual sweep, and the steps that lost a race
+//! leave blobs in the live term only until the next one lands.
+//!
+//! A file is kept, and a step is a no-op, on name and length alone, which
+//! holds only for files this follow copied from this leader: a follower
+//! manifest a writer published (it names one) keeps nothing, and a follow
+//! re-pointed at a leader recreated under a new uuid starts its follower
+//! over. The follower has no writer while it follows (its write block):
+//! since each landed step raises the manifest's term, whatever ends the
+//! follow raises the shard head's term to at least the manifest's before
+//! a writer may take it, or that writer's publishes are refused as stale.
+//! Each raised term also makes the janitor list the shard once on its next
+//! sweep (a new term), so a followed shard costs one LIST per landed step
+//! on top of the copy (stated in `docs/specs/replication`, slice 6a).
+//!
+//! Cost per step: one register read of the leader and one of the follower;
+//! when the files changed, one create and one ranged GET a buffer for each
+//! file copied, and one register swap (or create). No LIST: every key and
+//! length is in the two commits.
+
+use std::sync::Arc;
+
+use oss_blob::state::{BlobState, StateStore};
+use oss_blob::{BlobStore, CreateOutcome, ReadOnlyStore, SwapOutcome};
+use oss_format::{
+    CommitManifest, FileLocation, ManifestEntry, ShardRef, StockFileCheck,
+    encode_manifest_with_docs,
+};
+
+use crate::copy_checked::{Checked, Files, files_of};
+use crate::ranged_source::{RangedSource, StoreRanges};
+use crate::snapshot_restore::{CopyBuffers, RestoreError};
+
+/// A shard of one index: its name, uuid and number.
+pub type ShardAt<'a> = (&'a str, &'a str, u32);
+
+/// What one step did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Followed {
+    /// The leader shard has never published: there is nothing to follow.
+    NoCommit,
+    /// The follower already names the leader's files; nothing was written.
+    Unchanged {
+        /// The follower manifest's term.
+        term: u64,
+    },
+    /// The follower manifest now names the leader's files.
+    Landed {
+        /// The term the manifest landed at, and the container copies went to.
+        term: u64,
+        /// Files copied.
+        files: u64,
+        /// Bytes copied.
+        bytes: u64,
+        /// Every file the landed manifest names, in name order.
+        names: Vec<String>,
+    },
+}
+
+/// Copies leader shards from another deployment's store into this one.
+pub struct FollowCopy {
+    /// Writes of the follower's files.
+    store: Arc<dyn BlobStore>,
+    /// The follower's commit registers.
+    state: Arc<dyn StateStore>,
+    /// Reads of the leader, its registers included, refusing any write.
+    leader: Arc<dyn BlobStore>,
+    leader_state: Arc<dyn StateStore>,
+    leader_base: String,
+    base: String,
+}
+
+impl FollowCopy {
+    /// A copy from the leader's `leader_store` under `leader_base` into
+    /// `store` under `base`; registers in each store's own.
+    #[must_use]
+    pub fn new(
+        leader_store: Arc<dyn BlobStore>,
+        leader_base: &str,
+        store: Arc<dyn BlobStore>,
+        base: &str,
+    ) -> Self {
+        // ALLOC: two adapters and a view, once a follower.
+        let leader: Arc<dyn BlobStore> = Arc::new(ReadOnlyStore::new(leader_store));
+        Self {
+            state: Arc::new(BlobState::new(Arc::clone(&store))),
+            leader_state: Arc::new(BlobState::new(Arc::clone(&leader))),
+            leader,
+            store,
+            // ALLOC: two base paths a follower.
+            leader_base: leader_base.to_owned(),
+            base: base.to_owned(),
+        }
+    }
+
+    /// This copy, the follower's registers in `state`. The leader's stay
+    /// in its object store, read through the read-only view.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Makes `follower`'s manifest name the files of `leader`'s published
+    /// commit. `record_buf` holds one register value; `cancel` is asked
+    /// before each file copied.
+    ///
+    /// # Errors
+    ///
+    /// [`RestoreError::Conflict`] when another step swapped the follower
+    /// manifest first (its files are the same bytes: read again and the
+    /// work is done or smaller); [`RestoreError::Unsupported`] for a leader
+    /// file only node disks hold or with no length;
+    /// [`RestoreError::Cancelled`]; the store's error, `NotFound` for a
+    /// leader file the leader retired since its commit was read, and a file
+    /// that fails its footer check.
+    pub fn follow_shard(
+        &self,
+        leader: ShardAt<'_>,
+        follower: ShardAt<'_>,
+        record_buf: &mut [u8],
+        buffers: &mut CopyBuffers<'_>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Followed, RestoreError> {
+        let from = ShardRef {
+            index: leader.0,
+            uuid: leader.1,
+            shard: leader.2,
+        };
+        let to = ShardRef {
+            index: follower.0,
+            uuid: follower.1,
+            shard: follower.2,
+        };
+        let Some(lead) = read(
+            self.leader_state.as_ref(),
+            &from.manifest_key(&self.leader_base)?,
+            record_buf,
+        )?
+        else {
+            return Ok(Followed::NoCommit);
+        };
+        let lead_commit = CommitManifest::parse(&lead)?;
+        let lead_files = files_of(&lead_commit)?;
+        let to_key = to.manifest_key(&self.base)?;
+        let (generation, term, held) = match self.state.read(&to_key, record_buf)? {
+            Some(read) => {
+                let value = record_buf.get(..read.len).unwrap_or_default();
+                let commit = CommitManifest::parse(value)?;
+                // A writer's commit is not a copy of this leader: keep none of it.
+                let held = if commit.writer.is_some() {
+                    Files::new()
+                } else {
+                    files_of(&commit)?
+                };
+                (Some(read.generation), commit.term, held)
+            }
+            None => (None, 0, Files::new()),
+        };
+        if generation.is_some() && same_files(&lead_files, &held) {
+            return Ok(Followed::Unchanged { term });
+        }
+        let term = term.checked_add(1).ok_or(RestoreError::Unsupported(
+            "the follower manifest's term is at its bound",
+        ))?;
+        // ALLOC: one term container name a step.
+        let term_dir = format!("t={term}");
+        let copied = FileLocation::Whole {
+            term_dir: &term_dir,
+        };
+        let copied_at = copied.encode();
+        let (mut files, mut bytes) = (0u64, 0u64);
+        // ALLOC: one entry a leader file, at most the manifest's file bound.
+        let mut entries = Vec::with_capacity(lead_files.len());
+        for (name, (location, length)) in &lead_files {
+            if let Some((kept, _)) = held.get(name).filter(|(_, n)| n == length) {
+                entries.push(ManifestEntry {
+                    name,
+                    location: kept.clone(), // ALLOC: one location a kept file.
+                    length: *length,
+                });
+                continue;
+            }
+            if cancel() {
+                return Err(RestoreError::Cancelled);
+            }
+            // ALLOC: two keys a file copied, the length of their parts.
+            let (key, offset) =
+                from.blob_key(&self.leader_base, name, &FileLocation::parse(location)?)?;
+            // ALLOC: as above.
+            let (dest, _) = to.blob_key(&self.base, name, &copied)?;
+            let mut body = Checked {
+                check: StockFileCheck::measured(*length, 0)?,
+                inner: RangedSource {
+                    store: &StoreRanges(self.leader.as_ref()),
+                    key: &key,
+                    start: offset,
+                    length: *length,
+                    done: 0,
+                    scratch: &mut *buffers.read,
+                },
+            };
+            match self
+                .store
+                .create_if_absent(&dest, &mut body, &mut *buffers.write)?
+            {
+                CreateOutcome::Created => {
+                    files = files.saturating_add(1);
+                    bytes = bytes.saturating_add(*length);
+                }
+                // Taken: the same file by a racing or an earlier step, unless
+                // its length says otherwise (one HEAD, on this path only).
+                CreateOutcome::AlreadyExists => {
+                    if self.store.head(&dest)?.map(|m| m.len) != Some(*length) {
+                        return Err(RestoreError::Unsupported(
+                            "a follower key holds another file at another length",
+                        ));
+                    }
+                }
+            }
+            entries.push(ManifestEntry {
+                name,
+                location: copied_at.clone(), // ALLOC: one location a file copied.
+                length: *length,
+            });
+        }
+        let docs = u64::try_from(lead_commit.docs).ok();
+        let value = encode_manifest_with_docs(
+            term,
+            None,
+            &entries,
+            -1,
+            -1,
+            lead_commit.digest.as_ref(),
+            docs,
+        )?;
+        let outcome = match generation {
+            Some(generation) => self.state.swap(&to_key, generation, &value)?,
+            None => self.state.create(&to_key, &value)?,
+        };
+        if let SwapOutcome::Conflict(_) = outcome {
+            return Err(RestoreError::Conflict { shard: follower.2 });
+        }
+        // ALLOC: one name a landed file, at most the manifest's file bound.
+        let mut names: Vec<String> = lead_files.into_keys().collect();
+        names.sort_unstable();
+        Ok(Followed::Landed {
+            term,
+            files,
+            bytes,
+            names,
+        })
+    }
+}
+
+/// Whether two commits name the same files at the same lengths: a Lucene
+/// file name never names other bytes, so they are the same commit.
+fn same_files(lead: &Files, held: &Files) -> bool {
+    lead.len() == held.len()
+        && lead
+            .iter()
+            .all(|(name, (_, length))| held.get(name).is_some_and(|(_, n)| n == length))
+}
+
+/// A register's value, or `None` when there is none. Cost: one read.
+fn read(
+    state: &dyn StateStore,
+    key: &str,
+    buf: &mut [u8],
+) -> Result<Option<Vec<u8>>, RestoreError> {
+    let Some(read) = state.read(key, buf)? else {
+        return Ok(None);
+    };
+    // ALLOC: one register value a step, at most the caller's record buffer.
+    Ok(Some(buf.get(..read.len).unwrap_or_default().to_vec()))
+}
+
+#[cfg(test)]
+#[path = "follow_apply_tests.rs"]
+mod tests;

@@ -36,6 +36,9 @@ crates/meta/src/snapshot_on_disks/export.rs	source	a stock export of a shard on 
 crates/meta/src/snapshot_on_disks/layout.rs	source	a snapshot record of a shard on node disks: OnDisks files named as Packed ranges of compact blobs the snapshot owns; such shards never node-pack
 crates/meta/src/release_copy.rs	source	a release copy: reads a member shard's commit, node-pack locations under the stock base included, copies each file whole, and lands a manifest naming no node pack; the release must hold the member's packs before it copies (not built yet), this reference does not
 crates/meta/src/release_copy_tests.rs	source	tests of the release copy over an emulator
+crates/meta/src/copy_checked.rs	source	the release copy's and the follow step's shared reading of a commit's files by name, node-pack locations included; persists nothing
+crates/meta/src/follow_apply.rs	source	a follow step: reads a leader shard's commit in another deployment's store, node-pack locations included, copies each file whole and lands a follower manifest naming no node pack; the leader's collector does not know the follower, so a pack taken mid-copy fails the step (NotFound) and the next one reads the newer commit (ADR 0085 item 6)
+crates/meta/src/follow_apply_tests.rs	source	tests of the follow step over two emulators
 crates/meta/src/snapshot_restore.rs	source	
 crates/meta/src/stock_export.rs	source	a stock snapshot's export: reads a shard's commit files where recorded, node packs included; a member's collector holds the indices of every stock snapshot in progress (crates/node/src/stock/data_plane/packs.rs)
 crates/meta/src/stock_delta.rs	source	a stock delta landing: keeps a file of the old manifest only at a Whole location, copies the rest whole, and names no node pack
