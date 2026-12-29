@@ -83,9 +83,15 @@ fn listening(pid: u32) -> BTreeSet<u16> {
 const STARTS: usize = 5;
 
 /// The node binary started as a stock member on a free port, once it has
-/// logged "stock member listening", and that port. A start whose port was taken
+/// logged "stock member listening", that port, and the seed it asks, held
+/// until dropped. A start whose port was taken
 /// between [`free_port`] and its bind is retried on another.
-fn start_member() -> (std::process::Child, u16) {
+fn start_member() -> (std::process::Child, u16, TcpListener) {
+    // A seed nobody answers, held for the test: a port let go could be taken
+    // by a parallel test's transport, which would answer the follower and
+    // start a client thread. Nothing accepts here, so its handshake waits.
+    let seed = TcpListener::bind("127.0.0.1:0").expect("a seed port");
+    let seed_port = seed.local_addr().expect("the seed's address").port();
     let mut last = String::new();
     for _ in 0..STARTS {
         let port = free_port();
@@ -95,11 +101,8 @@ fn start_member() -> (std::process::Child, u16) {
             .env("OSS_CLUSTER", "c1")
             .env("OSS_NODE_ID", "rust-1")
             .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{port}"))
-            // A seed nobody answers: the member stays a candidate.
-            .env(
-                "OSS_DISCOVERY_SEED_HOSTS",
-                format!("127.0.0.1:{}", free_port()),
-            )
+            // The member stays a candidate.
+            .env("OSS_DISCOVERY_SEED_HOSTS", format!("127.0.0.1:{seed_port}"))
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -115,7 +118,7 @@ fn start_member() -> (std::process::Child, u16) {
             // The rest of the log is drained, so the member never blocks
             // writing to a full pipe.
             std::thread::spawn(move || lines.map_while(Result::ok).for_each(drop));
-            return (child, port);
+            return (child, port, seed);
         }
         let _ = child.kill();
         let _ = child.wait();
@@ -131,7 +134,7 @@ fn start_member() -> (std::process::Child, u16) {
 
 #[test]
 fn a_stock_member_runs_only_its_own_threads_and_its_transport() {
-    let (mut child, port) = start_member();
+    let (mut child, port, _seed) = start_member();
     let pid = child.id();
     // The follower has asked its seed a few times by now.
     std::thread::sleep(Duration::from_secs(2));
