@@ -21,7 +21,7 @@ Parity plan R7.6, the tail overlay engine, fifth piece ([ADR 0018](../../adr/001
 
 ## Test plan
 
-`crates/node/tests/overlay_search.rs`, one test per criterion, over a commit a writer published to a file store, with a test source that builds its `Ready` from the commit it is given. AC-5 is in `crates/node/src/settings.rs`' registry test.
+`crates/node/tests/it/overlay_search.rs`, one test per criterion, over a commit a writer published to a file store, with a test source that builds its `Ready` from the commit it is given. AC-5 is in `crates/node/src/settings.rs`' registry test.
 
 ## S3 request budget
 

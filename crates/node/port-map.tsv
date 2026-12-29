@@ -346,7 +346,7 @@ tests/server/security_authz/script_discovery.rs	new		tests of the separate scrip
 src/boot/config/tests/proactive.rs	new		tests for the proactive takeover reaper switch
 src/settings_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/SettingsUpdateHandler.java	the update of one index: the registry behind the coordinator's decisions, the descriptor swap and the settings version; the all-indices form is the second route
 src/extension_modules.rs	new		the analyzers an index's pins name, loaded once a distinct module when a shard opens, called under the recorded limits or a replay's
-tests/extension_modules.rs	new		tests of the open-time load, the recorded limits and the replay stretch
+tests/it/extension_modules.rs	new		tests of the open-time load, the recorded limits and the replay stretch
 tests/roles/writer_opener/held.rs	new		tests of a writer telling its commit sink the holder a write or refresh found
 tests/roles/writer_opener_pins.rs	new		tests of a writer opening the shard of an index that pins analyzer modules
 tests/roles/writer_opener_rig.rs	new		the opener rig's counting opener and forwarding routes, moved out of writer_opener.rs
@@ -700,7 +700,7 @@ src/security_scope.rs	new		the security snapshot as the source of that filter
 src/ip2geo/mod.rs	new		the ip2geo range table: layout, families and errors
 src/ip2geo/builder.rs	new		builds the range table from ordered ranges, streaming records out in chunks
 src/ip2geo/index.rs	new		the table index and the lookup of an address in one record span
-tests/ip2geo_table.rs	new		tests of the ip2geo range table against a linear scan
+tests/it/ip2geo_table.rs	new		tests of the ip2geo range table against a linear scan
 src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written
 src/ip2geo/csv.rs	new		a streaming CSV record reader with a bound on one record
 src/ip2geo/cidr.rs	new		a CIDR block as the address range it covers
@@ -721,11 +721,11 @@ src/ip2geo/source.rs	new		the manifest and the verified download of a datasource
 src/ad_route/tasks_route.rs	new		POST|GET /detectors/tasks/_search: a search of the task index through the node search, empty when nothing wrote it (steps 52 to 55 of ad-results.json; step 56 needs the reader to parse the query against an existing index)
 src/alerting_route/bucket_path.rs	new		the value a bucket trigger buckets_path names in a bucket, and its gap_policy
 src/ip2geo/unpack.rs	new		spools a downloaded datasource zip and reads its one CSV twice
-tests/ip2geo_unpack.rs	new		tests of the ip2geo archive spool
+tests/it/ip2geo_unpack.rs	new		tests of the ip2geo archive spool
 src/plugins/grpc_load.rs	new		the gRPC plugins a policy names: described once at start over their Unix socket or TCP with mutual TLS
 src/ml_route/agents.rs	new		the agent registry: register, read, update, delete and search over the ml/agents set
 src/ip2geo/refresh.rs	new		one refresh of a datasource: manifest, download, unpack, publish
-tests/ip2geo_refresh.rs	new		tests of a datasource refresh
+tests/it/ip2geo_refresh.rs	new		tests of a datasource refresh
 src/security_audit.rs	new		the audit log: a bounded queue and one writer thread, JSON lines
 src/security_audit/tests.rs	new		tests of the audit log
 src/security_route/audit.rs	new		GET /audit and the closed PUT and PATCH
@@ -734,13 +734,13 @@ src/security_setting/audit.rs	new		the audit categories and queue settings
 src/security_setting/knobs.rs	new		the authentication domain, audit and refresh settings that replace OSS_SECURITY_* variables (ADR 0191)
 tests/server/boot_security_audit.rs	new		tests of the audit log on a booted node
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
-tests/ip2geo_datasource.rs	new		tests of the datasource definitions
+tests/it/ip2geo_datasource.rs	new		tests of the datasource definitions
 src/plugins_grpc_setting.rs	new		the serverless.plugins.grpc.enabled setting, on by default
 src/ml_route/agent_run.rs	new		agents/{id}/_execute for flow agents and the bounds of a run (MlAgentRunner.run and step)
 src/ml_route/agent_tools.rs	new		the tools a flow agent runs: model, search, agent and scratch pad (MlAgentRunner.tool)
 src/ml_route/builders.rs	new		the settings an ML service is built with
 src/ip2geo_route.rs	new		the ip2geo datasource routes and the refreshes they start
-tests/ip2geo_route.rs	new		tests of the datasource routes through a node
+tests/it/ip2geo_route.rs	new		tests of the datasource routes through a node
 src/ml_route/memory.rs	new		the memory routes over the node's indexes (MlMemory)
 src/ml_route/memory_store.rs	new		the seam conversational memory is stored through
 src/ml_memory_store.rs	new		the node's memory store over its bulk and search services
@@ -752,7 +752,7 @@ src/plugins/policy_grpc.rs	new		the gRPC keys of a policy entry: socket, or endp
 src/ml_route/mcp.rs	new		MCP sessions over the outbound client and the connector tools route (MlMcp)
 src/ml_route/algorithms.rs	new		the _train, _train_predict and _execute routes (MlRestHandlers)
 src/ip2geo/request.rs	new		one request's ip2geo lookups: tables opened once, buckets read once, bounded
-tests/ip2geo_request.rs	new		tests of the request lookups and their bounds
+tests/it/ip2geo_request.rs	new		tests of the request lookups and their bounds
 tests/server/boot_security_cert.rs	new		tests of client-certificate authentication on a booted node
 src/security_guard.rs	new		the guard in front of every route: certificate, token or basic identity, audited
 src/boot/config/plugins/native.rs	new		what a native plugin call past its deadline leads to, read from the environment
@@ -765,7 +765,7 @@ tests/server/pipeline_geo.rs	new		tests of a bulk running the ip2geo processor t
 src/bulk_extra.rs	new		inserts a count into the head of a bulk answer
 tests/ip2geo_memory.rs	new		the memory a three-million-range table is built in
 src/ip2geo/reclaim.rs	new		the retired versions of a datasource, kept for a grace and deleted by derived keys
-tests/ip2geo_reclaim.rs	new		tests of the retired versions reclaim
+tests/it/ip2geo_reclaim.rs	new		tests of the retired versions reclaim
 src/plugins/native_optout_tests.rs	new		tests: the native opt-out reads no library file
 src/plugins/native_meter.rs	new		a native library's host allocations charged to the Extensions pool, its declared working set reserved
 src/drain_gate.rs	new		which ticks a node runs a fleet-wide job on; the Java drains the reclaim queue on every node
@@ -774,7 +774,7 @@ src/writer/fanout.rs	new		groups of one bulk slice applied together, bounded by 
 src/ip2geo/schedule.rs	new		when each datasource refreshes: the schedule registry names and one claim a slot
 src/ip2geo_route/tick.rs	new		the hourly tick that starts the refresh of each datasource whose slot this node wins
 src/ip2geo_route/job.rs	new		the datasource refresh as a kind on the shared job loop (ADR 0103)
-tests/ip2geo_schedule.rs	new		tests of the datasource refresh schedule
+tests/it/ip2geo_schedule.rs	new		tests of the datasource refresh schedule
 src/job_loop/mod.rs	new		the one loop and pool that run due scheduled work (ADR 0103)
 src/job_loop/pool.rs	new		the bounded tenant-fair worker pool: a per-tenant running cap, round-robin across tenants, a bounded queue that skips and counts
 src/job_loop/pool_tests.rs	new		the pool: the cap, the full queue, a panicking item, stop

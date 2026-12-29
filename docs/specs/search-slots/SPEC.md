@@ -28,7 +28,7 @@
 
 ## Test plan
 
-`crates/node/tests/search_slots.rs` (AC-1 to AC-9, the gate alone with threads), `crates/node/tests/server/boot_search_slots.rs` (AC-10, AC-11); each seen failing with the behaviour removed.
+`crates/node/tests/it/search_slots.rs` (AC-1 to AC-9, the gate alone with threads), `crates/node/tests/server/boot_search_slots.rs` (AC-10, AC-11); each seen failing with the behaviour removed.
 
 ## S3 request budget
 

@@ -18,7 +18,7 @@ Roadmap R13.3/R13.4: with thousands of indices a node's usage report is large; a
 
 ## Test plan
 
-`crates/node/tests/usage_top.rs` over a ledger and the tenant levels, each seen failing with the behaviour removed.
+`crates/node/tests/it/usage_top.rs` over a ledger and the tenant levels, each seen failing with the behaviour removed.
 
 ## S3 request budget
 

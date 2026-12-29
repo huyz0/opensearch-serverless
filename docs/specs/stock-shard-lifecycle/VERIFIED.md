@@ -37,7 +37,7 @@
 
 2026-12-25, on the branch of its PR.
 
-- AC-16: the four tests of `crates/node/tests/writer_close_shard.rs` pass (`cargo test -p oss-node --all-features --test writer_close_shard`), the first seen red with the head kept and the asleep one with the asleep path removed; `a_closed_shard_writes_its_staged_commit_to_the_register_before_giving_its_head_back` passes; the handler tests in `crates/node/tests/roles/bulk_handler.rs` and `crates/node/tests/server/read_forward.rs` pass unchanged (6 and 7), as do the lib tests filtered by the handlers' module names and forwarding (18).
+- AC-16: the four tests of `crates/node/tests/it/writer_close_shard.rs` pass (`cargo test -p oss-node --all-features --test writer_close_shard`), the first seen red with the head kept and the asleep one with the asleep path removed; `a_closed_shard_writes_its_staged_commit_to_the_register_before_giving_its_head_back` passes; the handler tests in `crates/node/tests/roles/bulk_handler.rs` and `crates/node/tests/server/read_forward.rs` pass unchanged (6 and 7), as do the lib tests filtered by the handlers' module names and forwarding (18).
 
 ## Part 2b-3b
 

@@ -34,7 +34,7 @@ Not changed: a serverless node's transport, handshake, action table and requests
 - AC-4: with TLS on, every request the member sends carries `_opendistro_security_remotecn` set to the cluster name and `_opendistro_security_origin_header: LOCAL`, and no other `_opendistro_security_*` header (a frame test).
 - AC-5: in the rig with the security plugin's transport TLS on and hostname verification on, `scripts/stock-rig/member.py` passes as it does without TLS, and stock-member AC-9/AC-10 hold (`_cat/nodes`, `_nodes/stats`, `_stats`, a pipeline put).
 - AC-6: a member whose certificate is not in the Java nodes' `nodes_dn` does not join, and its log names the refusal the manager sent.
-- AC-7: a serverless node's transport is unchanged: the transport suite and `crates/node/tests/serverless_no_stock_actions.rs` pass with no assertion edited, the no-stock test run passes, `cargo tree -p oss-node --features reader,writer,coordinator` reaches no `oss-stock-tls`, and a serverless node given `plugins.security.ssl.*` keys starts as before.
+- AC-7: a serverless node's transport is unchanged: the transport suite and `crates/node/tests/it/serverless_no_stock_actions.rs` pass with no assertion edited, the no-stock test run passes, `cargo tree -p oss-node --features reader,writer,coordinator` reaches no `oss-stock-tls`, and a serverless node given `plugins.security.ssl.*` keys starts as before.
 - AC-8: each setting refused by name above is refused at start naming it, as is a missing certificate file.
 
 ## Test plan

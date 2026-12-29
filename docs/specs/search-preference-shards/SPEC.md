@@ -23,7 +23,7 @@ Stock compatibility for a search's `preference` of `_shards:<ids>` (`OperationRo
 
 ## Test plan
 
-`crates/node/tests/search_preference.rs` (AC-1 to AC-7); unit tests in `crates/node/src/search_route.rs` (parsing and narrowing).
+`crates/node/tests/it/search_preference.rs` (AC-1 to AC-7); unit tests in `crates/node/src/search_route.rs` (parsing and narrowing).
 
 ## S3 request budget
 

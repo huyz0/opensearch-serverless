@@ -19,7 +19,7 @@ Roadmap R13.4, the first lever: at level 1 a tenant's writes wait four times lon
 
 ## Test plan
 
-`a_stretched_age_waits_that_many_times_longer_and_one_changes_nothing` (writer crate, seen failing with the multiplier removed) and `an_enforced_tenant_at_level_one_publishes_four_times_less_often` (`crates/node/tests/tenants.rs`), and `a_stretch_asked_by_index_name_lengthens_the_wait_of_that_index` (`crates/node/tests/roles/writer_publish.rs`).
+`a_stretched_age_waits_that_many_times_longer_and_one_changes_nothing` (writer crate, seen failing with the multiplier removed) and `an_enforced_tenant_at_level_one_publishes_four_times_less_often` (`crates/node/tests/it/tenants.rs`), and `a_stretch_asked_by_index_name_lengthens_the_wait_of_that_index` (`crates/node/tests/roles/writer_publish.rs`).
 
 ## S3 request budget
 

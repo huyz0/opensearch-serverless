@@ -26,9 +26,9 @@ Each hit a `percolate` query matches carries, under `fields`, the places in the 
 
 ## Test plan
 
-- `crates/node/tests/percolate_slots.rs`: end to end, for AC-1 and AC-2.
-- `crates/node/tests/percolate_highlight.rs`: one `fields` object with the fields API, for AC-4.
-- `crates/node/tests/percolate_budget.rs`: the request rows `percolate.cold.slots.*`, for AC-3.
+- `crates/node/tests/it/percolate_slots.rs`: end to end, for AC-1 and AC-2.
+- `crates/node/tests/it/percolate_highlight.rs`: one `fields` object with the fields API, for AC-4.
+- `crates/node/tests/it/percolate_budget.rs`: the request rows `percolate.cold.slots.*`, for AC-3.
 - `crates/search/src/percolate_tests.rs` and `crates/search/src/percolate_slots_tests.rs`: the reservation, the field's name and how it is written.
 
 ## S3 request budget

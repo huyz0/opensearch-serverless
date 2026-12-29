@@ -22,4 +22,4 @@
 
 ## Test plan
 
-`crates/node/tests/janitor_snapshot_pins.rs` over the emulator and a real writer role; unit tests in `crates/janitor/src/gc/snapshot_pins.rs`.
+`crates/node/tests/it/janitor_snapshot_pins.rs` over the emulator and a real writer role; unit tests in `crates/janitor/src/gc/snapshot_pins.rs`.

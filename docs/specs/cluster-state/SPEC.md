@@ -30,7 +30,7 @@ Decided by two independent design reviews, which agreed: serve all three forms f
 
 ## Tests
 
-`crates/node/tests/cluster_state.rs` (AC-1 to AC-5); the metric parse in `crates/node/src/cluster_state_route.rs`.
+`crates/node/tests/it/cluster_state.rs` (AC-1 to AC-5); the metric parse in `crates/node/src/cluster_state_route.rs`.
 
 ## S3 request budget
 

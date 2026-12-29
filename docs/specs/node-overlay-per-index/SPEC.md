@@ -18,7 +18,7 @@ Not in this change: turning the overlay on for one index of a node where it is n
 
 ## Test plan
 
-`crates/node/tests/overlay_search.rs`, one test a criterion, over the same fixture.
+`crates/node/tests/it/overlay_search.rs`, one test a criterion, over the same fixture.
 
 ## S3 request budget
 

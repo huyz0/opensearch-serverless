@@ -17,7 +17,7 @@ Two request-budget rows become `enforced`: `held_idle.index_requests_target` (he
 
 ## Test plan
 
-`crates/node/tests/idle_hour.rs`. Red first: the rows are blocked or absent, so the gate refuses. A pass that probed each held shard's head or descriptor (the Java's 12 head reads a shard-hour) would fail AC-1.
+`crates/node/tests/it/idle_hour.rs`. Red first: the rows are blocked or absent, so the gate refuses. A pass that probed each held shard's head or descriptor (the Java's 12 head reads a shard-hour) would fail AC-1.
 
 ## S3 request budget
 

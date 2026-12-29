@@ -23,7 +23,7 @@ No switch: the old behaviour was a silent omission of a column nobody could ask 
 
 ## Test plan
 
-`crates/node/tests/cat_docs.rs::the_doc_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard`.
+`crates/node/tests/it/cat_docs.rs::the_doc_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard`.
 
 ## S3 request budget
 

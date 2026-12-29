@@ -24,7 +24,7 @@ Query DSL breadth against the Java shell, which ships the `parent-join` module; 
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/doc/tests/it/join.rs`; AC-3 and AC-4 by `crates/search/src/dsl/queries/parent_id_tests.rs` and `crates/node/tests/join.rs`. Each red before its code: the field type was refused as not supported, and the query was unknown.
+AC-1 and AC-2 by `crates/doc/tests/it/join.rs`; AC-3 and AC-4 by `crates/search/src/dsl/queries/parent_id_tests.rs` and `crates/node/tests/it/join.rs`. Each red before its code: the field type was refused as not supported, and the query was unknown.
 
 ## S3 request budget
 

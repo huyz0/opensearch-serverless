@@ -57,7 +57,7 @@ At the 60 s default the steady phase makes 23% fewer requests and 35% fewer PUTs
 
 ### At 1,000 shards (2026-12-02)
 
-`logged_commits_at_a_thousand_packed_shards_cost_against_packs_alone` in crates/node/tests/takeover_logged.rs (ignored, run by hand in a release build; emulator, provisional): one node holds 1,000 packed shards behind the node's 250 ms log window, publishes each in full, takes 4,000 documents and publishes them in a routine pass, twice, takes 2,000 more that stay in the log, dies, and a second node takes every shard by the proactive pass at 20 ms (±7) a request. One run:
+`logged_commits_at_a_thousand_packed_shards_cost_against_packs_alone` in crates/node/tests/it/takeover_logged.rs (ignored, run by hand in a release build; emulator, provisional): one node holds 1,000 packed shards behind the node's 250 ms log window, publishes each in full, takes 4,000 documents and publishes them in a routine pass, twice, takes 2,000 more that stay in the log, dies, and a second node takes every shard by the proactive pass at 20 ms (±7) a request. One run:
 
 | | Packs alone | Packs, staging, logging, opening (60 s) |
 |---|---|---|

@@ -1,7 +1,7 @@
 # Concurrent write requests: evidence
 
-- AC-1: `lanes_differ_until_the_counter_wraps`, `sixty_four_generators_drawing_thousands_each_never_collide` (crates/node/tests/id_lanes.rs).
-- AC-2: `an_id_has_the_old_layout_and_a_requests_ids_are_in_time_order` (crates/node/tests/id_lanes.rs).
+- AC-1: `lanes_differ_until_the_counter_wraps`, `sixty_four_generators_drawing_thousands_each_never_collide` (crates/node/tests/it/id_lanes.rs).
+- AC-2: `an_id_has_the_old_layout_and_a_requests_ids_are_in_time_order` (crates/node/tests/it/id_lanes.rs).
 - AC-3: `bulks_to_different_indexes_in_flight_together_share_a_window`, `single_document_writes_in_flight_together_share_a_window` (crates/node/tests/server/boot_write_concurrency.rs). Planted: with the routes back on one shared generator behind a lock both fail (16 requests took 4.05 s, serialised they need 4 s); with the lanes they pass.
 - AC-4: `concurrent_bulks_to_one_index_give_every_document_its_own_id` (crates/node/tests/server/boot_write_concurrency.rs).
 - AC-5: `more_bulks_than_four_in_flight_together_share_a_window` (crates/node/tests/server/boot_write_concurrency.rs). Seen failing with four bulk holders (32 bulks took 2.03 s); passes with 64.

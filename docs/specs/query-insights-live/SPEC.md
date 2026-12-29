@@ -26,7 +26,7 @@ Not in this slice: cancelling a listed search, `_msearch` items, scroll pages an
 ## Test plan
 
 - AC-1 to AC-3, AC-5: unit tests in `crates/node/src/insights_live.rs` and `insights_live_tests.rs`.
-- AC-1, AC-4: a writer and two search nodes in `crates/node/tests/insights_cluster.rs`, a cold search of each (it takes tens of milliseconds at the rig's store latency) listed while it runs.
+- AC-1, AC-4: a writer and two search nodes in `crates/node/tests/it/insights_cluster.rs`, a cold search of each (it takes tens of milliseconds at the rig's store latency) listed while it runs.
 - AC-6: ignored measurement `tracking_cost`.
 
 ## S3 request budget

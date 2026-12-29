@@ -34,11 +34,11 @@ Cluster status is not here (a gauge would need the cluster's heads read on every
 
 ## Test plan
 
-- AC-1 to AC-3: `crates/node/tests/metrics_route.rs`, over the same ledger rig as `usage_route.rs`; AC-1's grammar check is a small line parser in the test.
+- AC-1 to AC-3: `crates/node/tests/it/metrics_route.rs`, over the same ledger rig as `usage_route.rs`; AC-1's grammar check is a small line parser in the test.
 - AC-4: the same file with and without the gate.
 - AC-5: the authz table test (every registered route has a row) and a boot test.
 - AC-6: the ledger's total before and after a scrape.
-- AC-8, AC-9: `a_cold_then_a_warm_search_are_told_apart` (`crates/node/tests/search_time_split.rs`, a booted node on the emulator) and the renderer's unit tests in `crates/node/src/request_breakdown.rs`.
+- AC-8, AC-9: `a_cold_then_a_warm_search_are_told_apart` (`crates/node/tests/it/search_time_split.rs`, a booted node on the emulator) and the renderer's unit tests in `crates/node/src/request_breakdown.rs`.
 - AC-10: the tally's unit tests in `crates/blob/src/cost.rs` and `a_get_that_never_fanned_out_has_no_phases_but_has_its_parts`.
 - Evidence, not a gate: `search_time_split.rs`'s ignored measurements.
 - AC-7: `the_process_and_host_gauges_come_from_this_node` and a unit test of the renderer in `crates/node/src/process_metrics.rs`.

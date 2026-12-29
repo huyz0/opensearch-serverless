@@ -21,7 +21,7 @@ R13.2: the shell's `evictHeadroomFraction` and `BackgroundReconciler.pin`. [writ
 
 ## Test plan
 
-`crates/node/tests/writer_shard_cap.rs` (AC-1 to AC-6) over a role on the emulator; `crates/node/src/boot/config/tests.rs` and the settings registry test (AC-7).
+`crates/node/tests/it/writer_shard_cap.rs` (AC-1 to AC-6) over a role on the emulator; `crates/node/src/boot/config/tests.rs` and the settings registry test (AC-7).
 
 ## S3 request budget
 

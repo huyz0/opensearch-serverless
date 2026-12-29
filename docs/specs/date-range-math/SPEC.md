@@ -21,7 +21,7 @@ No switch: the old answer was a refusal, and the work is one date parse a bound.
 
 ## Tests
 
-`crates/search/src/aggs/bucket/date_range_math_tests.rs` (AC-1 to AC-3); `crates/node/tests/date_range_math.rs` over the emulated cluster (AC-4).
+`crates/search/src/aggs/bucket/date_range_math_tests.rs` (AC-1 to AC-3); `crates/node/tests/it/date_range_math.rs` over the emulated cluster (AC-4).
 
 ## S3 request budget
 

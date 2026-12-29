@@ -26,4 +26,4 @@ None: a refusal becomes an answer, and a silently ignored parameter becomes the 
 
 ## Tests
 
-`crates/node/tests/pit_route_limits.rs` and `crates/node/tests/it/frozen_search.rs`; AC-3 is held by `what_cannot_be_frozen_is_refused_with_the_javas_status` in `crates/node/tests/pit_route.rs`.
+`crates/node/tests/it/pit_route_limits.rs` and `crates/node/tests/it/frozen_search.rs`; AC-3 is held by `what_cannot_be_frozen_is_refused_with_the_javas_status` in `crates/node/tests/it/pit_route.rs`.

@@ -16,7 +16,7 @@ Parity plan R7.6, the tail overlay engine, last piece before node assembly ([ADR
 
 ## Test plan
 
-`crates/node/tests/overlay_search.rs` over a writer's published commit on a file store, a fetcher answering as the writer, and the node's HTTP search.
+`crates/node/tests/it/overlay_search.rs` over a writer's published commit on a file store, a fetcher answering as the writer, and the node's HTTP search.
 
 ## S3 request budget
 

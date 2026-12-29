@@ -17,7 +17,7 @@ Parity plan R7.6, node assembly, first piece: the transport handlers the role pi
 
 ## Test plan
 
-`crates/node/tests/handlers.rs` over the transport rig the tail link tests use: a real server on loopback, signed and unsigned requests.
+`crates/node/tests/it/handlers.rs` over the transport rig the tail link tests use: a real server on loopback, signed and unsigned requests.
 
 ## S3 request budget
 

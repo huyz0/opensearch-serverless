@@ -22,7 +22,7 @@ The goal "measure where search time goes" joined to tracing: from a slow search 
 
 ## Test plan
 
-- AC-1: `a_search_is_found_across_the_cluster_by_its_trace_id` (`crates/node/tests/insights_cluster.rs`).
+- AC-1: `a_search_is_found_across_the_cluster_by_its_trace_id` (`crates/node/tests/it/insights_cluster.rs`).
 - AC-2: `a_trace_id_filters_the_live_list_and_is_written_on_the_entry` (`crates/node/src/insights_live_tests.rs`).
 - AC-5: `a_tenant_set_mid_request_is_carried_and_none_is_set_outside_one` (`crates/obs/src/context.rs`).
 - AC-4: `records_of_other_traces_are_dropped_whatever_the_peer_sent` (`crates/node/src/insights_merge.rs`) and the cluster test above.

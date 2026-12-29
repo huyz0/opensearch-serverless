@@ -29,7 +29,7 @@ Not in this change: steering a write for an unheld shard to the member with room
 
 ## Test plan
 
-`crates/node/tests/writer_hand_off.rs` over a role on the emulator with hand-made leases (AC-1 to AC-6); a lease-write test in `crates/node/src/writer/lease.rs` or the boot tests (AC-7); the settings registry and `crates/node/src/boot/config/tests.rs` (AC-8).
+`crates/node/tests/it/writer_hand_off.rs` over a role on the emulator with hand-made leases (AC-1 to AC-6); a lease-write test in `crates/node/src/writer/lease.rs` or the boot tests (AC-7); the settings registry and `crates/node/src/boot/config/tests.rs` (AC-8).
 
 ## S3 request budget
 

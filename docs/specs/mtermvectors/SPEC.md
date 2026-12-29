@@ -27,7 +27,7 @@ No switch: the old behaviour was a refusal.
 
 ## Test plan
 
-`crates/node/tests/termvectors_api.rs` (AC-1 to AC-5) over the emulated cluster rig `_termvectors` is tested on; AC-6 in `crates/node/src/security_authz/tests.rs`; AC-7 in `crates/node/tests/server/boot_security_dls.rs` and `boot_security_fls.rs`.
+`crates/node/tests/it/termvectors_api.rs` (AC-1 to AC-5) over the emulated cluster rig `_termvectors` is tested on; AC-6 in `crates/node/src/security_authz/tests.rs`; AC-7 in `crates/node/tests/server/boot_security_dls.rs` and `boot_security_fls.rs`.
 
 ## S3 request budget
 

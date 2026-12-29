@@ -9,7 +9,7 @@
 - An evidence test (`crates/node/tests/tail/tail_scale.rs`, run by hand) holds 100 to 20,000 shards, each acknowledging one 200-byte write in the same flush interval, then flushes once; it prints resident memory a shard, the bytes kept, the time to acknowledge all and the time to flush.
 - The first run found the queue quadratic in shards: `TailPush::acked` summed the whole queue to check its shard's bound, and `flush` looked up each record's shard by scanning the shards grouped so far. `TailPush` now keeps the records queued a shard in a map and groups a flush through a map. Behaviour is unchanged.
 
-- Reader side: an evidence test (`crates/node/tests/overlay_scale.rs`, run by hand) tracks 100 to 5,000 shards on one `OverlayBuilder`, holds 20 pushed records for each, and asks for every shard's overlay until each is built or refused; it prints memory held, overlays built, the `open_indexes` bytes charged, resident memory and the time to build them all with the one worker. No behaviour changes.
+- Reader side: an evidence test (`crates/node/tests/it/overlay_scale.rs`, run by hand) tracks 100 to 5,000 shards on one `OverlayBuilder`, holds 20 pushed records for each, and asks for every shard's overlay until each is built or refused; it prints memory held, overlays built, the `open_indexes` bytes charged, resident memory and the time to build them all with the one worker. No behaviour changes.
 
 ## Acceptance criteria
 

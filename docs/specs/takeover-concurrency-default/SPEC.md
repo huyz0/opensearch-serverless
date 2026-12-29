@@ -16,7 +16,7 @@ Parity plan R8 exit gate: takeover of 1,000 shards within 10% of the Java's time
 
 ## Test plan
 
-AC-1 in `crates/node/src/boot/config/tests.rs`; AC-2 and AC-3 by hand in `crates/node/tests/takeover_scale.rs` (ignored, emulator).
+AC-1 in `crates/node/src/boot/config/tests.rs`; AC-2 and AC-3 by hand in `crates/node/tests/it/takeover_scale.rs` (ignored, emulator).
 
 ## S3 request budget
 

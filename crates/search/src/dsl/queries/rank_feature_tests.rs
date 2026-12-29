@@ -1,6 +1,6 @@
 //! Tests of the `rank_feature` query's parser; compiled only under
 //! `#[cfg(test)]`. Its scores are tested end to end in
-//! crates/node/tests/rank_feature.rs.
+//! crates/node/tests/it/rank_feature.rs.
 
 use super::*;
 use crate::dsl::Query;

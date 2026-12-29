@@ -22,7 +22,7 @@ OpenSearch compatibility and [settings-registry](../settings-registry/SPEC.md), 
 
 ## Test plan
 
-AC-1 to AC-3: `crates/node/tests/cluster_routes.rs`, whose rig now carries the registry; AC-1 and AC-3 failed with the check unplugged (200, no header). AC-4: `cluster_live` unit test, failed before (the shell key was ignored).
+AC-1 to AC-3: `crates/node/tests/it/cluster_routes.rs`, whose rig now carries the registry; AC-1 and AC-3 failed with the check unplugged (200, no header). AC-4: `cluster_live` unit test, failed before (the shell key was ignored).
 
 ## S3 request budget
 

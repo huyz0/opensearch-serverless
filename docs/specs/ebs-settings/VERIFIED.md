@@ -11,7 +11,7 @@ Seen red for S-a-i, planted and restored: the register read in the settings poll
 
 - AC-6: `a_new_rate_paces_from_now_and_zero_paces_nothing` and `a_new_rate_ends_a_charge_sleeping_under_the_old_one` in crates/blob/src/copy/pace.rs; `sizes_are_read_as_stock_reads_them` and `the_tuning_takes_its_defaults_and_follows_the_register` in crates/node/src/copy_tuning.rs; `ac6_the_rates_in_force_follow_what_the_register_says` in crates/node/src/local_copy/tests.rs; `a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained` in crates/node/tests/ebs_drain_boot.rs (booted follow); the env warning is a log line, NOT-RUN: no test reads the node's log
 - AC-7: `ac7_a_walk_asks_about_as_many_shards_at_once_as_its_source_says_now` in crates/node/src/ebs_drain/tests/walks.rs (the source changes between walks); the fallback key in `the_tuning_takes_its_defaults_and_follows_the_register`; the booted test does not check the walk's width
-- AC-8: `the_stock_copy_keys_are_checked_as_stock_checks_them_and_not_warned_on` in crates/node/tests/cluster_routes.rs
+- AC-8: `the_stock_copy_keys_are_checked_as_stock_checks_them_and_not_warned_on` in crates/node/tests/it/cluster_routes.rs
 
 Seen red for S-a-ii, planted and restored: the settings poll not applying the rates fails the booted drain test (rates still 128mb after 10 s); a walk taking the config's shards instead of its source fails AC-7; the route not checking the stock keys fails AC-8; after the reviews: a walk reading its source once fails AC-7 ("read at each walk"), and a charge not looking for a new rate while it sleeps hangs `a_new_rate_ends_a_charge_sleeping_under_the_old_one` (killed at 120 s).
 

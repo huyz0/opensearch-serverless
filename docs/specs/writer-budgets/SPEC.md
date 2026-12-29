@@ -6,7 +6,7 @@ Parity plan R8 exit gate: the writer's rows of the request-budget table stop bei
 
 ## Change
 
-Six rows move from `blocked` to `enforced`, each with the number the Rust writer measures on the emulator: `take.fresh.requests`, `publish.requests`, `release.requests`, `held_idle.index_requests_per_hour`, `held_idle.node_requests_per_hour` and `idle_released.node_requests_per_hour`. The three request rows are measured by `crates/node/tests/writer_budgets.rs` on a node over four shards; the three hourly rows by `crates/node/tests/idle_hour.rs`, which already runs an hour of the writer's passes. Nothing in the product changes. The Java numbers stay in the rows as references; they are not targets, and the rows say where the paths differ (the Java's idle hour includes lease renewal, which is `lease.idle.*` here). `search.held_idle.index_requests_target` stays `blocked` until the reader's periodic check exists.
+Six rows move from `blocked` to `enforced`, each with the number the Rust writer measures on the emulator: `take.fresh.requests`, `publish.requests`, `release.requests`, `held_idle.index_requests_per_hour`, `held_idle.node_requests_per_hour` and `idle_released.node_requests_per_hour`. The three request rows are measured by `crates/node/tests/it/writer_budgets.rs` on a node over four shards; the three hourly rows by `crates/node/tests/it/idle_hour.rs`, which already runs an hour of the writer's passes. Nothing in the product changes. The Java numbers stay in the rows as references; they are not targets, and the rows say where the paths differ (the Java's idle hour includes lease renewal, which is `lease.idle.*` here). `search.held_idle.index_requests_target` stays `blocked` until the reader's periodic check exists.
 
 ## Acceptance criteria
 
@@ -17,7 +17,7 @@ Six rows move from `blocked` to `enforced`, each with the number the Rust writer
 
 ## Test plan
 
-`crates/node/tests/writer_budgets.rs` and `crates/node/tests/idle_hour.rs`. Red first: the rows were blocked, so the gate refused; a budget one request too high fails as "improved" (seen for `take.fresh.requests`).
+`crates/node/tests/it/writer_budgets.rs` and `crates/node/tests/it/idle_hour.rs`. Red first: the rows were blocked, so the gate refused; a budget one request too high fails as "improved" (seen for `take.fresh.requests`).
 
 ## S3 request budget
 

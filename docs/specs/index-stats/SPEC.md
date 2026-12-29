@@ -39,7 +39,7 @@ No switch: the old behaviour was a refusal.
 
 ## Test plan
 
-`crates/node/tests/index_stats.rs`, over the cluster route rig and the emulator, publishing manifests to the commit registers.
+`crates/node/tests/it/index_stats.rs`, over the cluster route rig and the emulator, publishing manifests to the commit registers.
 
 ## S3 request budget
 

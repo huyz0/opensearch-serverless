@@ -75,7 +75,7 @@ Asked of their owners before the build; none changes serverless behaviour. The f
 
 ## Not changed
 
-A serverless node's routes, handlers, action table and request counts; `crates/node/tests/serverless_no_stock_actions.rs`, the no-stock test run and `check-mode-branches` pass unchanged. The member's transport side. No object-store request from anything in this slice.
+A serverless node's routes, handlers, action table and request counts; `crates/node/tests/it/serverless_no_stock_actions.rs`, the no-stock test run and `check-mode-branches` pass unchanged. The member's transport side. No object-store request from anything in this slice.
 
 ## Acceptance criteria
 

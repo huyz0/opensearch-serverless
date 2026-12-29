@@ -29,7 +29,7 @@ A search with a `percolate` query and `highlight` highlights, for each hit, ever
 
 ## Test plan
 
-- `crates/node/tests/percolate_highlight.rs`: end to end, AC-1 to AC-4, AC-6 and AC-7, on a one-shard and a two-shard index.
+- `crates/node/tests/it/percolate_highlight.rs`: end to end, AC-1 to AC-4, AC-6 and AC-7, on a one-shard and a two-shard index.
 - `crates/search/src/percolate_tests.rs`: the search's reservation, for AC-8.
 - `crates/search/src/percolate_highlight_tests.rs`: the names, the refusals before the response for AC-5, and a hit's scratch for AC-8.
 

@@ -6,7 +6,7 @@ Parity plan R7: three real nodes on one store, driven through REST only, so that
 
 ## Change
 
-- `crates/node/tests/cluster_suite.rs` with its rig `tests/suite_rig/mod.rs`: three nodes started by `boot::start` over an S3 HTTP front end on the in-process emulator with the request latency of the Java shell's test kit (GET 20-30 ms, PUT 40-60 ms, LIST 40-70 ms, here divided by four to keep a run short), or over a RustFS process when `RUSTFS_BIN` names one.
+- `crates/node/tests/it/cluster_suite.rs` with its rig `tests/suite_rig/mod.rs`: three nodes started by `boot::start` over an S3 HTTP front end on the in-process emulator with the request latency of the Java shell's test kit (GET 20-30 ms, PUT 40-60 ms, LIST 40-70 ms, here divided by four to keep a run short), or over a RustFS process when `RUSTFS_BIN` names one.
 - `Node::crash` stops a node as a killed process stops: servers and renewal end, the lease is not released and lapses.
 - `ClusterRoutes` no longer reads a lease's stamp: the membership view keeps a lease's copy until it runs out, so a live node's copy passes its stamp for up to a renewal, and judging by it moved shards between nodes whenever that happened (found by this suite; [node cluster routing](../node-cluster-routing/SPEC.md) AC-8). `ClusterRoutes::new` loses its clock.
 - Not here: the gaps listed under Risks.
@@ -21,7 +21,7 @@ Parity plan R7: three real nodes on one store, driven through REST only, so that
 
 ## Test plan
 
-`crates/node/tests/cluster_suite.rs`: one test per criterion. The scenario of AC-4 was first red on the placement defect above (a live node looked dead, its shards moved, and writes to them answered 503 for as long as the old holder lived); AC-8 of node cluster routing pins that.
+`crates/node/tests/it/cluster_suite.rs`: one test per criterion. The scenario of AC-4 was first red on the placement defect above (a live node looked dead, its shards moved, and writes to them answered 503 for as long as the old holder lived); AC-8 of node cluster routing pins that.
 
 ## S3 request budget
 

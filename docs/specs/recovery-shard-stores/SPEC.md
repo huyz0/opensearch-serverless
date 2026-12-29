@@ -26,7 +26,7 @@ No switch: the old behaviour was a refusal.
 
 ## Test plan
 
-`crates/node/tests/recovery_shard_stores.rs`, over the cluster route rig and the emulator. The rule test is in `crates/node/src/security_authz/tests.rs`.
+`crates/node/tests/it/recovery_shard_stores.rs`, over the cluster route rig and the emulator. The rule test is in `crates/node/src/security_authz/tests.rs`.
 
 ## S3 request budget
 

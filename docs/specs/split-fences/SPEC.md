@@ -21,7 +21,7 @@
 
 ## Test plan
 
-- AC-1, AC-2, AC-5: `crates/node/tests/shard_modes.rs`, one real node over the emulated S3 front end, the split and the swaps made by a process outside it through the same store.
+- AC-1, AC-2, AC-5: `crates/node/tests/it/shard_modes.rs`, one real node over the emulated S3 front end, the split and the swaps made by a process outside it through the same store.
 - AC-3, AC-4: unit tests in `crates/node/src/writer/split/mod.rs`, the counts from the emulator's meter.
 
 ## S3 request budget

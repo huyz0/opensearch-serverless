@@ -18,7 +18,7 @@ An evidence test, run by hand, takes the 1,000 shards a dead node's log names th
 
 ## Test plan
 
-`crates/node/tests/takeover_scale.rs`, ignored, run by hand with `--nocapture`: it fails if a shard is not taken, a document is lost, a LIST is made or the time is over the bound.
+`crates/node/tests/it/takeover_scale.rs`, ignored, run by hand with `--nocapture`: it fails if a shard is not taken, a document is lost, a LIST is made or the time is over the bound.
 
 ## S3 request budget
 

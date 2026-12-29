@@ -1,6 +1,6 @@
 //! Tests of the stored query lookup in a source and of the bytes a search
 //! reserves; compiled only under `#[cfg(test)]`. The pass itself is tested
-//! end to end in crates/node/tests/percolate.rs.
+//! end to end in crates/node/tests/it/percolate.rs.
 
 use super::*;
 

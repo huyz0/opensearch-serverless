@@ -18,7 +18,7 @@ R8 janitor dead-node log collection ([collector](../../../crates/janitor/src/nod
 
 ## Test plan
 
-`crates/node/tests/dead_logs.rs`: two nodes over one emulator, the first dead by a clock an hour on; checked with the real `Collector`.
+`crates/node/tests/it/dead_logs.rs`: two nodes over one emulator, the first dead by a clock an hour on; checked with the real `Collector`.
 
 ## S3 request budget
 

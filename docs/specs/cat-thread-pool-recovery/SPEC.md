@@ -21,7 +21,7 @@ No switch: the old behaviour was a refusal, and neither route makes a store requ
 
 ## Test plan
 
-`crates/node/tests/nodes_routes.rs` (AC-1 to AC-3) over a real server socket and the emulator; the pattern matcher's unit test in `crates/node/src/cat_node_route.rs`; AC-4 in `crates/node/src/security_authz/tests.rs`.
+`crates/node/tests/it/nodes_routes.rs` (AC-1 to AC-3) over a real server socket and the emulator; the pattern matcher's unit test in `crates/node/src/cat_node_route.rs`; AC-4 in `crates/node/src/security_authz/tests.rs`.
 
 ## S3 request budget
 

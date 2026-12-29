@@ -9,7 +9,7 @@ Run on 2026-11-26 (Linux cloud container, emulator only). The parse tests were w
 - AC-5: `an_unmapped_path_or_a_leaf_field_counts_nothing_and_its_sub_aggregations_are_empty`, `a_reverse_nested_of_an_unmapped_path_counts_nothing_and_a_stray_one_fails`, and the object-not-nested refusal inside `nested_and_reverse_nested_aggregate_through_a_node`., with the Java's message and a 500.
 - AC-6: `the_results_of_shards_add`
 - AC-7: `a_scored_sub_aggregation_is_refused_by_name_beneath_a_nested_at_any_depth`. The bucket count joins the bucket limit as a filter's does; no test.
-- AC-8: `nested_and_reverse_nested_aggregate_through_a_node` (crates/node/tests/nested_aggs.rs)
+- AC-8: `nested_and_reverse_nested_aggregate_through_a_node` (crates/node/tests/it/nested_aggs.rs)
 
 - AC-3, AC-4 (nested in nested): `a_nested_inside_a_nested_joins_over_the_enclosing_objects_and_reverse_nested_steps_out`, `a_nested_on_the_grandchildren_alone_counts_them_under_their_roots` (over `Spec::with_nested_deep()`; the first was seen red, as a refusal, with the enclosing path dropped)
 

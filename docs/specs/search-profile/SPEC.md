@@ -40,7 +40,7 @@ The numbers are the request's own tally on this node ([prometheus-metrics](../pr
 ## Test plan
 
 - AC-1: `profile_true_is_refused_where_nothing_writes_it_and_false_is_the_default` (`crates/search/src/dsl/source_tests.rs`).
-- AC-2 to AC-4: `a_profiled_search_says_where_its_time_went` (`crates/node/tests/search_time_split.rs`, a booted node) and the splice and stream tests in `crates/node/src/search_profile.rs`.
+- AC-2 to AC-4: `a_profiled_search_says_where_its_time_went` (`crates/node/tests/it/search_time_split.rs`, a booted node) and the splice and stream tests in `crates/node/src/search_profile.rs`.
 - AC-2, AC-5: `a_profile_in_an_item_is_refused_and_a_profiled_search_names_where_its_time_went` (`crates/node/tests/it/msearch.rs`) and `a_route_that_writes_no_profile_refuses_one` (`crates/node/tests/it/search_profile_paths.rs`).
 - AC-6: `a_profiled_search_of_a_view_answers_a_profile_after_its_pit_id` (`crates/node/tests/it/frozen_search.rs`) and `a_search_over_several_indices_and_an_aggregation_answer_a_profile` (`search_profile_paths.rs`).
 

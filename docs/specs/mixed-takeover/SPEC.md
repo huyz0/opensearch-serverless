@@ -12,4 +12,4 @@ Roadmap R8.7 ([plan](../../roadmap.md)). A Rust writer takes over a shard the Ja
 
 ## Test plan
 
-`crates/node/tests/mixed_takeover.rs` loads the recorded blobs into the emulator, seeds the head the Java shell leaves for a dead owner, and runs the writer role of a second node over it. AC-4 and AC-5: `fixtures/mixed-takeover` holds that store as the Rust test left it, the shell's classes' output over it (`java.txt`, from `JavaTakesBack.java`), and `mixed_java_reads.rs` has the Rust reader count the same.
+`crates/node/tests/it/mixed_takeover.rs` loads the recorded blobs into the emulator, seeds the head the Java shell leaves for a dead owner, and runs the writer role of a second node over it. AC-4 and AC-5: `fixtures/mixed-takeover` holds that store as the Rust test left it, the shell's classes' output over it (`java.txt`, from `JavaTakesBack.java`), and `mixed_java_reads.rs` has the Rust reader count the same.

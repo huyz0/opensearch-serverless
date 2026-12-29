@@ -214,81 +214,13 @@ name = "knn_validation"
 required-features = ["reader"]
 
 [[test]]
-name = "heartbeat_ping"
-required-features = ["reader", "writer"]
-
-[[test]]
-name = "handlers"
-required-features = ["writer"]
-
-[[test]]
-name = "pit_route"
-required-features = ["writer"]
-
-[[test]]
 name = "plugin_proxy"
 required-features = ["writer"]
-
-[[test]]
-name = "pit_route_limits"
-required-features = ["writer"]
-
-[[test]]
-name = "cat_routes"
-required-features = ["writer"]
-
-[[test]]
-name = "cat_pattern_cap"
-required-features = ["writer"]
-
-[[test]]
-name = "cluster_state"
-required-features = ["writer", "coordinator"]
-
-[[test]]
-name = "cat_shards"
-required-features = ["writer"]
-
-[[test]]
-name = "resolve_index"
-required-features = ["reader", "writer"]
-
-[[test]]
-name = "nodes_routes"
-required-features = ["writer"]
-
-[[test]]
-name = "health_store"
-required-features = ["writer"]
-
-[[test]]
-name = "cluster_suite"
-required-features = ["reader", "writer", "coordinator"]
-
-[[test]]
-name = "meta_live"
-required-features = ["reader", "writer", "coordinator"]
-
-[[test]]
-name = "shard_modes"
-required-features = ["reader", "writer", "coordinator"]
 
 [[test]]
 name = "unit_split"
 path = "tests/unit_split/main.rs"
 required-features = ["reader", "writer", "coordinator"]
-
-[[test]]
-name = "dead_logs"
-required-features = ["writer"]
-
-[[test]]
-name = "dead_log_pass"
-required-features = ["writer"]
-
-[[test]]
-name = "inherited_epochs"
-required-features = ["writer"]
 
 [[test]]
 name = "virtual_soak"

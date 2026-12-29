@@ -30,7 +30,7 @@ No switch: the old behaviour was a refusal. The filter costs nothing unless a re
 
 ## Tests
 
-`crates/rest/src/filter_path_tests.rs` for the filter, fed at every chunk size from 1 to 7 and whole; `crates/node/tests/nodes_routes.rs` over a real server socket.
+`crates/rest/src/filter_path_tests.rs` for the filter, fed at every chunk size from 1 to 7 and whole; `crates/node/tests/it/nodes_routes.rs` over a real server socket.
 
 ## S3 request budget
 
