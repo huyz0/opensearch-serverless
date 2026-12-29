@@ -1824,3 +1824,7 @@ src/replication_route/stop.rs	new		a follow's stop: record stopped, each followe
 src/settings_route/follow_guard.rs	new		the refusal to lift a write block an active follow holds (ADR 0085 as amended)
 src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart
 src/writer/migrate/followed.rs	new		the follower shards a follow step landed on here, swept by this node's janitor until the follow ends; no Java counterpart
+src/stock/stock_shards/on_disk.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShards.java@b9f09249	the stock copies on this member's disk as the gateway allocator asks after them, and the shard state each copy writes (also TransportNodesListShardStoreMetadata, IndexShard.persistMetadata)
+src/stock/stock_shards/on_disk_tests.rs	new		tests of the gateway answers from the stock copies on disk
+src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	a stock copy's shard state file (ShardStateMetadata) in Java's format
+src/stock/stock_shards/shard_state_tests.rs	new		tests of the shard state file against one stock 3.10.0 wrote

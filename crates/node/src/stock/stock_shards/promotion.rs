@@ -113,6 +113,9 @@ pub(super) fn promote(
     if held.group.is_some() {
         return Ok(None);
     }
+    // Persisted first: the flag only orders the copies the manager may
+    // choose after a restart, so a promotion that then fails is harmless.
+    stock.persist(shard, (&assigned.copy.allocation_id, true))?;
     let term = assigned.copy.primary_term;
     let taken = held.with(|engine| -> Result<_, EngineError> {
         if engine.shard().primary_term() < term {

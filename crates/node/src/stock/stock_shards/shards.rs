@@ -309,7 +309,7 @@ impl Engine for StockShards {
         }
         let schema = schema_in(state, &shard.index.name, &shard.index.uuid)?;
         let held = self.growth_gate(shard);
-        let slot = Slot::open(
+        let mut slot = Slot::open(
             &self.dir(shard),
             from,
             schema,
@@ -317,6 +317,10 @@ impl Engine for StockShards {
             held,
         )?
         .leading(state, shard);
+        if let Err(why) = self.persist(shard, (&assigned.copy.allocation_id, true)) {
+            drop(slot.shut(false));
+            return Err(why);
+        }
         let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         // ALLOC: one entry each a copy opened.
