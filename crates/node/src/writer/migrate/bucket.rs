@@ -2,8 +2,10 @@
 //! of bucket registers, so an administrator can page through them and a
 //! node that owns a bucket can find the runs in it without a LIST.
 //!
-//! The count is chosen once for a cluster, in `<base>migration-buckets/count`.
-//! Bucket `b` is a chain of page registers `<base>migration-buckets/<b>/<p>`,
+//! The count is chosen once for a cluster, in `<root>count`. Bucket `b` is a
+//! chain of page registers `<root><b>/<p>`, where the root is
+//! [`migrations`] or [`replications`] of the deployment's base (each
+//! function's `base` is that root),
 //! each at most [`MAX_PAGE_BYTES`], `more` set on every page but the last.
 //! An entry is a static summary of a run: its id, kind, source, target and
 //! a coarse state. It is added before the run's record is created and
@@ -46,17 +48,23 @@ fn back_off(tries: u32) {
 pub enum Kind {
     /// A migration in one cluster (ADR 0220).
     Migration,
+    /// A follow of a leader index in another cluster (ADR 0085): its
+    /// source is the leader, as `<alias>:<index>`, its target the follower.
+    Replication,
 }
 
 impl Kind {
     fn name(self) -> &'static str {
         match self {
             Self::Migration => "migration",
+            Self::Replication => "replication",
         }
     }
 
     fn of(name: &str) -> Option<Self> {
-        (name == "migration").then_some(Self::Migration)
+        [Self::Migration, Self::Replication]
+            .into_iter()
+            .find(|k| k.name() == name)
     }
 }
 
@@ -220,10 +228,24 @@ impl Page {
     }
 }
 
-/// The key of page `page` of bucket `bucket`.
-pub fn page_key(base: &str, bucket: u32, page: u32) -> String {
+/// The root of the migration registry under a deployment's `base`: what
+/// every function here takes as its `base`.
+pub fn migrations(base: &str) -> String {
+    // ALLOC: one prefix a call.
+    format!("{base}migration-buckets/")
+}
+
+/// The root of the replication registry under a deployment's `base`, the
+/// same code over its own keys (ADR 0085 as amended).
+pub fn replications(base: &str) -> String {
+    // ALLOC: one prefix a call.
+    format!("{base}replication-buckets/")
+}
+
+/// The key of page `page` of bucket `bucket` of the registry at `root`.
+pub fn page_key(root: &str, bucket: u32, page: u32) -> String {
     // ALLOC: one key a call.
-    format!("{base}migration-buckets/{bucket}/{page}")
+    format!("{root}{bucket}/{page}")
 }
 
 /// The bucket of run `id` among `count`: FNV-1a over its bytes, so every

@@ -89,8 +89,13 @@ impl MigrationService {
             }
             at = cursor;
             read = read.saturating_add(1);
-            let page = bucket::read_page(&*self.store, &self.base, at.bucket, at.page)
-                .map_err(unavailable)?;
+            let page = bucket::read_page(
+                &*self.store,
+                &crate::writer::migrate::bucket::migrations(&self.base),
+                at.bucket,
+                at.page,
+            )
+            .map_err(unavailable)?;
             let more = page.as_ref().is_some_and(|(p, _)| p.more);
             for entry in page.iter().flat_map(|(p, _)| &p.entries) {
                 if returned > 0 {

@@ -97,7 +97,7 @@ fn a_runs_registry_entry_costs_one_read_and_one_write_at_each_step() {
         id: "other".to_owned(),
         ..entry.clone()
     };
-    bucket::put(&store, "", 1, &other).expect("puts");
+    bucket::put(&store, &bucket::migrations(""), 1, &other).expect("puts");
     let spent = |before: (u64, u64, u64)| {
         let now = counts();
         (
@@ -107,13 +107,13 @@ fn a_runs_registry_entry_costs_one_read_and_one_write_at_each_step() {
         )
     };
     let before = counts();
-    bucket::put(&store, "", 1, &entry).expect("puts");
+    bucket::put(&store, &bucket::migrations(""), 1, &entry).expect("puts");
     let start = spent(before);
     let detail = "a run's registry entry on a bucket with room in its first page";
     oss_testkit::budget::check("migration.registry.start.gets", start.0, detail);
     oss_testkit::budget::check("migration.registry.start.puts", start.1, detail);
     let before = counts();
-    bucket::mark_final(&store, "", 1, "m", 1).expect("marks");
+    bucket::mark_final(&store, &bucket::migrations(""), 1, "m", 1).expect("marks");
     let end = spent(before);
     oss_testkit::budget::check("migration.registry.end.gets", end.0, detail);
     oss_testkit::budget::check("migration.registry.end.puts", end.1, detail);
@@ -122,7 +122,7 @@ fn a_runs_registry_entry_costs_one_read_and_one_write_at_each_step() {
         started_millis: 2,
         ..entry
     };
-    bucket::put(&store, "", 1, &resumed).expect("puts");
+    bucket::put(&store, &bucket::migrations(""), 1, &resumed).expect("puts");
     let resume = spent(before);
     oss_testkit::budget::check("migration.registry.resume.gets", resume.0, detail);
     oss_testkit::budget::check("migration.registry.resume.puts", resume.1, detail);
@@ -152,12 +152,15 @@ fn a_takeover_pass_reads_the_count_and_one_page_an_owned_bucket() {
         )
     };
     let before = counts();
-    assert_eq!(bucket::count_if_set(&store, "").expect("reads"), None);
+    assert_eq!(
+        bucket::count_if_set(&store, &bucket::migrations("")).expect("reads"),
+        None
+    );
     let unused = counts();
     let detail = "a takeover pass on a cluster that never registered a run";
     oss_testkit::budget::check("migration.adopt.unused.gets", unused.0 - before.0, detail);
 
-    let count = bucket::count(&store, "").expect("count");
+    let count = bucket::count(&store, &bucket::migrations("")).expect("count");
     let entry = Entry {
         id: "m".to_owned(),
         kind: Kind::Migration,
@@ -167,13 +170,13 @@ fn a_takeover_pass_reads_the_count_and_one_page_an_owned_bucket() {
         started_millis: 1,
         runner: Some(("n1".to_owned(), "gone".to_owned())),
     };
-    bucket::put(&store, "", count, &entry).expect("puts");
+    bucket::put(&store, &bucket::migrations(""), count, &entry).expect("puts");
     let b = bucket::bucket_of("m", count);
     let before = counts();
-    let active = bucket::scan(&store, "", b).expect("scans");
+    let active = bucket::scan(&store, &bucket::migrations(""), b).expect("scans");
     assert_eq!(active, [entry]);
     let written = counts();
-    let empty = bucket::scan(&store, "", (b + 1) % count).expect("scans");
+    let empty = bucket::scan(&store, &bucket::migrations(""), (b + 1) % count).expect("scans");
     assert!(empty.is_empty());
     let after = counts();
     let detail = "a takeover pass reading an owned bucket of one page, and one never written";

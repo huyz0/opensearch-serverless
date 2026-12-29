@@ -219,7 +219,7 @@ impl MigrationService {
         }
         let count = match self.buckets.get() {
             Some(count) => *count,
-            None => match bucket::count_if_set(&*self.store, &self.base) {
+            None => match bucket::count_if_set(&*self.store, &bucket::migrations(&self.base)) {
                 // No run was ever registered: nothing to take over.
                 Ok(None) => return Left::Nothing,
                 Ok(Some(count)) => *self.buckets.get_or_init(|| count),
@@ -287,7 +287,11 @@ impl MigrationService {
     /// Ends or resumes each run of bucket `b` whose node is not in `live`,
     /// keeping in `again` those not judged: whether the bucket was read.
     fn adopt_bucket(&self, count: u32, b: u32, live: &[NodeLease], again: &mut Vec<Again>) -> bool {
-        let active = match bucket::scan(&*self.store, &self.base, b) {
+        let active = match bucket::scan(
+            &*self.store,
+            &crate::writer::migrate::bucket::migrations(&self.base),
+            b,
+        ) {
             Ok(active) => active,
             Err(e) => {
                 oss_obs::warn!("migration bucket not read", bucket = b, reason = e.as_str());
@@ -332,7 +336,12 @@ impl MigrationService {
         if entry_says.started_millis != entry.started_millis || entry_says.runner != entry.runner {
             // A start or resume that lost the record to another left the
             // entry naming it: the entry is made the record's again.
-            bucket::put(&*self.store, &self.base, count, &entry_says)?;
+            bucket::put(
+                &*self.store,
+                &crate::writer::migrate::bucket::migrations(&self.base),
+                count,
+                &entry_says,
+            )?;
         }
         if let Some(at) = record.retry_at_millis
             && record.phase == Phase::Failed
@@ -394,7 +403,7 @@ impl MigrationService {
         // Fenced by its start, so a start under the id since keeps its own.
         bucket::remove(
             &*self.store,
-            &self.base,
+            &crate::writer::migrate::bucket::migrations(&self.base),
             count,
             &entry.id,
             entry.started_millis,

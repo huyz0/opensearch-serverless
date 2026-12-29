@@ -334,7 +334,12 @@ impl MigrationService {
                 ));
             };
             let entry = super::ended::entry_of(&moved);
-            if let Err(e) = bucket::put(&*self.store, &self.base, count, &entry) {
+            if let Err(e) = bucket::put(
+                &*self.store,
+                &crate::writer::migrate::bucket::migrations(&self.base),
+                count,
+                &entry,
+            ) {
                 // The owner of its bucket mends the entry from the record.
                 oss_obs::warn!(
                     "queued migration's entry not moved",

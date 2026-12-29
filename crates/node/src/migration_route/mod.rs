@@ -89,7 +89,8 @@ impl MigrationService {
         if let Some(count) = self.buckets.get() {
             return Ok(*count);
         }
-        let count = bucket::count(&*self.store, &self.base).map_err(unavailable)?;
+        let count =
+            bucket::count(&*self.store, &bucket::migrations(&self.base)).map_err(unavailable)?;
         Ok(*self.buckets.get_or_init(|| count))
     }
 

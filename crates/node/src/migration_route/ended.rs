@@ -30,7 +30,12 @@ pub(super) fn entry_of(record: &Record) -> Entry {
 /// the loser. Best effort; the owner of the bucket mends it too.
 pub(super) fn restore_entry(store: &dyn BlobStore, (base, buckets): (&str, u32), id: &str) {
     let restored = match record::read(store, base, id) {
-        Ok(Some((record, _))) => bucket::put(store, base, buckets, &entry_of(&record)),
+        Ok(Some((record, _))) => bucket::put(
+            store,
+            &crate::writer::migrate::bucket::migrations(base),
+            buckets,
+            &entry_of(&record),
+        ),
         Ok(None) => Ok(()),
         Err(e) => Err(e),
     };
@@ -52,8 +57,13 @@ pub(super) fn mark_final(store: &dyn BlobStore, (base, buckets): (&str, u32), re
         return;
     }
     let id = record.id.as_str();
-    let marked =
-        crate::writer::migrate::bucket::mark_final(store, base, buckets, id, record.started_millis);
+    let marked = crate::writer::migrate::bucket::mark_final(
+        store,
+        &crate::writer::migrate::bucket::migrations(base),
+        buckets,
+        id,
+        record.started_millis,
+    );
     if let Err(e) = marked {
         oss_obs::warn!(
             "migration not marked final in its bucket",

@@ -301,7 +301,7 @@ fn a_waiting_run_whose_node_is_gone_is_resumed_by_its_source_writer() {
         started_millis: was.started_millis,
         runner: Some(("n2".to_owned(), "gone".to_owned())),
     };
-    bucket::put(&store, "", 1024, &e).expect("put");
+    bucket::put(&store, &bucket::migrations(""), 1024, &e).expect("put");
 
     let _n2 = boot_fast(dir.path(), "n2");
     let resumed = wait_until(&n1, id, |r| r["phase"] == "catching_up");
