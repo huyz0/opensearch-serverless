@@ -197,10 +197,10 @@ impl Engine for Scripted {
     fn stats(
         &self,
         shard: &ShardId,
-        _: &oss_stock_wire::stats::CommonStatsFlags,
+        flags: &oss_stock_wire::stats::CommonStatsFlags,
     ) -> Result<oss_stock_wire::stats::CommonStats, RemoteException> {
         self.log(format!("stats {}", shard.id));
-        Ok(oss_stock_wire::stats::CommonStats::default())
+        Ok(oss_stock_wire::stats::CommonStats::for_flags(flags))
     }
 
     fn writes(&self, _: &ShardId) -> Option<bool> {
