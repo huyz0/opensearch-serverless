@@ -282,6 +282,7 @@ fn with_read_through_a_search_missing_its_copies_reads_from_the_holder() {
         // ranges from a peer holding them, over the transport.
         stats = nodes.iter().map(copies_stats).collect();
         let sum = |field| nodes.iter().map(|n| read_through(n, field)).sum::<u64>();
+        assert_eq!(sum("failed"), 0, "{stats:?}");
         if sum("hits") == 0 && sum("timed_out") > 0 {
             continue;
         }
@@ -289,7 +290,6 @@ fn with_read_through_a_search_missing_its_copies_reads_from_the_holder() {
         for node in &nodes {
             let (asked, hits) = (read_through(node, "asked"), read_through(node, "hits"));
             assert!(hits <= asked, "{stats:?}");
-            assert_eq!(read_through(node, "failed"), 0, "{stats:?}");
         }
         return;
     }
