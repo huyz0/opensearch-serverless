@@ -145,12 +145,16 @@ impl MigrationService {
                     format!("migration [{id}] already ended: {}", record.phase.name()),
                 ));
             }
-            match ask {
+            self.reachable(&record)?;
+            let changed = match ask {
                 Ask::Cancel => {
+                    let ended = self.ended_here(&id, &record);
+                    let changed = !record.cancel_requested || ended;
                     record.cancel_requested = true;
-                    if !self.runs_live(&id, &record) {
+                    if ended {
                         record.phase = record::Phase::Cancelled;
                     }
+                    changed
                 }
                 Ask::Signal(name) => {
                     if record.wait_for_signal.as_deref() != Some(name.as_str()) {
@@ -159,15 +163,20 @@ impl MigrationService {
                             "the migration waits for no signal [{name}]"
                         )));
                     }
-                    if !record.signals.iter().any(|s| s == name) {
+                    let had = record.signals.iter().any(|s| s == name);
+                    if !had {
                         // ALLOC: one name, the one signal the record waits for.
                         record.signals.push(name.clone());
                     }
+                    !had
                 }
-            }
-            if record::swap(&*self.store, &self.base, at, &record)
-                .map_err(unavailable)?
-                .is_some()
+            };
+            // An ask the record already holds is not written again: its
+            // run is only told once more.
+            if !changed
+                || record::swap(&*self.store, &self.base, at, &record)
+                    .map_err(unavailable)?
+                    .is_some()
             {
                 written = Some(record);
                 break;
@@ -183,12 +192,12 @@ impl MigrationService {
         };
         let control = self.running().get(&id).cloned();
         if let Some(control) = control {
+            // The record was just read and written here: the run is told
+            // directly, and its next record write takes the new record.
             match ask {
                 Ask::Cancel => control.cancel.store(true, Ordering::Release),
                 Ask::Signal(_) => control.signalled.store(true, Ordering::Release),
             }
-            // And the record read: it may hold what another node wrote.
-            self.role.migration_nudges().nudge(&id);
         } else if let Some(node) = record
             .node
             .as_deref()
@@ -205,25 +214,36 @@ impl MigrationService {
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 
-    /// Whether migration `id`, as `record` holds it, may still be running:
-    /// here, or in a process a live lease names. Unknown members count as
-    /// running, so nothing is ended on a guess.
-    fn runs_live(&self, id: &str, record: &Record) -> bool {
-        if self.running().contains_key(id) {
-            return true;
-        }
-        let (Some(node), Some(ephemeral)) = (&record.node, &record.ephemeral) else {
-            return true;
+    /// Whether migration `id`'s run, which `record` says ran in this very
+    /// process, has ended without writing its end: it is not in the
+    /// running set, which a run enters before its record is made and leaves
+    /// only after its last write. A run elsewhere is never judged from
+    /// here, where a view of the live members may be stale.
+    fn ended_here(&self, id: &str, record: &Record) -> bool {
+        record.node.as_deref() == Some(self.node.as_str())
+            && record.ephemeral.as_deref() == Some(self.ephemeral.as_str())
+            && !self.running().contains_key(id)
+    }
+
+    /// Refuses an ask for a run on a node of an older build, which takes no
+    /// nudge and does not read an ask from its record.
+    fn reachable(&self, record: &Record) -> Result<(), RestError> {
+        let Some(node) = record.node.as_deref().filter(|n| *n != self.node) else {
+            return Ok(());
         };
-        if node == &self.node && ephemeral == &self.ephemeral {
-            // This process, and not in its running set: its thread ended.
-            return false;
-        }
         let live = self.fleet.as_ref().map(|f| f.get()).unwrap_or_default();
-        live.is_empty()
-            || live
-                .iter()
-                .any(|l| &l.node_id == node && &l.ephemeral_id == ephemeral)
+        match live.iter().find(|l| l.node_id == node) {
+            Some(lease) if !crate::read_forward::same_build(lease) => Err(refuse(
+                409,
+                "illegal_state_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "migration [{}] runs on [{node}], an older build: send this to that node",
+                    record.id
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn cancel(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
