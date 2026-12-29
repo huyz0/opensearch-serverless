@@ -23,6 +23,7 @@ Not changed: the split mover, `_reindex`, the stock member, `crates/node/src/sto
 - AC-9: the validation compares the subset count with the target's inside the fence, before the alias moves, and fails the migration when they differ (forced by a document written to the target behind the runner); a start into a target that holds documents, or whose mapping of a field the query names differs from the source's, is refused 400.
 - AC-10: the request counts are within the budget below, counted by the emulator's meter, and the run lists nothing.
 - AC-11: each `serverless.migration.*` setting is a dynamic persisted cluster setting with the stated default and bounds, refused out of bounds, and read with no environment variable.
+- AC-12: every run has an entry in one of a fixed count of registry buckets, written before its record and marked final after it; `GET /_serverless/migrations` (administrators only) pages through the buckets by cursor, reading at most 16 bucket pages a call and never a record or a LIST, and counts the entries it returns by state.
 
 ## Test plan
 

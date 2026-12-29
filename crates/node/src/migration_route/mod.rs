@@ -7,8 +7,10 @@
 //! reads it. A cancel or a signal is written into the record on any node,
 //! and the node running the migration is told.
 
+mod ended;
 mod fields;
 mod launch;
+mod list;
 mod runner;
 mod start;
 
@@ -24,6 +26,7 @@ use crate::alias_route::AliasService;
 use crate::cluster_live::ClusterFeed;
 use crate::route_util::read_body;
 use crate::writer::WriterRole;
+use crate::writer::migrate::bucket;
 use crate::writer::migrate::record::{self, Record};
 
 use runner::{Control, Running};
@@ -47,6 +50,8 @@ pub(crate) struct MigrationService {
     running: Running,
     /// The source shards being copied here now, across migrations.
     copies: Arc<runner::Copies>,
+    /// The cluster's registry bucket count, read once.
+    buckets: std::sync::OnceLock<u32>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -69,6 +74,15 @@ fn unavailable(e: impl std::fmt::Display) -> RestError {
 impl MigrationService {
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Control>>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The cluster's registry bucket count: one GET the first time.
+    fn bucket_count(&self) -> Result<u32, RestError> {
+        if let Some(count) = self.buckets.get() {
+            return Ok(*count);
+        }
+        let count = bucket::count(&*self.store, &self.base).map_err(unavailable)?;
+        Ok(*self.buckets.get_or_init(|| count))
     }
 
     fn id(req: &Request<'_>) -> Result<String, RestError> {
@@ -190,6 +204,10 @@ impl MigrationService {
                 format!("migration [{id}] kept changing: try again"),
             ));
         };
+        if record.phase.is_final() {
+            let buckets = self.bucket_count()?;
+            ended::mark_final(&*self.store, (&self.base, buckets), &id);
+        }
         let control = self.running().get(&id).cloned();
         if let Some(control) = control {
             // The record was just read and written here: the run is told
@@ -272,7 +290,8 @@ const TELL_TRIES: u32 = 4;
 ///
 /// A route registered twice.
 fn routes(router: Router, service: Arc<MigrationService>) -> Result<Router, RouteError> {
-    let (start, get, cancel, signal, resume) = (
+    let (registry, start, get, cancel, signal, resume) = (
+        Arc::clone(&service),
         Arc::clone(&service),
         Arc::clone(&service),
         Arc::clone(&service),
@@ -280,6 +299,12 @@ fn routes(router: Router, service: Arc<MigrationService>) -> Result<Router, Rout
         service,
     );
     router
+        .route(
+            Method::Get,
+            "/_serverless/migrations",
+            list::PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| registry.page(req, resp),
+        )?
         .route(
             Method::Post,
             "/_serverless/migrations/{id}",
@@ -343,6 +368,7 @@ pub(crate) fn mount(
         cluster,
         running: Arc::default(),
         copies: Arc::default(),
+        buckets: std::sync::OnceLock::new(),
     };
     routes(router, Arc::new(service)).map_err(crate::assemble::AssembleError::Route)
 }

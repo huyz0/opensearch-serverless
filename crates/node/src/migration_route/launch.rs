@@ -15,6 +15,7 @@ use oss_rest::{JSON, Request, Response, RestError};
 use super::runner::{self, Control, Job, Leave, Tuning};
 use super::start::{self, Start};
 use super::{MigrationService, exists, refuse, unavailable};
+use crate::writer::migrate::bucket;
 use crate::writer::migrate::record::{self, Phase, Record};
 use crate::writer::migrate::seal;
 use crate::writer::migrate::settings::MAX_RUNNING;
@@ -206,6 +207,27 @@ impl MigrationService {
             cancel_requested: false,
             signals: Vec::new(),
         };
+        // The run is registered in its bucket before its record exists, so
+        // a node walking the buckets never misses a run that has one.
+        let buckets = self.bucket_count()?;
+        let entry = bucket::Entry {
+            id: id.to_owned(),
+            kind: bucket::Kind::Migration,
+            source: record.source.clone(),
+            target: record.target.clone(),
+            state: bucket::State::Active,
+        };
+        bucket::add(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
+        if resume.is_some() {
+            bucket::set(
+                &*self.store,
+                &self.base,
+                buckets,
+                id,
+                Some(bucket::State::Active),
+            )
+            .map_err(unavailable)?;
+        }
         // The record is this run's first, by a conditional write, so two
         // starts, or two resumes, never both move the seal.
         let written = match &resume {
@@ -240,11 +262,23 @@ impl MigrationService {
             Ok(Err(why)) => {
                 // ALLOC: error path; one message.
                 let why = format!("migration [{id}] cannot be resumed: {why}");
-                runner::never_ran(&*self.store, &self.base, record, generation, &why);
+                super::ended::never_ran(
+                    &*self.store,
+                    (&self.base, buckets),
+                    record,
+                    generation,
+                    &why,
+                );
                 return Err(refuse(409, "illegal_state_exception", why));
             }
             Err(why) => {
-                runner::never_ran(&*self.store, &self.base, record, generation, &why);
+                super::ended::never_ran(
+                    &*self.store,
+                    (&self.base, buckets),
+                    record,
+                    generation,
+                    &why,
+                );
                 return Err(unavailable(why));
             }
         };
@@ -264,6 +298,7 @@ impl MigrationService {
             generation,
             seal,
             resumed: resume.is_some(),
+            buckets,
             control,
             copies: Arc::clone(&self.copies),
         };
@@ -277,7 +312,13 @@ impl MigrationService {
         if let Err(e) = spawned {
             // The closure, and with it the reservation, was dropped.
             let why = e.to_string();
-            runner::never_ran(&*self.store, &self.base, record, generation, &why);
+            super::ended::never_ran(
+                &*self.store,
+                (&self.base, buckets),
+                record,
+                generation,
+                &why,
+            );
             return Err(unavailable(e));
         }
         resp.send(200, JSON, br#"{"accepted":true}"#)
