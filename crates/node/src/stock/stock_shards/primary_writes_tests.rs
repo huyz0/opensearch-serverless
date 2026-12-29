@@ -11,52 +11,26 @@ use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_R
 use oss_stock_wire::bulk::{BulkShardRequest, BulkShardResponse};
 use oss_stock_wire::cluster_shard::{FailedShardEntry, actions};
 use oss_testkit::TempDir;
-use oss_transport::actions::read::{GetRequest, GetResponse};
-use oss_transport::actions::write::{BulkRequest, BulkResponse};
+use oss_transport::actions::read::GetRequest;
 use oss_transport::exception::RemoteException;
 use oss_transport::server::Handlers;
 use oss_transport::stream::Input;
 
 use super::super::committed::Committed;
 use super::super::data_plane::{Assigned, Engine, INDEX, Prepared, routing, test_state};
-use super::super::shard_actions::{Copy, Member, SearchAsk, Searched, Shards};
+use super::super::shard_actions::{Copy, Member};
 use super::peers::PeerCall;
 use super::recovery::Recoveries;
 use super::recovery_support::{
     LOCAL, Open, Primary, assigned, call, member, opensearch, remote, settle, shard, state_with,
 };
-use super::replica_support::{Network, Replica, To, primary_bulk_body, shard_bulk_body};
+use super::replica_support::{Lead, Network, Replica, To, primary_bulk_body, shard_bulk_body};
 use super::shards::lock;
 use super::tests::NoStart;
 use super::{StockShards, add_with_shard_actions};
 
 /// The node the replica is on.
 const REPLICA_NODE: &str = "rust-2";
-
-/// The shard actions' view of a node holding the primary `a0`.
-struct Lead(Arc<StockShards>);
-
-impl Shards for Lead {
-    fn copy(&self, _: &oss_stock_wire::shard::ShardId) -> Option<Copy> {
-        Some(Copy {
-            allocation_id: "a0".into(),
-            primary: true,
-            primary_term: 1,
-        })
-    }
-
-    fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
-        self.0.bulk(request)
-    }
-
-    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
-        self.0.get(request)
-    }
-
-    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
-        self.0.search(ask)
-    }
-}
 
 /// The node `id`, a copy of the manager's.
 fn add_node(state: &mut ClusterState, id: &str) {
