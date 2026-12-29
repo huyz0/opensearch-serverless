@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
-use oss_transport::client::{Call, CallError, Client, PeerId};
+use oss_transport::client::{Call, CallError, Client, ClientConfig, PeerId};
 use oss_transport::exception::RemoteException;
 use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
 use oss_transport::server::{Handler, Handlers, Request, Server, ServerConfig};
@@ -120,6 +120,25 @@ pub(crate) fn config() -> ServerConfig {
     let mut config = ServerConfig::new(node("eph-1"), "cluster", 4);
     config.max_frame_bytes = MIB;
     config
+}
+
+/// A client that keeps one socket to `server`, opened, handshaken and
+/// answered before the test fills a lane. A socket opened later sends its
+/// `internal:transport/handshake` to the shared workers, where it is
+/// counted in flight beside the test's own calls and, when those workers
+/// are held full, refused busy.
+pub(crate) fn one_warm_socket(server: &Server, budget: &MemoryBudget) -> (Arc<Client>, PeerId) {
+    let client = Arc::new(Client::new(
+        ClientConfig {
+            connections_per_peer: 1,
+            ..ClientConfig::default()
+        },
+        budget.clone(),
+    ));
+    let peer = peer(server);
+    assert_eq!(echo(&client, &peer, b"warm", false).unwrap(), b"warm");
+    assert!(eventually(|| server.in_flight() == 0));
+    (client, peer)
 }
 
 pub(crate) fn peer(server: &Server) -> PeerId {
