@@ -3,7 +3,7 @@
 // ARITH: test sizes and request counts are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
 
-mod bucket_support;
+use crate::bucket_support;
 
 use bucket_support::{DEFLATE, File, LZ4, Len, Loc, Member, NONE, ZSTD, compact, sample_commit};
 use oss_format::{

@@ -21,7 +21,7 @@ The two review findings on the read prefetch: its buffers (up to 8 MiB for one o
 
 ## Test plan
 
-`crates/format/tests/shell_blobs.rs` (AC-1), `crates/reader/src/prefetch/plan_tests.rs` (AC-3), `crates/node/tests/it/open_prefetch.rs` (AC-2, AC-4 to AC-6) over the compat index through the emulator, reading the `open_indexes` pool's use.
+`crates/format/tests/it/shell_blobs.rs` (AC-1), `crates/reader/src/prefetch/plan_tests.rs` (AC-3), `crates/node/tests/it/open_prefetch.rs` (AC-2, AC-4 to AC-6) over the compat index through the emulator, reading the `open_indexes` pool's use.
 
 ## S3 request budget
 

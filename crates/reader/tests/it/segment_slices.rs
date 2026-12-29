@@ -3,7 +3,7 @@
 //!
 //! The equivalence test is plain. The timing is ignored and prints its
 //! numbers (provisional: in-process emulator, one machine):
-//! `cargo test -p oss-reader --release --test segment_slices -- --ignored --nocapture`.
+//! `cargo test -p oss-reader --release --test it segment_slices:: -- --ignored --nocapture`.
 
 // ARITH: test sizes are small constants.
 #![allow(clippy::arithmetic_side_effects)]

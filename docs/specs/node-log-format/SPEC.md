@@ -22,7 +22,7 @@ Parity plan R5.1, the first piece of the writer's node write log (roadmap stage 
 
 ## Test plan
 
-- AC-1, AC-2: `crates/format/tests/node_log.rs` over `fixtures/node-log/`, recorded by the shell's own `WalRecord` and `NodeLogBlob` at `429b4cbc` against the fork's own x-content and Jackson 3 (`NodeLogs.java`). Fails if a field is written in another order or escape, a name is placed differently, or the index is in UTF-8 rather than UTF-16 order (case `n4`).
+- AC-1, AC-2: `crates/format/tests/it/node_log.rs` over `fixtures/node-log/`, recorded by the shell's own `WalRecord` and `NodeLogBlob` at `429b4cbc` against the fork's own x-content and Jackson 3 (`NodeLogs.java`). Fails if a field is written in another order or escape, a name is placed differently, or the index is in UTF-8 rather than UTF-16 order (case `n4`).
 - AC-3, AC-4: the same file, on raw headers built field by field.
 - AC-5: `encode_allocates_the_blob_once` and `decode_shares_each_name_across_its_entries` in `crates/format/tests/node_log_alloc.rs`, its own binary for the process-wide counting allocator.
 

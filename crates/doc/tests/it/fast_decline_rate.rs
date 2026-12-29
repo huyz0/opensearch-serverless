@@ -1,6 +1,6 @@
 //! How often the plan declines a document on a fully dynamic mapping: the shapes a real index
 //! sees (flat logs, nested objects, tag arrays, optional fields). Release only
-//! (`cargo test --release -p oss-doc --test fast_decline_rate -- --ignored --nocapture`).
+//! (`cargo test --release -p oss-doc --test it fast_decline_rate:: -- --ignored --nocapture`).
 
 // ARITH: test sizes are small; an overflow panics the test, which fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]

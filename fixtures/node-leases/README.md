@@ -1,6 +1,6 @@
 # Node-lease recordings
 
-Node leases, lease digests and members indexes written by the shell's own classes: `NodeLease`, `LeaseDigest` and `NodeLogEpoch` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/{membership,store}/` at `3920dc36`, compiled unchanged against the OpenSearch 3.3.0 jars that `fixtures/cluster-config/README.md` lists. The members index is `BlobLeaseMembership.encodeIds`, copied into `NodeLeases.java`, because that class needs the fork's register container to compile. `crates/format/tests/node_leases.rs` reads the same inputs in Rust and checks it gets the same leases and bytes.
+Node leases, lease digests and members indexes written by the shell's own classes: `NodeLease`, `LeaseDigest` and `NodeLogEpoch` from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/{membership,store}/` at `3920dc36`, compiled unchanged against the OpenSearch 3.3.0 jars that `fixtures/cluster-config/README.md` lists. The members index is `BlobLeaseMembership.encodeIds`, copied into `NodeLeases.java`, because that class needs the fork's register container to compile. `crates/format/tests/it/node_leases.rs` reads the same inputs in Rust and checks it gets the same leases and bytes.
 
 ```bash
 mkdir -p src/org/opensearch/serverless/membership src/org/opensearch/serverless/store

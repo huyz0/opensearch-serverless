@@ -27,7 +27,7 @@ Roadmap R4.1 ([plan](../../roadmap.md)): a Rust node is a member of a fleet, Rus
 
 ## Test plan
 
-- AC-1, AC-2: `crates/format/tests/node_leases.rs` over `fixtures/node-leases/` (recorded by the Java's own classes, `NodeLeases.java`). Fails if a field is written in another order or form, or a Java-refused lease is accepted.
+- AC-1, AC-2: `crates/format/tests/it/node_leases.rs` over `fixtures/node-leases/` (recorded by the Java's own classes, `NodeLeases.java`). Fails if a field is written in another order or form, or a Java-refused lease is accepted.
 - AC-3 to AC-8: `crates/cluster/tests/` on the emulator with a simulated clock and the meter; a planted defect for each of: renewing over a revocation, a margin of 0, revoking a live lease, pruning an epoch-holding lease.
 - AC-9: `an_idle_hour_costs_what_the_table_says` (cluster), and the rows checked by `check-budgets`.
 - AC-10: `a_java_lease_on_fs_is_read_live` over a lease file the Java wrote into `fixtures/node-leases/fs/`, and the Java reading back what Rust wrote (`parsed.txt` round trip).

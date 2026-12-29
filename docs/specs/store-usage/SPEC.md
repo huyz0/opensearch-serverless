@@ -25,7 +25,7 @@ Roadmap R13.3, the per-index meter the shell keeps in `StoreUsage` and `IndexUsa
 ## Test plan
 
 - AC-1 to AC-6: `crates/blob/tests/it/emulator/usage.rs`. Seen red by planting the remainder going to the lightest line and a GET priced at 0.8.
-- AC-7: `crates/format/tests/key_owner.rs`. Seen red by planting a head key read whole as its index name.
+- AC-7: `crates/format/tests/it/key_owner.rs`. Seen red by planting a head key read whole as its index name.
 
 ## S3 request budget
 

@@ -90,14 +90,14 @@ src/knn_model_tests.rs	new		the model blob's round trip and refusals
 src/ad_checkpoint.rs	new		the checkpoint marker register and the keys of its chunks; our own layout (anomaly-detection ADR 0078)
 src/pruning_digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	toXContent, parse, FieldRange, union; types not digested and bounds outside their type are dropped; floating union orders -0.0 below +0.0
 src/plugin_jobs.rs	new		a plugin's scheduled jobs for one tenant (job framework, slice 5b); no Java counterpart
-tests/plugin_jobs.rs	new		the plugin job register: order, bounds, damage and the key
+tests/it/plugin_jobs.rs	new		the plugin job register: order, bounds, damage and the key
 src/verdicts.rs	new		the register counting death verdicts a minute across the cluster (ADR 0113 stage 2); the Java shell never reads it
 src/snapshot_record/detail.rs	new		file totals from a shell snapshot record, using its captured files and lengths
 src/holdings.rs	new		the keys and bytes of EBS-mode holdings records (docs/specs/ebs-holdings); the Java shell never reads them
 src/holdings_pending.rs	new		the bytes of the pending repairs register (docs/specs/ebs-repair)
 src/holdings_summary.rs	new		the bytes of a holdings record's summary register (docs/specs/ebs-holdings AC-10); the Java shell never reads it
 src/log_ensemble.rs	new		the bytes of the quorum write log's ensemble register (docs/specs/ebs-quorum-writer); the Java shell never reads it
-tests/log_ensemble.rs	new		the ensemble register: round trip, refusals, bounds and the key
+tests/it/log_ensemble.rs	new		the ensemble register: round trip, refusals, bounds and the key
 src/manifest_holders.rs	new		the holders a commit's copy gate confirmed, written last and read at most 8 (ADR 0907); a Java reader skips the field
 src/directory.rs	new		the root register of a sharded directory set and the shard function (ADR 0190)
 src/field_bounds.rs	new		keyword term bounds and absent fields beside the numeric digest; the Java skips the key

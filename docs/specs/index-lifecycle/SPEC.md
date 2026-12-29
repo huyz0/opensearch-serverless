@@ -57,7 +57,7 @@ REST (`PUT /<index>`, `DELETE /<index>`) and template resolution, which come wit
 
 ## Test plan
 
-`crates/meta/tests/it/descriptors/index_lifecycle.rs` and `reclaim.rs` over the emulator, S3 on loopback and the filesystem store, with exact meter counts; the race through the test store's hook; heads and pins through recording fakes. `crates/format/tests/reclaim_intents.rs` for the bytes.
+`crates/meta/tests/it/descriptors/index_lifecycle.rs` and `reclaim.rs` over the emulator, S3 on loopback and the filesystem store, with exact meter counts; the race through the test store's hook; heads and pins through recording fakes. `crates/format/tests/it/reclaim_intents.rs` for the bytes.
 
 ## S3 request budget
 

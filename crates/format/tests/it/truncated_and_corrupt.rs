@@ -5,7 +5,7 @@
 // panics the test in a debug build, which fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
-mod common;
+use crate::common;
 
 use common::*;
 use oss_format::{

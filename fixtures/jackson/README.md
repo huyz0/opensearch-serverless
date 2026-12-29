@@ -1,6 +1,6 @@
 # Jackson recordings
 
-JSON written by Jackson 3 (`tools.jackson.core:jackson-core:3.2.3`, the version huyz0/OpenSearch pins at `3920dc36` in `gradle/libs.versions.toml`), configured as OpenSearch's `JsonXContent`. `crates/format/tests/records.rs` checks that the Rust writers produce the same bytes.
+JSON written by Jackson 3 (`tools.jackson.core:jackson-core:3.2.3`, the version huyz0/OpenSearch pins at `3920dc36` in `gradle/libs.versions.toml`), configured as OpenSearch's `JsonXContent`. `crates/format/tests/it/records.rs` checks that the Rust writers produce the same bytes.
 
 | File | What |
 |---|---|

@@ -21,6 +21,11 @@ for `tests/proptest-regressions/<path>.txt` under a binary whose main.rs sits
 in `tests/<dir>/` beside `<path>.rs`; a seed file a moved test no longer reads
 is refused.
 
+A command written in the tree (`--test <name>` in a doc, a comment or a
+script) must name a test target that exists, so a merged file's run recipe
+names `--test it`. VERIFIED.md files record past runs and are left as they
+were.
+
 Cannot catch: a test that reads process-global state (an environment variable,
 a static) and breaks beside the others; the suite run under both runners does.
 """
@@ -83,6 +88,21 @@ def main():
                             for f in files):
             continue
         hits.append(f"{rel}: no test proptest would read these seeds for; move it beside the test's new path")
+    names = {"it"}
+    for rel in files:
+        tm = re.match(r"^(?:crates|plugins|tools)/[^/]+/tests/([^/]+?)(?:\.rs|/main\.rs)$", rel)
+        if tm:
+            names.add(tm.group(1))
+    for rel in tracked({".toml"}):
+        names.update(re.findall(r'^\s*name\s*=\s*"([^"]+)"', read(rel), re.M))
+    for rel in tracked({".md", ".rs", ".sh", ".py", ".java", ".yml", ".toml"}):
+        # Dated records of past runs, and the planted cases of the self-test.
+        if rel.endswith("VERIFIED.md") or rel == "scripts/selftest-checks.py":
+            continue
+        for n, line in enumerate(read(rel).splitlines(), start=1):
+            for name in re.findall(r"--test ([a-z0-9_]+)\b", line):
+                if name not in names and f'"--test {name}' not in line:
+                    hits.append(f"{rel}:{n}: --test {name} names no test target; a merged file runs as --test it {name}::")
     rows = listed(hits)
     merged = {rel[: -len("it/main.rs")] for rel in files if re.search(r"/tests/it/main\.rs$", rel)}
     targets = {rel for rel in files if TARGET.match(rel) and rel[: rel.index("/tests/") + 7] in merged}

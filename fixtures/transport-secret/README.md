@@ -1,6 +1,6 @@
 # Transport secret recordings
 
-The transport secret register's value as the shell's own `TransportSecrets` (huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/metadata/TransportSecrets.java` at `429b4cbc`) reads and writes it. `crates/format/tests/transport_secrets.rs` reads the same inputs in Rust and checks it gets the same fields and bytes.
+The transport secret register's value as the shell's own `TransportSecrets` (huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/metadata/TransportSecrets.java` at `429b4cbc`) reads and writes it. `crates/format/tests/it/transport_secrets.rs` reads the same inputs in Rust and checks it gets the same fields and bytes.
 
 `TransportSecretRecordings.java` compiles against that one shell file and the jars `fixtures/cluster-config/README.md` lists:
 

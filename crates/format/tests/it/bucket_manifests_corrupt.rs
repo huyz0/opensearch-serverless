@@ -1,6 +1,6 @@
 //! docs/specs/bucket-manifest-reader/SPEC.md, AC-6 and AC-8: bytes that are not a manifest.
 
-mod bucket_support;
+use crate::bucket_support;
 
 use bucket_support::{DEFLATE, LZ4, NONE, ZSTD, compact, frame, lz4, sample_commit, string, vlong};
 use bucket_support::{MAGIC, Member};

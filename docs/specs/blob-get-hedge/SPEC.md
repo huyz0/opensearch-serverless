@@ -27,7 +27,7 @@ How it works. A hedged GET stages its range in memory (at most `MAX_HEDGE_BYTES`
 - AC-9: the staging reservation returns to the budget when both legs are done, on success, failure and hedge.
 - AC-10: `apply` reads both settings from a snapshot, a change takes effect on the next GET, a value out of bounds keeps the one in force, and the settings are dynamic, registered, and default to off and 50.
 - AC-11: `HedgeDelay` in `oss-blob` answers what the writer's did: zero when off, the setting until requests are seen, then the larger of the setting and the 95th percentile, scaled by size over the median size; the node log's tests still pass unchanged.
-- AC-12: latency-injected run (emulator with a seeded 2% slow tail, never real S3): with the switch on, p99 is lower than with it off, extra GETs are at most 10% of GETs, and no other measured quantity worsens beyond its note in the evidence. This one is a measurement, run by `cargo test -p oss-blob --release --features emulator --test hedge_get_bench -- --ignored --nocapture`; the default flips only if it shows a win, and it is provisional (emulator, WSL2-class sandbox).
+- AC-12: latency-injected run (emulator with a seeded 2% slow tail, never real S3): with the switch on, p99 is lower than with it off, extra GETs are at most 10% of GETs, and no other measured quantity worsens beyond its note in the evidence. This one is a measurement, run by `cargo test -p oss-blob --release --features emulator --test it hedge_get_bench:: -- --ignored --nocapture`; the default flips only if it shows a win, and it is provisional (emulator, WSL2-class sandbox).
 
 ## Test plan
 
