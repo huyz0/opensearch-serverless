@@ -10,6 +10,7 @@
 
 mod sim;
 
+use oss_stock_engine::engine::Schema;
 use std::sync::Arc;
 
 use lucene_store::{ByteBuffersDirectory, Directory};
@@ -24,8 +25,8 @@ fn an_empty_copy_recovers_file_based_with_writes_while_operations_are_sent() {
         ByteBuffersDirectory::new(),
         Arc::new(MemDisk::new()) as Arc<dyn TranslogDisk>,
     );
-    let mut primary =
-        LocalShard::create(&pdir, pdisk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut primary = LocalShard::create(&pdir, pdisk, Schema::new(mapping()), 1, Box::new(|| 0))
+        .expect("creates");
     write(&mut primary, "c", 30);
     primary.set_global_checkpoint(29);
     primary
@@ -71,8 +72,8 @@ fn a_copy_of_another_history_is_replaced() {
         ByteBuffersDirectory::new(),
         Arc::new(MemDisk::new()) as Arc<dyn TranslogDisk>,
     );
-    let mut primary =
-        LocalShard::create(&pdir, pdisk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut primary = LocalShard::create(&pdir, pdisk, Schema::new(mapping()), 1, Box::new(|| 0))
+        .expect("creates");
     write(&mut primary, "p", 12);
     primary.set_global_checkpoint(11);
     primary.flush(true).expect("flushes");
@@ -82,8 +83,14 @@ fn a_copy_of_another_history_is_replaced() {
         Arc::new(MemDisk::new()) as Arc<dyn TranslogDisk>,
     );
     {
-        let mut stale = LocalShard::create(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0))
-            .expect("creates");
+        let mut stale = LocalShard::create(
+            &dir,
+            Arc::clone(&disk),
+            Schema::new(mapping()),
+            1,
+            Box::new(|| 0),
+        )
+        .expect("creates");
         write(&mut stale, "stale", 5);
         stale.set_global_checkpoint(4);
         stale.flush(true).expect("flushes");
@@ -105,8 +112,8 @@ fn a_copy_behind_by_operations_recovers_without_files() {
         ByteBuffersDirectory::new(),
         Arc::new(MemDisk::new()) as Arc<dyn TranslogDisk>,
     );
-    let mut primary =
-        LocalShard::create(&pdir, pdisk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut primary = LocalShard::create(&pdir, pdisk, Schema::new(mapping()), 1, Box::new(|| 0))
+        .expect("creates");
     write(&mut primary, "a", 8);
     primary.set_global_checkpoint(7);
     primary.flush(true).expect("flushes");

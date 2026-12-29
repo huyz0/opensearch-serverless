@@ -24,17 +24,17 @@ use oss_reader::failure::{Failure, SearchError};
 use oss_reader::kind::{IndexInfo, SearchShard, ShardKind, apply_query_cache};
 use oss_reader::search::{hits_bytes_at_effort, search_at_effort};
 use oss_reader::shared_mapping::SharedMapping;
-use oss_stock_cluster_state::SettingValue;
 use oss_stock_cluster_state::metadata::index::IndexMetadata;
 use oss_stock_engine::engine::EngineError;
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::RemoteException;
 use oss_types::settings::Source;
 
-use super::super::catalog::mapping::json_of;
+use super::super::catalog::mapping::{index_knn, json_of};
 use super::super::data_plane::{search_answer, time_value};
 use super::super::placement::UUID;
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
+use super::schema::settings_of;
 use super::shards::{StockShards, lock};
 use crate::search_shard_action::Found;
 
@@ -92,24 +92,7 @@ impl IndexInfo for StockMeta {
 ///
 /// A mapping or analysis settings that do not read, named.
 pub(super) fn meta_of(index: &IndexMetadata) -> Result<StockMeta, String> {
-    // ALLOC: one entry a setting of the index, once a mapping or settings
-    // version of a searched copy.
-    let mut settings = BTreeMap::new();
-    let mut json = serde_json::Map::new();
-    for (key, value) in index.settings.0.iter() {
-        match value {
-            SettingValue::Null => {}
-            SettingValue::String(s) => {
-                settings.insert(key.clone(), s.clone());
-                json.insert(key.clone(), serde_json::Value::String(s.clone()));
-            }
-            SettingValue::List(items) => {
-                let items = items.iter().cloned().map(serde_json::Value::String);
-                json.insert(key.clone(), serde_json::Value::Array(items.collect()));
-            }
-        }
-    }
-    let json = serde_json::to_vec(&json).map_err(|e| format!("index settings: {e}"))?;
+    let (settings, json) = settings_of(index)?;
     let analysis = Defined::of(Some(&json)).map_err(|e| e.0)?;
     // The analyzers and normalizers the index defines are named by its
     // fields, so the mapping reads with them, as a serverless index's does.
@@ -125,7 +108,7 @@ pub(super) fn meta_of(index: &IndexMetadata) -> Result<StockMeta, String> {
         .collect();
     // A stock index builds vector graphs only at `index.knn: true`; unset,
     // the k-NN plugin searches its vectors exactly.
-    let exact_knn = settings.get("index.knn").map(|v| v.trim()) != Some("true");
+    let exact_knn = !index_knn(index);
     let mapping = SharedMapping::parse(&json_of(index)?, &pins, exact_knn)
         .map_err(|e| format!("mapping: {}", e.0))?;
     Ok(StockMeta {
@@ -334,4 +317,4 @@ fn found(
 
 #[cfg(test)]
 #[path = "search_tests.rs"]
-mod tests;
+pub(super) mod tests;

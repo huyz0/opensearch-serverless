@@ -74,6 +74,17 @@ fn replica(root: &TempDir) -> (std::sync::Arc<StockShards>, oss_transport::serve
 fn a_replica_follows_a_primary_promoted_elsewhere_and_takes_its_resync() {
     let root = TempDir::new("stock-replica-follow");
     let (stock, handlers) = replica(&root);
+    // The index sets no `index.knn`: its copies write exact-only vectors,
+    // recovered and reset alike.
+    let exact = |stock: &StockShards| {
+        let slot = stock.slot(&assigned("r0").shard).unwrap();
+        let schema = lock(&slot).with(|s| s.schema()).unwrap();
+        !schema.format.index_knn
+    };
+    assert!(
+        exact(&stock),
+        "a recovered copy writes by its index's settings"
+    );
     // The old primary's writes 4 and 5, above the global checkpoint 3.
     let old = bulk_body(
         to(1),
@@ -93,6 +104,7 @@ fn a_replica_follows_a_primary_promoted_elsewhere_and_takes_its_resync() {
     assert_eq!(doc(&stock, "c0"), None, "reset to the global checkpoint");
     assert_eq!(doc(&stock, "c1"), None);
     assert_eq!(doc(&stock, "a3"), Some((3, 1)), "below it stays");
+    assert!(exact(&stock), "a reset copy keeps what it writes by");
 
     let slot = stock.slot(&assigned("r0").shard).unwrap();
     let (term, logged) = lock(&slot)

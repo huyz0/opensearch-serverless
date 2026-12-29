@@ -12,6 +12,7 @@
 #[allow(dead_code)]
 mod engine_ops;
 
+use oss_stock_engine::engine::Schema;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -29,8 +30,10 @@ use oss_stock_engine::translog::{
 use oss_stock_wire::gateway::store::MetadataSnapshot;
 use oss_testkit::TempDir;
 
-fn mapping() -> Arc<Mapping> {
-    Arc::new(Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"))
+fn schema() -> Schema {
+    Schema::new(Arc::new(
+        Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"),
+    ))
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -99,7 +102,7 @@ fn a_java_commit_reads_as_javas_store_metadata() {
 fn an_empty_commit_is_named_by_javas_oldest_readable_version() {
     let dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-    drop(LocalShard::create(&dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates"));
+    drop(LocalShard::create(&dir, disk, schema(), 1, Box::new(|| 0)).expect("creates"));
     let md = last_commit_metadata(&dir)
         .expect("reads")
         .expect("a commit");
@@ -155,7 +158,7 @@ fn send_files(
 /// replaying them (a replay's flush would trim them away).
 fn source_ops(dir: &FsDirectory, disk: Arc<dyn TranslogDisk>, from: i64) -> (Vec<Operation>, i64) {
     let mut source =
-        LocalShard::open_skipping_translog(dir, disk, mapping(), 1, Box::new(|| 0)).expect("opens");
+        LocalShard::open_skipping_translog(dir, disk, schema(), 1, Box::new(|| 0)).expect("opens");
     let mut snapshot = source.translog_snapshot(from, i64::MAX).expect("snapshot");
     let mut ops = Vec::new();
     while let Some(op) = snapshot.next().expect("reads") {
@@ -188,7 +191,7 @@ fn a_shard_java_wrote_recovers_file_based_into_an_empty_copy() {
     let mut target = RecoveryTarget::new(
         &target_dir,
         Arc::clone(&target_disk),
-        mapping(),
+        schema(),
         1,
         Box::new(|| 0),
         "r1",
@@ -259,7 +262,7 @@ fn a_shard_java_wrote_recovers_file_based_into_an_empty_copy() {
             .all(|n| !n.starts_with("recovery."))
     );
     let (reopened, replayed) =
-        LocalShard::open(&target_dir, target_disk, mapping(), 1, Box::new(|| 0)).expect("reopens");
+        LocalShard::open(&target_dir, target_disk, schema(), 1, Box::new(|| 0)).expect("reopens");
     assert_eq!((replayed, reopened.seq_no_stats().local_checkpoint), (0, 9));
 }
 
@@ -276,7 +279,7 @@ fn a_corrupt_file_or_a_cancel_leaves_no_temporary_file() {
         let mut target = RecoveryTarget::new(
             &target_dir,
             Arc::clone(&disk),
-            mapping(),
+            schema(),
             1,
             Box::new(|| 0),
             "bad",
@@ -301,7 +304,7 @@ fn a_corrupt_file_or_a_cancel_leaves_no_temporary_file() {
         let mut target = RecoveryTarget::new(
             &target_dir,
             Arc::clone(&disk),
-            mapping(),
+            schema(),
             1,
             Box::new(|| 0),
             "cancel",
@@ -325,7 +328,7 @@ fn a_corrupt_file_or_a_cancel_leaves_no_temporary_file() {
 fn steps_out_of_order_are_refused() {
     let dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-    let mut target = RecoveryTarget::new(&dir, disk, mapping(), 1, Box::new(|| 0), "o", 0);
+    let mut target = RecoveryTarget::new(&dir, disk, schema(), 1, Box::new(|| 0), "o", 0);
     assert!(matches!(
         target.index_translog_ops(&[], -1),
         Err(EngineError::Recovery(_))
@@ -346,15 +349,8 @@ fn the_kept_files_must_be_the_sources() {
         .expect("a commit");
     let target_dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-    let mut target = RecoveryTarget::new(
-        &target_dir,
-        disk,
-        mapping(),
-        1,
-        Box::new(|| 0),
-        "v",
-        1 << 20,
-    );
+    let mut target =
+        RecoveryTarget::new(&target_dir, disk, schema(), 1, Box::new(|| 0), "v", 1 << 20);
     send_files(&mut target, &source_dir, &md, 4096).expect("files land");
     let mut other = md.clone();
     if let Some(f) = other.files.iter_mut().find(|f| f.name == "_0.cfe") {
@@ -378,7 +374,7 @@ fn the_start_replays_only_up_to_the_global_checkpoint() {
     let dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
     assert_eq!(
-        starting_seq_no(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0), true),
+        starting_seq_no(&dir, Arc::clone(&disk), schema(), 1, Box::new(|| 0), true),
         UNASSIGNED_SEQ_NO,
         "no commit"
     );
@@ -387,7 +383,7 @@ fn the_start_replays_only_up_to_the_global_checkpoint() {
         (MetadataSnapshot::default(), UNASSIGNED_SEQ_NO)
     );
     {
-        let mut shard = LocalShard::create(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0))
+        let mut shard = LocalShard::create(&dir, Arc::clone(&disk), schema(), 1, Box::new(|| 0))
             .expect("creates");
         for seq_no in 0..5 {
             index(&mut shard, seq_no);
@@ -399,15 +395,15 @@ fn the_start_replays_only_up_to_the_global_checkpoint() {
         }
         shard.sync().expect("syncs");
     }
-    let start = starting_seq_no(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0), false);
+    let start = starting_seq_no(&dir, Arc::clone(&disk), schema(), 1, Box::new(|| 0), false);
     assert_eq!(start, 0, "without replay: the empty safe commit");
-    let start = starting_seq_no(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0), true);
+    let start = starting_seq_no(&dir, Arc::clone(&disk), schema(), 1, Box::new(|| 0), true);
     assert_eq!(start, 2, "replayed 0 and 1, committed them");
     let (md, asked) = start_metadata(&dir, disk.as_ref(), start);
     assert_eq!(asked, 2);
     assert!(!md.files.is_empty());
     let mut shard =
-        LocalShard::open_skipping_translog(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0))
+        LocalShard::open_skipping_translog(&dir, Arc::clone(&disk), schema(), 1, Box::new(|| 0))
             .expect("opens");
     assert!(shard.get("d1", false).expect("reads").is_some());
     assert!(
@@ -420,10 +416,10 @@ fn the_start_replays_only_up_to_the_global_checkpoint() {
 fn the_start_is_unassigned_without_the_translog() {
     let dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-    drop(LocalShard::create(&dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates"));
+    drop(LocalShard::create(&dir, disk, schema(), 1, Box::new(|| 0)).expect("creates"));
     let other: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
     assert_eq!(
-        starting_seq_no(&dir, Arc::clone(&other), mapping(), 1, Box::new(|| 0), true),
+        starting_seq_no(&dir, Arc::clone(&other), schema(), 1, Box::new(|| 0), true),
         UNASSIGNED_SEQ_NO
     );
     assert_eq!(
@@ -456,15 +452,8 @@ fn operations_wait_for_the_files_to_be_cleaned() {
         .expect("a commit");
     let target_dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-    let mut target = RecoveryTarget::new(
-        &target_dir,
-        disk,
-        mapping(),
-        1,
-        Box::new(|| 0),
-        "p",
-        1 << 20,
-    );
+    let mut target =
+        RecoveryTarget::new(&target_dir, disk, schema(), 1, Box::new(|| 0), "p", 1 << 20);
     send_files(&mut target, &source_dir, &md, 4096).expect("files land");
     let early = target.prepare_for_translog();
     assert!(

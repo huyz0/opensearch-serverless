@@ -7,6 +7,7 @@
 #[path = "engine_ops/mod.rs"]
 mod engine_ops;
 
+use oss_stock_engine::engine::Schema;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -32,7 +33,8 @@ fn copy_dir(from: &Path, to: &Path) {
 fn every_operation_answers_as_java_answered() {
     let (dir, disk) = (ByteBuffersDirectory::new(), Arc::new(MemDisk::new()));
     let disk: Arc<dyn TranslogDisk> = disk;
-    let mut shard = LocalShard::create(&dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut shard =
+        LocalShard::create(&dir, disk, Schema::new(mapping()), 1, Box::new(|| 0)).expect("creates");
     let ops = engine_ops::read_json("ops.json");
     let answers = engine_ops::run(&mut shard, &ops);
     let java = engine_ops::read_json("java-results.json");
@@ -77,7 +79,8 @@ fn a_shard_java_wrote_opens_and_replays_what_its_commit_missed() {
     let disk: Arc<dyn TranslogDisk> =
         Arc::new(FsDisk::new(tmp.path().join("translog")).expect("translog disk"));
     let (mut shard, replayed) =
-        LocalShard::open(&dir, disk, mapping(), 1, Box::new(|| 0)).expect("opens Java's shard");
+        LocalShard::open(&dir, disk, Schema::new(mapping()), 1, Box::new(|| 0))
+            .expect("opens Java's shard");
     // The commit holds 0..=6 (java-written.java.txt); 7, 8 and 9 were
     // acknowledged after it and live in the translog only.
     assert_eq!(replayed, 3);
@@ -166,7 +169,8 @@ fn a_shard_rust_writes_still_dumps_as_java_read_it() {
     std::fs::create_dir_all(tmp.path().join("translog")).expect("makes the translog directory");
     let disk: Arc<dyn TranslogDisk> =
         Arc::new(FsDisk::new(tmp.path().join("translog")).expect("translog disk"));
-    let mut shard = LocalShard::create(&dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut shard =
+        LocalShard::create(&dir, disk, Schema::new(mapping()), 1, Box::new(|| 0)).expect("creates");
     engine_ops::run(&mut shard, &engine_ops::read_json("ops.json"));
     let dumped = rust_dump(&dir, &mut shard);
     #[allow(clippy::disallowed_methods)] // A small fixture, read whole.

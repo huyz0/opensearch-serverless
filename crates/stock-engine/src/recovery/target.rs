@@ -16,15 +16,13 @@
 use std::sync::Arc;
 
 use lucene_store::Directory;
-use oss_doc::mapping::Mapping;
 use oss_shard_engine::TRANSLOG_UUID_KEY;
 use oss_shard_engine::ids::new_id;
-use oss_shard_engine::knn::open_writer;
 use oss_stock_wire::gateway::store::{MetadataSnapshot, StoreFileMetadata};
 
 use super::files::MultiFileWriter;
 use super::metadata::{is_same, last_commit_metadata, recovery_diff};
-use crate::engine::{Clock, EngineError, LocalShard, find_safe_commit};
+use crate::engine::{Clock, EngineError, LocalShard, Schema, find_safe_commit};
 use crate::seqno::UNASSIGNED_SEQ_NO;
 use crate::translog::{Operation, Translog, TranslogDisk, read_global_checkpoint};
 
@@ -41,7 +39,7 @@ const WRITE_LOCK: &str = "write.lock";
 pub fn starting_seq_no<'d>(
     dir: &'d dyn Directory,
     disk: Arc<dyn TranslogDisk>,
-    mapping: Arc<Mapping>,
+    schema: Schema,
     primary_term: i64,
     clock: Clock<'d>,
     replay: bool,
@@ -61,7 +59,7 @@ pub fn starting_seq_no<'d>(
     if local_checkpoint == global_checkpoint || !replay {
         return local_checkpoint.saturating_add(1);
     }
-    let replayed = LocalShard::open_skipping_translog(dir, disk, mapping, primary_term, clock)
+    let replayed = LocalShard::open_skipping_translog(dir, disk, schema, primary_term, clock)
         .and_then(|mut shard| shard.recover_from_translog(local_checkpoint, global_checkpoint));
     if replayed.is_err() {
         return UNASSIGNED_SEQ_NO;
@@ -112,7 +110,7 @@ enum Stage {
 pub struct RecoveryTarget<'d> {
     dir: &'d dyn Directory,
     disk: Arc<dyn TranslogDisk>,
-    mapping: Arc<Mapping>,
+    schema: Schema,
     primary_term: i64,
     clock: Option<Clock<'d>>,
     files: MultiFileWriter<'d>,
@@ -137,7 +135,7 @@ impl<'d> RecoveryTarget<'d> {
     pub fn new(
         dir: &'d dyn Directory,
         disk: Arc<dyn TranslogDisk>,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         primary_term: i64,
         clock: Clock<'d>,
         recovery_id: &str,
@@ -146,7 +144,7 @@ impl<'d> RecoveryTarget<'d> {
         Self {
             dir,
             disk,
-            mapping,
+            schema,
             primary_term,
             clock: Some(clock),
             files: MultiFileWriter::new(dir, format!("recovery.{recovery_id}."), pending_limit),
@@ -243,7 +241,7 @@ impl<'d> RecoveryTarget<'d> {
             self.primary_term,
             1,
         )?;
-        associate_with_new_translog(self.dir, &self.mapping, &translog_uuid)
+        associate_with_new_translog(self.dir, &self.schema, &translog_uuid)
     }
 
     /// `prepareForTranslogOperations`: opens the engine without replaying
@@ -272,7 +270,7 @@ impl<'d> RecoveryTarget<'d> {
         let shard = LocalShard::open_skipping_translog(
             self.dir,
             Arc::clone(&self.disk),
-            Arc::clone(&self.mapping),
+            self.schema.clone(),
             self.primary_term,
             clock,
         )?;
@@ -415,10 +413,10 @@ fn verify_after_cleanup(
 /// user data names `translog_uuid`.
 fn associate_with_new_translog(
     dir: &dyn Directory,
-    mapping: &Mapping,
+    schema: &Schema,
     translog_uuid: &str,
 ) -> Result<(), EngineError> {
-    let (mut writer, _) = open_writer(dir, mapping).map_err(EngineError::Engine)?;
+    let mut writer = schema.writer(dir)?;
     let mut data = writer.live_commit_data().to_vec();
     match data.iter_mut().find(|(k, _)| k == TRANSLOG_UUID_KEY) {
         Some((_, v)) if v == translog_uuid => {

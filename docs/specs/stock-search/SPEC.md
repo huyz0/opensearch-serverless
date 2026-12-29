@@ -22,7 +22,7 @@
 
 Not in this slice:
 - **A scheduled refresh.** A copy is refreshed by a search past its interval, by an explicit refresh, or by a bulk that asks for one. Nothing refreshes a copy nobody searches, which is Java's search-idle behaviour applied to every copy. Java also refreshes on a timer a shard whose interval is set explicitly. The visibility a search sees is the same, and the difference is the cost of that timer, which belongs with S7's indexing profile.
-- **Custom analyzers when writing.** The stock engine builds a document with the mapping alone, so a text field that names an analyzer of `index.analysis` is not indexed with it. A search analyses the query with it, so such an index answers differently from Java until the writer takes the analysis settings. This is the next fix.
+- **Custom analyzers when writing.** The stock engine built a document with the mapping alone; fixed by [stock-index-schema](../stock-index-schema/SPEC.md).
 - **A refresh off the write lock, and its cost.** A search takes its reader under the copy's lock, so it waits for a bulk under way on that copy. A refresh here is a Lucene commit with its fsync, and the engine then opens a whole new reader, reading every file of the copy again (`Shard` opens its reader with `DirectoryReader::open`, not a reopen). A searched copy taking writes pays that up to once an interval, under the lock. Both belong to S7's profile.
 - **The cluster's default refresh interval** (`cluster.default.index.refresh_interval`) is not read; an index without its own interval refreshes on search at one second.
 - **`_routing` in hits.** A hit carries no `_routing` value, as on a hybrid copy; Java writes it for a document indexed with routing.

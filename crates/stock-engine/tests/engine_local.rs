@@ -5,6 +5,7 @@
 #[path = "fault_disk/mod.rs"]
 mod fault_disk;
 
+use oss_stock_engine::engine::Schema;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -20,7 +21,7 @@ fn mapping() -> Arc<Mapping> {
 
 fn create<'d>(dir: &'d ByteBuffersDirectory, disk: &Arc<MemDisk>) -> LocalShard<'d> {
     let disk: Arc<dyn TranslogDisk> = disk.clone();
-    LocalShard::create(dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates")
+    LocalShard::create(dir, disk, Schema::new(mapping()), 1, Box::new(|| 0)).expect("creates")
 }
 
 fn reopen<'d>(
@@ -29,7 +30,7 @@ fn reopen<'d>(
     term: i64,
 ) -> (LocalShard<'d>, u64) {
     let disk: Arc<dyn TranslogDisk> = disk.clone();
-    LocalShard::open(dir, disk, mapping(), term, Box::new(|| 0)).expect("opens")
+    LocalShard::open(dir, disk, Schema::new(mapping()), term, Box::new(|| 0)).expect("opens")
 }
 
 fn source(shard: &mut LocalShard<'_>, id: &str) -> Option<String> {
@@ -428,7 +429,8 @@ fn a_translog_failure_after_lucene_took_the_write_fails_the_shard() {
         writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
     };
     let shared: Arc<dyn TranslogDisk> = Arc::new(disk.clone());
-    let mut s = LocalShard::create(&dir, shared, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut s = LocalShard::create(&dir, shared, Schema::new(mapping()), 1, Box::new(|| 0))
+        .expect("creates");
     s.index("a", br#"{"n":1}"#, None, false, &Expect::default())
         .expect("a");
     s.sync().expect("syncs");

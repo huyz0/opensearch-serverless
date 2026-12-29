@@ -8,17 +8,15 @@ use std::sync::atomic::AtomicI64;
 use lucene_index::index_file_deleter::list_commits;
 
 use lucene_store::Directory;
-use oss_doc::mapping::Mapping;
 use oss_shard_engine::ids::new_id;
-use oss_shard_engine::knn::open_writer;
 use oss_shard_engine::seq_nos_above;
 use oss_shard_engine::{
     CommitPoint, HISTORY_UUID_KEY, LOCAL_CHECKPOINT_KEY, MAX_SEQ_NO_KEY,
-    MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, MIN_RETAINED_SEQ_NO_KEY, Shard, TRANSLOG_UUID_KEY,
+    MAX_UNSAFE_AUTO_ID_TIMESTAMP_KEY, MIN_RETAINED_SEQ_NO_KEY, TRANSLOG_UUID_KEY,
 };
 
 use super::deletion_policy::{index_of_kept_commits, user_value};
-use super::{CombinedDeletionPolicy, EngineError, LocalShard};
+use super::{CombinedDeletionPolicy, EngineError, LocalShard, Schema};
 use crate::seqno::{LocalCheckpointTracker, NO_OPS_PERFORMED};
 use crate::translog::{DEFAULT_BUFFER_SIZE, Translog, TranslogDisk, read_global_checkpoint};
 
@@ -36,7 +34,7 @@ impl<'d> LocalShard<'d> {
     pub fn create(
         dir: &'d dyn Directory,
         disk: Arc<dyn TranslogDisk>,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         primary_term: i64,
         clock: Clock<'d>,
     ) -> Result<Self, EngineError> {
@@ -57,15 +55,8 @@ impl<'d> LocalShard<'d> {
             primary_term,
             1,
         )?;
-        let (writer, _) = open_writer(dir, &mapping).map_err(EngineError::Engine)?;
-        let mut shard = Shard::new(
-            dir,
-            writer,
-            Arc::clone(&mapping),
-            primary_term,
-            Box::new(|| 0),
-        )
-        .map_err(EngineError::Engine)?;
+        let writer = schema.writer(dir)?;
+        let mut shard = schema.shard(dir, writer, primary_term, Box::new(|| 0))?;
         shard.set_commit_point(Some(CommitPoint {
             local_checkpoint: NO_OPS_PERFORMED,
             max_seq_no: NO_OPS_PERFORMED,
@@ -76,7 +67,7 @@ impl<'d> LocalShard<'d> {
         }));
         shard.refresh().map_err(EngineError::Engine)?;
         drop(shard);
-        Ok(Self::open(dir, disk, mapping, primary_term, clock)?.0)
+        Ok(Self::open(dir, disk, schema, primary_term, clock)?.0)
     }
 
     /// Opens the shard `dir` and `disk` hold: rolls Lucene back to the safe
@@ -94,11 +85,11 @@ impl<'d> LocalShard<'d> {
     pub fn open(
         dir: &'d dyn Directory,
         disk: Arc<dyn TranslogDisk>,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         primary_term: i64,
         clock: Clock<'d>,
     ) -> Result<(Self, u64), EngineError> {
-        let mut opened = Self::open_skipping_translog(dir, disk, mapping, primary_term, clock)?;
+        let mut opened = Self::open_skipping_translog(dir, disk, schema, primary_term, clock)?;
         let local_checkpoint = opened.flushed_local_checkpoint;
         let replayed = opened.recover_from_translog(local_checkpoint, i64::MAX)?;
         Ok((opened, replayed))
@@ -117,11 +108,11 @@ impl<'d> LocalShard<'d> {
     pub fn open_at_global_checkpoint(
         dir: &'d dyn Directory,
         disk: Arc<dyn TranslogDisk>,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         primary_term: i64,
         clock: Clock<'d>,
     ) -> Result<(Self, u64), EngineError> {
-        let mut opened = Self::open_skipping_translog(dir, disk, mapping, primary_term, clock)?;
+        let mut opened = Self::open_skipping_translog(dir, disk, schema, primary_term, clock)?;
         let (local_checkpoint, upto) = (opened.flushed_local_checkpoint, opened.global_checkpoint);
         let replayed = opened.recover_from_translog(local_checkpoint, upto)?;
         let max_seq_no = opened.tracker.max_seq_no();
@@ -146,12 +137,12 @@ impl<'d> LocalShard<'d> {
     pub fn open_skipping_translog(
         dir: &'d dyn Directory,
         disk: Arc<dyn TranslogDisk>,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         primary_term: i64,
         clock: Clock<'d>,
     ) -> Result<Self, EngineError> {
         trim_unsafe_commits(dir, disk.as_ref())?;
-        let (mut writer, _) = open_writer(dir, &mapping).map_err(EngineError::Engine)?;
+        let mut writer = schema.writer(dir)?;
         let data = writer.live_commit_data();
         let text = |key: &str| -> Result<String, EngineError> {
             data.iter()
@@ -202,8 +193,7 @@ impl<'d> LocalShard<'d> {
             })
             .map_err(EngineError::Corrupted)?;
         }
-        let shard =
-            Shard::new(dir, writer, mapping, primary_term, clock).map_err(EngineError::Engine)?;
+        let shard = schema.shard(dir, writer, primary_term, clock)?;
         let mut opened = LocalShard {
             shard,
             translog,
@@ -218,6 +208,7 @@ impl<'d> LocalShard<'d> {
             dirty: false,
             failed: None,
             history_holds: std::collections::BTreeMap::new(),
+            schema,
         };
         let point = opened.point();
         opened.shard.set_commit_point(Some(point));

@@ -6,6 +6,7 @@
 // Each test file uses its own part of these.
 #![allow(dead_code)]
 
+use oss_stock_engine::engine::Schema;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -102,7 +103,14 @@ pub fn recover_with<'t>(
     limits: SourceLimits,
 ) -> (LocalShard<'t>, Seen) {
     let mut seen = Seen::default();
-    let start = starting_seq_no(dir, Arc::clone(disk), mapping(), 1, Box::new(|| 0), true);
+    let start = starting_seq_no(
+        dir,
+        Arc::clone(disk),
+        Schema::new(mapping()),
+        1,
+        Box::new(|| 0),
+        true,
+    );
     let (md, start) = start_metadata(dir, disk.as_ref(), start);
     let mut source = RecoverySource::start(
         primary,
@@ -119,7 +127,7 @@ pub fn recover_with<'t>(
     let mut target = RecoveryTarget::new(
         dir,
         Arc::clone(disk),
-        mapping(),
+        Schema::new(mapping()),
         1,
         Box::new(|| 0),
         "sim",
@@ -217,7 +225,8 @@ pub fn primary_with<'d>(
     after: usize,
 ) -> LocalShard<'d> {
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-    let mut primary = LocalShard::create(dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut primary =
+        LocalShard::create(dir, disk, Schema::new(mapping()), 1, Box::new(|| 0)).expect("creates");
     write(&mut primary, "a", before);
     primary.set_global_checkpoint(i64::try_from(before).expect("small") - 1);
     primary.flush(true).expect("flushes");

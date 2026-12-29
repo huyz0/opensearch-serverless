@@ -16,6 +16,7 @@ mod replica_permit;
 mod replica_syncs;
 mod replica_writes;
 mod replicas;
+mod schema;
 mod search;
 mod shards;
 pub(crate) mod slot;

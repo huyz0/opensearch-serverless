@@ -349,3 +349,33 @@ fn mode_and_compression_level_are_validated_and_kept_as_written() {
         "Failed to parse mapping [_doc]: Mode cannot be used for non-float data type for field v"
     );
 }
+
+#[test]
+fn a_stock_mapping_reads_a_vector_field_as_its_index_knn_setting_writes_it() {
+    let text = field("");
+    let exact = Mapping::from_stock(Some(&text), false).expect("exact-only");
+    let graph = Mapping::from_stock(Some(&text), true).expect("graph");
+    let leaf = |m: &Mapping| {
+        m.leaves()
+            .into_iter()
+            .find(|(n, _)| n == "v")
+            .expect("v")
+            .1
+            .clone()
+    };
+    assert!(
+        leaf(&exact).uses_exact_knn_values(false),
+        "binary doc values"
+    );
+    assert!(!leaf(&graph).uses_exact_knn_values(false), "a graph field");
+    // Java refuses a method where `index.knn` is off; a stored one fails to read.
+    let method = field(r#","method":{"name":"hnsw","engine":"lucene"}"#);
+    assert!(Mapping::from_stock(Some(&method), false).is_err());
+    assert!(Mapping::from_stock(Some(&method), true).is_ok());
+    assert_eq!(
+        Mapping::from_stock(None, false)
+            .expect("none")
+            .field_count(),
+        0
+    );
+}

@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use oss_doc::mapping::Mapping;
 use oss_mem::MemoryBudget;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_engine::engine::{EngineError, LocalShard};
@@ -32,12 +31,11 @@ use oss_transport::exception::RemoteException;
 pub(super) use oss_writer::index::GrowthGate as ShardGate;
 use oss_writer::index::{Expect, Outcome, Refused, VersionType};
 
-use super::super::catalog::mapping::inflate;
 use super::super::data_plane::{Assigned, Engine, Prepared};
-use super::super::placement::UUID;
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::primary_group::Group;
 use super::recovery::Recoveries;
+use super::schema::schema_in;
 use super::slot::{From, Slot};
 use crate::writer::GrowthGate;
 
@@ -278,27 +276,6 @@ fn apply(engine: &mut LocalShard<'_>, op: &BulkOperation<'_>) -> Result<BulkOutc
     })
 }
 
-/// The mapping `state` gives `index` of `uuid`.
-pub(super) fn mapping_in(
-    state: &ClusterState,
-    index: &str,
-    uuid: &str,
-) -> Result<Arc<Mapping>, String> {
-    let metadata = state
-        .metadata
-        .indices
-        .get(index)
-        .filter(|m| m.settings.get(UUID).map(AsRef::<str>::as_ref) == Some(uuid))
-        .ok_or_else(|| format!("[{index}] is not in the applied state"))?;
-    Ok(Arc::new(match metadata.mappings.iter().next() {
-        None => Mapping::default(),
-        Some((_, held)) => inflate(&held.source.bytes)
-            .ok()
-            .and_then(|json| Mapping::from_descriptor(Some(&json)).ok())
-            .ok_or_else(|| format!("the mapping of [{index}] does not read"))?,
-    }))
-}
-
 impl Engine for StockShards {
     fn prepare(&self, _: &ClusterState, assigned: &Assigned) -> Prepared {
         self.prepare_replica(assigned)
@@ -317,7 +294,6 @@ impl Engine for StockShards {
             _ => return Err(RECOVERY_LATER.to_owned()),
         };
         let shard = &assigned.shard;
-        let mapping = mapping_in(state, &shard.index.name, &shard.index.uuid)?;
         if let Some(held) = self.slot(shard) {
             // A copy reopened under the same allocation id is the one held,
             // unless its engine failed.
@@ -331,11 +307,12 @@ impl Engine for StockShards {
             }
             self.close(shard);
         }
+        let schema = schema_in(state, &shard.index.name, &shard.index.uuid)?;
         let held = self.growth_gate(shard);
         let slot = Slot::open(
             &self.dir(shard),
             from,
-            mapping,
+            schema,
             (assigned.copy.primary_term, &assigned.copy.allocation_id),
             held,
         )?

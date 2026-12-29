@@ -1593,7 +1593,7 @@ src/stock/shard_actions/aggs_histogram_tests.rs	new		tests of a numeric histogra
 src/stock/shard_actions/contexts_tests.rs	new		tests of the context store's bounds, expiry and sessions
 src/stock/catalog/mod.rs	new		the stock catalog: the serverless indices of each applied stock cluster state, guarded against a removed marker; the Java has no serverless index
 src/stock/catalog/marker.rs	new		maps the allocation-require marker to the storage mode and splits a create's settings; the Java refuses index.serverless.* settings
-src/stock/catalog/mapping.rs	port	server/src/main/java/org/opensearch/common/compress/DeflateCompressor.java@3.10.0	inflates a CompressedXContent mapping (DFL header, raw deflate), bounded, for the reader's mapping
+src/stock/catalog/mapping.rs	port	server/src/main/java/org/opensearch/common/compress/DeflateCompressor.java@3.10.0	inflates a CompressedXContent mapping (DFL header, raw deflate), bounded, for the reader's mapping; reads it as a stock copy writes by it (index.knn)
 src/stock/catalog/view.rs	new		one serverless index's view from IndexMetadata: uuid, shards, replicas, primary terms, in-sync ids, mapping
 src/stock/catalog/settings.rs	new		the composite index settings: stock keys from the state, index.serverless.* from an immutable bucket record named by a no-op allocation filter setting
 src/stock/catalog/tests.rs	new		tests of the stock catalog over recorded 3.10.0 states
@@ -1803,6 +1803,8 @@ src/stock/stock_shards/promotion_tests.rs	new		tests of a stock replica promoted
 src/stock/stock_shards/primary_source.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	a stock primary held here as the source of a replica's peer recovery
 src/stock/stock_shards/primary_source_tests.rs	new		tests of a stock primary recovering a replica on another Rust member
 src/stock/data_plane/search_answer.rs	new		one stock shard search's answer whichever engine ran it: rows and sort values held in the query pool until the context is freed, as a stock shard's QuerySearchResult and FetchSearchResult are kept by its SearchService
+src/stock/stock_shards/schema.rs	new		what a stock copy writes by (mapping, index.codec, index.knn, index.analysis) from its index's metadata in the applied state
+src/stock/stock_shards/schema_tests.rs	new		tests of a stock copy writing by its index's settings
 src/stock/stock_shards/search.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy's searcher (acquireSearcher over the last refreshed reader) and the search-idle refresh a search of a copy past its refresh interval waits for, through the shared search code
 src/stock/stock_shards/search_tests.rs	new		tests of search on stock copies held here
 src/stock/stop_signal.rs	new		a member waiting for SIGTERM or SIGINT before it stops
