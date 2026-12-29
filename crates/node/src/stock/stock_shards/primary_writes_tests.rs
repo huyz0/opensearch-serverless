@@ -62,7 +62,7 @@ fn lead_state(replica: Option<ShardRouting>, in_sync: &[&str]) -> ClusterState {
 }
 
 /// The replica `r1` started on the other node, in sync.
-fn with_replica() -> ClusterState {
+pub(super) fn with_replica() -> ClusterState {
     lead_state(
         Some(routing(REPLICA_NODE, false, state::STARTED, "r1")),
         &["a0", "r1"],
@@ -71,7 +71,7 @@ fn with_replica() -> ClusterState {
 
 /// A node leading `a0` over `state`, its network `network`: the engine
 /// and its handlers.
-fn leader(
+pub(super) fn leader(
     root: &TempDir,
     state: ClusterState,
     network: &Arc<Network>,
@@ -110,7 +110,7 @@ fn leader(
 }
 
 /// A Rust replica `r1` recovered empty: its engine and handlers.
-fn replica(root: &TempDir) -> (Arc<StockShards>, Handlers) {
+pub(super) fn replica(root: &TempDir) -> (Arc<StockShards>, Handlers) {
     let source = Primary::new(0, false);
     let state = state_with(Some("r1"));
     let (stock, _, handlers) = member(root, &source, state.clone());
@@ -120,7 +120,10 @@ fn replica(root: &TempDir) -> (Arc<StockShards>, Handlers) {
     (stock, handlers)
 }
 
-fn bulk(handlers: &Handlers, ids: &[&str]) -> Result<BulkShardResponse, RemoteException> {
+pub(super) fn bulk(
+    handlers: &Handlers,
+    ids: &[&str],
+) -> Result<BulkShardResponse, RemoteException> {
     let answer = call(handlers, BULK_SHARD, &shard_bulk_body(ids))?;
     Ok(BulkShardResponse::read(&mut Input::new(&answer)).unwrap())
 }
@@ -146,7 +149,7 @@ fn seq_no(stock: &StockShards, id: &str) -> Option<i64> {
 }
 
 /// The failures the manager was asked to apply.
-fn reported(network: &Network) -> Vec<FailedShardEntry> {
+pub(super) fn reported(network: &Network) -> Vec<FailedShardEntry> {
     network
         .sent(actions::FAILURE)
         .iter()

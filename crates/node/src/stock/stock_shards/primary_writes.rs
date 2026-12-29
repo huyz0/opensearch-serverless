@@ -28,7 +28,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::stream::{Input, Output, TaskId};
 
 use super::super::shard_actions::refuse;
-use super::super::shard_actions::replicate::Replicate;
+use super::super::shard_actions::replicate::{Broadcast, Replicate};
 use super::primary_group::Target;
 use super::shards::{StockShards, lock};
 
@@ -49,12 +49,12 @@ const REPORT_BACKOFF: (Duration, Duration) = (Duration::from_millis(100), Durati
 const MAX_FRAME: usize = oss_transport::server::DEFAULT_MAX_FRAME_BYTES;
 
 /// What a bulk is sent with, read from the primary under its lock.
-struct Plan {
+pub(super) struct Plan {
     own: String,
-    term: i64,
-    global_checkpoint: i64,
-    max_seq_no: i64,
-    targets: Vec<Target>,
+    pub(super) term: i64,
+    pub(super) global_checkpoint: i64,
+    pub(super) max_seq_no: i64,
+    pub(super) targets: Vec<Target>,
     skipped: usize,
     stale: Vec<String>,
 }
@@ -101,7 +101,7 @@ fn replica_phase(
 impl StockShards {
     /// The primary's term, checkpoints and targets after its bulk, its
     /// group following `state`; `None` when `shard` has no primary here.
-    fn plan(&self, shard: &ShardId, state: Option<&ClusterState>) -> Option<Plan> {
+    pub(super) fn plan(&self, shard: &ShardId, state: Option<&ClusterState>) -> Option<Plan> {
         let slot = self.slot(shard)?;
         let mut held = lock(&slot);
         held.with_primary(|engine, group| {
@@ -152,9 +152,10 @@ impl StockShards {
         });
     }
 
-    /// Sends the replica phase `body` to `target`.
+    /// Sends the replica phase `body` of `action` to `target`.
     fn send(
         &self,
+        action: &'static str,
         target: &Target,
         body: &[u8],
         deadline: Instant,
@@ -167,7 +168,7 @@ impl StockShards {
         let answer = self
             .recoveries
             .peers
-            .call(node, BULK_SHARD_REPLICA, body, deadline)
+            .call(node, action, body, deadline)
             .map_err(exception)?;
         ReplicaResponse::read(&mut Input::new(&answer)).map_err(|e| refuse::malformed(&e))
     }
@@ -239,17 +240,19 @@ impl StockShards {
         }
     }
 
-    /// Each target's answer to `bodies`, sent at once.
-    fn send_all(
+    /// Each target's answer to `bodies`, the replica phases of `action`,
+    /// sent at once, each waited for at most `wait`.
+    pub(super) fn send_all(
         &self,
+        (action, wait): (&'static str, Duration),
         targets: &[Target],
         bodies: &[Vec<u8>],
     ) -> Vec<Result<ReplicaResponse, RemoteException>> {
         let now = Instant::now();
-        let deadline = now.checked_add(REPLICA_DEADLINE).unwrap_or(now);
+        let deadline = now.checked_add(wait).unwrap_or(now);
         if let ([target], [body]) = (targets, bodies) {
             // ALLOC: one answer, the only copy of the group.
-            return vec![self.send(target, body, deadline)];
+            return vec![self.send(action, target, body, deadline)];
         }
         // ALLOC: one answer a copy of the group, sent from a thread each.
         std::thread::scope(|scope| {
@@ -259,7 +262,7 @@ impl StockShards {
                 .map(|(target, body)| {
                     std::thread::Builder::new()
                         .name("stock-replicate".to_owned())
-                        .spawn_scoped(scope, move || self.send(target, body, deadline))
+                        .spawn_scoped(scope, move || self.send(action, target, body, deadline))
                         .map_err(|_| (target, body))
                 })
                 .collect();
@@ -270,18 +273,21 @@ impl StockShards {
                         Err(refuse::illegal_state("a replica send panicked".to_owned()))
                     }),
                     // No thread to spare: sent from this one.
-                    Err((target, body)) => self.send(target, body, deadline),
+                    Err((target, body)) => self.send(action, target, body, deadline),
                 })
                 .collect()
         })
     }
 
-    /// Takes each target's answer, reporting every copy that failed; the
-    /// shard info, or the first report the manager did not take.
-    fn settle(
+    /// Takes each target's answer, reporting every copy that failed when
+    /// `fail` (a write's phase: a refresh's or flush's failure leaves the
+    /// copy as it is, as Java's `ReplicasProxy` does); the shard info, or
+    /// the first report the manager did not take.
+    pub(super) fn settle(
         &self,
         (shard, plan): (&ShardId, &Plan),
         answers: Vec<Result<ReplicaResponse, RemoteException>>,
+        fail: bool,
     ) -> Result<ShardInfo, RemoteException> {
         let copies = plan.targets.len().saturating_add(plan.skipped);
         let mut info = ShardInfo {
@@ -300,7 +306,7 @@ impl StockShards {
                 Err(cause) => cause,
             };
             oss_obs::warn!(
-                "stock replica failed a write",
+                "stock replica failed a replica phase",
                 index = shard.index.name.as_str(),
                 shard = shard.id,
                 allocation_id = target.allocation_id.as_str(),
@@ -320,6 +326,9 @@ impl StockShards {
                     cause: WireException::new(written),
                     primary: false,
                 });
+            }
+            if !fail {
+                continue;
             }
             let failing = (
                 target.allocation_id.as_str(),
@@ -359,9 +368,13 @@ impl Replicate for StockShards {
             bodies.push(body);
         }
         drop(phase);
-        let answers = self.send_all(&plan.targets, &bodies);
+        let answers = self.send_all(
+            (BULK_SHARD_REPLICA, REPLICA_DEADLINE),
+            &plan.targets,
+            &bodies,
+        );
         drop(bodies);
-        let info = self.settle((shard, &plan), answers)?;
+        let info = self.settle((shard, &plan), answers, true)?;
         for item in &mut response.items {
             if let Some(written) = item.response.as_mut() {
                 written.shard_info = info.clone();
@@ -369,5 +382,14 @@ impl Replicate for StockShards {
         }
         response.shard_info = info;
         Ok(())
+    }
+
+    fn broadcast(
+        &self,
+        shard: &ShardId,
+        asked: Broadcast,
+        request: &[u8],
+    ) -> Result<Option<ShardInfo>, RemoteException> {
+        self.broadcast_to_copies(shard, asked, request)
     }
 }

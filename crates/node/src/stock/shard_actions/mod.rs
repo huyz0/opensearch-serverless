@@ -328,8 +328,8 @@ pub(crate) const ACTIONS: [&str; 14] = [
 pub(crate) struct Member {
     pub(crate) grow: Option<Arc<dyn Grow>>,
     pub(crate) hop: Option<Arc<hop::Hop>>,
-    /// What sends a primary's bulk to the shard's other copies, on a
-    /// member holding stock shards.
+    /// What sends a primary's bulk, refresh or flush to the shard's other
+    /// copies, on a member holding stock shards.
     pub(crate) replicate: Option<Arc<dyn replicate::Replicate>>,
 }
 
@@ -368,6 +368,7 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Memb
         Arc::new(broadcast::Refresh::new(
             Arc::clone(&shards),
             member.hop.clone(),
+            member.replicate.clone(),
         )),
     );
     handlers.insert(
@@ -375,6 +376,7 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Memb
         Arc::new(broadcast::Flush::new(
             Arc::clone(&shards),
             member.hop.clone(),
+            member.replicate.clone(),
         )),
     );
     handlers.insert(
