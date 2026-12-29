@@ -5,7 +5,7 @@
 //! `trimOperationOfPreviousPrimaryTerms`, and `RecoveryTarget`'s
 //! `hasUncommittedOperations`).
 
-use super::{EngineError, LocalShard};
+use super::{EngineError, LocalShard, Replicated};
 use crate::translog::Snapshot;
 
 impl LocalShard<'_> {
@@ -42,6 +42,33 @@ impl LocalShard<'_> {
     /// difference would matter to).
     pub fn max_unsafe_auto_id_timestamp(&self) -> i64 {
         self.max_unsafe_auto_id_timestamp
+    }
+
+    /// Fills every sequence number from above the processed checkpoint to
+    /// the max with a no-op at `primary_term`, then syncs the translog, as
+    /// a promoted primary does (`InternalEngine.fillSeqNoGaps`): the
+    /// operations an old primary gave numbers to and this copy never got.
+    /// Answers how many it filled.
+    ///
+    /// # Errors
+    ///
+    /// The no-op or the sync failing, which fails the shard.
+    pub fn fill_seq_no_gaps(&mut self, primary_term: i64) -> Result<usize, EngineError> {
+        self.ensure_open()?;
+        let max = self.tracker.max_seq_no();
+        let mut filled = 0usize;
+        let mut seq_no = self.tracker.processed_checkpoint().saturating_add(1);
+        while seq_no <= max {
+            self.apply(&Replicated::NoOp {
+                seq_no,
+                primary_term,
+                reason: "filling gaps",
+            })?;
+            filled = filled.saturating_add(1);
+            seq_no = self.tracker.processed_checkpoint().saturating_add(1);
+        }
+        self.sync()?;
+        Ok(filled)
     }
 
     /// Operations processed above the last flush's local checkpoint.

@@ -8,6 +8,9 @@ beside the Java nodes and checks both directions:
 - `rust-primary`: a primary on the Rust member loads documents, gets a replica
   `stock-1` recovers from it, then takes more writes; `stock-1` answers a
   count of every document from its copy alone.
+- `promotion`: a primary on `stock-1` with a Rust replica has its copy
+  cancelled; the Rust replica is promoted, takes more writes, and the Java
+  copy assigned again recovers from it and counts every document.
 
 Each copy must be started and in sync, the Java copy must hold every
 operation, and a Java primary's global checkpoint must cover them all (it
@@ -212,10 +215,33 @@ def rust_primary():
     return f"{index}: Java replica recovered from the Rust primary and counts all {total} documents"
 
 
+def promotion():
+    """A Java primary with a Rust replica loses its copy: the Rust replica
+    is promoted, takes more writes, and the Java copy assigned again
+    recovers from it and counts every document."""
+    index = "rig-promotion"
+    create(index, JAVA_NODE)
+    load(index, 0, FIRST)
+    add_replica(index, JAVA_NODE, RUST)
+    load(index, FIRST, 100)
+    call("POST", "/_cluster/reroute", {
+        "commands": [{"cancel": {"index": index, "shard": 0, "node": JAVA_NODE, "allow_primary": True}}],
+    })
+    want = sorted([(RUST, True, "STARTED"), (JAVA_NODE, False, "STARTED")], key=str)
+    wait(f"{index} promoted on {RUST}", lambda: sorted(copies(index), key=str) == want, 300)
+    load(index, FIRST + 100, MORE)
+    call("POST", f"/{index}/_refresh")
+    total = FIRST + 100 + MORE
+    settled(index, total, False)
+    count = call("GET", f"/{index}/_count?preference=_only_nodes:{JAVA_NODE}")["count"]
+    assert count == total, f"Java replica counts {count}, want {total}"
+    return f"{index}: Rust replica promoted, Java copy recovered from it and counts all {total} documents"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(REPO / "target" / "debug" / "oss-node"))
-    p.add_argument("--only", choices=["java-primary", "rust-primary"])
+    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion"])
     p.add_argument("--keep", action="store_true", help="leave the indices and member log behind")
     args = p.parse_args()
     call("PUT", "/_cluster/settings", {"persistent": {"cluster.routing.rebalance.enable": "none"}})
@@ -224,7 +250,7 @@ def main():
     failed = False
     try:
         wait("the Rust member to join", lambda: RUST in {n["name"] for n in call("GET", "/_nodes")["nodes"].values()}, 120)
-        runs = {"java-primary": java_primary, "rust-primary": rust_primary}
+        runs = {"java-primary": java_primary, "rust-primary": rust_primary, "promotion": promotion}
         for name, run in runs.items():
             if args.only and name != args.only:
                 continue
@@ -235,7 +261,7 @@ def main():
                 print("FAIL", name, e, flush=True)
     finally:
         if not args.keep:
-            for index in ("rig-java-primary", "rig-rust-primary"):
+            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion"):
                 try:
                     call("DELETE", f"/{index}")
                 except RuntimeError:

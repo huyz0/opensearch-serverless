@@ -6,6 +6,7 @@ mod primary_broadcast;
 mod primary_group;
 mod primary_source;
 mod primary_writes;
+mod promotion;
 mod recovery;
 mod replica_permit;
 mod replica_syncs;
@@ -103,6 +104,8 @@ mod primary_broadcast_tests;
 mod primary_source_tests;
 #[cfg(test)]
 mod primary_writes_tests;
+#[cfg(test)]
+mod promotion_tests;
 #[cfg(test)]
 mod recovery_support;
 #[cfg(test)]

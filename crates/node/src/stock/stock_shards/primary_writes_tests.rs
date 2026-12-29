@@ -30,10 +30,10 @@ use super::tests::NoStart;
 use super::{StockShards, add_with_shard_actions};
 
 /// The node the replica is on.
-const REPLICA_NODE: &str = "rust-2";
+pub(super) const REPLICA_NODE: &str = "rust-2";
 
 /// The node `id`, a copy of the manager's.
-fn add_node(state: &mut ClusterState, id: &str) {
+pub(super) fn add_node(state: &mut ClusterState, id: &str) {
     let manager = state.nodes.cluster_manager.clone().unwrap();
     let mut node = state.nodes.nodes.get(&manager).unwrap().clone();
     node.id = id.to_owned();

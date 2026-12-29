@@ -96,6 +96,6 @@ impl StockShards {
         }
         let answers = self.send_all((action, COPY_DEADLINE), &plan.targets, &bodies);
         drop(bodies);
-        self.settle((shard, &plan), answers, false).map(Some)
+        self.settle((shard, &plan), answers, None).map(Some)
     }
 }
