@@ -124,7 +124,12 @@ impl FollowCopy {
 
     /// Makes `follower`'s manifest name the files of `leader`'s published
     /// commit. `record_buf` holds one register value; `cancel` is asked
-    /// before each file copied.
+    /// before each file copied, and `may_land` after the follower manifest
+    /// was read and every file copied, just before the swap: a stop that
+    /// moves the manifest after its record says stopped then either makes
+    /// the swap conflict or is seen by `may_land`, so no step lands after
+    /// it. A first manifest, which a stop cannot move, is asked about once
+    /// more after its create and deleted at its generation on a no.
     ///
     /// # Errors
     ///
@@ -132,7 +137,7 @@ impl FollowCopy {
     /// manifest first (its files are the same bytes: read again and the
     /// work is done or smaller); [`RestoreError::Unsupported`] for a leader
     /// file only node disks hold or with no length;
-    /// [`RestoreError::Cancelled`]; the store's error, `NotFound` for a
+    /// [`RestoreError::Cancelled`], also when `may_land` says no; the store's error, `NotFound` for a
     /// leader file the leader retired since its commit was read, and a file
     /// that fails its footer check.
     pub fn follow_shard(
@@ -142,6 +147,7 @@ impl FollowCopy {
         record_buf: &mut [u8],
         buffers: &mut CopyBuffers<'_>,
         cancel: &dyn Fn() -> bool,
+        may_land: &dyn Fn() -> bool,
     ) -> Result<Followed, RestoreError> {
         let from = ShardRef {
             index: leader.0,
@@ -255,12 +261,24 @@ impl FollowCopy {
             lead_commit.digest.as_ref(),
             docs,
         )?;
+        if !may_land() {
+            return Err(RestoreError::Cancelled);
+        }
         let outcome = match generation {
             Some(generation) => self.state.swap(&to_key, generation, &value)?,
             None => self.state.create(&to_key, &value)?,
         };
-        if let SwapOutcome::Conflict(_) = outcome {
-            return Err(RestoreError::Conflict { shard: follower.2 });
+        let landed = match outcome {
+            SwapOutcome::Applied(landed) => landed,
+            SwapOutcome::Conflict(_) => return Err(RestoreError::Conflict { shard: follower.2 }),
+        };
+        // A stop finds no manifest to move while a first one is created, so
+        // the create is asked about again, and taken back, from the
+        // generation it made, when the follow ended meanwhile: a writer that
+        // took the shard since has moved it and keeps it.
+        if generation.is_none() && !may_land() {
+            self.state.delete(&to_key, landed)?;
+            return Err(RestoreError::Cancelled);
         }
         // ALLOC: one name a landed file, at most the manifest's file bound.
         let mut names: Vec<String> = lead_files.into_keys().collect();
