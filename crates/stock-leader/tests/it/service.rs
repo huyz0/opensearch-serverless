@@ -85,7 +85,7 @@ fn a_batch_that_changes_nothing_ends_at_once_with_each_outcome() {
             None,
         )
         .unwrap();
-    let Step::Done(done) = service.run_next(&state(5), &mut executors) else {
+    let Step::Done(done) = service.run_next(&state(5), &mut executors, 0) else {
         panic!("expected done");
     };
     assert_eq!(
@@ -103,7 +103,7 @@ fn a_batch_that_changes_nothing_ends_at_once_with_each_outcome() {
     );
     assert!(!service.is_publishing());
     assert!(service.pending(0).is_empty());
-    assert_eq!(service.run_next(&state(5), &mut executors), Step::Idle);
+    assert_eq!(service.run_next(&state(5), &mut executors, 0), Step::Idle);
 }
 
 #[test]
@@ -117,9 +117,19 @@ fn a_changed_state_is_patched_published_and_its_tasks_wait_for_the_commit() {
     service
         .submit("j", Priority::Normal, "s", vec!["noop"], 0, None)
         .unwrap();
-    let Step::Publish(published) = service.run_next(&state(5), &mut executors) else {
+    let Step::Publish {
+        state: published,
+        refused,
+    } = service.run_next(&state(5), &mut executors, 0)
+    else {
         panic!("expected a publication");
     };
+    // A refused task is told at once, not after the commit.
+    let refused: Vec<_> = refused.into_iter().map(|(t, f)| (t.task, f)).collect();
+    assert_eq!(
+        refused,
+        vec![("refuse", TaskFailure::Refused("no".to_owned()))]
+    );
     assert_eq!(published.version, 6);
     assert_eq!(published.state_uuid, "new-1");
     assert_eq!(published.metadata.version, 101);
@@ -127,20 +137,16 @@ fn a_changed_state_is_patched_published_and_its_tasks_wait_for_the_commit() {
     assert_eq!(published.metadata.cluster_uuid, "changed");
     assert!(service.is_publishing());
     // Nothing else runs while the publication is in flight; it shows as executing.
-    assert_eq!(service.run_next(&published, &mut executors), Step::Idle);
+    assert_eq!(service.run_next(&published, &mut executors, 0), Step::Idle);
     assert!(service.pending(0)[0].executing);
     // A report for another version is ignored.
-    assert!(service.published(7, Ok(())).is_empty());
-    assert_eq!(
-        outcomes(service.published(6, Ok(()))),
-        vec![
-            ("meta", Ok(())),
-            ("refuse", Err(TaskFailure::Refused("no".to_owned())))
-        ]
-    );
+    assert!(service.published(7, Ok(())).is_none());
+    let ended = service.published(6, Ok(())).unwrap();
+    assert_eq!(ended.key, "k");
+    assert_eq!(outcomes(ended.outcomes), vec![("meta", Ok(()))]);
     assert!(!service.is_publishing());
     assert!(matches!(
-        service.run_next(&published, &mut executors),
+        service.run_next(&published, &mut executors, 0),
         Step::Done(_)
     ));
     assert_eq!(
@@ -150,16 +156,28 @@ fn a_changed_state_is_patched_published_and_its_tasks_wait_for_the_commit() {
 }
 
 #[test]
-fn routing_moves_its_own_version_and_a_failed_publication_fails_every_task() {
+fn routing_moves_its_own_version_and_a_failed_publication_fails_the_tasks_it_carried() {
     let mut service = service();
     let mut executors = Executors::default();
     service.became_leader();
     service
-        .submit("k", Priority::Normal, "s", vec!["route", "noop"], 0, None)
+        .submit(
+            "k",
+            Priority::Normal,
+            "s",
+            vec!["route", "refuse", "noop"],
+            0,
+            None,
+        )
         .unwrap();
-    let Step::Publish(published) = service.run_next(&state(5), &mut executors) else {
+    let Step::Publish {
+        state: published,
+        refused,
+    } = service.run_next(&state(5), &mut executors, 0)
+    else {
         panic!("expected a publication");
     };
+    assert_eq!(refused.len(), 1);
     assert_eq!(
         (
             published.version,
@@ -169,8 +187,12 @@ fn routing_moves_its_own_version_and_a_failed_publication_fails_every_task() {
         (6, 201, 100)
     );
     let failed = TaskFailure::FailedToCommit("publication failed".to_owned());
+    // Only the tasks the executor took fail on the commit; the refused one was told.
+    let ended = service
+        .published(6, Err("publication failed".to_owned()))
+        .unwrap();
     assert_eq!(
-        outcomes(service.published(6, Err("publication failed".to_owned()))),
+        outcomes(ended.outcomes),
         vec![("route", Err(failed.clone())), ("noop", Err(failed))]
     );
     assert!(service.pending(0).is_empty());
@@ -183,7 +205,7 @@ fn a_node_not_leading_runs_nothing_and_stepping_down_fails_the_queue() {
     service
         .submit("k", Priority::Normal, "s", vec!["meta"], 0, None)
         .unwrap();
-    let Step::Done(done) = service.run_next(&state(5), &mut executors) else {
+    let Step::Done(done) = service.run_next(&state(5), &mut executors, 0) else {
         panic!("expected done");
     };
     assert_eq!(
@@ -202,7 +224,7 @@ fn a_node_not_leading_runs_nothing_and_stepping_down_fails_the_queue() {
     service
         .submit("j", Priority::Low, "s", vec!["route"], 0, None)
         .unwrap();
-    let Step::Publish(_) = service.run_next(&state(5), &mut executors) else {
+    let Step::Publish { .. } = service.run_next(&state(5), &mut executors, 0) else {
         panic!("expected a publication");
     };
     let failed: Vec<_> = service
@@ -213,7 +235,7 @@ fn a_node_not_leading_runs_nothing_and_stepping_down_fails_the_queue() {
     assert_eq!(failed, vec![("route", TaskFailure::NotClusterManager)]);
     assert!(!service.is_leading());
     // The publication in flight still ends through its report.
-    assert_eq!(outcomes(service.published(6, Ok(()))).len(), 2);
+    assert_eq!(service.published(6, Ok(())).unwrap().outcomes.len(), 2);
 }
 
 #[test]
@@ -226,6 +248,7 @@ fn queued_tasks_time_out_with_their_time_out() {
     service
         .submit("j", Priority::Normal, "s", vec!["noop"], 0, None)
         .unwrap();
+    assert_eq!(service.next_deadline_ms(), Some(30));
     assert!(service.expire(29).is_empty());
     let expired: Vec<_> = service
         .expire(500)

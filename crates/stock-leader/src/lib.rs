@@ -14,5 +14,7 @@
 pub mod service;
 pub mod tasks;
 
-pub use service::{BatchResult, ManagerService, NextState, Step, TaskExecutors, TaskFailure};
+pub use service::{
+    BatchResult, ManagerService, NextState, Outcome, Published, Step, TaskExecutors, TaskFailure,
+};
 pub use tasks::{Batch, PendingTask, Priority, Queued, SubmitError, TaskId, TaskQueue};

@@ -7,9 +7,11 @@
 //! handles them together; a later run of that key finds its tasks taken
 //! and is skipped. A submission with a time-out leaves the queue when it
 //! expires, its tasks with it. Unlike the Java, the queue is bounded: a
-//! submission that would hold more than the limit is refused whole.
+//! submission that would hold more than the limit is refused whole, and
+//! a batch removes every run of its key at once, so no run outlives its
+//! tasks (the Java keeps such runs until they come up, and lists them).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 
 /// `Priority`: the order runs come up in, most urgent first.
@@ -100,6 +102,8 @@ pub struct PendingTask {
     pub age_ms: u64,
     /// Whether it is the batch being executed or published.
     pub executing: bool,
+    /// Milliseconds since it started executing; 0 while it waits.
+    pub execution_ms: u64,
 }
 
 /// Why a submission was refused.
@@ -134,7 +138,6 @@ impl std::error::Error for SubmitError {}
 #[derive(Debug)]
 struct Run<K> {
     key: K,
-    first: TaskId,
     ids: Vec<TaskId>,
     source: String,
     submitted_ms: u64,
@@ -148,17 +151,23 @@ struct Executing {
     priority: Priority,
     source: String,
     submitted_ms: u64,
+    started_ms: u64,
 }
+
+/// Where a run sits: its priority and its place in submission order.
+type At = (Priority, u64);
 
 /// The queue of cluster-state update tasks.
 #[derive(Debug)]
 pub struct TaskQueue<K, T> {
     limit: usize,
     next_id: u64,
-    next_order: u64,
-    runs: BTreeMap<(Priority, u64), Run<K>>,
+    last_order: u64,
+    runs: BTreeMap<At, Run<K>>,
+    runs_of_key: HashMap<K, Vec<At>>,
+    deadlines: BTreeMap<(u64, u64), At>,
     by_key: HashMap<K, Vec<Queued<T>>>,
-    queued: HashMap<TaskId, K>,
+    queued: usize,
     executing: Option<Executing>,
 }
 
@@ -168,22 +177,29 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
         Self {
             limit,
             next_id: 0,
-            next_order: 0,
+            last_order: 0,
             runs: BTreeMap::new(),
+            runs_of_key: HashMap::new(),
+            deadlines: BTreeMap::new(),
             by_key: HashMap::new(),
-            queued: HashMap::new(),
+            queued: 0,
             executing: None,
         }
     }
 
     /// Tasks waiting, not counting a batch handed out.
     pub fn len(&self) -> usize {
-        self.queued.len()
+        self.queued
     }
 
     /// Whether no task waits.
     pub fn is_empty(&self) -> bool {
-        self.queued.is_empty()
+        self.queued == 0
+    }
+
+    /// Runs held, counted by key; never more than tasks waiting.
+    pub fn runs(&self) -> usize {
+        self.runs_of_key.values().map(Vec::len).sum()
     }
 
     /// Queues `tasks` under `key` as one run (`submitTasks`); with a
@@ -203,17 +219,17 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
         now_ms: u64,
         timeout_ms: Option<u64>,
     ) -> Result<Vec<TaskId>, SubmitError> {
-        let first = TaskId(self.next_id);
         if tasks.is_empty() {
             return Err(SubmitError::Empty);
         }
-        let queued = self.queued.len();
+        let queued = self.queued;
         if queued.saturating_add(tasks.len()) > self.limit {
             return Err(SubmitError::Full {
                 queued,
                 limit: self.limit,
             });
         }
+        self.queued = queued.saturating_add(tasks.len());
         // ALLOC: one id per task of a submission the bound above admitted.
         let mut ids = Vec::with_capacity(tasks.len());
         let entries = self.by_key.entry(key.clone()).or_default();
@@ -230,50 +246,58 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
                 timeout_ms,
                 task,
             });
-            self.queued.insert(id, key.clone());
         }
-        let order = self.next_order;
-        self.next_order = self.next_order.saturating_add(1);
+        self.last_order = self.last_order.saturating_add(1);
+        let at = (priority, self.last_order);
+        let deadline_ms = timeout_ms.map(|t| now_ms.saturating_add(t));
+        if let Some(deadline) = deadline_ms {
+            // ALLOC: one deadline per run; runs never outnumber tasks.
+            self.deadlines.insert((deadline, self.last_order), at);
+        }
+        // ALLOC: one place per run; runs never outnumber tasks.
+        self.runs_of_key.entry(key.clone()).or_default().push(at);
         self.runs.insert(
-            (priority, order),
+            at,
             Run {
                 key,
-                first,
                 ids: ids.clone(),
                 source: source.to_owned(),
                 submitted_ms: now_ms,
-                deadline_ms: timeout_ms.map(|t| now_ms.saturating_add(t)),
+                deadline_ms,
             },
         );
         Ok(ids)
     }
 
-    /// The next batch (`runIfNotProcessed`): the most urgent, oldest run
-    /// whose first task is still queued, with every queued task of its
-    /// key. Runs whose tasks were taken by an earlier batch are dropped.
-    /// The batch counts as executing until [`TaskQueue::finished`].
-    pub fn next_batch(&mut self) -> Option<Batch<K, T>> {
-        while let Some(((priority, order), run)) = self.runs.pop_first() {
-            if !self.queued.contains_key(&run.first) {
-                continue;
+    /// The next batch (`runIfNotProcessed`), at `now_ms`: the most urgent,
+    /// oldest run, with every queued task of its key, whose other runs go
+    /// too. The batch counts as executing until [`TaskQueue::finished`].
+    pub fn next_batch(&mut self, now_ms: u64) -> Option<Batch<K, T>> {
+        let ((priority, order), run) = self.runs.pop_first()?;
+        for at in self.runs_of_key.remove(&run.key).unwrap_or_default() {
+            if let Some(other) = self.runs.remove(&at)
+                && let Some(deadline) = other.deadline_ms
+            {
+                self.deadlines.remove(&(deadline, at.1));
             }
-            let tasks = self.by_key.remove(&run.key).unwrap_or_default();
-            for task in &tasks {
-                self.queued.remove(&task.id);
-            }
-            self.executing = Some(Executing {
-                order,
-                priority,
-                source: run.source.clone(),
-                submitted_ms: run.submitted_ms,
-            });
-            return Some(Batch {
-                key: run.key,
-                source: run.source,
-                tasks,
-            });
         }
-        None
+        if let Some(deadline) = run.deadline_ms {
+            self.deadlines.remove(&(deadline, order));
+        }
+        let tasks = self.by_key.remove(&run.key).unwrap_or_default();
+        self.queued = self.queued.saturating_sub(tasks.len());
+        self.executing = Some(Executing {
+            order,
+            priority,
+            source: run.source.clone(),
+            submitted_ms: run.submitted_ms,
+            started_ms: now_ms,
+        });
+        Some(Batch {
+            key: run.key,
+            source: run.source,
+            tasks,
+        })
     }
 
     /// The batch handed out is done: executed and, if it changed the
@@ -282,34 +306,37 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
         self.executing = None;
     }
 
+    /// When the next time-out falls, for the host's timer.
+    pub fn next_deadline_ms(&self) -> Option<u64> {
+        self.deadlines.keys().next().map(|(deadline, _)| *deadline)
+    }
+
     /// The tasks whose submission's time-out passed by `now_ms`, removed
     /// from the queue (`onTimeoutInternal`), in submission order.
     pub fn expire(&mut self, now_ms: u64) -> Vec<Queued<T>> {
-        let due: Vec<(Priority, u64)> = self
-            .runs
-            .iter()
-            .filter(|(_, run)| run.deadline_ms.is_some_and(|d| d <= now_ms))
-            .map(|(at, _)| *at)
-            .collect();
         let mut expired = Vec::new();
-        for at in due {
+        while let Some(entry) = self.deadlines.first_entry() {
+            if entry.key().0 > now_ms {
+                break;
+            }
+            let at = entry.remove();
             let Some(run) = self.runs.remove(&at) else {
                 continue;
             };
+            if let Some(places) = self.runs_of_key.get_mut(&run.key) {
+                places.retain(|place| *place != at);
+            }
             let Some(entries) = self.by_key.get_mut(&run.key) else {
                 continue;
             };
-            let mut kept = Vec::with_capacity(entries.len());
-            for task in entries.drain(..) {
-                if run.ids.contains(&task.id) {
-                    self.queued.remove(&task.id);
-                    expired.push(task);
-                } else {
-                    kept.push(task);
-                }
-            }
+            let ids: HashSet<TaskId> = run.ids.into_iter().collect();
+            let (gone, kept): (Vec<_>, Vec<_>) =
+                entries.drain(..).partition(|task| ids.contains(&task.id));
+            self.queued = self.queued.saturating_sub(gone.len());
+            expired.extend(gone);
             if kept.is_empty() {
                 self.by_key.remove(&run.key);
+                self.runs_of_key.remove(&run.key);
             } else {
                 *entries = kept;
             }
@@ -322,14 +349,16 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
     /// being the manager, so none of them may run here.
     pub fn drain(&mut self) -> Vec<Queued<T>> {
         self.runs.clear();
-        self.queued.clear();
+        self.runs_of_key.clear();
+        self.deadlines.clear();
+        self.queued = 0;
         let mut all: Vec<Queued<T>> = self.by_key.drain().flat_map(|(_, tasks)| tasks).collect();
         all.sort_by_key(|task| task.id);
         all
     }
 
-    /// `pendingTasks()`: the batch executing first, then every run still
-    /// holding a task, most urgent and oldest first.
+    /// `pendingTasks()`: the batch executing first, then every run, most
+    /// urgent and oldest first.
     pub fn pending(&self, now_ms: u64) -> Vec<PendingTask> {
         let executing = self.executing.iter().map(|run| PendingTask {
             insert_order: run.order,
@@ -337,17 +366,18 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
             source: run.source.clone(),
             age_ms: now_ms.saturating_sub(run.submitted_ms),
             executing: true,
+            execution_ms: now_ms.saturating_sub(run.started_ms),
         });
         let waiting = self
             .runs
             .iter()
-            .filter(|(_, run)| run.ids.iter().any(|id| self.queued.contains_key(id)))
             .map(|((priority, order), run)| PendingTask {
                 insert_order: *order,
                 priority: *priority,
                 source: run.source.clone(),
                 age_ms: now_ms.saturating_sub(run.submitted_ms),
                 executing: false,
+                execution_ms: 0,
             });
         executing.chain(waiting).collect()
     }

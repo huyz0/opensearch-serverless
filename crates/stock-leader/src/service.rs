@@ -39,7 +39,8 @@ pub enum TaskFailure {
 pub struct BatchResult {
     /// The state after the batch; `None` when nothing changed.
     pub state: Option<NextState>,
-    /// One outcome per task, in the batch's order.
+    /// One outcome per task, in the batch's order; a task with none is
+    /// refused, and outcomes past the last task are ignored.
     pub outcomes: Vec<Result<(), TaskFailure>>,
 }
 
@@ -61,29 +62,50 @@ pub trait TaskExecutors<K, T> {
     fn execute(&mut self, key: &K, state: &ClusterState, tasks: &[Queued<T>]) -> BatchResult;
 }
 
+/// A task with its outcome.
+pub type Outcome<T> = (Queued<T>, Result<(), TaskFailure>);
+
 /// What [`ManagerService::run_next`] did.
 #[derive(Debug, PartialEq)]
 pub enum Step<T> {
     /// No task waits, or a publication is in flight.
     Idle,
     /// The batch changed nothing; every task has its outcome.
-    Done(Vec<(Queued<T>, Result<(), TaskFailure>)>),
-    /// Publish this state; the batch's outcomes wait for
-    /// [`ManagerService::published`].
-    Publish(Box<ClusterState>),
+    Done(Vec<Outcome<T>>),
+    /// Publish `state`; the tasks the executor took wait for
+    /// [`ManagerService::published`], and those it refused are told now
+    /// (`notifyFailedTasks`).
+    Publish {
+        /// The state to publish.
+        state: Box<ClusterState>,
+        /// The tasks the executor refused.
+        refused: Vec<(Queued<T>, TaskFailure)>,
+    },
+}
+
+/// A publication's end, for the tasks it carried.
+#[derive(Debug, PartialEq)]
+pub struct Published<K, T> {
+    /// The batching key, whose executor may act on the commit
+    /// (`clusterStatePublished`).
+    pub key: K,
+    /// Each task the executor took, `Ok` once committed, else
+    /// `FailedToCommit`.
+    pub outcomes: Vec<Outcome<T>>,
 }
 
 /// A batch whose state is being published.
 #[derive(Debug)]
-struct InFlight<T> {
+struct InFlight<K, T> {
     version: i64,
-    tasks: Vec<(Queued<T>, Result<(), TaskFailure>)>,
+    key: K,
+    taken: Vec<Queued<T>>,
 }
 
 /// The elected manager's task service.
 pub struct ManagerService<K, T> {
     queue: TaskQueue<K, T>,
-    in_flight: Option<InFlight<T>>,
+    in_flight: Option<InFlight<K, T>>,
     leading: bool,
     new_uuid: Box<dyn FnMut() -> String + Send>,
 }
@@ -162,18 +184,24 @@ impl<K: Hash + Eq + Clone, T> ManagerService<K, T> {
         self.queue.pending(now_ms)
     }
 
-    /// Runs the next batch over `state`, the last committed state, unless
-    /// a publication is in flight. Not leading, the batch fails
-    /// `NotClusterManager` (`onNoLongerClusterManager`).
+    /// When the next queued time-out falls, for the host's timer.
+    pub fn next_deadline_ms(&self) -> Option<u64> {
+        self.queue.next_deadline_ms()
+    }
+
+    /// Runs the next batch at `now_ms` over `state`, the last committed
+    /// state, unless a publication is in flight. Not leading, the batch
+    /// fails `NotClusterManager` (`onNoLongerClusterManager`).
     pub fn run_next(
         &mut self,
         state: &ClusterState,
         executors: &mut dyn TaskExecutors<K, T>,
+        now_ms: u64,
     ) -> Step<T> {
         if self.in_flight.is_some() {
             return Step::Idle;
         }
-        let Some(Batch { key, tasks, .. }) = self.queue.next_batch() else {
+        let Some(Batch { key, tasks, .. }) = self.queue.next_batch(now_ms) else {
             return Step::Idle;
         };
         if !self.leading {
@@ -203,37 +231,54 @@ impl<K: Hash + Eq + Clone, T> ManagerService<K, T> {
             return Step::Done(tasks);
         };
         let patched = self.patch_versions(next);
+        let mut taken = Vec::new();
+        let mut refused = Vec::new();
+        for (task, outcome) in tasks {
+            match outcome {
+                Ok(()) => taken.push(task),
+                Err(failure) => refused.push((task, failure)),
+            }
+        }
         self.in_flight = Some(InFlight {
             version: patched.version,
-            tasks,
+            key,
+            taken,
         });
-        Step::Publish(Box::new(patched))
+        Step::Publish {
+            state: Box::new(patched),
+            refused,
+        }
     }
 
     /// The publication of the state at `version` ended: committed
-    /// (`Ok`), or failed with the reason. Returns the batch's tasks with
-    /// their outcomes; on a failure every task fails `FailedToCommit`.
-    /// A report for another version returns nothing.
+    /// (`Ok`), or failed with the reason (`publishingFailed`, which fails
+    /// only the tasks the executor took). A report for another version
+    /// returns nothing.
     pub fn published(
         &mut self,
         version: i64,
         result: Result<(), String>,
-    ) -> Vec<(Queued<T>, Result<(), TaskFailure>)> {
+    ) -> Option<Published<K, T>> {
         if self.in_flight.as_ref().map(|f| f.version) != Some(version) {
-            return Vec::new();
+            return None;
         }
-        let Some(flight) = self.in_flight.take() else {
-            return Vec::new();
-        };
+        let flight = self.in_flight.take()?;
         self.queue.finished();
-        match result {
-            Ok(()) => flight.tasks,
-            Err(reason) => flight
-                .tasks
-                .into_iter()
-                .map(|(task, _)| (task, Err(TaskFailure::FailedToCommit(reason.clone()))))
-                .collect(),
-        }
+        let outcomes = flight
+            .taken
+            .into_iter()
+            .map(|task| {
+                let outcome = match &result {
+                    Ok(()) => Ok(()),
+                    Err(reason) => Err(TaskFailure::FailedToCommit(reason.clone())),
+                };
+                (task, outcome)
+            })
+            .collect();
+        Some(Published {
+            key: flight.key,
+            outcomes,
+        })
     }
 
     /// `patchVersions`: the state's version moves on by one with a fresh
