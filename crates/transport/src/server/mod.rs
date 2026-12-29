@@ -4,7 +4,8 @@
 //! One accept thread; a reader thread a channel, which reads whole frames
 //! into reserved memory; a fixed pool of workers that run handlers, and a
 //! pool and queue of its own for each lane's actions, so a slow action
-//! cannot hold the workers others need. A full worker queue answers a
+//! cannot hold the workers others need; the transport handshake has such
+//! a lane, so full workers never refuse a new channel. A full worker queue answers a
 //! rejection (429), an unknown action
 //! `ActionNotFoundTransportException`, a frame that cannot be held an error
 //! for its request id, and the channel stays open. A channel that sends no
@@ -220,6 +221,26 @@ impl Handler for Handshake {
     }
 }
 
+/// Adds the transport handshake's own lane, last: a caller's lane that
+/// also serves it is refused at bind as an action in two lanes.
+fn handshake_lane(config: &mut ServerConfig) {
+    // ALLOC: one lane per server, set at start.
+    config.lanes.push(Lane {
+        actions: vec![TRANSPORT_HANDSHAKE_ACTION.to_owned()],
+        workers: HANDSHAKE_WORKERS,
+        queue: HANDSHAKE_QUEUE,
+        header: None,
+    });
+}
+
+/// Workers answering transport handshakes: the answer is a few hundred
+/// bytes, so two keep one slow socket's write from holding the rest.
+const HANDSHAKE_WORKERS: usize = 2;
+
+/// Handshakes that may wait: a peer sends one a connection, and each is
+/// answered in microseconds; the queue's slots are allocated at bind.
+const HANDSHAKE_QUEUE: usize = 64;
+
 /// One unit of work for a worker.
 struct Job {
     frame: HeldFrame,
@@ -252,13 +273,16 @@ impl Server {
     /// The bind's or a thread spawn's failure.
     pub fn bind(
         address: SocketAddr,
-        config: ServerConfig,
+        mut config: ServerConfig,
         budget: MemoryBudget,
         mut handlers: Handlers,
     ) -> io::Result<Self> {
-        // The transport handshake runs on a worker like any request: its
-        // answer may be compressed, and a reader thread's small stack
-        // cannot hold the compressor.
+        // The transport handshake runs on a worker, as its answer may be
+        // compressed and a reader thread's small stack cannot hold the
+        // compressor; on workers of its own, as a Java node answers it on
+        // the channel's own thread, so full shared workers never refuse a
+        // new channel.
+        handshake_lane(&mut config);
         let handshake = TransportHandshakeResponse {
             node: Some(config.node.clone()),
             cluster_name: config.cluster_name.clone(),
@@ -290,6 +314,8 @@ impl Server {
         });
         // ALLOC: one queue the shared workers' and one a lane's, set at start.
         let mut pools = vec![(shared.config.workers, shared.config.queue)];
+        // The handshake's lane is the last.
+        let handshake_pool = shared.config.lanes.len();
         pools.extend(shared.config.lanes.iter().map(|l| (l.workers, l.queue)));
         // ALLOC: one sender a pool, set at start.
         let mut jobs = Vec::with_capacity(pools.len());
@@ -300,6 +326,9 @@ impl Server {
             // ALLOC: one thread name a pool, set at start.
             let name = match pool {
                 0 => "transport-worker".to_owned(),
+                // ALLOC: as above.
+                lane if lane == handshake_pool => "transport-handshake".to_owned(),
+                // ALLOC: as above.
                 lane => format!("transport-lane-{lane}"),
             };
             for _ in 0..workers.max(1) {

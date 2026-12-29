@@ -15,13 +15,14 @@ use std::time::{Duration, Instant};
 
 /// The threads a member runs, by the 15 bytes Linux keeps of a name: the
 /// main thread, the follower's, the data plane's (which, with no object
-/// store, opens nothing), and the transport server's, its write lane's
-/// among them.
-const THREADS: [&str; 6] = [
+/// store, opens nothing), and the transport server's, its write lane's and
+/// handshake's among them.
+const THREADS: [&str; 7] = [
     "oss-node",
     "stock-coordinat",
     "stock-data-plan",
     "transport-accep",
+    "transport-hands",
     "transport-lane-",
     "transport-worke",
 ];

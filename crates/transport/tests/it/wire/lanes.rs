@@ -62,6 +62,55 @@ fn a_full_lane_refuses_its_actions_and_the_shared_workers_still_serve() {
     assert!(eventually(|| server.in_flight() == 0));
 }
 
+// A Java peer's handshake runs on its network thread (`ThreadPool.Names.SAME`):
+// held workers never refuse a new channel.
+#[test]
+fn a_new_channel_is_handshaken_while_the_shared_workers_are_full() {
+    let budget = budget();
+    let barrier = Arc::new(Barrier::new(2));
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut config = config();
+    config.workers = 1;
+    config.queue = 1;
+    config.lanes = vec![Lane {
+        actions: vec!["test:echo".to_owned()],
+        workers: 1,
+        queue: 1,
+        header: None,
+    }];
+    let server = serve(
+        config,
+        &budget,
+        handlers(vec![(
+            "test:hold",
+            Arc::new(Hold(Arc::clone(&barrier), Arc::clone(&started))),
+        )]),
+    );
+    let (client, peer) = one_warm_socket(&server, &budget);
+    let spawn = || {
+        let client = Arc::clone(&client);
+        let peer = peer.clone();
+        thread::spawn(move || {
+            client
+                .call(&peer, call("test:hold", false, 10_000), |_| Ok(()))
+                .map(|_| ())
+        })
+    };
+    let running = spawn();
+    assert!(eventually(|| started.load(Ordering::SeqCst) == 1));
+    let queued = spawn();
+    assert!(eventually(|| server.in_flight() == 2));
+    // The shared workers are full: a second client still opens and
+    // handshakes a socket of its own, and its call is served by its lane.
+    let fresh = Client::new(Default::default(), budget.clone());
+    assert_eq!(echo(&fresh, &peer, b"hi", false).unwrap(), b"hi");
+    barrier.wait();
+    running.join().unwrap().unwrap();
+    barrier.wait();
+    queued.join().unwrap().unwrap();
+    assert!(eventually(|| server.in_flight() == 0));
+}
+
 #[test]
 fn an_action_in_two_lanes_or_an_empty_lane_is_refused_at_bind() {
     let budget = budget();
@@ -75,7 +124,17 @@ fn an_action_in_two_lanes_or_an_empty_lane_is_refused_at_bind() {
         header: Some(("lane".to_owned(), "bulk".to_owned())),
         ..lane(1)
     };
-    for lanes in [vec![lane(1), lane(1)], vec![lane(0)], vec![bulk(), bulk()]] {
+    // The transport handshake has a lane of its own already.
+    let handshake = || Lane {
+        actions: vec![oss_transport::handshake::TRANSPORT_HANDSHAKE_ACTION.to_owned()],
+        ..lane(1)
+    };
+    for lanes in [
+        vec![lane(1), lane(1)],
+        vec![lane(0)],
+        vec![bulk(), bulk()],
+        vec![handshake()],
+    ] {
         let mut config = config();
         config.lanes = lanes;
         let bound = oss_transport::server::Server::bind(
