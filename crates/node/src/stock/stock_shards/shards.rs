@@ -476,7 +476,7 @@ impl Engine for StockShards {
             let mut held = lock(&slot);
             (held.with(|s| s.shard().live_docs()).flatten(), held.bytes())
         };
-        let mut stats = CommonStats::default();
+        let mut stats = CommonStats::for_flags(flags);
         if flags.has(Flag::Docs) {
             stats.docs = docs.and_then(|count| {
                 Some(DocsStats {

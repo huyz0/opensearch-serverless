@@ -2,6 +2,7 @@
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
 mod peers;
+mod primary_broadcast;
 mod primary_group;
 mod primary_source;
 mod primary_writes;
@@ -96,6 +97,8 @@ pub(crate) fn add_with_shard_actions(
     add_handlers(handlers, stock);
 }
 
+#[cfg(test)]
+mod primary_broadcast_tests;
 #[cfg(test)]
 mod primary_source_tests;
 #[cfg(test)]
