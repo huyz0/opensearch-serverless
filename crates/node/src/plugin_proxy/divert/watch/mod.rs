@@ -163,9 +163,11 @@ impl Watch {
         let mut owning = self.owning.lock().unwrap_or_else(PoisonError::into_inner);
         let live = Self::candidates(leases, now_millis);
         let mine = owner(ShardKey::new(OWNER_KEY, 0), live.iter().copied()) == Some(&self.node);
-        let owns = mine && !period.is_zero() && self.upstream.origin().is_some();
-        self.counters.owning.store(owns, Ordering::Relaxed);
-        let Some(origin) = self.upstream.origin().filter(|_| mine && !period.is_zero()) else {
+        let origin = self.upstream.origin().filter(|_| mine && !period.is_zero());
+        self.counters
+            .owning
+            .store(origin.is_some(), Ordering::Relaxed);
+        let Some(origin) = origin else {
             // A node that stops owning forgets what it settled: a later
             // owner settles every name again.
             *owning = None;
@@ -184,6 +186,7 @@ impl Watch {
             match self.read() {
                 Ok(known) => state.known = Some(known),
                 Err(why) => {
+                    bump(&self.counters.failed);
                     oss_obs::warn!("the unlisted health register could not be read", why = &why);
                     return;
                 }
@@ -261,9 +264,9 @@ impl Watch {
             changed_millis: now_millis,
             ..next
         };
+        bump(&self.counters.register_writes);
         match self.write(&next, state.known.as_ref().map_or(0, |(_, g)| *g)) {
             Ok(generation) => {
-                bump(&self.counters.register_writes);
                 state.known = Some((Some(next.clone()), generation));
                 let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
                 shown.at = Some(Instant::now());
@@ -331,9 +334,12 @@ impl Watch {
     }
 
     /// The `serverless_unlisted` object of `_nodes/stats`, or `None` when no
-    /// upstream is set.
+    /// upstream is set or the check is off.
     pub(crate) fn stats(&self) -> Option<String> {
         self.upstream.origin()?;
+        if self.upstream.health_check().is_zero() {
+            return None;
+        }
         Some(self.counters.json())
     }
 

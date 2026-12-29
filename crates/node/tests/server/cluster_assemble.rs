@@ -258,6 +258,19 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         serde_json::from_str(&call(&warned, "GET", "/_nodes/_local/stats", None).text())
             .expect("json");
     assert_eq!(stats["nodes"]["n1"]["serverless_unlisted"]["checks"], 3);
+    let picked = call(
+        &warned,
+        "GET",
+        "/_nodes/_local/stats/serverless_unlisted",
+        None,
+    )
+    .text();
+    assert!(picked.contains("\"serverless_unlisted\""), "{picked}");
+    let other = call(&warned, "GET", "/_nodes/_local/stats/os", None).text();
+    assert!(
+        !other.contains("serverless_unlisted"),
+        "another metric: {other}"
+    );
     let plain = call(&healthy, "GET", "/_nodes/_local/stats", None).text();
     assert!(
         !plain.contains("serverless_unlisted"),

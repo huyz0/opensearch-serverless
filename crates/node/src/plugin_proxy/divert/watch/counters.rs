@@ -12,17 +12,20 @@ pub(crate) struct Counters {
     pub owning: AtomicBool,
     /// Checks started.
     pub checks: AtomicU64,
-    /// Checks that could not finish.
+    /// Checks that could not finish: the register, the stock cluster or a
+    /// record could not be read.
     pub failed: AtomicU64,
     /// Requests sent to the stock cluster.
     pub stock_requests: AtomicU64,
-    /// Catalog and release-record reads checks made.
+    /// Catalog and release-record reads made by checks that finished.
     pub record_reads: AtomicU64,
-    /// Reads of the health register, by the check and by health.
+    /// Reads of the health register: by the check, and by `_cluster/health`
+    /// on any node.
     pub register_reads: AtomicU64,
-    /// Writes of the health register.
+    /// Writes of the health register tried, a refused conditional one too.
     pub register_writes: AtomicU64,
-    /// When the last check started, on this node's clock; 0 before one.
+    /// When the last check started, in epoch milliseconds on this node's
+    /// wall clock; 0 before one.
     pub last_check_millis: AtomicI64,
 }
 
