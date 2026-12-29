@@ -99,10 +99,20 @@ fn halves(stream: TcpStream, config: &super::ServerConfig) -> std::io::Result<Ha
 /// no handshake timeout: a peer that never finishes it holds a thread.
 const HANDSHAKE_WITHOUT_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn serve_channel(stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
-    let config = &shared.config;
+/// Sets an accepted channel's socket up: no Nagle, so an answer goes out
+/// as soon as it is written (with Nagle on, the last part-filled segment of
+/// an answer larger than one segment, or the next answer on the channel,
+/// waits for the peer's delayed ACK, about 40 ms on Linux), and the write
+/// and handshake timeouts.
+fn tune(stream: &TcpStream, config: &super::ServerConfig) {
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(config.write_timeout));
     let _ = stream.set_read_timeout(bound(config.handshake_timeout));
+}
+
+fn serve_channel(stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
+    let config = &shared.config;
+    tune(&stream, config);
     let Ok(Halves {
         read: mut reader,
         write,
@@ -255,3 +265,7 @@ fn precheck(header: &FixedHeader) -> Result<(), RemoteException> {
     );
     Err(RemoteException::status(&message, "BAD_REQUEST"))
 }
+
+#[cfg(test)]
+#[path = "inbound_tests.rs"]
+mod tests;
