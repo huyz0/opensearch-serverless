@@ -234,3 +234,70 @@ impl IdsResponse {
         Ok(Self::Page(docs))
     }
 }
+
+/// `internal:serverless/migrate/nudge`: tells the node a migration's record
+/// names that its record changed (a cancel or a signal written from another
+/// node), so the run reads it now rather than at its next checkpoint.
+pub const NUDGE_ACTION: &str = "internal:serverless/migrate/nudge";
+
+/// The ask: the migration's id.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NudgeRequest {
+    /// The parent task.
+    pub parent: TaskId,
+    /// The migration's id.
+    pub id: String,
+}
+
+impl NudgeRequest {
+    /// Writes the request.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        self.parent.write(out)?;
+        out.string(&self.id)
+    }
+
+    /// Reads the request.
+    ///
+    /// # Errors
+    ///
+    /// As the reads it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        const WHAT: &str = "a migration nudge";
+        let parent = TaskId::read(input)?;
+        let id = input.string(WHAT)?;
+        Ok(Self { parent, id })
+    }
+}
+
+/// The answer: whether the migration runs on the node told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NudgeResponse {
+    /// The run is here and will read its record.
+    pub running: bool,
+}
+
+impl NudgeResponse {
+    /// Writes the answer.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        out.bool(self.running)
+    }
+
+    /// Reads the answer.
+    ///
+    /// # Errors
+    ///
+    /// As the reads it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        Ok(Self {
+            running: input.bool("a migration nudge answer")?,
+        })
+    }
+}

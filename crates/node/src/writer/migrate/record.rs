@@ -91,6 +91,11 @@ pub struct Record {
     /// begins: a resume refuses a run its target sealed (it passed its
     /// cutover) or a later run replaced.
     pub seal: Option<u64>,
+    /// A `_cancel` arrived, on any node: the run stops at its next read of
+    /// the record, or one with no live run is moved to `cancelled`.
+    pub cancel_requested: bool,
+    /// The signals that arrived, on any node, oldest first.
+    pub signals: Vec<String>,
 }
 
 impl Record {
@@ -130,6 +135,19 @@ impl Record {
         }
         if let Some(seal) = self.seal {
             out.push_str(&format!(",\"seal_generation\":{seal}"));
+        }
+        if self.cancel_requested {
+            out.push_str(",\"cancel_requested\":true");
+        }
+        if !self.signals.is_empty() {
+            out.push_str(",\"signals\":[");
+            for (n, signal) in self.signals.iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                write_str(&mut out, signal);
+            }
+            out.push(']');
         }
         out.push_str(&format!(
             ",\"copied\":{},\"tail\":{},\"started_millis\":{}}}",
@@ -176,6 +194,19 @@ impl Record {
             node: text_of("node"),
             ephemeral: text_of("node_ephemeral_id"),
             seal: number("seal_generation"),
+            cancel_requested: matches!(doc.get("cancel_requested"), Some(Json::Bool(true))),
+            signals: match doc.get("signals") {
+                Some(Json::Arr(items)) => items
+                    .iter()
+                    .filter_map(|item| match item {
+                        // ALLOC: one name a signal, bounded by MAX_RECORD_BYTES.
+                        Json::Str(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                // ALLOC: empty, allocates nothing.
+                _ => Vec::new(),
+            },
         })
     }
 }

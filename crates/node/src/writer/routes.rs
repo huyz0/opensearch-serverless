@@ -137,6 +137,17 @@ pub trait Routes: Send + Sync {
         Err("the shard is held by another node".to_owned())
     }
 
+    /// Tells node `node` that the record of migration `id` changed, so its
+    /// run reads it now: whether the run is there. A route with no
+    /// transport tells no one.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached.
+    fn nudge_remote(&self, _node: &str, _id: &str) -> Result<bool, String> {
+        Err("no transport to tell another node".to_owned())
+    }
+
     /// Asks node `node` to prepare `shard` of the index named and of the
     /// uuid given, held here at `term` with its commit at `generation`,
     /// before it is handed over, naming the `readers` this node counts as

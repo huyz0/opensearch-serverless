@@ -1705,6 +1705,7 @@ src/writer/memory_tests.rs	new		tests of the writer_shards charge, refusals and 
 src/writer/opener/open_held.rs	new		opening a shard once its head is held: hand-over, restore or takeover, with the commit bytes to reserve
 src/writer/merging_tests.rs	new		tests of the node merge gate and merge settings
 src/writer/migrate/mod.rs	new		online index migration (ADR 0220), no Java counterpart: the Java shell has none and stock needs a plugin (AOSC)
+src/writer/migrate/nudge.rs	new		the in-memory seats through which another node tells a running migration its record changed (ADR 0220); no Java counterpart
 src/writer/migrate/settings.rs	new		the persisted serverless.migration.* settings of ADR 0220
 src/writer/migrate/subset.rs	new		the restricted subset query a migration copies, decided on one document as the index decides it; no Java counterpart
 src/writer/migrate/subset_tests.rs	new		tests of the subset query matcher

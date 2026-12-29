@@ -201,6 +201,10 @@ impl MigrationService {
             // until its run writes its own, so a refused resume is refused
             // again.
             seal: resume.as_ref().and_then(|(was, _)| was.seal),
+            // A resume is a new run: an earlier cancel or signal was the
+            // last run's, and its fence waits for a signal of its own.
+            cancel_requested: false,
+            signals: Vec::new(),
         };
         // The record is this run's first, by a conditional write, so two
         // starts, or two resumes, never both move the seal.
