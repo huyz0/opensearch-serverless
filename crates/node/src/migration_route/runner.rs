@@ -41,6 +41,8 @@ pub(super) struct Control {
     pub target_uuid: String,
     /// The signal the run waits for, if any.
     pub signal: Option<String>,
+    /// Its tenant, whose runs a free slot is shared out by.
+    pub tenant: String,
     /// `_cancel` arrived.
     pub cancel: AtomicBool,
     /// The run's signal arrived.
@@ -48,12 +50,18 @@ pub(super) struct Control {
 }
 
 impl Control {
-    /// A control for a run of `source_uuid` into `target_uuid`.
-    pub(super) fn new(source_uuid: &str, target_uuid: &str, signal: Option<&str>) -> Self {
+    /// A control for a run of `tenant` from `source_uuid` into
+    /// `target_uuid`.
+    pub(super) fn new(
+        (source_uuid, target_uuid): (&str, &str),
+        signal: Option<&str>,
+        tenant: &str,
+    ) -> Self {
         Self {
             source_uuid: source_uuid.to_owned(),
             target_uuid: target_uuid.to_owned(),
             signal: signal.map(str::to_owned),
+            tenant: tenant.to_owned(),
             cancel: AtomicBool::new(false),
             signalled: AtomicBool::new(false),
         }
@@ -86,6 +94,8 @@ pub(super) type Running = Arc<Mutex<HashMap<String, Arc<Control>>>>;
 pub(super) struct Leave {
     pub running: Running,
     pub id: String,
+    /// Woken once the slot is free, so a queued start takes it.
+    pub soon: Arc<super::adopt::Soon>,
 }
 
 impl Drop for Leave {
@@ -94,6 +104,7 @@ impl Drop for Leave {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
+        self.soon.wake();
     }
 }
 

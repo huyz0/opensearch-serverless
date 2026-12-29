@@ -96,7 +96,7 @@ fn processes(members: &[NodeLease]) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// Whether `members` holds the process `(node, ephemeral)`.
-fn is_live(members: &[NodeLease], node: &str, ephemeral: &str) -> bool {
+pub(super) fn is_live(members: &[NodeLease], node: &str, ephemeral: &str) -> bool {
     processes(members).any(|p| p == (node, ephemeral))
 }
 
@@ -154,13 +154,15 @@ fn adopter(service: &Weak<MigrationService>, told: &Receiver<()>) {
     let mut left = Left::Nothing;
     loop {
         let now = Instant::now();
-        let soon = service
-            .upgrade()
-            .and_then(|s| s.soon.next(crate::writer::now_millis()));
+        let (soon, queue) = service.upgrade().map_or((None, None), |s| {
+            let at = crate::writer::now_millis();
+            (s.soon.next(at), s.queue.next(at))
+        });
         let wait = [
             Some(LIVENESS),
             retry.map(|(at, _)| at.saturating_duration_since(now)),
             soon,
+            queue,
         ]
         .into_iter()
         .flatten()
@@ -174,6 +176,7 @@ fn adopter(service: &Weak<MigrationService>, told: &Receiver<()>) {
             return;
         };
         let members = service.soon.members.swap(false, Ordering::AcqRel);
+        service.drain();
         for (id, tries) in service.soon.take_due(crate::writer::now_millis()) {
             service.resume_due(&id, tries);
         }
@@ -314,7 +317,8 @@ impl MigrationService {
             && is_live(live, node, ephemeral)
             && !(here(node, ephemeral)
                 && !self.running().contains_key(&entry.id)
-                && !self.soon.holds(&entry.id))
+                && !self.soon.holds(&entry.id)
+                && !self.queue.holds(&entry.id))
         {
             return Ok(());
         }
@@ -351,7 +355,8 @@ impl MigrationService {
         if let (Some(node), Some(ephemeral)) = (&record.node, &record.ephemeral) {
             let ours = here(node, ephemeral);
             if (is_live(live, node, ephemeral) && !ours)
-                || (ours && self.running().contains_key(&record.id))
+                || (ours
+                    && (self.running().contains_key(&record.id) || self.queue.holds(&record.id)))
             {
                 return Ok(());
             }
@@ -366,6 +371,11 @@ impl MigrationService {
             let why = "cancelled while its node was gone";
             super::ended::end(&*self.store, buckets, record, at, (Phase::Cancelled, why));
             return Ok(());
+        }
+        if record.seal.is_none() && record.queued && record.phase == Phase::Copying {
+            // Queued, so it copied nothing and moved no seal: it waits again
+            // on its source's writer.
+            return self.dispatch(&record);
         }
         if record.seal.is_none() {
             let why = "its node stopped before it copied anything: start a new migration instead";

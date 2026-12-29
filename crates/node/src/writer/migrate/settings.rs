@@ -23,7 +23,7 @@ pub const MAX_RUNNING: LongSetting = LongSetting::new(
     1,
     64,
     Scope::Node,
-    "How many migrations one node runs at once; a further start is refused with a 429.",
+    "How many migrations one node runs at once; a further start waits in the node's queue (serverless.migration.max_queued), or is refused with a 429 when that is full or 0.",
 )
 .dynamic();
 
@@ -159,6 +159,30 @@ pub const RETRY_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.migration.max_queued`: starts one node keeps waiting for a
+/// free slot once `max_running` run.
+pub const MAX_QUEUED: LongSetting = LongSetting::new(
+    "serverless.migration.max_queued",
+    1_000,
+    0,
+    100_000,
+    Scope::Node,
+    "How many migration starts one node keeps waiting for a free slot once max_running run, started fairly across tenants; past it, or at 0, a start is refused with a 429.",
+)
+.dynamic();
+
+/// `serverless.migration.max_queued_per_tenant`: starts of one tenant one
+/// node keeps waiting.
+pub const MAX_QUEUED_PER_TENANT: LongSetting = LongSetting::new(
+    "serverless.migration.max_queued_per_tenant",
+    100,
+    1,
+    100_000,
+    Scope::Node,
+    "How many migration starts of one tenant (its source's bucket group, else the source index) one node keeps waiting; past it that tenant's start is refused with a 429, so one tenant cannot fill the queue.",
+)
+.dynamic();
+
 /// Every migration setting, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     MAX_SHARDS_PER_NODE.setting(),
@@ -174,6 +198,8 @@ pub static SETTINGS: &[&Setting] = &[
     GUARD_MILLIS.setting(),
     MAX_ATTEMPTS.setting(),
     RETRY_MILLIS.setting(),
+    MAX_QUEUED.setting(),
+    MAX_QUEUED_PER_TENANT.setting(),
 ];
 
 #[cfg(test)]
@@ -182,14 +208,15 @@ mod tests {
 
     #[test]
     fn every_setting_is_dynamic_and_named_under_migration() {
-        assert_eq!(SETTINGS.len(), 13);
+        assert_eq!(SETTINGS.len(), 15);
         for s in SETTINGS {
             assert!(s.key.starts_with("serverless.migration."), "{}", s.key);
             assert!(s.dynamic, "{} is not dynamic", s.key);
             assert!(
                 s.check("0").is_err()
                     || s.key.ends_with("converge_ops")
-                    || s.key.ends_with("max_attempts"),
+                    || s.key.ends_with("max_attempts")
+                    || s.key.ends_with("max_queued"),
                 "{} takes 0",
                 s.key
             );

@@ -1733,6 +1733,10 @@ src/migration_route/adopt_soon.rs	new		failed migrations a node resumes on its o
 src/migration_route/adopt_take.rs	new		the resuming node's side of a migration takeover: open the source, resume, or fail it for good; no Java counterpart
 src/migration_route/launch.rs	new		the reservation, record, seal and thread of a started or resumed migration, and the resume's checks; no Java equivalent
 src/migration_route/runner.rs	new		a started migration's thread: its record's phases and the alias cutover
+src/migration_route/queue.rs	new		the starts a node keeps waiting past its running limit, shared fairly across tenants (ADR 0220 item 16); no Java counterpart
+src/migration_route/queue_tests.rs	new		the unit tests of the migration queue's fairness, bounds and stall
+src/migration_route/enqueue.rs	new		reserving a migration's slot or its queue place, and recording a queued start (ADR 0220 item 16); no Java counterpart
+src/migration_route/dequeue.rs	new		starting queued migrations as slots free, queueing again one whose node is gone, and dropping one cancelled elsewhere; no Java counterpart
 src/alias_route/cutover.rs	new		a migration's alias cutover, one compare-and-swap an alias; no Java counterpart
 src/writer/migrate/divert.rs	new		sends the writes a migration's source guard claimed to its target; no Java counterpart
 src/search_shard_action/convert_sort.rs	new		a stock shard search's sort keys as the body's sort, and the search source sorted by them

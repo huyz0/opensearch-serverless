@@ -22,7 +22,7 @@ fn settings(node: &Node, body: &str) {
 
 /// The record of `id` once `done` holds for it, within 180 s: a resumed
 /// run copies again, one document a bulk.
-fn wait_until(
+pub(super) fn wait_until(
     node: &Node,
     id: &str,
     done: impl Fn(&serde_json::Value) -> bool,
@@ -224,7 +224,7 @@ fn a_cancel_asked_before_a_passing_failure_is_honoured() {
 
 /// Of `ids`, the first whose registry bucket `owner` takes over when the
 /// members are n1 and n2.
-fn owned_by<'a>(ids: &[&'a str], owner: &str) -> &'a str {
+pub(super) fn owned_by<'a>(ids: &[&'a str], owner: &str) -> &'a str {
     let lease = |node: &str| {
         let mut l = oss_format::NodeLease::new(node, "p", "127.0.0.1:9300", 0);
         l.set_roles(["ingest".to_owned()]);

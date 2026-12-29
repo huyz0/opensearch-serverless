@@ -66,7 +66,7 @@ impl Soon {
     }
 
     /// Wakes the adopter; a wake already sent covers this one.
-    pub(super) fn wake(&self) {
+    pub(in crate::index_assemble::migration_route) fn wake(&self) {
         if let Some(tell) = self.tell.get() {
             let _ = tell.try_send(());
         }

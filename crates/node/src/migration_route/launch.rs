@@ -15,13 +15,14 @@ use oss_rest::{JSON, Request, Response, RestError};
 use super::runner::{self, Control, Job, Leave, Tuning};
 use super::start::{self, Start};
 use super::{MigrationService, exists, refuse, unavailable};
+
+pub(super) use super::enqueue::queue_bounds;
 use crate::writer::migrate::bucket;
 use crate::writer::migrate::record::{self, Phase, Record};
 use crate::writer::migrate::seal;
-use crate::writer::migrate::settings::MAX_RUNNING;
 
 /// The start body a record was started with.
-fn body_of(record: &Record) -> Vec<u8> {
+pub(super) fn body_of(record: &Record) -> Vec<u8> {
     // ALLOC: one body, bounded by the record's bound.
     let mut members = vec![
         ("source".to_owned(), Json::Str(record.source.clone())),
@@ -107,7 +108,8 @@ impl MigrationService {
                 record.source
             )));
         }
-        self.launch(&id, checked, Some((record, at)), how)
+        self.launch(&id, checked, Prior::Resumed(record, at), how)
+            .map(|_| ())
     }
 
     /// Why migration `id`, as `record` holds it, cannot be resumed here: a
@@ -117,6 +119,12 @@ impl MigrationService {
     /// refused by the seal the resume moves on, and its record writes by
     /// the record's compare-and-swap.
     fn not_resumable(&self, id: &str, record: &Record) -> Option<String> {
+        if record.queued && record.phase == Phase::Copying {
+            // ALLOC: error path; one message.
+            return Some(format!(
+                "migration [{id}] is queued: it starts when a slot frees, or cancel it"
+            ));
+        }
         match record.phase {
             Phase::Failed | Phase::Cancelled => return None,
             // ALLOC: error path; one message.
@@ -149,77 +157,171 @@ impl MigrationService {
     }
 
     /// Reserves, records, seals and runs `checked` as migration `id`: a
-    /// new one, or a resume of `resume`, the record and its generation.
+    /// new one, a queued one taking the slot reserved for it, or a resume
+    /// of a record. A new one past the running limit is queued instead,
+    /// while the queue has room.
     pub(super) fn launch(
         &self,
         id: &str,
         checked: Start,
-        resume: Option<(Record, u64)>,
+        prior: Prior,
         how: Resume,
-    ) -> Result<(), RestError> {
-        self.cluster.read().map_err(unavailable)?;
-        let values = self.cluster.live().current();
-        let max = MAX_RUNNING.get(&*values).unwrap_or(MAX_RUNNING.default());
-        let control = Arc::new(Control::new(
-            &checked.source.uuid,
-            &checked.target_info.uuid,
-            checked.wait_for_signal.as_deref(),
-        ));
-        {
-            // Reserved before the record is written, so two starts racing on
-            // one index (as source or target) cannot both run.
-            let mut running = self.running();
-            if i64::try_from(running.len()).unwrap_or(i64::MAX) >= max {
-                return Err(refuse(
-                    429,
-                    "rejected_execution_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "{max} migrations already run on this node ({})",
-                        MAX_RUNNING.key()
-                    ),
-                ));
+    ) -> Result<Launched, RestError> {
+        let values = match &prior {
+            // The queue's drain read the settings for this start.
+            Prior::Dequeued(..) => self.cluster.live().current(),
+            _ => {
+                self.cluster.read().map_err(unavailable)?;
+                self.cluster.live().current()
             }
-            if let Some(other) = running.iter().find(|(_, c)| c.overlaps(&control)) {
-                return Err(refuse(
-                    409,
-                    "illegal_state_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "migration [{}] already reads or writes one of these indices",
-                        other.0
-                    ),
+        };
+        let control = match &prior {
+            Prior::Dequeued(_, _, control) => Arc::clone(control),
+            _ => {
+                let tenant = self
+                    .role
+                    .group_of(&checked.source.name)
+                    .unwrap_or_else(|| checked.source.name.clone());
+                let control = Arc::new(Control::new(
+                    (&checked.source.uuid, &checked.target_info.uuid),
+                    checked.wait_for_signal.as_deref(),
+                    &tenant,
                 ));
+                if self.reserve(id, &control, &prior, &*values)? {
+                    return self.enqueue(id, checked, control);
+                }
+                control
             }
-            running.insert(id.to_owned(), Arc::clone(&control));
-        }
+        };
         let leave = Leave {
             running: Arc::clone(&self.running),
             id: id.to_owned(),
+            soon: Arc::clone(&self.soon),
         };
+        let resumed = matches!(prior, Prior::Resumed(..));
         // Counted once the start is reserved, so a start refused for the
         // running limit or an overlap opens no target shard. A resume's
         // target holds what its earlier run copied.
-        if resume.is_none() {
-            match start::target_held(&self.role, &checked.target_info) {
-                Ok(0) => {}
-                Ok(held) => {
-                    return Err(RestError::illegal_argument(format!(
-                        "target [{}] is not empty, it holds {held} documents: a migration copies \
-                         into an empty index; delete and create it again, or name another",
-                        checked.target
-                    )));
-                }
-                Err(e) => return Err(unavailable(e)),
-            }
+        if !resumed {
+            self.empty_target(&checked)?;
         }
-        let record = Record {
+        let was = match &prior {
+            Prior::New => None,
+            Prior::Dequeued(was, ..) | Prior::Resumed(was, _) => Some(was),
+        };
+        let mut record = self.record_of(id, &checked, was);
+        // A queued start keeps its start and its asks.
+        if let Prior::Dequeued(was, ..) = &prior {
+            record.started_millis = was.started_millis;
+            record.signals.clone_from(&was.signals);
+        }
+        record.attempts = match (&prior, how) {
+            (Prior::Resumed(was, _), Resume::Retry) => was.attempts.saturating_add(1),
+            (Prior::Resumed(was, _), Resume::TakeOver) => was.attempts,
+            _ => 0,
+        };
+        let buckets = self.bucket_count()?;
+        // The run is registered in its bucket before its record exists, so
+        // a node walking the buckets never misses a run that has one. A
+        // queued start's entry is this run's already.
+        if !matches!(prior, Prior::Dequeued(..)) {
+            let entry = super::ended::entry_of(&record);
+            // A resume's entry is made this run's.
+            bucket::put(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
+        }
+        // The record is this run's first, by a conditional write, so two
+        // starts, or two resumes, never both move the seal.
+        let written = match &prior {
+            Prior::New => record::create(&*self.store, &self.base, &record),
+            Prior::Dequeued(_, at, _) | Prior::Resumed(_, at) => {
+                record::swap(&*self.store, &self.base, *at, &record)
+            }
+        };
+        let Some(generation) = written.map_err(unavailable)? else {
+            return Err(match prior {
+                Prior::New => {
+                    // The entry put above names this start; the record
+                    // names the run that won it.
+                    super::ended::restore_entry(&*self.store, (&self.base, buckets), id);
+                    exists(id)
+                }
+                // A signal, or an older build's rewrite, moved it: the
+                // queue tries it again from a fresh read.
+                Prior::Dequeued(..) => {
+                    unavailable(format!("migration [{id}] was changed while it was queued"))
+                }
+                Prior::Resumed(..) => {
+                    super::ended::restore_entry(&*self.store, (&self.base, buckets), id);
+                    refuse(
+                        409,
+                        "illegal_state_exception",
+                        // ALLOC: error path; one message.
+                        format!("migration [{id}] was changed while it was resumed"),
+                    )
+                }
+            });
+        };
+        let seal = self.seal(
+            id,
+            &checked,
+            &prior,
+            how,
+            (record.clone(), generation),
+            buckets,
+        )?;
+        let job = Job {
+            role: Arc::clone(&self.role),
+            aliases: Arc::clone(&self.aliases),
+            store: Arc::clone(&self.store),
+            base: self.base.clone(),
+            node: self.node.clone(),
+            ephemeral: self.ephemeral.clone(),
+            source: checked.source,
+            target: checked.target_info,
+            matching: checked.matching,
+            subset: checked.subset,
+            kinds: checked.kinds,
+            record: record.clone(),
+            generation,
+            seal,
+            resumed,
+            buckets,
+            control,
+            copies: Arc::clone(&self.copies),
+            soon: Arc::clone(&self.soon),
+        };
+        let tuning = Tuning::of(&*values);
+        let spawned = std::thread::Builder::new()
+            .name("oss-migration".to_owned())
+            .spawn(move || {
+                let _leave = leave;
+                runner::run(&job, &tuning);
+            });
+        if let Err(e) = spawned {
+            // The closure, and with it the reservation, was dropped.
+            let why = e.to_string();
+            super::ended::never_ran(
+                &*self.store,
+                (&self.base, buckets),
+                record,
+                generation,
+                &why,
+            );
+            return Err(unavailable(e));
+        }
+        Ok(Launched::Running)
+    }
+
+    /// The record a run of `checked` as migration `id` starts with, here;
+    /// a resume keeps `was`'s generation until its run writes its own.
+    pub(super) fn record_of(&self, id: &str, checked: &Start, was: Option<&Record>) -> Record {
+        Record {
             id: id.to_owned(),
             source: checked.source.name.clone(),
             source_uuid: checked.source.uuid.clone(),
-            target: checked.target,
-            query: checked.query,
-            wait_for_signal: checked.wait_for_signal,
+            target: checked.target.clone(),
+            query: checked.query.clone(),
+            wait_for_signal: checked.wait_for_signal.clone(),
             phase: Phase::Copying,
             reason: None,
             copied: 0,
@@ -232,68 +334,41 @@ impl MigrationService {
             // A resume keeps the generation it was refused or ran under
             // until its run writes its own, so a refused resume is refused
             // again.
-            seal: resume.as_ref().and_then(|(was, _)| was.seal),
+            seal: was.and_then(|w| w.seal),
             // A resume is a new run: an earlier cancel or signal was the
             // last run's, and its fence waits for a signal of its own.
             cancel_requested: false,
             signals: Vec::new(),
-            // A retry is an attempt, a takeover goes on with the count, and
-            // a resume asked for starts it again.
-            attempts: match (&resume, how) {
-                (Some((was, _)), Resume::Retry) => was.attempts.saturating_add(1),
-                (Some((was, _)), Resume::TakeOver) => was.attempts,
-                _ => 0,
-            },
+            attempts: 0,
             retry_at_millis: None,
-        };
-        // The run is registered in its bucket before its record exists, so
-        // a node walking the buckets never misses a run that has one.
-        let buckets = self.bucket_count()?;
-        let entry = bucket::Entry {
-            id: id.to_owned(),
-            kind: bucket::Kind::Migration,
-            source: record.source.clone(),
-            target: record.target.clone(),
-            state: bucket::State::Active,
-            started_millis: record.started_millis,
-            runner: Some((self.node.clone(), self.ephemeral.clone())),
-        };
-        // A resume's entry is made this run's.
-        bucket::put(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
-        // The record is this run's first, by a conditional write, so two
-        // starts, or two resumes, never both move the seal.
-        let written = match &resume {
-            None => record::create(&*self.store, &self.base, &record),
-            Some((_, at)) => record::swap(&*self.store, &self.base, *at, &record),
-        };
-        let Some(generation) = written.map_err(unavailable)? else {
-            // The entry put above names this start; the record names the
-            // run that won it.
-            super::ended::restore_entry(&*self.store, (&self.base, buckets), id);
-            return Err(match resume {
-                None => exists(id),
-                Some(_) => refuse(
-                    409,
-                    "illegal_state_exception",
-                    // ALLOC: error path; one message.
-                    format!("migration [{id}] was changed while it was resumed"),
-                ),
-            });
-        };
-        // Once the record is this run's, every earlier run into the target
-        // is sealed, so one this replaces writes no more into it. A resume
-        // also refuses a run that reached its cutover or was replaced.
+            queued: false,
+        }
+    }
+
+    /// Moves the target's seal for the run whose record is now `written`:
+    /// on, sealing every earlier run into the target, for a start; from
+    /// its last generation for a resume, which refuses a run that reached
+    /// its cutover or was replaced. A refusal ends the record.
+    fn seal(
+        &self,
+        id: &str,
+        checked: &Start,
+        prior: &Prior,
+        how: Resume,
+        (record, generation): (Record, u64),
+        buckets: u32,
+    ) -> Result<u64, RestError> {
         let uuid = &checked.target_info.uuid;
-        let sealed = match &resume {
-            None => seal::begin(&*self.store, &self.base, uuid).map(Ok),
-            Some((was, _)) => match was.seal {
+        let sealed = match prior {
+            Prior::New | Prior::Dequeued(..) => seal::begin(&*self.store, &self.base, uuid).map(Ok),
+            Prior::Resumed(was, _) => match was.seal {
                 Some(was) => seal::resume(&*self.store, &self.base, uuid, was),
                 // Refused before the record moved, in `resume`.
                 None => Ok(Err("its run never named its seal generation".to_owned())),
             },
         };
-        let seal = match sealed {
-            Ok(Ok(seal)) => seal,
+        match sealed {
+            Ok(Ok(seal)) => Ok(seal),
             Ok(Err(why)) => {
                 // ALLOC: error path; one message.
                 let why = format!("migration [{id}] cannot be resumed: {why}");
@@ -304,7 +379,26 @@ impl MigrationService {
                     generation,
                     &why,
                 );
-                return Err(refuse(409, "illegal_state_exception", why));
+                Err(refuse(409, "illegal_state_exception", why))
+            }
+            Err(why) if matches!(prior, Prior::Dequeued(..)) => {
+                // A queued start the store kept from its seal waits in the
+                // queue again, as it was: it copied nothing.
+                let mut back = record;
+                back.queued = true;
+                if !matches!(
+                    record::swap(&*self.store, &self.base, generation, &back),
+                    Ok(Some(_))
+                ) {
+                    super::ended::never_ran(
+                        &*self.store,
+                        (&self.base, buckets),
+                        back,
+                        generation,
+                        &why,
+                    );
+                }
+                Err(unavailable(why))
             }
             Err(why) => {
                 // A retry the store kept from its seal waits again.
@@ -338,49 +432,28 @@ impl MigrationService {
                         &why,
                     ),
                 }
-                return Err(unavailable(why));
+                Err(unavailable(why))
             }
-        };
-        let job = Job {
-            role: Arc::clone(&self.role),
-            aliases: Arc::clone(&self.aliases),
-            store: Arc::clone(&self.store),
-            base: self.base.clone(),
-            node: self.node.clone(),
-            ephemeral: self.ephemeral.clone(),
-            source: checked.source,
-            target: checked.target_info,
-            matching: checked.matching,
-            subset: checked.subset,
-            kinds: checked.kinds,
-            record: record.clone(),
-            generation,
-            seal,
-            resumed: resume.is_some(),
-            buckets,
-            control,
-            copies: Arc::clone(&self.copies),
-            soon: Arc::clone(&self.soon),
-        };
-        let tuning = Tuning::of(&*values);
-        let spawned = std::thread::Builder::new()
-            .name("oss-migration".to_owned())
-            .spawn(move || {
-                let _leave = leave;
-                runner::run(&job, &tuning);
-            });
-        if let Err(e) = spawned {
-            // The closure, and with it the reservation, was dropped.
-            let why = e.to_string();
-            super::ended::never_ran(
-                &*self.store,
-                (&self.base, buckets),
-                record,
-                generation,
-                &why,
-            );
-            return Err(unavailable(e));
         }
-        Ok(())
     }
+}
+
+/// What a launch starts from.
+pub(super) enum Prior {
+    /// A new start.
+    New,
+    /// A queued start taking the slot reserved for it: its record, the
+    /// record's generation, and the reservation.
+    Dequeued(Record, u64, Arc<Control>),
+    /// A resume of a record, at its generation.
+    Resumed(Record, u64),
+}
+
+/// How a launch went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Launched {
+    /// Its run runs here now.
+    Running,
+    /// It waits here for a free slot.
+    Queued,
 }

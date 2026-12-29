@@ -102,6 +102,11 @@ pub struct Record {
     /// On a `failed` record whose failure may pass: the earliest time, in
     /// epoch milliseconds, the run is resumed on its own.
     pub retry_at_millis: Option<u64>,
+    /// The run waits in its node's queue for a free slot: it has copied
+    /// nothing and moved no seal yet. A record an older build rewrote drops
+    /// the mark, so the node that queued it goes by the record naming it,
+    /// not by the mark alone.
+    pub queued: bool,
 }
 
 impl Record {
@@ -160,6 +165,9 @@ impl Record {
         }
         if let Some(at) = self.retry_at_millis {
             out.push_str(&format!(",\"retry_at_millis\":{at}"));
+        }
+        if self.queued {
+            out.push_str(",\"queued\":true");
         }
         out.push_str(&format!(
             ",\"copied\":{},\"tail\":{},\"started_millis\":{}}}",
@@ -223,6 +231,7 @@ impl Record {
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(0),
             retry_at_millis: number("retry_at_millis"),
+            queued: matches!(doc.get("queued"), Some(Json::Bool(true))),
         })
     }
 }

@@ -23,12 +23,16 @@ use super::super::WriterRole;
 /// here.
 pub type Adopt = Box<dyn Fn(&str) -> Result<bool, String> + Send + Sync>;
 
+/// What drops a queued migration a nudge names, once its record ended.
+pub type Unqueue = Box<dyn Fn(&str) + Send + Sync>;
+
 /// The migrations running on this node, each with the flag a nudge sets,
 /// and what resumes one whose node is gone.
 #[derive(Default)]
 pub struct Nudges {
     seats: Mutex<HashMap<String, Arc<AtomicBool>>>,
     adopt: OnceLock<Adopt>,
+    unqueue: OnceLock<Unqueue>,
 }
 
 /// A run's place in [`Nudges`], left when dropped.
@@ -91,6 +95,22 @@ impl Nudges {
     /// stays.
     pub fn set_adopt(&self, adopt: Adopt) {
         let _ = self.adopt.set(adopt);
+    }
+
+    /// Sets what drops a queued migration a nudge names; the first set
+    /// stays.
+    pub fn set_unqueue(&self, unqueue: Unqueue) {
+        let _ = self.unqueue.set(unqueue);
+    }
+
+    /// Nudges the run of migration `id`, or a start of it queued here:
+    /// whether it runs here.
+    pub fn nudge_or_unqueue(&self, id: &str) -> bool {
+        let running = self.nudge(id);
+        if !running && let Some(unqueue) = self.unqueue.get() {
+            unqueue(id);
+        }
+        running
     }
 
     /// Resumes migration `id` here: whether its run now runs here.
@@ -174,7 +194,7 @@ impl Handler for NudgeHandler {
             // ALLOC: error path; one message.
             RemoteException::status(&format!("bad nudge: {e}"), "BAD_REQUEST")
         })?;
-        let running = self.role.migration_nudges().nudge(&ask.id);
+        let running = self.role.migration_nudges().nudge_or_unqueue(&ask.id);
         NudgeResponse { running }.write(out).map_err(|_| {
             RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
         })

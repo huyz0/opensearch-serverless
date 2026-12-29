@@ -455,7 +455,7 @@ fn a_start_is_refused_past_the_running_limit_or_on_an_index_already_migrating() 
         let read = call(&node, "GET", "/_serverless/migrations/two", None);
         assert_eq!(read.status, 404, "{}", read.text());
     }
-    let limit = r#"{"persistent":{"serverless.migration.max_running":1}}"#;
+    let limit = r#"{"persistent":{"serverless.migration.max_running":1,"serverless.migration.max_queued":0}}"#;
     let r = call(&node, "PUT", "/_cluster/settings", Some(limit));
     assert_eq!(r.status, 200, "{}", r.text());
     let other = r#"{"source":"src2","target":"dst2"}"#;
@@ -493,6 +493,8 @@ fn a_start_is_refused_past_the_running_limit_or_on_an_index_already_migrating() 
 mod adopt;
 mod anywhere;
 mod listing;
+mod queue;
+mod queue_start;
 mod resume;
 mod retry;
 mod seal;
