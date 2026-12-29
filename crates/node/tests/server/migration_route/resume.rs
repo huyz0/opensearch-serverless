@@ -42,7 +42,7 @@ fn a_resumed_run_sweeps_the_target_and_cuts_over() {
     let w = call(&node, "POST", "/_bulk?refresh=true", Some(changes));
     assert_eq!(json(&w)["errors"], false, "{}", w.text());
 
-    let r = call(&node, "POST", "/_serverless/migrations/sub/_resume", None);
+    let r = super::resume_when_free(&node, "sub");
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(json(&r), serde_json::json!({"accepted": true}));
     wait_for(&node, "sub", "catching_up");

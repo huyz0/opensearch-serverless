@@ -85,6 +85,25 @@ fn wait_for(node: &Node, id: &str, phase: &str) -> serde_json::Value {
     }
 }
 
+/// `_resume` of `id`, asked again while refused 409 for up to 10 s: a run
+/// frees its indices as its thread ends, just after it records its end, so
+/// a resume in between is refused.
+fn resume_when_free(node: &Node, id: &str) -> support::Reply {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = call(
+            node,
+            "POST",
+            &format!("/_serverless/migrations/{id}/_resume"),
+            None,
+        );
+        if r.status != 409 || Instant::now() > deadline {
+            return r;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn count(node: &Node, index: &str, query: &str) -> u64 {
     assert_eq!(
         call(node, "POST", &format!("/{index}/_refresh"), None).status,
