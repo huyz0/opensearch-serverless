@@ -204,7 +204,7 @@ fn an_ebs_leader_is_refused_by_its_setting_or_its_format() {
 }
 
 #[test]
-fn a_bucketed_leader_is_refused_by_name_not_read_as_missing() {
+fn a_bucketed_leader_is_read_with_its_bucket_not_as_missing() {
     let emulator = Arc::new(Emulator::new(64 << 20, 1));
     let store = Arc::clone(&emulator) as Arc<dyn BlobStore>;
     let descriptors =
@@ -217,8 +217,9 @@ fn a_bucketed_leader_is_refused_by_name_not_read_as_missing() {
         .create(&bucketed, 1, &mut vec![0u8; 1 << 16])
         .unwrap();
     let remote = RemoteStore::new(store, BASE).unwrap();
+    let leader = remote.index_descriptor("small").unwrap();
     assert_eq!(
-        remote.index_descriptor("small").unwrap_err(),
-        RemoteError::Bucketed
+        (leader.bucket.as_deref(), leader.number_of_shards),
+        (Some("b7"), 1)
     );
 }

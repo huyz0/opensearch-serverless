@@ -11,7 +11,7 @@ use crate::support;
 use oss_node::boot::{Node, NodeConfig, start};
 use oss_testkit::TempDir;
 
-fn boot(root: &std::path::Path, extra: &[(&str, &str)]) -> Node {
+pub(crate) fn boot(root: &std::path::Path, extra: &[(&str, &str)]) -> Node {
     let root = root.display().to_string();
     let config = NodeConfig::from_lookup(|key| {
         if let Some((_, v)) = extra.iter().find(|(k, _)| *k == key) {
@@ -36,7 +36,7 @@ pub(crate) fn call(node: &Node, method: &str, target: &str, body: Option<&str>) 
     support::request(node.addr(), method, target, body.map(str::as_bytes))
 }
 
-fn json(reply: &support::Reply) -> serde_json::Value {
+pub(crate) fn json(reply: &support::Reply) -> serde_json::Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
@@ -63,7 +63,11 @@ pub(crate) fn leader(root: &std::path::Path) {
 }
 
 /// A follower deployment at `root` that may read remote `east` at `leader`.
-fn follower(root: &std::path::Path, leader: &std::path::Path, extra: &[(&str, &str)]) -> Node {
+pub(crate) fn follower(
+    root: &std::path::Path,
+    leader: &std::path::Path,
+    extra: &[(&str, &str)],
+) -> Node {
     let roots = leader.display().to_string();
     let mut all = vec![
         ("OSS_REPLICATION_REMOTE_ROOTS", roots.as_str()),
@@ -79,7 +83,12 @@ fn follower(root: &std::path::Path, leader: &std::path::Path, extra: &[(&str, &s
     node
 }
 
-fn start_follow(node: &Node, follower: &str, alias: &str, index: &str) -> support::Reply {
+pub(crate) fn start_follow(
+    node: &Node,
+    follower: &str,
+    alias: &str,
+    index: &str,
+) -> support::Reply {
     let body = format!(r#"{{"leader_alias":"{alias}","leader_index":"{index}"}}"#);
     call(
         node,
@@ -89,7 +98,7 @@ fn start_follow(node: &Node, follower: &str, alias: &str, index: &str) -> suppor
     )
 }
 
-fn status(node: &Node, follower: &str) -> serde_json::Value {
+pub(crate) fn status(node: &Node, follower: &str) -> serde_json::Value {
     let r = call(
         node,
         "GET",
@@ -218,7 +227,7 @@ fn write_once_unblocked(node: &Node) -> support::Reply {
 }
 
 /// `index`'s document count once it is `want`, within 30 s.
-fn wait_count(node: &Node, index: &str, want: u64) {
+pub(crate) fn wait_count(node: &Node, index: &str, want: u64) {
     let started = Instant::now();
     loop {
         let r = call(node, "GET", &format!("/{index}/_count"), None);
@@ -330,16 +339,10 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
 }
 
 #[test]
-fn a_start_is_refused_for_a_name_held_an_unknown_remote_or_leader_and_a_bucketed_leader() {
+fn a_start_is_refused_for_a_name_held_an_unknown_remote_or_leader() {
     let leader_root = TempDir::new("follow-refusals-leader");
     let follower_root = TempDir::new("follow-refusals-follower");
     leader(leader_root.path());
-    {
-        // A one-shard index joins a shared bucket where buckets are on.
-        let node = boot(leader_root.path(), &[("OSS_BUCKETS_ENABLED", "true")]);
-        let r = call(&node, "PUT", "/one", None);
-        assert_eq!(r.status, 200, "{}", r.text());
-    }
     let node = follower(follower_root.path(), leader_root.path(), &[]);
     let r = call(&node, "PUT", "/taken", None);
     assert_eq!(r.status, 200, "{}", r.text());
@@ -351,8 +354,6 @@ fn a_start_is_refused_for_a_name_held_an_unknown_remote_or_leader_and_a_bucketed
     let r = start_follow(&node, "copy", "east", "nothing");
     assert_eq!(r.status, 404, "{}", r.text());
     assert!(r.text().contains("index_not_found"), "{}", r.text());
-    let r = start_follow(&node, "copy", "east", "one");
-    assert_eq!(r.status, 501, "{}", r.text());
     // Nothing was made by a refused start.
     let r = call(&node, "GET", "/copy", None);
     assert_eq!(r.status, 404, "{}", r.text());

@@ -74,12 +74,6 @@ fn leader_refused(e: RemoteError, index: &str) -> RestError {
             // ALLOC: error path; one message.
             format!("[{index}] keeps its segments on node disks (ebs): it cannot be followed yet"),
         ),
-        RemoteError::Bucketed => refuse(
-            501,
-            "unsupported_operation_exception",
-            // ALLOC: error path; one message.
-            format!("[{index}] is a member of a shared bucket: it cannot be followed yet"),
-        ),
         RemoteError::Format(why) => refuse(500, "replication_exception", why),
         RemoteError::Store(why) => unavailable(why),
     }
@@ -180,6 +174,7 @@ impl ReplicationService {
             leader_alias: alias,
             leader_index,
             leader_uuid: described.uuid,
+            leader_bucket: described.bucket,
             shards: described.number_of_shards,
             state: State::Bootstrapping,
             reason: None,
@@ -256,7 +251,19 @@ impl ReplicationService {
 
 #[cfg(test)]
 mod tests {
-    use super::asked;
+    use super::{RemoteError, asked, leader_refused};
+
+    #[test]
+    fn each_leader_refusal_has_its_status() {
+        for (e, status) in [
+            (RemoteError::Missing, 404),
+            (RemoteError::OnNodeDisks, 501),
+            (RemoteError::Format("f".into()), 500),
+            (RemoteError::Store("s".into()), 503),
+        ] {
+            assert_eq!(leader_refused(e.clone(), "logs").status(), status, "{e:?}");
+        }
+    }
 
     #[test]
     fn a_start_body_names_the_leader_and_nothing_unknown() {

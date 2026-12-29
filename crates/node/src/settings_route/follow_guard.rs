@@ -86,6 +86,7 @@ mod tests {
             leader_alias: "east".into(),
             leader_index: "logs".into(),
             leader_uuid: "l1".into(),
+            leader_bucket: None,
             shards: 1,
             state: State::Bootstrapping,
             reason: None,

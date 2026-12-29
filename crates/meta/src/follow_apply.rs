@@ -34,6 +34,9 @@
 //! sweep (a new term), so a followed shard costs one LIST per landed step
 //! on top of the copy (stated in `docs/specs/replication`, slice 6a).
 //!
+//! A leader that is a member of a shared bucket has no shard register: its
+//! commit is its entry in the bucket's manifest, read in its place.
+//!
 //! Cost per step: one register read of the leader and one of the follower;
 //! when the files changed, one create and one ranged GET a buffer for each
 //! file copied, and one register swap (or create). No LIST: every key and
@@ -44,8 +47,8 @@ use std::sync::Arc;
 use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, CreateOutcome, ReadOnlyStore, SwapOutcome};
 use oss_format::{
-    CommitManifest, FileLocation, ManifestEntry, ShardRef, StockFileCheck,
-    encode_manifest_with_docs,
+    CommitManifest, FileLocation, ManifestEntry, ShardRef, StockFileCheck, bucket_manifest_key,
+    encode_manifest_with_docs, parse_bucket_member,
 };
 
 use crate::copy_checked::{Checked, Files, files_of};
@@ -78,6 +81,10 @@ pub enum Followed {
     },
 }
 
+/// Why a step from a bucket member stops: the bucket's manifest no longer
+/// names the leader as its member.
+const NOT_A_MEMBER: &str = "the leader index is not a member of the bucket it was followed in";
+
 /// Copies leader shards from another deployment's store into this one.
 pub struct FollowCopy {
     /// Writes of the follower's files.
@@ -88,6 +95,9 @@ pub struct FollowCopy {
     leader: Arc<dyn BlobStore>,
     leader_state: Arc<dyn StateStore>,
     leader_base: String,
+    /// The shared bucket the leader index is a member of: its commit is
+    /// its entry in the bucket's manifest, not a shard register.
+    leader_bucket: Option<String>,
     base: String,
 }
 
@@ -110,7 +120,43 @@ impl FollowCopy {
             store,
             // ALLOC: two base paths a follower.
             leader_base: leader_base.to_owned(),
+            leader_bucket: None,
             base: base.to_owned(),
+        }
+    }
+
+    /// This copy, of a leader that is a member of the shared `bucket`, or
+    /// of one with shard registers of its own for `None`.
+    #[must_use]
+    pub fn with_leader_bucket(mut self, bucket: Option<&str>) -> Self {
+        // ALLOC: one bucket id a follower.
+        self.leader_bucket = bucket.map(str::to_owned);
+        self
+    }
+
+    /// The leader shard's published commit, from its shard register or its
+    /// bucket's manifest: one register read either way. `None` when it has
+    /// published nothing.
+    fn leader_commit(
+        &self,
+        from: &ShardRef<'_>,
+        buf: &mut [u8],
+    ) -> Result<Option<Vec<u8>>, RestoreError> {
+        let Some(bucket) = &self.leader_bucket else {
+            return read(
+                self.leader_state.as_ref(),
+                &from.manifest_key(&self.leader_base)?,
+                buf,
+            );
+        };
+        let key = bucket_manifest_key(&self.leader_base, bucket)?;
+        let Some(read) = self.leader_state.read(&key, buf)? else {
+            return Err(RestoreError::Unsupported(NOT_A_MEMBER));
+        };
+        let entry = parse_bucket_member(buf.get(..read.len).unwrap_or_default(), from.uuid)?;
+        match entry.member {
+            Some(member) if entry.bucket == *bucket => Ok(member.commit),
+            _ => Err(RestoreError::Unsupported(NOT_A_MEMBER)),
         }
     }
 
@@ -159,12 +205,7 @@ impl FollowCopy {
             uuid: follower.1,
             shard: follower.2,
         };
-        let Some(lead) = read(
-            self.leader_state.as_ref(),
-            &from.manifest_key(&self.leader_base)?,
-            record_buf,
-        )?
-        else {
+        let Some(lead) = self.leader_commit(&from, record_buf)? else {
             return Ok(Followed::NoCommit);
         };
         let lead_commit = CommitManifest::parse(&lead)?;

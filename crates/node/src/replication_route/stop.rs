@@ -134,25 +134,42 @@ impl ReplicationService {
 impl ReplicationService {
     /// Raises the follower shard's head, unowned, to at least `term`.
     fn raise(&self, record: &Follow, shard: u32, term: i64) -> Result<(), RestError> {
-        let raised = raise_unowned(
-            &*self.shards,
-            &self.base,
-            (&record.follower, shard, &record.follower_uuid),
-            term,
-        );
-        match raised {
-            Ok(()) => Ok(()),
-            Err(oss_cluster::ClusterError::Contended) => Err(refuse(
-                409,
-                "replication_exception",
-                // ALLOC: error path; one message.
-                format!(
-                    "shard [{shard}] of [{}] is held by a writer and is not handed over",
-                    record.follower
-                ),
-            )),
-            Err(e) => Err(unavailable(e.to_string())),
+        for _ in 0..TRIES {
+            let raised = raise_unowned(
+                &*self.shards,
+                &self.base,
+                (&record.follower, shard, &record.follower_uuid),
+                term,
+            );
+            match raised {
+                Ok(()) => return Ok(()),
+                // A writer took the shard already, as a realtime GET opens
+                // one: no step lands after the stop, so it holds the shard
+                // as any writer would, and one below a step's term is
+                // fenced at its next publish and takes a newer term.
+                Err(oss_cluster::ClusterError::Contended) => {
+                    if self.writer_holds(record, shard)? {
+                        return Ok(());
+                    }
+                }
+                Err(e) => return Err(unavailable(e.to_string())),
+            }
         }
+        Err(kept_changing(&record.follower))
+    }
+
+    /// Whether a writer holds the head of `shard` of this follower: one GET.
+    fn writer_holds(&self, record: &Follow, shard: u32) -> Result<bool, RestError> {
+        let key = oss_cluster::heads::shard_head_key(&self.base, &record.follower, shard);
+        // ALLOC: one head's bytes a check, at most MAX_SHARD_HEAD_BYTES.
+        let mut buf = vec![0u8; oss_format::MAX_SHARD_HEAD_BYTES];
+        let Some(read) = self.shards.read(&key, &mut buf).map_err(unavailable)? else {
+            return Ok(false);
+        };
+        let head = oss_format::ShardHead::parse(buf.get(..read.len).unwrap_or_default())
+            .map_err(|e| unavailable(e.to_string()))?;
+        Ok(head.owner_node_id.is_some()
+            && head.index_uuid.as_deref() == Some(record.follower_uuid.as_str()))
     }
 }
 
