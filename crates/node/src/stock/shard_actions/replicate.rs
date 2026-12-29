@@ -49,6 +49,19 @@ pub(crate) trait Replicate: Send + Sync {
         asked: Broadcast,
         request: &[u8],
     ) -> Result<Option<ShardInfo>, RemoteException>;
+
+    /// An operation permit of a primary of `shard` held here, taken before
+    /// a write's or broadcast's primary phase and kept until its replica
+    /// phases are answered; `None` for a primary
+    /// this implementation does not hold.
+    ///
+    /// # Errors
+    ///
+    /// The primary relocated, or handing off to its relocation target: the
+    /// request is to be routed again on a later state.
+    fn permit(&self, _shard: &ShardId) -> Result<Option<Box<dyn Send>>, RemoteException> {
+        Ok(None)
+    }
 }
 
 /// A refresh or flush a broadcast asks of a shard's primary.
@@ -75,6 +88,7 @@ pub(super) fn applied(
     request: &BulkShardRequest,
     until: Instant,
 ) -> Result<BulkShardResponse, RemoteException> {
+    let _permit = replicate.map(|r| r.permit(shard)).transpose()?;
     let mut response = apply((shards, grow), shard, request, until)?;
     if let Some(replicate) = replicate {
         replicate.replicate(shard, request, &mut response)?;

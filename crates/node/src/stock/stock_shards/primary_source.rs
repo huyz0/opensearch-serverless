@@ -15,7 +15,8 @@ use oss_stock_engine::recovery::{
 };
 use oss_stock_engine::translog::Operation as LocalOp;
 use oss_stock_wire::recovery::actions::{
-    CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, PREPARE_TRANSLOG, START_RECOVERY, TRANSLOG_OPS,
+    CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, HANDOFF_PRIMARY_CONTEXT, PREPARE_TRANSLOG,
+    START_RECOVERY, TRANSLOG_OPS,
 };
 use oss_stock_wire::recovery::{
     CleanFilesRequest, FileChunkRequest, FilesInfoRequest, FinalizeRecoveryRequest,
@@ -353,11 +354,6 @@ impl StockShards {
         start: &StartRecoveryRequest,
     ) -> Result<RecoveryResponse, RemoteException> {
         let shard: &ShardId = &start.shard;
-        if start.primary_relocation {
-            return Err(refuse::illegal_state(
-                "a primary held here does not hand off to a relocation target yet".to_owned(),
-            ));
-        }
         let state = self.recoveries.committed.get();
         let Some(slot) = self.slot(shard) else {
             let marked = state
@@ -382,6 +378,10 @@ impl StockShards {
             .at(|dir, engine, group| {
                 if let Some(state) = state.as_deref() {
                     group.follow(state, shard);
+                }
+                if !group.is_primary_mode() {
+                    // ALLOC: one message a refused recovery.
+                    return Err(failed("the copy relocated and is no longer the primary"));
                 }
                 if !group.recovering(target, &start.target_node.id) {
                     return Err(delayed(
@@ -441,6 +441,17 @@ impl Sending<'_> {
         let files = began.elapsed();
         self.operations(source)?;
         self.finalize(source)?;
+        if self.start.primary_relocation {
+            // `RecoverySourceHandler.finalizeRecovery`: the context is
+            // handed off before the start request is answered.
+            let (shards, slot) = (self.shards, Arc::clone(&self.slot));
+            let routing = super::relocation_source::write_routing(&self.start.shard);
+            shards.hand_off(&slot, self.start, |request| {
+                let write = |o: &mut Output<'_>| request.write(o, &routing);
+                self.send(HANDOFF_PRIMARY_CONTEXT, write, STEP_DEADLINE)
+                    .map(drop)
+            })?;
+        }
         Ok((files, began.elapsed()))
     }
 }

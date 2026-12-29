@@ -33,6 +33,10 @@ pub(crate) struct Group {
     followed: i64,
     /// The copies a recovery from this primary is running for.
     sources: BTreeSet<String>,
+    /// Whether this relocated copy was reported failed.
+    failure_reported: bool,
+    /// The relocation target this copy handed its context to.
+    handed_to: Option<String>,
 }
 
 /// The milliseconds since the epoch, for the tracker's leases.
@@ -129,6 +133,8 @@ impl Group {
             routing: ShardRoutingTable::default(),
             followed: i64::MIN,
             sources: BTreeSet::new(),
+            failure_reported: false,
+            handed_to: None,
         };
         group.follow(state, shard);
         if group.tracker.checkpoint_state(own).is_none() {
@@ -182,6 +188,8 @@ impl Group {
             routing: ShardRoutingTable::default(),
             followed: i64::MIN,
             sources: BTreeSet::new(),
+            failure_reported: false,
+            handed_to: None,
         };
         group.follow(state, shard);
         if group.routing.copies.is_empty() {
@@ -225,6 +233,61 @@ impl Group {
     /// relocation target.
     pub(super) fn is_primary_mode(&self) -> bool {
         self.tracker.is_primary_mode()
+    }
+
+    /// Whether this primary handed its context to a relocation target.
+    pub(super) fn is_relocated(&self) -> bool {
+        self.tracker.is_relocated()
+    }
+
+    /// Freezes the group for the relocation target `target` and answers
+    /// the context to hand it (`startRelocationHandoff`).
+    ///
+    /// # Errors
+    ///
+    /// The target not tracked.
+    pub(super) fn start_handoff(&mut self, target: &str) -> Result<PrimaryContext, String> {
+        if self.tracker.pending_in_sync() {
+            // Java drains these under its permits; here they wait apart.
+            return Err("a copy is still being marked in sync".to_owned());
+        }
+        self.tracker
+            .start_relocation_handoff(target)
+            // ALLOC: one message a refused handoff.
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// The handoff taken by `target`: this copy is no longer the primary.
+    pub(super) fn complete_handoff(&mut self, target: &str) {
+        self.tracker.complete_relocation_handoff();
+        // ALLOC: the target's id, once a handoff.
+        self.handed_to = Some(target.to_owned());
+    }
+
+    /// Whether a handoff is under way.
+    #[cfg(test)]
+    pub(super) fn is_handing_off(&self) -> bool {
+        self.tracker.is_handoff_in_progress()
+    }
+
+    /// The relocation target this copy handed its context to.
+    pub(super) fn handed_to(&self) -> Option<&str> {
+        self.handed_to.as_deref()
+    }
+
+    /// A failure report that did not reach the manager: owed again.
+    pub(super) fn owe_failure_report(&mut self) {
+        self.failure_reported = false;
+    }
+
+    /// Whether this copy's failure is still to be reported: true once.
+    pub(super) fn take_failure_report(&mut self) -> bool {
+        !std::mem::replace(&mut self.failure_reported, true)
+    }
+
+    /// The handoff failed: this copy stays the primary.
+    pub(super) fn abort_handoff(&mut self) {
+        self.tracker.abort_relocation_handoff();
     }
 
     /// This primary's allocation id.

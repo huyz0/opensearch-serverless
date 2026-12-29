@@ -15,6 +15,9 @@ beside the Java nodes and checks both directions:
   member has its copy cancelled; the manager promotes the Java replica, and
   the Rust replica follows it under the new term, keeping its allocation id
   (not failed and recovered again), and holds every later write.
+- `relocate-off`: a primary on the Rust member relocates to `stock-1`
+  while a writer keeps writing; the Java primary counts every write
+  acknowledged.
 - `relocate`: a replica on `stock-0` of a primary on `stock-1` moves to the
   Rust member; then the primary moves to the Rust member, takes more
   writes, and a Java replica recovered from it counts every document.
@@ -317,10 +320,51 @@ def relocate():
     return f"{index}: replica then primary relocated onto {RUST}; a Java replica of it counts all {total} documents"
 
 
+def relocate_off():
+    """The Rust member's primary relocates to a Java node while a writer
+    keeps writing: every acknowledged write is on the Java primary."""
+    index = "rig-relocate-off"
+    create(index, RUST)
+    load(index, 0, FIRST)
+    call("POST", f"/{index}/_flush")
+    load(index, FIRST, 100)
+    written = [FIRST + 100]
+    stop = threading.Event()
+    errors = []
+
+    def writer():
+        while not stop.is_set():
+            try:
+                load(index, written[0], 20)
+                written[0] += 20
+            except RuntimeError as e:
+                errors.append(str(e))
+                return
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        time.sleep(1)
+        call("PUT", f"/{index}/_settings", {"index.routing.allocation.require._name": JAVA_NODE})
+        wait(f"{index} primary relocated to {JAVA_NODE}", lambda: copies(index) == [(JAVA_NODE, True, "STARTED")], 300)
+        time.sleep(1)
+    finally:
+        stop.set()
+        thread.join()
+    assert not errors, f"a write failed during the relocation: {errors[0]}"
+    total = written[0]
+    call("POST", f"/{index}/_refresh")
+    count = call("GET", f"/{index}/_count")["count"]
+    assert count == total, f"Java primary counts {count}, want {total}"
+    max_seq, local, glob = seq_nos(index)[JAVA_NODE]
+    assert max_seq == local == glob == total - 1, f"Java primary checkpoints {max_seq, local, glob}, want {total - 1}"
+    return f"{index}: Rust primary relocated onto {JAVA_NODE} under writes; it counts all {total} documents, checkpoints at {glob}"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(REPO / "target" / "debug" / "oss-node"))
-    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion", "follow", "relocate"])
+    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion", "follow", "relocate", "relocate-off"])
     p.add_argument("--keep", action="store_true", help="leave the indices and member log behind")
     args = p.parse_args()
     call("PUT", "/_cluster/settings", {"persistent": {"cluster.routing.rebalance.enable": "none"}})
@@ -335,6 +379,7 @@ def main():
             "promotion": promotion,
             "follow": lambda: follow(lines),
             "relocate": relocate,
+            "relocate-off": relocate_off,
         }
         for name, run in runs.items():
             if args.only and name != args.only:
@@ -346,7 +391,7 @@ def main():
                 print("FAIL", name, e, flush=True)
     finally:
         if not args.keep:
-            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion", "rig-follow", "rig-relocate"):
+            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion", "rig-follow", "rig-relocate", "rig-relocate-off"):
                 try:
                     call("DELETE", f"/{index}")
                 except RuntimeError:

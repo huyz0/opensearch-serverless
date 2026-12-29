@@ -3,6 +3,7 @@
 
 mod handoff;
 mod peers;
+mod permits;
 mod primary_broadcast;
 mod primary_group;
 mod primary_source;
@@ -10,6 +11,7 @@ mod primary_writes;
 mod promotion;
 mod recovery;
 mod recovery_after;
+mod relocation_source;
 mod replica_permit;
 mod replica_syncs;
 mod replica_writes;
@@ -112,6 +114,8 @@ mod promotion_tests;
 mod recovery_support;
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod relocation_source_tests;
 #[cfg(test)]
 mod relocation_tests;
 #[cfg(test)]
