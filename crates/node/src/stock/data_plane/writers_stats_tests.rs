@@ -32,8 +32,19 @@ fn a_copy_counts_its_commits_documents_and_keeps_no_store() {
     one.writers.open(&state, &copy(&state, true)).unwrap();
     two.writers.open(&state, &copy(&state, false)).unwrap();
     let all = CommonStatsFlags::all();
-    // Nothing published yet: no count is made up.
-    assert_eq!(docs(&one.writers.stats(&shard, &all).unwrap()), None);
+    // Nothing published yet: no count is made up, and every other asked
+    // section is still there, at zero.
+    let unpublished = one.writers.stats(&shard, &all).unwrap();
+    assert_eq!(docs(&unpublished), None);
+    let zeros = CommonStats {
+        docs: None,
+        store: Some(StoreStats {
+            size_in_bytes: 0,
+            reserved_size: -1,
+        }),
+        ..CommonStats::for_flags(&all)
+    };
+    assert_eq!(unpublished, zeros);
     assert!(write(&one.writers, "a").failure.is_none());
     assert!(write(&one.writers, "b").failure.is_none());
     one.writers.refresh(&shard).unwrap();
@@ -60,18 +71,26 @@ fn a_copy_counts_its_commits_documents_and_keeps_no_store() {
         reserved_size: -1,
     };
     assert_eq!(primary.store, Some(kept));
-    // Every section it cannot count is absent, not zero.
+    // Every asked section it cannot count is zeros, not absent: the Java
+    // coordinator adds each answer into its own with no null check.
     let expected = CommonStats {
         docs: Some(counted),
         store: Some(kept),
-        ..CommonStats::default()
+        ..CommonStats::for_flags(&all)
     };
     assert_eq!(primary, expected);
+    assert!(primary.request_cache.is_some() && primary.recovery.is_some());
     // Only the sections asked.
     let asked = one.writers.stats(&shard, &only(Flag::Store)).unwrap();
     assert!(asked.docs.is_none() && asked.store.is_some());
     let asked = one.writers.stats(&shard, &only(Flag::Docs)).unwrap();
     assert!(asked.docs.is_some() && asked.store.is_none());
+    let asked = one
+        .writers
+        .stats(&shard, &only(Flag::RequestCache))
+        .unwrap();
+    let cache = CommonStats::for_flags(&only(Flag::RequestCache));
+    assert_eq!(asked, cache);
     // A replica counts the commit it last read, once it has read one.
     assert_eq!(docs(&two.writers.stats(&shard, &all).unwrap()), None);
     assert_eq!(store.meter().total(), requests, "statistics ask nothing");

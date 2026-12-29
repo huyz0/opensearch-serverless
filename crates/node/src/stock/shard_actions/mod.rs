@@ -157,9 +157,11 @@ pub(crate) trait Shards: Send + Sync {
     }
 
     /// The copy's statistics: the sections `flags` asks for, and no other,
-    /// as a Java shard's `CommonStats` for the same flags carries them. A
-    /// section the engine cannot count honestly is left absent (`None`),
-    /// which Java's reduce and rendering accept, never answered at zero.
+    /// as a Java shard's `CommonStats` for the same flags carries them:
+    /// start from `CommonStats::for_flags`, since the Java coordinator adds
+    /// each answer into its own and `RequestCacheStats.add(null)` throws. A
+    /// section the engine cannot count is zeros, except docs, which an
+    /// uncounted copy leaves absent (`DocsStats.add(null)` is a no-op).
     /// The store section counts the bytes this node keeps for the copy (the
     /// disk decider reads it), with `reserved_size` at -1, unknown. Until the
     /// engines implement it, every call is refused by name, which fails the
