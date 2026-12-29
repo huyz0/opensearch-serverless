@@ -1,4 +1,4 @@
-# Stock cluster leader, slice 1: verified
+# Stock cluster leader: verified
 
 2026-12-29, on the branch of its PR. `cargo test -p oss-stock-leader`: 16 passed, one `it` binary. `cargo llvm-cov -p oss-stock-leader`: 98.8% of lines. `cargo mutants -p oss-stock-leader`: 71 mutants, none missed (missed at first: `is_empty` always true, and an expired run's place kept by its key; tests now assert both). `scripts/tree-checks.sh`: exit 0.
 
@@ -11,3 +11,12 @@
 - AC-7: `scripts/check-layering.py` ok (in tree-checks); coverage above.
 
 A code review (subagent) found two blocking issues, both fixed: refused tasks waited for the commit and a failed commit overwrote their failure (now told at once, as `notifyFailedTasks`); runs whose tasks an earlier batch took stayed in the queue unbounded (now removed with their key's batch).
+
+Slice 2, 2026-12-29, on the branch of its PR. `cargo test -p oss-stock-leader`: 29 passed. `cargo llvm-cov -p oss-stock-leader`: 98.0% of lines (publication/mod.rs 96.9%). `cargo mutants` on src/publication: none missed (missed at first: `is_committed` always false, and a redundant cancelled check in `cancel`, now removed; a test asserts the first).
+
+- AC-8: `managers_go_first_and_only_a_node_in_the_previous_state_gets_a_diff`, `faulty_nodes_given_at_the_start_are_never_sent_the_state`, `a_refused_diff_is_sent_again_whole_and_a_refused_whole_state_fails_the_node` in crates/stock-leader/tests/it/publication.rs.
+- AC-9: `a_quorum_commits_and_the_round_finishes_once_every_node_applied` in crates/stock-leader/tests/it/publication.rs.
+- AC-10: `a_refused_acceptance_fails_that_node`, `a_round_whose_live_nodes_cannot_make_a_quorum_fails`, `the_coordination_state_decides_acceptances_and_quorums` in crates/stock-leader/tests/it/publication.rs.
+- AC-11: `a_time_out_before_the_commit_fails_every_node_still_in_the_round`, `a_time_out_after_the_commit_ends_the_round_and_it_finishes_when_the_local_node_applies`, `a_local_node_that_fails_to_apply_fails_the_round`, `a_vote_after_a_failed_round_is_dropped`, `the_local_node_must_be_in_the_published_state`, `target_states_carry_the_java_names` in crates/stock-leader/tests/it/publication.rs.
+
+A code review (subagent) found one blocking issue, fixed: a vote in an acceptance that came after the round finished was lost (now `Effect::Join` at once, as `onJoin` after `receivedJoinsProcessed`); and two minor ones, fixed: votes are handed back only on success, and the applied nodes are read after the host applies (`completed_nodes`) rather than snapshotted at the end.
