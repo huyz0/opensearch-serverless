@@ -447,7 +447,7 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         }
     }
     if last.is_ok() {
-        super::ended::mark_final(&*job.store, (&job.base, job.buckets), &job.record.id);
+        super::ended::mark_final(&*job.store, (&job.base, job.buckets), &job.record);
     }
     if let Err(e) = last {
         oss_obs::warn!(

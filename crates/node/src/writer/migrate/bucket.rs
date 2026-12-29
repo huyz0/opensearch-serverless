@@ -25,7 +25,19 @@ pub const MAX_PAGE_BYTES: usize = 32 << 10;
 pub const MAX_PAGES: u32 = 256;
 
 /// Times a page write is made again on a page another node moved.
-const TRIES: u32 = 8;
+const TRIES: u32 = 16;
+
+/// Waits a little after a lost conditional write, longer each try and
+/// spread by the clock, so writers racing on one page fall out of step.
+fn back_off(tries: u32) {
+    let spread = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos() % 1_000));
+    let micros = u64::from(tries.min(10))
+        .saturating_mul(500)
+        .saturating_add(spread);
+    std::thread::sleep(std::time::Duration::from_micros(micros));
+}
 
 /// What a registered run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +98,10 @@ pub struct Entry {
     pub target: String,
     /// Where it is, coarsely.
     pub state: State,
+    /// When the run its record names started (a resume starts it again):
+    /// fences a final mark to the run that wrote it, and lets an owner
+    /// wait out a start still between its entry and its record.
+    pub started_millis: u64,
 }
 
 impl Entry {
@@ -101,7 +117,9 @@ impl Entry {
         write_str(out, &self.target);
         out.push_str(",\"state\":\"");
         out.push_str(self.state.name());
-        out.push_str("\"}");
+        out.push_str("\",\"started_millis\":");
+        out.push_str(&self.started_millis.to_string());
+        out.push('}');
     }
 
     fn of(doc: &Json) -> Option<Self> {
@@ -115,15 +133,22 @@ impl Entry {
             source: text("source")?,
             target: text("target")?,
             state: State::of(&text("state")?)?,
+            started_millis: match doc.get("started_millis") {
+                Some(Json::Num(n)) => n.parse().ok()?,
+                _ => return None,
+            },
         })
     }
 }
 
 /// One page of a bucket.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     /// Its entries, in the order they were added.
     pub entries: Vec<Entry>,
+    /// Items this build cannot read (a kind or a state of a later build),
+    /// written back as they were so a rolling upgrade loses none.
+    pub unread: Vec<Json>,
     /// Whether the bucket has a later page.
     pub more: bool,
 }
@@ -140,6 +165,12 @@ impl Page {
             }
             entry.write_json(&mut out);
         }
+        for (n, item) in self.unread.iter().enumerate() {
+            if n > 0 || !self.entries.is_empty() {
+                out.push(',');
+            }
+            out.push_str(&item.to_json());
+        }
         out.push_str("],\"more\":");
         out.push_str(if self.more { "true" } else { "false" });
         out.push('}');
@@ -149,15 +180,31 @@ impl Page {
     fn parse(text: &[u8]) -> Result<Self, String> {
         let doc =
             parse(text).map_err(|e| format!("a migration bucket is not JSON: {}", e.reason))?;
-        let entries = match doc.get("entries") {
-            // ALLOC: one entry an item of a page under MAX_PAGE_BYTES.
-            Some(Json::Arr(items)) => items.iter().filter_map(Entry::of).collect(),
-            _ => return Err("a migration bucket has no [entries]".to_owned()),
+        let Some(Json::Arr(items)) = doc.get("entries") else {
+            return Err("a migration bucket has no [entries]".to_owned());
         };
-        Ok(Self {
-            entries,
+        let mut page = Self {
             more: matches!(doc.get("more"), Some(Json::Bool(true))),
-        })
+            ..Self::default()
+        };
+        for item in items {
+            match Entry::of(item) {
+                // ALLOC: one entry an item of a page under MAX_PAGE_BYTES.
+                Some(entry) => page.entries.push(entry),
+                // ALLOC: one item of a page under MAX_PAGE_BYTES.
+                None => page.unread.push(item.clone()),
+            }
+        }
+        Ok(page)
+    }
+
+    /// Whether the page names run `id`, read or not.
+    fn names(&self, id: &str) -> bool {
+        self.entries.iter().any(|e| e.id == id)
+            || self
+                .unread
+                .iter()
+                .any(|item| matches!(item.get("id"), Some(Json::Str(s)) if s == id))
     }
 }
 
@@ -235,8 +282,9 @@ pub fn read_page(
     bucket: u32,
     page: u32,
 ) -> Result<Option<(Page, u64)>, String> {
-    // ALLOC: one buffer a read, MAX_PAGE_BYTES.
-    let mut buf = vec![0u8; MAX_PAGE_BYTES];
+    // ALLOC: one buffer a read, MAX_PAGE_BYTES and a margin, so a page a
+    // later build wrote a little larger still reads.
+    let mut buf = vec![0u8; MAX_PAGE_BYTES.saturating_mul(2)];
     let Some(read) = store
         .read_register(&page_key(base, bucket, page), &mut buf)
         .map_err(|e| e.to_string())?
@@ -258,6 +306,11 @@ fn write_page(
 ) -> Result<bool, String> {
     let key = page_key(base, bucket, number);
     let text = page.to_json();
+    if text.len() > MAX_PAGE_BYTES {
+        return Err(format!(
+            "migration bucket {bucket} page {number} would pass its bound"
+        ));
+    }
     let outcome = match at {
         None => store.create_register(&key, text.as_bytes()),
         Some(at) => store.swap_register(&key, at, text.as_bytes()),
@@ -266,74 +319,148 @@ fn write_page(
     Ok(matches!(outcome, SwapOutcome::Applied(_)))
 }
 
-/// Whether `page` with `entry` added still fits a page.
+/// Whether `page` with `entry` added still fits a page, `more` as it is
+/// (`false` is the longer form).
 fn fits(page: &Page, entry: &Entry) -> bool {
-    let mut probe = page.clone();
-    probe.entries.push(entry.clone());
-    probe.more = true;
-    probe.to_json().len() <= MAX_PAGE_BYTES
+    let mut item = String::new();
+    entry.write_json(&mut item);
+    page.to_json()
+        .len()
+        .saturating_add(item.len())
+        .saturating_add(1)
+        <= MAX_PAGE_BYTES
 }
 
-/// Adds `entry` to its bucket among `count`: one GET and one conditional
-/// write when its first page has room. An entry for the same id already
-/// there is left as it is.
+/// Puts `entry` in its bucket among `count`: an entry for the same id is
+/// made `entry` (a resume), else it goes into the first page with room.
+/// One GET a page of the chain, every page read so an id is never named
+/// twice, and one conditional write unless the entry is there already.
 ///
 /// # Errors
 ///
-/// The store failing, a bucket past [`MAX_PAGES`], or pages that kept
-/// changing.
-pub fn add(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Result<(), String> {
+/// The store failing, every page of [`MAX_PAGES`] full, or pages that
+/// kept changing.
+pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Result<(), String> {
     let bucket = bucket_of(&entry.id, count);
-    let mut number: u32 = 0;
     let mut tries: u32 = 0;
-    while number < MAX_PAGES {
+    'walk: loop {
         if tries >= TRIES {
             return Err("the migration bucket kept changing".to_owned());
         }
-        let (mut page, at) = match read_page(store, base, bucket, number)? {
-            Some((page, at)) => (page, Some(at)),
-            None => (Page::default(), None),
-        };
-        if page.entries.iter().any(|e| e.id == entry.id) {
-            return Ok(());
+        if tries > 0 {
+            back_off(tries);
         }
-        if fits(&page, entry) && !page.more {
-            page.entries.push(entry.clone());
-            if write_page(store, base, (bucket, number), at, &page)? {
+        tries = tries.saturating_add(1);
+        // The first page with room, and the last page read.
+        let mut room: Option<(u32, Page, u64)> = None;
+        let mut number: u32 = 0;
+        loop {
+            let (mut page, at) = match read_page(store, base, bucket, number)? {
+                Some((page, at)) => (page, Some(at)),
+                None => (Page::default(), None),
+            };
+            if let Some(found) = page.entries.iter_mut().find(|e| e.id == entry.id) {
+                if found == entry {
+                    return Ok(());
+                }
+                found.clone_from(entry);
+                let at = at.ok_or("a page with entries has a generation")?;
+                if write_page(store, base, (bucket, number), Some(at), &page)? {
+                    return Ok(());
+                }
+                continue 'walk;
+            }
+            if page.names(&entry.id) {
+                // A later build's entry for the id: left as it is.
                 return Ok(());
             }
-            tries = tries.saturating_add(1);
-            continue;
-        }
-        if !page.more {
-            // Full: the next page is named before it is made, so a reader
-            // walking the chain never stops short of an entry.
-            page.more = true;
-            if !write_page(store, base, (bucket, number), at, &page)? {
-                tries = tries.saturating_add(1);
-                continue;
+            if room.is_none() && fits(&page, entry) {
+                if let Some(at) = at {
+                    room = Some((number, page.clone(), at));
+                } else {
+                    // The chain ends at a page that was never made: the
+                    // entry goes there unless an earlier page has room.
+                    page.entries.push(entry.clone());
+                    if write_page(store, base, (bucket, number), None, &page)? {
+                        return Ok(());
+                    }
+                    continue 'walk;
+                }
             }
+            if !page.more {
+                if let Some((at_number, mut with, generation)) = room {
+                    with.entries.push(entry.clone());
+                    if write_page(store, base, (bucket, at_number), Some(generation), &with)? {
+                        return Ok(());
+                    }
+                    continue 'walk;
+                }
+                // Every page is full: the next is named before it is made,
+                // so a reader walking the chain never stops short of an
+                // entry.
+                if number.saturating_add(1) >= MAX_PAGES {
+                    return Err(format!(
+                        "migration bucket {bucket} holds {MAX_PAGES} full pages, the most it may"
+                    ));
+                }
+                page.more = true;
+                let at = at.ok_or("a full page has a generation")?;
+                if !write_page(store, base, (bucket, number), Some(at), &page)? {
+                    continue 'walk;
+                }
+            }
+            number = number.saturating_add(1);
         }
-        number = number.saturating_add(1);
     }
-    Err(format!(
-        "migration bucket {bucket} holds {MAX_PAGES} pages, the most it may"
-    ))
 }
 
-/// Marks run `id`'s entry `state`, or drops it when `state` is none: one
-/// GET a page walked to it, and one conditional write. A run with no entry
-/// is left alone.
+/// Marks run `id` final in its bucket, if its entry is the run that
+/// started at `started_millis`: a mark from a run a resume replaced is
+/// not applied. One GET a page walked to it, and one conditional write.
 ///
 /// # Errors
 ///
 /// The store failing, or pages that kept changing.
-pub fn set(
+pub fn mark_final(
     store: &dyn BlobStore,
     base: &str,
     count: u32,
     id: &str,
-    state: Option<State>,
+    started_millis: u64,
+) -> Result<(), String> {
+    change(store, base, count, id, |entries, at| {
+        let Some(entry) = entries.get_mut(at) else {
+            return false;
+        };
+        if entry.started_millis != started_millis || entry.state == State::Final {
+            return false;
+        }
+        entry.state = State::Final;
+        true
+    })
+}
+
+/// Drops run `id`'s entry: one GET a page walked to it, and one
+/// conditional write.
+///
+/// # Errors
+///
+/// The store failing, or pages that kept changing.
+pub fn remove(store: &dyn BlobStore, base: &str, count: u32, id: &str) -> Result<(), String> {
+    change(store, base, count, id, |entries, at| {
+        entries.remove(at);
+        true
+    })
+}
+
+/// Walks run `id`'s bucket to its entry and writes `edit` of the page,
+/// when `edit` changed it. A run with no entry is left alone.
+fn change(
+    store: &dyn BlobStore,
+    base: &str,
+    count: u32,
+    id: &str,
+    edit: impl Fn(&mut Vec<Entry>, usize) -> bool,
 ) -> Result<(), String> {
     let bucket = bucket_of(id, count);
     let mut number: u32 = 0;
@@ -342,19 +469,15 @@ pub fn set(
         let Some((mut page, at)) = read_page(store, base, bucket, number)? else {
             return Ok(());
         };
-        let Some(at_entry) = page.entries.iter().position(|e| e.id == id) else {
+        let Some(found) = page.entries.iter().position(|e| e.id == id) else {
             if !page.more {
                 return Ok(());
             }
             number = number.saturating_add(1);
             continue;
         };
-        match state {
-            Some(state) if page.entries[at_entry].state == state => return Ok(()),
-            Some(state) => page.entries[at_entry].state = state,
-            None => {
-                page.entries.remove(at_entry);
-            }
+        if !edit(&mut page.entries, found) {
+            return Ok(());
         }
         if write_page(store, base, (bucket, number), Some(at), &page)? {
             return Ok(());
@@ -363,6 +486,7 @@ pub fn set(
         if tries >= TRIES {
             return Err("the migration bucket kept changing".to_owned());
         }
+        back_off(tries);
     }
     Ok(())
 }

@@ -206,7 +206,7 @@ impl MigrationService {
         };
         if record.phase.is_final() {
             let buckets = self.bucket_count()?;
-            ended::mark_final(&*self.store, (&self.base, buckets), &id);
+            ended::mark_final(&*self.store, (&self.base, buckets), &record);
         }
         let control = self.running().get(&id).cloned();
         if let Some(control) = control {

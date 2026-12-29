@@ -216,18 +216,10 @@ impl MigrationService {
             source: record.source.clone(),
             target: record.target.clone(),
             state: bucket::State::Active,
+            started_millis: record.started_millis,
         };
-        bucket::add(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
-        if resume.is_some() {
-            bucket::set(
-                &*self.store,
-                &self.base,
-                buckets,
-                id,
-                Some(bucket::State::Active),
-            )
-            .map_err(unavailable)?;
-        }
+        // A resume's entry is made this run's.
+        bucket::put(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
         // The record is this run's first, by a conditional write, so two
         // starts, or two resumes, never both move the seal.
         let written = match &resume {

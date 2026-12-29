@@ -6,16 +6,13 @@ use oss_blob::BlobStore;
 
 use crate::writer::migrate::record::{self, Phase, Record};
 
-/// Marks run `id` final in its registry bucket once its record is: best
-/// effort, as the record is the truth.
-pub(super) fn mark_final(store: &dyn BlobStore, (base, buckets): (&str, u32), id: &str) {
-    let marked = crate::writer::migrate::bucket::set(
-        store,
-        base,
-        buckets,
-        id,
-        Some(crate::writer::migrate::bucket::State::Final),
-    );
+/// Marks `record`'s run final in its registry bucket once the record is,
+/// if the entry is still that run's: best effort, as the record is the
+/// truth.
+pub(super) fn mark_final(store: &dyn BlobStore, (base, buckets): (&str, u32), record: &Record) {
+    let id = record.id.as_str();
+    let marked =
+        crate::writer::migrate::bucket::mark_final(store, base, buckets, id, record.started_millis);
     if let Err(e) = marked {
         oss_obs::warn!(
             "migration not marked final in its bucket",
@@ -54,7 +51,7 @@ pub(super) fn never_ran(
         }
     }
     if matches!(last, Ok(Some(_))) {
-        mark_final(store, (base, buckets), &record.id);
+        mark_final(store, (base, buckets), &record);
     }
     if let Err(e) = last {
         oss_obs::warn!(

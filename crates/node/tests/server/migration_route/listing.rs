@@ -114,3 +114,22 @@ fn a_bad_cursor_or_size_is_refused() {
     let page = json(&r);
     assert!(page.get("next_cursor").is_none(), "the last bucket: {page}");
 }
+
+#[test]
+fn a_start_whose_bucket_cannot_be_written_records_nothing() {
+    use oss_blob::{BlobStore, FsStore};
+    use oss_node::writer::migrate::bucket;
+    let dir = TempDir::new("migration-bucket-first");
+    let node = boot(dir.path());
+    indices(&node);
+    // The bucket of `m` holds a page no build reads.
+    let store = FsStore::new(dir.path()).expect("opens");
+    let count = bucket::count(&store, "").expect("a count");
+    let key = bucket::page_key("", bucket::bucket_of("m", count), 0);
+    store.create_register(&key, b"not json").expect("writes");
+    let r = call(&node, "POST", "/_serverless/migrations/m", Some(HELD));
+    assert_eq!(r.status, 503, "{}", r.text());
+    // The entry comes first: with no entry there is no record.
+    let r = call(&node, "GET", "/_serverless/migrations/m", None);
+    assert_eq!(r.status, 404, "{}", r.text());
+}

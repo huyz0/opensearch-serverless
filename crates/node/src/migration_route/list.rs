@@ -2,7 +2,8 @@
 //! migration registry, by cursor. A page reads bucket pages only, one GET
 //! each and at most [`MAX_PAGES_A_CALL`] a call, never a LIST and never a
 //! run's record, and counts the entries it returns by state; summing those
-//! counts over a whole walk gives the cluster's totals.
+//! counts over a whole walk gives the cluster's totals, approximately: an
+//! entry added to a page the walk already passed is not counted.
 
 use oss_rest::{JSON, Request, Response, RestError};
 
@@ -69,14 +70,14 @@ impl MigrationService {
                 })?,
         };
         let count = self.bucket_count()?;
-        if at.bucket >= count {
+        if at.bucket >= count || at.page >= bucket::MAX_PAGES {
             return Err(RestError::illegal_argument(format!(
-                "[cursor] names bucket {} of {count}",
-                at.bucket
+                "[cursor] names page {} of bucket {}, of {count} buckets",
+                at.page, at.bucket
             )));
         }
-        // ALLOC: the response, at most `size` entries of a bounded page
-        // each, MAX_PAGES_A_CALL pages read.
+        // ALLOC: the response, at most MAX_PAGES_A_CALL whole pages of
+        // MAX_PAGE_BYTES read, about 512 KiB.
         let mut out = String::with_capacity(256);
         out.push_str("{\"migrations\":[");
         let (mut returned, mut active, mut ended) = (0usize, 0u64, 0u64);
