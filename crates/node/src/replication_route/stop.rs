@@ -44,6 +44,8 @@ impl ReplicationService {
             for shard in 0..record.shards {
                 self.hand_over(&record, shard, &mut buf)?;
             }
+            // The writers that take the shards sweep them from now on.
+            self.role.follow_ended(&record.follower_uuid);
             req.body().reserve(self.settings.lift_bytes())?;
             self.settings
                 .lift_write_block_of(&index, &record.follower_uuid)

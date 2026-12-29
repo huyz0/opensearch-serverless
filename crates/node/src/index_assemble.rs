@@ -351,7 +351,8 @@ pub(crate) fn settings_routes(
     );
     let router = crate::settings_route::routes(router, &service)
         .map_err(crate::assemble::AssembleError::Route)?;
-    let router = replication_route::mount(router, config, store, (indices, &service, budget))?;
+    let router =
+        replication_route::mount(router, config, store, (indices, &service, budget, role))?;
     Ok((router, service))
 }
 

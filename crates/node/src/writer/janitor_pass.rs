@@ -276,7 +276,9 @@ impl JanitorPass {
         let mut report = JanitorReport::default();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let now = (self.clock)();
-        let held = self.role.held_shards();
+        let mut held = self.role.held_shards();
+        // Follower shards no writer holds yet, by their landed steps.
+        held.extend(self.role.followed_shards());
         self.evict(&mut state, &held);
         let due: Vec<HeldShard> = held
             .iter()

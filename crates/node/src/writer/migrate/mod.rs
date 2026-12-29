@@ -7,6 +7,7 @@ mod bucket_read;
 pub mod count;
 mod divert;
 pub mod follow;
+pub(super) mod followed;
 pub mod guard;
 pub mod nudge;
 pub mod plan;

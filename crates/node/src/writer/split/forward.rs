@@ -37,6 +37,8 @@ pub(in super::super) struct Forwards {
     pub(in super::super) guards: super::super::migrate::guard::Guards,
     /// The migrations running here, told when their record changed.
     pub(in super::super) nudges: super::super::migrate::nudge::Nudges,
+    /// The follower shards whose follow steps landed here.
+    pub(in super::super) followed: super::super::migrate::followed::Followed,
 }
 
 /// The units of one split marked as moving, unmarked when dropped.

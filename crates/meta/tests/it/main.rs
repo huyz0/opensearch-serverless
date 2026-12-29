@@ -4,6 +4,7 @@
 
 mod ad_checkpoint;
 mod descriptors;
+mod follow_cost;
 mod stock_delta;
 mod stock_delta_refusals;
 #[path = "../stock_delta_support/mod.rs"]

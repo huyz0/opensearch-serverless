@@ -1,0 +1,72 @@
+//! The follower shards whose steps landed on this node
+//! (`docs/specs/replication` AC-13): no writer holds a follower shard while
+//! it follows, so the janitor learns of it here. A landed step names a new
+//! manifest, the files it drops are judged by the janitor's sweeps as a
+//! writer's would be, and the shard is forgotten once its follow ends here.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use super::super::{HeldShard, WriterRole};
+
+/// A follower shard's index name, and a token that changes with each step
+/// landed.
+type Entry = (String, Arc<[u8]>);
+
+/// Follower shards by index uuid and number.
+#[derive(Default)]
+pub(in super::super) struct Followed {
+    shards: Mutex<HashMap<(String, u32), Entry>>,
+}
+
+impl WriterRole {
+    /// A follow step landed into `shard` of the follower `name` (`uuid`) at
+    /// `term`: its next janitor pass sweeps the shard. At most one entry a
+    /// follower shard whose follow ran on this node.
+    pub fn follow_landed(&self, name: &str, uuid: &str, shard: u32, term: u64) {
+        // ALLOC: one token a landed step; each step lands at a new term.
+        let token: Arc<[u8]> = Arc::from(term.to_be_bytes().as_slice());
+        // ALLOC: one entry a follower shard, as above.
+        let entry = (name.to_owned(), token);
+        self.splits
+            .followed
+            .shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            // ALLOC: as above.
+            .insert((uuid.to_owned(), shard), entry);
+    }
+
+    /// The follow into the index `uuid` ended here: its shards are a
+    /// writer's to sweep now.
+    pub fn follow_ended(&self, uuid: &str) {
+        self.splits
+            .followed
+            .shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(u, _), _| u != uuid);
+    }
+
+    /// The follower shards whose steps landed here that no writer here
+    /// holds, each with its landed step's token as its newest commit.
+    pub fn followed_shards(&self) -> Vec<HeldShard> {
+        let shards = self
+            .splits
+            .followed
+            .shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // ALLOC: one entry a follower shard, as above, once a pass.
+        shards
+            .iter()
+            .filter(|((uuid, shard), _)| !self.held(uuid, *shard))
+            .map(|((uuid, shard), (name, token))| HeldShard {
+                name: name.clone(),
+                uuid: uuid.clone(),
+                shard: *shard,
+                newest: Some(Arc::clone(token)),
+            })
+            .collect()
+    }
+}

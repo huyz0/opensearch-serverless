@@ -32,7 +32,7 @@ fn boot(root: &std::path::Path, extra: &[(&str, &str)]) -> Node {
     start(&config).expect("starts")
 }
 
-fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(node.addr(), method, target, body.map(str::as_bytes))
 }
 
@@ -45,7 +45,7 @@ const MAPPING: &str =
 
 /// A leader deployment at `root` with `logs`, 20 documents over two
 /// shards, published.
-fn leader(root: &std::path::Path) {
+pub(crate) fn leader(root: &std::path::Path) {
     let node = boot(root, &[]);
     let r = call(&node, "PUT", "/logs", Some(MAPPING));
     assert_eq!(r.status, 200, "{}", r.text());
@@ -101,7 +101,7 @@ fn status(node: &Node, follower: &str) -> serde_json::Value {
 }
 
 /// `follower`'s status once it is `want`, within 60 s.
-fn wait_status(node: &Node, follower: &str, want: &str) -> serde_json::Value {
+pub(crate) fn wait_status(node: &Node, follower: &str, want: &str) -> serde_json::Value {
     let started = Instant::now();
     loop {
         let now = status(node, follower);

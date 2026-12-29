@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
-use oss_meta::{CopyBuffers, FollowCopy, RestoreError};
+use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError};
 use oss_rest::RestError;
 
 use super::{ReplicationService, refuse};
@@ -82,7 +82,10 @@ impl ReplicationService {
         let (state, reason) = match outcome {
             Ok(()) => (State::Syncing, None),
             // Stopped, or another follow replaced this one: nothing to write.
-            Err(None) => return,
+            Err(None) => {
+                self.role.follow_ended(&job.record.follower_uuid);
+                return;
+            }
             Err(Some(why)) => (State::Failed, Some(why)),
         };
         if let Err(e) = self.move_record(job, state, reason) {
@@ -162,6 +165,17 @@ impl ReplicationService {
                     &ask,
                 );
                 match step {
+                    Ok(Followed::Landed { term, .. }) => {
+                        // The files the landed manifest drops are the
+                        // janitor's to judge.
+                        self.role.follow_landed(
+                            &record.follower,
+                            &record.follower_uuid,
+                            shard,
+                            term,
+                        );
+                        break;
+                    }
                     Ok(_) => break,
                     Err(RestoreError::Conflict { .. }) if tries < TRIES => {
                         tries = tries.saturating_add(1);
