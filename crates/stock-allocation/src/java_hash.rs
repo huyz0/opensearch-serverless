@@ -1,0 +1,165 @@
+//! The iteration order of a Java `HashSet<String>`, where an outcome
+//! depends on it.
+//!
+//! Ported from `java.util.HashMap` (OpenJDK 21) as `HashSet` uses it: the
+//! table grows by doubling once it holds more than three quarters of its
+//! buckets, a key's bucket is its spread `String.hashCode` masked to the
+//! table, and keys in one bucket keep their insertion order (a resize
+//! splits a bucket without reordering it). Buckets turned into trees, past
+//! eight keys in one bucket, are not modelled: the sets ordered here hold a
+//! shard's copies.
+
+/// `String.hashCode`: over the UTF-16 code units.
+pub fn string_hash(s: &str) -> i32 {
+    s.encode_utf16().fold(0i32, |h, unit| {
+        h.wrapping_mul(31).wrapping_add(i32::from(unit))
+    })
+}
+
+/// `HashMap.hash`: the high half folded into the low half.
+fn spread(h: i32) -> u32 {
+    let h = h as u32;
+    h ^ (h >> 16)
+}
+
+/// `HashMap.tableSizeFor`: the power of two at or above `cap`.
+fn table_size_for(cap: usize) -> usize {
+    cap.max(1).next_power_of_two()
+}
+
+/// A `HashSet<String>` for its order alone.
+#[derive(Debug, Clone)]
+pub struct JavaHashSet {
+    keys: Vec<String>,
+    capacity: usize,
+}
+
+impl JavaHashSet {
+    /// `new HashSet<>()`: sixteen buckets.
+    pub fn new() -> Self {
+        Self {
+            keys: Vec::new(),
+            capacity: 16,
+        }
+    }
+
+    /// `new HashSet<>(c)`: room for `c` at three quarters full, at least
+    /// sixteen buckets, then `c` added in its order.
+    pub fn from_ordered<'a>(items: impl ExactSizeIterator<Item = &'a str>) -> Self {
+        // (int) (c.size() / .75f) + 1, as float arithmetic truncates it.
+        let wanted = items.len().saturating_mul(4) / 3;
+        let mut set = Self {
+            keys: Vec::new(),
+            capacity: table_size_for(wanted.saturating_add(1).max(16)),
+        };
+        for item in items {
+            set.insert(item);
+        }
+        set
+    }
+
+    /// `add`: a new key grows the table past three quarters full.
+    pub fn insert(&mut self, key: &str) {
+        if self.keys.iter().any(|k| k == key) {
+            return;
+        }
+        // ALLOC: one key; these sets hold a shard's copies.
+        self.keys.push(key.to_owned());
+        let threshold = self.capacity.saturating_mul(3) / 4;
+        if self.keys.len() > threshold {
+            self.capacity = self.capacity.saturating_mul(2);
+        }
+    }
+
+    /// `remove`: the table does not shrink.
+    pub fn remove(&mut self, key: &str) {
+        self.keys.retain(|k| k != key);
+    }
+
+    /// Whether `key` is present.
+    pub fn contains(&self, key: &str) -> bool {
+        self.keys.iter().any(|k| k == key)
+    }
+
+    /// How many keys.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// The keys in the order Java iterates them.
+    pub fn ordered(&self) -> Vec<&str> {
+        let mask = u32::try_from(self.capacity.saturating_sub(1)).unwrap_or(u32::MAX);
+        let mut keyed: Vec<(u32, usize, &str)> = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(at, k)| (spread(string_hash(k)) & mask, at, k.as_str()))
+            .collect();
+        keyed.sort_unstable();
+        keyed.into_iter().map(|(_, _, k)| k).collect()
+    }
+}
+
+impl Default for JavaHashSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn string_hash_is_javas() {
+        assert_eq!(string_hash(""), 0);
+        assert_eq!(string_hash("a"), 97);
+        assert_eq!(string_hash("hello"), 99_162_322);
+        assert_eq!(string_hash("polygenelubricants"), i32::MIN);
+        assert_eq!(string_hash("\u{1F600}"), 1772899);
+    }
+
+    #[test]
+    fn order_follows_buckets_then_insertion() {
+        // "Aa" and "BB" share a hash, so a bucket: insertion order holds.
+        let mut set = JavaHashSet::new();
+        for k in ["BB", "b", "Aa", "a"] {
+            set.insert(k);
+        }
+        assert_eq!(set.ordered(), vec!["BB", "Aa", "a", "b"]);
+        set.remove("BB");
+        set.insert("BB");
+        assert_eq!(set.ordered(), vec!["Aa", "BB", "a", "b"]);
+        assert!(set.contains("a") && !set.contains("c") && set.len() == 4 && !set.is_empty());
+        set.insert("a");
+        assert_eq!(set.len(), 4);
+    }
+
+    #[test]
+    fn the_table_grows_past_three_quarters() {
+        // 16 and 32 differ in bucket for a hash with bit 4 set: "p" is 112.
+        let mut set = JavaHashSet::new();
+        set.insert("p");
+        set.insert("a");
+        assert_eq!(set.ordered(), vec!["p", "a"]);
+        for k in ["c", "d", "e", "f", "g", "h", "i", "j", "k", "l"] {
+            set.insert(k);
+        }
+        assert_eq!(set.ordered().first(), Some(&"p"));
+        set.insert("m");
+        assert_eq!(set.ordered().first(), Some(&"a"));
+        assert_eq!(set.capacity, 32);
+        assert_eq!(set.ordered().last(), Some(&"p"));
+        let copied = JavaHashSet::from_ordered(["x"; 0].into_iter());
+        assert_eq!(copied.capacity, 16);
+        let many: Vec<String> = (0..13).map(|i| i.to_string()).collect();
+        let copied = JavaHashSet::from_ordered(many.iter().map(String::as_str));
+        assert_eq!(copied.capacity, 32);
+        assert!(JavaHashSet::default().is_empty());
+    }
+}
