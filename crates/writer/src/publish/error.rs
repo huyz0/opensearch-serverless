@@ -44,6 +44,10 @@ pub enum PublishError {
     /// The register moved after a predecessor's commit was adopted from its
     /// log: nothing was retried over it, and the shard opens from the register.
     AdoptionLost,
+    /// A take's claim found the register past the commit the take restored
+    /// (a deposed writer's swap landed in between): nothing was swapped, and
+    /// the shard opens again from the register.
+    ClaimMoved,
     /// Too few holders confirmed the commit's files (docs/specs/
     /// ebs-copy-confirm): nothing was swapped, and the publisher keeps the
     /// commit and the generation it builds on for the next try.
@@ -58,6 +62,11 @@ pub enum PublishError {
     /// The bucket a member records its commit in failed.
     Bucket(crate::bucket::BucketError),
 }
+
+/// What [`PublishError::ClaimMoved`] says, for an opener that tells it from
+/// other refusals by its text.
+pub const CLAIM_MOVED: &str =
+    "the commit register moved past the commit this take restored; open from the register";
 
 impl fmt::Display for PublishError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -86,6 +95,7 @@ impl fmt::Display for PublishError {
             Self::AdoptionLost => f.write_str(
                 "the commit register moved after a logged commit was adopted; open from the register",
             ),
+            Self::ClaimMoved => f.write_str(CLAIM_MOVED),
             Self::PackExpired => {
                 write!(f, "the node pack landed too long before the manifest swap")
             }
@@ -166,6 +176,7 @@ mod tests {
             PublishError::CopiesStale.to_string(),
             "a holder keeps a newer commit of the shard; read the register"
         );
+        assert_eq!(PublishError::ClaimMoved.to_string(), super::CLAIM_MOVED);
         assert_eq!(
             PublishError::Unusable("why").to_string(),
             "the published commit cannot be built on: why"
