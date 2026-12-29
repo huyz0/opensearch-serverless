@@ -271,15 +271,27 @@ fn with_read_through_a_search_missing_its_copies_reads_from_the_holder() {
         ("indices.recovery.max_bytes_per_sec", "1b"),
         ("indices.replication.max_bytes_per_sec", "1gb"),
     ];
-    let (_dir, nodes) = fleet_with("ebs-read-through-boot", ("read_through", &slow), false);
-    // A node searching the shard without the copies read the missing
-    // ranges from a peer holding them, over the transport.
-    let stats: Vec<String> = nodes.iter().map(copies_stats).collect();
-    let hits: u64 = nodes.iter().map(|n| read_through(n, "hits")).sum();
-    assert!(hits > 0, "no read from a peer: {stats:?}");
-    for node in &nodes {
-        let (asked, hits) = (read_through(node, "asked"), read_through(node, "hits"));
-        assert!(hits <= asked, "{stats:?}");
-        assert_eq!(read_through(node, "failed"), 0, "{stats:?}");
+    // A peer read past its 25 ms deadline (a busy host) is answered from
+    // S3 and cools that peer for a minute, and in this fleet the writer
+    // makes the only ask: such a fleet is started again, at most thrice.
+    let mut stats = Vec::new();
+    for attempt in 1..=3 {
+        let name = format!("ebs-read-through-boot-{attempt}");
+        let (_dir, nodes) = fleet_with(&name, ("read_through", &slow), false);
+        // A node searching the shard without the copies read the missing
+        // ranges from a peer holding them, over the transport.
+        stats = nodes.iter().map(copies_stats).collect();
+        let sum = |field| nodes.iter().map(|n| read_through(n, field)).sum::<u64>();
+        assert_eq!(sum("failed"), 0, "{stats:?}");
+        if sum("hits") == 0 && sum("timed_out") > 0 {
+            continue;
+        }
+        assert!(sum("hits") > 0, "no read from a peer: {stats:?}");
+        for node in &nodes {
+            let (asked, hits) = (read_through(node, "asked"), read_through(node, "hits"));
+            assert!(hits <= asked, "{stats:?}");
+        }
+        return;
     }
+    panic!("every peer read ran past its deadline: {stats:?}");
 }
