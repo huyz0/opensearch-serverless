@@ -113,7 +113,10 @@ def case(index, primary, replica, extra, vectors=None):
         **extra,
     }
     mapping = {"properties": {**MAPPING["properties"], **(vectors or {})}}
-    rc.SEARCHES = SEARCHES
+    # Vector searches pinned to each copy, the Rust one taking them from a
+    # Java coordinator (docs/specs/stock-vector-queries).
+    searched = EXACT_SEARCHES if vectors is EXACT else GRAPH_SEARCHES if vectors is GRAPH else {}
+    rc.SEARCHES = {**SEARCHES, **searched}
     rig.call("PUT", f"/{index}", {"settings": settings, "mappings": mapping})
     rig.wait(f"{index} primary on {primary}", lambda: rig.copies(index) == [(primary, True, "STARTED")])
     rc.load(index)
@@ -127,9 +130,7 @@ def case(index, primary, replica, extra, vectors=None):
 
 def vectors_alike(java_written, rust_written, searches):
     """Java's answers over the copy Java wrote and over the copy it recovered
-    from Rust's files: a Rust member does not take vector queries from a
-    Java coordinator yet, so the vectors Rust wrote are checked as Java
-    reads them."""
+    from Rust's files: the vectors Rust wrote, as Java reads them."""
     bad = []
     pin = f"preference=_only_nodes:{rc.JAVA_NODE}"
     for name, body in searches.items():

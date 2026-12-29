@@ -17,6 +17,7 @@ use oss_transport::stream::{Input, Output, TaskId};
 mod built;
 mod fields;
 mod hit_options;
+mod knn;
 
 const FIXTURES: &str = include_str!("../fixtures/search.txt");
 

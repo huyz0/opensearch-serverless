@@ -28,6 +28,7 @@ pub mod aggs_terms;
 mod aggs_value;
 pub mod hit_options;
 mod query;
+mod query_knn;
 mod query_text;
 mod response;
 mod write;
@@ -44,6 +45,7 @@ pub use aggs_rare::{FILTER_THRESHOLD, RareAnswer, RareKeys, RareRequest};
 pub use aggs_terms::{Keys, Order, OrderSpec, SubAnswer, TermsAnswer, TermsRequest};
 pub use hit_options::HitOptions;
 pub use query::{Limits, Match, Node, Query, Value};
+pub use query_knn::{Generic, Knn, ScriptScore};
 pub use query_text::{Param, TextQuery};
 pub use response::{Hit, MAX_BYTES, Response};
 

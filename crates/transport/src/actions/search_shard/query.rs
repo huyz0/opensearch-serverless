@@ -105,6 +105,10 @@ pub enum Query {
     /// `match_phrase`, `multi_match`, `query_string`, `simple_query_string`,
     /// `prefix` or `wildcard`.
     Text(Box<super::query_text::TextQuery>),
+    /// The k-NN plugin's `knn`.
+    Knn(Box<super::query_knn::Knn>),
+    /// `script_score`.
+    ScriptScore(Box<super::query_knn::ScriptScore>),
 }
 
 /// A `match` query's options that a Rust node runs; the others are refused
@@ -149,6 +153,7 @@ pub(super) struct Budget {
     depth: usize,
     clauses: usize,
     items: usize,
+    generics: usize,
 }
 
 /// How many items (sorts, highlight fields and tags, stored and docvalue
@@ -156,12 +161,19 @@ pub(super) struct Budget {
 /// stays bounded however few bytes each item takes.
 pub(super) const HIT_ITEMS: usize = 1_024;
 
+/// How many generic values (script params and options, method parameters,
+/// each list element and map entry counted) one request may hold: room for
+/// a `knn_score` vector of the k-NN plugin's largest dimension, 16,000, four
+/// times over.
+pub(super) const GENERIC_ITEMS: usize = 65_536;
+
 impl Budget {
     pub(super) fn new(limits: Limits) -> Self {
         Self {
             depth: limits.depth,
             clauses: limits.clauses,
             items: HIT_ITEMS,
+            generics: GENERIC_ITEMS,
         }
     }
 
@@ -170,6 +182,15 @@ impl Budget {
         self.items = self.items.checked_sub(count).ok_or(Refusal::TooLarge(
             "sort, highlight, stored and docvalue items",
         ))?;
+        Ok(())
+    }
+
+    /// Spends `count` generic values, or refuses past [`GENERIC_ITEMS`].
+    pub(super) fn generics(&mut self, count: usize) -> Result<(), Refusal> {
+        self.generics = self
+            .generics
+            .checked_sub(count)
+            .ok_or(Refusal::TooLarge("generic values"))?;
         Ok(())
     }
 }
@@ -181,7 +202,7 @@ fn float(input: &mut Input<'_>, what: &'static str) -> Result<f32, Refusal> {
     Ok(f32::from_bits(u32::from_be_bytes(word)))
 }
 
-fn double(input: &mut Input<'_>, what: &'static str) -> Result<f64, Refusal> {
+pub(super) fn double(input: &mut Input<'_>, what: &'static str) -> Result<f64, Refusal> {
     let bytes = input.take(8, what)?;
     let mut word = [0_u8; 8];
     word.copy_from_slice(bytes);
@@ -376,6 +397,12 @@ pub(super) fn node(input: &mut Input<'_>, budget: &mut Budget) -> Result<Node, R
         "exists" => Query::Exists(input.string("a field")?),
         // ALLOC: one box a match query, bounded by the query clauses.
         "match" => Query::Match(Box::new(match_query(input)?)),
+        // ALLOC: one box a knn query, bounded by the query clauses.
+        "knn" => Query::Knn(Box::new(super::query_knn::knn(input, budget)?)),
+        "script_score" => {
+            // ALLOC: one box a script_score query, bounded by the query clauses.
+            Query::ScriptScore(Box::new(super::query_knn::script_score(input, budget)?))
+        }
         other => match super::query_text::read(other, input) {
             // ALLOC: one box a query, bounded by the query clauses.
             Some(text) => Query::Text(Box::new(text?)),
