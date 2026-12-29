@@ -17,6 +17,7 @@
 //! asked. A check runs on its own thread, so a long one (a new owner
 //! settling every name, paced) never holds up the node's stop.
 
+pub(crate) mod counters;
 pub(crate) mod java_fences;
 pub(crate) mod java_names;
 pub(crate) mod pass;
@@ -36,6 +37,7 @@ use oss_mem::{MemoryBudget, Pool, Reservation};
 use super::misses::{Catalog, Found as Held};
 use super::release::record;
 use super::{Registers, Upstream};
+use counters::{Counters, bump};
 use pass::{Look, Settled};
 use report::{Kind, Report};
 
@@ -94,6 +96,7 @@ pub(crate) struct Watch {
     /// A check's thread is running.
     running: AtomicBool,
     shown: Mutex<Shown>,
+    counters: Counters,
 }
 
 impl Watch {
@@ -116,6 +119,7 @@ impl Watch {
             owning: Mutex::new(None),
             running: AtomicBool::new(false),
             shown: Mutex::default(),
+            counters: Counters::default(),
         }
     }
 
@@ -159,6 +163,8 @@ impl Watch {
         let mut owning = self.owning.lock().unwrap_or_else(PoisonError::into_inner);
         let live = Self::candidates(leases, now_millis);
         let mine = owner(ShardKey::new(OWNER_KEY, 0), live.iter().copied()) == Some(&self.node);
+        let owns = mine && !period.is_zero() && self.upstream.origin().is_some();
+        self.counters.owning.store(owns, Ordering::Relaxed);
         let Some(origin) = self.upstream.origin().filter(|_| mine && !period.is_zero()) else {
             // A node that stops owning forgets what it settled: a later
             // owner settles every name again.
@@ -170,6 +176,10 @@ impl Watch {
             return;
         }
         state.last = Some(Instant::now());
+        bump(&self.counters.checks);
+        self.counters
+            .last_check_millis
+            .store(now_millis, Ordering::Relaxed);
         if state.known.is_none() {
             match self.read() {
                 Ok(known) => state.known = Some(known),
@@ -180,12 +190,14 @@ impl Watch {
             }
         }
         let bound = i64::try_from(self.upstream.placeholder_warn().as_millis()).unwrap_or(i64::MAX);
+        bump(&self.counters.stock_requests);
         let checked =
             java_names::fetch(&self.agent, &origin, &self.budget).and_then(|(java, _held)| {
                 let mut found =
                     pass::check(&java, &mut state.settled, &*self.look, (now_millis, bound))?;
                 // Read after the pass, so its memory is held only while
                 // judged and a release that ends meanwhile is seen ended.
+                bump(&self.counters.stock_requests);
                 let (fences, _fenced) = java_fences::fetch(&self.agent, &origin, &self.budget)?;
                 let read = std::mem::take(&mut found.records);
                 let releases = releases::check(&java, &fences, (&*self.look, read), now_millis)?;
@@ -199,6 +211,10 @@ impl Watch {
         let next = match checked {
             Ok((found, releases)) => {
                 state.fails = 0;
+                let reads = found.reads.saturating_add(releases.reads);
+                self.counters
+                    .record_reads
+                    .fetch_add(reads, Ordering::Relaxed);
                 self.hold_settled(state);
                 oss_obs::info!(
                     "unlisted health checked",
@@ -207,7 +223,7 @@ impl Watch {
                     stuck = releases.stuck.len(),
                     fences = releases.fences.len(),
                     marks = releases.marks.len(),
-                    reads = found.reads.saturating_add(releases.reads),
+                    reads = reads,
                     settled = state.settled.len()
                 );
                 let [shadowed, fences, marks] = &mut state.suspects;
@@ -221,6 +237,7 @@ impl Watch {
                 }
             }
             Err(why) => {
+                bump(&self.counters.failed);
                 state.fails = state.fails.saturating_add(1);
                 oss_obs::warn!(
                     "the unlisted health check failed",
@@ -246,6 +263,7 @@ impl Watch {
         };
         match self.write(&next, state.known.as_ref().map_or(0, |(_, g)| *g)) {
             Ok(generation) => {
+                bump(&self.counters.register_writes);
                 state.known = Some((Some(next.clone()), generation));
                 let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
                 shown.at = Some(Instant::now());
@@ -312,8 +330,16 @@ impl Watch {
         format!("{}{REGISTER}", self.base)
     }
 
+    /// The `serverless_unlisted` object of `_nodes/stats`, or `None` when no
+    /// upstream is set.
+    pub(crate) fn stats(&self) -> Option<String> {
+        self.upstream.origin()?;
+        Some(self.counters.json())
+    }
+
     /// The register and its generation: one GET.
     fn read(&self) -> Result<(Option<Report>, u64), String> {
+        bump(&self.counters.register_reads);
         // ALLOC: one buffer a read, REGISTER_BYTES.
         let mut buf = vec![0_u8; REGISTER_BYTES];
         match self.store.read_register(&self.key(), &mut buf) {

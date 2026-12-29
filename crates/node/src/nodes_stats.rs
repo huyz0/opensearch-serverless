@@ -66,6 +66,16 @@ const METRICS: &[&str] = &[
     "serverless_cost",
     "serverless_quorum_log",
     "serverless_tail",
+    "serverless_unlisted",
+];
+
+/// The node's own sections, in the order an answer draws them.
+const OWN_SECTIONS: [&str; 5] = [
+    "serverless_copies",
+    "serverless_cost",
+    "serverless_quorum_log",
+    "serverless_tail",
+    "serverless_unlisted",
 ];
 
 /// The names that select the asking node, beside its own id and name: no
@@ -292,25 +302,13 @@ impl NodesService {
         if wants.has("breaker") {
             out.write_all(b",\"breakers\":{}")?;
         }
-        if wants.has("serverless_copies")
-            && let Some(section) = self.copies.as_ref().and_then(|draw| draw())
-        {
-            write!(out, ",\"serverless_copies\":{section}")?;
-        }
-        if wants.has("serverless_cost")
-            && let Some(section) = self.cost.as_ref().and_then(|draw| draw())
-        {
-            write!(out, ",\"serverless_cost\":{section}")?;
-        }
-        if wants.has("serverless_quorum_log")
-            && let Some(section) = self.quorum_log.as_ref().and_then(|draw| draw())
-        {
-            write!(out, ",\"serverless_quorum_log\":{section}")?;
-        }
-        if wants.has("serverless_tail")
-            && let Some(section) = self.tail.as_ref().and_then(|draw| draw())
-        {
-            write!(out, ",\"serverless_tail\":{section}")?;
+        for name in OWN_SECTIONS {
+            let drawn = || self.sections.iter().find(|(n, _)| *n == name)?.1();
+            if wants.has(name)
+                && let Some(section) = drawn()
+            {
+                write!(out, ",\"{name}\":{section}")?;
+            }
         }
         write!(
             out,
@@ -458,29 +456,38 @@ pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Rout
 impl super::NodesService {
     /// Draws the `serverless_tail` stats section with `section`.
     #[must_use]
-    pub fn with_tail(mut self, section: super::StatsSection) -> Self {
-        self.tail = Some(section);
-        self
+    pub fn with_tail(self, section: super::StatsSection) -> Self {
+        self.with_section("serverless_tail", section)
     }
 
     /// Draws the `serverless_cost` stats section with `section`.
     #[must_use]
-    pub fn with_cost(mut self, section: super::StatsSection) -> Self {
-        self.cost = Some(section);
-        self
+    pub fn with_cost(self, section: super::StatsSection) -> Self {
+        self.with_section("serverless_cost", section)
     }
 
     /// Draws the `serverless_quorum_log` stats section with `section`.
     #[must_use]
-    pub fn with_quorum_log(mut self, section: super::StatsSection) -> Self {
-        self.quorum_log = Some(section);
-        self
+    pub fn with_quorum_log(self, section: super::StatsSection) -> Self {
+        self.with_section("serverless_quorum_log", section)
     }
 
     /// Draws the `serverless_copies` stats section with `copies`.
     #[must_use]
-    pub fn with_copies(mut self, copies: super::StatsSection) -> Self {
-        self.copies = Some(copies);
+    pub fn with_copies(self, copies: super::StatsSection) -> Self {
+        self.with_section("serverless_copies", copies)
+    }
+
+    /// Draws the `serverless_unlisted` stats section with `section`: a
+    /// route node's check of the stock cluster.
+    #[must_use]
+    pub fn with_unlisted(self, section: super::StatsSection) -> Self {
+        self.with_section("serverless_unlisted", section)
+    }
+
+    fn with_section(mut self, name: &'static str, draw: super::StatsSection) -> Self {
+        self.sections.retain(|(n, _)| *n != name);
+        self.sections.push((name, draw));
         self
     }
 }

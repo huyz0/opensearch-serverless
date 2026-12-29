@@ -46,9 +46,8 @@ pub use store::StoreHealth;
 /// live node keeps copies of (docs/specs/ebs-health).
 type OnDisks = (Vec<bool>, u32);
 
-/// What `_cluster/health` shows under `serverless_warnings`, asked once an
-/// answer: a JSON object, or `None` to show nothing.
-pub type Warnings = Box<dyn Fn() -> Option<String> + Send + Sync>;
+/// What `_cluster/health` shows under `serverless_warnings`.
+pub type Warnings = Arc<dyn crate::plugin_gates::StockWatch>;
 
 /// Serves the health routes over a [`HealthSource`].
 pub struct HealthService {
@@ -319,7 +318,7 @@ impl HealthService {
             health.status == Status::Yellow,
         )?;
         ebs::presence(out, *at_least)?;
-        if let Some(warnings) = self.warnings.as_ref().and_then(|w| w()) {
+        if let Some(warnings) = self.warnings.as_ref().and_then(|w| w.warnings()) {
             out.write_all(b",\"serverless_warnings\":")?;
             out.write_all(warnings.as_bytes())?;
         }
@@ -391,7 +390,7 @@ impl crate::assemble::Assembled {
         let (gc, holder) = (Arc::clone(&self.gc), Arc::clone(&self.holder));
         let search = Arc::clone(&self.search);
         let (quorum, writer) = (Arc::clone(&self.quorum_log), Arc::clone(&self.role));
-        let tail_writer = Arc::clone(&self.role);
+        let (tail_writer, unlisted) = (Arc::clone(&self.role), warnings.clone());
         let nodes = Arc::new(
             crate::nodes_route::NodesService::new(Arc::clone(&source), node, cluster, Some(http))
                 .with_page_cache(Arc::clone(self.search.page_cache()))
@@ -410,6 +409,7 @@ impl crate::assemble::Assembled {
                     crate::quorum_peer::section(replica, writer.quorum_log_section_stats())
                 }))
                 .with_tail(Box::new(move || tail_writer.tail_stats_json()))
+                .with_unlisted(Box::new(move || unlisted.as_ref()?.stats()))
                 .with_cost(crate::cost_stats::stats_section(
                     Arc::clone(&self.cost),
                     Arc::clone(&self.search),

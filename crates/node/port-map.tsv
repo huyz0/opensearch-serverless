@@ -1756,6 +1756,7 @@ src/plugin_proxy/divert/watch/report.rs	new		the health check's register and its
 src/plugin_proxy/divert/watch/report_tests.rs	new		tests of the health check's report; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/java_names_tests.rs	new		tests of reading the stock cluster's indices; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/tests.rs	new		tests of the owned health check against a scripted stock cluster; the Java shell has no stock cluster beside it
+src/plugin_proxy/divert/watch/counters.rs	new		the health check's counters shown in _nodes/stats as serverless_unlisted; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/java_fences.rs	new		the stock cluster's release fences read for the health check in one templates request; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/java_fences_tests.rs	new		tests of reading the stock cluster's release fences; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/releases.rs	new		the health check's stuck releases, leftover fences and stale release marks, reading only the records they name; the Java shell has no stock cluster beside it

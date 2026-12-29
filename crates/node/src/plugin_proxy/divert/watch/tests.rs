@@ -212,6 +212,22 @@ fn only_the_owner_asks_java_and_writes_only_when_the_warnings_change() {
     owning.tick(&live, NOW);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 1);
     assert_eq!(rig.puts(), 0, "a shadow seen once is not shown yet");
+    let stats: serde_json::Value =
+        serde_json::from_str(&owning.stats().expect("an upstream")).expect("json");
+    assert_eq!(stats["owning"], true);
+    assert_eq!(stats["checks"], 1);
+    assert_eq!(stats["stock_requests"], 2, "settings and fences");
+    assert_eq!(
+        stats["record_reads"], 3,
+        "logs and stock held, logs' release"
+    );
+    assert_eq!(stats["register_reads"], 1);
+    let other: serde_json::Value =
+        serde_json::from_str(&not.stats().expect("an upstream")).expect("json");
+    assert_eq!(
+        (&other["owning"], &other["checks"]),
+        (&false.into(), &0.into())
+    );
     owning.tick(&live, NOW);
     assert_eq!(
         rig.java.asked.load(Ordering::SeqCst),
