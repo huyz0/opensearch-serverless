@@ -118,8 +118,8 @@ jobs:
   # tested and the second half never, every night). Round-robin sharding deals
   # the mutants out one by one, so every slice mixes cheap and costly crates.
   # A 7-night cycle would take about 40 lanes, five times the runner hours.
-  # A slice that runs out of time still fails on a missed mutant it already
-  # found.
+  # A missed mutant does not fail the lane: each lane lists its misses in the
+  # "nightly: mutants" issue, so a red nightly means something broke.
   mutants:
     runs-on: ubuntu-24.04
     strategy:
@@ -166,8 +166,15 @@ jobs:
           MUTANTS_IN_PLACE=1 MUTANTS_BASELINE=run timeout 120m scripts/mutants.sh --all --sharding round-robin --shard "$slice/336" 2>&1 | tee "$RUNNER_TEMP/mutants.log"
           rc=${PIPESTATUS[0]}
           set -e
+          # A missed mutant is a gap to close, not a broken build: it is
+          # listed in the "nightly: mutants" issue and the lane stays green.
+          # A tree that does not build, a failing baseline
+          # (exit 4) or any other failure still fails the lane.
+          if [ "$rc" -eq 2 ] || { [ "$rc" -eq 124 ] && [ -s mutants.out/missed.txt ]; }; then
+            echo "::warning::mutants: slice $slice missed $(grep -c . mutants.out/missed.txt) mutants; listed in the nightly: mutants issue"
+            exit 0
+          fi
           if [ "$rc" -eq 124 ]; then
-            if grep -q 'MISSED' "$RUNNER_TEMP/mutants.log"; then exit 1; fi
             echo "::warning::mutants: slice $slice ran out of time with no miss so far"
             exit 0
           fi
@@ -181,6 +188,26 @@ jobs:
           o = json.load(open("mutants.out/outcomes.json"))
           print({k: v for k, v in o.items() if k != "outcomes"})
           PY
+      - name: list missed mutants
+        if: always() && hashFiles('mutants.out/missed.txt') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ matrix.lane }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -s mutants.out/missed.txt ] || exit 0
+          n=$(grep -c . mutants.out/missed.txt)
+          # A comment holds at most 65,536 characters: the first 200 misses.
+          body="$(printf 'Lane %s missed %s mutants: %s\n\n```\n%s\n```\n' "$LANE" "$n" "$URL" "$(head -n 200 mutants.out/missed.txt)")"
+          [ "$n" -le 200 ] || body="$body"$'\n'"($((n - 200)) more in the run's log.)"
+          title="nightly: mutants"
+          find() { gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty'; }
+          i=$(find)
+          # Four lanes finish together: with no issue open, each waits its
+          # lane's turn and looks again, so one lane creates it.
+          if [ -z "$i" ]; then sleep $((LANE * 20)); i=$(find); fi
+          if [ -n "$i" ]; then gh issue comment "$i" --body "$body"
+          else gh issue create --title "$title" --body "$body"; fi
       - name: report failure
         if: failure()
         env:

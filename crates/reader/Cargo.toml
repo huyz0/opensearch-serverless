@@ -16,6 +16,7 @@ oss-cluster = { workspace = true }
 oss-doc = { workspace = true }
 oss-ext = { workspace = true }
 oss-search = { workspace = true }
+oss-mem = { workspace = true }
 lucene-store = { workspace = true }
 lucene-index = { workspace = true }
 lucene-search = { workspace = true }
@@ -24,7 +25,6 @@ lucene-util = { workspace = true }
 
 [dev-dependencies]
 oss-blob = { workspace = true, features = ["emulator"] }
-oss-mem = { workspace = true }
 oss-rest = { workspace = true }
 lucene-codecs = { workspace = true }
 lucene-aggs = { workspace = true }

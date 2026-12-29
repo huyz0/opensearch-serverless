@@ -135,11 +135,15 @@ jobs:
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         run: rustup show
 
-      # Keep room for relinking the workspace test binaries during mutation testing.
-      - name: reclaim the unused Android SDK on disposable runners
+      # Keep room for the workspace test binaries and for relinking them during
+      # mutation testing: with the Android SDK alone gone, a full Rust run
+      # still ran out of disk mid-test (28 Dec). None of these toolchains is used.
+      - name: reclaim unused preinstalled toolchains on disposable runners
         if: runner.environment == 'github-hosted' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         run: |
-          sudo rm -rf -- /usr/local/lib/android/sdk
+          df -h "$GITHUB_WORKSPACE"
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
           df -h "$GITHUB_WORKSPACE"
 
       # Only main writes the cache, so PR branches cannot fill the 10 GB. The

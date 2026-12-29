@@ -30,6 +30,6 @@ fn a_commit_that_holds_every_pushed_record_leaves_nothing_skipped() {
     let newer = commit(&["a", "b", "c", "d", "e"]);
     assert!(builder.ready("u1", 0, &stage(2), &newer, 1_000).is_none());
     assert!(builder.settle(), "a build never finished");
-    builder.apply_pending("u1", 0, &stage(2), &newer);
+    let _ = builder.apply_pending("u1", 0, &stage(2), &newer, &|_| false);
     assert_eq!(held.subscription_to_ask("u1", 0, "w1"), NEW);
 }

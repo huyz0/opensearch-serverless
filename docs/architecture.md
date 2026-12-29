@@ -96,6 +96,7 @@ graph TD
     oss-reader --> oss-doc
     oss-reader --> oss-ext
     oss-reader --> oss-format
+    oss-reader --> oss-mem
     oss-reader --> oss-search
     oss-reader --> oss-types
     oss-replication --> oss-blob

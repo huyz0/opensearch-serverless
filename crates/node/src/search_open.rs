@@ -1,6 +1,7 @@
 //! Opening a shard of an index for a search: the pool charge, the commit
 //! it is open on, and the errors an open answers.
 
+use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
 use oss_blob::{BlobError, BlobStore};
@@ -28,35 +29,42 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// searched indexes no search holds until it fits; refused when none is
     /// left to close.
     fn charge(&self, bytes: usize) -> Result<Reservation, oss_mem::Exhausted> {
-        let mut trimmed_ranges = false;
+        let trimmed = Cell::new(false);
         loop {
             match self.budget.try_reserve(Pool::OpenIndexes, bytes) {
                 Ok(charge) => return Ok(charge),
                 Err(e) => {
-                    if !trimmed_ranges && !never_fits(&e) {
-                        trimmed_ranges = true;
-                        if self.cache.evict_idle_local_heap_inputs() {
-                            continue;
-                        }
-                    }
-                    let closed = {
-                        let mut set = self.lock();
-                        // Closing what cannot make room would only cost
-                        // those indexes a cold open; an index larger than
-                        // the whole pool never fits.
-                        if !closing_makes_room(&e, set.idle_bytes(|held| held.charge.bytes())) {
-                            return Err(e);
-                        }
-                        set.close_oldest()
-                    };
-                    // A closed index is held by no search: its engine state
-                    // and charge go here, with the set's lock released.
-                    if closed.is_none() {
+                    if !self.make_room(&e, &trimmed) {
                         return Err(e);
                     }
                 }
             }
         }
+    }
+
+    /// Frees some of what the `open_indexes` refusal `e` lacks: idle local
+    /// heap inputs once (`trimmed` says whether they went already), then the
+    /// least recently searched index no search holds. False when nothing
+    /// can make room: an index larger than the whole pool never fits, and
+    /// closing what cannot cover the shortfall would only cost those
+    /// indexes a cold open.
+    pub(super) fn make_room(&self, e: &oss_mem::Exhausted, trimmed: &Cell<bool>) -> bool {
+        if !trimmed.get() && !never_fits(e) {
+            trimmed.set(true);
+            if self.cache.evict_idle_local_heap_inputs() {
+                return true;
+            }
+        }
+        let closed = {
+            let mut set = self.lock();
+            if !closing_makes_room(e, set.idle_bytes(|held| held.charge.bytes())) {
+                return false;
+            }
+            set.close_oldest()
+        };
+        // A closed index is held by no search: its engine state, its
+        // overlay and its charge go here, with the set's lock released.
+        closed.is_some()
     }
 
     /// The open shard 0 of `index`, opened now if it is not yet, for an

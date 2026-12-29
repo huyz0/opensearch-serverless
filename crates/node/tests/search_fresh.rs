@@ -201,3 +201,68 @@ fn a_shard_whose_module_failed_the_overlay_build_answers_a_typed_refusal() {
         assert!(!body.contains("shard_behind_exception"), "{body}");
     }
 }
+
+/// A source the memory pool refuses every overlay: it asks for room once a
+/// build and holds nothing.
+struct NoRoom {
+    asked: Mutex<u32>,
+}
+
+impl OverlaySource for NoRoom {
+    fn ready(
+        &self,
+        _: &str,
+        _: u32,
+        _: &Stage,
+        _: &Arc<dyn CommitAccess>,
+        _: u64,
+    ) -> Option<Arc<Ready>> {
+        None
+    }
+
+    fn apply_pending(
+        &self,
+        _: &str,
+        _: u32,
+        _: &Stage,
+        _: &Arc<dyn CommitAccess>,
+        make_room: &dyn Fn(&oss_mem::Exhausted) -> bool,
+    ) -> Result<(), oss_mem::Exhausted> {
+        let refused = oss_mem::Exhausted {
+            pool: oss_mem::Pool::OpenIndexes,
+            requested: 300_000,
+            in_use: 1 << 20,
+            limit: 1 << 20,
+        };
+        let mut asked = self.asked.lock().expect("lock");
+        *asked = asked.saturating_add(1);
+        drop(asked);
+        // The searched shard is the only one open, and a search holds it:
+        // nothing can be closed for the overlay.
+        assert!(!make_room(&refused), "no idle index to close");
+        Err(refused)
+    }
+}
+
+// A full open_indexes pool is a memory refusal, not a shard behind its writes.
+#[test]
+fn a_shard_whose_overlay_the_pool_cannot_hold_answers_429_not_behind() {
+    let root = TempDir::new("fresh-no-room");
+    let dir = ByteBuffersDirectory::new();
+    let fx = fixture(root.path(), &dir, &["a", "b"]);
+    checked(&fx, i64::MAX, true);
+    let source = Arc::new(NoRoom {
+        asked: Mutex::new(0),
+    });
+    assert!(fx.service.set_overlay_source(Arc::clone(&source) as _));
+    let reply = fx.search();
+    let body = String::from_utf8_lossy(&reply.body);
+    assert_eq!(reply.status, 429, "{body}");
+    assert!(body.contains("circuit_breaking_exception"), "{body}");
+    assert!(body.contains("\"bytes_limit\":1048576"), "{body}");
+    assert!(!body.contains("shard_behind_exception"), "{body}");
+    assert!(
+        *source.asked.lock().expect("lock") > 0,
+        "the build was asked for"
+    );
+}
