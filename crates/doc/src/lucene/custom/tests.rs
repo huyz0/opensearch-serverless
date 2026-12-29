@@ -224,6 +224,29 @@ fn the_index_gram_and_shingle_diffs_widen_what_builds() {
     assert!(shingle(&[]).is_err());
     assert!(shingle(&[("index.max_shingle_diff", &["4"])]).is_ok());
     assert!(shingle(&[("index.analysis.filter.s.output_unigrams", &["false"])]).is_ok());
+    // Past the difference, the sizes keep their own bounds: 2 <= min <= max <= 100.
+    let sized = |min: &str, max: &str| {
+        Registry::from_settings(&settings(&[
+            ("index.max_shingle_diff", &["200"]),
+            ("index.analysis.analyzer.a.tokenizer", &["whitespace"]),
+            ("index.analysis.analyzer.a.filter", &["s"]),
+            ("index.analysis.filter.s.type", &["shingle"]),
+            ("index.analysis.filter.s.min_shingle_size", &[min]),
+            ("index.analysis.filter.s.max_shingle_size", &[max]),
+        ]))
+        .err()
+        .map(|e| e.to_string())
+    };
+    for (min, max) in [("2", "100"), ("3", "4")] {
+        assert_eq!(sized(min, max), None, "{min}..{max}");
+    }
+    for (min, max) in [("1", "2"), ("3", "2"), ("2", "101")] {
+        let refused = sized(min, max).unwrap_or_default();
+        assert!(
+            refused.contains("shingle sizes must satisfy 2 <= min <= max"),
+            "{min}..{max}: {refused}"
+        );
+    }
     // edge_ngram is never bounded by the difference, as in Java.
     let edge: &[(&str, &[&str])] = &[
         ("index.analysis.analyzer.a.tokenizer", &["e"]),
