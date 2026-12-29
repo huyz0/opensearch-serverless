@@ -332,11 +332,11 @@ fn a_resume_costs_its_budget_before_it_copies() {
     assert_eq!(c.status, 200, "{}", c.text());
     wait_for(&node, "m", "cancelled");
     // Asked again while the cancelled run's thread still holds its indices.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let started = Instant::now();
     let (status, counts) = loop {
         let (status, counts) =
             super::anywhere::cost(&node, "POST", "/_serverless/migrations/m/_resume");
-        if status != 409 || Instant::now() > deadline {
+        if status != 409 || started.elapsed() > Duration::from_secs(10) {
             break (status, counts);
         }
         std::thread::sleep(Duration::from_millis(50));

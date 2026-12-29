@@ -89,7 +89,7 @@ fn wait_for(node: &Node, id: &str, phase: &str) -> serde_json::Value {
 /// frees its indices as its thread ends, just after it records its end, so
 /// a resume in between is refused.
 fn resume_when_free(node: &Node, id: &str) -> support::Reply {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let started = Instant::now();
     loop {
         let r = call(
             node,
@@ -97,7 +97,7 @@ fn resume_when_free(node: &Node, id: &str) -> support::Reply {
             &format!("/_serverless/migrations/{id}/_resume"),
             None,
         );
-        if r.status != 409 || Instant::now() > deadline {
+        if r.status != 409 || started.elapsed() > Duration::from_secs(10) {
             return r;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -481,7 +481,7 @@ fn a_start_is_refused_past_the_running_limit_or_on_an_index_already_migrating() 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let r = loop {
         let r = call(&node, "POST", "/_serverless/migrations/three", Some(other));
-        if r.status != 429 || std::time::Instant::now() > deadline {
+        if r.status != 429 || std::time::started.elapsed() > Duration::from_secs(10) {
             break r;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
