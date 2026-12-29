@@ -147,7 +147,9 @@ impl ReplicationService {
             .index_descriptor(&leader_index)
             .map_err(|e| leader_refused(e, &leader_index))?;
         let uuid = oss_meta::new_id().map_err(unavailable)?;
-        self.create_follower(req, &follower, &uuid, (&leader_index, &described))?;
+        // ALLOC: one mark a start, as stock writes it: `<alias>:<index>`.
+        let mark = format!("{alias}:{leader_index}");
+        self.create_follower(req, &follower, &uuid, (&mark, &described))?;
         let started_millis = crate::clock::now_millis();
         let entry = Entry {
             // ALLOC: one entry a start.
@@ -198,7 +200,7 @@ impl ReplicationService {
         req: &mut Request<'_>,
         follower: &str,
         uuid: &str,
-        (leader_name, leader): (&str, &LeaderIndex),
+        (mark, leader): (&str, &LeaderIndex),
     ) -> Result<(), RestError> {
         let asked = CreateRequest {
             shards: leader.number_of_shards,
@@ -213,7 +215,7 @@ impl ReplicationService {
             uuid,
             check: &check,
             dry: false,
-            following: Some(leader_name),
+            following: Some(mark),
         };
         self.indices
             .create_released(req.body(), follower, asked, &released)

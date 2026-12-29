@@ -65,8 +65,18 @@ fn info() -> IndexInfo {
 }
 
 impl Routes for Local {
+    /// `blocked` is `docs` under `index.blocks.write`.
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        (name == "docs").then(info)
+        match name {
+            "docs" => Some(info()),
+            "blocked" => Some(IndexInfo {
+                name: "blocked".into(),
+                uuid: "blocked-uuid".into(),
+                write_block: oss_writer::bulk::WriteBlock::Full,
+                ..info()
+            }),
+            _ => None,
+        }
     }
 
     /// `down` stands for a name whose lookup the store did not answer.
@@ -364,4 +374,24 @@ fn a_name_the_store_could_not_look_up_answers_503_to_an_update_and_a_get() {
     let got = call(&r, "GET", "/down/_doc/1", None);
     assert_eq!(got.status, 503, "{}", got.text());
     assert_eq!(call(&r, "GET", "/nothing/_doc/1", None).status, 404);
+}
+
+#[test]
+fn an_update_of_a_write_blocked_index_is_refused_before_its_read() {
+    let r = rig();
+    // A missing document too: the block answers first, as stock's does.
+    let reply = update(&r, "absent", "", r#"{"doc":{"n":1}}"#);
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    let reply = call(
+        &r,
+        "POST",
+        "/blocked/_update/absent",
+        Some(r#"{"doc":{"n":1}}"#),
+    );
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert!(
+        reply.text().contains("cluster_block_exception"),
+        "{}",
+        reply.text()
+    );
 }

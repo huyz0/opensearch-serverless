@@ -110,7 +110,7 @@ fn no_writer_opens_on_a_follower_until_its_stop_lifts_the_mark() {
     let r = call(&node, "GET", "/copy/_settings?flat_settings=true", None);
     assert_eq!(
         json(&r)["copy"]["settings"]["index.plugins.replication.follower.leader_index"],
-        "one",
+        "east:one",
         "{}",
         r.text()
     );
@@ -141,6 +141,16 @@ fn no_writer_opens_on_a_follower_until_its_stop_lifts_the_mark() {
         assert_eq!(r.status, 400, "{body}: {}", r.text());
     }
 
+    // The block is the stop's to lift while the mark is stored, whatever
+    // the record says: a stop cut short has not raised the heads.
+    let r = call(
+        &node,
+        "PUT",
+        "/copy/_settings",
+        Some(r#"{"index.blocks.write":false}"#),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains("_stop lifts"), "{}", r.text());
     let r = call(
         &node,
         "POST",
