@@ -94,12 +94,16 @@ pub(crate) fn check(
         if index.hybrid && !index.releasing() && age > bound_millis {
             found.placeholders.push(index.name.clone());
         }
+        // A data stream's backing index takes the stream's writes, which
+        // are forwarded; other dot names never are.
+        if index.default_pipeline
+            && (!index.name.starts_with('.') || index.name.starts_with(".ds-"))
+        {
+            found.pipelines.push(index.name.clone());
+        }
         // Dot names are never this cluster's (the divert never sends them).
         if index.name.starts_with('.') {
             continue;
-        }
-        if index.default_pipeline {
-            found.pipelines.push(index.name.clone());
         }
         if settled.uuids.get(&index.name) == Some(&index.uuid) {
             next.insert(index.name.clone(), index.uuid.clone());

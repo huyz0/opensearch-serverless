@@ -16,16 +16,20 @@
 //!
 //! A `200` or `404` is kept for one window and for the origin it came from,
 //! so a busy writer asks once a window a node, not once a request, and a
-//! changed upstream is asked afresh. A create asks afresh each time
+//! changed upstream is asked afresh. A create asks afresh
 //! ([`Holds::place_fresh`]): a kept answer may have been given to one
-//! client's credentials, and a create must not rest on it. Questions in
-//! flight are bounded.
+//! client's credentials, and a create must not rest on it. Only an answer
+//! asked with no credentials less than [`FRESH`] ago is taken, so the two
+//! checks of one create ask once. Questions in flight are bounded.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+/// How old an answer asked with no credentials a create may take.
+pub(crate) const FRESH: Duration = Duration::from_secs(1);
 
 /// The most answers kept; past it, they are all dropped.
 pub(crate) const MAX_KEPT: usize = 4_096;
@@ -39,6 +43,8 @@ pub(crate) enum Says {
     /// `200`, and an index of it has this default pipeline, which may
     /// send a document to another index.
     Reroutes(Arc<str>),
+    /// `200`, with more indices behind the name than a question reads.
+    TooMany,
     /// `404`: nothing has it.
     Lacks,
     /// `401` or `403`: Java would not say, to these credentials.
@@ -54,6 +60,8 @@ pub(crate) enum Place {
     There,
     /// The stock cluster holds it under this default pipeline.
     Reroutes(Arc<str>),
+    /// The stock cluster holds it, behind more indices than are checked.
+    TooMany,
     /// Here.
     Here,
     /// Refused with Java's status.
@@ -79,9 +87,9 @@ pub(crate) struct Holds {
     ask: Box<dyn Ask>,
     window: Duration,
     now: Box<dyn Fn() -> Instant + Send + Sync>,
-    /// Each name's answer, when it was given, and the origin generation it
-    /// came from.
-    kept: Mutex<HashMap<String, (Place, Instant, u64)>>,
+    /// Each name's answer, when it was given, the origin generation it
+    /// came from, and whether it was asked with credentials.
+    kept: Mutex<HashMap<String, (Place, Instant, u64, bool)>>,
     asking: AtomicUsize,
     /// The last look at Java's plugins: whether it runs the security
     /// plugin (`None`: it did not say), when, and the origin generation
@@ -162,7 +170,7 @@ impl Holds {
         let now = (self.now)();
         {
             let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((place, at, from)) = kept.get(name)
+            if let Some((place, at, from, _)) = kept.get(name)
                 && *from == origin
                 && now.saturating_duration_since(*at) < self.window
             {
@@ -172,17 +180,23 @@ impl Holds {
         self.ask(name, authorization, origin, max_asking, now)
     }
 
-    /// As [`Holds::place`], always asked: no kept answer is taken, since
-    /// one may have been given to another client's credentials. The answer
-    /// is kept for writes as any other.
-    pub(crate) fn place_fresh(
-        &self,
-        name: &str,
-        authorization: Option<&str>,
-        origin: u64,
-        max_asking: usize,
-    ) -> Place {
-        self.ask(name, authorization, origin, max_asking, (self.now)())
+    /// As [`Holds::place`], asked with no credentials, taking a kept
+    /// answer only when it too was asked with none less than [`FRESH`]
+    /// ago: one may have been given to another client's credentials, and
+    /// an older one widens the window in which the stock cluster may
+    /// create the name unseen. The answer is kept for writes as any other.
+    pub(crate) fn place_fresh(&self, name: &str, origin: u64, max_asking: usize) -> Place {
+        let now = (self.now)();
+        {
+            let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((place, at, from, false)) = kept.get(name)
+                && *from == origin
+                && now.saturating_duration_since(*at) < FRESH
+            {
+                return place.clone();
+            }
+        }
+        self.ask(name, None, origin, max_asking, now)
     }
 
     fn ask(
@@ -205,7 +219,15 @@ impl Holds {
         self.asking.fetch_sub(1, Ordering::AcqRel);
         let place = match says {
             Says::Holds => Place::There,
-            Says::Reroutes(pipeline) => Place::Reroutes(pipeline),
+            Says::Reroutes(pipeline) => {
+                oss_obs::info!(
+                    "a stock index has a default pipeline that may send documents elsewhere",
+                    name = name,
+                    pipeline = &*pipeline
+                );
+                Place::Reroutes(pipeline)
+            }
+            Says::TooMany => Place::TooMany,
             Says::Lacks => Place::Here,
             Says::Denied(status) => return Place::Denied(status),
             Says::Unsure => return Place::Unknown,
@@ -215,7 +237,10 @@ impl Holds {
             kept.clear();
         }
         // ALLOC: one answer a name asked, at most MAX_KEPT.
-        kept.insert(name.to_owned(), (place.clone(), now, origin));
+        kept.insert(
+            name.to_owned(),
+            (place.clone(), now, origin, authorization.is_some()),
+        );
         place
     }
 }

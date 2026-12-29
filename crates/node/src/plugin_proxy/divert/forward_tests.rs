@@ -79,7 +79,9 @@ fn stock() -> (String, Arc<Mutex<Vec<Seen>>>) {
                 200
             };
             let body = match (asked, status) {
-                (true, 200) => r#"{"java-logs":{"settings":{}}}"#,
+                (true, 200) => {
+                    r#"{"java-logs":{"settings":{},"defaults":{"index.default_pipeline":"_none"}}}"#
+                }
                 (true, _) => "",
                 _ => r#"{"errors":false}"#,
             };

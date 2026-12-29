@@ -266,7 +266,9 @@ fn stock_answering(heads: &'static [(&'static str, u16)]) -> (String, Arc<Mutex<
                 (200, Some(name)) if name.starts_with("piped") => {
                     format!(r#"{{"{name}":{{"settings":{{"index.default_pipeline":"by-date"}}}}}}"#)
                 }
-                (200, Some(name)) => format!(r#"{{"{name}":{{"settings":{{}}}}}}"#),
+                (200, Some(name)) => format!(
+                    r#"{{"{name}":{{"settings":{{}},"defaults":{{"index.default_pipeline":"_none"}}}}}}"#
+                ),
                 _ => String::new(),
             };
             let reply = format!(
@@ -282,7 +284,7 @@ fn stock_answering(heads: &'static [(&'static str, u16)]) -> (String, Arc<Mutex<
 /// The request line asking the stand-in whether it holds `name`.
 fn asked(name: &str) -> String {
     format!(
-        "GET /{name}/_settings/index.default_pipeline?flat_settings=true&expand_wildcards=all HTTP/1.1"
+        "GET /{name}/_settings/index.default_pipeline?flat_settings=true&expand_wildcards=all&include_defaults=true HTTP/1.1"
     )
 }
 

@@ -14,8 +14,11 @@ use super::holds::{Ask, Says};
 pub(super) const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most of an answer about a name a question reads: an alias or data
-/// stream answers one entry an index behind it, about 100 bytes each.
-const NAME_ANSWER_BYTES: u64 = 256 << 10;
+/// stream answers one entry an index behind it, about 70 bytes each, so
+/// about 1,800 indices. Parsed, it takes about four times as much, held
+/// only while the question runs; questions in flight are bounded by
+/// `serverless.stock.max_forwards`.
+const NAME_ANSWER_BYTES: u64 = 128 << 10;
 
 /// `GET /<name>/_settings/index.default_pipeline` to the stock cluster,
 /// with the client's credentials.
@@ -32,7 +35,9 @@ impl Ask for SettingsOfName {
         // ALLOC: one URL a name asked, at most once a window.
         let mut url = format!("{origin}/");
         super::names::push_name(&mut url, name);
-        url.push_str("/_settings/index.default_pipeline?flat_settings=true&expand_wildcards=all");
+        url.push_str(
+            "/_settings/index.default_pipeline?flat_settings=true&expand_wildcards=all&include_defaults=true",
+        );
         let mut get = self.agent.get(&url);
         if let Some(value) = authorization {
             get = get.header("authorization", value);
@@ -47,13 +52,15 @@ impl Ask for SettingsOfName {
             _ => return Says::Unsure,
         }
         // ALLOC: one answer a name asked, at most NAME_ANSWER_BYTES.
-        let Ok(body) = answer
+        let body = match answer
             .body_mut()
             .with_config()
             .limit(NAME_ANSWER_BYTES)
             .read_to_vec()
-        else {
-            return Says::Unsure;
+        {
+            Ok(body) => body,
+            Err(ureq::Error::BodyExceedsLimit(_)) => return Says::TooMany,
+            Err(_) => return Says::Unsure,
         };
         default_pipeline(&body)
     }
@@ -85,30 +92,33 @@ impl Ask for SettingsOfName {
 const PLUGINS_BYTES: u64 = 64 << 10;
 
 /// What a `200` answer of `GET /<name>/_settings/index.default_pipeline`
-/// says: [`Says::Reroutes`] naming the first default pipeline set on an
-/// index behind the name, other than `_none`, else [`Says::Holds`]. A body
-/// that is not such an answer is [`Says::Unsure`]: a pipeline cannot be
-/// ruled out.
+/// with `include_defaults` says: [`Says::Reroutes`] naming the first default
+/// pipeline set on an index behind the name, other than `_none`, else
+/// [`Says::Holds`]. With defaults included, every index Java shows names
+/// its default pipeline, set (`settings`) or not (`defaults`, `_none`), and
+/// a data stream answers its backing indices. So an answer naming no index
+/// (one the credentials may not see), an index naming no pipeline, or a
+/// body that is not such an answer is [`Says::Unsure`]: a pipeline cannot
+/// be ruled out.
 pub(super) fn default_pipeline(body: &[u8]) -> Says {
     use oss_doc::mapping::json::{Json, parse};
+    const KEY: &str = "index.default_pipeline";
     let Ok(Json::Obj(indices)) = parse(body) else {
         return Says::Unsure;
     };
+    if indices.is_empty() {
+        return Says::Unsure;
+    }
     for (_, index) in &indices {
-        let Some(Json::Obj(settings)) = index.get("settings") else {
+        let named = ["settings", "defaults"]
+            .iter()
+            .find_map(|group| index.get(group).and_then(|g| g.get(KEY)));
+        let Some(Json::Str(pipeline)) = named else {
             return Says::Unsure;
         };
-        for (key, value) in settings {
-            if key != "index.default_pipeline" {
-                continue;
-            }
-            let Json::Str(pipeline) = value else {
-                return Says::Unsure;
-            };
-            if pipeline != "_none" {
-                // ALLOC: one pipeline name an answer, kept a window.
-                return Says::Reroutes(std::sync::Arc::from(pipeline.as_str()));
-            }
+        if pipeline != "_none" {
+            // ALLOC: one pipeline name an answer, kept a window.
+            return Says::Reroutes(std::sync::Arc::from(pipeline.as_str()));
         }
     }
     Says::Holds

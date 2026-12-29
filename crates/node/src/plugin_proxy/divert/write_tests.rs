@@ -9,7 +9,11 @@ fn a_write_to_a_stock_index_with_a_default_pipeline_is_refused_unless_allowed() 
     set_upstream(&node, &origin);
     let answer = send(&node, &put("piped-logs", ""));
     assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
-    assert!(answer.contains("[by-date]"), "names the pipeline: {answer}");
+    assert!(answer.contains("default pipeline"), "{answer}");
+    assert!(
+        !answer.contains("by-date"),
+        "a kept answer may be another client's: the pipeline is not named: {answer}"
+    );
     assert!(
         answer.contains("serverless.stock.forward_default_pipeline"),
         "{answer}"

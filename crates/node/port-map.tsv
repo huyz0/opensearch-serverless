@@ -1826,3 +1826,4 @@ src/writer/migrate/follow.rs	new		a follow's record register `replications/<foll
 src/writer/migrate/followed.rs	new		the follower shards a follow step landed on here, swept by this node's janitor until the follow ends; no Java counterpart
 src/plugin_proxy/divert/ask_tests.rs	new		tests of reading the stock cluster's answer whether it holds a name
 src/plugin_proxy/divert/write_tests.rs	new		tests of writes to a stock-held name the route node refuses
+src/plugin_proxy/divert/watch/pipelines_tests.rs	new		tests of stock indices with a default pipeline in the health report

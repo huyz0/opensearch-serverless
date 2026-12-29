@@ -72,9 +72,16 @@ fn stock(plugins: u16) -> (String, Arc<Mutex<Vec<String>>>) {
                 ["GET", path, _] if path.starts_with("/_nodes/_local/plugins") => plugins,
                 _ => 201,
             };
+            let asked = is_question(&line);
             log.lock().expect("log").push(line);
+            let body = if status == 200 && asked {
+                r#"{"java-x":{"settings":{},"defaults":{"index.default_pipeline":"_none"}}}"#
+            } else {
+                "{}"
+            };
             let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-length: 2\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{{}}"
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{body}",
+                body.len()
             );
             let _ = socket.write_all(reply.as_bytes());
         }

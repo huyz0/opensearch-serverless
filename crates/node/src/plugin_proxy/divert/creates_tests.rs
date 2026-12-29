@@ -97,8 +97,8 @@ fn a_name_java_holds_is_never_created_here() {
     assert_eq!(status(c.check("new-logs")), None);
     assert_eq!(
         fake.asked.load(Ordering::SeqCst),
-        6,
-        "each create asks afresh"
+        5,
+        "the two checks of one create, within a second, ask once"
     );
 }
 

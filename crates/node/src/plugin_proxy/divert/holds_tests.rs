@@ -196,3 +196,39 @@ fn an_unanswered_look_is_kept_a_window_and_one_look_runs_at_a_time() {
     assert_eq!(h.secured(1, period), Some(false));
     assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn a_create_takes_only_an_answer_asked_with_no_credentials_within_a_second() {
+    let (h, fake, clock) = holds();
+    assert_eq!(place(&h, "logs", Some("Basic dTpw")), Place::Here);
+    assert_eq!(h.place_fresh("logs", 1, 8), Place::Here);
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        2,
+        "an answer given to a client's credentials is not taken"
+    );
+    assert_eq!(h.place_fresh("logs", 1, 8), Place::Here);
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        2,
+        "the second check of one create takes the first's answer"
+    );
+    clock.advance(super::FRESH);
+    fake.set("logs", Says::Holds);
+    assert_eq!(h.place_fresh("logs", 1, 8), Place::There, "asked again");
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        fake.auth.lock().unwrap().last(),
+        Some(&None),
+        "a create asks with no credentials"
+    );
+}
+
+#[test]
+fn more_indices_than_are_read_is_kept_as_held() {
+    let (h, fake, _) = holds();
+    fake.set("wide", Says::TooMany);
+    assert_eq!(place(&h, "wide", None), Place::TooMany);
+    assert_eq!(place(&h, "wide", None), Place::TooMany);
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 1, "kept a window");
+}

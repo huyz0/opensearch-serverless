@@ -208,13 +208,17 @@ fn stock_indices_with_a_default_pipeline_are_found_without_a_read() {
         default_pipeline: true,
         ..index(".system", "us", NOW - 2 * HOUR)
     });
+    java.push(JavaIndex {
+        default_pipeline: true,
+        ..index(".ds-app-000001", "ud", NOW - 2 * HOUR)
+    });
     let first = check(&java, &mut settled, &here, (NOW, 24 * HOUR)).expect("checks");
     assert_eq!(
         first.pipelines,
-        ["idx-0", "idx-1"],
-        "dot names are never sent"
+        ["idx-0", "idx-1", ".ds-app-000001"],
+        "a backing index takes its stream's writes; other dot names are never sent"
     );
     let again = check(&java, &mut settled, &here, (NOW + HOUR, 24 * HOUR)).expect("checks");
     assert_eq!(again.reads, 0, "settled names cost no read");
-    assert_eq!(again.pipelines.len(), 2, "found on every check");
+    assert_eq!(again.pipelines.len(), 3, "found on every check");
 }
