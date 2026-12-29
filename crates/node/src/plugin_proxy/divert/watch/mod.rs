@@ -3,20 +3,24 @@
 //! among the live nodes whose lease names the `stock_route` capability,
 //! reads the stock cluster's indices once a
 //! `serverless.stock.health_check_seconds`, compares them with this
-//! cluster's catalog (`pass`) and keeps what it found in the register
+//! cluster's catalog (`pass`) and its release fences and marks with the
+//! release records they name (`releases`), and keeps what it found in the register
 //! `<base>unlisted-health`, written only when the warnings change. Every
 //! route node shows that register in `_cluster/health` as
 //! `serverless_warnings`, read when health is asked and kept for a period.
 //!
-//! A check costs the stock cluster one metadata request and this cluster
-//! a catalog read per name not yet settled: the stock cluster's new
-//! indices and the names warned of. No list, no timer per index, and a
+//! A check costs the stock cluster one metadata request and one templates
+//! request, and this cluster a catalog read per name not yet settled (the
+//! stock cluster's new indices and the names warned of) and a record read
+//! per name a release mark or fence names. No list, no timer per index, and a
 //! node that does not own the check makes no request until health is
 //! asked. A check runs on its own thread, so a long one (a new owner
 //! settling every name, paced) never holds up the node's stop.
 
+pub(crate) mod java_fences;
 pub(crate) mod java_names;
 pub(crate) mod pass;
+pub(crate) mod releases;
 pub(crate) mod report;
 
 use std::collections::BTreeSet;
@@ -57,10 +61,11 @@ struct Owning {
     settled: Settled,
     /// The memory `settled` holds.
     held: Option<Reservation>,
-    /// The names the last check found shadowed: a name is shown once two
-    /// checks in a row found it, so a release that ends between a check's
-    /// two reads of a name is not shown.
-    suspects: BTreeSet<String>,
+    /// What the last check found shadowed, and the fences and marks it
+    /// found left behind: each is shown once two checks in a row found
+    /// it, so a release that ends between a check's two reads of a name
+    /// (Java's answer, then the record) is not shown.
+    suspects: [BTreeSet<String>; 3],
     last: Option<Instant>,
     fails: u32,
     /// The register as last read or written, with its generation.
@@ -177,7 +182,13 @@ impl Watch {
         let bound = i64::try_from(self.upstream.placeholder_warn().as_millis()).unwrap_or(i64::MAX);
         let checked =
             java_names::fetch(&self.agent, &origin, &self.budget).and_then(|(java, _held)| {
-                pass::check(&java, &mut state.settled, &*self.look, (now_millis, bound))
+                let (fences, _fenced) = java_fences::fetch(&self.agent, &origin, &self.budget)?;
+                let found =
+                    pass::check(&java, &mut state.settled, &*self.look, (now_millis, bound))?;
+                Ok((
+                    found,
+                    releases::check(&java, &fences, &*self.look, now_millis)?,
+                ))
             });
         let before = state
             .known
@@ -185,23 +196,26 @@ impl Watch {
             .and_then(|(r, _)| r.clone())
             .unwrap_or_default();
         let next = match checked {
-            Ok(found) => {
+            Ok((found, releases)) => {
                 state.fails = 0;
                 self.hold_settled(state);
                 oss_obs::info!(
                     "unlisted health checked",
                     shadowed = found.shadowed.len(),
                     placeholders = found.placeholders.len(),
-                    reads = found.reads,
+                    stuck = releases.stuck.len(),
+                    fences = releases.fences.len(),
+                    marks = releases.marks.len(),
+                    reads = found.reads.saturating_add(releases.reads),
                     settled = state.settled.len()
                 );
-                let seen: BTreeSet<String> = found.shadowed.into_iter().collect();
-                // ALLOC: the names two checks in a row found shadowed.
-                let shown = seen.intersection(&state.suspects).cloned().collect();
-                state.suspects = seen;
+                let [shadowed, fences, marks] = &mut state.suspects;
                 Report {
-                    shadowed: Kind::of(shown),
+                    shadowed: Kind::of(twice(shadowed, found.shadowed)),
                     placeholders: Kind::of(found.placeholders),
+                    stuck: Kind::of(releases.stuck),
+                    fences: Kind::of(twice(fences, releases.fences)),
+                    marks: Kind::of(twice(marks, releases.marks)),
                     ..Report::default()
                 }
             }
@@ -332,6 +346,15 @@ impl Watch {
     }
 }
 
+/// The names of `seen` the last check found too; `suspects` becomes `seen`.
+fn twice(suspects: &mut BTreeSet<String>, seen: Vec<String>) -> Vec<String> {
+    let seen: BTreeSet<String> = seen.into_iter().collect();
+    // ALLOC: the names two checks in a row found.
+    let shown = seen.intersection(suspects).cloned().collect();
+    *suspects = seen;
+    shown
+}
+
 impl std::fmt::Debug for Watch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Watch")
@@ -356,8 +379,15 @@ impl Look for CatalogLook {
         Ok(self.catalog.find(name)? == Held::Present)
     }
 
-    fn releasing(&self, name: &str) -> Result<bool, String> {
-        Ok(record::read(&*self.store, &self.base, name)?.is_some())
+    fn release(&self, name: &str) -> Result<Option<releases::Release>, String> {
+        Ok(
+            record::read(&*self.store, &self.base, name)?.map(|r| releases::Release {
+                expires_millis: i64::try_from(r.expires_millis).unwrap_or(i64::MAX),
+                stuck: r.stuck.is_some(),
+                id: r.id,
+                uuid: r.uuid,
+            }),
+        )
     }
 
     fn pace(&self) {

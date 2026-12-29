@@ -26,9 +26,14 @@ impl Look for Here {
         Ok(self.held.borrow().contains(name))
     }
 
-    fn releasing(&self, name: &str) -> Result<bool, String> {
+    fn release(&self, name: &str) -> Result<Option<Release>, String> {
         self.reads.set(self.reads.get().saturating_add(1));
-        Ok(self.releases.borrow().contains(name))
+        Ok(self.releases.borrow().contains(name).then(|| Release {
+            id: "r".to_owned(),
+            uuid: "u".to_owned(),
+            expires_millis: NOW,
+            stuck: false,
+        }))
     }
 
     fn pace(&self) {
@@ -42,7 +47,7 @@ fn index(name: &str, uuid: &str, created: i64) -> JavaIndex {
         uuid: uuid.to_owned(),
         created_millis: created,
         hybrid: false,
-        releasing: false,
+        mark: None,
     }
 }
 
@@ -123,7 +128,7 @@ fn a_name_under_a_release_is_never_shadowed() {
         .extend(["recorded".to_owned(), "marked".to_owned()]);
     here.releases.borrow_mut().insert("recorded".to_owned());
     let mut marked = index("marked", "u2", NOW - 2 * HOUR);
-    marked.releasing = true;
+    marked.mark = Some("u:r".to_owned());
     let java = vec![index("recorded", "u1", NOW - 2 * HOUR), marked];
     let found = check(&java, &mut Settled::default(), &here, (NOW, 24 * HOUR)).expect("checks");
     assert!(found.shadowed.is_empty(), "{found:?}");
@@ -154,7 +159,7 @@ fn a_listed_hybrid_index_past_its_bound_is_a_placeholder_unless_released() {
     young.hybrid = true;
     let mut releasing = index("releasing", "u3", NOW - 48 * HOUR);
     releasing.hybrid = true;
-    releasing.releasing = true;
+    releasing.mark = Some("u3:r".to_owned());
     let stock = index("stock", "u4", NOW - 48 * HOUR);
     let java = vec![old, young, releasing, stock];
     let found = check(
