@@ -123,10 +123,9 @@ pub(crate) fn config() -> ServerConfig {
 }
 
 /// A client that keeps one socket to `server`, opened, handshaken and
-/// answered before the test fills a lane. A socket opened later sends its
-/// `internal:transport/handshake` to the shared workers, where it is
-/// counted in flight beside the test's own calls and, when those workers
-/// are held full, refused busy.
+/// answered before the test fills a lane, so the test's calls share one
+/// socket and the server counts in flight only what the test sends: a
+/// socket opened later counts its `internal:transport/handshake` too.
 pub(crate) fn one_warm_socket(server: &Server, budget: &MemoryBudget) -> (Arc<Client>, PeerId) {
     let client = Arc::new(Client::new(
         ClientConfig {

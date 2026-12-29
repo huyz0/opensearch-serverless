@@ -68,6 +68,19 @@ impl Lanes {
     }
 }
 
+/// The name of pool `pool`'s threads: the shared workers are pool 0, the
+/// handshake's lane `handshake`, and each other lane its index.
+pub(super) fn thread_name(pool: usize, handshake: usize) -> String {
+    match pool {
+        // ALLOC: one thread name a pool, set at start.
+        0 => "transport-worker".to_owned(),
+        // ALLOC: as above.
+        lane if lane == handshake => "transport-handshake".to_owned(),
+        // ALLOC: as above.
+        lane => format!("transport-lane-{lane}"),
+    }
+}
+
 /// The last value of the request header `key`: the one the MAC's digest of
 /// the headers keeps when a header repeats.
 fn last<'a>(variable: &'a VariableHeader, key: &str) -> Option<&'a str> {
@@ -101,6 +114,14 @@ mod tests {
             action: "a".to_owned(),
             ..VariableHeader::default()
         }
+    }
+
+    #[test]
+    fn each_pool_names_its_threads() {
+        assert_eq!(thread_name(0, 3), "transport-worker");
+        assert_eq!(thread_name(1, 3), "transport-lane-1");
+        assert_eq!(thread_name(2, 3), "transport-lane-2");
+        assert_eq!(thread_name(3, 3), "transport-handshake");
     }
 
     #[test]
