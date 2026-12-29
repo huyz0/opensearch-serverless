@@ -323,14 +323,7 @@ impl Server {
             let (sender, queue) = sync_channel::<Job>(queue);
             jobs.push(sender);
             let queue = Arc::new(Mutex::new(queue));
-            // ALLOC: one thread name a pool, set at start.
-            let name = match pool {
-                0 => "transport-worker".to_owned(),
-                // ALLOC: as above.
-                lane if lane == handshake_pool => "transport-handshake".to_owned(),
-                // ALLOC: as above.
-                lane => format!("transport-lane-{lane}"),
-            };
+            let name = lanes::thread_name(pool, handshake_pool);
             for _ in 0..workers.max(1) {
                 let queue = Arc::clone(&queue);
                 let shared = Arc::clone(&shared);
