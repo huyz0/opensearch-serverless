@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use oss_transport::client::{CallError, Client, ClientConfig};
+use oss_transport::client::{CallError, Client};
 use oss_transport::server::Lane;
 
 use crate::wire::support::*;
@@ -32,8 +32,7 @@ fn a_full_lane_refuses_its_actions_and_the_shared_workers_still_serve() {
             Arc::new(Hold(Arc::clone(&barrier), Arc::clone(&started))),
         )]),
     );
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
-    let peer = peer(&server);
+    let (client, peer) = one_warm_socket(&server, &budget);
     let spawn = |client: &Arc<Client>| {
         let client = Arc::clone(client);
         let peer = peer.clone();
@@ -128,8 +127,7 @@ fn a_handler_learns_how_long_its_request_waited_for_a_worker() {
         &budget,
         handlers(vec![("test:waited", Arc::clone(&handler) as _)]),
     );
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
-    let peer = peer(&server);
+    let (client, peer) = one_warm_socket(&server, &budget);
     let calls: Vec<_> = (0..2)
         .map(|_| {
             let (client, peer) = (Arc::clone(&client), peer.clone());
@@ -209,8 +207,7 @@ fn a_header_lane_takes_its_requests_while_the_actions_own_lane_is_full() {
             Arc::new(Held(Arc::clone(&gate), Arc::clone(&started))),
         )]),
     );
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
-    let peer = peer(&server);
+    let (client, peer) = one_warm_socket(&server, &budget);
     let headers: &'static [(String, String)] =
         Box::leak(vec![("lane".to_owned(), "bulk".to_owned())].into_boxed_slice());
     let spawn = |bulk: bool| {
