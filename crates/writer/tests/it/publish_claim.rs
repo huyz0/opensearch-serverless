@@ -236,3 +236,30 @@ fn ac51_a_claim_lost_to_another_swap_is_asked_again_over_the_new_generation() {
     ));
     assert_eq!(register(&store).0, g + 2);
 }
+
+// docs/specs/metadata-on-state AC-51: the register holds a commit the take
+// did not restore (a deposed writer's late swap landed after the take read
+// it). Claimed, the taker's first publish would name files it never had, or
+// its own same-named segment at the deposed writer's bytes; refused, the
+// shard opens again from the register.
+#[test]
+fn ac51_a_claim_over_a_commit_the_take_did_not_restore_is_refused_touching_no_register() {
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let mut old = publisher(&store, Some(&Recording::new(GateVerdict::Enough)));
+    let a = commit(&mut s, "a");
+    old.publish(&dir, &a, 3, "node-1", 1, 1).expect("first");
+    let before = register(&store);
+    // The taker restored nothing of it.
+    let restored = ByteBuffersDirectory::new();
+    let gate = Recording::new(GateVerdict::Enough);
+    let mut taker = publisher(&store, Some(&gate));
+    let claimed = taker.claim(&restored, 7, "node-2");
+    assert!(
+        matches!(claimed, Err(PublishError::ClaimMoved)),
+        "{claimed:?}"
+    );
+    assert!(gate.asked().is_empty(), "no holder asked");
+    assert_eq!(register(&store), before);
+}

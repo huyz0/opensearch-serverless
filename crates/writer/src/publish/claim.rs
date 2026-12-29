@@ -55,6 +55,15 @@ impl ShardPublisher {
                 self.last = Some(base);
                 return Ok(None);
             }
+            // The claim names the commit the take restored into `dir`, which
+            // holds nothing more before the replay. A deposed writer's swap
+            // that landed since names files `dir` does not hold: claimed, the
+            // taker's first publish would build on files it never had, and
+            // its replay's segments could take their names.
+            if !restored(dir, &base) {
+                self.last = None;
+                return Err(PublishError::ClaimMoved);
+            }
             let parsed = CommitManifest::parse(&bytes)?;
             let refs: Vec<ManifestEntry<'_>> = base
                 .files
@@ -106,4 +115,12 @@ impl ShardPublisher {
         }
         Err(PublishError::Stale { term, found: None })
     }
+}
+
+/// Whether `dir` holds every file of `base`, each at the length the
+/// register gives it: the commit the take restored.
+fn restored(dir: &dyn Directory, base: &Last) -> bool {
+    base.files
+        .iter()
+        .all(|(name, known)| dir.file_length(name).ok() == Some(known.length))
 }

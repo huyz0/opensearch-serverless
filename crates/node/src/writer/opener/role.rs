@@ -54,13 +54,23 @@ impl WriterRole {
         self.admit_open(index, shard)?;
         // A shard woken and put to sleep again before it is looked up is
         // woken again; a threshold near zero is the only way to see it.
+        // A take whose claim found the register past the commit it restored
+        // (a deposed writer's late swap) opens again from the register.
+        let mut moved = None;
         for _ in 0..3 {
-            opener.open(self, index, shard)?;
+            match opener.open(self, index, shard) {
+                Ok(()) => {}
+                Err(e) if e.reason.contains(oss_writer::publish::CLAIM_MOVED) => {
+                    moved = Some(e);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
             if let Some(slot) = self.slot(&index.uuid, shard) {
                 return Ok(slot);
             }
         }
-        Err(not_open())
+        Err(moved.unwrap_or_else(not_open))
     }
 }
 

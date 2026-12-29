@@ -25,7 +25,7 @@ mod unowned;
 mod upload;
 
 pub use commit_register::{CommitRegister, OwnRegister, RegisterValue};
-pub use error::PublishError;
+pub use error::{CLAIM_MOVED, PublishError};
 pub use gate::{CopyGate, GateCommit, GateVerdict};
 pub use names::segment_name;
 pub use packed::PackPlacement;
