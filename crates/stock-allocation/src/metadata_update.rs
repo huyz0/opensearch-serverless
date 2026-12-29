@@ -224,8 +224,12 @@ fn in_sync_after(
             .collect();
         let mut ordered = ids.ordered();
         ordered.sort_by_key(|id| !routed.contains(id));
-        let kept: Vec<String> = ordered.into_iter().take(max).map(str::to_owned).collect();
-        ids = JavaHashSet::from_ordered(kept.iter().map(String::as_str));
+        // `Collectors.toSet()`: a default set the kept ids are added to.
+        let mut kept = JavaHashSet::new();
+        for id in ordered.into_iter().take(max) {
+            kept.insert(id);
+        }
+        ids = kept;
     }
     let active = copies
         .iter()

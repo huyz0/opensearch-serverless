@@ -34,6 +34,10 @@ pub struct RoutingNode {
     /// The node, when the cluster still has it.
     pub node: Option<DiscoveryNode>,
     shards: HashMap<ShardId, Slot>,
+    /// Each shard's bucket (primary or not) and place in it: Java keeps
+    /// a node's copies in two insertion-ordered maps, primaries first.
+    buckets: HashMap<ShardId, (bool, u64)>,
+    next_place: u64,
 }
 
 impl RoutingNode {
@@ -42,7 +46,42 @@ impl RoutingNode {
             id: id.to_owned(),
             node,
             shards: HashMap::new(),
+            buckets: HashMap::new(),
+            next_place: 0,
         }
+    }
+
+    /// `BucketedShards.put`: a copy keeps its place unless it moves
+    /// between the primary and replica maps, which puts it last.
+    fn bucket_put(&mut self, shard: &ShardId, primary: bool) {
+        if self.buckets.get(shard).is_some_and(|(p, _)| *p == primary) {
+            return;
+        }
+        // ALLOC: one entry per copy on the node.
+        self.buckets
+            .insert(shard.clone(), (primary, self.next_place));
+        self.next_place = self.next_place.saturating_add(1);
+    }
+
+    /// Takes the copy of `shard` off the node.
+    fn take(&mut self, shard: &ShardId) {
+        self.shards.remove(shard);
+        self.buckets.remove(shard);
+    }
+
+    /// The slots in Java's order: primaries, then replicas, each in the
+    /// order they were put.
+    fn ordered_slots(&self) -> Vec<Slot> {
+        let mut keyed: Vec<(bool, u64, Slot)> = self
+            .shards
+            .iter()
+            .map(|(shard, slot)| {
+                let (primary, place) = self.buckets.get(shard).copied().unwrap_or((false, 0));
+                (!primary, place, *slot)
+            })
+            .collect();
+        keyed.sort_unstable();
+        keyed.into_iter().map(|(_, _, s)| s).collect()
     }
 
     /// How many copies it holds.
@@ -61,8 +100,9 @@ impl RoutingNode {
 pub struct RoutingNodes {
     slots: Vec<Option<Copy>>,
     nodes: HashMap<String, RoutingNode>,
-    /// Node ids in the order they were added, for Java's map order.
-    node_order: Vec<String>,
+    /// The node ids as Java's `HashMap` of them holds them: removing one
+    /// never shrinks its table, so the order is kept, not rebuilt.
+    node_ids: JavaHashSet,
     assigned: HashMap<ShardId, Vec<Slot>>,
     unassigned: Vec<Copy>,
     ignored: Vec<Copy>,
@@ -91,7 +131,7 @@ impl RoutingNodes {
         let mut nodes = Self {
             slots: Vec::new(),
             nodes: HashMap::new(),
-            node_order: Vec::new(),
+            node_ids: JavaHashSet::new(),
             assigned: HashMap::new(),
             unassigned: Vec::new(),
             ignored: Vec::new(),
@@ -156,16 +196,23 @@ impl RoutingNodes {
         Ok(())
     }
 
+    /// `nodesToShards.computeIfAbsent` for a node the table names.
     fn ensure_node(&mut self, state: &ClusterState, id: &str) {
+        self.node_ids.compute_if_absent(id);
         if !self.nodes.contains_key(id) {
-            self.add_node(id, state.nodes.nodes.get(id).cloned());
+            // ALLOC: one entry per node the table names.
+            self.nodes.insert(
+                id.to_owned(),
+                RoutingNode::new(id, state.nodes.nodes.get(id).cloned()),
+            );
         }
     }
 
+    /// `nodesToShards.put` for a data node of the cluster.
     fn add_node(&mut self, id: &str, node: Option<DiscoveryNode>) {
         // ALLOC: one entry per node of the cluster.
         self.nodes.insert(id.to_owned(), RoutingNode::new(id, node));
-        self.node_order.push(id.to_owned());
+        self.node_ids.insert(id);
     }
 
     /// Puts `copy` in a new slot on its node (`RoutingNode.add`).
@@ -183,6 +230,7 @@ impl RoutingNodes {
             )));
         }
         node.shards.insert(copy.shard.clone(), slot);
+        node.bucket_put(&copy.shard, copy.primary());
         // ALLOC: one slot per copy placed this round.
         self.slots.push(Some(copy));
         Ok(slot)
@@ -250,35 +298,26 @@ impl RoutingNodes {
 
     /// The nodes in the order Java's `HashMap` of them iterates.
     pub(crate) fn node_ids_in_java_order(&self) -> Vec<String> {
-        // `nodesToShards` is a `new HashMap<>()` the nodes were put into.
-        let mut set = JavaHashSet::new();
-        for id in &self.node_order {
-            set.insert(id);
-        }
-        set.ordered().into_iter().map(str::to_owned).collect()
+        self.node_ids
+            .ordered()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     }
 
-    /// The copies on node `id`, primaries first, then by index and shard.
+    /// The copies on node `id` in `RoutingNode`'s order: primaries, then
+    /// replicas, each in the order they were put on the node.
     pub(crate) fn slots_on(&self, id: &str) -> Vec<Slot> {
-        let Some(node) = self.nodes.get(id) else {
-            return Vec::new();
-        };
-        let mut slots: Vec<(bool, &str, i32, Slot)> = node
-            .shards
-            .iter()
-            .map(|(shard, slot)| {
-                let primary = self.at(*slot).is_some_and(Copy::primary);
-                (!primary, shard.index.name.as_str(), shard.id, *slot)
-            })
-            .collect();
-        slots.sort_unstable();
-        slots.into_iter().map(|(_, _, _, s)| s).collect()
+        self.nodes
+            .get(id)
+            .map(RoutingNode::ordered_slots)
+            .unwrap_or_default()
     }
 
     /// Takes node `id` out of the round (the dead-node iterator's remove).
     pub(crate) fn remove_node(&mut self, id: &str) {
         self.nodes.remove(id);
-        self.node_order.retain(|n| n != id);
+        self.node_ids.remove(id);
     }
 
     /// The unassigned copies.
@@ -296,13 +335,20 @@ impl RoutingNodes {
         &self.ignored
     }
 
-    /// Every assigned copy except relocation targets, node by node: the
-    /// routing table's assigned entries (`RoutingTable.Builder.updateNodes`).
-    pub fn table_copies(&self) -> impl Iterator<Item = &Copy> {
-        self.slots
-            .iter()
-            .filter_map(Option::as_ref)
-            .filter(|c| !c.is_relocation_target())
+    /// Every assigned copy except relocation targets, node by node in
+    /// Java's map order, each node's in its own order: the routing table's
+    /// assigned entries (`RoutingTable.Builder.updateNodes`).
+    pub(crate) fn table_copies(&self) -> Vec<&Copy> {
+        let mut copies = Vec::new();
+        for id in self.node_ids.ordered() {
+            for slot in self.slots_on(id) {
+                if let Some(copy) = self.at(slot).filter(|c| !c.is_relocation_target()) {
+                    // ALLOC: one reference per assigned copy.
+                    copies.push(copy);
+                }
+            }
+        }
+        copies
     }
 
     /// `hasInactivePrimaries`, `hasInactiveShards` and

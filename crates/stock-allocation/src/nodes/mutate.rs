@@ -295,7 +295,7 @@ impl RoutingNodes {
     fn remove(&mut self, slot: Slot) -> Result<(), AllocationError> {
         let mut copy = self.copy_at(slot)?;
         if let Some(node) = copy.node().and_then(|n| self.nodes.get_mut(n)) {
-            node.shards.remove(&copy.shard);
+            node.take(&copy.shard);
         }
         if copy.initializing() && copy.relocating_node().is_none() {
             self.inactive_shards = self.inactive_shards.saturating_sub(1);
@@ -338,6 +338,9 @@ impl RoutingNodes {
     /// `updateAssigned`: the copy in `slot` becomes `copy`, on the same
     /// node and in the same place in its shard's list.
     pub(crate) fn update_assigned(&mut self, slot: Slot, copy: Copy) {
+        if let Some(node) = copy.node().and_then(|n| self.nodes.get_mut(n)) {
+            node.bucket_put(&copy.shard, copy.primary());
+        }
         if let Some(entry) = self.slots.get_mut(slot) {
             *entry = Some(copy);
         }

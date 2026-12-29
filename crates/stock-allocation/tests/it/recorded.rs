@@ -108,6 +108,49 @@ fn every_recorded_round_makes_javas_next_state() {
     );
 }
 
+/// What equality leaves out but the wire carries: each shard's copies and
+/// each in-sync set in the order Java writes them.
+fn wire_order(state: &oss_stock_cluster_state::ClusterState) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (name, table) in state.routing_table.indices.iter() {
+        for (number, shard) in table.shards.iter() {
+            let copies: Vec<String> = shard
+                .shards
+                .iter()
+                .map(|c| format!("{:?}/{}", c.current_node_id, c.primary))
+                .collect();
+            lines.push(format!("{name}[{number}] {copies:?}"));
+        }
+    }
+    for (name, index) in state.metadata.indices.iter() {
+        for (number, ids) in index.in_sync_allocation_ids.iter() {
+            lines.push(format!("{name}[{number}] in-sync {:?}", ids.as_slice()));
+        }
+    }
+    lines
+}
+
+#[test]
+fn every_recorded_round_keeps_javas_wire_order() {
+    let cases = cases();
+    let mut failures = Vec::new();
+    for case in &cases {
+        let known = known_ids(&case.before);
+        let ours = wire_order(&normalized(&run(case), &known, case.millis));
+        let java = wire_order(&normalized(&case.after, &known, case.millis));
+        if ours != java {
+            failures.push(format!("{}:\n ours {ours:#?}\n java {java:#?}", case.name));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} differ:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
 #[test]
 fn every_recorded_round_changes_something_java_saw() {
     // A case Java left alone could not catch a port that does nothing.

@@ -1,6 +1,6 @@
 # oss-stock-allocation
 
-Stock OpenSearch's shard allocation, so a Rust cluster manager in a stock cluster moves shards as the Java one would ([ADR 0218](../../docs/adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md), phase 6). Sans-IO, ported from 3.10.0's `org.opensearch.cluster.routing` and `routing.allocation`. Spec: [docs/specs/stock-allocation](../../docs/specs/stock-allocation/SPEC.md).
+Stock OpenSearch's shard allocation, so a Rust cluster manager in a stock cluster moves shards as the Java one would ([ADR 0218](../../docs/adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)). Sans-IO, ported from 3.10.0's `org.opensearch.cluster.routing` and `routing.allocation`. Spec: [docs/specs/stock-allocation](../../docs/specs/stock-allocation/SPEC.md).
 
 ## Owns
 The routing core of `AllocationService`: `RoutingNodes` (each node's copies, each shard's assigned copies, the unassigned ones, the recovery tallies), the moves of a copy (`copy`), starting shards, failing shards with stale ids, dropping a departed node's copies with promotion of the active replica on the oldest version, the in-sync allocation ids and primary terms those moves imply (`metadata_update`), the unassigned infos and the delayed allocation of copies whose node left (`unassigned`, `delay`), and the time settings they read. Not yet: the gateway allocators, the balanced allocator, the deciders, reroute.

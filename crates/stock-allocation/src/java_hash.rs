@@ -71,6 +71,19 @@ impl JavaHashSet {
         }
     }
 
+    /// `HashMap.computeIfAbsent`: unlike `put`, it grows a table already
+    /// past three quarters full before it looks, present key or not, and
+    /// does not grow it after adding.
+    pub fn compute_if_absent(&mut self, key: &str) {
+        if self.keys.len() > self.capacity.saturating_mul(3) / 4 {
+            self.capacity = self.capacity.saturating_mul(2);
+        }
+        if !self.contains(key) {
+            // ALLOC: one key; these sets hold a shard's copies or the nodes.
+            self.keys.push(key.to_owned());
+        }
+    }
+
     /// `remove`: the table does not shrink.
     pub fn remove(&mut self, key: &str) {
         self.keys.retain(|k| k != key);
@@ -138,6 +151,28 @@ mod tests {
         assert!(set.contains("a") && !set.contains("c") && set.len() == 4 && !set.is_empty());
         set.insert("a");
         assert_eq!(set.len(), 4);
+    }
+
+    #[test]
+    fn compute_if_absent_grows_before_not_after() {
+        // As Java's HashMap: twelve puts, then the thirteenth key through
+        // computeIfAbsent leaves sixteen buckets; the next call grows them.
+        let mut set = JavaHashSet::new();
+        for k in [
+            "sb", "sc", "sd", "se", "sf", "sg", "sh", "si", "sj", "sk", "sl", "sm",
+        ] {
+            set.insert(k);
+        }
+        set.compute_if_absent("sa");
+        assert_eq!(set.capacity, 16);
+        assert_eq!(set.ordered()[11..], ["sa", "sb"]);
+        set.remove("sa");
+        assert_eq!(set.ordered().last(), Some(&"sb"));
+        set.compute_if_absent("sa");
+        set.compute_if_absent("sc");
+        assert_eq!(set.capacity, 32);
+        assert_eq!(set.ordered()[..2], ["sa", "sb"]);
+        assert_eq!(set.len(), 13);
     }
 
     #[test]

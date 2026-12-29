@@ -8,6 +8,12 @@
 //! unassigned copies come later: a failed-shard round here ends with the
 //! delay markers alone, as Java's would with allocators that place
 //! nothing.
+//!
+//! One deviation: Java shuffles the unassigned copies at the start of
+//! each of these rounds; here they keep the table's order. Nothing in
+//! these rounds reads that order, and the routing table Java writes
+//! groups copies by shard, so only two unassigned copies of one shard
+//! could come out swapped.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::map::Map;
@@ -299,6 +305,7 @@ pub(crate) fn table_for_tests(state: &ClusterState, nodes: &RoutingNodes) -> Rou
 fn table_of(old: &RoutingTable, nodes: &RoutingNodes) -> RoutingTable {
     let all = nodes
         .table_copies()
+        .into_iter()
         .chain(nodes.unassigned())
         .chain(nodes.ignored());
     let mut by_index: std::collections::HashMap<&str, Vec<&Copy>> =

@@ -425,6 +425,33 @@ public final class AllocationRecordings {
             new Idx("i", 1, 1).c(0, "n1", true, 'I', "p0").c(0, null, false, 'U', null)), "n1"));
         dead("dead_none", three);
         dead("dead_all_copies", without(three, "n1", "n2", "n3"));
+
+        // Table order: Java rebuilds each shard's list node by node in its
+        // HashMap's order of node ids, a node's primaries before replicas.
+        started("order_nodes_by_id_hash", state(none, new String[] { "nb", "na" },
+            new Idx("i", 1, 1).c(0, "nb", true, 'S', "p0").c(0, "na", false, 'I', "r0").sync(0, "p0").term(0, 1)), "i/0/r0");
+        started("order_relocated_primary_after_replica_node", state(none, n3,
+            new Idx("i", 1, 1).r(0, "n1", true, "p0", "n2", "x0").c(0, "n3", false, 'S', "r0").sync(0, "p0", "r0").term(0, 1)),
+            "i/0/x0");
+        String[] thirteen = { "sa", "sb", "sc", "sd", "se", "sf", "sg", "sh", "si", "sj", "sk", "sl", "sm" };
+        Idx wide = new Idx("i", 1, 12);
+        List<String> wideIds = new ArrayList<>();
+        for (int n = thirteen.length - 1; n >= 0; n--) {
+            boolean primary = thirteen[n].equals("sg");
+            String id = primary ? "p0" : "r" + n;
+            wide.c(0, thirteen[n], primary, 'S', id);
+            wideIds.add(id);
+        }
+        wide.sync(0, wideIds.toArray(new String[0])).term(0, 1);
+        dead("order_after_dead_node_keeps_map_size", without(state(none, thirteen, wide), "sa"));
+        Idx trim = new Idx("i", 1, 11).c(0, "sa", true, 'S', "p0");
+        List<String> trimIds = new ArrayList<>(List.of("p0", "gone"));
+        for (int n = 1; n <= 11; n++) {
+            trim.c(0, thirteen[n], false, n == 11 ? 'I' : 'S', "r" + n);
+            if (n < 11) trimIds.add("r" + n);
+        }
+        trim.sync(0, trimIds.toArray(new String[0])).term(0, 1);
+        started("trim_in_sync_to_twelve", state(none, thirteen, trim), "i/0/r11");
     }
 
     /** The replica the node left with, marked delayed though its index's timeout is 0. */

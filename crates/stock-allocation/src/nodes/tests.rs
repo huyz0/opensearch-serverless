@@ -56,7 +56,7 @@ fn a_replica_initializes_relocates_and_starts_with_tallies_kept() {
     assert_eq!(nodes.node("n2").map(RoutingNode::is_empty), Some(true));
     assert_eq!(nodes.node("n3").map(RoutingNode::len), Some(1));
     assert_eq!(nodes.assigned_copies(&s).len(), 2);
-    assert!(nodes.table_copies().all(|c| c.started()));
+    assert!(nodes.table_copies().iter().all(|c| c.started()));
     assert!(nodes.ignored().is_empty());
 }
 

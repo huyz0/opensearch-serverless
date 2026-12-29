@@ -20,7 +20,10 @@ use crate::error::AllocationError;
 use crate::unassigned::{node_left_timeout_nanos, remaining_delay};
 
 /// What tells one unassigned copy from another: its shard, whether it is
-/// the primary, and its unassigned info's reason and wall time.
+/// the primary, and its unassigned info's reason and wall time. Two
+/// replicas of a shard unassigned for one reason in the same millisecond
+/// share a key, and so a time; they left within that millisecond, so
+/// their delays differ by less than it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
     index_uuid: String,

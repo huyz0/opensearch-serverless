@@ -10,16 +10,16 @@
 //! each round the clock, new allocation ids and the delay times it kept
 //! from the round before.
 
-pub mod changes;
-pub mod copy;
-pub mod delay;
-pub mod error;
-pub mod ids;
-pub mod java_hash;
-pub mod metadata_update;
-pub mod nodes;
-pub mod service;
-pub mod settings;
+mod changes;
+mod copy;
+mod delay;
+mod error;
+mod ids;
+mod java_hash;
+mod metadata_update;
+mod nodes;
+mod service;
+mod settings;
 pub mod unassigned;
 
 #[cfg(test)]
