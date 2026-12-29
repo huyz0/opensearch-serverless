@@ -2,6 +2,7 @@
 //! by the janitor of the node its follow steps landed on.
 
 use oss_blob::BlobStore;
+use oss_format::ShardRef;
 
 use super::{LIVE, PATH, published_with_an_orphan, requests, rig};
 use oss_node::writer::JanitorReport;
@@ -37,11 +38,43 @@ fn a_follower_shard_a_step_landed_on_is_swept_until_its_follow_ends() {
     assert_eq!(r.pass.run(LIVE), JanitorReport::default(), "rests");
     assert_eq!(requests(&r), before);
 
-    // A later step makes it due again; once the follow ends it is forgotten.
+    // A later step makes it due again.
     r.role.follow_landed("logs", "logs-uuid", 0, 3);
+    assert_eq!(r.pass.run(LIVE).swept, 1, "a new token is swept again");
+    // Once the follow ends it is forgotten.
     r.role.follow_ended("logs-uuid");
     assert!(r.role.followed_shards().is_empty());
     let before = requests(&r);
     assert_eq!(r.pass.run(LIVE), JanitorReport::default());
     assert_eq!(requests(&r), before);
+}
+
+#[test]
+fn a_follower_shard_whose_manifest_is_gone_is_forgotten() {
+    let r = rig();
+    published_with_an_orphan(&r);
+    assert_eq!(r.role.hibernate_idle(0, 10_000).hibernated, 1);
+    r.role.follow_landed("logs", "logs-uuid", 0, 2);
+    // The follower is deleted: its manifest goes.
+    let key = ShardRef {
+        index: "logs",
+        uuid: "logs-uuid",
+        shard: 0,
+    }
+    .manifest_key("")
+    .unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let read = r
+        .store
+        .read_register(&key, &mut buf)
+        .unwrap()
+        .expect("a manifest");
+    assert!(r.store.delete_register(&key, read.generation).unwrap());
+    assert_eq!(r.pass.run(LIVE).swept, 1, "one read finds it gone");
+    assert!(r.role.followed_shards().is_empty());
+    let before = requests(&r);
+    for _ in 0..2 {
+        assert_eq!(r.pass.run(LIVE), JanitorReport::default());
+    }
+    assert_eq!(requests(&r), before, "never read again");
 }

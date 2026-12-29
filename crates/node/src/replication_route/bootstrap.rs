@@ -88,12 +88,17 @@ impl ReplicationService {
             }
             Err(Some(why)) => (State::Failed, Some(why)),
         };
-        if let Err(e) = self.move_record(job, state, reason) {
-            oss_obs::warn!(
-                "replication record not moved after its first copy",
-                index = job.record.follower.as_str(),
-                reason = e.as_str()
-            );
+        match self.move_record(job, state, reason) {
+            Ok(true) => {}
+            // Stopped or replaced as its last step landed.
+            Ok(false) => self.role.follow_ended(&job.record.follower_uuid),
+            Err(e) => {
+                oss_obs::warn!(
+                    "replication record not moved after its first copy",
+                    index = job.record.follower.as_str(),
+                    reason = e.as_str()
+                );
+            }
         }
     }
 
@@ -188,24 +193,25 @@ impl ReplicationService {
     }
 
     /// Moves `job`'s record to `state` while it is still this follow and
-    /// active: one swap, and a GET and a swap more a conflict.
-    fn move_record(&self, job: &Job, state: State, reason: Option<String>) -> Result<(), String> {
+    /// active: one swap, and a GET and a swap more a conflict. `false` when
+    /// it no longer is.
+    fn move_record(&self, job: &Job, state: State, reason: Option<String>) -> Result<bool, String> {
         let mut next = job.record.clone();
         next.state = state;
         next.reason = reason;
         let mut generation = job.generation;
         for _ in 0..TRIES {
             if follow::swap(&*self.store, &self.base, generation, &next)?.is_some() {
-                return Ok(());
+                return Ok(true);
             }
             let Some((held, at)) = follow::read(&*self.store, &self.base, &next.follower)? else {
-                return Ok(());
+                return Ok(false);
             };
             if !held.state.is_active()
                 || held.follower_uuid != next.follower_uuid
                 || held.started_millis != next.started_millis
             {
-                return Ok(());
+                return Ok(false);
             }
             generation = at;
         }

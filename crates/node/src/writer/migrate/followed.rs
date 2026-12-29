@@ -2,7 +2,8 @@
 //! (`docs/specs/replication` AC-13): no writer holds a follower shard while
 //! it follows, so the janitor learns of it here. A landed step names a new
 //! manifest, the files it drops are judged by the janitor's sweeps as a
-//! writer's would be, and the shard is forgotten once its follow ends here.
+//! writer's would be, and the shard is forgotten once its follow ends here
+//! or its manifest is gone.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -48,25 +49,40 @@ impl WriterRole {
             .retain(|(u, _), _| u != uuid);
     }
 
+    /// Forgets `shard` of the follower `uuid`: its manifest is gone, as
+    /// when the follower was deleted, so a sweep has nothing to judge and
+    /// the shard is not read again.
+    pub(in super::super) fn follow_gone(&self, uuid: &str, shard: u32) {
+        self.splits
+            .followed
+            .shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            // ALLOC: one key a lookup, on the pass's rare path.
+            .remove(&(uuid.to_owned(), shard));
+    }
+
     /// The follower shards whose steps landed here that no writer here
     /// holds, each with its landed step's token as its newest commit.
     pub fn followed_shards(&self) -> Vec<HeldShard> {
-        let shards = self
+        // Copied out first: no writer lock is taken under this one.
+        // ALLOC: one entry a follower shard, as above, once a pass.
+        let all: Vec<HeldShard> = self
             .splits
             .followed
             .shards
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // ALLOC: one entry a follower shard, as above, once a pass.
-        shards
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|((uuid, shard), _)| !self.held(uuid, *shard))
             .map(|((uuid, shard), (name, token))| HeldShard {
                 name: name.clone(),
                 uuid: uuid.clone(),
                 shard: *shard,
                 newest: Some(Arc::clone(token)),
             })
+            .collect();
+        all.into_iter()
+            .filter(|s| !self.held(&s.uuid, s.shard))
             .collect()
     }
 }

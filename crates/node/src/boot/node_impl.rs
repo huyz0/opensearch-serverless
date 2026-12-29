@@ -86,6 +86,14 @@ impl Node {
             .map(|age| age.get())
     }
 
+    /// How many follower shards this node's janitor sweeps for their
+    /// follows; 0 on a node not running.
+    pub fn followed_shards(&self) -> usize {
+        self.running
+            .as_ref()
+            .map_or(0, |r| r.role.followed_shards().len())
+    }
+
     /// The window a write forwarded to a gone owner waits for the next one,
     /// which follows the cluster register; `None` on a node not running.
     pub fn write_hold(&self) -> Option<std::time::Duration> {

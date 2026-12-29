@@ -244,6 +244,8 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
     let r = start_follow(&node, "copy", "east", "logs");
     assert_eq!(r.status, 200, "{}", r.text());
     let synced = wait_status(&node, "copy", "SYNCING");
+    // AC-13: the two shards its first steps landed on are swept here.
+    assert_eq!(node.followed_shards(), 2);
     assert_eq!(synced["leader_alias"], "east");
     assert_eq!(synced["leader_index"], "logs");
     assert_eq!(synced["follower_index"], "copy");
@@ -286,6 +288,8 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
         Some("{}"),
     );
     assert_eq!(r.status, 200, "{}", r.text());
+    // Writers sweep them from the stop on.
+    assert_eq!(node.followed_shards(), 0);
     // As the stock plugin, which forgets a stopped follow.
     assert_eq!(
         status(&node, "copy")["status"],
