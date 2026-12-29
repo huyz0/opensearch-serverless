@@ -38,9 +38,13 @@ if [ "$REMOVE" = 1 ]; then
 fi
 
 # Without a merge_group trigger the queue waits for a check that never starts.
-gh api "repos/$REPO/contents/.github/workflows/ci.yml" --jq .content | base64 -d \
-  | grep -q '^  merge_group:' \
-  || { echo "ci.yml on the default branch has no merge_group trigger; merge that first" >&2; exit 1; }
+# Read the raw file into a variable: no base64 (macOS and GNU differ) and no
+# early-exiting grep in a pipe (SIGPIPE under pipefail).
+ci_yml=$(gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/workflows/ci.yml")
+case "$ci_yml" in
+  *$'\n  merge_group:'*) ;;
+  *) echo "ci.yml on the default branch has no merge_group trigger; merge that first" >&2; exit 1 ;;
+esac
 
 run gh api -X PATCH "repos/$REPO" \
   -F allow_auto_merge=true \
