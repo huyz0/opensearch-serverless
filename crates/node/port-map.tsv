@@ -1773,10 +1773,11 @@ src/stock/stock_shards/mod.rs	new		the member's stock shard engine, set beside t
 src/stock/stock_shards/recovery.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	a replica's start request to its primary, its retries and the hand-over of the recovered engine
 src/stock/stock_shards/recovery_support.rs	new		a primary in memory that drives a replica's recovery through the target handlers, for the recovery tests
 src/stock/stock_shards/recovery_tests.rs	new		tests of a stock replica's recovery driven by oss-stock-engine's recovery source through the target handlers
+src/stock/stock_shards/replica_follow_tests.rs	new		tests of a stock replica following a primary promoted elsewhere
 src/stock/stock_shards/replica_permit.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	the replica operation permit (allocation id, primary term, global checkpoint) every replica phase on a stock replica held here takes
 src/stock/stock_shards/replica_syncs.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	the replica phase of the global checkpoint and retention lease syncs on a stock replica held here
 src/stock/stock_shards/replica_support.rs	new		the replica phases of syncs, writes, refreshes, flushes and resyncs as a primary sends them, for the replica tests
-src/stock/stock_shards/replica_writes.rs	port	server/src/main/java/org/opensearch/action/bulk/TransportShardBulkAction.java@b9f09249	the replica phase of a primary's bulk, refresh and flush on a stock replica held here; resync refused
+src/stock/stock_shards/replica_writes.rs	port	server/src/main/java/org/opensearch/action/bulk/TransportShardBulkAction.java@b9f09249	the replica phase of a primary's bulk, refresh, flush and resync on a stock replica held here
 src/stock/stock_shards/replica_writes_tests.rs	new		tests of a stock replica taking its primary's writes, refreshes and flushes
 src/stock/stock_shards/replicas.rs	new		the replica side of the stock engine: a replica's recovery started, waited for, opened, and let go
 src/stock/stock_shards/shards.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a primary copy's open from an empty or existing store, its writes, real-time gets, refresh, close and live document count over oss-stock-engine's LocalShard, and a replica's open once its peer recovery finished

@@ -44,6 +44,23 @@ impl LocalShard<'_> {
         self.max_unsafe_auto_id_timestamp
     }
 
+    /// Replays every translog operation above the processed checkpoint into
+    /// Lucene, as a copy promoted to primary does first
+    /// (`restoreLocalHistoryFromTranslog`): a copy reset to its global
+    /// checkpoint for a primary promoted elsewhere, which then failed before
+    /// its resync finished, gets back the acknowledged writes the reset
+    /// reverted. Answers how many were replayed. A replay commits Lucene
+    /// after, which Java's restore does not; it holds the same operations.
+    ///
+    /// # Errors
+    ///
+    /// The translog not reading, or an operation not applying.
+    pub fn restore_local_history_from_translog(&mut self) -> Result<u64, EngineError> {
+        self.ensure_open()?;
+        let processed = self.tracker.processed_checkpoint();
+        self.recover_from_translog(processed, i64::MAX)
+    }
+
     /// Fills every sequence number from above the processed checkpoint to
     /// the max with a no-op at `primary_term`, then syncs the translog, as
     /// a promoted primary does (`InternalEngine.fillSeqNoGaps`): the

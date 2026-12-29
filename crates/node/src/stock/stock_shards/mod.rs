@@ -111,6 +111,8 @@ mod recovery_support;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
+mod replica_follow_tests;
+#[cfg(test)]
 mod replica_support;
 #[cfg(test)]
 mod replica_writes_tests;

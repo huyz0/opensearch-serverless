@@ -14,9 +14,10 @@
 //! tracks the copy, but leaves refreshes and flushes to its recovery.
 //!
 //! A primary-replica resync (`internal:index/seq_no/resync[r]`) comes from
-//! a promoted primary, under a newer term than the copy's, which the
-//! permit refuses; one under the copy's own term is refused too, as this
-//! member does not take a resync yet.
+//! a promoted primary, under a newer term the permit follows
+//! (`TransportResyncReplicationAction.performOnReplica`): the primary's
+//! auto-id timestamp taken, its operations applied, then the earlier
+//! terms' operations above its trim point dropped from the translog.
 //!
 //! A primary fails the copy on any refusal of a bulk or resync, a shard
 //! not held included (`WriteActionReplicasProxy`), and ignores a shard not
@@ -39,9 +40,10 @@ use oss_transport::stream::{Input, Output, TaskId};
 
 use super::super::shard_actions::broadcast::{FLUSH_REPLICA, REFRESH_REPLICA};
 use super::super::shard_actions::refuse;
-use super::replica_permit::{Asked, PROMOTION_LATER, answer, failed, with_permit};
+use super::replica_permit::{Asked, answer, failed, with_permit};
 use super::shards::StockShards;
 use super::slot::Slot;
+use super::target_actions::local;
 
 /// `DocWriteResponse.Result.NOOP`'s ordinal.
 const RESULT_NOOP: u8 = 4;
@@ -88,7 +90,7 @@ enum Work {
     Bulk(BulkShardRequest),
     Refresh,
     Flush { force: bool },
-    Resync,
+    Resync(ResyncReplicationRequest),
 }
 
 /// `FlushRequest`'s `force`, after its broadcast fields (parent task,
@@ -141,7 +143,7 @@ fn read(phase: Phase, message: &[u8]) -> Result<(Asked, Work), RemoteException> 
         Phase::Resync => {
             let concrete = read_concrete(&mut input, true, ResyncReplicationRequest::read)
                 .map_err(malformed)?;
-            split(concrete, |r| &r.header, |_| Work::Resync)
+            split(concrete, |r| &r.header, Work::Resync)
         }
     }?;
     input
@@ -272,6 +274,32 @@ fn bulk(
     Ok(())
 }
 
+/// Applies a promoted primary's resync batch to the copy, open or
+/// recovering, then syncs its translog.
+fn resync(
+    held: &mut Slot,
+    shard: &ShardId,
+    request: ResyncReplicationRequest,
+) -> Result<(), RemoteException> {
+    let refresh_after = request.refresh != RefreshPolicy::None;
+    held.with_replica(|s| {
+        s.update_max_unsafe_auto_id_timestamp(request.max_seen_auto_id_timestamp);
+        for op in request.operations {
+            s.apply_operation(&local(op))?;
+        }
+        if request.trim_above_seq_no != UNASSIGNED_SEQ_NO {
+            s.trim_operations_of_previous_terms(request.trim_above_seq_no)?;
+        }
+        s.sync()
+    })
+    .ok_or_else(|| refuse::not_held(shard))?
+    .map_err(|e| failed(&e, shard))?;
+    if refresh_after {
+        refresh(held, shard)?;
+    }
+    Ok(())
+}
+
 /// Refreshes the copy when it is open; a recovering copy refreshes when
 /// its recovery finishes.
 fn refresh(held: &mut Slot, shard: &ShardId) -> Result<(), RemoteException> {
@@ -298,19 +326,11 @@ impl Handler for Replica {
         let (asked, work) = read(self.phase, request.message)?;
         let shard = &asked.shard;
         let answer = with_permit(&self.shards, &asked, |held| {
-            match &work {
-                Work::Bulk(request) => bulk(held, shard, request)?,
+            match work {
+                Work::Bulk(request) => bulk(held, shard, &request)?,
                 Work::Refresh => refresh(held, shard)?,
-                Work::Flush { force } => flush(held, shard, *force)?,
-                Work::Resync => {
-                    // ALLOC: one message a refused request.
-                    return Err(refuse::on(
-                        refuse::illegal_state(format!(
-                            "{PROMOTION_LATER}: a resync under the copy's own term"
-                        )),
-                        shard,
-                    ));
-                }
+                Work::Flush { force } => flush(held, shard, force)?,
+                Work::Resync(request) => resync(held, shard, request)?,
             }
             answer(held, shard)
         })?;

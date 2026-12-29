@@ -24,8 +24,7 @@
 - `crates/node/src/stock/stock_shards/split.rs`: the member's engine promotes a stock copy through the above, and a hybrid or ebs copy as before.
 
 Not in this slice:
-- **Following a primary promoted elsewhere** (a Rust replica taking a newer term, rolling back to the global checkpoint, and applying a resync), which part 2 brings. Until then such a copy is failed by its new primary and recovers again.
-- **Restoring a reset history from the translog** before the term is taken (`restoreLocalHistoryFromTranslog`). A Rust replica is never reset, so there is nothing to restore.
+- **Following a primary promoted elsewhere** (a Rust replica taking a newer term, rolling back to the global checkpoint, applying a resync, and restoring a reset history on a later promotion): [stock-replica-follow](../stock-replica-follow/SPEC.md).
 - **Resync handling Java has and this lacks:**
   - a resync timeout (`indices.recovery.primary_resync_timeout`);
   - the engine refusing writes once its resync failed (it waits for the manager to remove the copy);

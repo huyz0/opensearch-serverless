@@ -9,7 +9,6 @@ use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::translog::{FsDisk, Operation, TranslogDisk};
 use oss_stock_wire::bulk::actions::BULK_SHARD_REPLICA;
 use oss_stock_wire::bulk::{RefreshPolicy, ReplicaResponse};
-use oss_stock_wire::replication::actions::RESYNC_REPLICA;
 use oss_testkit::TempDir;
 use oss_transport::actions::read::GetRequest;
 use oss_transport::exception::{ExceptionKind, RemoteException};
@@ -20,8 +19,7 @@ use super::super::data_plane::{Engine, INDEX, Prepared};
 use super::super::shard_actions::broadcast::{FLUSH_REPLICA, REFRESH_REPLICA};
 use super::super::shard_actions::{Member, NoShards};
 use super::recovery_support::{Primary, assigned, call, member, settle, state_with};
-use super::replica_permit::PROMOTION_LATER;
-use super::replica_support::{Item, To, bulk_body, flush_body, refresh_body, resync_body};
+use super::replica_support::{Item, To, bulk_body, flush_body, refresh_body};
 use super::shards::lock;
 use super::{StockShards, add_with_shard_actions};
 
@@ -197,7 +195,7 @@ fn refreshes_and_flushes_reach_an_open_copy() {
 
 // AC-5
 #[test]
-fn phases_for_another_copy_or_term_and_resyncs_are_refused() {
+fn phases_for_another_copy_or_an_older_term_are_refused() {
     let root = TempDir::new("stock-replica-refused");
     let primary = Primary::new(4, false);
     let state = state_with(Some("r0"));
@@ -221,15 +219,6 @@ fn phases_for_another_copy_or_term_and_resyncs_are_refused() {
     assert_eq!(other.root().kind, Some(ExceptionKind::OpenSearch(11)));
     let old = call(&handlers, REFRESH_REPLICA, &refresh_body(to("r0", 0))).unwrap_err();
     assert!(message(&old).contains("too old"));
-    let newer = call(
-        &handlers,
-        BULK_SHARD_REPLICA,
-        &bulk_body(to("r0", 2), RefreshPolicy::None, &write),
-    )
-    .unwrap_err();
-    assert!(message(&newer).contains(PROMOTION_LATER));
-    let resync = call(&handlers, RESYNC_REPLICA, &resync_body(TO)).unwrap_err();
-    assert!(message(&resync).contains(PROMOTION_LATER));
     // A source this member cannot parse fails the copy: an illegal state,
     // which the primary does not ignore.
     let smile = call(

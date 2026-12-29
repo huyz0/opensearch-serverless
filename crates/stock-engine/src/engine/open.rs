@@ -104,6 +104,38 @@ impl<'d> LocalShard<'d> {
         Ok((opened, replayed))
     }
 
+    /// [`LocalShard::open`] replaying the translog only up to the global
+    /// checkpoint it persisted: a replica reopens so when a newer primary
+    /// appears (`IndexShard.resetEngineToGlobalCheckpoint`), the operations
+    /// above it left for the new primary's resync to replace. The caller
+    /// syncs and flushes first, as Java does, so the translog holds the
+    /// checkpoint and the commits above it are rolled back.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalShard::open`], and no commit at or below the checkpoint.
+    pub fn open_at_global_checkpoint(
+        dir: &'d dyn Directory,
+        disk: Arc<dyn TranslogDisk>,
+        mapping: Arc<Mapping>,
+        primary_term: i64,
+        clock: Clock<'d>,
+    ) -> Result<(Self, u64), EngineError> {
+        let mut opened = Self::open_skipping_translog(dir, disk, mapping, primary_term, clock)?;
+        let (local_checkpoint, upto) = (opened.flushed_local_checkpoint, opened.global_checkpoint);
+        let replayed = opened.recover_from_translog(local_checkpoint, upto)?;
+        let max_seq_no = opened.tracker.max_seq_no();
+        if max_seq_no > upto {
+            // No commit at or below the checkpoint was kept: what is above
+            // it stays, and a resync's operations at those numbers would be
+            // skipped as processed, so the copy must recover instead.
+            return Err(EngineError::Corrupted(format!(
+                "no commit at or below the global checkpoint [{upto}]: max seq no [{max_seq_no}]"
+            )));
+        }
+        Ok((opened, replayed))
+    }
+
     /// [`LocalShard::open`] without replaying the translog
     /// (`openEngineAndSkipTranslogRecovery`): a recovery target, whose
     /// operations come from the source, opens so.

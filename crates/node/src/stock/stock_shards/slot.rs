@@ -328,6 +328,59 @@ impl Slot {
         })
     }
 
+    /// Reopens the open copy at its global checkpoint under `primary_term`
+    /// (`IndexShard.resetEngineToGlobalCheckpoint`): synced and flushed,
+    /// then opened from its safe commit with the translog replayed up to
+    /// the checkpoint, so the operations above it are gone until a resync
+    /// sends them again. Answers how many operations were replayed.
+    ///
+    /// Held under the copy's lock, as every replica phase here runs, so
+    /// reads of the copy wait for it too (Java serves them from a read-only
+    /// engine meanwhile). A replica carries no growth gate, so none is set
+    /// on the engine reopened.
+    ///
+    /// # Errors
+    ///
+    /// The copy not open, or the engine failing: the caller then shuts the
+    /// copy and lets it go.
+    pub(super) fn reset_to_global_checkpoint(&mut self, primary_term: i64) -> Result<u64, String> {
+        let mapping = self
+            .with(|s| -> Result<Arc<Mapping>, EngineError> {
+                s.sync()?;
+                s.flush(true)?;
+                // ALLOC: the copy's mapping, once a reset.
+                Ok(Arc::new(s.shard().mapping().clone()))
+            })
+            // ALLOC: one message a failed reset.
+            .ok_or_else(|| "the copy is not open".to_owned())?
+            .map_err(|e| e.to_string())?;
+        let dir = self
+            .cell
+            .take()
+            // ALLOC: one message a failed reset.
+            .ok_or_else(|| "the copy is not open".to_owned())?
+            .into_owner();
+        let (_, translog) = paths(&self.dir);
+        let disk: Arc<dyn TranslogDisk> =
+            // ALLOC: one message a failed reset.
+            Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
+        let mut replayed = 0;
+        let cell = Cell::try_new(dir, |dir| {
+            let (shard, n) = LocalShard::open_at_global_checkpoint(
+                dir,
+                disk,
+                mapping,
+                primary_term,
+                Box::new(now),
+            )?;
+            replayed = n;
+            Ok(Held::Open(Box::new(shard)))
+        })
+        .map_err(|e: EngineError| e.to_string())?;
+        self.cell = Some(cell);
+        Ok(replayed)
+    }
+
     /// Shuts the engine, flushing first when `flush`: a request that found
     /// this slot before finds it empty, and the directory is free.
     pub(super) fn shut(&mut self, flush: bool) -> Result<(), EngineError> {

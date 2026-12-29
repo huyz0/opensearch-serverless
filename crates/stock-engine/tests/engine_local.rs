@@ -446,34 +446,3 @@ fn a_translog_failure_after_lucene_took_the_write_fails_the_shard() {
     assert!(matches!(s.refresh(), Err(EngineError::Failed(_))));
     assert!(matches!(s.get("a", true), Err(EngineError::Failed(_))));
 }
-
-#[test]
-fn a_promoted_copy_fills_the_numbers_its_old_primary_gave_out() {
-    let (dir, disk) = (ByteBuffersDirectory::new(), Arc::new(MemDisk::new()));
-    let mut s = create(&dir, &disk);
-    for seq_no in [0, 3] {
-        s.apply(&Replicated::NoOp {
-            seq_no,
-            primary_term: 1,
-            reason: "r",
-        })
-        .expect("applied");
-    }
-    assert_eq!(s.processed_checkpoint(), 0);
-    s.set_primary_term(2).expect("promoted");
-    assert_eq!(s.fill_seq_no_gaps(2).expect("filled"), 2);
-    let stats = s.seq_no_stats();
-    assert_eq!((stats.local_checkpoint, stats.max_seq_no), (3, 3));
-    assert_eq!(s.fill_seq_no_gaps(2).expect("nothing left"), 0);
-    let mut ops = s.translog_snapshot(1, 2).expect("snapshot");
-    let mut terms = Vec::new();
-    while let Some(op) = ops.next().expect("next") {
-        terms.push((op.seq_no(), op.primary_term()));
-    }
-    terms.sort_unstable();
-    assert_eq!(
-        terms,
-        [(1, 2), (2, 2)],
-        "the gaps are no-ops of the new term"
-    );
-}

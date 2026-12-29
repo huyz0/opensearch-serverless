@@ -14,10 +14,10 @@
 //! few threads of their own, in the order the promotions came; writes go
 //! on meanwhile, at numbers above them.
 //!
-//! A copy promoted here never had its history reset to the global
-//! checkpoint by a primary promoted elsewhere, as a Rust replica does not
-//! follow one yet, so nothing is replayed from the translog first
-//! (`restoreLocalHistoryFromTranslog`).
+//! Before the gaps are filled, the translog's operations above the
+//! processed checkpoint are replayed (`restoreLocalHistoryFromTranslog`):
+//! a copy reset to its global checkpoint for a primary promoted elsewhere
+//! gets back what the reset reverted.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -118,6 +118,10 @@ pub(super) fn promote(
         if engine.shard().primary_term() < term {
             engine.set_primary_term(term)?;
         }
+        // A copy reset for a primary promoted elsewhere gets back what the
+        // reset reverted, should that primary have failed before its
+        // resync finished.
+        engine.restore_local_history_from_translog()?;
         let starting = engine.seq_no_stats().global_checkpoint.saturating_add(1);
         engine.fill_seq_no_gaps(term)?;
         let max = engine.seq_no_stats().max_seq_no;
