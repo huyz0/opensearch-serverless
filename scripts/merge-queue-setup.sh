@@ -10,6 +10,8 @@
 # Env: REPO (default zeroio/opensearch-serverless), GROUP (default 3),
 #      WAIT_MINUTES (default 5), TIMEOUT_MINUTES (default 60).
 set -euo pipefail
+# Print gh output inline instead of opening it in a pager.
+export GH_PAGER=cat PAGER=cat
 
 REPO="${REPO:-zeroio/opensearch-serverless}"
 GROUP="${GROUP:-3}"
