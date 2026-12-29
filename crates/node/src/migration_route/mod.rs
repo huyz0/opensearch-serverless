@@ -106,7 +106,7 @@ impl MigrationService {
         }
         let checked =
             start::check(&self.role, &self.aliases, &body).map_err(RestError::illegal_argument)?;
-        self.launch(&id, checked, None, false)?;
+        self.launch(&id, checked, None, launch::Resume::Asked)?;
         resp.send(200, JSON, br#"{"accepted":true}"#)
     }
 

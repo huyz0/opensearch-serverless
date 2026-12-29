@@ -1,19 +1,11 @@
 //! Failed runs a node resumes on its own: when one is due, by its
 //! reason and attempts, and the queue the adopter takes them from.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
 use super::{MAX_AGAIN, RETRY_MAX};
-
-/// What wakes the adopter.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Wake {
-    /// The live processes changed: a pass over the owned buckets.
-    Members,
-    /// A failed run was queued to be resumed on its own.
-    Soon,
-}
 
 /// When a run that failed for `reason`, resumed on its own `attempts`
 /// times already, is resumed again, given the most attempts and the first
@@ -34,17 +26,50 @@ pub(in crate::index_assemble::migration_route) fn retry_at(
 }
 
 /// Failed runs this node resumes on its own once due, by id: each with
-/// when, and the tries made to resume it.
+/// when, and the tries made to resume it; and what wakes the adopter.
 #[derive(Default)]
 pub(crate) struct Soon {
     due: std::sync::Mutex<Vec<(u64, String, u32)>>,
-    pub(super) tell: std::sync::OnceLock<SyncSender<Wake>>,
+    /// Set when the live processes changed, so a queued run's wake never
+    /// stands in for a pass over the owned buckets.
+    pub(super) members: AtomicBool,
+    pub(super) tell: std::sync::OnceLock<SyncSender<()>>,
 }
 
 impl Soon {
-    /// Queues run `id` to be resumed at `at`, epoch milliseconds.
+    /// Queues run `id` to be resumed at `at`, epoch milliseconds, keeping
+    /// the tries made if it is queued already.
     pub(in crate::index_assemble::migration_route) fn add(&self, at: u64, id: &str) {
-        self.add_try(at, id, 0);
+        let tries = self
+            .due
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(_, queued, _)| queued == id)
+            .map_or(0, |(_, _, tries)| *tries);
+        self.add_try(at, id, tries);
+    }
+
+    /// Asks for a pass over the owned buckets.
+    pub(super) fn members_changed(&self) {
+        self.members.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    /// Whether run `id` is queued here.
+    pub(super) fn holds(&self, id: &str) -> bool {
+        self.due
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|(_, queued, _)| queued == id)
+    }
+
+    /// Wakes the adopter; a wake already sent covers this one.
+    pub(super) fn wake(&self) {
+        if let Some(tell) = self.tell.get() {
+            let _ = tell.try_send(());
+        }
     }
 
     pub(super) fn add_try(&self, at: u64, id: &str, tries: u32) {
@@ -64,9 +89,7 @@ impl Soon {
             // ALLOC: one entry a failed run here, bounded by MAX_AGAIN.
             due.push((at, id.to_owned(), tries));
         }
-        if let Some(tell) = self.tell.get() {
-            let _ = tell.try_send(Wake::Soon);
-        }
+        self.wake();
     }
 
     /// The runs due by `now`, taken from the queue.
@@ -121,12 +144,20 @@ mod tests {
             "another migration into [t] started, which ended this one",
             "the migration panicked",
             "the target refused a migrated document (400): mapper_parsing_exception",
+            "[src][0]: the target bulk failed (404): no such index [dst]",
+            "[src][0] is on node disks: it cannot be migrated yet",
+            "[d1] has a source that is not UTF-8",
+            "source [src] was deleted",
+            "the target refused a migrated document (500): migration_sealed_exception: sealed",
         ] {
             assert_eq!(retry_at(reason, 0, (3, 1_000)), None, "{reason}");
         }
         for reason in [
             "the target refused a migrated document (429): too many",
             "the target refused a migrated document (503): unavailable",
+            "[src][0]: the target bulk failed (429): too many requests",
+            "[src][0]: the pin on its log records passed its time",
+            "[src][0] was let go while it was migrated",
         ] {
             assert!(retry_at(reason, 0, (3, 1_000)).is_some(), "{reason}");
         }
@@ -138,12 +169,45 @@ mod tests {
         assert_eq!(soon.next(0), None);
         soon.add(100, "a");
         soon.add(50, "b");
+        soon.add_try(90, "a", 3);
         soon.add(70, "a");
         assert_eq!(soon.next(10), Some(std::time::Duration::from_millis(40)));
         assert_eq!(soon.take_due(60), [("b".to_owned(), 0)]);
         soon.add_try(200, "c", 2);
-        assert_eq!(soon.take_due(70), [("a".to_owned(), 0)], "queued once");
+        assert_eq!(
+            soon.take_due(70),
+            [("a".to_owned(), 3)],
+            "queued once, its tries kept"
+        );
         assert_eq!(soon.take_due(300), [("c".to_owned(), 2)]);
         assert_eq!(soon.next(0), None);
+    }
+
+    #[test]
+    fn a_full_queue_takes_no_more_and_keeps_what_it_holds() {
+        let soon = Soon::default();
+        for n in 0..super::MAX_AGAIN {
+            soon.add(5, &format!("r{n}"));
+        }
+        soon.add(5, "one-more");
+        let due = soon.take_due(5);
+        assert_eq!(due.len(), super::MAX_AGAIN);
+        assert!(due.iter().all(|(id, _)| id != "one-more"));
+    }
+
+    #[test]
+    fn a_change_of_members_is_kept_however_many_runs_wake_the_adopter() {
+        let soon = Soon::default();
+        let (tell, told) = std::sync::mpsc::sync_channel(1);
+        assert!(soon.tell.set(tell).is_ok());
+        for n in 0..8 {
+            soon.add(5, &format!("r{n}"));
+        }
+        soon.members_changed();
+        assert!(told.try_recv().is_ok());
+        assert!(
+            soon.members
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        );
     }
 }

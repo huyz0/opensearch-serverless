@@ -153,7 +153,7 @@ pub const RETRY_MILLIS: LongSetting = LongSetting::new(
     "serverless.migration.retry_millis",
     30_000,
     100,
-    3_600_000,
+    600_000,
     Scope::Node,
     "How long a run that failed for a reason that may pass waits before it is resumed on its own; the wait doubles each attempt, to at most ten minutes.",
 )

@@ -76,6 +76,28 @@ pub(super) fn never_ran(
     end(store, buckets, record, generation, (Phase::Failed, &why));
 }
 
+/// Writes `record`, at `generation`, `failed` for `why` and waiting to be
+/// resumed again at `at`: a retry that could not begin. Its entry stays
+/// active; a record moved meanwhile is left as it is.
+pub(super) fn wait_again(
+    store: &dyn BlobStore,
+    base: &str,
+    mut record: Record,
+    generation: u64,
+    (why, at): (&str, u64),
+) {
+    record.phase = Phase::Failed;
+    record.reason = Some(why.to_owned());
+    record.retry_at_millis = Some(at);
+    if let Err(e) = record::swap(store, base, generation, &record) {
+        oss_obs::warn!(
+            "migration record not moved to wait again",
+            id = record.id.as_str(),
+            reason = e.as_str()
+        );
+    }
+}
+
 /// Moves `record`, at `generation`, to `phase` for `why`, and marks it final
 /// in its bucket: whether it moved. A cancel written meanwhile is kept.
 pub(super) fn end(

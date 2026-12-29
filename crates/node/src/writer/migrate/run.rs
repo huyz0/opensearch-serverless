@@ -30,17 +30,38 @@ pub(super) const REFUSED_DOC: &str = "the target refused a migrated document (";
 /// The run's thread panicked.
 const PANICKED: &str = "the migration panicked";
 
+/// Failures another try meets again, wherever they stand in a reason: a
+/// seal a later run moved, a source shard on a log or disks a run cannot
+/// read, and a document the run cannot carry.
+const NEVER_PASS: [&str; 6] = [
+    super::seal::SEALED,
+    "it cannot be migrated yet",
+    "has a source that is not UTF-8",
+    "has no sequence number",
+    "holds an id that does not decode",
+    "was deleted",
+];
+
+/// The target's refusal of a whole bulk, then its HTTP status.
+const BULK_FAILED: &str = "the target bulk failed (";
+
 /// Whether a run that failed for `reason` may succeed if resumed: every
 /// failure but a check that found the target and source apart, a later run
-/// into the target, a document the target refused with a status other than
-/// 429 or 5xx, and a panic, which another try would meet again.
+/// into the target, one of [`NEVER_PASS`], a bulk or a document the target
+/// refused with a status other than 429 or 5xx, and a panic.
 #[must_use]
 pub fn may_pass(reason: &str) -> bool {
-    if reason.starts_with(MISMATCH) || reason.starts_with(REPLACED) || reason.starts_with(PANICKED)
+    if reason.starts_with(MISMATCH)
+        || reason.starts_with(REPLACED)
+        || reason.starts_with(PANICKED)
+        || NEVER_PASS.iter().any(|never| reason.contains(never))
     {
         return false;
     }
-    match reason.strip_prefix(REFUSED_DOC) {
+    let refused = [REFUSED_DOC, BULK_FAILED]
+        .iter()
+        .find_map(|prefix| reason.split_once(prefix).map(|(_, rest)| rest));
+    match refused {
         Some(rest) => {
             let status: u16 = rest
                 .split(')')

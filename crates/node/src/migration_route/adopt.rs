@@ -23,7 +23,8 @@
 //! Nothing is read on a timer: a pass runs on a change of the live
 //! processes only, and again, backing off, only while one could not finish.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,6 @@ mod soon;
 #[path = "adopt_take.rs"]
 mod take;
 
-use soon::Wake;
 pub(super) use soon::{Soon, retry_at};
 
 /// How long a registry entry may name no record before it is taken for a
@@ -119,18 +119,18 @@ fn departed(was: &[NodeLease], now: &[NodeLease]) -> bool {
 /// Starts the adopter for `service`: told by its live members, it runs a
 /// pass on its own thread, so the lease thread is never held.
 pub(super) fn watch(service: &Arc<MigrationService>) {
-    let (tell, told) = std::sync::mpsc::sync_channel::<Wake>(4);
-    let _ = service.soon.tell.set(tell.clone());
+    let (tell, told) = std::sync::mpsc::sync_channel::<()>(1);
+    let _ = service.soon.tell.set(tell);
     if let Some(fleet) = service.fleet.clone() {
-        let members = tell.clone();
+        let soon = Arc::clone(&service.soon);
         fleet.watch(Box::new(move |was, now| {
             if !now.is_empty() && (was.is_empty() || departed(was, now)) {
-                wake(&members, Wake::Members);
+                soon.members_changed();
             }
         }));
         // Members already known when the adopter starts are its first view.
         if !fleet.get().is_empty() {
-            wake(&tell, Wake::Members);
+            service.soon.members_changed();
         }
     }
     let weak = Arc::downgrade(service);
@@ -145,18 +145,11 @@ pub(super) fn watch(service: &Arc<MigrationService>) {
     }
 }
 
-/// Asks for a pass; one already asked for covers this one.
-fn wake(tell: &SyncSender<Wake>, why: Wake) {
-    match tell.try_send(why) {
-        Ok(()) | Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {}
-    }
-}
-
 /// Runs a pass each time the members change, and again, backing off,
 /// while one left something; a pass again after a wait judges only the
 /// runs left. Resumes each queued failed run once due. Ends once its
 /// service is gone.
-fn adopter(service: &Weak<MigrationService>, told: &Receiver<Wake>) {
+fn adopter(service: &Weak<MigrationService>, told: &Receiver<()>) {
     let mut retry: Option<(Instant, Duration)> = None;
     let mut left = Left::Nothing;
     loop {
@@ -173,14 +166,14 @@ fn adopter(service: &Weak<MigrationService>, told: &Receiver<Wake>) {
         .flatten()
         .min()
         .unwrap_or(LIVENESS);
-        let members = match told.recv_timeout(wait) {
-            Ok(Wake::Members) => true,
-            Ok(Wake::Soon) | Err(RecvTimeoutError::Timeout) => false,
+        match told.recv_timeout(wait) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
-        };
+        }
         let Some(service) = service.upgrade() else {
             return;
         };
+        let members = service.soon.members.swap(false, Ordering::AcqRel);
         for (id, tries) in service.soon.take_due(crate::writer::now_millis()) {
             service.resume_due(&id, tries);
         }
@@ -319,7 +312,9 @@ impl MigrationService {
         // this process but no longer runs here ended without its end.
         if let Some((node, ephemeral)) = &entry.runner
             && is_live(live, node, ephemeral)
-            && !(here(node, ephemeral) && !self.running().contains_key(&entry.id))
+            && !(here(node, ephemeral)
+                && !self.running().contains_key(&entry.id)
+                && !self.soon.holds(&entry.id))
         {
             return Ok(());
         }
@@ -400,14 +395,25 @@ impl MigrationService {
     /// writes its source's shard 0; queued again, backing off, while that
     /// does not settle it, and written `failed` after [`MAX_TRIES`].
     fn resume_due(&self, id: &str, tries: u32) {
-        let Ok(Some((record, _))) = record::read(&*self.store, &self.base, id) else {
-            return;
+        let record = match record::read(&*self.store, &self.base, id) {
+            Ok(Some((record, _))) => record,
+            Ok(None) => return,
+            Err(why) => return self.resume_later(id, tries, &why),
         };
-        if record.phase != Phase::Failed || record.retry_at_millis.is_none() {
+        if !take::waits(&record) {
             return;
         }
-        let Err(why) = self.dispatch(&record) else {
-            return;
+        let why = match self.dispatch(&record) {
+            // Settled unless the record still waits: a node of an older
+            // build, or one that judged it otherwise, may leave it so.
+            Ok(()) => match record::read(&*self.store, &self.base, id) {
+                Ok(Some((fresh, _))) if take::waits(&fresh) => {
+                    "it still waits after it was asked to resume".to_owned()
+                }
+                Ok(_) => return,
+                Err(why) => why,
+            },
+            Err(why) => why,
         };
         let tries = tries.saturating_add(1);
         if tries < MAX_TRIES {
@@ -420,6 +426,18 @@ impl MigrationService {
         // ALLOC: error path; one message.
         let why = format!("it could not be resumed in {MAX_TRIES} tries: {why}");
         self.end_if_gone(&record, &live, (Phase::Failed, &why));
+    }
+
+    /// Queues `id` again after a try to resume it that settled nothing.
+    fn resume_later(&self, id: &str, tries: u32, why: &str) {
+        oss_obs::warn!(
+            "migration waiting to be resumed not read",
+            id = id,
+            reason = why
+        );
+        let wait = RESUME_FIRST_MILLIS.saturating_mul(u64::from(tries.saturating_add(1)));
+        self.soon
+            .add_try(crate::writer::now_millis().saturating_add(wait), id, tries);
     }
 
     /// Resumes `record`'s run on the node that writes its source's shard 0:

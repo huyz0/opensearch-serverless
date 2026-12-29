@@ -1,13 +1,17 @@
 //! docs/specs/index-migration AC-14 through a booted node's routes: a run
-//! that failed for a reason another try may not meet is resumed on its own
+//! that failed for a reason that may pass is resumed on its own
 //! once its wait passes, at most `serverless.migration.max_attempts` times;
 //! a cancel ends a run waiting to be resumed at once, and none is resumed
 //! when the setting is 0.
 
 use std::time::{Duration, Instant};
 
+use oss_blob::FsStore;
 use oss_node::boot::Node;
+use oss_node::writer::migrate::{bucket, record};
 use oss_testkit::TempDir;
+
+use super::adopt::boot_fast;
 
 use super::{alias_members, boot, call, count, indices, json, wait_for};
 
@@ -16,7 +20,8 @@ fn settings(node: &Node, body: &str) {
     assert_eq!(r.status, 200, "{}", r.text());
 }
 
-/// The record of `id` once `done` holds for it, within 60 s.
+/// The record of `id` once `done` holds for it, within 180 s: a resumed
+/// run copies again, one document a bulk.
 fn wait_until(
     node: &Node,
     id: &str,
@@ -31,7 +36,7 @@ fn wait_until(
             return record;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(60),
+            started.elapsed() < Duration::from_secs(180),
             "still {record}"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -183,4 +188,129 @@ fn no_run_is_resumed_on_its_own_at_zero_attempts() {
     let failed = wait_until(&node, "r", |r| r["phase"] == "failed");
     assert!(failed.get("retry_at_millis").is_none(), "{failed}");
     assert!(failed.get("attempts").is_none(), "{failed}");
+}
+
+#[test]
+fn a_cancel_asked_before_a_passing_failure_is_honoured() {
+    let dir = TempDir::new("migration-retry-asked");
+    let node = boot(dir.path());
+    loaded(&node);
+    settings(
+        &node,
+        r#"{"persistent":{"serverless.migration.retry_millis":100}}"#,
+    );
+    settings(&node, SHORT_PIN);
+    let body = r#"{"source":"src","target":"dst"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/r", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    // Asked while the first shard is copied, one document a bulk, before
+    // the pin fails it.
+    let c = call(&node, "POST", "/_serverless/migrations/r/_cancel", None);
+    assert_eq!(c.status, 200, "{}", c.text());
+    let ended = wait_until(&node, "r", |r| {
+        matches!(r["phase"].as_str(), Some("cancelled" | "cut_over")) || waiting(r)
+    });
+    assert_eq!(ended["phase"], "cancelled", "{ended}");
+    std::thread::sleep(Duration::from_secs(1));
+    let still = call(&node, "GET", "/_serverless/migrations/r", None);
+    assert!(
+        still.text().contains(r#""phase":"cancelled""#),
+        "{}",
+        still.text()
+    );
+}
+
+/// Of `ids`, the first whose registry bucket `owner` takes over when the
+/// members are n1 and n2.
+fn owned_by<'a>(ids: &[&'a str], owner: &str) -> &'a str {
+    let lease = |node: &str| {
+        let mut l = oss_format::NodeLease::new(node, "p", "127.0.0.1:9300", 0);
+        l.set_roles(["ingest".to_owned()]);
+        l
+    };
+    let live = [lease("n1"), lease("n2")];
+    ids.iter()
+        .copied()
+        .find(|id| {
+            let b = bucket::bucket_of(id, 1024);
+            oss_cluster::placement::reapers_for(&format!("migration-bucket-{b}"), live.iter(), 1)
+                == [owner]
+        })
+        .expect("an id n2 owns")
+}
+
+#[test]
+fn a_waiting_run_whose_node_is_gone_is_resumed_by_its_source_writer() {
+    let dir = TempDir::new("migration-retry-remote");
+    let n1 = boot_fast(dir.path(), "n1");
+    let one = r#"{"settings":{"number_of_shards":1},"mappings":{"properties":{"tenant":{"type":"keyword"}}}}"#;
+    for index in ["one", "dst1"] {
+        let r = call(&n1, "PUT", &format!("/{index}"), Some(one));
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    let r = call(
+        &n1,
+        "POST",
+        "/_bulk?refresh=true",
+        Some("{\"index\":{\"_index\":\"one\",\"_id\":\"a\"}}\n{\"tenant\":\"a\"}\n"),
+    );
+    assert_eq!(json(&r)["errors"], false, "{}", r.text());
+    // A run n2 takes over, as the owner of its bucket, and n1 writes.
+    let id = owned_by(&["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"], "n2");
+    let body = r#"{"source":"one","target":"dst1","wait_for_signal":"go"}"#;
+    let r = call(
+        &n1,
+        "POST",
+        &format!("/_serverless/migrations/{id}"),
+        Some(body),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for(&n1, id, "catching_up");
+    let c = call(
+        &n1,
+        "POST",
+        &format!("/_serverless/migrations/{id}/_cancel"),
+        None,
+    );
+    assert_eq!(c.status, 200, "{}", c.text());
+    wait_for(&n1, id, "cancelled");
+    // As a run of n2's that failed and waits, n2's process now gone.
+    let store = FsStore::new(dir.path()).expect("opens");
+    let (mut was, at) = record::read(&store, "", id)
+        .expect("reads")
+        .expect("the run");
+    was.phase = record::Phase::Failed;
+    was.reason = Some("[one][0] was let go".to_owned());
+    was.retry_at_millis = Some(0);
+    was.node = Some("n2".to_owned());
+    was.ephemeral = Some("gone".to_owned());
+    was.cancel_requested = false;
+    assert!(
+        record::swap(&store, "", at, &was)
+            .expect("writes")
+            .is_some()
+    );
+    let e = bucket::Entry {
+        id: id.to_owned(),
+        kind: bucket::Kind::Migration,
+        source: was.source.clone(),
+        target: was.target.clone(),
+        state: bucket::State::Active,
+        started_millis: was.started_millis,
+        runner: Some(("n2".to_owned(), "gone".to_owned())),
+    };
+    bucket::put(&store, "", 1024, &e).expect("put");
+
+    let _n2 = boot_fast(dir.path(), "n2");
+    let resumed = wait_until(&n1, id, |r| r["phase"] == "catching_up");
+    assert_eq!(resumed["node"], "n1", "{resumed}");
+    assert_eq!(resumed["attempts"], 1, "{resumed}");
+    let s = call(
+        &n1,
+        "POST",
+        &format!("/_serverless/migrations/{id}/_signal/go"),
+        None,
+    );
+    assert_eq!(s.status, 200, "{}", s.text());
+    wait_for(&n1, id, "cut_over");
 }

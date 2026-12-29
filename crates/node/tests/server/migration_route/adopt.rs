@@ -26,7 +26,7 @@ const HELD: &str = r#"{"source":"src","target":"dst","wait_for_signal":"go"}"#;
 
 /// Node `id` over `root`, learning its live members every 100 ms, its
 /// lease lapsing after 3 s.
-fn boot_fast(root: &std::path::Path, id: &str) -> Node {
+pub(super) fn boot_fast(root: &std::path::Path, id: &str) -> Node {
     let root = root.display().to_string();
     let config = NodeConfig::from_lookup(|key| {
         Some(

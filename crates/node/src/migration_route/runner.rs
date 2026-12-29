@@ -135,7 +135,7 @@ pub(super) struct Tuning {
     guard: Duration,
     copies: u64,
     /// The most attempts, and the first wait before one.
-    attempts: (u32, u64),
+    pub(super) attempts: (u32, u64),
 }
 
 impl Tuning {
@@ -433,6 +433,12 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
             r.reason.clone_from(&note);
         }
         Ok(Ran::Cancelled) => r.phase = Phase::Cancelled,
+        // A cancel asked of a run that then failed is honoured: it is
+        // never resumed on its own.
+        Err(reason) if r.cancel_requested => {
+            r.phase = Phase::Cancelled;
+            r.reason = Some(reason.clone());
+        }
         Err(reason) => {
             r.phase = Phase::Failed;
             r.reason = Some(reason.clone());
