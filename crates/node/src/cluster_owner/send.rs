@@ -1,6 +1,8 @@
 //! The call a forward makes to a shard's owner, and the transport's.
 
-use oss_transport::actions::migrate::{CountRequest, CountResponse, IdsRequest, IdsResponse};
+use oss_transport::actions::migrate::{
+    CountRequest, CountResponse, IdsRequest, IdsResponse, NudgeRequest, NudgeResponse,
+};
 use oss_transport::actions::placement::{
     HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
 };
@@ -75,6 +77,20 @@ pub trait BulkSend: Send + Sync {
     ) -> Result<IdsResponse, ForwardError> {
         Err(ForwardError::NoPeer)
     }
+
+    /// Tells node `node_id` that a migration's record changed. A sender
+    /// with no transport tells no one.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    fn nudge(
+        &self,
+        _node_id: &str,
+        _request: &NudgeRequest,
+    ) -> Result<NudgeResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
 }
 
 impl<L: Leases> BulkSend for BulkForwarder<L> {
@@ -114,5 +130,9 @@ impl<L: Leases> BulkSend for BulkForwarder<L> {
         wait: std::time::Duration,
     ) -> Result<IdsResponse, ForwardError> {
         BulkForwarder::ids(self, node_id, request, wait)
+    }
+
+    fn nudge(&self, node_id: &str, request: &NudgeRequest) -> Result<NudgeResponse, ForwardError> {
+        BulkForwarder::nudge(self, node_id, request)
     }
 }

@@ -19,6 +19,8 @@ fn record() -> Record {
         node: Some("node-1".into()),
         ephemeral: Some("e-1".into()),
         seal: Some(4),
+        cancel_requested: true,
+        signals: vec!["go".into(), "a \"quoted\" one".into()],
     }
 }
 
@@ -34,6 +36,8 @@ fn a_record_reads_back_as_written() {
         node: None,
         ephemeral: None,
         seal: None,
+        cancel_requested: false,
+        signals: Vec::new(),
         ..r
     };
     assert_eq!(Record::parse(bare.to_json().as_bytes()), Ok(bare));

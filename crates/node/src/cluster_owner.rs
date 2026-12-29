@@ -255,6 +255,10 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         self.ask_ids(node, index, shard, (after, max), wait)
     }
 
+    fn nudge_remote(&self, node: &str, id: &str) -> Result<bool, String> {
+        self.ask_nudge(node, id)
+    }
+
     fn prepare_remote(
         &self,
         node: &str,

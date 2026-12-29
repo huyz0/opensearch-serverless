@@ -71,7 +71,9 @@ def gates(table, targets):
         rest = m.group(1)[len(f"{CRATE}/tests/"):]
         target = rest.split("/", 1)[0].removesuffix(".rs")
         inner = rest.split("/", 1)[1] if "/" in rest else ""
-        module = inner.removesuffix(".rs") if inner and inner != "main.rs" else None
+        # A file in a module's own directory is that module's child:
+        # `a/b.rs` is libtest's `a::b`.
+        module = inner.removesuffix(".rs").replace("/", "::") if inner and inner != "main.rs" else None
         if target not in targets:
             problems.append(f"request-budgets.md:{n} {key}: {m.group(1)} is in no {PACKAGE} test target")
             continue
@@ -115,21 +117,25 @@ def self_test():
         "| `search.cold.requests` | x | 2 | exact | enforced | `crates/node/tests/it/budgets.rs::a_cold_search` |\n"
         "| `idle.hour.requests` | x | 0 | exact | enforced | `crates/node/tests/idle_hour.rs::an_idle_hour` |\n"
         "| `meta.create.requests` | x | 3 | exact | enforced | `crates/meta/tests/d.rs::create` |\n"
+        "| `ask.requests` | x | 1 | exact | enforced | `crates/node/tests/it/route/ask.rs::an_ask` |\n"
         "| `later.requests` | x | 1 | max | blocked | not ported |\n")
     bad = []
     got, problems = gates(table, targets)
-    if got != [("it", "budgets", "a_cold_search"), ("idle_hour", None, "an_idle_hour")] or problems:
+    if got != [("it", "budgets", "a_cold_search"), ("idle_hour", None, "an_idle_hour"),
+               ("it", "route::ask", "an_ask")] or problems:
         bad.append(f"selection: {got} {problems}")
     _, problems = gates(table.replace("tests/idle_hour.rs", "tests/gone.rs"), targets)
     if not problems:
         bad.append("a gate in no test target was accepted")
     ran = ("     Running tests/it/main.rs (target/debug/deps/it-1)\n"
            "test budgets::a_cold_search ... ok\n"
+           "test route::ask::an_ask ... ok\n"
            "     Running tests/idle_hour.rs (target/debug/deps/idle_hour-2)\n"
            "test an_idle_hour ... ok\n"
            "     Running tests/virtual_idle.rs (target/debug/deps/virtual_idle-3)\n"
            "test a_week ... ok\n")
-    wanted = [("it", "budgets", "a_cold_search"), ("idle_hour", None, "an_idle_hour")]
+    wanted = [("it", "budgets", "a_cold_search"), ("idle_hour", None, "an_idle_hour"),
+              ("it", "route::ask", "an_ask")]
     for clean, why in [
         (ran, "a clean run"),
         (ran.replace("     Running tests/it", "\x1b[1m\x1b[92m     Running\x1b[0m tests/it"), "a coloured header"),
@@ -143,12 +149,13 @@ def self_test():
         (ran.replace("tests/idle_hour.rs", "tests/other.rs"), "a gate that ran in another binary"),
         (ran.replace("test a_week ... ok\n", ""), "a whole target that ran nothing"),
         (ran.replace("budgets::a_cold_search", "other::a_cold_search"), "a gate's name in another module"),
+        (ran.replace("route::ask::an_ask", "route::other::an_ask"), "a nested gate's name in a sibling module"),
     ]:
         if not unrun(planted, wanted, ["virtual_idle"]):
             bad.append(f"{why} was accepted")
     if not stock_reached({"stock": [], "a": ["b"], "b": ["stock"]}, ["a"]) or stock_reached({"stock": [], "a": []}, ["a"]):
         bad.append("a feature turning `stock` on was not told from one that does not")
-    print("\n".join(bad) if bad else "no-stock-tests: self-test ok (11 cases)")
+    print("\n".join(bad) if bad else "no-stock-tests: self-test ok (12 cases)")
     return 1 if bad else 0
 
 

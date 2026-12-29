@@ -314,7 +314,8 @@ fn a_migration_counts_target_shards_held_by_other_nodes_and_cuts_over() {
 
 /// docs/specs/index-migration AC-7: a resumed run pages the target shards
 /// other nodes hold over the transport and deletes what the source no
-/// longer holds in the subset.
+/// longer holds in the subset. Its cancel and its signal are sent to a node
+/// that does not run it.
 #[test]
 fn a_resumed_migration_sweeps_target_shards_held_by_other_nodes() {
     let cluster = migration_cluster();
@@ -325,7 +326,15 @@ fn a_resumed_migration_sweeps_target_shards_held_by_other_nodes() {
         let r = cluster.call(slot, "GET", "/_serverless/migrations/again", None);
         r.text().contains("\"phase\":\"catching_up\"")
     });
-    let r = cluster.call(slot, "POST", "/_serverless/migrations/again/_cancel", None);
+    // Cancelled and later signalled from a node not running it: the
+    // record takes the ask, and a nudge tells the run's node.
+    let elsewhere = (0..3).find(|s| *s != slot).expect("another node");
+    let r = cluster.call(
+        elsewhere,
+        "POST",
+        "/_serverless/migrations/again/_cancel",
+        None,
+    );
     assert_eq!(r.status, 200, "{}", r.text());
     let record = ended(&cluster, slot, "again");
     assert!(record.contains("\"phase\":\"cancelled\""), "{record}");
@@ -345,7 +354,7 @@ fn a_resumed_migration_sweeps_target_shards_held_by_other_nodes() {
         text.contains("\"phase\":\"catching_up\"")
     });
     let r = cluster.call(
-        slot,
+        elsewhere,
         "POST",
         "/_serverless/migrations/again/_signal/go",
         None,

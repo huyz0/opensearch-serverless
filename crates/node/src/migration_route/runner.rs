@@ -30,6 +30,9 @@ const CUTOVER_TRIES: u32 = 3;
 /// Times the run's last record write is tried.
 const END_TRIES: u32 = 3;
 
+/// Times a record write is made again on a record another node changed.
+const ADVANCE_TRIES: u32 = 4;
+
 /// A migration started here, and what it is told from outside.
 pub(super) struct Control {
     /// The source index's uuid.
@@ -147,10 +150,17 @@ impl Tuning {
     }
 }
 
-/// The record as the run last wrote it.
+/// The record as the run last wrote or read it.
 struct Kept<'a> {
     job: &'a Job,
     at: RefCell<(Record, u64)>,
+    /// Where a nudge from another node reaches the run.
+    seat: crate::writer::migrate::nudge::Seat<'a>,
+    /// The record names another run now (a resume or an adoption took it):
+    /// this run stops and writes nothing more to it.
+    taken: std::cell::Cell<bool>,
+    /// The record was read before the run's first fence.
+    fence_read: std::cell::Cell<bool>,
     /// An alias the cutover could not move, said in the final record.
     note: RefCell<Option<String>>,
     /// The most source shards copied on this node at once.
@@ -158,15 +168,78 @@ struct Kept<'a> {
 }
 
 impl Kept<'_> {
-    /// Moves the record by `change`: one conditional PUT.
-    fn advance(&self, change: impl FnOnce(&mut Record)) -> Result<(), String> {
-        let mut at = self.at.borrow_mut();
-        let mut next = at.0.clone();
-        change(&mut next);
-        let generation = record::swap(&*self.job.store, &self.job.base, at.1, &next)?
-            .ok_or("the migration record was changed by another writer")?;
-        *at = (next, generation);
+    /// Moves the record by `change`: one conditional PUT. A record another
+    /// node changed (a cancel or a signal written there) is read again,
+    /// what it asks taken, and `change` made on it; one that names another
+    /// run is left as it is, and this run stops.
+    fn advance(&self, change: impl Fn(&mut Record)) -> Result<(), String> {
+        for _ in 0..ADVANCE_TRIES {
+            if self.taken.get() {
+                break;
+            }
+            let (mut next, generation) = {
+                let at = self.at.borrow();
+                (at.0.clone(), at.1)
+            };
+            change(&mut next);
+            if let Some(moved) = record::swap(&*self.job.store, &self.job.base, generation, &next)?
+            {
+                *self.at.borrow_mut() = (next, moved);
+                return Ok(());
+            }
+            self.refresh()?;
+        }
+        if self.taken.get() {
+            return Err("the migration record names another run now".to_owned());
+        }
+        Err("the migration record kept changing under its run".to_owned())
+    }
+
+    /// Reads the record again and takes what it asks: a cancel, the run's
+    /// signal, or that another run took it.
+    fn refresh(&self) -> Result<(), String> {
+        let (record, generation) =
+            record::read(&*self.job.store, &self.job.base, &self.job.record.id)?
+                .ok_or("the migration record is gone")?;
+        // A final record was ended by another writer: this run's work is
+        // over too.
+        let ours = !record.phase.is_final()
+            && record.node.as_deref() == Some(self.job.node.as_str())
+            && record.ephemeral.as_deref() == Some(self.job.ephemeral.as_str())
+            // A later generation in the seal is a later run's.
+            && record.seal.is_none_or(|seal| seal <= self.job.seal);
+        let control = &self.job.control;
+        if !ours {
+            self.taken.set(true);
+            control.cancel.store(true, Ordering::Release);
+            return Ok(());
+        }
+        if record.cancel_requested {
+            control.cancel.store(true, Ordering::Release);
+        }
+        if control
+            .signal
+            .as_ref()
+            .is_some_and(|signal| record.signals.iter().any(|s| s == signal))
+        {
+            control.signalled.store(true, Ordering::Release);
+        }
+        *self.at.borrow_mut() = (record, generation);
         Ok(())
+    }
+
+    /// Reads the record when another node said it changed.
+    fn heed(&self) {
+        if !self.seat.take() {
+            return;
+        }
+        if let Err(e) = self.refresh() {
+            oss_obs::warn!(
+                "migration record not read after a nudge",
+                id = self.job.record.id.as_str(),
+                reason = e.as_str()
+            );
+        }
     }
 }
 
@@ -180,6 +253,7 @@ impl RunHooks for Kept<'_> {
     }
 
     fn cancelled(&self) -> bool {
+        self.heed();
         self.job.control.cancel.load(Ordering::Acquire)
     }
 
@@ -201,14 +275,44 @@ impl RunHooks for Kept<'_> {
     }
 
     fn copied(&self) {
-        let copies = &self.job.copies;
-        let mut now = copies.now.lock().unwrap_or_else(PoisonError::into_inner);
-        *now = now.saturating_sub(1);
-        copies.freed.notify_one();
+        {
+            let copies = &self.job.copies;
+            let mut now = copies.now.lock().unwrap_or_else(PoisonError::into_inner);
+            *now = now.saturating_sub(1);
+            copies.freed.notify_one();
+        }
+        // A shard copied: the record is read once, so a cancel or a signal
+        // whose nudge did not arrive is seen without a timer. Not while a
+        // panic unwinds the copy.
+        if std::thread::panicking() {
+            return;
+        }
+        if let Err(e) = self.refresh() {
+            oss_obs::warn!(
+                "migration record not read after a copy",
+                id = self.job.record.id.as_str(),
+                reason = e.as_str()
+            );
+        }
     }
 
     fn may_fence(&self) -> bool {
-        self.job.control.signal.is_none() || self.job.control.signalled.load(Ordering::Acquire)
+        self.heed();
+        let may =
+            self.job.control.signal.is_none() || self.job.control.signalled.load(Ordering::Acquire);
+        // Once before its first fence the record is read, so a cancel whose
+        // nudge was lost is still taken before anything is cut over.
+        if may
+            && !self.fence_read.replace(true)
+            && let Err(e) = self.refresh()
+        {
+            oss_obs::warn!(
+                "migration record not read before its fence",
+                id = self.job.record.id.as_str(),
+                reason = e.as_str()
+            );
+        }
+        may
     }
 
     fn cutover(&self) -> Result<(), String> {
@@ -262,6 +366,9 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     let kept = Kept {
         job,
         at: RefCell::new((job.record.clone(), job.generation)),
+        seat: job.role.migration_nudges().enter(&job.record.id),
+        taken: std::cell::Cell::new(false),
+        fence_read: std::cell::Cell::new(false),
         note: RefCell::new(None),
         copies: tuning.copies,
     };
@@ -309,6 +416,8 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     let end = |r: &mut Record| match &ran {
         Ok(Ran::CutOver { copied, tail }) => {
             r.phase = Phase::CutOver;
+            // A cancel that came after the fence is not honoured.
+            r.cancel_requested = false;
             r.copied = *copied;
             r.tail = *tail;
             r.reason.clone_from(&note);
@@ -321,6 +430,10 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
     };
     let mut last = Ok(());
     for attempt in 0..END_TRIES {
+        if kept.taken.get() {
+            last = Err("the migration record names another run now".to_owned());
+            break;
+        }
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(
                 200u64.saturating_mul(u64::from(attempt)),
@@ -351,7 +464,24 @@ pub(super) fn never_ran(
     record.phase = Phase::Failed;
     // ALLOC: error path; one message.
     record.reason = Some(format!("the migration's thread did not start: {why}"));
-    if let Err(e) = record::swap(store, base, generation, &record) {
+    let mut at = generation;
+    let mut last = Ok(None);
+    // A cancel written meanwhile moved it: read once more and end it.
+    for attempt in 0..2 {
+        last = record::swap(store, base, at, &record);
+        if attempt == 1 || !matches!(last, Ok(None)) {
+            break;
+        }
+        match record::read(store, base, &record.id) {
+            Ok(Some((fresh, moved))) if !fresh.phase.is_final() => {
+                record.cancel_requested = fresh.cancel_requested;
+                record.signals = fresh.signals;
+                at = moved;
+            }
+            _ => break,
+        }
+    }
+    if let Err(e) = last {
         oss_obs::warn!(
             "migration record not moved to its end",
             id = record.id.as_str(),

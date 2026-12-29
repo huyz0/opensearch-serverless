@@ -35,6 +35,8 @@ pub(in super::super) struct Forwards {
     pub(in super::super) trigger: super::trigger::Trigger,
     /// Cut-over migrations' sources, whose writes their targets may take.
     pub(in super::super) guards: super::super::migrate::guard::Guards,
+    /// The migrations running here, told when their record changed.
+    pub(in super::super) nudges: super::super::migrate::nudge::Nudges,
 }
 
 /// The units of one split marked as moving, unmarked when dropped.
