@@ -65,7 +65,7 @@ pub(crate) struct Assigned {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failure {
     /// The Java's message for the case.
-    pub(crate) message: &'static str,
+    pub(crate) message: std::borrow::Cow<'static, str>,
     /// The reason carried as the report's exception, if any.
     pub(crate) reason: Option<String>,
 }
@@ -73,7 +73,20 @@ pub(crate) struct Failure {
 impl Failure {
     /// A failure with `message` and `reason`.
     pub(crate) fn new(message: &'static str, reason: Option<String>) -> Self {
-        Self { message, reason }
+        Self {
+            message: std::borrow::Cow::Borrowed(message),
+            reason,
+        }
+    }
+
+    /// A copy that failed while open, in Java's words
+    /// (`IndicesClusterStateService.FailedShardHandler`).
+    pub(crate) fn while_open(reason: String) -> Self {
+        Self {
+            // ALLOC: one message a copy failed while open.
+            message: std::borrow::Cow::Owned(format!("shard failure, reason [{reason}]")),
+            reason: Some(reason),
+        }
     }
 }
 

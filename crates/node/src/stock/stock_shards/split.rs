@@ -11,7 +11,7 @@ use oss_transport::actions::read::{GetRequest, GetResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::exception::RemoteException;
 
-use super::super::data_plane::{Assigned, Engine, Prepared};
+use super::super::data_plane::{Assigned, Engine, Lost, Prepared};
 use super::super::placement::is_marked;
 use super::super::shard_actions::{CloseAsk, SearchAsk, Searched};
 use super::shards::StockShards;
@@ -102,6 +102,13 @@ impl Engine for Split {
     fn tidy(&self) {
         self.marked.tidy();
         self.stock.tidy();
+    }
+
+    fn lost(&self) -> Vec<Lost> {
+        // ALLOC: the copies both lost, once a wake that found any.
+        let mut lost = self.marked.lost();
+        lost.extend(self.stock.lost());
+        lost
     }
 
     fn closes_at_once(&self) -> usize {

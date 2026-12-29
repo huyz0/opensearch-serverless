@@ -376,7 +376,7 @@ fn no_bucket_fails_every_copy_by_name() {
 }
 
 /// Waits up to 10 s for `done`.
-fn eventually(done: impl Fn() -> bool) -> bool {
+pub(super) fn eventually(done: impl Fn() -> bool) -> bool {
     let until = std::time::Instant::now()
         .checked_add(std::time::Duration::from_secs(10))
         .unwrap();

@@ -235,6 +235,10 @@ fn phases_for_another_copy_or_an_older_term_are_refused() {
     assert_eq!(smile.root().kind, Some(ExceptionKind::Jdk(14)), "{smile:?}");
     assert!(message(&smile).contains("smile"));
     assert_eq!(doc(&stock, "c0"), None, "nothing refused was applied");
+    // The refusal is the primary's to act on: the engine did not fail, so
+    // the copy is still held and nothing is reported lost.
+    assert!(stock.slot(&copy.shard).is_some(), "still held");
+    assert!(stock.take_lost().is_empty());
 
     // A shard this member does not hold is not held, which a primary
     // ignores on a flush's replica phase.

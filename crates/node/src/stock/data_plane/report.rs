@@ -105,7 +105,7 @@ pub(crate) fn failed(assigned: &Assigned, why: &Failure) -> Result<Vec<u8>, Stri
         allocation_id: assigned.copy.allocation_id.clone(),
         primary_term: 0,
         // ALLOC: the message, a report.
-        message: why.message.to_owned(),
+        message: why.message.clone().into_owned(),
         failure: why.reason.as_deref().map(failure),
         mark_as_stale: true,
     };

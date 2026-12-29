@@ -149,6 +149,8 @@ pub(crate) struct Scripted {
     pub(crate) writes: Mutex<Option<bool>>,
     /// What [`Engine::prepare`] answers; ready when unset.
     pub(crate) prepared: Mutex<Option<Prepared>>,
+    /// What [`Engine::lost`] answers next, taken.
+    pub(crate) lost: Mutex<Vec<super::Lost>>,
 }
 
 impl Scripted {
@@ -158,6 +160,10 @@ impl Scripted {
 }
 
 impl Engine for Scripted {
+    fn lost(&self) -> Vec<super::Lost> {
+        std::mem::take(&mut *self.lost.lock().unwrap())
+    }
+
     fn prepare(&self, _: &ClusterState, _: &Assigned) -> Prepared {
         self.prepared
             .lock()
