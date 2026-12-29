@@ -46,13 +46,19 @@ fn a_replaced_run_writes_no_more_into_its_target_and_never_cuts_over() {
         Some(r#"{"tenant":"a"}"#),
     );
     assert_eq!(w.status, 201, "{}", w.text());
+    // The run may read the late write in a tail round, and so be ended by
+    // the seal, before the signal arrives.
     let s = call(
         &node,
         "POST",
         "/_serverless/migrations/first/_signal/go",
         None,
     );
-    assert_eq!(s.status, 200, "{}", s.text());
+    assert!(
+        s.status == 200 || (s.status == 409 && s.text().contains("already ended: failed")),
+        "{}",
+        s.text()
+    );
     let record = loop {
         let r = call(&node, "GET", "/_serverless/migrations/first", None);
         let record = json(&r);

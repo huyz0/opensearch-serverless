@@ -141,9 +141,11 @@ fn a_run_is_resumed_at_most_max_attempts_times() {
     assert_eq!(r.status, 200, "{}", r.text());
     let last = wait_until(&node, "r", |r| r["phase"] == "failed" && !waiting(r));
     assert_eq!(last["attempts"], 2, "{last}");
-    // A resume asked for starts the count again.
+    // A resume asked for starts the count again. The run frees its
+    // indices as its thread ends, just after it records its end: a resume
+    // in between is refused 409 and asked again.
     settings(&node, LONG_PIN);
-    let r = call(&node, "POST", "/_serverless/migrations/r/_resume", None);
+    let r = super::resume_when_free(&node, "r");
     assert_eq!(r.status, 200, "{}", r.text());
     let done = wait_for(&node, "r", "cut_over");
     assert!(done.get("attempts").is_none(), "{done}");
@@ -329,8 +331,16 @@ fn a_resume_costs_its_budget_before_it_copies() {
     let c = call(&node, "POST", "/_serverless/migrations/m/_cancel", None);
     assert_eq!(c.status, 200, "{}", c.text());
     wait_for(&node, "m", "cancelled");
-    let (status, counts) =
-        super::anywhere::cost(&node, "POST", "/_serverless/migrations/m/_resume");
+    // Asked again while the cancelled run's thread still holds its indices.
+    let started = Instant::now();
+    let (status, counts) = loop {
+        let (status, counts) =
+            super::anywhere::cost(&node, "POST", "/_serverless/migrations/m/_resume");
+        if status != 409 || started.elapsed() > Duration::from_secs(10) {
+            break (status, counts);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(status, 200);
     let detail = "a resume of a cancelled run on the node that writes its source";
     let of = super::anywhere::of;
