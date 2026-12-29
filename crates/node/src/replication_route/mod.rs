@@ -49,6 +49,8 @@ pub(crate) struct ReplicationService {
     settings: Arc<SettingsService>,
     /// Where a copy's buffers are reserved.
     budget: MemoryBudget,
+    /// Told of each landed step and each ended follow, for its janitor.
+    role: Arc<crate::writer::WriterRole>,
     /// The registry's bucket count, read once.
     buckets: OnceLock<u32>,
 }
@@ -152,7 +154,12 @@ pub(crate) fn mount(
     router: Router,
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
-    (indices, settings, budget): (&Arc<IndexService>, &Arc<SettingsService>, &MemoryBudget),
+    (indices, settings, budget, role): (
+        &Arc<IndexService>,
+        &Arc<SettingsService>,
+        &MemoryBudget,
+        &Arc<crate::writer::WriterRole>,
+    ),
 ) -> Result<Router, crate::assemble::AssembleError> {
     let failed = |e: &dyn std::fmt::Display| crate::assemble::AssembleError::Store(e.to_string());
     let cluster = ClusterFeed::new(
@@ -181,6 +188,7 @@ pub(crate) fn mount(
         descriptors,
         settings: Arc::clone(settings),
         budget: budget.clone(),
+        role: Arc::clone(role),
         buckets: OnceLock::new(),
     });
     routes(router, service).map_err(crate::assemble::AssembleError::Route)

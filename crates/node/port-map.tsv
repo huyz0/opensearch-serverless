@@ -1823,3 +1823,4 @@ src/replication_route/bootstrap.rs	new		a follow's first copy of each leader sha
 src/replication_route/stop.rs	new		a follow's stop: record stopped, each follower manifest moved and head raised, block lifted, registry entry final
 src/settings_route/follow_guard.rs	new		the refusal to lift a write block an active follow holds (ADR 0085 as amended)
 src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart
+src/writer/migrate/followed.rs	new		the follower shards a follow step landed on here, swept by this node's janitor until the follow ends; no Java counterpart

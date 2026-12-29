@@ -32,7 +32,7 @@ fn boot(root: &std::path::Path, extra: &[(&str, &str)]) -> Node {
     start(&config).expect("starts")
 }
 
-fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(node.addr(), method, target, body.map(str::as_bytes))
 }
 
@@ -45,7 +45,7 @@ const MAPPING: &str =
 
 /// A leader deployment at `root` with `logs`, 20 documents over two
 /// shards, published.
-fn leader(root: &std::path::Path) {
+pub(crate) fn leader(root: &std::path::Path) {
     let node = boot(root, &[]);
     let r = call(&node, "PUT", "/logs", Some(MAPPING));
     assert_eq!(r.status, 200, "{}", r.text());
@@ -101,7 +101,7 @@ fn status(node: &Node, follower: &str) -> serde_json::Value {
 }
 
 /// `follower`'s status once it is `want`, within 60 s.
-fn wait_status(node: &Node, follower: &str, want: &str) -> serde_json::Value {
+pub(crate) fn wait_status(node: &Node, follower: &str, want: &str) -> serde_json::Value {
     let started = Instant::now();
     loop {
         let now = status(node, follower);
@@ -244,6 +244,8 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
     let r = start_follow(&node, "copy", "east", "logs");
     assert_eq!(r.status, 200, "{}", r.text());
     let synced = wait_status(&node, "copy", "SYNCING");
+    // AC-13: the two shards its first steps landed on are swept here.
+    assert_eq!(node.followed_shards(), 2);
     assert_eq!(synced["leader_alias"], "east");
     assert_eq!(synced["leader_index"], "logs");
     assert_eq!(synced["follower_index"], "copy");
@@ -286,6 +288,8 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
         Some("{}"),
     );
     assert_eq!(r.status, 200, "{}", r.text());
+    // Writers sweep them from the stop on.
+    assert_eq!(node.followed_shards(), 0);
     // As the stock plugin, which forgets a stopped follow.
     assert_eq!(
         status(&node, "copy")["status"],

@@ -1,4 +1,5 @@
-//! The janitor's pass over the shards a writer holds.
+//! The janitor's pass over the shards a writer holds, and the follower
+//! shards a follow step landed on here.
 //!
 //! A pass sweeps the held shards that need it, once, over one snapshot of
 //! the live points in time. The shell's reconciler sweeps every shard on
@@ -31,7 +32,9 @@ pub struct HeldShard {
     pub uuid: String,
     /// The shard number.
     pub shard: u32,
-    /// The commit manifest the shard last published, if it has.
+    /// The commit manifest the shard last published, if it has; for a
+    /// follower shard, a token of the step that last landed. A pass compares
+    /// it only with what it saw of the same shard.
     pub newest: Option<Arc<[u8]>>,
 }
 
@@ -276,7 +279,13 @@ impl JanitorPass {
         let mut report = JanitorReport::default();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let now = (self.clock)();
-        let held = self.role.held_shards();
+        let mut held = self.role.held_shards();
+        // Follower shards no writer holds yet, by their landed steps.
+        let followed = self.role.followed_shards();
+        // ALLOC: one key a follower shard, once a pass.
+        let follower_keys: HashSet<(String, u32)> =
+            followed.iter().map(|s| (s.uuid.clone(), s.shard)).collect();
+        held.extend(followed);
         self.evict(&mut state, &held);
         let due: Vec<HeldShard> = held
             .iter()
@@ -403,6 +412,13 @@ impl JanitorPass {
                         (Outcome::Pinned, Some(newest)) if by_snapshot => {
                             // ALLOC: one entry a shard a snapshot holds.
                             held_by.insert((shard.uuid, shard.shard), (newest, now));
+                        }
+                        // A follower shard with no manifest any more: its
+                        // follower is gone, and it is not read again.
+                        (Outcome::NoCommit, _)
+                            if follower_keys.contains(&(shard.uuid.clone(), shard.shard)) =>
+                        {
+                            self.role.follow_gone(&shard.uuid, shard.shard);
                         }
                         _ => {}
                     }

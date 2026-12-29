@@ -445,3 +445,6 @@ fn a_shard_still_held_keeps_its_entries() {
 
 #[path = "writer_janitor_reuse.rs"]
 mod reuse;
+
+#[path = "writer_janitor_follow.rs"]
+mod follow;
