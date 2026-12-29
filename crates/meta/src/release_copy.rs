@@ -30,16 +30,16 @@
 //! for each file copied, one register create, and one DELETE for each file
 //! a later commit dropped. No LIST: every key and length is in the commit.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use oss_blob::state::{BlobState, StateStore};
-use oss_blob::{BlobError, BlobResult, BlobStore, ChunkSource, ReadOnlyStore, SwapOutcome};
+use oss_blob::{BlobStore, ReadOnlyStore, SwapOutcome};
 use oss_format::{
-    CommitManifest, FileLocation, ManifestEntry, ManifestFile, ShardRef, StockFileCheck,
+    CommitManifest, FileLocation, ManifestEntry, ShardRef, StockFileCheck,
     encode_manifest_with_docs,
 };
 
+use crate::copy_checked::{Checked, Files, files_of, known_length};
 use crate::ranged_source::{RangedSource, StoreRanges};
 use crate::snapshot_restore::{CopyBuffers, FIRST_TERM_DIR, RestoreError};
 
@@ -60,9 +60,6 @@ pub struct CopiedShard {
     /// published, which holds no document and is empty here too.
     pub landed: bool,
 }
-
-/// A commit's files as `(location, length)` by name.
-type Files = HashMap<String, (String, u64)>;
 
 /// Copies shards of one index from the stock members' base to this
 /// cluster's base, in one store.
@@ -317,71 +314,6 @@ impl ReleaseCopy {
         }
         done.landed = true;
         Ok(done)
-    }
-}
-
-/// A commit's files as `(location, length)` by name.
-///
-/// # Errors
-///
-/// [`RestoreError::Unsupported`] for a file only node disks hold, or one
-/// with no length.
-fn files_of(manifest: &CommitManifest<'_>) -> Result<Files, RestoreError> {
-    // ALLOC: one entry a file, at most the manifest's file bound.
-    let mut files = Files::with_capacity(manifest.files().len());
-    for file in manifest.files() {
-        if matches!(file.location, FileLocation::OnDisks { .. }) {
-            return Err(RestoreError::Unsupported(
-                "a committed file is held only by node disks",
-            ));
-        }
-        // ALLOC: one name and location a file, bounded as the map is.
-        files.insert(
-            file.name.to_string(),
-            (file.location.encode(), known_length(file)?),
-        );
-    }
-    Ok(files)
-}
-
-/// A file's recorded length, else its location's range length.
-fn known_length(file: &ManifestFile<'_>) -> Result<u64, RestoreError> {
-    file.length
-        .or_else(|| file.location.range().map(|(_, n)| n))
-        .ok_or(RestoreError::Unsupported(
-            "a committed file has no recorded length",
-        ))
-}
-
-/// A copied file's bytes, each fed to its footer check; the last fill
-/// fails when the CRC does not match, before the object is stored.
-struct Checked<'a> {
-    check: StockFileCheck,
-    inner: RangedSource<'a>,
-}
-
-impl ChunkSource for Checked<'_> {
-    fn len(&self) -> u64 {
-        self.inner.length
-    }
-
-    fn fill(&mut self, buf: &mut [u8]) -> BlobResult<usize> {
-        let n = self.inner.fill(buf)?;
-        let bytes = buf.get(..n).unwrap_or_default();
-        self.check
-            .update(bytes)
-            .map_err(|_| BlobError::Stream("a copied file is not its recorded length"))?;
-        if self.inner.done >= self.inner.length {
-            self.check
-                .finish_crc()
-                .map_err(|_| BlobError::Stream("a copied file fails its footer checksum"))?;
-        }
-        Ok(n)
-    }
-
-    fn rewind(&mut self) -> BlobResult<()> {
-        self.check.reset();
-        self.inner.rewind()
     }
 }
 

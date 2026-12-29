@@ -24,6 +24,8 @@ Not here: copying, a follower index, any `/_plugins/_replication` route, the pol
 - AC-5: `cluster.remote.<alias>.seeds` is accepted and ignored with a warning in the response; a `store` body with an unknown `type`, a missing `bucket`, an alias that is not a valid name, or more than 16 remotes is 400.
 - AC-6: with `serverless.replication.enabled` off the remote settings still validate and persist, and nothing else changes: the existing suite passes unchanged, and both settings values run in CI.
 - AC-7 (for slice 2, from [ebs-accept](../ebs-accept/SPEC.md) AC-3): starting to follow a leader whose descriptor's settings or format name `ebs` (`RemoteError::OnNodeDisks`) answers 501 `unsupported_operation_exception`, mapped in the node's route layer with an exhaustive match over `RemoteError`, and reads nothing of the leader but its descriptor; an error-contract test, seen failing at 500, holds it. Not built in slice 1: there is no follow route.
+- AC-8 (slice 6a): a leader index that is a member of a shared bucket is refused by `index_descriptor` with a typed `RemoteError::Bucketed`, never read as `Missing` (its commits are in the bucket's manifest, not a shard register).
+- AC-9 (slice 6a): one step of following a leader shard (`oss_meta::FollowCopy::follow_shard`) copies each leader file the follower manifest does not name at the same length, whole, into term container `t=W` with W one past the follower manifest's term, checked against its Lucene footer, then swaps the follower manifest by compare-and-swap from the generation it read to term W; a file already named keeps its location; a step over the same files reads two registers and writes nothing; a step whose swap loses is `Conflict` and leaves the winner's manifest; a leader file retired mid-step, or failing its footer check, fails it with the follower manifest untouched; a follower key already taken at another length is refused, never named; a follower commit a writer published keeps none of its files; the landed manifest carries the leader's document count and names no writer, log position or holders; the leader's store is never written.
 
 ## Test plan
 
@@ -36,6 +38,10 @@ Reading a leader shard manifest is 1 GET, a descriptor 1 GET; there is no standi
 ## Switch
 
 `serverless.replication.enabled` (`OSS_REPLICATION`), default **on** (the owner's 2026-11-28 rule that a ported plugin ships with no flag or one that is on by default; ADR 0085's "default off" predates it). Nothing is polled until a person starts a replication, so on costs nothing for an index that is not replicated; this slice adds no cost at all. The switch gates only the routes and the poll that later slices add, and `false` is the kill switch.
+
+## Slice 6a: the apply step
+
+Decided by two reviews and a tie-break, 2026-12-29 (brief `/mnt/project-files/index-migration/replication-streams-options.md`, "Decision"): no manifest format change (the follower manifest's file set, names and lengths, is the checkpoint); copies go to a term container above the follower manifest's term, because the follower's janitor deletes an unnamed blob only in an older term container, so a copy in flight is never taken and racing followers write the same keys with the same bytes; the caller reports the landed term and files as published so a later commit's dropped files are reclaimed. Bucketed leaders are refused until a later slice reads bucket manifests. Cost per step: 2 register GETs when nothing changed; otherwise one create and one ranged GET a buffer per file copied and one register swap, and, because each landed step raises the follower manifest's term, one janitor LIST of the shard on its next sweep (measured in the stream slice). Whatever ends a follow (`_stop`, slice 6b) raises the shard head's term to at least the manifest's before a writer may take it, or that writer's publishes are refused as stale; slice 6b holds this with a test of a writer publishing after a stop.
 
 ## Risks
 

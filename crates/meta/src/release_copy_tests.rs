@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use oss_blob::{ByteRange, Emulator, S3Op, SliceSource};
+use oss_blob::{BlobResult, ByteRange, ChunkSource, Emulator, S3Op, SliceSource};
 use oss_format::{FileLocation, encode_manifest};
 
 use super::*;

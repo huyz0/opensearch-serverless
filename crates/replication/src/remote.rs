@@ -18,6 +18,11 @@ pub enum RemoteError {
     /// so a follow route must answer 501 for it until followers copy from
     /// holders (docs/specs/replication AC-7).
     OnNodeDisks,
+    /// The leader index is a member of a shared bucket: its commits are in
+    /// the bucket's manifest, not a shard register, so reading it as an
+    /// index of its own would find nothing. Refused until followers read
+    /// bucket manifests (replication slice 6c).
+    Bucketed,
 }
 
 /// A leader shard's published commit.
@@ -134,6 +139,7 @@ impl RemoteStore {
     ///
     /// [`RemoteError::Missing`] for no index, an alias or a tombstone;
     /// [`RemoteError::OnNodeDisks`] for an `ebs` leader;
+    /// [`RemoteError::Bucketed`] for a member of a shared bucket;
     /// [`RemoteError::Format`]; [`RemoteError::Store`].
     pub fn index_descriptor(&self, index: &str) -> Result<LeaderIndex, RemoteError> {
         let key = descriptor_key(&self.base, index).map_err(|e| format_error(&e))?;
@@ -144,6 +150,7 @@ impl RemoteStore {
             {
                 Err(RemoteError::OnNodeDisks)
             }
+            NameRecord::Index(record) if record.bucket.is_some() => Err(RemoteError::Bucketed),
             NameRecord::Index(record) => Ok(LeaderIndex {
                 uuid: record.uuid.to_string(), // ALLOC: one uuid a read.
                 number_of_shards: record.number_of_shards,

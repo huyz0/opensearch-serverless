@@ -52,11 +52,13 @@ mod claim;
 mod cluster_config;
 mod commit_bytes;
 mod commit_segments;
+mod copy_checked;
 mod descriptors;
 mod directory;
 mod doc_cache;
 mod doc_set;
 mod error;
+mod follow_apply;
 mod grow_buf;
 mod lifecycle;
 mod listing;
@@ -111,6 +113,7 @@ pub use directory::{DEFAULT_MAX_AGE_MILLIS, Directory, Page};
 pub use doc_cache::{DEFAULT_DOC_CACHE_BYTES, DocSetCache, DocSnapshot};
 pub use doc_set::{DocSet, Put, Token};
 pub use error::MetaError;
+pub use follow_apply::{FollowCopy, Followed, ShardAt};
 pub use grow_buf::{Grow, GrowBuf};
 pub use lifecycle::{
     DEFAULT_RECLAIM_DELAY_MILLIS, Deleted, HeadAt, IndexLifecycle, Purged, ReclaimQueue,
