@@ -9,6 +9,7 @@ mod primary_group;
 mod primary_source;
 mod primary_writes;
 mod promotion;
+mod read_ahead;
 mod recovery;
 mod recovery_after;
 mod relocation_source;

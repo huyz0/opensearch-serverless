@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use oss_mem::MemoryBudget;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_engine::engine::{EngineError, Fast, LocalShard};
+
+use super::read_ahead;
 use oss_stock_engine::seqno::UNASSIGNED_SEQ_NO;
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_stock_wire::stats::{CommonStats, CommonStatsFlags, DocsStats, Flag, StoreStats};
@@ -382,20 +384,13 @@ impl Engine for StockShards {
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
         let uuid = request.index_uuid.as_deref();
         let (shard, slot) = self.requested(&request.index, uuid, request.shard)?;
-        // The sources are read against the mapping's plan before the copy
-        // is locked, so the next bulk's reading overlaps this one's
-        // indexing; one the plan no longer covers is read again inside.
-        let plan = self.run(&shard, &slot, |engine, _| Ok(engine.fast_plan()))?;
-        // ALLOC: one read document an operation of the request, as the
-        // request's own sources bound them.
-        let mut ahead: Vec<Option<Fast>> = request
-            .operations
-            .iter()
-            .map(|op| {
-                let plan = plan.as_ref().filter(|_| !op.deletion)?;
-                LocalShard::read_ahead(plan, &op.id, op.source.as_bytes(), op.routing.as_deref())
-            })
-            .collect();
+        // Sources are read before the copy is locked (`read_ahead`).
+        let plan = if read_ahead::wanted(&request.operations) {
+            self.run(&shard, &slot, |engine, _| Ok(engine.fast_plan()))?
+        } else {
+            None
+        };
+        let mut ahead = read_ahead::read(plan.as_ref(), &request.operations);
         let outcomes = self.run(&shard, &slot, |engine, group| {
             engine.begin_group();
             // ALLOC: one outcome an operation of the request.

@@ -83,6 +83,8 @@ fn a_source_read_against_another_shards_plan_is_read_again() {
         .index("o", br#"{"n":1,"a":"x"}"#, false, &Expect::default())
         .expect("index");
     let src = br#"{"a":"y","n":2}"#;
+    // Both plans current, so only the plans' identity tells them apart.
+    mine.fast_plan().expect("my plan");
     let foreign = other.fast_plan().expect("a plan");
     let read = Shard::read_ahead(&foreign, "d", src, None);
     assert!(read.is_some(), "the control: the other plan reads it");

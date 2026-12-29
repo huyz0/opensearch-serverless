@@ -1,6 +1,6 @@
 //! Reading a source before the shard is held: the fast path's plan, given
-//! out to read sources against with no shard borrowed, and the entry points
-//! that index with or without such a read.
+//! out to read sources against with no shard borrowed, and `index_routed`,
+//! which indexes with no such read (`Shard::index_read` takes one).
 
 use oss_doc::fast::{Fast, FastPlan};
 
@@ -34,6 +34,7 @@ impl Shard<'_> {
     /// `source` of `id` read against `plan`, as [`Shard::index_read`]
     /// would read it, or `None` when it takes another path (a routed
     /// document, an id with no key, a source the plan declines).
+    #[must_use]
     pub fn read_ahead(
         plan: &FastPlan,
         id: &str,

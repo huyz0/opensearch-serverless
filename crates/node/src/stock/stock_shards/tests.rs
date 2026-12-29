@@ -333,3 +333,96 @@ fn a_new_field_waits_for_the_cluster_mapping() {
     // The group's later write waits behind it.
     assert_eq!(answers[1].2.as_deref(), Some(DEFERRED_MARK));
 }
+
+// docs/specs/stock-write-path AC-4: one bulk mixing a delete, a routed
+// source, a create and a source that grows the mapping midway answers and
+// stores as the same operations sent one bulk each.
+#[test]
+fn a_mixed_bulk_read_ahead_answers_as_its_operations_one_by_one() {
+    let ops = || {
+        let mut routed = index("r", 3);
+        routed.routing = Some("x".into());
+        let mut grows = index("g", 4);
+        grows.source = r#"{"n":4,"grown":"yes"}"#.into();
+        let mut create = index("c", 5);
+        create.require_absent = true;
+        let delete = BulkOperation {
+            id: "1".into(),
+            deletion: true,
+            if_seq_no: -2,
+            ..BulkOperation::default()
+        };
+        vec![
+            index("1", 1),
+            index("2", 2),
+            routed,
+            grows,
+            index("3", 6),
+            create,
+            delete,
+        ]
+    };
+    let (r1, r2) = (
+        TempDir::new("stock-mixed-one"),
+        TempDir::new("stock-mixed-each"),
+    );
+    let (together, each) = (shards(&r1), shards(&r2));
+    let copy = assigned(true, "new shard recovery", "a0");
+    together.open(&state(), &copy).unwrap();
+    each.open(&state(), &copy).unwrap();
+    let one = answered(&together, ops());
+    let many: Vec<_> = ops()
+        .into_iter()
+        .flat_map(|op| answered(&each, vec![op]))
+        .collect();
+    assert_eq!(one, many);
+    assert!(one.iter().all(|o| o.3.is_none()), "{one:?}");
+    for id in ["1", "2", "r", "g", "3", "c"] {
+        assert_eq!(found(&together, id), found(&each, id), "{id}");
+    }
+    assert_eq!(
+        found(&together, "g").as_deref(),
+        Some(r#"{"n":4,"grown":"yes"}"#)
+    );
+}
+
+#[test]
+fn only_unrouted_sources_want_a_plan_and_the_read_stops_at_its_byte_bound() {
+    use super::read_ahead::{READ_AHEAD_BYTES, read, wanted};
+    let mut routed = index("r", 1);
+    routed.routing = Some("x".into());
+    let delete = BulkOperation {
+        id: "d".into(),
+        deletion: true,
+        ..BulkOperation::default()
+    };
+    assert!(!wanted(&[routed.clone(), delete.clone()]));
+    assert!(wanted(&[routed.clone(), index("1", 1)]));
+
+    let root = TempDir::new("stock-read-ahead");
+    let engine = shards(&root);
+    let copy = assigned(true, "new shard recovery", "a0");
+    engine.open(&state(), &copy).unwrap();
+    bulk(&engine, vec![index("0", 0)]);
+    let held = engine.slot(&copy.shard).unwrap();
+    let plan = held.lock().unwrap().with(|s| s.fast_plan()).flatten();
+    assert!(plan.is_some(), "a plan once a document numbered the fields");
+    let mut big = index("big", 0);
+    big.source = format!(r#"{{"n":1,"pad":"{}"}}"#, "p".repeat(READ_AHEAD_BYTES / 2)).into();
+    let ops = [
+        index("1", 1),
+        routed,
+        delete,
+        big.clone(),
+        big,
+        index("2", 2),
+    ];
+    let got: Vec<bool> = read(plan.as_ref(), &ops)
+        .iter()
+        .map(Option::is_some)
+        .collect();
+    // The second big source passes the bound: it and every later source are
+    // read in place.
+    assert_eq!(got, [true, false, false, false, false, false]);
+    assert!(read(None, &ops).iter().all(Option::is_none));
+}

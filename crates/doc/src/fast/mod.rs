@@ -96,6 +96,7 @@ impl FastIngest {
         source: &[u8],
         key: &[u8],
     ) -> Option<Fast> {
+        // Checked here too, so an oversized source compiles nothing.
         if source.len() > MAX_SOURCE {
             return None;
         }
@@ -125,9 +126,10 @@ impl FastIngest {
         })
     }
 
-    /// Whether `fast`, read against a plan this fast path gave out, is still what reading its
-    /// source now would give: the plan is the current one, and neither the mapping nor the
-    /// fields `indexer` has numbered changed since.
+    /// Whether `fast` is what reading its source now would give: it was read against this fast
+    /// path's current plan, and neither the mapping nor the fields `indexer` has numbered changed
+    /// since. Plans are interned by content, so a read against any plan with the same content
+    /// (another fast path's, or one compiled again from an unchanged mapping) is admitted.
     pub fn admits(&self, fast: &Fast, indexer: &Indexer) -> bool {
         !self.stale
             && !self.nested
@@ -148,6 +150,7 @@ pub struct FastPlan {
 impl FastPlan {
     /// `source`, the document whose encoded `_id` term is `key`, read against this plan, or
     /// `None` when the complete path has to take it.
+    #[must_use]
     pub fn prepare(&self, source: &[u8], key: &[u8]) -> Option<Fast> {
         if source.len() > MAX_SOURCE {
             return None;
