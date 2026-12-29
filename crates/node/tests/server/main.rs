@@ -260,6 +260,8 @@ mod registers_held;
 mod reindex_cancel;
 mod reindex_slices;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+mod replication_bucketed;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 mod replication_cost;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 mod replication_follow;
