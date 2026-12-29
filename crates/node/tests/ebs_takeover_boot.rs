@@ -74,7 +74,9 @@ fn zoned_with(
     let lookup = |key: &str| match key {
         "OSS_LOCAL_COPY_DIR" => Some(copies.clone()),
         "OSS_LOCAL_COPY_BYTES" => Some("16777216".to_owned()),
-        "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("1000".to_owned()),
+        // At 1,000 (700 pinnable) a slow run filled the pins' share with
+        // the shards' sets, and every own keep was refused as no room.
+        "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("10000".to_owned()),
         "OSS_NODE_ID" => Some(id.to_owned()),
         "OSS_NODE_ATTR_ZONE" => Some(zone.to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
@@ -377,12 +379,17 @@ fn a_shard_handed_to_a_joiner_is_kept_from_holders_and_read_from_local_copies() 
     assert_eq!(count(&seen, "standby_refused"), Some(0), "{seen}");
     // Every document written before the blobs went is served by its
     // writer, the joiner's shards included (a realtime get reads the
-    // writer's restored directory).
-    let missing: Vec<usize> = (0..before)
-        .filter(|i| {
+    // writer's restored directory); a moving shard's 503 is asked again.
+    let missing: Vec<String> = (0..before)
+        .filter_map(|i| {
             let path = format!("/moved/_doc/d{i}?realtime=true");
-            let got = support::request(first.addr(), "GET", &path, None);
-            !(got.status == 200 && got.text().contains("\"found\":true"))
+            let mut got = support::request(first.addr(), "GET", &path, None);
+            let _ = until(30, || {
+                got = support::request(first.addr(), "GET", &path, None);
+                got.status != 503
+            });
+            (!(got.status == 200 && got.text().contains("\"found\":true")))
+                .then(|| format!("d{i}: {} {}", got.status, got.text()))
         })
         .collect();
     assert!(missing.is_empty(), "not served: {missing:?}");
