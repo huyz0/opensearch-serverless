@@ -20,6 +20,60 @@ use super::subset::{Kind, Subset};
 /// the whole fence is tried again.
 pub(super) const HELD_TOO_LONG: &str = "a shard of the fence held its writes too long";
 
+/// How a failure that resuming would not mend begins: the check before the
+/// cutover found the target and the source apart.
+pub(super) const MISMATCH: &str = "the check before the cutover failed";
+/// A later run into the target sealed this one.
+pub(super) const REPLACED: &str = "another migration into";
+/// The target refused a document, then its HTTP status.
+pub(super) const REFUSED_DOC: &str = "the target refused a migrated document (";
+/// The run's thread panicked.
+const PANICKED: &str = "the migration panicked";
+
+/// Failures another try meets again, wherever they stand in a reason: a
+/// seal a later run moved, a source shard on a log or disks a run cannot
+/// read, and a document the run cannot carry.
+const NEVER_PASS: [&str; 6] = [
+    super::seal::SEALED,
+    "it cannot be migrated yet",
+    "has a source that is not UTF-8",
+    "has no sequence number",
+    "holds an id that does not decode",
+    "was deleted",
+];
+
+/// The target's refusal of a whole bulk, then its HTTP status.
+const BULK_FAILED: &str = "the target bulk failed (";
+
+/// Whether a run that failed for `reason` may succeed if resumed: every
+/// failure but a check that found the target and source apart, a later run
+/// into the target, one of the never-passing failures, a bulk or a document the target
+/// refused with a status other than 429 or 5xx, and a panic.
+#[must_use]
+pub fn may_pass(reason: &str) -> bool {
+    if reason.starts_with(MISMATCH)
+        || reason.starts_with(REPLACED)
+        || reason.starts_with(PANICKED)
+        || NEVER_PASS.iter().any(|never| reason.contains(never))
+    {
+        return false;
+    }
+    let refused = [REFUSED_DOC, BULK_FAILED]
+        .iter()
+        .find_map(|prefix| reason.split_once(prefix).map(|(_, rest)| rest));
+    match refused {
+        Some(rest) => {
+            let status: u16 = rest
+                .split(')')
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            status == 429 || status >= 500
+        }
+        None => true,
+    }
+}
+
 /// The error the innermost fence returns when the run was cancelled while
 /// every shard was held: nothing is cut over.
 const CANCELLED: &str = "the migration was cancelled during its fence";
@@ -159,7 +213,7 @@ impl WriterRole {
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.converge_and_fence(plan, &jobs, sink, hooks, &mut converged)
         }))
-        .unwrap_or_else(|_| Err("the migration panicked".to_owned()));
+        .unwrap_or_else(|_| Err(PANICKED.to_owned()));
         for c in &converged {
             self.migrate_unpin(c);
         }

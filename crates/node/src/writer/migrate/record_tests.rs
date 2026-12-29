@@ -21,6 +21,8 @@ fn record() -> Record {
         seal: Some(4),
         cancel_requested: true,
         signals: vec!["go".into(), "a \"quoted\" one".into()],
+        attempts: 0,
+        retry_at_millis: None,
     }
 }
 
@@ -38,6 +40,8 @@ fn a_record_reads_back_as_written() {
         seal: None,
         cancel_requested: false,
         signals: Vec::new(),
+        attempts: 0,
+        retry_at_millis: None,
         ..r
     };
     assert_eq!(Record::parse(bare.to_json().as_bytes()), Ok(bare));

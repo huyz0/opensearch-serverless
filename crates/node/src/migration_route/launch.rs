@@ -36,6 +36,18 @@ fn body_of(record: &Record) -> Vec<u8> {
     Json::Obj(members).to_json().into_bytes()
 }
 
+/// How a run is resumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Resume {
+    /// Asked for on its route: the attempts start again.
+    Asked,
+    /// Taken over from a node that is gone: the attempts go on.
+    TakeOver,
+    /// Resumed on its own after a failure that may pass: one attempt more,
+    /// and only while its record still waits.
+    Retry,
+}
+
 impl MigrationService {
     /// Resumes migration `id`, which failed or was cancelled, here.
     pub(super) fn resume(
@@ -44,12 +56,12 @@ impl MigrationService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let id = Self::id(req)?;
-        self.resume_id(&id)?;
+        self.resume_id(&id, Resume::Asked)?;
         resp.send(200, JSON, br#"{"accepted":true}"#)
     }
 
-    /// Resumes migration `id` here, as its route does.
-    pub(super) fn resume_id(&self, id: &str) -> Result<(), RestError> {
+    /// Resumes migration `id` here, as its route does, or as `how` says.
+    pub(super) fn resume_id(&self, id: &str, how: Resume) -> Result<(), RestError> {
         let id = id.to_owned();
         let (record, at) = record::read(&*self.store, &self.base, &id)
             .map_err(unavailable)?
@@ -62,6 +74,18 @@ impl MigrationService {
             })?;
         if let Some(why) = self.not_resumable(&id, &record) {
             return Err(refuse(409, "illegal_state_exception", why));
+        }
+        // Judged on this read, which the record's swap is made against: a
+        // cancel or a resume since then is never undone by a retry.
+        if how == Resume::Retry
+            && !(record.phase == Phase::Failed && record.retry_at_millis.is_some())
+        {
+            return Err(refuse(
+                409,
+                "illegal_state_exception",
+                // ALLOC: error path; one message.
+                format!("migration [{id}] no longer waits to be resumed"),
+            ));
         }
         if record.seal.is_none() {
             // Its run stopped before it named its seal generation, so
@@ -83,7 +107,7 @@ impl MigrationService {
                 record.source
             )));
         }
-        self.launch(&id, checked, Some((record, at)))
+        self.launch(&id, checked, Some((record, at)), how)
     }
 
     /// Why migration `id`, as `record` holds it, cannot be resumed here: a
@@ -131,6 +155,7 @@ impl MigrationService {
         id: &str,
         checked: Start,
         resume: Option<(Record, u64)>,
+        how: Resume,
     ) -> Result<(), RestError> {
         self.cluster.read().map_err(unavailable)?;
         let values = self.cluster.live().current();
@@ -212,6 +237,14 @@ impl MigrationService {
             // last run's, and its fence waits for a signal of its own.
             cancel_requested: false,
             signals: Vec::new(),
+            // A retry is an attempt, a takeover goes on with the count, and
+            // a resume asked for starts it again.
+            attempts: match (&resume, how) {
+                (Some((was, _)), Resume::Retry) => was.attempts.saturating_add(1),
+                (Some((was, _)), Resume::TakeOver) => was.attempts,
+                _ => 0,
+            },
+            retry_at_millis: None,
         };
         // The run is registered in its bucket before its record exists, so
         // a node walking the buckets never misses a run that has one.
@@ -274,13 +307,37 @@ impl MigrationService {
                 return Err(refuse(409, "illegal_state_exception", why));
             }
             Err(why) => {
-                super::ended::never_ran(
-                    &*self.store,
-                    (&self.base, buckets),
-                    record,
-                    generation,
-                    &why,
-                );
+                // A retry the store kept from its seal waits again.
+                let again = (how == Resume::Retry)
+                    .then(|| {
+                        super::adopt::retry_at(
+                            &why,
+                            record.attempts,
+                            Tuning::of(&*self.cluster.live().current()).attempts,
+                        )
+                    })
+                    .flatten();
+                match again {
+                    Some(at) => {
+                        if super::ended::wait_again(
+                            &*self.store,
+                            (&self.base, buckets),
+                            record,
+                            generation,
+                            (&why, at),
+                        ) {
+                            // The record names this node now: it resumes it.
+                            self.soon.add(at, id);
+                        }
+                    }
+                    None => super::ended::never_ran(
+                        &*self.store,
+                        (&self.base, buckets),
+                        record,
+                        generation,
+                        &why,
+                    ),
+                }
                 return Err(unavailable(why));
             }
         };
@@ -303,6 +360,7 @@ impl MigrationService {
             buckets,
             control,
             copies: Arc::clone(&self.copies),
+            soon: Arc::clone(&self.soon),
         };
         let tuning = Tuning::of(&*values);
         let spawned = std::thread::Builder::new()

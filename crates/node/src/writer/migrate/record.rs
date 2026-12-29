@@ -96,6 +96,12 @@ pub struct Record {
     pub cancel_requested: bool,
     /// The signals that arrived, on any node, oldest first.
     pub signals: Vec<String>,
+    /// The runs resumed on their own after a failure, since a start or a
+    /// resume asked for.
+    pub attempts: u32,
+    /// On a `failed` record whose failure may pass: the earliest time, in
+    /// epoch milliseconds, the run is resumed on its own.
+    pub retry_at_millis: Option<u64>,
 }
 
 impl Record {
@@ -148,6 +154,12 @@ impl Record {
                 write_str(&mut out, signal);
             }
             out.push(']');
+        }
+        if self.attempts > 0 {
+            out.push_str(&format!(",\"attempts\":{}", self.attempts));
+        }
+        if let Some(at) = self.retry_at_millis {
+            out.push_str(&format!(",\"retry_at_millis\":{at}"));
         }
         out.push_str(&format!(
             ",\"copied\":{},\"tail\":{},\"started_millis\":{}}}",
@@ -207,6 +219,10 @@ impl Record {
                 // ALLOC: empty, allocates nothing.
                 _ => Vec::new(),
             },
+            attempts: number("attempts")
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(0),
+            retry_at_millis: number("retry_at_millis"),
         })
     }
 }

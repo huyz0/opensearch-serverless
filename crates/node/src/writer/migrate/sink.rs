@@ -3,6 +3,7 @@
 //! the target already holds a newer one of (the `external_gte` versions
 //! of the subset rule), so it is counted, not an error.
 
+use super::run::REFUSED_DOC;
 use oss_writer::bulk::{Bulk, IdGenerator, ItemResult, Op, doc_status};
 
 use super::super::{RoleTarget, WriterRole};
@@ -128,7 +129,7 @@ impl Sink for RoleSink<'_> {
                     (ItemResult::Failed { status, error }, _) => {
                         // ALLOC: error path; one message.
                         return Err(format!(
-                            "the target refused a migrated document ({status}): [{}] {}",
+                            "{REFUSED_DOC}{status}): [{}] {}",
                             error.kind(),
                             error.reason()
                         ));

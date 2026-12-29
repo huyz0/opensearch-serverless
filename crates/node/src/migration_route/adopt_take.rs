@@ -5,12 +5,14 @@
 use oss_format::NodeLease;
 
 use super::super::MigrationService;
+use super::super::launch::Resume;
 use super::is_live;
 use crate::writer::migrate::record::{self, Phase, Record};
 
 impl MigrationService {
-    /// Resumes migration `id`, whose node is gone, here: whether its run
-    /// now runs here. A refusal for good is written in its record.
+    /// Resumes migration `id`, whose node is gone or which waits to be
+    /// resumed after a failure, here: whether its run now runs here. A
+    /// refusal for good is written in its record.
     ///
     /// # Errors
     ///
@@ -26,9 +28,17 @@ impl MigrationService {
         let Some((record, _)) = record::read(&*self.store, &self.base, id)? else {
             return Ok(false);
         };
-        if record.phase.is_final() {
+        // A run waiting is resumed when asked: the node that asks judged
+        // it due by its own clock.
+        let waiting = waits(&record);
+        if record.phase.is_final() && !waiting {
             return Ok(false);
         }
+        let how = if waiting {
+            Resume::Retry
+        } else {
+            Resume::TakeOver
+        };
         // The source's shards are opened first: one the gone node's claim
         // still holds is asked for again once the claim lapses, rather than
         // failing the run it would be resumed into; one a live node writes
@@ -47,7 +57,7 @@ impl MigrationService {
             self.end_if_gone(&record, &live, (Phase::Failed, &not_resumed(&why)));
             return Ok(false);
         }
-        let Err(refused) = self.resume_id(id) else {
+        let Err(refused) = self.resume_id(id, how) else {
             return Ok(true);
         };
         let why = refused.as_exception().map_or_else(
@@ -60,12 +70,12 @@ impl MigrationService {
                 self.end_if_gone(&record, &live, (Phase::Failed, &not_resumed(&why)));
                 Ok(false)
             }
-            // Settled only when the record ended or is a run of this
-            // process's; a view that still counts the gone node live is
-            // asked again.
+            // Settled only when the record ended for good or is a run of
+            // this process's; a view that still counts the gone node live,
+            // or a run that still waits, is asked again.
             409 => match record::read(&*self.store, &self.base, id)? {
                 Some((fresh, _))
-                    if !fresh.phase.is_final()
+                    if (!fresh.phase.is_final() || waits(&fresh))
                         && !(fresh.node.as_deref() == Some(self.node.as_str())
                             && fresh.ephemeral.as_deref() == Some(self.ephemeral.as_str())) =>
                 {
@@ -93,14 +103,19 @@ impl MigrationService {
             && record.node == judged.node
             && record.ephemeral == judged.ephemeral
             && record.seal == judged.seal;
-        let running = match (&record.node, &record.ephemeral) {
-            (Some(node), Some(ephemeral)) if node == &self.node && ephemeral == &self.ephemeral => {
-                self.running().contains_key(&record.id)
-            }
-            (Some(node), Some(ephemeral)) => is_live(live, node, ephemeral),
-            _ => false,
-        };
-        if record.phase.is_final() || !same || running {
+        let waiting = waits(&record);
+        // A run waiting to be resumed runs nowhere, though its node lives.
+        let running = !waiting
+            && match (&record.node, &record.ephemeral) {
+                (Some(node), Some(ephemeral))
+                    if node == &self.node && ephemeral == &self.ephemeral =>
+                {
+                    self.running().contains_key(&record.id)
+                }
+                (Some(node), Some(ephemeral)) => is_live(live, node, ephemeral),
+                _ => false,
+            };
+        if (record.phase.is_final() && !waiting) || !same || running {
             return;
         }
         let Ok(count) = self.bucket_count() else {
@@ -110,8 +125,13 @@ impl MigrationService {
     }
 }
 
-/// Why a run whose node is gone was written `failed`.
+/// Why a run whose node is gone, or that waited, was written `failed`.
 fn not_resumed(why: &str) -> String {
     // ALLOC: error path; one message.
-    format!("its node is gone and it could not be resumed: {why}")
+    format!("it could not be resumed: {why}")
+}
+
+/// Whether `record`'s run failed and waits to be resumed on its own.
+pub(in crate::index_assemble::migration_route) fn waits(record: &Record) -> bool {
+    record.phase == Phase::Failed && record.retry_at_millis.is_some()
 }
