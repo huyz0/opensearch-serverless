@@ -74,10 +74,8 @@ fn zoned_with(
     let lookup = |key: &str| match key {
         "OSS_LOCAL_COPY_DIR" => Some(copies.clone()),
         "OSS_LOCAL_COPY_BYTES" => Some("16777216".to_owned()),
-        // Room for every shard's sets on a node that writes some shards and
-        // holds the others' copies while refreshes outpace merges: at 1,000
-        // (700 pinned) a slow run filled the pins' share and every own keep
-        // was refused as no room.
+        // At 1,000 (700 pinnable) a slow run filled the pins' share with
+        // the shards' sets, and every own keep was refused as no room.
         "OSS_LOCAL_COPY_MAX_EXTENTS" => Some("10000".to_owned()),
         "OSS_NODE_ID" => Some(id.to_owned()),
         "OSS_NODE_ATTR_ZONE" => Some(zone.to_owned()),
@@ -381,19 +379,15 @@ fn a_shard_handed_to_a_joiner_is_kept_from_holders_and_read_from_local_copies() 
     assert_eq!(count(&seen, "standby_refused"), Some(0), "{seen}");
     // Every document written before the blobs went is served by its
     // writer, the joiner's shards included (a realtime get reads the
-    // writer's restored directory). A shard still moving answers a
-    // retryable 503 for a while, asked again; any other answer is final.
+    // writer's restored directory); a moving shard's 503 is asked again.
     let missing: Vec<String> = (0..before)
         .filter_map(|i| {
             let path = format!("/moved/_doc/d{i}?realtime=true");
-            let mut got = None;
+            let mut got = support::request(first.addr(), "GET", &path, None);
             let _ = until(30, || {
-                let answer = support::request(first.addr(), "GET", &path, None);
-                let moving = answer.status == 503;
-                got = Some(answer);
-                !moving
+                got = support::request(first.addr(), "GET", &path, None);
+                got.status != 503
             });
-            let got = got.expect("asked once at least");
             (!(got.status == 200 && got.text().contains("\"found\":true")))
                 .then(|| format!("d{i}: {} {}", got.status, got.text()))
         })
