@@ -238,6 +238,7 @@ fn member(manager: &Manager) -> Running {
         data: None,
         manager: None,
         stock_dir: None,
+        stock_query_bytes: 0,
     };
     start(&config).unwrap()
 }
@@ -460,6 +461,7 @@ fn a_member_serving_a_mode_enrols_its_lease_under_its_name() {
         data: Some(std::sync::Arc::new(data)),
         manager: None,
         stock_dir: None,
+        stock_query_bytes: 0,
     };
     let running = start(&config).unwrap();
     let store = crate::boot::support::store_of(&crate::boot::StoreChoice::Fs {

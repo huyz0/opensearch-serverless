@@ -21,14 +21,8 @@ impl NodeConfig {
         let http = or("OSS_HTTP_ADDR", "127.0.0.1:9200")
             .parse()
             .map_err(|e| format!("OSS_HTTP_ADDR: {e}"))?;
-        let memory_bytes: usize = or("OSS_MEMORY_BYTES", &(1usize << 30).to_string())
-            .parse()
-            .map_err(|e| format!("OSS_MEMORY_BYTES: {e}"))?;
-        if memory_bytes < MIN_MEMORY_BYTES {
-            return Err(format!(
-                "OSS_MEMORY_BYTES [{memory_bytes}] is below the {MIN_MEMORY_BYTES} the pools need"
-            ));
-        }
+        let memory_bytes =
+            memory_bytes(get("OSS_MEMORY_BYTES").filter(|v| !v.is_empty()).as_deref())?;
         let lease_ttl_millis = lease_timing::ttl_millis(&get)?;
         let lease_refresh_millis = lease_timing::refresh_millis(&get)?;
         let index_confirm_millis = meta_timing::confirm(&or)?;

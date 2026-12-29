@@ -239,7 +239,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
             config,
             (data, store),
             (&server, signed.as_ref().map(|signed| (signed, &client))),
-            (&committed, &later),
+            (&committed, &later, stock.as_ref()),
         )?),
         _ => None,
     };
@@ -294,7 +294,11 @@ fn open_bucket(
         &Server,
         Option<(&data_plane::Signed, &Arc<oss_transport::client::Client>)>,
     ),
-    (committed, later): (&Arc<committed::Committed>, &data_plane::Later),
+    (committed, later, stock): (
+        &Arc<committed::Committed>,
+        &data_plane::Later,
+        Option<&Arc<stock_shards::StockShards>>,
+    ),
 ) -> Result<(data_plane::Fence, data_plane::Bucket), String> {
     let advertise = server.address().to_string();
     let bucket = data_plane::Bucket::over(Arc::clone(data), store, (&config.ephemeral, &advertise))
@@ -303,6 +307,10 @@ fn open_bucket(
     let gate = shard_actions::cluster_growth::gate(committed);
     let writers = data_plane::Writers::over(&bucket, (Arc::clone(&holding), Some(gate)), signing)
         .map_err(|e| format!("the writers: {e}"))?;
+    // The stock copies search in the writers' query pool: one pool a node.
+    if let Some(stock) = stock {
+        stock.share_budget(writers.budget().clone());
+    }
     let mut lease = bucket.lease(writers.releaser(), Arc::clone(&holding));
     if let Some((signed, _)) = signing {
         let committer = writers.ebs().map(|ebs| Arc::clone(&ebs.committer));
@@ -474,26 +482,9 @@ impl Profile for Member {
 /// `serverless.lifecycle.retire_timeout_millis`'s default.
 const DEFAULT_STOP_TIMEOUT_MILLIS: u64 = 25_000;
 
-/// Waits for `SIGTERM` or `SIGINT`; without signals, until killed.
-///
-/// # Errors
-///
-/// No signal handler could be installed.
-#[cfg(unix)]
-fn wait_for_stop() -> Result<(), String> {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    let mut signals =
-        signal_hook::iterator::Signals::new([SIGTERM, SIGINT]).map_err(|e| e.to_string())?;
-    let _ = signals.forever().next();
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn wait_for_stop() -> Result<(), String> {
-    loop {
-        std::thread::park();
-    }
-}
+#[path = "stop_signal.rs"]
+mod stop_signal;
+use stop_signal::wait_for_stop;
 
 #[cfg(test)]
 #[path = "tests.rs"]

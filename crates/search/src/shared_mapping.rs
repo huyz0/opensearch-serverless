@@ -55,7 +55,14 @@ impl SharedMapping {
         Self::parse(json, pins, false)
     }
 
-    fn parse(json: &str, pins: &[String], exact_knn: bool) -> Result<Self, MappingError> {
+    /// The mapping read from its JSON source for an index that holds the
+    /// analyzer pins `pins`, its vector fields searched exactly when
+    /// `exact_knn` (`index.knn: false`), shared with nothing.
+    ///
+    /// # Errors
+    ///
+    /// When `json` is not a mapping.
+    pub fn parse(json: &str, pins: &[String], exact_knn: bool) -> Result<Self, MappingError> {
         Ok(Self {
             mapping: Mapping::parse(json, pins, exact_knn)?,
             json: Arc::from(json),

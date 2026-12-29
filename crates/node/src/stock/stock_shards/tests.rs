@@ -21,7 +21,7 @@ use crate::writer::GrowthGate;
 use super::super::data_plane::INDEX;
 
 /// The cluster's mapping as a gate: it names every new field, or none.
-struct Holds(bool);
+pub(super) struct Holds(pub(super) bool);
 
 impl GrowthGate for Holds {
     fn held(&self, _: &str, _: &str, addition: &Mapping) -> Option<Arc<Mapping>> {

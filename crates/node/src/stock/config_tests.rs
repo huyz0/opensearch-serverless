@@ -222,6 +222,14 @@ fn a_member_holding_stock_shards_keeps_them_under_its_local_copy_directory() {
         Some(std::path::Path::new("/data/rust-1/stock"))
     );
     assert!(config.placement.holds_stock());
+    // Its stock searches take the query share of the node's memory.
+    assert_eq!(config.stock_query_bytes, (1 << 30) / 100 * 15);
+    let sized = read(&[&named[..], &["serverless.node.memory_bytes=2147483648"]].concat()).unwrap();
+    assert_eq!(sized.stock_query_bytes, (2usize << 30) / 100 * 15);
+    let small = read(&[&named[..], &["serverless.node.memory_bytes=1024"]].concat())
+        .err()
+        .unwrap();
+    assert!(small.contains("below"), "{small}");
     let refused = read(&[&base[..], &["serverless.node.stock_storage=ebs"]].concat())
         .err()
         .unwrap();

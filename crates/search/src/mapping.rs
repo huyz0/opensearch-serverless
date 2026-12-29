@@ -177,6 +177,11 @@ impl Mapping {
         Ok(mapping)
     }
 
+    /// Whether its vector fields are searched exactly, never through a graph.
+    pub fn exact_knn(&self) -> bool {
+        self.exact_knn
+    }
+
     /// Whether single-document operations need an explicit routing value.
     pub fn routing_required(&self) -> bool {
         self.routing_required

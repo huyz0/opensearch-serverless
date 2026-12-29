@@ -66,6 +66,10 @@ pub(crate) struct Slot {
     pub(super) group: Option<super::primary_group::Group>,
     /// The primary's operation permits.
     pub(super) permits: Arc<super::permits::Permits>,
+    /// The reader and metadata a search last read.
+    pub(super) view: Option<super::search::View>,
+    /// When a search last refreshed the copy.
+    pub(super) refreshed: super::search::Refreshed,
 }
 
 /// How a copy is opened.
@@ -123,7 +127,12 @@ impl Slot {
             let mut shard = match from {
                 From::Empty => LocalShard::create(dir, disk, mapping, primary_term, Box::new(now))?,
                 From::Existing => {
-                    LocalShard::open(dir, disk, mapping, primary_term, Box::new(now))?.0
+                    let (mut shard, _) =
+                        LocalShard::open(dir, disk, mapping, primary_term, Box::new(now))?;
+                    // What the translog replayed is searched at once, as
+                    // Java refreshes after a translog recovery.
+                    shard.refresh()?;
+                    shard
                 }
             };
             shard.set_growth_gate(gate);
@@ -140,6 +149,8 @@ impl Slot {
             group: None,
             // ALLOC: one permit count a copy.
             permits: Arc::default(),
+            view: None,
+            refreshed: None,
         })
     }
 
@@ -156,6 +167,8 @@ impl Slot {
             group: None,
             // ALLOC: one permit count a copy.
             permits: Arc::default(),
+            view: None,
+            refreshed: None,
         }
     }
 
@@ -178,6 +191,8 @@ impl Slot {
         }
         self.cell = None;
         self.group = None;
+        self.view = None;
+        self.refreshed = None;
         let (index, translog) = paths(&self.dir);
         for path in [&index, &translog] {
             std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -234,7 +249,11 @@ impl Slot {
         };
         cell.with_dependent_mut(|_, held| match std::mem::replace(held, Held::Gone) {
             Held::Recovering(target) => {
-                *held = Held::Open(Box::new(target.into_shard().map_err(|e| e.to_string())?));
+                let mut shard = target.into_shard().map_err(|e| e.to_string())?;
+                // The operations the recovery replayed are searched at once,
+                // as Java refreshes a recovered copy (`postRecovery`).
+                shard.refresh().map_err(|e| e.to_string())?;
+                *held = Held::Open(Box::new(shard));
                 Ok(())
             }
             other => {
@@ -385,10 +404,15 @@ impl Slot {
                 Box::new(now),
             )?;
             replayed = n;
+            let mut shard = shard;
+            // Searches see what the reset kept, not the commit it rolled
+            // back to, as Java refreshes after replaying the translog.
+            shard.refresh()?;
             Ok(Held::Open(Box::new(shard)))
         })
         .map_err(|e: EngineError| e.to_string())?;
         self.cell = Some(cell);
+        self.view = None;
         Ok(replayed)
     }
 

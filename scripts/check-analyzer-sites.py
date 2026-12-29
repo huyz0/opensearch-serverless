@@ -42,6 +42,9 @@ SITES = {
     # a migration's subset names only keyword, numeric, date and boolean
     # fields.
     "crates/search/src/subset_count.rs",
+    # A stock index pins no module: it builds with no pinned tokens, so a
+    # query on a pinned field would be refused, as above.
+    "crates/node/src/stock/stock_shards/search.rs",
     # Highlights percolated documents only on an index that pins no
     # analyzer: one that does is refused before the response starts.
     "crates/search/src/percolate_highlight.rs",

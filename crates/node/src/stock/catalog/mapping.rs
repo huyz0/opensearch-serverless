@@ -36,17 +36,26 @@ pub(crate) struct IndexMapping {
 /// deflate, larger than the reader's bound once inflated, not UTF-8, or one
 /// the reader refuses; each named.
 pub(crate) fn read(index: &IndexMetadata) -> Result<IndexMapping, String> {
-    let json: Arc<str> = match index.mappings.iter().next() {
+    let json = json_of(index)?;
+    let mapping = Mapping::from_json(&json).map_err(|e| format!("mapping: {e}"))?;
+    Ok(IndexMapping {
+        json,
+        mapping: Arc::new(mapping),
+    })
+}
+
+/// `index`'s mapping as JSON, typed (`{"_doc":{...}}`); `{}` for none.
+///
+/// # Errors
+///
+/// As [`read`], but for a mapping the reader refuses, which is not parsed.
+pub(crate) fn json_of(index: &IndexMetadata) -> Result<Arc<str>, String> {
+    Ok(match index.mappings.iter().next() {
         None => Arc::from("{}"),
         Some((type_name, _)) if type_name != TYPE || index.mappings.len() > 1 => {
             return Err(format!("mapping type [{type_name}]: only [{TYPE}] is read"));
         }
         Some((_, metadata)) => Arc::from(inflate(&metadata.source.bytes)?),
-    };
-    let mapping = Mapping::from_json(&json).map_err(|e| format!("mapping: {e}"))?;
-    Ok(IndexMapping {
-        json,
-        mapping: Arc::new(mapping),
     })
 }
 

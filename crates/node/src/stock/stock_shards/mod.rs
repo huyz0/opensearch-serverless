@@ -16,6 +16,7 @@ mod replica_permit;
 mod replica_syncs;
 mod replica_writes;
 mod replicas;
+mod search;
 mod shards;
 pub(crate) mod slot;
 mod split;
@@ -56,12 +57,10 @@ pub(crate) fn over(
             Arc::new(peers::OverClient(Arc::clone(client))),
         ),
     ));
-    let stock = Arc::new(StockShards::new(
-        root.clone(),
-        config.id.clone(),
-        gate(committed),
-        recoveries,
-    ));
+    let stock = Arc::new(
+        StockShards::new(root.clone(), config.id.clone(), gate(committed), recoveries)
+            .searching(config.stock_query_bytes),
+    );
     let split = Arc::new(Split {
         marked: engine,
         stock: Arc::clone(&stock),
