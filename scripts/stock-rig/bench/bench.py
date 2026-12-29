@@ -152,9 +152,16 @@ def wait_ready(java, name, timeout_s):
     return f"health {health} after {timeout_s} s, {unassigned} shards unassigned"
 
 
-def index_phase(addr, name, docs, batch, clients):
-    """(docs per second to searchable, documents counted) for one load."""
-    # ALLOC: the whole corpus as encoded bulk bodies (about 10 MB at 50,000
+def count_by_search(client, name):
+    """The documents `_count` finds in `name`, or None."""
+    status, body = client.call("GET", f"/{name}/_count")
+    return body.get("count") if status == 200 and isinstance(body, dict) else None
+
+
+def index_phase(addr, name, docs, batch, clients, count=count_by_search):
+    """(docs per second to searchable, documents counted) for one load;
+    `count(client, name)` checks the load after the clock stops."""
+    # ALLOC: the whole corpus as encoded bulk bodies (about 200 bytes a document, 10 MB at 50,000
     # documents), built before the clock starts so it times the cluster.
     bodies = iter([body.encode() for _, body in corpus.Corpus(docs).bulk_bodies(name, batch)])
     lock = threading.Lock()
@@ -185,9 +192,8 @@ def index_phase(addr, name, docs, batch, clients):
     elapsed = time.monotonic() - began
     if status != 200:
         raise RuntimeError(f"refresh {name}: {status} {body}")
-    status, body = c.call("GET", f"/{name}/_count")
+    counted = count(c, name)
     c.close()
-    counted = body.get("count") if isinstance(body, dict) else None
     if counted != docs:
         raise RuntimeError(f"{name} via {addr} counts {counted} documents, sent {docs}")
     return docs / elapsed, counted
@@ -341,10 +347,11 @@ def install_placement(java):
         raise RuntimeError(f"stock-placement install.py: {out.stdout} {out.stderr}")
 
 
-def start_rust(args, java, nodes, home, stops):
+def start_rust(args, java, nodes, home, stops, extra_env=None):
     """(Rust HTTP address or None, why not, the S3 counting proxy or None).
     Each process it starts goes onto `stops` as it starts, so the caller
-    stops it whatever fails later."""
+    stops it whatever fails later. `extra_env` adds node-local values to
+    every member's environment."""
     binary = Path(args.binary)
     if not binary.is_file():
         return None, f"no node binary at {binary}; cargo build --release -p oss-node --all-features --bin oss-node", None
@@ -356,7 +363,9 @@ def start_rust(args, java, nodes, home, stops):
     install_placement(java)
     members = []
     for m in range(args.members):
-        env = rust_node.environment(counter.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes, m)
+        env = rust_node.environment(
+            counter.endpoint, BUCKET, rustfs.ACCESS, rustfs.SECRET, rustfs.REGION, nodes, m, extra_env
+        )
         node = rust_node.RustNode(binary, env)
         stops.insert(0, node.stop)
         members.append(node)
@@ -454,7 +463,10 @@ def main():
                 print(f"{row.index} via {row.via}: S3 requests while searching {s3count.describe(row.s3_search)}")
     finally:
         for stop in stops:
-            stop()
+            try:
+                stop()
+            except Exception as e:  # noqa: BLE001 - stop every other process anyway
+                print(f"bench: a stop failed: {type(e).__name__}: {e}", flush=True)
 
 
 if __name__ == "__main__":

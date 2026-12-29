@@ -4,7 +4,8 @@ percentiles are nearest-rank, answers compare on totals, sort values and
 buckets only, a failing bulk, search or count skips its row and nothing else, the
 table names every skipped row, the SigV4 signing key matches AWS's published
 example, the S3 counting proxy counts each kind and relays
-unchanged, and a RustFS zip of another hash is refused before it is extracted.
+unchanged, a RustFS zip of another hash is refused before it is extracted, and
+the data node bench (`datanode_selftest.py`) pins, alternates and judges as it says.
 
   selftest.py      exits 1 naming the first failed check
 """
@@ -22,6 +23,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import bench  # noqa: E402
 import corpus  # noqa: E402
+import datanode_selftest  # noqa: E402
 import dist  # noqa: E402
 import report  # noqa: E402
 import rustfs  # noqa: E402
@@ -138,7 +140,12 @@ class Stub(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/_cluster/health"):
-            self.answer(200, {"status": "green", "timed_out": False})
+            red = Stub.mode == "red"
+            self.answer(200, {"status": "red" if red else "green", "timed_out": red, "unassigned_shards": 1 if red else 0})
+        elif self.path.endswith("/_stats/docs"):
+            name = self.path.split("/")[1]
+            count = Stub.docs + (1 if Stub.mode == "bad_count" else 0)
+            self.answer(200, {"indices": {name: {"primaries": {"docs": {"count": count}}}}})
         elif self.path.endswith("/_count"):
             self.answer(200, {"count": Stub.docs + (1 if Stub.mode == "bad_count" else 0)})
         else:
@@ -374,6 +381,7 @@ def main():
     rustfs_hash_checks()
     s3count_checks()
     rig_count_checks()
+    datanode_selftest.run(check, Stub)
     if FAILED:
         for what in FAILED:
             print(f"bench selftest: FAILED: {what}")

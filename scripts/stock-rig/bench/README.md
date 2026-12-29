@@ -19,6 +19,17 @@ The Rust node's bucket is RustFS 1.0.6 on `127.0.0.1:19500`, the vendor zip chec
 
 Numbers from the sandbox are provisional: every node, RustFS and the clients share one machine.
 
+## Data node bench (M4)
+
+`datanode.py` holds the same ordinary stock index on a Java data node (`stock-1`) and on a Rust data node (`rust-bench-1`), always through the Java coordinator `stock-0`, in alternating rounds (same translog durability and refresh interval), with each data node's peak memory, and gives M4's verdict: the Rust medians of documents per second and search p99 at least as good as Java's, with equal answers. Spec: [docs/specs/stock-m4-bench](../../../docs/specs/stock-m4-bench/SPEC.md).
+
+```bash
+python3 scripts/stock-rig/bench/datanode.py --rust none        # the Java side alone
+python3 scripts/stock-rig/bench/datanode.py --rounds 6 --check  # both sides; exit 1 unless the Rust side holds
+```
+
+The placement installer's awareness attribute keeps stock shards off a Rust node until it opts in with `serverless.node.stock_shards`; the member gets that value once the node's `names.tsv` names it, and before that the Rust side is skipped with that reason.
+
 ## Files
 
 - `bench.py`: the command line and the rows.
@@ -27,4 +38,5 @@ Numbers from the sandbox are provisional: every node, RustFS and the clients sha
 - `rustfs.py`: the pinned RustFS download, its process, and the SigV4 bucket create.
 - `rust_node.py`: the Rust stock members' environment and process.
 - `s3count.py`: the proxy that counts the members' bucket requests.
-- `selftest.py`: offline checks of the above.
+- `datanode.py`: the M4 data node bench, rounds and verdict.
+- `selftest.py`: offline checks of the above (`datanode_selftest.py` for `datanode.py`).
