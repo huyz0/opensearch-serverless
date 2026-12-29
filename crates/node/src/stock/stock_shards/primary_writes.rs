@@ -50,7 +50,7 @@ const MAX_FRAME: usize = oss_transport::server::DEFAULT_MAX_FRAME_BYTES;
 
 /// What a bulk is sent with, read from the primary under its lock.
 pub(super) struct Plan {
-    own: String,
+    pub(super) own: String,
     pub(super) term: i64,
     pub(super) global_checkpoint: i64,
     pub(super) max_seq_no: i64,
@@ -59,9 +59,32 @@ pub(super) struct Plan {
     stale: Vec<String>,
 }
 
+impl Plan {
+    /// The in-sync copies the routing no longer assigns.
+    pub(super) fn stale(&self) -> &[String] {
+        &self.stale
+    }
+}
+
 /// A copy the manager is asked to fail: its allocation id, its node when
 /// assigned, and why (none for an in-sync copy no longer assigned).
 type Failing<'a> = (&'a str, Option<&'a str>, Option<&'a RemoteException>);
+
+/// What a failed copy is reported to the manager for: the replica phase
+/// it failed, and whether it is marked stale (a write's replica phase:
+/// yes; a resync's: no, as Java's `ResyncActionReplicasProxy` keeps such a
+/// copy in sync for a cluster restart).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Report {
+    pub(super) action: &'static str,
+    pub(super) mark_as_stale: bool,
+}
+
+/// A write's report: its replica phase, marked stale.
+const WRITE_REPORT: Report = Report {
+    action: BULK_SHARD_REPLICA,
+    mark_as_stale: true,
+};
 
 /// A failed call, as the exception the primary records.
 fn exception(e: CallError) -> RemoteException {
@@ -173,13 +196,17 @@ impl StockShards {
         ReplicaResponse::read(&mut Input::new(&answer)).map_err(|e| refuse::malformed(&e))
     }
 
-    /// Asks the manager to fail a copy, marked stale, until it takes the
-    /// report or the report's deadline passes.
-    fn fail_copy(
+    /// Asks the manager to fail a copy, as `report` says, until it takes
+    /// the report or the report's deadline passes. A copy with no node is
+    /// an in-sync copy no longer assigned, when marked stale, or the
+    /// primary itself.
+    pub(super) fn fail_copy(
         &self,
         (shard, term): (&ShardId, i64),
         (allocation_id, node, cause): Failing<'_>,
+        report: Report,
     ) -> Result<(), RemoteException> {
+        let action = report.action;
         let entry = FailedShardEntry {
             parent: TaskId::EMPTY,
             // ALLOC: the shard and copy, once a failed copy.
@@ -188,13 +215,14 @@ impl StockShards {
             primary_term: term,
             // ALLOC: one message a failed copy.
             message: match node {
-                Some(node) => format!(
-                    "failed to perform {BULK_SHARD_REPLICA} on replica [{allocation_id}] on [{node}]"
-                ),
-                None => "marking unavailable shards as stale".to_owned(),
+                Some(node) => {
+                    format!("failed to perform {action} on replica [{allocation_id}] on [{node}]")
+                }
+                None if report.mark_as_stale => "marking unavailable shards as stale".to_owned(),
+                None => format!("failed to perform {action} as primary [{allocation_id}]"),
             },
             failure: cause.map(|c| WireException::new(refuse::writable(c))),
-            mark_as_stale: true,
+            mark_as_stale: report.mark_as_stale,
         };
         // ALLOC: one report a failed copy, bounded as MAX_FRAME says.
         let mut body = Vec::new();
@@ -279,15 +307,15 @@ impl StockShards {
         })
     }
 
-    /// Takes each target's answer, reporting every copy that failed when
-    /// `fail` (a write's phase: a refresh's or flush's failure leaves the
+    /// Takes each target's answer, reporting every copy that failed as
+    /// `fail` says (none for a refresh or flush, whose failure leaves the
     /// copy as it is, as Java's `ReplicasProxy` does); the shard info, or
     /// the first report the manager did not take.
     pub(super) fn settle(
         &self,
         (shard, plan): (&ShardId, &Plan),
         answers: Vec<Result<ReplicaResponse, RemoteException>>,
-        fail: bool,
+        fail: Option<Report>,
     ) -> Result<ShardInfo, RemoteException> {
         let copies = plan.targets.len().saturating_add(plan.skipped);
         let mut info = ShardInfo {
@@ -327,15 +355,15 @@ impl StockShards {
                     primary: false,
                 });
             }
-            if !fail {
+            let Some(report) = fail else {
                 continue;
-            }
+            };
             let failing = (
                 target.allocation_id.as_str(),
                 Some(target.node_id.as_str()),
                 Some(&cause),
             );
-            if let Err(e) = self.fail_copy((shard, plan.term), failing) {
+            if let Err(e) = self.fail_copy((shard, plan.term), failing, report) {
                 unreported.get_or_insert(e);
             }
         }
@@ -355,7 +383,7 @@ impl Replicate for StockShards {
             return Ok(());
         };
         for stale in &plan.stale {
-            self.fail_copy((shard, plan.term), (stale, None, None))?;
+            self.fail_copy((shard, plan.term), (stale, None, None), WRITE_REPORT)?;
         }
         let mut phase = replica_phase(&plan, request, response);
         // ALLOC: one replica phase a copy, each bounded as MAX_FRAME says.
@@ -374,7 +402,7 @@ impl Replicate for StockShards {
             &bodies,
         );
         drop(bodies);
-        let info = self.settle((shard, &plan), answers, true)?;
+        let info = self.settle((shard, &plan), answers, Some(WRITE_REPORT))?;
         for item in &mut response.items {
             if let Some(written) = item.response.as_mut() {
                 written.shard_info = info.clone();

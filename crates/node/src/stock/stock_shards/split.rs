@@ -25,14 +25,18 @@ pub(crate) struct Split {
 }
 
 impl Split {
-    /// The engine of `assigned`'s index in `state`.
-    fn of(&self, state: &ClusterState, assigned: &Assigned) -> &dyn Engine {
-        let marked = state
+    /// Whether `assigned`'s index in `state` is a stock one.
+    fn stock_index(state: &ClusterState, assigned: &Assigned) -> bool {
+        state
             .metadata
             .indices
             .get(&assigned.shard.index.name)
-            .is_none_or(|index| is_marked(&index.settings));
-        if marked {
+            .is_some_and(|index| !is_marked(&index.settings))
+    }
+
+    /// The engine of `assigned`'s index in `state`.
+    fn of(&self, state: &ClusterState, assigned: &Assigned) -> &dyn Engine {
+        if !Self::stock_index(state, assigned) {
             self.marked.as_ref()
         } else {
             self.stock.as_ref()
@@ -68,7 +72,16 @@ impl Engine for Split {
     }
 
     fn promote(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
-        self.of(state, assigned).promote(state, assigned)
+        if !Self::stock_index(state, assigned) {
+            return self.marked.promote(state, assigned);
+        }
+        let Some(resync) = super::promotion::promote(&self.stock, state, assigned)? else {
+            return Ok(());
+        };
+        // The resync answers the copies on a thread of the member's, as
+        // Java's runs after the promotion: the data plane goes on settling.
+        super::promotion::run_later(Arc::clone(&self.stock), resync);
+        Ok(())
     }
 
     fn close(&self, shard: &ShardId) {

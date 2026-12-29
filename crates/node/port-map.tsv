@@ -1788,5 +1788,7 @@ src/stock/stock_shards/primary_writes.rs	port	server/src/main/java/org/opensearc
 src/stock/stock_shards/primary_writes_tests.rs	new		tests of a stock primary sending its bulks to its replicas
 src/stock/stock_shards/primary_broadcast.rs	port	server/src/main/java/org/opensearch/action/support/replication/ReplicationOperation.java@b9f09249	a stock primary held here sending a refresh or flush to its replicas
 src/stock/stock_shards/primary_broadcast_tests.rs	new		tests of a stock primary sending a refresh or flush to its replicas
+src/stock/stock_shards/promotion.rs	port	server/src/main/java/org/opensearch/index/shard/PrimaryReplicaSyncer.java@b9f09249	a stock replica held here promoted to primary, and its resync
+src/stock/stock_shards/promotion_tests.rs	new		tests of a stock replica promoted to primary
 src/stock/stock_shards/primary_source.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	a stock primary held here as the source of a replica's peer recovery
 src/stock/stock_shards/primary_source_tests.rs	new		tests of a stock primary recovering a replica on another Rust member

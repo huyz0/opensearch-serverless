@@ -270,10 +270,16 @@ impl Slot {
 
     /// A primary opened here, leading its replication group over `state`.
     pub(super) fn leading(mut self, state: &ClusterState, shard: &ShardId) -> Self {
+        self.lead(state, shard);
+        self
+    }
+
+    /// The copy, open here, leads its replication group over `state`: a
+    /// primary opened, or a replica promoted.
+    pub(super) fn lead(&mut self, state: &ClusterState, shard: &ShardId) {
         let own = self.allocation_id.clone();
         self.group =
             self.with(|engine| super::primary_group::Group::lead(&own, engine, state, shard));
-        self
     }
 
     /// Runs `f` over an open primary's engine and replication group; `None`

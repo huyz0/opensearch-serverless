@@ -4,7 +4,8 @@
 //! A primary is opened from an empty store or from its own files; a
 //! replica recovers from its primary ([`super::recovery`]) before it opens.
 //! A copy of a closed index, a primary recovering from a peer, a snapshot
-//! or other shards, and the promotion of a replica, are failed by name. As
+//! or other shards, are failed by name; a replica is promoted
+//! ([`super::promotion`]). As
 //! the only copy, a primary's global checkpoint follows its local
 //! checkpoint, and each bulk syncs the translog before it answers, as
 //! `index.translog.durability: request` does. A write's new
@@ -38,9 +39,6 @@ use super::recovery::Recoveries;
 use super::slot::{From, Slot};
 use crate::writer::GrowthGate;
 
-/// Why a replica is not promoted here.
-pub(crate) const REPLICA_LATER: &str =
-    "a Rust node does not promote a stock replica to primary yet";
 /// Why a replica that did not finish its recovery is not opened.
 pub(crate) const NOT_RECOVERED: &str = "the replica's recovery has not finished";
 /// Why a copy of a closed index is failed here.
@@ -354,9 +352,13 @@ impl Engine for StockShards {
         Ok(())
     }
 
-    fn promote(&self, _: &ClusterState, _: &Assigned) -> Result<(), String> {
-        // A replica held here is not promoted yet.
-        Err(REPLICA_LATER.to_owned())
+    fn promote(&self, state: &ClusterState, assigned: &Assigned) -> Result<(), String> {
+        // The resync runs here; the member's engine runs it on a thread.
+        let resync = super::promotion::promote(self, state, assigned)?;
+        if let Some(r) = resync {
+            r.run(self);
+        }
+        Ok(())
     }
 
     fn close(&self, shard: &ShardId) {
