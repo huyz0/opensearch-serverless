@@ -181,6 +181,7 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0220](0220-an-index-moves-into-another-online-whole-or-by-query.md) | An index moves into another online, whole or by a query, with no Java plugin | Accepted |
 | [0225](0225-a-rust-node-stands-for-stock-cluster-manager.md) | A Rust node stands for stock cluster manager: crate `oss-stock-manager` (layer 4), a local persisted state, a caretaker that wins and abdicates before a full leader | Accepted |
 | [0226](0226-rust-1-101-and-sccache-for-builds.md) | Rust 1.101.0, and sccache for CI (Actions cache, only main writes) and local builds (bootstrap.sh sets the user's rustc wrapper) | Accepted |
+| [0227](0227-a-rust-node-leads-a-stock-cluster-with-no-java-manager.md) | A Rust node leads a stock cluster only when no Java node can: `oss-stock-leader` (layer 5), `oss-stock-allocation` (layer 3) in a parallel track, manager to layer 4 | Accepted |
 | [0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
 | [0901](0901-quorum-write-log-for-ebs-indices.md) | The quorum write log for EBS indices | Accepted (feature/ebs-mode) |
 | [0902](0902-the-state-role-is-a-raft-group-of-registers.md) | The state role is a Raft group of registers, hand-written sans-IO and held to a simulation | Accepted (feature/ebs-mode) |
