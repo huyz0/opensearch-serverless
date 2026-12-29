@@ -24,7 +24,7 @@ The goal that a node loss costs a write latency, not an error. Today a write for
 
 ## S3 request budget
 
-None added. A pause reads no store. The one place a placement reads the store is the take when this node becomes the owner, which a refused write does today.
+None added. A pause reads no store. The one place a placement reads the store is the take when this node becomes the owner, which a refused write does today. A take refused because the head still names the owner that refused is made again at each later pause (AC-17): a full open, about 2 to 4 GETs (the descriptor, the head, the holder's lease, the last memoised for 1 s), at most seven pauses in the default 10 s window (250 ms doubling to 2 s), for each held group up to `serverless.write.hold_max_groups`, and only during a takeover.
 
 ## Switch
 
@@ -39,6 +39,7 @@ None added. A pause reads no store. The one place a placement reads the store is
 - AC-14: a group placed again inside the window waits for its answer no longer than what is left of the window (at least 250 ms): `forward::capped` cuts the wait of every forwarded bulk made on the thread. Test `a_cap_cuts_the_wait_inside_its_scope_only`. The first send keeps the full forward timeout.
 - AC-15: production timing (`WRITE_HOLD_TTL_MS=60000`, `#[ignore]`, emulator, provisional, one run each). Kill of the owner, one client: hold off and hold 30 s both 0 failures in 188 writes, slowest 0.98 s and 0.88 s, 378 and 347 store requests. Healthy-shard clients beside a held dead owner, hold 10 s: 0 failures, p99 124.8 ms off and 123.8 ms on (738 and 736 writes). A kill is a refused connection, so the early revoke ends the stall at once at any lease time; the 20 s and 30 s freeze case is the heartbeat-off stall in `docs/specs/lease-heartbeat` and is not a hold case (a timeout is never resent). The default stays 10 s.
 - AC-16: the window and the cap are put in force at every read of the cluster register, the first at start included, so a cluster whose register was never written holds writes for the defaults, not for none (until 2026-12-20 the hold was applied only on a read that found a newer register, and stayed 0 there). A refused value is warned of once, at the read that brought it. Test `follow_settings::a_node_on_a_register_never_written_holds_writes_for_the_default_window`.
+- AC-17: placement names this node while the shard head still names the owner that refused (its lease has not run out where the head is read, as after a zone is lost under load). The take this node makes is refused for that owner: that is no answer yet, so the group waits on and the head is read again at the next pause, until the take is won, the head names another live node, or the window ends. Any other refused open answers at once, as before. Test `a_take_refused_for_the_owner_that_refused_waits_out_the_window`; seen in `ebs_zone_loss_boot::a_lost_writer_zone_resumes_writes_on_a_degraded_epoch` on CI (2026-12-29), where the take answered the forward's `Refused` 503 at once.
 
 ## Where an acknowledgement's time goes (2026-12-10, in-process nodes, emulator, provisional)
 

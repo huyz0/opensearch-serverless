@@ -14,10 +14,11 @@ use oss_rest::Exception;
 use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned};
 use support::*;
 
-/// Routes that name a peer as owner until `named` asks have passed, then this
+/// Routes that name `peer` as owner until `named` asks have passed, then this
 /// node, and answer every forward to the peer with `kind` and `reason`.
 struct Dying {
     inner: oss_node::descriptor_routes::DescriptorRoutes,
+    peer: &'static str,
     named: usize,
     asked: AtomicUsize,
     sent: Mutex<Vec<String>>,
@@ -34,7 +35,7 @@ impl Routes for Dying {
 
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
         if self.asked.fetch_add(1, Ordering::Relaxed) < self.named {
-            Owner::Node("peer".to_owned())
+            Owner::Node(self.peer.to_owned())
         } else {
             Owner::Local
         }
@@ -72,6 +73,18 @@ fn run(
 fn run_placed(
     window: Option<&str>,
     named: usize,
+    failed: (&'static str, &'static str),
+    without: Option<&'static str>,
+) -> (ItemResult, Arc<Dying>, Duration) {
+    run_from(("peer", true), window, named, failed, without)
+}
+
+/// As [`run_placed`], the dying owner named `peer`; this node judges leases
+/// and head claims an hour on when `later`.
+fn run_from(
+    (peer, later): (&'static str, bool),
+    window: Option<&str>,
+    named: usize,
     (kind, reason): (&'static str, &'static str),
     without: Option<&'static str>,
 ) -> (ItemResult, Arc<Dying>, Duration) {
@@ -85,6 +98,7 @@ fn run_placed(
                 .expect("names"),
             1 << 16,
         ),
+        peer,
         named,
         asked: AtomicUsize::new(0),
         sent: Mutex::new(Vec::new()),
@@ -93,7 +107,7 @@ fn run_placed(
         without,
     });
     let kept = Arc::clone(&routes);
-    let two = node_routed(&c, "node-2", 2, true, Some(take), move |_| kept);
+    let two = node_routed(&c, "node-2", 2, later, Some(take), move |_| kept);
     if let Some(window) = window {
         let settings =
             BTreeMap::from([("serverless.write.hold_millis".to_owned(), window.to_owned())]);
@@ -159,6 +173,23 @@ fn a_group_whose_owner_lapsed_goes_where_placement_names_without_it() {
     let (result, routes, _) = run_placed(None, usize::MAX, lapsed, None);
     assert!(matches!(result, ItemResult::Written { .. }), "{result:?}");
     assert_eq!(*routes.sent.lock().expect("lock"), ["peer"], "taken here");
+}
+
+// AC-17: placement names this node while the head still names the owner
+// that refused (its lease has not run out where the head is read). The take
+// is refused for that owner: no answer yet, so the group waits on, reading
+// the head again, until the window ends.
+#[test]
+fn a_take_refused_for_the_owner_that_refused_waits_out_the_window() {
+    let refused = ("unavailable_shards_exception", REFUSED);
+    let (result, routes, took) = run_from(("node-1", false), Some("900"), 1, refused, None);
+    assert!(
+        matches!(result, ItemResult::Failed { status: 503, .. }),
+        "{result:?}"
+    );
+    assert_eq!(*routes.sent.lock().expect("lock"), ["node-1"], "sent once");
+    assert!(routes.asked.load(Ordering::Relaxed) >= 3, "placed again");
+    assert!(took >= Duration::from_millis(900), "held: {took:?}");
 }
 
 // AC-12
@@ -232,6 +263,7 @@ fn a_node_holds_no_more_groups_than_its_cap_and_fails_the_rest_at_once() {
                 .expect("names"),
             1 << 16,
         ),
+        peer: "peer",
         named: usize::MAX,
         asked: AtomicUsize::new(0),
         sent: Mutex::new(Vec::new()),

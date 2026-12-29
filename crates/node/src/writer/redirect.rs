@@ -158,9 +158,13 @@ impl WriterRole {
                 }
                 // This node owns it now: one take, whose answer is final, so
                 // a real open failure is not retried into the window's end.
-                Owner::Local => {
-                    return self.take_after_refusal(&last, index, shard, group, results);
-                }
+                // A head that still names the owner that refused (its lease
+                // has not run out where the head is read) is no answer yet:
+                // the group waits on, and the head is read again.
+                Owner::Local => match self.try_take(&last, index, shard, group, results) {
+                    Taken::Answered(answer) => return answer,
+                    Taken::HeldBy(refused) => refused,
+                },
             };
         }
         results
@@ -234,6 +238,21 @@ impl WriterRole {
         group: &[Planned<'_>],
         refused: Vec<ItemResult>,
     ) -> Vec<ItemResult> {
+        match self.try_take(node, index, shard, group, refused) {
+            Taken::Answered(answer) | Taken::HeldBy(answer) => answer,
+        }
+    }
+
+    /// [`Self::take_after_refusal`], telling a refusal because the head still
+    /// names `node` from every other answer.
+    fn try_take(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+        refused: Vec<ItemResult>,
+    ) -> Taken {
         // A node that is leaving still names itself on the head of a shard it
         // has not given back yet: the head is read again until it is, for as
         // long as the node needs to hand its shards over.
@@ -244,14 +263,14 @@ impl WriterRole {
             match self.slot_or_open(index, shard) {
                 Ok(slot) => {
                     let outcomes = self.group_on(slot, index, shard, group);
-                    return self.answer(index, shard, group, outcomes);
+                    return Taken::Answered(self.answer(index, shard, group, outcomes));
                 }
                 Err(OpenRefused {
                     holder: Some(holder),
                     ..
                 }) if holder != node => {
                     self.learn_holder(index, shard, &holder);
-                    return self.routes.forward(&holder, index, shard, group);
+                    return Taken::Answered(self.routes.forward(&holder, index, shard, group));
                 }
                 Err(OpenRefused {
                     holder: Some(_), ..
@@ -259,7 +278,10 @@ impl WriterRole {
                     std::thread::sleep(leaving_pause(reads));
                     reads = reads.saturating_add(1);
                 }
-                Err(_) => return refused,
+                Err(OpenRefused {
+                    holder: Some(_), ..
+                }) => return Taken::HeldBy(refused),
+                Err(_) => return Taken::Answered(refused),
             }
         }
     }
@@ -338,6 +360,15 @@ impl WriterRole {
         };
         self.answer(index, shard, group, outcomes)
     }
+}
+
+/// What a take after a refusal came to.
+enum Taken {
+    /// The group's answer: applied here, sent to the holder the head named,
+    /// or the refusal, when the open failed for another reason.
+    Answered(Vec<ItemResult>),
+    /// The refusal: the head still names the node that refused.
+    HeldBy(Vec<ItemResult>),
 }
 
 /// Whether a node refused a forward because it is stopping.
@@ -448,50 +479,4 @@ pub(super) fn items_of(
 }
 
 #[cfg(test)]
-mod leaving_tests {
-    use super::*;
-
-    #[test]
-    fn a_group_waiting_for_a_leaver_reads_the_head_a_handful_of_times() {
-        let wait = LEAVING_WAIT;
-        let mut waited = std::time::Duration::ZERO;
-        let mut reads = 1u32;
-        while waited < wait {
-            waited = waited.saturating_add(leaving_pause(reads - 1));
-            reads += 1;
-        }
-        assert!(reads <= 12, "{reads} reads of the head in {wait:?}");
-        assert_eq!(leaving_pause(0), LEAVING_PAUSE);
-        assert_eq!(leaving_pause(40), LEAVING_PAUSE_MAX);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn key(n: u32) -> (String, u32) {
-        ("uuid".to_owned(), n)
-    }
-
-    #[test]
-    fn a_full_memory_is_cleared_before_a_new_shard_is_kept() {
-        let mut map = Redirects::new();
-        for n in 0..3 {
-            assert_eq!(remember(&mut map, key(n), "a", 3), None);
-        }
-        assert_eq!(remember(&mut map, key(9), "b", 3), None);
-        assert_eq!(map.len(), 1);
-        assert_eq!(map.get(&key(9)).map(String::as_str), Some("b"));
-    }
-
-    #[test]
-    fn a_known_shard_is_replaced_without_clearing_and_reports_the_old_holder() {
-        let mut map = Redirects::new();
-        for n in 0..3 {
-            remember(&mut map, key(n), "a", 3);
-        }
-        assert_eq!(remember(&mut map, key(1), "b", 3).as_deref(), Some("a"));
-        assert_eq!(map.len(), 3);
-    }
-}
+mod tests;
