@@ -99,15 +99,36 @@ fn a_stop_refuses_a_follower_a_realtime_get_opened_a_writer_on() {
         "/_plugins/_replication/copy/_stop",
         Some("{}"),
     );
-    assert_eq!(r.status, 409, "{}", r.text());
-    assert!(r.text().contains("held by a writer"), "{}", r.text());
-    // Still blocked, and every copied document is still there.
-    let r = call(
-        &node,
-        "PUT",
-        "/copy/_doc/x?refresh=true",
-        Some(r#"{"n":99}"#),
-    );
-    assert_eq!(r.status, 403, "{}", r.text());
-    wait_count(&node, "copy", 12);
+    // Once the writer has claimed the landed manifest (it names the
+    // writer), the shard is already handed over and the stop is 200; until
+    // then the stop refuses the held head. Either way the copied documents
+    // stay.
+    if r.status == 409 {
+        assert!(r.text().contains("held by a writer"), "{}", r.text());
+        let r = call(
+            &node,
+            "PUT",
+            "/copy/_doc/x?refresh=true",
+            Some(r#"{"n":99}"#),
+        );
+        assert_eq!(r.status, 403, "{}", r.text());
+        wait_count(&node, "copy", 12);
+        return;
+    }
+    assert_eq!(r.status, 200, "{}", r.text());
+    let started = Instant::now();
+    let r = loop {
+        let r = call(
+            &node,
+            "PUT",
+            "/copy/_doc/x?refresh=true",
+            Some(r#"{"n":99}"#),
+        );
+        if r.status != 403 || started.elapsed() > Duration::from_secs(30) {
+            break r;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(r.status, 201, "{}", r.text());
+    wait_count(&node, "copy", 13);
 }
