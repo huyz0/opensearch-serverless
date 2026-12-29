@@ -31,12 +31,12 @@ use super::replica_support::{Lead, shard_bulk_body};
 use super::shards::lock;
 use super::{StockShards, add_with_shard_actions};
 
-const PRIMARY_NODE: &str = "rust-1";
-const REPLICA_NODE: &str = "rust-2";
+pub(super) const PRIMARY_NODE: &str = "rust-1";
+pub(super) const REPLICA_NODE: &str = "rust-2";
 
 /// Handlers set once both members exist.
 #[derive(Default)]
-struct Later(Mutex<Option<Handlers>>);
+pub(super) struct Later(Mutex<Option<Handlers>>);
 
 impl Later {
     fn call(&self, action: &str, body: &[u8]) -> Result<Vec<u8>, RemoteException> {
@@ -46,14 +46,14 @@ impl Later {
 }
 
 /// Something done once, as the primary sends a step.
-type Hook = Box<dyn FnOnce() + Send>;
+pub(super) type Hook = Box<dyn FnOnce() + Send>;
 
 /// The replica's start requests, to the primary member's handlers, with
 /// what each answered.
 #[derive(Default)]
-struct ToPrimary {
-    primary: Later,
-    answers: Mutex<Vec<Result<RecoveryResponse, RemoteException>>>,
+pub(super) struct ToPrimary {
+    pub(super) primary: Later,
+    pub(super) answers: Mutex<Vec<Result<RecoveryResponse, RemoteException>>>,
 }
 
 impl StartCall for ToPrimary {
@@ -76,10 +76,10 @@ impl StartCall for ToPrimary {
 /// step named in `before`, its hook runs, and the step named in `fails`
 /// fails once.
 #[derive(Default)]
-struct ToReplica {
-    replica: Later,
-    before: Mutex<Option<(&'static str, Hook)>>,
-    fails: Mutex<Option<&'static str>>,
+pub(super) struct ToReplica {
+    pub(super) replica: Later,
+    pub(super) before: Mutex<Option<(&'static str, Hook)>>,
+    pub(super) fails: Mutex<Option<&'static str>>,
 }
 
 impl PeerCall for ToReplica {
@@ -117,13 +117,17 @@ impl PeerCall for ToReplica {
                 ..RemoteException::default()
             }));
         }
+        if action == oss_stock_wire::cluster_shard::actions::FAILURE {
+            // The manager takes a shard failure.
+            return Ok(Vec::new());
+        }
         self.replica.call(action, body).map_err(CallError::Remote)
     }
 }
 
 /// The primary `a0` started on the first node; with `replica`, `r1`
 /// initializing on the second.
-fn cluster(version: i64, replica: bool) -> ClusterState {
+pub(super) fn cluster(version: i64, replica: bool) -> ClusterState {
     let mut state = test_state(version, PRIMARY_NODE, &[(0, true, state::STARTED, "a0")]);
     let manager = state.nodes.cluster_manager.clone().unwrap();
     let mut node = state.nodes.nodes.get(&manager).unwrap().clone();
@@ -147,13 +151,13 @@ fn cluster(version: i64, replica: bool) -> ClusterState {
     state
 }
 
-struct Pair {
-    to_replica: Arc<ToReplica>,
-    primary: Arc<StockShards>,
-    primary_state: Arc<Committed>,
-    primary_handlers: Handlers,
-    replica: Arc<StockShards>,
-    starts: Arc<ToPrimary>,
+pub(super) struct Pair {
+    pub(super) to_replica: Arc<ToReplica>,
+    pub(super) primary: Arc<StockShards>,
+    pub(super) primary_state: Arc<Committed>,
+    pub(super) primary_handlers: Handlers,
+    pub(super) replica: Arc<StockShards>,
+    pub(super) starts: Arc<ToPrimary>,
 }
 
 /// A member `name` over `state`, its shard actions over `shards` of it.
@@ -184,7 +188,16 @@ fn member(
 
 /// Both members, the primary opened over `primary_state`, the replica's
 /// state listing its copy.
-fn pair(root: &TempDir, primary_state: &ClusterState) -> Pair {
+pub(super) fn pair(root: &TempDir, primary_state: &ClusterState) -> Pair {
+    pair_over(root, primary_state, &cluster(2, true))
+}
+
+/// [`pair`], the replica member over `replica_state`.
+pub(super) fn pair_over(
+    root: &TempDir,
+    primary_state: &ClusterState,
+    replica_state: &ClusterState,
+) -> Pair {
     let to_replica = Arc::new(ToReplica::default());
     let starts = Arc::new(ToPrimary::default());
     let (primary, primary_committed, primary_handlers) = member(
@@ -198,14 +211,14 @@ fn pair(root: &TempDir, primary_state: &ClusterState) -> Pair {
     );
     let (replica, _, replica_handlers) = member(
         root,
-        (REPLICA_NODE, &cluster(2, true)),
+        (REPLICA_NODE, replica_state),
         (
             Arc::clone(&starts) as Arc<dyn StartCall>,
             Arc::new(super::peers::NoPeers),
         ),
         false,
     );
-    *to_replica.replica.0.lock().unwrap() = Some(replica_handlers);
+    *to_replica.replica.0.lock().unwrap() = Some(replica_handlers.clone());
     *starts.primary.0.lock().unwrap() = Some(primary_handlers.clone());
     let copy = Assigned {
         copy: Copy {
@@ -228,7 +241,7 @@ fn pair(root: &TempDir, primary_state: &ClusterState) -> Pair {
     }
 }
 
-fn write(pair: &Pair, ids: &[&str]) -> BulkShardResponse {
+pub(super) fn write(pair: &Pair, ids: &[&str]) -> BulkShardResponse {
     let answer = call(&pair.primary_handlers, BULK_SHARD, &shard_bulk_body(ids)).unwrap();
     BulkShardResponse::read(&mut Input::new(&answer)).unwrap()
 }
@@ -363,7 +376,7 @@ fn a_start_for_a_shard_not_held_here_is_a_shard_not_found() {
 }
 
 /// A start request as the replica member sends it.
-fn sample_start(pair: &Pair) -> StartRecoveryRequest {
+pub(super) fn sample_start(pair: &Pair) -> StartRecoveryRequest {
     let state = cluster(2, true);
     let node = |id: &str| state.nodes.nodes.get(id).unwrap().clone();
     let _ = pair;
@@ -433,7 +446,7 @@ fn a_recovery_failing_part_way_gives_back_its_copy_and_may_run_again() {
 
 // AC-4
 #[test]
-fn a_second_start_while_one_runs_and_a_relocation_are_refused() {
+fn a_second_start_while_one_runs_is_delayed() {
     let root = TempDir::new("stock-primary-source-twice");
     let pair = pair(&root, &cluster(2, true));
     let slot = pair.primary.slot(&shard()).unwrap();
@@ -446,15 +459,4 @@ fn a_second_start_while_one_runs_and_a_relocation_are_refused() {
     )
     .unwrap_err();
     assert_eq!(twice.root().kind, Some(ExceptionKind::OpenSearch(92)));
-    let relocation = StartRecoveryRequest {
-        primary_relocation: true,
-        ..sample_start(&pair)
-    };
-    let refused = call(
-        &pair.primary_handlers,
-        START_RECOVERY,
-        &encode(|o| relocation.write(o)),
-    )
-    .unwrap_err();
-    assert_eq!(refused.root().kind, Some(ExceptionKind::Jdk(14)));
 }

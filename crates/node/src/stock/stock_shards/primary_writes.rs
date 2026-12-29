@@ -420,4 +420,11 @@ impl Replicate for StockShards {
     ) -> Result<Option<ShardInfo>, RemoteException> {
         self.broadcast_to_copies(shard, asked, request)
     }
+
+    fn permit(&self, shard: &ShardId) -> Result<Option<Box<dyn Send>>, RemoteException> {
+        Ok(self
+            .primary_permit(shard)?
+            // ALLOC: one permit a primary operation.
+            .map(|p| Box::new(p) as Box<dyn Send>))
+    }
 }

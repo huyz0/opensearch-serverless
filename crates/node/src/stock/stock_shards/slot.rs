@@ -64,6 +64,8 @@ pub(crate) struct Slot {
     released: bool,
     /// A primary's replication group.
     pub(super) group: Option<super::primary_group::Group>,
+    /// The primary's operation permits.
+    pub(super) permits: Arc<super::permits::Permits>,
 }
 
 /// How a copy is opened.
@@ -136,6 +138,8 @@ impl Slot {
             job: None,
             released: false,
             group: None,
+            // ALLOC: one permit count a copy.
+            permits: Arc::default(),
         })
     }
 
@@ -150,6 +154,8 @@ impl Slot {
             job: None,
             released: false,
             group: None,
+            // ALLOC: one permit count a copy.
+            permits: Arc::default(),
         }
     }
 

@@ -1775,6 +1775,8 @@ src/stock/stock_shards/recovery.rs	port	server/src/main/java/org/opensearch/indi
 src/stock/stock_shards/recovery_after.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	how a failed stock recovery attempt ends: asked again, let go, or failed
 src/stock/stock_shards/recovery_support.rs	new		a primary in memory that drives a replica's recovery through the target handlers, for the recovery tests
 src/stock/stock_shards/recovery_tests.rs	new		tests of a stock replica's recovery driven by oss-stock-engine's recovery source through the target handlers
+src/stock/stock_shards/relocation_source.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock primary held here handing off to its relocation target, and refusing primary work after
+src/stock/stock_shards/relocation_source_tests.rs	new		tests of a primary relocating off this member
 src/stock/stock_shards/relocation_tests.rs	new		tests of a primary relocating onto this member
 src/stock/stock_shards/replica_follow_tests.rs	new		tests of a stock replica following a primary promoted elsewhere
 src/stock/stock_shards/replica_permit.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	the replica operation permit (allocation id, primary term, global checkpoint) every replica phase on a stock replica held here takes
@@ -1789,6 +1791,7 @@ src/stock/stock_shards/split.rs	new		sends each copy to the engine of its index'
 src/stock/stock_shards/target_actions.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	the recovery target actions a primary sends a stock replica recovering here
 src/stock/stock_shards/tests.rs	new		tests of stock primaries on the local disk and of the split
 src/stock/shard_actions/replicate.rs	new		the hook a primary's shard bulk is sent to its copies through
+src/stock/stock_shards/permits.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShardOperationPermits.java@b9f09249	a stock primary's operation permits, blocked and drained for a relocation handoff
 src/stock/stock_shards/peers.rs	new		the calls a stock shard makes to other nodes
 src/stock/stock_shards/primary_group.rs	port	server/src/main/java/org/opensearch/index/seqno/ReplicationTracker.java@b9f09249	a stock primary's replication group over the applied state's in-sync ids and routing
 src/stock/stock_shards/primary_writes.rs	port	server/src/main/java/org/opensearch/action/support/replication/ReplicationOperation.java@b9f09249	a stock primary sending its bulks to its copies, failing a copy that fails the phase

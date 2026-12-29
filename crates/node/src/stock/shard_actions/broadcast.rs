@@ -140,6 +140,8 @@ fn serve<H: Handler + Clone + 'static>(
         return Ok(());
     }
     hop::primary_held((shards, hop), &shard, &header, until)?;
+    // Held from the primary phase until the copies answered.
+    let _permit = replicate.map(|r| r.permit(&shard)).transpose()?;
     act(&shard)?;
     let reached = match replicate {
         Some(replicate) => replicate.broadcast(&shard, asked, request.message)?,
