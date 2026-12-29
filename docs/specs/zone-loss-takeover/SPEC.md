@@ -99,7 +99,7 @@ Z8 counts the cost, and decides nothing. Twelve nodes in three zones run idle in
 - each node's bytes for the heartbeat, probe and dead actions from its `serverless_cost` transport counts, split same-zone and cross-zone, as an hour a node;
 - the CPU of the ping and verdict threads (`lease-heartbeat`, `lease-verdict`) from `/proc/self/task`, and the whole process's CPU in each window; the handler's side runs on shared transport threads, so only the process difference holds it.
 
-A ping round's S3 requests are not counted again here: `crates/node/tests/heartbeat_ping.rs` already holds that a round makes none.
+A ping round's S3 requests are not counted again here: `crates/node/tests/it/heartbeat_ping.rs` already holds that a round makes none.
 
 The numbers go to RESULTS.md and to a later decision on the defaults (two reviews). **Counted** (RESULTS.md, one run): about 0.66 MB a node an hour, 0.53 MB of it across zones (limit 10 MB); the ping and verdict threads about 11 ms of CPU a node a minute; the process difference within noise.
 

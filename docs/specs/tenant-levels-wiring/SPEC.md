@@ -27,7 +27,7 @@ Roadmap R13.4, second piece: the policy of [tenant-levels](../tenant-levels/SPEC
 
 ## Test plan
 
-`crates/node/tests/tenants.rs` (AC-1 to AC-5, AC-7, AC-9, AC-1 seen failing with the roll-up by index) and `tenant_levels_observe_with_a_large_budget_unless_set` in the config tests (AC-6) and `boot_usage.rs` (AC-8).
+`crates/node/tests/it/tenants.rs` (AC-1 to AC-5, AC-7, AC-9, AC-1 seen failing with the roll-up by index) and `tenant_levels_observe_with_a_large_budget_unless_set` in the config tests (AC-6) and `boot_usage.rs` (AC-8).
 
 ## S3 request budget
 

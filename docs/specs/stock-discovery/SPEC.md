@@ -35,7 +35,7 @@ No switch: the old behaviour was a refusal, and the new one adds no store reques
 
 ## Tests
 
-`crates/node/tests/cluster_routes.rs` and `crates/node/tests/nodes_routes.rs` over a real server socket and the emulator; `info_route`'s unit test for the body's keys.
+`crates/node/tests/it/cluster_routes.rs` and `crates/node/tests/it/nodes_routes.rs` over a real server socket and the emulator; `info_route`'s unit test for the body's keys.
 
 ## S3 request budget
 

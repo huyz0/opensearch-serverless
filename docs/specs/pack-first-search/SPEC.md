@@ -6,7 +6,7 @@ Parity plan R11.5, the part [pack-cost-soak](../pack-cost-soak/SPEC.md) and [pac
 
 ## Change
 
-An evidence test, run by hand, in its own file (`crates/node/tests/first_search_packs.rs`). One index of 1,000 shards, four documents each, is published twice over a fresh emulator: as blobs, then into node packs (50 ms linger, shared writer). A reader then opens every shard cold, 16 at a time, at the Java soak's mean latency (20 ms, 7 ms jitter), and the two runs are compared with each other. No production code changes.
+An evidence test, run by hand, in its own file (`crates/node/tests/it/first_search_packs.rs`). One index of 1,000 shards, four documents each, is published twice over a fresh emulator: as blobs, then into node packs (50 ms linger, shared writer). A reader then opens every shard cold, 16 at a time, at the Java soak's mean latency (20 ms, 7 ms jitter), and the two runs are compared with each other. No production code changes.
 
 Not changed, by design and listed: write p99 of a packed node, RustFS, the collector.
 
@@ -18,7 +18,7 @@ Not changed, by design and listed: write p99 of a packed node, RustFS, the colle
 
 ## Test plan
 
-`crates/node/tests/first_search_packs.rs`, ignored, run by hand with `--release --nocapture`.
+`crates/node/tests/it/first_search_packs.rs`, ignored, run by hand with `--release --nocapture`.
 
 ## S3 request budget
 

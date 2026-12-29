@@ -32,4 +32,4 @@ Parity plan R8.3 (shard activation and eviction, hibernation of idle writers), i
 
 ## Test plan
 
-`crates/node/tests/writer_hibernation.rs` over the emulator and a real writer role (the rig of `proactive_takeover`), a fake clock for the idle time; AC-9 through `assemble` over the emulator with a real timer, AC-10 on `NodeConfig`.
+`crates/node/tests/it/writer_hibernation.rs` over the emulator and a real writer role (the rig of `proactive_takeover`), a fake clock for the idle time; AC-9 through `assemble` over the emulator with a real timer, AC-10 on `NodeConfig`.

@@ -14,7 +14,7 @@ crates/blob/tests/it/rustfs.rs                       compat
 crates/node/tests/server/rustfs_rig.rs            compat
 crates/node/tests/server/stock_restore.rs         compat
 crates/node/tests/server/stock_export_budget.rs   compat
-crates/node/tests/mixed_fleet.rs                  cross
+crates/node/tests/it/mixed_fleet.rs                  cross
 crates/node/tests/mixed_fleet/made_from_nothing.rs cross
 crates/node/tests/mixed_fleet/live_plugins.rs     cross
 crates/node/tests/mixed_fleet/snapshots.rs        cross
@@ -22,12 +22,12 @@ crates/node/tests/mixed_fleet/soak.rs             cross
 crates/node/tests/mixed_fleet/soak_wide.rs        cross
 crates/node/tests/mixed_fleet/warm_peer.rs        cross
 crates/node/tests/suite_rig/mod.rs                twin
-crates/node/tests/cluster_suite.rs                twin
+crates/node/tests/it/cluster_suite.rs                twin
 crates/node/tests/proactive_support/rustfs.rs     twin
-crates/node/tests/proactive_suite.rs              twin
-crates/node/tests/takeover_budgets.rs             twin
-crates/node/tests/takeover_scale.rs               twin
-crates/node/tests/search_slots_cold.rs            twin
+crates/node/tests/it/proactive_suite.rs              twin
+crates/node/tests/it/takeover_budgets.rs             twin
+crates/node/tests/it/takeover_scale.rs               twin
+crates/node/tests/it/search_slots_cold.rs            twin
 crates/reader/tests/it/knn_requests.rs               twin
 crates/node/tests/warm_scale_evidence.rs   twin
 crates/node/tests/warm_interleaved_evidence.rs   twin

@@ -91,7 +91,7 @@ The checks run at index time and when a stored query is verified.
   - This holds over a seeded random duel (stored queries × documents, as Java's `CandidateQueryTests.testDuel`). Each stored query's fields are written from part A's analysis, as part C will write them, and the duel also shows that some stored queries are narrowed away.
   - The fixed set includes a document of 1,023 and of 1,024 distinct terms, terms split over batches by bytes, an empty document, a `documents` array whose match is in the second document, nested documents, a minimum reached only across fields, deleted stored queries, and stored queries with only `failed`.
   - A segment with `range_field` keeps every live document as a candidate.
-- AC-4: (part B, checked once part C writes the fields) a cold percolate's requests and round trips at 1 document term and at 1,023 are `exact` rows of `docs/request-budgets.md`, enforced by `crates/node/tests/percolate_budget.rs`, over a stored segment whose `extracted_terms` spans several pages. The counts and the term batch are reserved before allocation. A reservation one byte short is refused.
+- AC-4: (part B, checked once part C writes the fields) a cold percolate's requests and round trips at 1 document term and at 1,023 are `exact` rows of `docs/request-budgets.md`, enforced by `crates/node/tests/it/percolate_budget.rs`, over a stored segment whose `extracted_terms` spans several pages. The counts and the term batch are reserved before allocation. A reservation one byte short is refused.
 - AC-5: (part C) a stored query is indexed with Java's fields:
   - a term: `f\0v`, `complete`, msm 1;
   - two terms under `must`: both, `complete`, msm 2;
@@ -108,9 +108,9 @@ The checks run at index time and when a stored query is verified.
 
 - Tests by part:
   - A: `crates/search/src/percolate_analyze/tests*.rs`.
-  - B: `crates/search/src/percolate_candidates_tests.rs`, `percolate_duel_tests.rs` and, with part C, `crates/node/tests/percolate.rs`.
+  - B: `crates/search/src/percolate_candidates_tests.rs`, `percolate_duel_tests.rs` and, with part C, `crates/node/tests/it/percolate.rs`.
   - C: `crates/doc/tests/it/percolator.rs`, `crates/shard-engine/tests/it/shard_percolator.rs` and `crates/node/src/writer/percolator_check_tests.rs`.
-  - D: `percolator_check_tests.rs` and `crates/node/tests/percolator.rs`.
+  - D: `percolator_check_tests.rs` and `crates/node/tests/it/percolator.rs`.
 - Each test fails first. Planted faults:
   - disjunction msm summed over all clauses;
   - `must_not` visited before `should`;

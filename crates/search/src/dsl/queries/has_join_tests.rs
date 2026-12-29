@@ -1,6 +1,6 @@
 //! Tests of the `has_child` and `has_parent` parsers and builder; compiled
 //! only under `#[cfg(test)]`. Their matches and scores are tested end to
-//! end in crates/node/tests/join_queries.rs.
+//! end in crates/node/tests/it/join_queries.rs.
 
 use lucene_analysis::Analyzer;
 

@@ -26,7 +26,7 @@ Not in this change: reader-side admission, handing shards to a member with room,
 
 ## Test plan
 
-`crates/node/tests/writer_shard_cap.rs` over a writer role on the emulator with explicit clocks (AC-1 to AC-6); the node's settings registry test and `crates/node/tests/server/boot.rs` (AC-7).
+`crates/node/tests/it/writer_shard_cap.rs` over a writer role on the emulator with explicit clocks (AC-1 to AC-6); the node's settings registry test and `crates/node/tests/server/boot.rs` (AC-7).
 
 ## S3 request budget
 

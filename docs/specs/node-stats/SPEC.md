@@ -36,7 +36,7 @@ No switch: the old behaviour was a refusal, and the new one adds no store reques
 
 ## Test plan
 
-`crates/node/tests/nodes_routes.rs` (AC-1 to AC-5, AC-9, AC-10 for the section's shape), `crates/transport/tests/it/wire/loopback.rs` (AC-10), `crates/node/src/node_io/fs.rs` (AC-9) over a real server socket and the emulator; the `/proc` readers' unit tests in `crates/node/src/proc_stats.rs`; AC-6 in `crates/node/src/security_authz/tests.rs`.
+`crates/node/tests/it/nodes_routes.rs` (AC-1 to AC-5, AC-9, AC-10 for the section's shape), `crates/transport/tests/it/wire/loopback.rs` (AC-10), `crates/node/src/node_io/fs.rs` (AC-9) over a real server socket and the emulator; the `/proc` readers' unit tests in `crates/node/src/proc_stats.rs`; AC-6 in `crates/node/src/security_authz/tests.rs`.
 
 ## S3 request budget
 

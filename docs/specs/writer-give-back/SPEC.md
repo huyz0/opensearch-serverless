@@ -26,4 +26,4 @@
 
 ## Test plan
 
-`crates/cluster/tests/it/leases/heads.rs` for AC-1 and AC-2; `crates/node/tests/writer_give_back.rs` over the emulator and a real writer role (the rig of `writer_hibernation`) for AC-3 to AC-7; AC-8 through `assemble` with a real timer; AC-9 on `NodeConfig`.
+`crates/cluster/tests/it/leases/heads.rs` for AC-1 and AC-2; `crates/node/tests/it/writer_give_back.rs` over the emulator and a real writer role (the rig of `writer_hibernation`) for AC-3 to AC-7; AC-8 through `assemble` with a real timer; AC-9 on `NodeConfig`.

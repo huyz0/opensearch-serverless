@@ -41,7 +41,7 @@ Not changed: the head, its terms and fencing (the release is the existing condit
 
 ## Test plan
 
-`crates/node/tests/writer_hand_back.rs` over the emulator with the real head store and `writer_hand_back_race.rs` (AC-1 to AC-13, AC-15, AC-16), each seen failing under a planted bug: the settle check, the room check, the active window, the pass cap, the revoked filter, the own-lease check, the handed-back refusal, the switch, and (AC-15) the depth-1 path not stepping aside. AC-14: `crates/node/tests/scale_out_evidence.rs`, real nodes behind the S3 front end with the Java test kit's latency.
+`crates/node/tests/it/writer_hand_back.rs` over the emulator with the real head store and `writer_hand_back_race.rs` (AC-1 to AC-13, AC-15, AC-16), each seen failing under a planted bug: the settle check, the room check, the active window, the pass cap, the revoked filter, the own-lease check, the handed-back refusal, the switch, and (AC-15) the depth-1 path not stepping aside. AC-14: `crates/node/tests/scale_out_evidence.rs`, real nodes behind the S3 front end with the Java test kit's latency.
 
 ## S3 request budget
 

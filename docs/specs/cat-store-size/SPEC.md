@@ -25,7 +25,7 @@ Stock compatibility for `_cat/indices`'s `store.size` and `pri.store.size` ([cat
 
 ## Test plan
 
-`crates/node/tests/cat_routes.rs` (AC-1 to AC-3, AC-5, AC-6), `crates/coordinator/tests/it/cat.rs` (AC-4).
+`crates/node/tests/it/cat_routes.rs` (AC-1 to AC-3, AC-5, AC-6), `crates/coordinator/tests/it/cat.rs` (AC-4).
 
 ## S3 request budget
 

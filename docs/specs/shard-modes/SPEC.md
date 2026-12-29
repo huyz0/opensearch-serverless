@@ -24,7 +24,7 @@
 ## Test plan
 
 - AC-1: `crates/cluster/tests/it/routing/index_routing.rs` over the recorded fixtures; fails if a mode index fell back to the legacy function or a retired unit were listed.
-- AC-2, AC-3: `crates/node/tests/shard_modes.rs`, one real node over the emulator through REST; the layout bytes are `UnitLayout::initial(..).to_record()`, which AC-3 of [routing](../routing/SPEC.md) holds equal to the Java's.
+- AC-2, AC-3: `crates/node/tests/it/shard_modes.rs`, one real node over the emulator through REST; the layout bytes are `UnitLayout::initial(..).to_record()`, which AC-3 of [routing](../routing/SPEC.md) holds equal to the Java's.
 - AC-4: `crates/node/tests/it/shard_mode_fanout.rs`, a split layout written into a recorded index's descriptor with its documents copied into all three slots.
 - AC-5: unit tests beside `IndexInfo` and `IndexRouting`. They fail if the helpers list a retired unit; they do not catch a call site that bypasses them (slice 3 does).
 - Mutants over the diff.

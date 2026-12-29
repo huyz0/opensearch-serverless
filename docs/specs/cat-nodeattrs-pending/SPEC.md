@@ -23,7 +23,7 @@ No switch: the old behaviour was a refusal.
 
 ## Test plan
 
-`crates/node/tests/cat_nodeattrs_pending.rs`, over the cluster route rig with fake leases.
+`crates/node/tests/it/cat_nodeattrs_pending.rs`, over the cluster route rig with fake leases.
 
 ## S3 request budget
 

@@ -22,7 +22,7 @@ Both samples are always present (zero until counted). The count is one atomic ad
 ## Test plan
 
 - AC-1: `crates/node/tests/extension_modules/refusals.rs`, over the module source rig: refuse an open for a missing module and for a full pool, and assert the totals move by one each; a good open moves neither. Red first: no totals exist.
-- AC-2: `crates/node/tests/metrics_route.rs`: the body has both samples at zero, and after `record` they read the counts.
+- AC-2: `crates/node/tests/it/metrics_route.rs`: the body has both samples at zero, and after `record` they read the counts.
 - AC-3: the existing scrape test of the ledger's total before and after (prometheus-metrics AC-6) runs with the family present and is unchanged.
 
 ## S3 request budget

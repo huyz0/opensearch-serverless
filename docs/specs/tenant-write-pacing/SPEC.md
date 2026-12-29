@@ -21,7 +21,7 @@ Roadmap R13.4, the write lever: at level 3 a tenant's writes are held to what it
 
 ## Test plan
 
-`crates/node/tests/tenants.rs` (AC-1, AC-2) and `crates/node/tests/roles/write_gate.rs` (AC-3, AC-4), each seen failing with the behaviour removed.
+`crates/node/tests/it/tenants.rs` (AC-1, AC-2) and `crates/node/tests/roles/write_gate.rs` (AC-3, AC-4), each seen failing with the behaviour removed.
 
 ## S3 request budget
 

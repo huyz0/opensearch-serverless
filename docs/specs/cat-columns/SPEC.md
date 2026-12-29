@@ -21,7 +21,7 @@ No switch: the old answers were refusals, and the work is a sort and a column pi
 
 ## Tests
 
-`crates/coordinator/tests/it/cat.rs` for the table; `crates/node/tests/cat_routes.rs` and `nodes_routes.rs` over a real server socket and the emulator.
+`crates/coordinator/tests/it/cat.rs` for the table; `crates/node/tests/it/cat_routes.rs` and `nodes_routes.rs` over a real server socket and the emulator.
 
 ## S3 request budget
 

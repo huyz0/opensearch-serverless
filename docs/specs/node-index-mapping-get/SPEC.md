@@ -24,7 +24,7 @@ Parity plan R7.4, index admin REST: the read-back of what an index's mapping hol
 
 ## Test plan
 
-`crates/node/tests/server/index_route/mapping_get.rs` over the emulator for AC-1 to AC-3, AC-5 and AC-6; AC-4 extends `crates/node/tests/dynamic_mapping.rs`; AC-7 is `crates/node/tests/server/security_authz.rs`.
+`crates/node/tests/server/index_route/mapping_get.rs` over the emulator for AC-1 to AC-3, AC-5 and AC-6; AC-4 extends `crates/node/tests/it/dynamic_mapping.rs`; AC-7 is `crates/node/tests/server/security_authz.rs`.
 
 ## S3 request budget
 

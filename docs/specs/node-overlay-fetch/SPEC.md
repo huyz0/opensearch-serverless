@@ -21,7 +21,7 @@ Parity plan R7.6, the tail overlay engine, eighth piece ([ADR 0018](../../adr/00
 
 ## Test plan
 
-`crates/node/tests/overlay_fetch.rs` with a counting fetcher over a commit a writer published; `crates/reader/tests/` for AC-5 in the existing stage tests.
+`crates/node/tests/it/overlay_fetch.rs` with a counting fetcher over a commit a writer published; `crates/reader/tests/` for AC-5 in the existing stage tests.
 
 ## S3 request budget
 

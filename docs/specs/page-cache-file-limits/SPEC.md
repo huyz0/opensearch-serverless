@@ -28,7 +28,7 @@ Four node-scope cluster settings, OpenSearch style (set with `PUT /_cluster/sett
 
 ## Test plan
 
-AC-1: `crates/node/src/boot/config/tests/resident.rs`. AC-2: unit test in `crates/node/src/page_cache_disk.rs`. AC-3: `crates/node/tests/page_cache_limits.rs`. AC-4: the unit test in `crates/node/src/nodes_stats.rs`. AC-5: `crates/node/src/boot/persisted_tests.rs` and `the_nodes_settings_form_a_valid_registry`.
+AC-1: `crates/node/src/boot/config/tests/resident.rs`. AC-2: unit test in `crates/node/src/page_cache_disk.rs`. AC-3: `crates/node/tests/it/page_cache_limits.rs`. AC-4: the unit test in `crates/node/src/nodes_stats.rs`. AC-5: `crates/node/src/boot/persisted_tests.rs` and `the_nodes_settings_form_a_valid_registry`.
 
 ## S3 request budget
 

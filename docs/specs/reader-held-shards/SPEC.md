@@ -45,7 +45,7 @@ A rendezvous owner learns where a shard is held only when a write or a refresh f
 
 ## Test plan
 
-Wire tests in `crates/transport/tests/it/wire/held.rs` and `crates/transport/tests/it/wire/placement.rs`. The prepare's readers in `crates/node/tests/roles/cluster_prepare.rs`, `crates/node/tests/writer_warm_move.rs`, `crates/node/tests/writer_prepare.rs` and `crates/node/src/commit_push/tests.rs`. Unit tests over fakes in `crates/node/src/held_handler/tests.rs`, `crates/node/src/held_announce/tests.rs` (with `tests/moved.rs` and `tests/writers.rs` beside it) and `crates/node/src/push_open/tests.rs`; the push sender's threads in `crates/node/src/push_sender/tests.rs`; the reader's answer in `crates/node/src/search_tests.rs`. One booted-cluster test, `crates/node/tests/held_readers_wired.rs`, seen failing with the announcer's pass removed.
+Wire tests in `crates/transport/tests/it/wire/held.rs` and `crates/transport/tests/it/wire/placement.rs`. The prepare's readers in `crates/node/tests/roles/cluster_prepare.rs`, `crates/node/tests/it/writer_warm_move.rs`, `crates/node/tests/it/writer_prepare.rs` and `crates/node/src/commit_push/tests.rs`. Unit tests over fakes in `crates/node/src/held_handler/tests.rs`, `crates/node/src/held_announce/tests.rs` (with `tests/moved.rs` and `tests/writers.rs` beside it) and `crates/node/src/push_open/tests.rs`; the push sender's threads in `crates/node/src/push_sender/tests.rs`; the reader's answer in `crates/node/src/search_tests.rs`. One booted-cluster test, `crates/node/tests/it/held_readers_wired.rs`, seen failing with the announcer's pass removed.
 
 ## S3 request budget
 

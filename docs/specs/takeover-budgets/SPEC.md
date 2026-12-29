@@ -17,7 +17,7 @@ Two request-budget rows move from `blocked` to `enforced`: `take.released.reques
 
 ## Test plan
 
-`crates/node/tests/takeover_budgets.rs`. Red first: the rows are blocked, so the gate refuses until they are enforced with the measured numbers. AC-3 would catch a take that cost less by skipping the commit restore.
+`crates/node/tests/it/takeover_budgets.rs`. Red first: the rows are blocked, so the gate refuses until they are enforced with the measured numbers. AC-3 would catch a take that cost less by skipping the commit restore.
 
 ## S3 request budget
 

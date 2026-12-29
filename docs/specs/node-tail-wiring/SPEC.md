@@ -27,7 +27,7 @@ Not changed: the transport server and client themselves (the node's `main`), the
 
 ## Test plan
 
-`crates/node/tests/tail_node.rs`: AC-2 over fake leases and clock; AC-1, AC-3, AC-6 over an assembled node; AC-4 and AC-5 over an assembled node whose fetch and push links call the other side's handlers in process. Each is written first and seen failing (the module does not exist).
+`crates/node/tests/it/tail_node.rs`: AC-2 over fake leases and clock; AC-1, AC-3, AC-6 over an assembled node; AC-4 and AC-5 over an assembled node whose fetch and push links call the other side's handlers in process. Each is written first and seen failing (the module does not exist).
 
 ## S3 request budget
 

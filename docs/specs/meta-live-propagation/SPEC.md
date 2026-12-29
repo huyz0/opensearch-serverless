@@ -4,7 +4,7 @@ Third slice of [meta-hint-relay](../meta-hint-relay/SPEC.md) and [meta-hint-repa
 
 ## Change
 
-A test, no product code: `crates/node/tests/meta_live.rs` boots N nodes (`META_LIVE_NODES`, default 6) over the suite rig (the emulator with latency: `scripts/rustfs-scope.txt` keeps RustFS for S3-compat checks, not scale or timing), changes `serverless.search.refresh_visibility` through one node and times every node until it reads it.
+A test, no product code: `crates/node/tests/it/meta_live.rs` boots N nodes (`META_LIVE_NODES`, default 6) over the suite rig (the emulator with latency: `scripts/rustfs-scope.txt` keeps RustFS for S3-compat checks, not scale or timing), changes `serverless.search.refresh_visibility` through one node and times every node until it reads it.
 
 ## Acceptance criteria
 

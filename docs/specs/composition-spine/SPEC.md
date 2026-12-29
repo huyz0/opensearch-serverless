@@ -30,7 +30,7 @@ Not changed:
 - AC-2: no shipping file outside the check's allowed list calls `on_node_disks(` or `off_hybrid(`, names `STORAGE_MODE_KEY` or `STORAGE_MODE`, or compares with `EngineCaps::HYBRID`/`EBS`. `check-mode-branches.py` passes on the tree, and fails on each planted violation in `selftest-checks.py`.
 - AC-3: the existing tests of every crate a slice touches pass with no assertion edited (test diffs only rename the two `IndexInfo` fields in literals). Slice 1 touches `oss-format`, `oss-meta`, `oss-reader`, `oss-replication` and `oss-node`; slice 2 touches `oss-writer` and `oss-node`.
 - AC-4: the request-count rows of `docs/request-budgets.md` are unchanged, and `check-budgets.py` passes.
-- AC-5: a serverless node's cluster answers stay pinned by the existing exact-body tests, whose files this change leaves unedited (`git diff --stat origin/main` names none of them): `crates/node/tests/cluster_state.rs`, `crates/node/tests/cluster_routes.rs` and `crates/node/tests/nodes_routes.rs`.
+- AC-5: a serverless node's cluster answers stay pinned by the existing exact-body tests, whose files this change leaves unedited (`git diff --stat origin/main` names none of them): `crates/node/tests/it/cluster_state.rs`, `crates/node/tests/it/cluster_routes.rs` and `crates/node/tests/it/nodes_routes.rs`.
 
 - AC-6: the writer's `IndexInfo` has no `ebs` or `on_disks` field; it has `quorum_logged` and `caps`.
 

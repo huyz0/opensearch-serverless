@@ -6,7 +6,7 @@ Parity plan R9.4 (freshness meter): ack-to-visible p99 within 5% of the Java she
 
 ## Change
 
-A slow-tier test, `crates/node/tests/freshness_meter.rs`, boots three real nodes on the latency-injecting S3 front end of the cluster suite, with the tail overlay on, and meters single-document writes:
+A slow-tier test, `crates/node/tests/it/freshness_meter.rs`, boots three real nodes on the latency-injecting S3 front end of the cluster suite, with the tail overlay on, and meters single-document writes:
 
 - Each sample indexes one document through the first node, then searches the other two in turn until each counts it (one of them may own the shard; the rig has no owner lookup and the meter adds none). Two series: `refresh=false` and `refresh=true`.
 - **Visible** is the time from the write's request until both other nodes have answered a search that counts the document: the later of the two. **Ack** is the time to the write's answer. A node whose first search after the ack does not count the document is a **miss** (counted per node, so two per sample at most).
@@ -25,7 +25,7 @@ The Java reference is the shell's `REFRESHMETER` run of 2026-11-12 on the same l
 
 ## Test plan
 
-`crates/node/tests/freshness_meter.rs`, `#[ignore = "slow"]`: the percentile function has unit tests that run in the normal tier (AC-2: known samples, ranks at the edges, one sample, an empty list is refused). AC-1, AC-3, AC-4 are the ignored meter run. The percentile tests are written first and seen to fail on a stub.
+`crates/node/tests/it/freshness_meter.rs`, `#[ignore = "slow"]`: the percentile function has unit tests that run in the normal tier (AC-2: known samples, ranks at the edges, one sample, an empty list is refused). AC-1, AC-3, AC-4 are the ignored meter run. The percentile tests are written first and seen to fail on a stub.
 
 ## S3 request budget
 

@@ -1,6 +1,6 @@
 //! Tests of the `parent_id` query's parser and builder; compiled only
 //! under `#[cfg(test)]`. Its matches and scores are tested end to end in
-//! crates/node/tests/join.rs.
+//! crates/node/tests/it/join.rs.
 
 use lucene_analysis::Analyzer;
 

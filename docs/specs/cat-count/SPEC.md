@@ -19,7 +19,7 @@ Stock compatibility for `GET /_cat/count/{index}`, which ops scripts and the cli
 
 ## Test plan
 
-`crates/node/tests/cat_count.rs` (AC-1 to AC-3), `crates/coordinator/tests/it/cat.rs` (AC-2).
+`crates/node/tests/it/cat_count.rs` (AC-1 to AC-3), `crates/coordinator/tests/it/cat.rs` (AC-2).
 
 ## S3 request budget
 

@@ -25,7 +25,7 @@ Decided by two design reviews and a tie-break, 2 of 3: rows from the records alo
 
 ## Tests
 
-`crates/node/tests/cat_shards.rs` (AC-1 to AC-4); `crates/coordinator/tests/it/cat.rs` (the table's names, aliases and size sort).
+`crates/node/tests/it/cat_shards.rs` (AC-1 to AC-4); `crates/coordinator/tests/it/cat.rs` (the table's names, aliases and size sort).
 
 ## S3 request budget
 

@@ -21,7 +21,7 @@ Not changed: an index without these keys merges as before; the node settings; re
 
 ## Test plan
 
-- AC-1: `crates/node/src/writer/merging/policy/tests.rs`, `an_indexs_merge_policy_is_read_flat_or_nested` in `crates/node/src/descriptor_routes_tests.rs`, the clamp in `crates/node/src/writer/merging.rs`, the byte sizes in `crates/node/src/writer/merging/policy/byte_size.rs`, and booted in `crates/node/tests/writer_merge_index_policy.rs`; no request added: `crates/node/tests/writer_merge_budget.rs` (`write.merge.requests` exact).
+- AC-1: `crates/node/src/writer/merging/policy/tests.rs`, `an_indexs_merge_policy_is_read_flat_or_nested` in `crates/node/src/descriptor_routes_tests.rs`, the clamp in `crates/node/src/writer/merging.rs`, the byte sizes in `crates/node/src/writer/merging/policy/byte_size.rs`, and booted in `crates/node/tests/it/writer_merge_index_policy.rs`; no request added: `crates/node/tests/it/writer_merge_budget.rs` (`write.merge.requests` exact).
 
 ## S3 request budget
 

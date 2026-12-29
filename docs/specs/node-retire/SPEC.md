@@ -29,7 +29,7 @@ Roadmap R12 (ready, drain, join): a node told to stop leaves the cluster in one 
 
 ## Test plan
 
-`crates/node/tests/server/boot_retire.rs` over the fs store for AC-1, AC-2, AC-5, AC-6, AC-7, AC-8; `crates/node/tests/writer_retire.rs` over the proactive rig for AC-3 and AC-4.
+`crates/node/tests/server/boot_retire.rs` over the fs store for AC-1, AC-2, AC-5, AC-6, AC-7, AC-8; `crates/node/tests/it/writer_retire.rs` over the proactive rig for AC-3 and AC-4.
 
 ## S3 request budget
 

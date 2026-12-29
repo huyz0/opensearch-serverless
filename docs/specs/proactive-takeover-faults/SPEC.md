@@ -6,7 +6,7 @@ Parity plan R8.6 and [ADR 0021](../../adr/0021-proactive-takeover-from-the-node-
 
 ## Change
 
-- Tests only, over the in-process emulator with injected latency and failures: `crates/node/tests/proactive_faults.rs` (faults), `proactive_evidence.rs` (cost of the switch) and a shared rig, `proactive_support/`.
+- Tests only, over the in-process emulator with injected latency and failures: `crates/node/tests/it/proactive_faults.rs` (faults), `proactive_evidence.rs` (cost of the switch) and a shared rig, `proactive_support/`.
 - Found by those tests and fixed with them:
   - A shard a live node holds counted as a deferred take, so the pass ran again on every refresh. It is now skipped; only a failed take is retried.
   - The node never told its write log that a shard published, so the log never trimmed and a header named every shard the node ever wrote. A publish now records the position the shard's records reached (taken under the shard's lock, so the commit holds them all).

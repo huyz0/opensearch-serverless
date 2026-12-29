@@ -6,7 +6,7 @@ Parity plan R11.5, the part the pack soak ([pack-cost-soak](../pack-cost-soak/SP
 
 ## Change
 
-An evidence test, run by hand, in its own file (`crates/node/tests/takeover_packs.rs`) beside `takeover_scale.rs`. A node takes 4,000 documents across 1,000 shards (blob placement, then packs), publishes a commit for each shard, takes 2,000 more that stay in the log, dies, and a second node, also packing in the second run, takes all 1,000 through the proactive pass over the emulator at the Java soak's mean latency. The two takeovers are compared with each other, not with the Java's 57 s: the same rig and the same latency make the ratio meaningful. The rig gains `node_with_packs`; no production code changes.
+An evidence test, run by hand, in its own file (`crates/node/tests/it/takeover_packs.rs`) beside `takeover_scale.rs`. A node takes 4,000 documents across 1,000 shards (blob placement, then packs), publishes a commit for each shard, takes 2,000 more that stay in the log, dies, and a second node, also packing in the second run, takes all 1,000 through the proactive pass over the emulator at the Java soak's mean latency. The two takeovers are compared with each other, not with the Java's 57 s: the same rig and the same latency make the ratio meaningful. The rig gains `node_with_packs`; no production code changes.
 
 Not changed, by design and listed: first search of a taken-over packed shard at 1,000 shards, and write p99 while a pass runs (the node suites hold packed reads at small counts, and `takeover-concurrency-default` holds the write p99 against the pass), RustFS.
 
@@ -18,7 +18,7 @@ Not changed, by design and listed: first search of a taken-over packed shard at 
 
 ## Test plan
 
-`crates/node/tests/takeover_packs.rs`, ignored, run by hand with `--nocapture`: it fails if a shard the log names is not taken, a document is lost, a LIST is made, or a ratio is over its bound.
+`crates/node/tests/it/takeover_packs.rs`, ignored, run by hand with `--nocapture`: it fails if a shard the log names is not taken, a document is lost, a LIST is made, or a ratio is over its bound.
 
 ## S3 request budget
 

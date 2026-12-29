@@ -17,8 +17,8 @@ visibility=everywhere refresh=false visible p50=323.7 p99=357.2 | refresh=true a
 
 What this shows (provisional, emulator): under `serving` and `everywhere` a `refresh=true` write is visible in about 337-344 ms p50 and under 430 ms p99, never missed, for 1.2 PUTs and 0.9 GETs a write fewer than `owner`, which publishes a commit on every refresh and is missed by every first search. `refresh=false` costs the same in all three. The price is the grant ask of `everywhere`: a search that finds no grant (the first in each 500 ms window on a shard) pays one round trip to the writer, about +7 ms p50 on `refresh=false` visibility against `owner`. Two defects the earlier run showed are fixed: the lazy publish held the shard lock through its uploads (refresh=true p99 705-766 ms), and a reader whose lease view lost the writer for one ask refused the search on the next (0 to 2 misses of 200).
 
-- AC-1: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/freshness_meter.rs
-- AC-2: `the_percentile_is_the_nearest_rank` in crates/node/tests/freshness_meter.rs
-- AC-3: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/freshness_meter.rs
-- AC-4: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/freshness_meter.rs
-- AC-5: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/freshness_meter.rs
+- AC-1: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/it/freshness_meter.rs
+- AC-2: `the_percentile_is_the_nearest_rank` in crates/node/tests/it/freshness_meter.rs
+- AC-3: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/it/freshness_meter.rs
+- AC-4: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/it/freshness_meter.rs
+- AC-5: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/it/freshness_meter.rs

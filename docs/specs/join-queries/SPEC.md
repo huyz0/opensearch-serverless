@@ -22,7 +22,7 @@ Query DSL breadth against the Java shell, which ships the `parent-join` module; 
 
 ## Test plan
 
-AC-1 and AC-2 by `crates/search/src/dsl/queries/has_join_tests.rs`; AC-3 and AC-4 by `crates/node/tests/join_queries.rs`; AC-5 by `crates/search/src/search_join_tests.rs`. Red before its code: the queries were unknown; without the resolution step the end-to-end test fails with the engine's `LateParsingQuery must be resolved` error.
+AC-1 and AC-2 by `crates/search/src/dsl/queries/has_join_tests.rs`; AC-3 and AC-4 by `crates/node/tests/it/join_queries.rs`; AC-5 by `crates/search/src/search_join_tests.rs`. Red before its code: the queries were unknown; without the resolution step the end-to-end test fails with the engine's `LateParsingQuery must be resolved` error.
 
 ## S3 request budget
 

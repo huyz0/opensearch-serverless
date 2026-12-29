@@ -21,6 +21,6 @@ Bar for the shell: 528.9 ms x 1.05 = 555.3 ms: met with the overlay on, missed b
 Not measured, and the reason the ADR names them: memory and timers across many shards (the overlay builder charges the `open_indexes` pool without evicting, the tail keep and push queues are bounded per shard, the flush timer is per node), the rate and length of `shard_behind_exception` refusals in a long run, and the `serving` and `owner` visibilities with the overlay on.
 
 - AC-1: `the_tail_overlay_is_on_and_visibility_everywhere_unless_set` in crates/node/src/boot/config/tests.rs
-- AC-2: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/freshness_meter.rs
-- AC-3: `after_the_takeover_nothing_acknowledged_is_lost_doubled_or_stale`, `the_overlay_is_rebuilt_against_the_successor_so_a_refreshed_write_is_never_missed`, `a_search_after_the_owner_died_never_counts_fewer_than_were_acknowledged_without_a_failure` in crates/node/tests/overlay_takeover.rs
+- AC-2: `a_write_is_visible_on_the_other_nodes_within_the_shells_bar` in crates/node/tests/it/freshness_meter.rs
+- AC-3: `after_the_takeover_nothing_acknowledged_is_lost_doubled_or_stale`, `the_overlay_is_rebuilt_against_the_successor_so_a_refreshed_write_is_never_missed`, `a_search_after_the_owner_died_never_counts_fewer_than_were_acknowledged_without_a_failure` in crates/node/tests/it/overlay_takeover.rs
 - AC-4: NOT-RUN: the whole workspace was not run locally (disk); CI runs every suite.

@@ -13,7 +13,7 @@ cargo test --release -p oss-node --all-features --test tail the_writers_tail_mac
 
 Not measured: the reader's side (`TailHeld` and the overlay builder charging `open_indexes`) at thousands of shards, the network, and a run longer than one flush. The flush timer is one a node, not one a shard: the evidence run flushes once however many shards acknowledged.
 
-Reader side, `the_readers_overlay_at_thousands_of_shards` in crates/node/tests/overlay_scale.rs (release, one run each, provisional; one shared 3-document commit for every shard, so a real commit's mask costs more; 20 records of about 20 bytes a shard; one builder worker):
+Reader side, `the_readers_overlay_at_thousands_of_shards` in crates/node/tests/it/overlay_scale.rs (release, one run each, provisional; one shared 3-document commit for every shard, so a real commit's mask costs more; 20 records of about 20 bytes a shard; one builder worker):
 
 ```bash
 cargo test --release -p oss-node --all-features --test overlay_scale -- --ignored --nocapture

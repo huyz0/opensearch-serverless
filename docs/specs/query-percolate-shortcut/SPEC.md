@@ -33,8 +33,8 @@ The port, in `crates/search/src/percolate.rs` and `percolate_candidates.rs`:
 ## Test plan
 
 - Reader unit tests in `crates/search/src/percolate_candidates_tests.rs` for the split, and in `crates/search/src/percolate_tests.rs` for the context walk.
-- End-to-end in `crates/node/tests/percolate.rs` for AC-1 and AC-2, written by the Rust writer.
-- `crates/node/tests/percolate_budget.rs` for AC-3 and AC-4.
+- End-to-end in `crates/node/tests/it/percolate.rs` for AC-1 and AC-2, written by the Rust writer.
+- `crates/node/tests/it/percolate_budget.rs` for AC-3 and AC-4.
 
 ## S3 request budget
 

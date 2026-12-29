@@ -32,7 +32,7 @@ Not changed: pushes carry no inline blocks, the writer answers no newest-commit 
 
 ## Test plan
 
-`crates/node/tests/commit_push_wired.rs` over the cluster rig (AC-1 to AC-3, both settings); `crates/node/tests/overlay_takeover.rs` (AC-7 to AC-10); `crates/node/tests/server/push_read.rs` (AC-8); unit tests of the sink in `crates/node/src/commit_push.rs` (AC-5) and `NodeConfig` (AC-6).
+`crates/node/tests/it/commit_push_wired.rs` over the cluster rig (AC-1 to AC-3, both settings); `crates/node/tests/it/overlay_takeover.rs` (AC-7 to AC-10); `crates/node/tests/server/push_read.rs` (AC-8); unit tests of the sink in `crates/node/src/commit_push.rs` (AC-5) and `NodeConfig` (AC-6).
 
 ## S3 request budget
 

@@ -21,7 +21,7 @@ Only this node's entries close; another node's stay until its pool evicts them. 
 
 ## Test plan
 
-Unit test in `open_indexes.rs`; `crates/node/tests/it/frozen_search.rs`; `crates/node/tests/pit_route.rs`.
+Unit test in `open_indexes.rs`; `crates/node/tests/it/frozen_search.rs`; `crates/node/tests/it/pit_route.rs`.
 
 ## S3 request budget
 

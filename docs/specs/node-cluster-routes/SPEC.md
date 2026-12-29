@@ -32,7 +32,7 @@ Not here: applying a settings write to this node's live settings (the refresh ti
 
 ## Tests
 
-`crates/node/tests/cluster_routes.rs` over the emulator and a real server socket, the health source a fake for the cases the store cannot produce.
+`crates/node/tests/it/cluster_routes.rs` over the emulator and a real server socket, the health source a fake for the cases the store cannot produce.
 
 ## S3 request budget
 

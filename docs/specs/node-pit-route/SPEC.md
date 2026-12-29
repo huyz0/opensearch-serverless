@@ -32,7 +32,7 @@ Not here: closing the frozen shards this node holds open for a view (there is no
 
 ## Tests
 
-`crates/node/tests/pit_route.rs` over the emulator and a real server socket.
+`crates/node/tests/it/pit_route.rs` over the emulator and a real server socket.
 
 ## S3 request budget
 

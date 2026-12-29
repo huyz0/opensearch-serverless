@@ -27,7 +27,7 @@ A second ceiling showed once the first was gone: with a bulk of its own for each
 
 ## Test plan
 
-`crates/node/tests/id_lanes.rs` (AC-1, AC-2); `crates/node/tests/server/boot_write_concurrency.rs` (AC-3, AC-4, AC-5): a booted node over a file store. AC-3 was seen failing before the change.
+`crates/node/tests/it/id_lanes.rs` (AC-1, AC-2); `crates/node/tests/server/boot_write_concurrency.rs` (AC-3, AC-4, AC-5): a booted node over a file store. AC-3 was seen failing before the change.
 
 ## S3 request budget
 

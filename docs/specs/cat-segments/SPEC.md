@@ -23,7 +23,7 @@ No switch: the old behaviour was a refusal.
 
 ## Test plan
 
-`crates/node/tests/cat_segments.rs` over the cluster route rig and the emulator, publishing manifests to the commit registers; the segment grouping's unit test in `crates/meta/src/commit_segments.rs`.
+`crates/node/tests/it/cat_segments.rs` over the cluster route rig and the emulator, publishing manifests to the commit registers; the segment grouping's unit test in `crates/meta/src/commit_segments.rs`.
 
 ## S3 request budget
 

@@ -22,7 +22,7 @@ Roadmap R13.4: the budget a tenant's cost is judged against, by tier, as in the 
 
 ## Test plan
 
-`crates/node/tests/tenants.rs` (AC-2 to AC-5), `crates/node/tests/server/index_route.rs` (AC-1), the config tests (AC-6), each seen failing with the behaviour removed.
+`crates/node/tests/it/tenants.rs` (AC-2 to AC-5), `crates/node/tests/server/index_route.rs` (AC-1), the config tests (AC-6), each seen failing with the behaviour removed.
 
 ## S3 request budget
 

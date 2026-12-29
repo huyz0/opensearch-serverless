@@ -13,7 +13,7 @@ Built in slices. Each slice is a PR with its own criteria below.
 3. **Release** (AC-12, AC-13). `POST /<index>/_serverless/release` on a route node runs ADR 0218 section 9's release order. The copy step belongs to the in-cluster migration work; this slice calls it.
 4. **Health** (AC-14, AC-28). One route node checks the stock cluster against this cluster and `_cluster/health` reports what it found: 4a shadowed names and old placeholders, 4b stuck releases, leftover fences and stale release marks. Decided by two reviews and a tie-break (`/mnt/project-files/stock-mode/unlisted-slice4-health-options.md`, "Decision").
 
-Not changed: with no upstream configured (the default), a serverless node is today's node, request for request (creates bump no stripe), and `crates/node/tests/serverless_no_stock_actions.rs`, the no-stock test run and `check-mode-branches` pass unedited. The stock member and its front (`crates/node/src/stock/rest/`) do not change. No stock crate is used: the relay (`crates/node/src/plugin_proxy/relay.rs`) is plain HTTP.
+Not changed: with no upstream configured (the default), a serverless node is today's node, request for request (creates bump no stripe), and `crates/node/tests/it/serverless_no_stock_actions.rs`, the no-stock test run and `check-mode-branches` pass unedited. The stock member and its front (`crates/node/src/stock/rest/`) do not change. No stock crate is used: the relay (`crates/node/src/plugin_proxy/relay.rs`) is plain HTTP.
 
 ## Decisions for slice 1
 

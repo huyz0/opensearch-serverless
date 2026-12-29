@@ -6,7 +6,7 @@ Parity plan R15. The strangler runs Rust nodes beside the Java serverless shell 
 
 ## Change
 
-A test, `crates/node/tests/mixed_fleet.rs`, ignored unless `RUSTFS_BIN`, `OSS_JAVA_CP` (the shell's production classpath) and `OSS_JAVA_BIN` are set. It starts RustFS, forks real Java shell nodes (`ServerlessBootstrap`) and boots Rust nodes through the suite rig, all on one bucket, and drives them over HTTP. A ledger records each document the moment a node acknowledged it.
+A test, `crates/node/tests/it/mixed_fleet.rs`, ignored unless `RUSTFS_BIN`, `OSS_JAVA_CP` (the shell's production classpath) and `OSS_JAVA_BIN` are set. It starts RustFS, forks real Java shell nodes (`ServerlessBootstrap`) and boots Rust nodes through the suite rig, all on one bucket, and drives them over HTTP. A ledger records each document the moment a node acknowledged it.
 
 ## Acceptance criteria
 

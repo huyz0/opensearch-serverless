@@ -2,7 +2,7 @@
 
 ## Z4: a booted zone that stops answering (2026-12-15, provisional)
 
-`crates/node/tests/zone_loss_frozen.rs`, `measure_a_stopped_zone_by_heartbeat_mode` (ignored; run with `--include-ignored`). There are nine nodes in zones a, b and c. Zone c is three `oss-node` processes stopped with SIGSTOP: their sockets stay open and every call to them waits out its timeout. The six survivors run in-process. The store is the S3 emulator with latency (divisor 4), and the lease lifetime is the default 60 s, renewed every 20 s. One hybrid shard is owned by p1 in zone c. Before the stop the test waits until every lease advertises the heartbeat, then one refresh period and two ping rounds. A write goes through survivor a1 every 200 ms after each answer. Times are milliseconds after the stop. One run each, on the sandbox: provisional.
+`crates/node/tests/it/zone_loss_frozen.rs`, `measure_a_stopped_zone_by_heartbeat_mode` (ignored; run with `--include-ignored`). There are nine nodes in zones a, b and c. Zone c is three `oss-node` processes stopped with SIGSTOP: their sockets stay open and every call to them waits out its timeout. The six survivors run in-process. The store is the S3 emulator with latency (divisor 4), and the lease lifetime is the default 60 s, renewed every 20 s. One hybrid shard is owned by p1 in zone c. Before the stop the test waits until every lease advertises the heartbeat, then one refresh period and two ping rounds. A write goes through survivor a1 every 200 ms after each answer. Times are milliseconds after the stop. One run each, on the sandbox: provisional.
 
 | heartbeat | zone verdict | owner would have stopped (expiry less margin) | lease read revoked | first write acknowledged | writes refused | zone slot |
 |---|---|---|---|---|---|---|
@@ -53,11 +53,11 @@ Findings:
 - About 0.66 MB a node an hour, of which 0.53 MB crosses zones, against the lease-heartbeat spec's limit of 10 MB. The earlier estimate was 0.54 MB an hour each way, with a third of it crossing zones. Since Z1, two of a node's three watchers are in other zones, so about four fifths of the bytes cross.
 - 0.53 MB a node an hour is about 0.39 GB a node a month. At an assumed $0.01 per GB in each direction between zones, that is under one cent a node a month.
 - The ping and verdict threads use about 0.02% of a core a node. The answering side runs on the shared transport threads. The process difference between the two windows is within noise: the idle fleet's other loops use about 0.9% of a core a node either way.
-- No suspect appeared in either window, so no probe or dead message was sent. A ping round makes no S3 request (`crates/node/tests/heartbeat_ping.rs`).
+- No suspect appeared in either window, so no probe or dead message was sent. A ping round makes no S3 request (`crates/node/tests/it/heartbeat_ping.rs`).
 
 ## Z10: repeated runs and one stopped host, with the lease witness (2026-12-15, provisional)
 
-`crates/node/tests/zone_loss_frozen.rs`, `measure_a_stopped_zone_by_heartbeat_mode` (three rounds of the three modes) and `measure_one_stopped_host_by_heartbeat_mode` (three rounds, only the owner stopped, its two zone-mates running). Same rig as Z4: nine nodes, 60 s leases. Since Z9 every verdict outside `anchor` waits for the lease to miss two renewals, and the stand-down sample is salted. Milliseconds after the stop, each cell the three runs.
+`crates/node/tests/it/zone_loss_frozen.rs`, `measure_a_stopped_zone_by_heartbeat_mode` (three rounds of the three modes) and `measure_one_stopped_host_by_heartbeat_mode` (three rounds, only the owner stopped, its two zone-mates running). Same rig as Z4: nine nodes, 60 s leases. Since Z9 every verdict outside `anchor` waits for the lease to miss two renewals, and the stand-down sample is salted. Milliseconds after the stop, each cell the three runs.
 
 | stopped | heartbeat | zone verdict | owner would have stopped | lease read revoked | first write acknowledged |
 |---|---|---|---|---|---|

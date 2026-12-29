@@ -42,7 +42,7 @@ Parity plan R8.2 and [ADR 0021](../../adr/0021-proactive-takeover-from-the-node-
 
 ## Test plan
 
-`crates/node/tests/proactive_takeover.rs` over the emulator with a fleet of nodes sharing a store and the metered store, extending `writer_takeover.rs`'s two-node set-up with a clock that makes the first node dead. Each seen failing first against a pass that does nothing. AC-4, AC-5, AC-9 with three nodes; AC-11 and AC-15 with the real janitor collector; AC-16 with a simulated fleet. Budget rows added to `docs/request-budgets.md` with the implementation.
+`crates/node/tests/it/proactive_takeover.rs` over the emulator with a fleet of nodes sharing a store and the metered store, extending `writer_takeover.rs`'s two-node set-up with a clock that makes the first node dead. Each seen failing first against a pass that does nothing. AC-4, AC-5, AC-9 with three nodes; AC-11 and AC-15 with the real janitor collector; AC-16 with a simulated fleet. Budget rows added to `docs/request-budgets.md` with the implementation.
 
 ## S3 request budget
 

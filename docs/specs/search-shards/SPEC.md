@@ -28,7 +28,7 @@ Two design reviews disagreed on which node a shard reports, and a tie-break revi
 
 ## Test plan
 
-`crates/node/tests/search_shards.rs` (AC-1 to AC-4), `crates/node/tests/server/boot_security_dls.rs` (AC-5).
+`crates/node/tests/it/search_shards.rs` (AC-1 to AC-4), `crates/node/tests/server/boot_security_dls.rs` (AC-5).
 
 ## S3 request budget
 

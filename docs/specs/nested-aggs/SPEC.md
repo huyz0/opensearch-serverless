@@ -42,7 +42,7 @@ Parity task R10.2 (aggregations), `nested` and `reverse_nested`; invariant I-13 
 - AC-9, AC-10: `crates/search/src/aggs/bucket/nested_under_terms_tests.rs`.
 - AC-11: the same file, over the reservation.
 - AC-12: `crates/compat/tests/node_cluster.rs`, `an_assembled_node_answers_every_nested_fixture_as_stock_opensearch_did`.
-- AC-8: `crates/node/tests/nested_aggs.rs` (a `Cluster` test, as `crates/node/tests/nested.rs`).
+- AC-8: `crates/node/tests/it/nested_aggs.rs` (a `Cluster` test, as `crates/node/tests/it/nested.rs`).
 
 ## S3 request budget
 

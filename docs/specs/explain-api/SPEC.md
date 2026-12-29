@@ -24,7 +24,7 @@ Stock compatibility for `GET|POST /{index}/_explain/{id}` (`client.explain`): ho
 
 ## Test plan
 
-`crates/node/tests/explain_api.rs` (AC-1 to AC-6), `crates/node/tests/server/boot_security_dls.rs` (AC-7).
+`crates/node/tests/it/explain_api.rs` (AC-1 to AC-6), `crates/node/tests/server/boot_security_dls.rs` (AC-7).
 
 ## S3 request budget
 

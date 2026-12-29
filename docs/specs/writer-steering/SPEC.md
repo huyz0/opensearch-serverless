@@ -22,7 +22,7 @@ R13.2: the shell's `writerFor` steering. [writer-hand-off](../writer-hand-off/SP
 
 ## Test plan
 
-`crates/node/tests/writer_hand_off.rs`, over a role on the emulator with hand-made leases.
+`crates/node/tests/it/writer_hand_off.rs`, over a role on the emulator with hand-made leases.
 
 ## S3 request budget
 

@@ -26,7 +26,7 @@ Checked against the owner's rule that wildcard index patterns stay refused and a
 
 ## Tests
 
-`crates/node/tests/resolve_index.rs` over a real server socket and the emulator, with the store metered.
+`crates/node/tests/it/resolve_index.rs` over a real server socket and the emulator, with the store metered.
 
 ## S3 request budget
 
