@@ -13,7 +13,9 @@ Milestone M4 of [ADR 0218](../../adr/0218-a-rust-node-joins-a-stock-cluster-thro
 - `rust_node.py`: `environment` takes extra node-local values (never replacing the bench's own), and `stock_shards_env` reads the opt-in's variable name from the node's `names.tsv`. `bench.py`'s `start_rust` passes such extra values through.
 - `datanode_selftest.py`, run by `selftest.py` (already in `scripts/tree-checks.sh`): offline checks of the above against `selftest.py`'s stub cluster.
 
-Not changed: any shipping code, setting, request or default. Nothing outside `scripts/stock-rig/bench/` and this spec.
+- Fix found by the bench: the transport server set no `TCP_NODELAY` on the channels it accepts (its client already did), so the last part-filled segment of an answer larger than one segment, or the next answer on the same channel, waited for the Java peer's delayed ACK, about 40 ms on Linux. Every search a Java coordinator sent to a Rust data node had a p99 of 45 to 70 ms whatever the query, and shard bulks queued behind the same waits. `crates/transport/src/server/inbound.rs` `tune` sets it on every accepted channel, with the write and handshake timeouts it already set.
+
+Not changed otherwise: any setting, request or default. Nothing outside `scripts/stock-rig/bench/`, the transport server's accepted-socket setup and this spec.
 
 ## Acceptance criteria
 
@@ -22,6 +24,7 @@ Not changed: any shipping code, setting, request or default. Nothing outside `sc
 - AC-3: the verdict uses medians (not means) of documents per second and p99; it does not hold for fewer documents per second, a higher p99, a differing answer, a failed query or a skipped Rust round; it is undecided without either side, without a Java reference, or with a Java round that failed a query or disagreed; paired wins count only rounds the Rust side won on both numbers; the table prints each side's spread (`selftest.py`, each seen to fail on a planted fault).
 - AC-4: the same seed and sizes give the same corpus and query fingerprints, and another size or query count gives others (`selftest.py`).
 - AC-5: the Rust member gets the stock-shards opt-in exactly when the node's `names.tsv` names `serverless.node.stock_shards`, and extra values never replace the bench's own (`selftest.py`); without it the Rust side is skipped naming the placement attribute; a Rust side that cannot start or whose index stays unassigned is printed with the reason, later Rust rounds do not wait again, and the Java side still runs (`selftest.py` and the live run); RustFS and the Rust member are stopped when the run ends (live run, checked with pgrep).
+- AC-8: an accepted transport channel has Nagle off and the server's write and handshake timeouts (`crates/transport/src/server/inbound_tests.rs`, seen to fail without the line).
 - AC-7: both sides pin the same translog durability and refresh interval, and each measured round reports its data node's peak resident memory (`selftest.py`; live run).
 - AC-6: once S1 to S6 are merged, the same command measures both sides end to end and `--check` passes; that run goes in VERIFIED.md and is M4 item 6's evidence.
 
@@ -30,6 +33,7 @@ Not changed: any shipping code, setting, request or default. Nothing outside `sc
 - AC-2 to AC-5: `scripts/stock-rig/bench/selftest.py`, offline, in `scripts/tree-checks.sh`.
 - AC-1, AC-5 live: by hand in the sandbox, output in VERIFIED.md.
 - AC-6: by hand once S6 merges, output in VERIFIED.md.
+- AC-8: `cargo test -p oss-transport --lib server::inbound`.
 
 ## S3 request budget
 
