@@ -34,20 +34,20 @@ use oss_stock_wire::recovery::{RecoveryResponse, StartRecoveryRequest};
 use oss_stock_wire::shard::ShardId;
 use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::exception::{ExceptionKind, RemoteException};
-use oss_transport::exception_fields::{CONNECT_TRANSPORT, SHARD_STATE};
 use oss_transport::node::DiscoveryNode;
 use oss_transport::stream::{Input, Output, TaskId};
 
 use super::super::committed::Committed;
+pub(crate) use super::recovery_after::{After, after};
 use super::shards::{lock, mapping_in};
 use super::slot::Slot;
 
 /// `indices.recovery.retry_delay_state_sync`'s default: the wait before a
 /// recovery the primary was not ready for is asked again.
-const RETRY_STATE: Duration = Duration::from_millis(500);
+pub(super) const RETRY_STATE: Duration = Duration::from_millis(500);
 /// `indices.recovery.retry_delay_network`'s default: the wait after a
 /// lost connection.
-const RETRY_NETWORK: Duration = Duration::from_secs(5);
+pub(super) const RETRY_NETWORK: Duration = Duration::from_secs(5);
 /// `indices.recovery.recovery_activity_timeout`'s default: how long an
 /// attempt may go with no request from the primary before it fails.
 const ACTIVITY: Duration = Duration::from_secs(30 * 60);
@@ -62,17 +62,6 @@ const ILLEGAL_STATE: i32 = 14;
 const MAX_START: usize = 16 << 20;
 /// How often a wait between attempts looks for a stop.
 const TICK: Duration = Duration::from_millis(100);
-
-/// `CancellableThreads.ExecutionCancelledException`'s registry id.
-const CANCELLED: i32 = 2;
-/// `IndexNotFoundException`'s.
-const INDEX_NOT_FOUND: i32 = 16;
-/// `ShardNotFoundException`'s.
-const SHARD_NOT_FOUND: i32 = 11;
-/// `RecoveryEngineException`'s, which wraps a recovery step's failure.
-const RECOVERY_ENGINE: i32 = 76;
-/// `DelayRecoveryException`'s.
-const DELAY_RECOVERY: i32 = 92;
 
 /// Where a copy's recovery is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +94,9 @@ pub(crate) struct Job {
     pub(crate) active_at: Instant,
     /// Where it is.
     pub(crate) outcome: Outcome,
+    /// Whether it recovers a primary's relocation target, the one kind
+    /// a source hands its primary context to.
+    pub(crate) primary_relocation: bool,
 }
 
 impl Job {
@@ -116,6 +108,7 @@ impl Job {
             answers: BTreeMap::new(),
             active_at: Instant::now(),
             outcome: Outcome::Running,
+            primary_relocation: false,
         }
     }
 
@@ -226,63 +219,6 @@ pub(crate) struct Recoveries {
     nonce: u64,
 }
 
-/// What to do after a failed attempt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum After {
-    /// Ask again after the wait.
-    Retry(Duration),
-    /// Let the copy go with no failure report.
-    Drop(String),
-    /// Fail the copy for the reason named.
-    Fail(String),
-}
-
-/// `RecoveryResponseHandler.onException`: whether a failed start request
-/// is asked again, and after how long.
-pub(crate) fn after(error: &CallError) -> After {
-    match error {
-        // A lost or refused connection; this client's own sockets busy.
-        CallError::Refused | CallError::Unreached | CallError::Io(_) | CallError::Busy => {
-            After::Retry(RETRY_NETWORK)
-        }
-        CallError::Remote(e) | CallError::Unauthorized(e) => remote(e),
-        // ALLOC: one reason a failed recovery.
-        other => After::Fail(format!("the recovery's start request failed: {other:?}")),
-    }
-}
-
-fn remote(e: &RemoteException) -> After {
-    let mut cause = e.root();
-    // A failed recovery step wraps its cause, sometimes twice.
-    for _ in 0..2 {
-        if cause.kind == Some(ExceptionKind::OpenSearch(RECOVERY_ENGINE))
-            && let Some(inner) = cause.cause.as_deref()
-        {
-            cause = inner.root();
-        }
-    }
-    let message = cause.message.as_deref().unwrap_or("");
-    match cause.kind {
-        Some(ExceptionKind::OpenSearch(CANCELLED)) => {
-            // ALLOC: one reason a dropped recovery.
-            After::Drop(format!("source has canceled the recovery: {message}"))
-        }
-        Some(ExceptionKind::OpenSearch(id))
-            if SHARD_STATE.contains(&id)
-                || id == INDEX_NOT_FOUND
-                || id == SHARD_NOT_FOUND
-                || id == DELAY_RECOVERY =>
-        {
-            After::Retry(RETRY_STATE)
-        }
-        Some(ExceptionKind::OpenSearch(id)) if CONNECT_TRANSPORT.contains(&id) => {
-            After::Retry(RETRY_NETWORK)
-        }
-        // ALLOC: one reason a failed recovery.
-        _ => After::Fail(format!("the primary failed the recovery: {message}")),
-    }
-}
-
 /// The copy a recovery is for.
 #[derive(Debug, Clone)]
 pub(crate) struct Recovering {
@@ -292,6 +228,9 @@ pub(crate) struct Recovering {
     pub(crate) allocation_id: String,
     /// The shard's primary term.
     pub(crate) primary_term: i64,
+    /// A primary's relocation target: its source hands it the primary
+    /// context once the copy is finalized (`isPrimaryRelocation`).
+    pub(crate) primary_relocation: bool,
 }
 
 impl Recoveries {
@@ -325,10 +264,16 @@ impl Recoveries {
             .and_then(|t| t.shards.get(&copy.shard.id))
             .is_some_and(|table| {
                 table.shards.iter().any(|c| {
-                    c.state == state::INITIALIZING
-                        && c.current_node_id.as_deref() == Some(self.local.as_str())
-                        && c.allocation_id.as_ref().map(|a| a.id.as_str())
-                            == Some(copy.allocation_id.as_str())
+                    let id = c.allocation_id.as_ref();
+                    let here = Some(self.local.as_str());
+                    // A relocation's target is listed only on its source.
+                    (c.state == state::INITIALIZING
+                        && c.current_node_id.as_deref() == here
+                        && id.map(|a| a.id.as_str()) == Some(copy.allocation_id.as_str()))
+                        || (c.state == state::RELOCATING
+                            && c.relocating_node_id.as_deref() == here
+                            && id.and_then(|a| a.relocation_id.as_deref())
+                                == Some(copy.allocation_id.as_str()))
                 })
             })
     }
@@ -466,7 +411,9 @@ impl Recoveries {
             let start = held
                 .begin_recovery(mapping, (copy.primary_term, &files), true)
                 .map_err(After::Fail)?;
-            held.job = Some(Job::new(recovery_id));
+            let mut job = Job::new(recovery_id);
+            job.primary_relocation = copy.primary_relocation;
+            held.job = Some(job);
             start
         };
         let request = StartRecoveryRequest {
@@ -480,7 +427,7 @@ impl Recoveries {
             source_node: source.clone(),
             target_node: target,
             metadata: start.metadata,
-            primary_relocation: false,
+            primary_relocation: copy.primary_relocation,
             starting_seq_no: start.starting_seq_no,
         };
         let give_up = || Self::inactive(slot) || !self.still_assigned(copy);
@@ -492,6 +439,18 @@ impl Recoveries {
                     ACTIVITY.as_secs() / 60
                 )),
                 e => after(&e),
+            })
+            .map_err(|after| {
+                // A target the source may have handed its context to fails
+                // with it rather than recover again (Java fails both).
+                if lock(slot).group.is_some() {
+                    // ALLOC: one reason a failed recovery.
+                    After::Fail(
+                        "the recovery failed after the primary context was handed off".to_owned(),
+                    )
+                } else {
+                    after
+                }
             })?;
         lock(slot).finish_recovery().map_err(After::Fail)
     }

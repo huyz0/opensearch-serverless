@@ -300,13 +300,25 @@ fn an_active_copy_not_held_is_failed_without_opening_it() {
     assert!(entry.failure.is_none());
 }
 
-#[test]
-fn a_relocation_onto_the_member_is_failed_by_name() {
-    let (plane, engine, reporter) = plane();
+/// A primary on `java-1` relocating to this member as `t0`.
+fn relocating_here() -> ShardRouting {
     let mut source = routing("java-1", true, state::RELOCATING, "s0");
     source.relocating_node_id = Some("rust-1".to_owned());
     source.allocation_id.as_mut().unwrap().relocation_id = Some("t0".to_owned());
-    plane.apply(&with_copies(test_state(20, "rust-1", &[]), vec![source]));
+    source
+}
+
+#[test]
+fn a_hybrid_relocation_onto_the_member_is_failed_by_name() {
+    let (plane, engine, reporter) = plane();
+    let mut state = with_copies(test_state(20, "rust-1", &[]), vec![relocating_here()]);
+    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    metadata.settings.0.insert(
+        "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
+        oss_stock_cluster_state::SettingValue::String("true".to_owned()),
+    );
+    state.metadata.indices.insert(INDEX.to_owned(), metadata);
+    plane.apply(&state);
     assert!(calls(&engine).is_empty());
     let entry = failed(&reporter.take()[0].2);
     assert_eq!(entry.allocation_id, "t0");
@@ -314,6 +326,14 @@ fn a_relocation_onto_the_member_is_failed_by_name() {
         entry.failure.unwrap().exception.message.as_deref(),
         Some(RELOCATION)
     );
+}
+
+#[test]
+fn a_stock_relocation_onto_the_member_opens_its_target() {
+    let (plane, engine, _) = plane();
+    let state = with_copies(test_state(20, "rust-1", &[]), vec![relocating_here()]);
+    plane.apply(&state);
+    assert!(calls(&engine).iter().any(|c| c.contains("t0")));
 }
 
 #[test]

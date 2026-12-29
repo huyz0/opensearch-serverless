@@ -14,7 +14,7 @@
 
 - AC-6: `an_assigned_primary_is_opened_and_reported_started_with_each_new_state` passes over the recorded single-node 3.10.0 state holding the logs index, decoding each report the recording manager received.
 - AC-7: `a_refused_open_is_failed_with_term_zero_and_resent_until_the_table_drops_it` and `no_bucket_fails_every_copy_by_name` pass; the first was seen red with the copy's own term in the failure report.
-- AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it` and `a_relocation_onto_the_member_is_failed_by_name` pass.
+- AC-8: `an_unsent_report_is_owed_until_sent`, `with_no_manager_nothing_is_reported_until_one_is_elected`, `a_replica_is_promoted_a_demoted_primary_failed_and_a_moved_copy_closed`, `an_active_copy_not_held_is_failed_without_opening_it` and `a_hybrid_relocation_onto_the_member_is_failed_by_name` pass.
 - AC-9: `peer_recovery_is_refused_by_name`, `the_thread_acts_only_on_its_leaders_states_retries_and_closes_at_stop`, `a_newer_state_wakes_a_waiter`, `following_and_closing_are_changes` and `an_empty_slot_waits_to_its_deadline` pass.
 - AC-10: `scripts/tree-checks.sh` passes; `cargo clippy -p oss-node --all-features --all-targets -- -D warnings` is clean.
 

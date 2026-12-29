@@ -6,12 +6,27 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_stock_wire::shard::{Index, ShardId};
 
+use oss_doc::mapping::Mapping;
+
 use super::super::data_plane::{Assigned, Engine, Prepared, deleted};
 use super::recovery::{Job, Outcome as Recovered, Recovering};
-use super::shards::{Key, NOT_RECOVERED, PEER, StockShards, key, lock};
+use super::shards::{Key, NOT_RECOVERED, PEER, ShardGate, StockShards, key, lock};
 use super::slot::Slot;
 
+/// Why a primary's relocation target recovered with no primary context
+/// handed to it is not opened.
+const NOT_HANDED_OFF: &str = "the relocation source did not hand off its primary context";
+
 impl StockShards {
+    /// The gate a primary of `shard` holds a write's new fields at until
+    /// the cluster's mapping has them.
+    pub(super) fn growth_gate(&self, shard: &ShardId) -> ShardGate {
+        let gate = Arc::clone(&self.gate);
+        // ALLOC: the index's name and uuid, once a primary opened.
+        let (name, uuid) = (shard.index.name.clone(), shard.index.uuid.clone());
+        Arc::new(move |addition: &Mapping| gate.held(&name, &uuid, addition))
+    }
+
     /// Forgets `shard`'s copy if it is still `slot`.
     pub(super) fn forget_if(&self, shard: &ShardId, slot: &Arc<Mutex<Slot>>) {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
@@ -43,6 +58,7 @@ impl StockShards {
             // ALLOC: as above.
             allocation_id: assigned.copy.allocation_id.clone(),
             primary_term: assigned.copy.primary_term,
+            primary_relocation: assigned.copy.primary && assigned.relocation_target,
         };
         match self.recoveries.spawn(copy, Arc::clone(&slot)) {
             Ok(()) => Prepared::Pending,
@@ -54,7 +70,8 @@ impl StockShards {
         }
     }
 
-    /// Opens the replica `assigned` its recovery filled.
+    /// Opens the replica `assigned` its recovery filled, or a primary's
+    /// relocation target, which must have been handed the primary context.
     pub(super) fn open_replica(&self, assigned: &Assigned) -> Result<(), String> {
         let shard = &assigned.shard;
         let slot = self.slot(shard).ok_or_else(|| NOT_RECOVERED.to_owned())?;
@@ -66,6 +83,15 @@ impl StockShards {
             );
             if held.allocation_id != assigned.copy.allocation_id || !done || !held.is_open() {
                 return Err(NOT_RECOVERED.to_owned());
+            }
+            if assigned.copy.primary {
+                if held.group.is_none() {
+                    return Err(NOT_HANDED_OFF.to_owned());
+                }
+                // The relocated primary grows its mapping only as the
+                // cluster's does, as any primary opened here.
+                let gate = self.growth_gate(shard);
+                held.with(|engine| engine.set_growth_gate(gate));
             }
             held.job = None;
         }
@@ -83,7 +109,7 @@ impl StockShards {
     /// Never waits on a copy's lock: a copy busy with its recovery is
     /// pending.
     pub(super) fn prepare_replica(&self, assigned: &Assigned) -> Prepared {
-        if assigned.copy.primary
+        if (assigned.copy.primary && !assigned.relocation_target)
             || assigned.closed
             || !assigned.initializing
             || assigned.recovery != PEER
@@ -165,6 +191,7 @@ impl StockShards {
                 // ALLOC: as above.
                 allocation_id: copy.allocation_id.clone(),
                 primary_term: 0,
+                primary_relocation: false,
             };
             if self.recoveries.assigned(&state, &recovering) {
                 continue;

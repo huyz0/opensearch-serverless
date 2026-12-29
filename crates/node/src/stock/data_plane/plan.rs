@@ -23,6 +23,7 @@ use oss_stock_cluster_state::routing::recovery::RecoverySource;
 use oss_stock_cluster_state::routing::shard::{ShardRouting, state};
 use oss_stock_wire::shard::{Index, ShardId};
 
+use super::super::placement::is_marked;
 use super::super::shard_actions::Copy;
 use super::deleted;
 
@@ -198,8 +199,15 @@ impl Ledger {
             let Some(held) = self.find_mut(&a.shard).filter(|h| {
                 h.assigned.copy.allocation_id == allocation && h.assigned.closed == a.closed
             }) else {
+                let stock = state
+                    .metadata
+                    .indices
+                    .get(&a.shard.index.name)
+                    .is_some_and(|index| !is_marked(&index.settings));
                 steps.push(match (a.initializing, a.relocation_target) {
                     (true, false) => Step::Open(a),
+                    // A stock copy relocates by peer recovery.
+                    (true, true) if stock => Step::Open(a),
                     // ALLOC: the reason, a relocation refused.
                     (true, true) => {
                         Step::Fail(a, Failure::new(OPEN_FAILED, Some(RELOCATION.to_owned())))

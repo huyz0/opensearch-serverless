@@ -171,6 +171,7 @@ impl Slot {
             return Err("the copy was let go".to_owned());
         }
         self.cell = None;
+        self.group = None;
         let (index, translog) = paths(&self.dir);
         for path in [&index, &translog] {
             std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -283,11 +284,15 @@ impl Slot {
     }
 
     /// Runs `f` over an open primary's engine and replication group; `None`
-    /// for a replica, or once the copy is shut.
+    /// for a replica, a relocation target not yet opened by the data plane,
+    /// or once the copy is shut.
     pub(super) fn with_primary<T>(
         &mut self,
         f: impl FnOnce(&mut LocalShard<'_>, &mut super::primary_group::Group) -> T,
     ) -> Option<T> {
+        if self.job.is_some() {
+            return None;
+        }
         let group = self.group.as_mut()?;
         self.cell.as_mut().and_then(|cell| {
             cell.with_dependent_mut(|_, held| match held {

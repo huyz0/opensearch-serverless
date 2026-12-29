@@ -1769,10 +1769,13 @@ src/plugin_proxy/divert/watch/java_fences.rs	new		the stock cluster's release fe
 src/plugin_proxy/divert/watch/java_fences_tests.rs	new		tests of reading the stock cluster's release fences; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/releases.rs	new		the health check's stuck releases, leftover fences and stale release marks, reading only the records they name; the Java shell has no stock cluster beside it
 src/plugin_proxy/divert/watch/releases_tests.rs	new		tests of the health check's release findings; the Java shell has no stock cluster beside it
+src/stock/stock_shards/handoff.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoveryTarget.java@b9f09249	a primary's relocation target held here taking its source's primary context
 src/stock/stock_shards/mod.rs	new		the member's stock shard engine, set beside the serverless engines when it holds stock shards
 src/stock/stock_shards/recovery.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	a replica's start request to its primary, its retries and the hand-over of the recovered engine
+src/stock/stock_shards/recovery_after.rs	port	server/src/main/java/org/opensearch/indices/recovery/PeerRecoveryTargetService.java@b9f09249	how a failed stock recovery attempt ends: asked again, let go, or failed
 src/stock/stock_shards/recovery_support.rs	new		a primary in memory that drives a replica's recovery through the target handlers, for the recovery tests
 src/stock/stock_shards/recovery_tests.rs	new		tests of a stock replica's recovery driven by oss-stock-engine's recovery source through the target handlers
+src/stock/stock_shards/relocation_tests.rs	new		tests of a primary relocating onto this member
 src/stock/stock_shards/replica_follow_tests.rs	new		tests of a stock replica following a primary promoted elsewhere
 src/stock/stock_shards/replica_permit.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	the replica operation permit (allocation id, primary term, global checkpoint) every replica phase on a stock replica held here takes
 src/stock/stock_shards/replica_syncs.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	the replica phase of the global checkpoint and retention lease syncs on a stock replica held here

@@ -11,8 +11,8 @@
 //! that attempt on the primary. A request the primary sends again after a
 //! fault, with a request number already answered, gets its first answer,
 //! a failure included, without being applied twice
-//! (`RecoveryRequestTracker`). A relocating primary's context
-//! is refused by name: a primary does not relocate onto this member yet.
+//! (`RecoveryRequestTracker`). A relocating primary's context is taken
+//! by `handoff`.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -24,8 +24,7 @@ use oss_stock_engine::translog::{
 };
 use oss_stock_wire::gateway::store::StoreFileMetadata;
 use oss_stock_wire::recovery::actions::{
-    CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, HANDOFF_PRIMARY_CONTEXT, PREPARE_TRANSLOG,
-    TRANSLOG_OPS,
+    CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, PREPARE_TRANSLOG, TRANSLOG_OPS,
 };
 use oss_stock_wire::recovery::{
     CleanFilesRequest, FileChunkRequest, FilesInfoRequest, FinalizeRecoveryRequest,
@@ -40,10 +39,6 @@ use oss_transport::stream::{Input, Output};
 
 use super::super::shard_actions::refuse;
 use super::shards::{StockShards, lock};
-
-/// Why a relocating primary's context is refused here.
-pub(crate) const HANDOFF_LATER: &str =
-    "a stock primary does not relocate onto a Rust node yet: its context is refused";
 
 /// One decoded request: its recovery, shard, number, and what it asks.
 struct Asked {
@@ -87,17 +82,7 @@ pub(crate) fn add(handlers: &mut Handlers, shards: &Arc<StockShards>) {
             }),
         );
     }
-    handlers.insert(HANDOFF_PRIMARY_CONTEXT.to_owned(), Arc::new(Handoff));
-}
-
-/// Refuses a relocating primary's context.
-struct Handoff;
-
-impl Handler for Handoff {
-    fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
-        // ALLOC: one message a refused request.
-        Err(refuse::illegal_state(HANDOFF_LATER.to_owned()))
-    }
+    super::handoff::add(handlers, shards);
 }
 
 fn malformed(e: oss_stock_wire::Error) -> RemoteException {
