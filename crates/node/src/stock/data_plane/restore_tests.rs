@@ -79,7 +79,9 @@ fn restoring_state_of(id: &str, recovery: RecoverySource, repo: Repository) -> C
     let mut shard = index.shards.get(&0).unwrap().clone();
     shard.shards[0].recovery_source = Some(recovery);
     index.shards.insert(0, shard);
-    s.routing_table.indices.insert(INDEX.to_owned(), index);
+    s.routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     s.metadata.customs.insert(
         "repositories".to_owned(),
         Box::new(Repositories {
@@ -302,7 +304,7 @@ fn a_snapshot_into_an_ebs_or_unreadably_marked_index_fails_by_name_and_lands_not
             format!("index.routing.allocation.require.{key}"),
             SettingValue::String("true".to_owned()),
         );
-        s.metadata.indices.insert(INDEX.to_owned(), index);
+        s.metadata.indices.insert_shared(INDEX.to_owned(), index);
         match settle(&w.engine, &s, &assigned(&s)) {
             Prepared::Failed(why) => assert!(why.contains(word), "{why}"),
             other => panic!("{key}: {other:?}"),
@@ -351,7 +353,7 @@ fn the_placement_guard_readies_only_copies_of_marked_indices() {
         "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
         SettingValue::String("true".to_owned()),
     );
-    s.metadata.indices.insert(INDEX.to_owned(), index);
+    s.metadata.indices.insert_shared(INDEX.to_owned(), index);
     assert_eq!(
         engine.prepare(&s, &a),
         Prepared::Pending,

@@ -417,7 +417,10 @@ pub(super) fn state_with(replica: Option<&str>) -> ClusterState {
         .shards
         .push(routing(&manager, true, state::STARTED, "p0"));
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 

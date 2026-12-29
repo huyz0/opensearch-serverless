@@ -144,12 +144,18 @@ pub(super) fn cluster(version: i64, replica: bool) -> ClusterState {
             .push(routing(REPLICA_NODE, false, state::INITIALIZING, "r1"));
     }
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let mut metadata =
         std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let in_sync = Set::from_vec(vec!["a0".to_owned()]);
     metadata.in_sync_allocation_ids.insert(0, in_sync);
-    state.metadata.indices.insert(INDEX.to_owned(), metadata);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     state
 }
 
@@ -367,7 +373,10 @@ fn a_start_for_a_shard_not_held_here_is_a_shard_not_found() {
         "index.routing.allocation.require.oss_storage_hybrid".into(),
         oss_stock_cluster_state::SettingValue::String("true".into()),
     );
-    marked.metadata.indices.insert(INDEX.to_owned(), metadata);
+    marked
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     pair.primary_state.applied(Arc::new(marked));
     let refused = call(
         &pair.primary_handlers,

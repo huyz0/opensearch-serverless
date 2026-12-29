@@ -52,14 +52,20 @@ fn lead_state(replica: Option<ShardRouting>, in_sync: &[&str]) -> ClusterState {
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards.extend(replica);
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let mut metadata =
         std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = in_sync.iter().map(|&id| id.to_owned()).collect();
     metadata
         .in_sync_allocation_ids
         .insert(0, Set::from_vec(ids));
-    state.metadata.indices.insert(INDEX.to_owned(), metadata);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     state
 }
 
@@ -379,14 +385,20 @@ fn every_failed_copy_is_reported_before_the_bulk_is_refused() {
         .shards
         .push(routing("rust-3", false, state::STARTED, "r2"));
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let mut metadata =
         std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = ["a0", "r1", "r2"].map(str::to_owned).to_vec();
     metadata
         .in_sync_allocation_ids
         .insert(0, Set::from_vec(ids));
-    state.metadata.indices.insert(INDEX.to_owned(), metadata);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     let (_, handlers) = leader(&root, state, &network);
 
     assert!(bulk(&handlers, &["d0"]).is_err());

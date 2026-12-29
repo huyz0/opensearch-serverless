@@ -79,7 +79,7 @@ pub(super) fn hybrid_on(local: &str) -> ClusterState {
     );
     index.version += 1;
     index.settings_version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.indices.insert_shared(INDEX.into(), index);
     state.metadata.version += 1;
     state
 }
@@ -335,7 +335,7 @@ fn every_copy_sees_each_refresh_not_only_the_first() {
         "index.refresh_interval".into(),
         SettingValue::String("1ms".into()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.indices.insert_shared(INDEX.into(), index);
     let one = member(&store, "member-1");
     let two = member(&store, "member-2");
     one.writers.open(&state, &copy(&state, true)).unwrap();
@@ -437,7 +437,7 @@ fn refreshing(mut state: ClusterState, every: &str) -> ClusterState {
     );
     index.version += 1;
     index.settings_version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.indices.insert_shared(INDEX.into(), index);
     state.metadata.version += 1;
     state
 }

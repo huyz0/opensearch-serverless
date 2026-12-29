@@ -117,7 +117,7 @@ fn with_vectors(marked: bool) -> (Arc<Committed>, String) {
         );
     }
     let uuid = index.settings.get("index.uuid").unwrap().to_string();
-    state.metadata.indices.insert("logs".into(), index);
+    state.metadata.indices.insert_shared("logs".into(), index);
     let committed = Arc::new(Committed::default());
     committed.applied(Arc::new(state));
     (committed, uuid)

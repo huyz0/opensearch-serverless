@@ -51,7 +51,10 @@ fn closed(state: &ClusterState) -> ClusterState {
     let mut state = blocked(state, "closed");
     let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.state = 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -379,7 +382,7 @@ fn a_copy_held_open_is_closed_and_opened_again_when_its_index_closes_and_opens()
         let mut s = open(version);
         let mut index = std::sync::Arc::unwrap_or_clone(s.metadata.indices.remove(INDEX).unwrap());
         index.state = 1;
-        s.metadata.indices.insert(INDEX.to_owned(), index);
+        s.metadata.indices.insert_shared(INDEX.to_owned(), index);
         s
     };
     let mut ledger = Ledger::default();

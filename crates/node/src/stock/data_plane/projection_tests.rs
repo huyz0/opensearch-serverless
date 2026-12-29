@@ -56,7 +56,10 @@ fn set(state: &mut ClusterState, key: &str, value: &str) {
         .insert(key.to_owned(), SettingValue::String(value.to_owned()));
     index.version += 1;
     index.settings_version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state.metadata.version += 1;
     state.version += 1;
 }
@@ -157,7 +160,10 @@ fn a_generation_moves_only_with_the_descriptor_and_is_never_reused() {
         "index.uuid".to_owned(),
         SettingValue::String("new-uuid".to_owned()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), again);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), again);
     state.metadata.version += 1;
     projection.apply(&views(&catalog, &state));
     let (third, bytes) = read(&projection).unwrap();
@@ -299,7 +305,10 @@ fn routed(shards: i32, routing: i32) -> ClusterState {
         index.primary_terms.insert(shard, 1);
     }
     index.routing_num_shards = routing;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -338,14 +347,20 @@ fn a_closed_index_is_served_closed_and_reopened_open() {
     let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.state = 1;
     index.version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state.metadata.version += 1;
     projection.apply(&views(&catalog, &state));
     assert_eq!(settings_of(&projection)[CLOSED_KEY], "true");
     let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.state = 0;
     index.version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state.metadata.version += 1;
     projection.apply(&views(&catalog, &state));
     assert!(settings_of(&projection).get(CLOSED_KEY).is_none());

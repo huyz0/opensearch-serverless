@@ -39,7 +39,10 @@ fn relocating(version: i64) -> ClusterState {
     copy.allocation_id.as_mut().unwrap().relocation_id = Some("t1".to_owned());
     copy.expected_shard_size = Some(0);
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -234,7 +237,10 @@ fn retargeted(version: i64, target: &str) -> ClusterState {
         .unwrap()
         .relocation_id = Some(target.to_owned());
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 

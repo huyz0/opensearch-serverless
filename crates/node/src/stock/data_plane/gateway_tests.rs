@@ -56,7 +56,10 @@ fn marked(in_sync: &[&str]) -> ClusterState {
         0,
         Set::from_vec(in_sync.iter().map(|id| (*id).to_owned()).collect()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -192,7 +195,7 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
     unassigned
         .routing_table
         .indices
-        .insert(INDEX.to_owned(), table);
+        .insert_shared(INDEX.to_owned(), table);
     let answer = started(
         &handlers(Some(unassigned), Some(false)),
         std::slice::from_ref(&s0),
@@ -219,7 +222,10 @@ fn a_member_answers_each_mode_it_serves() {
         Storage::Ebs.marker().to_owned(),
         SettingValue::String("true".into()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let s0 = shard(&state, 0);
     for modes in ["ebs", "hybrid,ebs"] {
         let answer = started(
@@ -264,7 +270,10 @@ fn what_the_member_cannot_open_is_answered_as_held_nowhere() {
     let mut stock = state;
     let mut index = std::sync::Arc::unwrap_or_clone(stock.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(Storage::Hybrid.marker());
-    stock.metadata.indices.insert(INDEX.to_owned(), index);
+    stock
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let answer = started(
         &handlers(Some(stock), Some(true)),
         std::slice::from_ref(&s0),

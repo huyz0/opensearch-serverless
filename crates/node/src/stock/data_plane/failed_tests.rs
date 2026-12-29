@@ -18,7 +18,10 @@ fn with_restore_of(mut state: ClusterState, name: &str) -> ClusterState {
     );
     index.index.name = name.to_owned();
     index.index.uuid = format!("{name}-uuid");
-    state.routing_table.indices.insert(name.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(name.to_owned(), index);
     state
 }
 

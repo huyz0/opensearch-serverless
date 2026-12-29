@@ -121,14 +121,20 @@ fn promoted_state(committed: &Committed) -> (ClusterState, Assigned) {
         .shards
         .push(routing(REPLICA_NODE, false, state::STARTED, "r2"));
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let mut metadata =
         std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = vec!["r1".to_owned(), "r2".to_owned()];
     metadata
         .in_sync_allocation_ids
         .insert(0, Set::from_vec(ids));
-    state.metadata.indices.insert(INDEX.to_owned(), metadata);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     committed.applied(Arc::new(state.clone()));
     let copy = Assigned {
         copy: Copy {

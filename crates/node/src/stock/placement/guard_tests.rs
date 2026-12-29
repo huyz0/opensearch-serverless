@@ -38,7 +38,7 @@ fn with_first_index(settings: &[(&str, &str)]) -> (ClusterState, String, String)
             .insert((*key).to_owned(), SettingValue::String((*value).to_owned()));
     }
     let uuid = index.settings.get("index.uuid").unwrap().to_owned();
-    state.metadata.indices.insert(name.clone(), index);
+    state.metadata.indices.insert_shared(name.clone(), index);
     (state, name, uuid)
 }
 

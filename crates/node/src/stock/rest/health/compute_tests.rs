@@ -105,7 +105,10 @@ fn search_only_logs() -> oss_stock_cluster_state::ClusterState {
         SEARCH_ONLY.to_owned(),
         oss_stock_cluster_state::SettingValue::String("true".to_owned()),
     );
-    state.metadata.indices.insert("logs".to_owned(), logs);
+    state
+        .metadata
+        .indices
+        .insert_shared("logs".to_owned(), logs);
     let mut routing =
         std::sync::Arc::unwrap_or_clone(state.routing_table.indices.remove("logs").unwrap());
     let ids: Vec<i32> = routing.shards.keys().copied().collect();
@@ -119,7 +122,7 @@ fn search_only_logs() -> oss_stock_cluster_state::ClusterState {
     state
         .routing_table
         .indices
-        .insert("logs".to_owned(), routing);
+        .insert_shared("logs".to_owned(), routing);
     state
 }
 
@@ -146,7 +149,7 @@ fn a_search_only_shard_without_a_primary_is_green_at_the_indices_level_only() {
     state
         .routing_table
         .indices
-        .insert("logs".to_owned(), routing);
+        .insert_shared("logs".to_owned(), routing);
     let status = |level| health(&state, &all(&state), level).status;
     // `ClusterStateHealth` judges search-only indices shard by shard at
     // the cluster level; `ClusterIndexHealth`'s indices-level path calls a

@@ -49,7 +49,10 @@ pub(in super::super) fn state(mapping: &str, settings: &[(&str, &str)]) -> Clust
             .0
             .insert((*key).into(), SettingValue::String((*value).into()));
     }
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -387,7 +390,10 @@ fn the_view_is_kept_until_a_refresh_or_a_metadata_change() {
     );
     let mut index = std::sync::Arc::unwrap_or_clone(moved.metadata.indices.remove(INDEX).unwrap());
     index.mapping_version += 1;
-    moved.metadata.indices.insert(INDEX.to_owned(), index);
+    moved
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     member.committed.applied(Arc::new(moved));
     let remapped = view(&slot);
     assert!(!Arc::ptr_eq(&refreshed, &remapped));
@@ -399,7 +405,7 @@ fn the_view_is_kept_until_a_refresh_or_a_metadata_change() {
     );
     let mut index = std::sync::Arc::unwrap_or_clone(set.metadata.indices.remove(INDEX).unwrap());
     index.settings_version += 1;
-    set.metadata.indices.insert(INDEX.to_owned(), index);
+    set.metadata.indices.insert_shared(INDEX.to_owned(), index);
     member.committed.applied(Arc::new(set));
     let reset = view(&slot);
     assert!(!Arc::ptr_eq(&remapped, &reset));
@@ -428,7 +434,10 @@ fn a_copy_not_held_or_not_in_the_state_is_not_found() {
         .settings
         .0
         .insert(UUID.into(), SettingValue::String("another-uuid".into()));
-    again.metadata.indices.insert(INDEX.to_owned(), index);
+    again
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     member.committed.applied(Arc::new(again));
     let other_uuid = member.stock.view(&member.shard).unwrap_err();
     assert!(

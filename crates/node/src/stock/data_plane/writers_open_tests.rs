@@ -30,7 +30,10 @@ fn an_ebs_copy_with_rust_nodes_in_fewer_than_three_zones_fails_saying_so() {
         Storage::Ebs.marker().to_owned(),
         SettingValue::String("true".into()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let one = member(&store, "member-1");
     let requests = store.meter().total();
     let refused = one.writers.open(&state, &copy(&state, true)).unwrap_err();

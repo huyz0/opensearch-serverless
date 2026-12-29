@@ -189,7 +189,10 @@ fn ebs_on(members: &[&str]) -> ClusterState {
     );
     index.version += 1;
     index.settings_version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state.metadata.version += 1;
     state
 }

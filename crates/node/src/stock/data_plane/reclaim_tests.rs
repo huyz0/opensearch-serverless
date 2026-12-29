@@ -49,7 +49,10 @@ pub(super) fn hybrid() -> ClusterState {
             .0
             .insert(key.to_owned(), SettingValue::String(value.into()));
     }
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 

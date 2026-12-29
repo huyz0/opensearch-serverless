@@ -105,7 +105,7 @@ fn marked(state: &ClusterState, value: SettingValue) -> (ClusterState, String) {
     let mut meta = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     let uuid = meta.settings.get("index.uuid").unwrap().to_owned();
     meta.settings.0.insert(RELEASE_MARK.to_owned(), value);
-    state.metadata.indices.insert(INDEX.to_owned(), meta);
+    state.metadata.indices.insert_shared(INDEX.to_owned(), meta);
     (state, uuid)
 }
 

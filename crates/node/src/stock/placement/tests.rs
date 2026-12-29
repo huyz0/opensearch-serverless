@@ -51,7 +51,7 @@ fn first_index(state: &mut ClusterState, settings: &[(&str, &str)]) -> String {
     for (key, value) in settings {
         put(&mut index.settings, key, string(value));
     }
-    state.metadata.indices.insert(name.clone(), index);
+    state.metadata.indices.insert_shared(name.clone(), index);
     name
 }
 
@@ -265,7 +265,7 @@ fn an_exclude_counts_only_when_true_in_either_form() {
         key,
         SettingValue::List(vec!["true".to_owned()]),
     );
-    state.metadata.indices.insert(name, index);
+    state.metadata.indices.insert_shared(name, index);
     p.check_join(&state).unwrap();
 }
 

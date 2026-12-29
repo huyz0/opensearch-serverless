@@ -98,7 +98,10 @@ pub(crate) fn test_state(version: i64, local: &str, placed: &[Placed<'_>]) -> Cl
             },
         );
     }
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     // The recording ends with `index.blocks.write` on `logs` (block 8):
     // lifted, as the tests write to it, and a member refuses writes under
     // it.

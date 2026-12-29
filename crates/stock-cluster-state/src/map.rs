@@ -9,6 +9,7 @@
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::sync::Arc;
 
 /// Entries in wire order, indexed by key; equality ignores order.
 #[derive(Debug, Clone)]
@@ -42,11 +43,8 @@ impl<K: Hash + Eq + Clone, V> Map<K, V> {
         self.entries.get(at).map(|(_, v)| v)
     }
 
-    /// Sets `key` to `value`, in place when present, else at the end. A
-    /// value converts on the way in, so a plain value goes into a map of
-    /// shared (`Arc`) values.
-    pub fn insert(&mut self, key: K, value: impl Into<V>) {
-        let value = value.into();
+    /// Sets `key` to `value`, in place when present, else at the end.
+    pub fn insert(&mut self, key: K, value: V) {
         if let Some(slot) = self
             .index
             .get(&key)
@@ -103,6 +101,26 @@ impl<K: Hash + Eq + Clone, V> Map<K, V> {
     /// Whether there are none.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+impl<K: Hash + Eq + Clone, V> Map<K, Arc<V>> {
+    /// Sets `key` to a new shared `value` (an index's metadata or routing,
+    /// which states share until one changes it).
+    pub fn insert_shared(&mut self, key: K, value: V) {
+        self.insert(key, Arc::new(value));
+    }
+
+    /// The value for `key` to change in place, copied first when another
+    /// state shares it (`Arc::make_mut`).
+    pub fn make_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        V: Clone,
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let at = *self.index.get(key)?;
+        self.entries.get_mut(at).map(|(_, v)| Arc::make_mut(v))
     }
 }
 
@@ -192,6 +210,24 @@ impl<T: Hash + Eq> PartialEq for Set<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_value_is_copied_before_it_changes_and_an_unshared_one_is_not() {
+        let mut map: Map<&str, Arc<Vec<i32>>> = Map::new();
+        map.insert_shared("a", vec![1]);
+        map.insert_shared("b", vec![2]);
+        let before = map.clone();
+        map.make_mut("a").unwrap().push(3);
+        assert_eq!(**map.get("a").unwrap(), vec![1, 3]);
+        assert_eq!(**before.get("a").unwrap(), vec![1]);
+        assert!(Arc::ptr_eq(map.get("b").unwrap(), before.get("b").unwrap()));
+        drop(before);
+        let at = Arc::as_ptr(map.get("a").unwrap());
+        map.make_mut("a").unwrap().push(4);
+        assert_eq!(Arc::as_ptr(map.get("a").unwrap()), at);
+        assert_eq!(map.keys().copied().collect::<Vec<_>>(), vec!["a", "b"]);
+        assert!(map.make_mut("c").is_none());
+    }
 
     #[test]
     fn maps_keep_wire_order_and_compare_without_it() {

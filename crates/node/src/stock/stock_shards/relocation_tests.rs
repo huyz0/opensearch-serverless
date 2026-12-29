@@ -45,7 +45,10 @@ fn relocating() -> ClusterState {
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards = vec![copy];
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -246,7 +249,10 @@ fn a_handoff_sent_again_is_taken_once_and_a_replica_recovery_takes_none() {
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards = vec![primary_copy, replica];
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let (stock, _, handlers) = member(&root, &primary, state.clone());
     let copy = Assigned {
         copy: Copy {

@@ -288,7 +288,10 @@ fn the_split_sends_stock_copies_to_the_stock_engine_and_marked_ones_on() {
         "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
         oss_stock_cluster_state::SettingValue::String("true".to_owned()),
     );
-    marked.metadata.indices.insert(INDEX.to_owned(), metadata);
+    marked
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     let other = assigned(true, "new shard recovery", "a1");
     assert_eq!(
         split.open(&marked, &other),

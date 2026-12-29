@@ -76,6 +76,7 @@ fn a_diff_shares_the_indices_it_leaves_alone() {
     let registry = support::registry();
     let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
     let (mut shared, mut copied) = (0, 0);
+    let (mut routes_shared, mut routes_replaced) = (0, 0);
     for set in support::SETS {
         for (name, bytes) in support::recorded(set, "diff-") {
             let diff = ClusterStateDiff::from_bytes(&bytes, &ctx).unwrap();
@@ -112,10 +113,19 @@ fn a_diff_shares_the_indices_it_leaves_alone() {
                     .get(key)
                     .is_some_and(|b| Arc::ptr_eq(b, table));
                 assert_eq!(same, !replaced, "{set}/{name}: routing of {key}");
+                if same {
+                    routes_shared += 1;
+                } else {
+                    routes_replaced += 1;
+                }
             }
         }
     }
     assert!(shared > 0 && copied > 0, "shared {shared}, copied {copied}");
+    assert!(
+        routes_shared > 0 && routes_replaced > 0,
+        "routing shared {routes_shared}, replaced {routes_replaced}"
+    );
 }
 
 #[test]
