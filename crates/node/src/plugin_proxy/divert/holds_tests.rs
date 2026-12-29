@@ -240,3 +240,17 @@ fn more_indices_than_are_read_is_kept_as_held() {
     assert_eq!(place(&h, "wide", None), Place::TooMany);
     assert_eq!(fake.asked.load(Ordering::SeqCst), 1, "kept a window");
 }
+
+#[test]
+fn a_write_never_takes_an_answer_the_route_node_asked_as_itself() {
+    let (h, fake, _) = holds();
+    fake.set("logs", Says::Holds);
+    assert_eq!(h.place_fresh("logs", 1, 8), Place::There);
+    fake.set("logs", Says::Denied(403));
+    assert_eq!(
+        place(&h, "logs", Some("Basic dTpw")),
+        Place::Denied(403),
+        "the client is asked with its own credentials"
+    );
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
+}

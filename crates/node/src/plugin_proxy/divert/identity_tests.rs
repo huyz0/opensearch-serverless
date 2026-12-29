@@ -162,7 +162,7 @@ fn without_the_ca_the_stock_cluster_is_not_trusted() {
     assert!(refused.is_err(), "an unknown CA is refused");
     assert!(handle.join().unwrap().is_none(), "nothing was sent");
     let none = Identity::none().own(WAIT, WAIT);
-    assert_eq!(none.authorization(), None);
+    assert_eq!(none.authorization("https://java:9200/"), None);
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn a_file_that_is_not_what_its_setting_holds_is_refused() {
     })
     .expect("a line end is left out");
     assert_eq!(
-        crlf.own(WAIT, WAIT).authorization(),
+        crlf.own(WAIT, WAIT).authorization("https://java:9200/"),
         Some("Basic cm91dGU6czNjcmV0")
     );
     let loaded = format!("{:?}", Identity::load(&files).unwrap());
@@ -271,4 +271,60 @@ fn the_files_are_read_from_their_node_settings() {
     let half = StockIdentityFiles::read(&vars(&[("OSS_STOCK_SERVICE_CERT_FILE", "/c.pem")]))
         .expect_err("a certificate without its key");
     assert!(half.contains("set together"), "{half}");
+}
+
+#[test]
+fn basic_auth_goes_only_over_https_or_this_hosts_loopback() {
+    let dir = scratch();
+    let path = dir.join("basic");
+    std::fs::write(&path, "route:s3cret").unwrap();
+    let own = Identity::load(&StockIdentityFiles {
+        basic: Some(path),
+        ..StockIdentityFiles::default()
+    })
+    .unwrap()
+    .own(WAIT, WAIT);
+    for url in [
+        "https://java.internal:9200/_nodes",
+        "http://127.0.0.1:9200/_nodes",
+        "http://localhost:9200/x",
+        "http://[::1]:9200/x",
+        "http://127.0.0.1/x",
+    ] {
+        assert_eq!(
+            own.authorization(url),
+            Some("Basic cm91dGU6czNjcmV0"),
+            "{url}"
+        );
+    }
+    for url in [
+        "http://java.internal:9200/_nodes",
+        "http://10.0.0.7:9200/x",
+        "http://localhost.example.com:9200/x",
+        "http://[fe80::1]:9200/x",
+    ] {
+        assert_eq!(own.authorization(url), None, "{url}");
+    }
+}
+
+#[test]
+fn assembly_installs_the_identity_or_stops_on_a_bad_file() {
+    let dir = scratch();
+    let (files, _) = pki(&dir);
+    let upstream = super::super::Upstream::default();
+    let bad = StockIdentityFiles {
+        basic: Some(dir.join("missing")),
+        ..StockIdentityFiles::default()
+    };
+    let refused = super::install(&upstream, &bad).expect_err("a bad file");
+    assert!(refused.to_string().contains("cannot be read"), "{refused}");
+    assert!(upstream.identity.get().is_none(), "nothing installed");
+    super::install(&upstream, &files).expect("installed");
+    assert_eq!(
+        upstream
+            .identity()
+            .own(WAIT, WAIT)
+            .authorization("https://java:9200/"),
+        Some("Basic cm91dGU6czNjcmV0")
+    );
 }

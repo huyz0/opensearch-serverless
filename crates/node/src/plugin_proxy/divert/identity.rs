@@ -97,6 +97,7 @@ impl Identity {
         Own {
             agent: relay::agent_with(connect, timeout, self.tls(self.client.clone())),
             authorization: self.basic.clone(),
+            warned: Arc::default(),
         }
     }
 
@@ -109,12 +110,33 @@ impl Identity {
     }
 }
 
+/// Loads the identity `files` name into `upstream`, before any agent is
+/// made from it. A second assembly of the node keeps the first's.
+///
+/// # Errors
+///
+/// A file [`Identity::load`] refuses, which stops the node's start.
+pub(crate) fn install(
+    upstream: &super::Upstream,
+    files: &StockIdentityFiles,
+) -> Result<(), crate::assemble::AssembleError> {
+    let identity = Identity::load(files).map_err(crate::assemble::AssembleError::Settings)?;
+    if upstream.identity.set(Arc::new(identity)).is_err() {
+        oss_obs::info!("the stock identity was already loaded; changed files take a restart");
+    }
+    Ok(())
+}
+
 /// The route node's own questions to the stock cluster: every request made
-/// here carries its identity.
+/// here presents its client certificate, and carries its basic auth when
+/// the origin is `https` or on this host's loopback, never in the clear
+/// over a network.
 #[derive(Clone)]
 pub(crate) struct Own {
     agent: ureq::Agent,
     authorization: Option<Arc<str>>,
+    /// Whether withholding the basic auth from a plain origin was logged.
+    warned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Own {
@@ -123,19 +145,56 @@ impl Own {
         &self.agent
     }
 
-    /// The `authorization` value sent as the route node, if any.
-    pub(crate) fn authorization(&self) -> Option<&str> {
-        self.authorization.as_deref()
+    /// The `authorization` value sent as the route node to `url`, if any:
+    /// none unless `url` is `https` or on this host's loopback.
+    pub(crate) fn authorization(&self, url: &str) -> Option<&str> {
+        let value = self.authorization.as_deref()?;
+        if private_line(url) {
+            return Some(value);
+        }
+        if !self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            oss_obs::warn!(
+                "the stock cluster's origin is plain http off this host, so the route node's basic auth is not sent",
+                upstream = url
+                    .split('/')
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join("/")
+                    .as_str()
+            );
+        }
+        None
     }
 
     /// `GET url` as the route node.
     pub(crate) fn get(&self, url: &str) -> RequestBuilder<WithoutBody> {
         let get = self.agent.get(url);
-        match &self.authorization {
-            Some(value) => get.header("authorization", &**value),
+        match self.authorization(url) {
+            Some(value) => get.header("authorization", value),
             None => get,
         }
     }
+}
+
+/// Whether `url` is `https`, or plain `http` to this host's loopback.
+fn private_line(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn read(path: &std::path::Path) -> Result<Vec<u8>, String> {
@@ -179,9 +238,11 @@ fn private_key(pem: &[u8], path: &std::path::Path) -> Result<PrivateKey<'static>
     });
     match (keys.next(), keys.next()) {
         (Some(Ok(key)), None) => Ok(key),
-        (Some(Err(e)), _) => Err(format!("[{}] is not PEM: {e}", path.display())),
+        (Some(Err(e)), _) | (Some(Ok(_)), Some(Err(e))) => {
+            Err(format!("[{}] is not PEM: {e}", path.display()))
+        }
         (None, _) => Err(format!("[{}] holds no PEM private key", path.display())),
-        (Some(Ok(_)), Some(_)) => Err(format!(
+        (Some(Ok(_)), Some(Ok(_))) => Err(format!(
             "[{}] holds more than one private key",
             path.display()
         )),

@@ -19,8 +19,10 @@
 //! changed upstream is asked afresh. A create asks afresh
 //! ([`Holds::place_fresh`]): a kept answer may have been given to one
 //! client's credentials, and a create must not rest on it. Only an answer
-//! asked with no credentials less than [`FRESH`] ago is taken, so the two
-//! checks of one create ask once. Questions in flight are bounded.
+//! the route node asked as itself less than [`FRESH`] ago is taken, so the
+//! two checks of one create ask once; a client's write never takes an
+//! answer the route node asked as itself, which its identity may have seen
+//! more of than the client may. Questions in flight are bounded.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -168,7 +170,7 @@ impl Holds {
 
     /// Where a write to `name` goes, asked of the origin numbered `origin`
     /// with `authorization`, at most `max_asking` questions in flight; an
-    /// answer kept a window is taken.
+    /// answer a client's question was given, kept a window, is taken.
     pub(crate) fn place(
         &self,
         name: &str,
@@ -179,7 +181,7 @@ impl Holds {
         let now = (self.now)();
         {
             let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((place, at, from, _)) = kept.get(name)
+            if let Some((place, at, from, false)) = kept.get(name)
                 && *from == origin
                 && now.saturating_duration_since(*at) < self.window
             {

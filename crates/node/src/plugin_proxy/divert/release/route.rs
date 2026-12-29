@@ -185,7 +185,7 @@ impl Releases {
             agent: self.agent.agent(),
             origin,
             name,
-            authorization: self.agent.authorization(),
+            authorization: self.agent.authorization(origin),
             budget: &self.budget,
             secured: Box::new(move || upstream.secured()),
         };

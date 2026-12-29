@@ -281,10 +281,7 @@ pub(crate) fn assembled(
         .stripes(Arc::clone(store), &config.base)
         .map_err(store_error)?;
     let upstream = &config.live.stock_upstream;
-    let identity = identity::Identity::load(&config.stock_identity)
-        .map_err(crate::assemble::AssembleError::Settings)?;
-    // A second assembly of the node keeps the first's identity.
-    let _ = upstream.identity.set(Arc::new(identity));
+    identity::install(upstream, &config.stock_identity)?;
     let look = watch::CatalogLook {
         catalog: Registers {
             descriptors: config
