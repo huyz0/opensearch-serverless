@@ -199,9 +199,9 @@ impl Page {
 
     fn parse(text: &[u8]) -> Result<Self, String> {
         let doc =
-            parse(text).map_err(|e| format!("a migration bucket is not JSON: {}", e.reason))?;
+            parse(text).map_err(|e| format!("a registry bucket is not JSON: {}", e.reason))?;
         let Some(Json::Arr(items)) = doc.get("entries") else {
-            return Err("a migration bucket has no [entries]".to_owned());
+            return Err("a registry bucket has no [entries]".to_owned());
         };
         let mut page = Self {
             more: matches!(doc.get("more"), Some(Json::Bool(true))),
@@ -296,7 +296,7 @@ fn write_page(
     let text = page.to_json();
     if text.len() > MAX_PAGE_BYTES {
         return Err(format!(
-            "migration bucket {bucket} page {number} would pass its bound"
+            "registry bucket {bucket} page {number} would pass its bound"
         ));
     }
     let outcome = match at {
@@ -333,7 +333,7 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
     let mut tries: u32 = 0;
     'walk: loop {
         if tries >= TRIES {
-            return Err("the migration bucket kept changing".to_owned());
+            return Err("the registry bucket kept changing".to_owned());
         }
         if tries > 0 {
             back_off(tries);
@@ -388,7 +388,7 @@ pub fn put(store: &dyn BlobStore, base: &str, count: u32, entry: &Entry) -> Resu
                 // entry.
                 if number.saturating_add(1) >= MAX_PAGES {
                     return Err(format!(
-                        "migration bucket {bucket} holds {MAX_PAGES} full pages, the most it may"
+                        "registry bucket {bucket} holds {MAX_PAGES} full pages, the most it may"
                     ));
                 }
                 page.more = true;
@@ -484,7 +484,7 @@ fn change(
         }
         tries = tries.saturating_add(1);
         if tries >= TRIES {
-            return Err("the migration bucket kept changing".to_owned());
+            return Err("the registry bucket kept changing".to_owned());
         }
         back_off(tries);
     }

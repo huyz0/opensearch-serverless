@@ -117,6 +117,88 @@ fn wait_status(node: &Node, follower: &str, want: &str) -> serde_json::Value {
     }
 }
 
+/// The uuid of `index` on `node`.
+fn uuid_of(node: &Node, index: &str) -> String {
+    let r = call(
+        node,
+        "GET",
+        &format!("/{index}/_settings?flat_settings=true"),
+        None,
+    );
+    json(&r)[index]["settings"]["index.uuid"]
+        .as_str()
+        .expect("uuid")
+        .to_owned()
+}
+
+/// Five more documents in the leader's `logs`, published, then one more
+/// follow step of each shard landed into the follower at `root`, as the
+/// stream worker will: the follower manifests move to term 2.
+fn second_step(
+    leader_root: &std::path::Path,
+    follower_root: &std::path::Path,
+    follower_uuid: &str,
+) {
+    use std::sync::Arc;
+
+    use oss_blob::{BlobStore, FsStore};
+    use oss_meta::{CopyBuffers, FollowCopy, Followed};
+    let leader_uuid = {
+        let node = boot(leader_root, &[]);
+        let mut bulk = String::new();
+        for n in 20..25 {
+            bulk.push_str(&format!(
+                "{{\"index\":{{\"_index\":\"logs\",\"_id\":\"d{n}\"}}}}\n{{\"n\":{n}}}\n"
+            ));
+        }
+        let r = call(&node, "POST", "/_bulk?refresh=true", Some(&bulk));
+        assert_eq!(json(&r)["errors"], false, "{}", r.text());
+        let r = call(&node, "POST", "/logs/_flush", None);
+        assert_eq!(r.status, 200, "{}", r.text());
+        uuid_of(&node, "logs")
+    };
+    let leader: Arc<dyn BlobStore> = Arc::new(FsStore::new(leader_root).expect("store"));
+    let follower: Arc<dyn BlobStore> = Arc::new(FsStore::new(follower_root).expect("store"));
+    let copy = FollowCopy::new(leader, "", follower, "");
+    let (mut read, mut write) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    for shard in 0..2 {
+        let step = copy
+            .follow_shard(
+                ("logs", &leader_uuid, shard),
+                ("copy", follower_uuid, shard),
+                &mut vec![0u8; 4 << 20],
+                &mut CopyBuffers {
+                    read: &mut read,
+                    write: &mut write,
+                },
+                &|| false,
+                &|| true,
+            )
+            .expect("steps");
+        assert!(
+            matches!(step, Followed::Landed { term: 2, .. }),
+            "shard {shard}: {step:?}"
+        );
+    }
+}
+
+/// The head of `shard` of `index` in the store at `root`.
+fn head_of(root: &std::path::Path, index: &str, shard: u32) -> oss_format::ShardHead {
+    use std::sync::Arc;
+
+    use oss_blob::{BlobState, FsStore, StateStore};
+    let state = BlobState::new(Arc::new(FsStore::new(root).expect("store")));
+    let mut buf = vec![0u8; 1 << 16];
+    let read = state
+        .read(
+            &oss_cluster::heads::shard_head_key("", index, shard),
+            &mut buf,
+        )
+        .expect("reads")
+        .expect("a head");
+    oss_format::ShardHead::parse(&buf[..read.len]).expect("parses")
+}
+
 /// The first write into `copy` that its write block does not refuse,
 /// within 30 s.
 fn write_once_unblocked(node: &Node) -> support::Reply {
@@ -173,6 +255,15 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
         r.text()
     );
     wait_count(&node, "copy", 20);
+    // A follow step past the first: the writer after the stop must take
+    // the shard above term 2.
+    second_step(
+        leader_root.path(),
+        follower_root.path(),
+        &uuid_of(&node, "copy"),
+    );
+    // Readers are told of a step by the stream worker, not yet here: the
+    // count after the writer publishes holds the 25.
 
     // AC-11: held while it follows.
     let r = call(&node, "PUT", "/copy/_doc/x", Some(r#"{"n":99}"#));
@@ -195,11 +286,22 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
         Some("{}"),
     );
     assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(status(&node, "copy")["status"], "STOPPED");
+    // As the stock plugin, which forgets a stopped follow.
+    assert_eq!(
+        status(&node, "copy")["status"],
+        "REPLICATION NOT IN PROGRESS"
+    );
+    // Each head stands unowned one past the second step's term, so the
+    // first writer takes the shard above any step that copied into it.
+    for shard in 0..2 {
+        let head = head_of(follower_root.path(), "copy", shard);
+        assert_eq!((head.term, head.owner_node_id), (3, None), "shard {shard}");
+    }
     // The node's routing cache sees the lifted block within its refresh.
     let r = write_once_unblocked(&node);
     assert_eq!(r.status, 201, "{}", r.text());
-    wait_count(&node, "copy", 21);
+    let r = call(&node, "GET", "/copy/_doc/d22", None);
+    assert_eq!(r.status, 200, "the second step's documents: {}", r.text());
     // Several janitor sweeps run at 100 ms.
     std::thread::sleep(Duration::from_millis(600));
     let r = call(
@@ -220,7 +322,7 @@ fn a_follower_is_copied_held_blocked_and_handed_to_writers_by_stop() {
     // search alone does not yet (as for any index).
     let r = call(&node, "GET", "/copy/_doc/x", None);
     assert_eq!(r.status, 200, "{}", r.text());
-    wait_count(&node, "copy", 21);
+    wait_count(&node, "copy", 26);
 }
 
 #[test]

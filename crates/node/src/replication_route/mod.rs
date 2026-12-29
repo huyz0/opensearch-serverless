@@ -61,6 +61,9 @@ fn unavailable(e: impl std::fmt::Display) -> RestError {
     refuse(503, "unavailable", e.to_string())
 }
 
+/// The status of a name no running follow names, as the stock plugin says it.
+const NOT_IN_PROGRESS: &str = "REPLICATION NOT IN PROGRESS";
+
 /// No follow into `index`.
 fn not_following(index: &str) -> RestError {
     refuse(
@@ -83,9 +86,13 @@ impl ReplicationService {
         ))
     }
 
-    fn follower(req: &Request<'_>) -> String {
+    /// The follower the path names, a valid index name.
+    fn follower(req: &Request<'_>) -> Result<String, RestError> {
         // ALLOC: one name a request.
-        req.path_param("index").unwrap_or_default().into_owned()
+        let index = req.path_param("index").unwrap_or_default().into_owned();
+        oss_coordinator::indices::admin::check_name(&index, true)
+            .map_err(|r| refuse(r.status, r.kind, r.reason))?;
+        Ok(index)
     }
 
     fn bucket_count(&self) -> Result<u32, String> {
@@ -99,7 +106,7 @@ impl ReplicationService {
     /// `GET /_plugins/_replication/{index}/_status`: one GET.
     fn status(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         self.enabled()?;
-        let index = Self::follower(req);
+        let index = Self::follower(req)?;
         let Some((record, _)) =
             follow::read(&*self.store, &self.base, &index).map_err(unavailable)?
         else {
@@ -115,7 +122,8 @@ fn status_body(record: &Follow) -> String {
     let status = match record.state {
         State::Bootstrapping => "BOOTSTRAPPING",
         State::Syncing => "SYNCING",
-        State::Stopped => "STOPPED",
+        // The stock plugin forgets a stopped follow.
+        State::Stopped => NOT_IN_PROGRESS,
         State::Failed => "FAILED",
     };
     // ALLOC: one answer a request, bounded by the record's.

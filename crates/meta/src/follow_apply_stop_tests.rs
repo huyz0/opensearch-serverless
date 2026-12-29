@@ -50,9 +50,16 @@ fn a_step_its_follow_no_longer_allows_lands_nothing_after_the_copy() {
             false
         },
     );
-    assert!(matches!(refused, Err(RestoreError::Cancelled)), "{refused:?}");
+    assert!(
+        matches!(refused, Err(RestoreError::Cancelled)),
+        "{refused:?}"
+    );
     assert_eq!(asked.get(), 1, "asked once, before the swap");
-    assert_eq!(follower_commit(&follower), before, "the manifest is unmoved");
+    assert_eq!(
+        follower_commit(&follower),
+        before,
+        "the manifest is unmoved"
+    );
 }
 
 #[test]
@@ -76,7 +83,10 @@ fn a_first_manifest_its_follow_ended_during_the_create_is_taken_back() {
             asked.get() == 1
         },
     );
-    assert!(matches!(refused, Err(RestoreError::Cancelled)), "{refused:?}");
+    assert!(
+        matches!(refused, Err(RestoreError::Cancelled)),
+        "{refused:?}"
+    );
     assert_eq!(asked.get(), 2, "asked before the create and after it");
     assert!(manifest(&follower).is_none(), "the create is taken back");
     assert!(

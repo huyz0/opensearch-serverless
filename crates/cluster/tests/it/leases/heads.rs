@@ -454,3 +454,18 @@ fn an_owned_head_is_not_raised() {
     ));
     assert_eq!(heads.read("f", 0).unwrap().unwrap().term, 1);
 }
+
+#[test]
+fn a_head_an_earlier_index_of_the_name_left_is_replaced_unowned() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    // The earlier index's writer holds its head at term 1.
+    heads.acquire("f", 0, "n1", "en1", Some("old")).unwrap();
+    heads.raise_unowned("f", 0, "Fu1", 4).unwrap();
+    let head = heads.read("f", 0).unwrap().unwrap();
+    assert_eq!(
+        (head.term, head.owner_node_id, head.index_uuid.as_deref()),
+        (4, None, Some("Fu1"))
+    );
+    assert!(head.writers.is_empty());
+}

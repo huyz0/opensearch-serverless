@@ -5,7 +5,9 @@
 //! Each step asks the record, one GET, just before it lands, so no step
 //! lands after a `_stop` (see `oss_meta::FollowCopy::follow_shard`).
 
+use std::cell::Cell;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
 use oss_meta::{CopyBuffers, FollowCopy, RestoreError};
@@ -21,6 +23,8 @@ const COPY_BYTES: usize = 1 << 20;
 const MANIFEST_BYTES: usize = 4 << 20;
 /// The tries at a shard whose follower manifest another step moved first.
 const TRIES: u32 = 3;
+/// How often a copy in progress reads its record, to stop with a stop.
+const RECHECK_MILLIS: u64 = 5_000;
 
 /// A started follow and where its leader is read.
 pub(super) struct Job {
@@ -32,31 +36,45 @@ pub(super) struct Job {
 }
 
 impl ReplicationService {
+    /// Starts `job`'s copy on a thread of its own; when no thread can be
+    /// started, the record is moved to `failed` naming why.
     pub(super) fn spawn_bootstrap(self: &Arc<Self>, job: Job) -> Result<(), RestError> {
         let me = Arc::clone(self);
-        std::thread::Builder::new()
+        let shared = Arc::new(job);
+        let handed = Arc::clone(&shared);
+        let spawned = std::thread::Builder::new()
             .name("replication-bootstrap".to_owned())
-            .spawn(move || me.bootstrap(&job))
-            .map(drop)
-            .map_err(|_| {
-                refuse(
-                    503,
-                    "node_unavailable",
-                    "this node cannot start a thread for the replication",
-                )
-            })
+            .spawn(move || me.bootstrap(&handed));
+        if spawned.is_ok() {
+            return Ok(());
+        }
+        let why = "this node cannot start a thread for the replication";
+        // ALLOC: error path; one reason.
+        let _ = self.move_record(&shared, State::Failed, Some(why.to_owned()));
+        Err(refuse(503, "node_unavailable", why))
     }
 
     /// Whether `record`'s follow is still the one running: active, into
-    /// the same follower, started at the same time. One GET; an unread
-    /// record is no.
-    fn still_following(&self, record: &Follow) -> bool {
-        matches!(
-            follow::read(&*self.store, &self.base, &record.follower),
-            Ok(Some((held, _))) if held.state.is_active()
-                && held.follower_uuid == record.follower_uuid
-                && held.started_millis == record.started_millis
-        )
+    /// the same follower, started at the same time. One GET, tried again
+    /// after a short wait when the store fails; a record that stays
+    /// unread is an error, never taken as an end.
+    fn still_following(&self, record: &Follow) -> Result<bool, String> {
+        let mut last = String::new();
+        for wait in [0u64, 100, 500, 2_000] {
+            std::thread::sleep(Duration::from_millis(wait));
+            match follow::read(&*self.store, &self.base, &record.follower) {
+                Ok(held) => {
+                    return Ok(matches!(
+                        held,
+                        Some((held, _)) if held.state.is_active()
+                            && held.follower_uuid == record.follower_uuid
+                            && held.started_millis == record.started_millis
+                    ));
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     }
 
     fn bootstrap(&self, job: &Job) {
@@ -64,9 +82,8 @@ impl ReplicationService {
         let (state, reason) = match outcome {
             Ok(()) => (State::Syncing, None),
             // Stopped, or another follow replaced this one: nothing to write.
-            Err(RestoreError::Cancelled) => return,
-            // ALLOC: one reason a failed follow.
-            Err(e) => (State::Failed, Some(e.to_string())),
+            Err(None) => return,
+            Err(Some(why)) => (State::Failed, Some(why)),
         };
         if let Err(e) = self.move_record(job, state, reason) {
             oss_obs::warn!(
@@ -77,13 +94,16 @@ impl ReplicationService {
         }
     }
 
-    fn copy_all(&self, job: &Job) -> Result<(), RestoreError> {
+    /// Copies each shard once. `Err(None)` for a follow that ended
+    /// meanwhile, `Err(Some(why))` for one that failed.
+    fn copy_all(&self, job: &Job) -> Result<(), Option<String>> {
         let record = &job.record;
         let mut scratch = Detached::new(self.budget.clone());
         let held = COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES);
         scratch
             .reserve(held)
-            .map_err(|_| RestoreError::Unsupported("no memory for the copy's buffers"))?;
+            // ALLOC: error path; one message.
+            .map_err(|_| Some("no memory for the copy's buffers".to_owned()))?;
         // ALLOC: two copy buffers and one register buffer a follow, reserved above.
         let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
         let mut manifest = vec![0u8; MANIFEST_BYTES];
@@ -94,8 +114,40 @@ impl ReplicationService {
             &self.base,
         )
         .with_state(Arc::clone(&self.shards));
-        let may_land = || self.still_following(record);
+        // A record that stays unread fails the follow rather than ending it
+        // unseen; a step it refused is then not a stop.
+        let unread: Cell<Option<String>> = Cell::new(None);
+        let ask = || match self.still_following(record) {
+            Ok(following) => following,
+            Err(e) => {
+                unread.set(Some(e));
+                false
+            }
+        };
+        // A stop is also seen while files copy, at most one GET a
+        // `RECHECK_MILLIS`, so a stopped follow stops copying.
+        let checked = Cell::new(Instant::now());
+        let cancel = || {
+            if checked.get().elapsed() < Duration::from_millis(RECHECK_MILLIS) {
+                return false;
+            }
+            checked.set(Instant::now());
+            !ask()
+        };
+        // Why the step failed, or `None` for a follow that ended.
+        let ended = |e: RestoreError| match (unread.take(), e) {
+            // ALLOC: error path; one message.
+            (Some(why), _) => Some(format!("the follow's record could not be read: {why}")),
+            (None, RestoreError::Cancelled) => None,
+            // ALLOC: error path; one message.
+            (None, e) => Some(e.to_string()),
+        };
         for shard in 0..record.shards {
+            // One GET a shard after the first, so a stop ends the copy
+            // between shards.
+            if shard > 0 && !ask() {
+                return Err(ended(RestoreError::Cancelled));
+            }
             let mut tries = 0;
             loop {
                 let step = copy.follow_shard(
@@ -106,15 +158,15 @@ impl ReplicationService {
                         read: &mut read,
                         write: &mut write,
                     },
-                    &|| false,
-                    &may_land,
+                    &cancel,
+                    &ask,
                 );
                 match step {
                     Ok(_) => break,
                     Err(RestoreError::Conflict { .. }) if tries < TRIES => {
-                        tries = tries.saturating_add(1)
+                        tries = tries.saturating_add(1);
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => return Err(ended(e)),
                 }
             }
         }

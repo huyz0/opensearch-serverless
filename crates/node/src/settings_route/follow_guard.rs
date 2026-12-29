@@ -1,5 +1,5 @@
-//! The write block a follow holds (`docs/specs/replication` AC-11): while
-//! the follow's record is active, an update that lifts its follower's
+//! The write block a follow holds (`docs/specs/replication` AC-11): until
+//! the follow's record is stopped, an update that lifts its follower's
 //! `index.blocks.write` is refused, since a write there would be lost at
 //! the follow's next step. Only such an update pays for it: one GET of the
 //! record.
@@ -11,7 +11,7 @@ use oss_rest::RestError;
 
 use super::{Setting, SettingsService};
 use crate::route_util::refuse;
-use crate::writer::migrate::follow;
+use crate::writer::migrate::follow::{self, State};
 
 /// The follow records an update reads: the store and the cluster's base.
 pub(super) type Follows = Option<(Arc<dyn BlobStore>, String)>;
@@ -22,6 +22,12 @@ fn lifts_write_block(requested: &[Setting]) -> bool {
     requested
         .iter()
         .any(|(key, value)| key == "index.blocks.write" && value.as_deref() != Some("true"))
+}
+
+/// Whether `record` holds the block of the index incarnation `uuid`: until
+/// it is stopped, since a failed follow's heads are raised by `_stop`.
+fn holds_block(record: &follow::Follow, uuid: &str) -> bool {
+    record.state != State::Stopped && record.follower_uuid == uuid
 }
 
 impl SettingsService {
@@ -35,7 +41,7 @@ impl SettingsService {
     }
 
     /// Refuses `requested` when it lifts the write block of `index`
-    /// (incarnation `uuid`) while a follow into it is active.
+    /// (incarnation `uuid`) while a follow into it is not stopped.
     pub(super) fn refuse_lifting_a_follow(
         &self,
         index: &str,
@@ -51,7 +57,7 @@ impl SettingsService {
         let held =
             follow::read(&**store, base, index).map_err(|e| refuse(503, "unavailable", e))?;
         match held {
-            Some((record, _)) if record.state.is_active() && record.follower_uuid == uuid => {
+            Some((record, _)) if holds_block(&record, uuid) => {
                 Err(refuse(
                     400,
                     "illegal_argument_exception",
@@ -69,7 +75,33 @@ impl SettingsService {
 
 #[cfg(test)]
 mod tests {
-    use super::lifts_write_block;
+    use super::{holds_block, lifts_write_block};
+    use crate::writer::migrate::follow::{Follow, State};
+
+    #[test]
+    fn every_follow_but_a_stopped_one_holds_its_own_followers_block() {
+        let mut record = Follow {
+            follower: "copy".into(),
+            follower_uuid: "u1".into(),
+            leader_alias: "east".into(),
+            leader_index: "logs".into(),
+            leader_uuid: "l1".into(),
+            shards: 1,
+            state: State::Bootstrapping,
+            reason: None,
+            started_millis: 1,
+        };
+        for (state, holds) in [
+            (State::Bootstrapping, true),
+            (State::Syncing, true),
+            (State::Failed, true),
+            (State::Stopped, false),
+        ] {
+            record.state = state;
+            assert_eq!(holds_block(&record, "u1"), holds, "{state:?}");
+            assert!(!holds_block(&record, "u2"), "another incarnation");
+        }
+    }
 
     fn set(value: Option<&str>) -> Vec<(String, Option<String>)> {
         vec![("index.blocks.write".to_owned(), value.map(str::to_owned))]

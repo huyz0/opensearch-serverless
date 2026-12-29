@@ -33,7 +33,7 @@ impl ReplicationService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         self.enabled()?;
-        let index = Self::follower(req);
+        let index = Self::follower(req)?;
         let record = self.write_stopped(&index)?;
         if self.indices.held_uuid(req.body(), &index)?.as_deref()
             == Some(record.follower_uuid.as_str())
@@ -69,7 +69,9 @@ impl ReplicationService {
             else {
                 return Err(not_following(index));
             };
-            if !record.state.is_active() {
+            // A failed follow is stopped too, keeping its reason: only a
+            // stopped one has had its heads raised and may be written.
+            if record.state == State::Stopped {
                 return Ok(record);
             }
             record.state = State::Stopped;
@@ -95,44 +97,60 @@ impl ReplicationService {
             .manifest_key(&self.base)
             .map_err(|e| unavailable(e.to_string()))?;
         for _ in 0..TRIES {
+            // No manifest: nothing landed, and a first create in flight takes
+            // itself back once it reads the record. The head is still raised
+            // past term 1, where such a create copies.
             let Some(read) = self.shards.read(&key, buf).map_err(unavailable)? else {
-                // Nothing landed: a first create in flight takes itself
-                // back once it reads the record.
-                return Ok(());
+                return self.raise(record, shard, 1);
             };
             let value = buf.get(..read.len).unwrap_or_default();
             let commit =
                 oss_format::CommitManifest::parse(value).map_err(|e| unavailable(e.to_string()))?;
-            let term = i64::try_from(commit.term).unwrap_or(i64::MAX);
-            // A manifest a writer published is past the follow already.
-            if commit.writer.is_none() {
-                let moved = self
-                    .shards
-                    .swap(&key, read.generation, value)
-                    .map_err(unavailable)?;
-                if let oss_blob::SwapOutcome::Conflict(_) = moved {
-                    continue;
-                }
+            // A manifest a writer published: a writer took the shard past
+            // the follow, so an earlier stop handed it over already.
+            if commit.writer.is_some() {
+                return Ok(());
             }
-            return raise_unowned(
-                &*self.shards,
-                &self.base,
-                (&record.follower, shard, &record.follower_uuid),
-                term,
-            )
-            .map_err(|e| {
-                refuse(
-                    409,
-                    "replication_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "shard [{shard}] of [{}] is not handed over: {e}",
-                        record.follower
-                    ),
-                )
-            });
+            let moved = self
+                .shards
+                .swap(&key, read.generation, value)
+                .map_err(unavailable)?;
+            if let oss_blob::SwapOutcome::Conflict(_) = moved {
+                continue;
+            }
+            // One past the manifest's term: the term a step in flight copies
+            // into, so a writer takes the shard above both.
+            let term = i64::try_from(commit.term)
+                .unwrap_or(i64::MAX)
+                .saturating_add(1);
+            return self.raise(record, shard, term);
         }
         Err(kept_changing(&record.follower))
+    }
+}
+
+impl ReplicationService {
+    /// Raises the follower shard's head, unowned, to at least `term`.
+    fn raise(&self, record: &Follow, shard: u32, term: i64) -> Result<(), RestError> {
+        let raised = raise_unowned(
+            &*self.shards,
+            &self.base,
+            (&record.follower, shard, &record.follower_uuid),
+            term,
+        );
+        match raised {
+            Ok(()) => Ok(()),
+            Err(oss_cluster::ClusterError::Contended) => Err(refuse(
+                409,
+                "replication_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "shard [{shard}] of [{}] is held by a writer and is not handed over",
+                    record.follower
+                ),
+            )),
+            Err(e) => Err(unavailable(e.to_string())),
+        }
     }
 }
 

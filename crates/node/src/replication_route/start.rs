@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, ReadOnlyStore};
-use oss_coordinator::indices::admin::check_name;
 use oss_coordinator::indices::create::CreateRequest;
 use oss_doc::mapping::json::{Json, parse};
 use oss_meta::{CreateCheck, DescriptorStore, MetaError};
@@ -135,8 +134,7 @@ impl ReplicationService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         self.enabled()?;
-        let follower = Self::follower(req);
-        check_name(&follower, true).map_err(|r| refuse(r.status, r.kind, r.reason))?;
+        let follower = Self::follower(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
         let (alias, leader_index) = asked(&body)?;
         if self.indices.held_uuid(req.body(), &follower)?.is_some() {
