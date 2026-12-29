@@ -133,3 +133,5 @@ crates/coordinator/tests/replicas_switch.rs  own-state
 crates/reader/tests/knn_explain_preflight.rs  own-state
 crates/meta/tests/change_hook.rs  own-state
 crates/meta/tests/change_hook_scoped.rs  own-state
+crates/node/tests/no_extra_port.rs  own-state
+crates/node/tests/trace_route.rs  own-state

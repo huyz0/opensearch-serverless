@@ -3,7 +3,8 @@
 
 #![cfg(all(feature = "reader", feature = "writer"))]
 
-use crate::support;
+#[path = "support/mod.rs"]
+mod support;
 
 use std::net::TcpListener;
 

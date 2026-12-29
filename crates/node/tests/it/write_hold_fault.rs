@@ -3,8 +3,8 @@
 //! one store behind an S3 front end with request latency, through REST only.
 //!
 //! Outside the default run for the cost of three nodes and about a minute:
-//! `cargo test -p oss-node --features reader,writer,coordinator --test
-//! write_hold_fault -- --ignored --nocapture`.
+//! `cargo test -p oss-node --features reader,writer,coordinator --test it
+//! write_hold_fault:: -- --ignored --nocapture`.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 

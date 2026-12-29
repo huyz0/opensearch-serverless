@@ -1,4 +1,8 @@
-//! `_search` on a reader node over the compat indexes the Java shell wrote.
+//! oss-node's integration tests, built as one test binary (ADR 0070): each file
+//! is a module, and every test still runs as its own process under nextest. A
+//! file that needs its own process (a global allocator, process-wide state, a
+//! fleet of nodes) stays a test target of its own, listed in
+//! scripts/test-binaries.txt.
 
 // ARITH: test sizes and counts are small constants; an overflow panics
 // the test, which fails it as it should.
@@ -134,7 +138,6 @@ mod nested;
 mod nested_aggs;
 mod nested_shards;
 mod never_written;
-mod no_extra_port;
 #[cfg(feature = "writer")]
 mod nodes_routes;
 mod not_owner_refusal;
@@ -268,7 +271,6 @@ mod tenants;
 mod term_suggest;
 mod terms_lookup;
 mod termvectors_api;
-mod trace_route;
 mod uri_query;
 mod usage_route;
 mod usage_top;

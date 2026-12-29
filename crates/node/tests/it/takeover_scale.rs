@@ -1,7 +1,7 @@
 //! docs/specs/takeover-scale: one dead node's 1,000 shards taken by the
 //! proactive pass, timed at the Java soak's request latency. Evidence run by
-//! hand: `cargo test -p oss-node --features writer --release --test
-//! takeover_scale -- --ignored --nocapture`.
+//! hand: `cargo test -p oss-node --features writer --release --test it
+//! takeover_scale:: -- --ignored --nocapture`.
 
 // ARITH: test arithmetic on counts and durations; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]

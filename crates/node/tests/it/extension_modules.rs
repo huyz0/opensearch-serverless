@@ -435,8 +435,8 @@ fn shard_of<'d>(
     }
 }
 
-/// Run by hand: `cargo test -p oss-node --release --all-features --test
-/// extension_modules -- --ignored --nocapture`.
+/// Run by hand: `cargo test -p oss-node --release --all-features --test it
+/// extension_modules:: -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn the_cost_of_a_pinned_write_against_the_built_in_analyzer() {
