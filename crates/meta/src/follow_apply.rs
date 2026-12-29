@@ -149,9 +149,17 @@ impl FollowCopy {
                 buf,
             );
         };
+        // A member is one shard, shard 0, as the reader reads it.
+        if from.shard != 0 {
+            return Err(RestoreError::Unsupported(
+                "a member of a shared bucket has one shard",
+            ));
+        }
         let key = bucket_manifest_key(&self.leader_base, bucket)?;
+        // No manifest yet: the bucket has published nothing, as a
+        // member's commit bytes read it.
         let Some(read) = self.leader_state.read(&key, buf)? else {
-            return Err(RestoreError::Unsupported(NOT_A_MEMBER));
+            return Ok(None);
         };
         let entry = parse_bucket_member(buf.get(..read.len).unwrap_or_default(), from.uuid)?;
         match entry.member {

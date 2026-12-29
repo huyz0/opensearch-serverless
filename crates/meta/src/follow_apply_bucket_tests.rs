@@ -84,3 +84,35 @@ fn a_bucket_manifest_of_another_bucket_fails_the_step() {
     assert!(refused.to_string().contains("not a member"), "{refused}");
     assert!(manifest(&follower).is_none());
 }
+
+#[test]
+fn a_bucket_with_no_manifest_yet_has_nothing_to_follow() {
+    let (leader, follower) = stores();
+    assert_eq!(
+        step(&bucket_copier(&leader, &follower)).unwrap(),
+        Followed::NoCommit
+    );
+    assert!(manifest(&follower).is_none());
+}
+
+#[test]
+fn a_bucket_member_shard_past_the_first_is_refused() {
+    let (leader, follower) = stores();
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    into_bucket(&leader, BUCKET, true, true);
+    let (mut read, mut write) = (vec![0u8; 16], vec![0u8; 16]);
+    let refused = bucket_copier(&leader, &follower)
+        .follow_shard(
+            (LEADER.0, LEADER.1, 1),
+            (FOLLOWER.0, FOLLOWER.1, 1),
+            &mut vec![0u8; 1 << 16],
+            &mut CopyBuffers {
+                read: &mut read,
+                write: &mut write,
+            },
+            &|| false,
+            &|| true,
+        )
+        .expect_err("one shard");
+    assert!(refused.to_string().contains("one shard"), "{refused}");
+}

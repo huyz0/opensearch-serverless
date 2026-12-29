@@ -71,7 +71,7 @@ A write right after `_stop` can still be refused for as long as the node's routi
 
 A member of a shared bucket has one shard and no shard register: its commit is its entry in `buckets/<id>/manifest`, which every member publish rewrites. The descriptor read at `_start` names the bucket, the record keeps it, and each step reads the bucket's manifest in place of a shard register, so a step costs the same. Its files are read where the member's commit locates them, node-pack ranges included, exactly as for an unbucketed leader. Polling a whole leader bucket with one read, for the stream worker, is slice 6d's.
 
-A realtime GET on a follower opens a writer on it, which takes the shard's head while it still follows. `_stop` then finds the head owned and leaves it so: no step lands after the stop, and a writer below a step's term is fenced at its next publish and takes a newer one. Keeping writers off a follower while it follows is owed to the stream worker (slice 6d), whose later steps would otherwise land under a held writer.
+A realtime GET on a follower opens a writer on it, which takes the shard's head while it still follows, even before the first step lands. That writer's term can equal a landed step's term, and a publish at an equal term over a manifest with no writer passes the fence, naming only the writer's own files: the copied data would leave the manifest. So `_stop` refuses a head another writer owns (409, `replication_exception`) rather than hand it over, and a follower that served a realtime GET cannot be stopped until that writer is gone. Keeping writers off a follower while it follows is owed next, before the stream worker (slice 6d) lands steps under a live follower.
 
 ## Risks
 

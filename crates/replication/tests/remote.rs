@@ -223,3 +223,35 @@ fn a_bucketed_leader_is_read_with_its_bucket_not_as_missing() {
         (Some("b7"), 1)
     );
 }
+
+#[test]
+fn a_bucket_member_naming_more_than_one_shard_is_refused() {
+    let emulator = Arc::new(Emulator::new(64 << 20, 1));
+    let store = Arc::clone(&emulator) as Arc<dyn BlobStore>;
+    let descriptors =
+        DescriptorStore::new(Arc::clone(&store), BASE, DeleteMode::Conditional).unwrap();
+    let bucketed = IndexRecord {
+        bucket: Some("b7".into()),
+        ..IndexRecord::new("small", UUID, 1)
+    };
+    descriptors
+        .create(&bucketed, 1, &mut vec![0u8; 1 << 16])
+        .unwrap();
+    // A record no writer of this build makes: the member names two shards.
+    let key = oss_format::descriptor_key(BASE, "small").unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let read = emulator.read_register(&key, &mut buf).unwrap().unwrap();
+    let text = String::from_utf8(buf[..read.len].to_vec()).unwrap();
+    let edited = text.replacen("\"number_of_shards\":1", "\"number_of_shards\":2", 1);
+    assert_ne!(edited, text, "{text}");
+    emulator
+        .swap_register(&key, read.generation, edited.as_bytes())
+        .unwrap();
+    let remote = RemoteStore::new(store, BASE).unwrap();
+    // The descriptor parse refuses it, so a step never copies one commit
+    // into several follower shards.
+    assert!(matches!(
+        remote.index_descriptor("small"),
+        Err(RemoteError::Format(why)) if why.contains("one-shard")
+    ));
+}

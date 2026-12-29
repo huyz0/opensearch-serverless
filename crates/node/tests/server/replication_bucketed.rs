@@ -48,8 +48,6 @@ fn a_bucket_member_leader_is_copied_into_a_follower_and_handed_over_by_stop() {
         r.text()
     );
     wait_count(&node, "copy", 12);
-    let r = call(&node, "GET", "/copy/_doc/d7", None);
-    assert_eq!(r.status, 200, "{}", r.text());
 
     let r = call(
         &node,
@@ -74,4 +72,42 @@ fn a_bucket_member_leader_is_copied_into_a_follower_and_handed_over_by_stop() {
     };
     assert_eq!(r.status, 201, "{}", r.text());
     wait_count(&node, "copy", 13);
+    // A realtime GET after the stop: a GET while it follows opens a writer
+    // on the follower, which `_stop` refuses to hand over (409).
+    let r = call(&node, "GET", "/copy/_doc/d7", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+}
+
+#[test]
+fn a_stop_refuses_a_follower_a_realtime_get_opened_a_writer_on() {
+    let leader_root = TempDir::new("follow-bucket-held-leader");
+    let follower_root = TempDir::new("follow-bucket-held-follower");
+    bucketed_leader(leader_root.path());
+    let node = follower(follower_root.path(), leader_root.path(), &[]);
+    let r = start_follow(&node, "copy", "east", "one");
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_status(&node, "copy", "SYNCING");
+    wait_count(&node, "copy", 12);
+    // The GET opens a writer at the landed step's term: a publish of its
+    // own at that term would pass the fence and drop the copied files.
+    let r = call(&node, "GET", "/copy/_doc/d7", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    let r = call(
+        &node,
+        "POST",
+        "/_plugins/_replication/copy/_stop",
+        Some("{}"),
+    );
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("held by a writer"), "{}", r.text());
+    // Still blocked, and every copied document is still there.
+    let r = call(
+        &node,
+        "PUT",
+        "/copy/_doc/x?refresh=true",
+        Some(r#"{"n":99}"#),
+    );
+    assert_eq!(r.status, 403, "{}", r.text());
+    wait_count(&node, "copy", 12);
 }
