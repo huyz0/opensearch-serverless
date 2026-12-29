@@ -23,6 +23,7 @@ fn record() -> Record {
         signals: vec!["go".into(), "a \"quoted\" one".into()],
         attempts: 0,
         retry_at_millis: None,
+        queued: true,
     }
 }
 
@@ -42,6 +43,7 @@ fn a_record_reads_back_as_written() {
         signals: Vec::new(),
         attempts: 0,
         retry_at_millis: None,
+        queued: false,
         ..r
     };
     assert_eq!(Record::parse(bare.to_json().as_bytes()), Ok(bare));
@@ -50,6 +52,14 @@ fn a_record_reads_back_as_written() {
         Record::parse(br#"{"id":"m","source":"s","source_uuid":"u","target":"t","phase":"lost"}"#)
             .is_err()
     );
+}
+
+#[test]
+fn a_record_an_older_build_wrote_is_not_queued() {
+    let older = br#"{"id":"m","source":"s","source_uuid":"u","target":"t","phase":"copying"}"#;
+    assert!(!Record::parse(older).expect("parses").queued);
+    let queued = Record::parse(record().to_json().as_bytes()).expect("parses");
+    assert!(queued.queued, "the mark is written and read");
 }
 
 #[test]

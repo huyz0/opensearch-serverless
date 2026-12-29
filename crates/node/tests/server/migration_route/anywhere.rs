@@ -298,11 +298,23 @@ pub(super) fn cost_and_body(
     method: &str,
     target: &str,
 ) -> (u16, Vec<(String, u64)>, String) {
+    cost_of_body(node, method, target, "")
+}
+
+/// As [`cost_and_body`], sending `body` as JSON.
+pub(super) fn cost_of_body(
+    node: &Node,
+    method: &str,
+    target: &str,
+    body: &str,
+) -> (u16, Vec<(String, u64)>, String) {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(node.addr()).expect("connects");
     let head = format!(
         "{method} {target} HTTP/1.1\r\nhost: test\r\nconnection: close\r\n\
-         x-opensearch-serverless-cost: report\r\ncontent-length: 0\r\n\r\n"
+         x-opensearch-serverless-cost: report\r\ncontent-type: application/json\r\n\
+         content-length: {}\r\n\r\n{body}",
+        body.len()
     );
     s.write_all(head.as_bytes()).expect("sends");
     let mut raw = Vec::new();

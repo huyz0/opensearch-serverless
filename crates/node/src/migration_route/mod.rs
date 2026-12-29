@@ -8,10 +8,13 @@
 //! and the node running the migration is told.
 
 mod adopt;
+mod dequeue;
 mod ended;
+mod enqueue;
 mod fields;
 mod launch;
 mod list;
+mod queue;
 mod runner;
 mod start;
 
@@ -55,6 +58,8 @@ pub(crate) struct MigrationService {
     buckets: std::sync::OnceLock<u32>,
     /// Failed runs this node resumes on its own once due.
     soon: Arc<adopt::Soon>,
+    /// Starts waiting here for a free slot.
+    queue: Arc<queue::Queue>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -106,8 +111,12 @@ impl MigrationService {
         }
         let checked =
             start::check(&self.role, &self.aliases, &body).map_err(RestError::illegal_argument)?;
-        self.launch(&id, checked, None, launch::Resume::Asked)?;
-        resp.send(200, JSON, br#"{"accepted":true}"#)
+        let launched = self.launch(&id, checked, launch::Prior::New, launch::Resume::Asked)?;
+        let body: &[u8] = match launched {
+            launch::Launched::Running => br#"{"accepted":true}"#,
+            launch::Launched::Queued => br#"{"accepted":true,"queued":true}"#,
+        };
+        resp.send(200, JSON, body)
     }
 
     fn read(&self, id: &str) -> Result<Record, RestError> {
@@ -157,7 +166,11 @@ impl MigrationService {
                 })?;
             // A failed run waiting to be resumed on its own runs nowhere: a
             // cancel ends it at once.
-            let waiting = record.retry_at_millis.is_some() && matches!(ask, Ask::Cancel);
+            // Nor does a start queued for a free slot: the record's swap
+            // decides between a cancel and the slot.
+            let queued = record.queued && record.phase == record::Phase::Copying;
+            let waiting =
+                (record.retry_at_millis.is_some() || queued) && matches!(ask, Ask::Cancel);
             if record.phase.is_final() && !waiting {
                 // ALLOC: error path; one message.
                 return Err(refuse(
@@ -173,6 +186,9 @@ impl MigrationService {
                 Ask::Cancel => {
                     let ended = waiting || self.ended_here(&id, &record);
                     record.retry_at_millis = None;
+                    if ended {
+                        record.queued = false;
+                    }
                     let changed = !record.cancel_requested || ended;
                     record.cancel_requested = true;
                     if ended {
@@ -218,6 +234,10 @@ impl MigrationService {
             let buckets = self.bucket_count()?;
             ended::mark_final(&*self.store, (&self.base, buckets), &record);
         }
+        let queued_here = self.queue.holds(&id);
+        if record.phase.is_final() && queued_here {
+            self.queue.remove(&id);
+        }
         let control = self.running().get(&id).cloned();
         if let Some(control) = control {
             // The record was just read and written here: the run is told
@@ -226,11 +246,10 @@ impl MigrationService {
                 Ask::Cancel => control.cancel.store(true, Ordering::Release),
                 Ask::Signal(_) => control.signalled.store(true, Ordering::Release),
             }
-        } else if let Some(node) = record
-            .node
-            .as_deref()
-            .filter(|n| *n != self.node && !record.phase.is_final())
-            && let Err(e) = self.role.migration_nudge_remote(node, &id)
+        } else if let Some(node) = record.node.as_deref().filter(|n| {
+            // A queued start ended here is dropped from its node's queue.
+            *n != self.node && (!record.phase.is_final() || matches!(ask, Ask::Cancel))
+        }) && let Err(e) = self.role.migration_nudge_remote(node, &id)
         {
             oss_obs::warn!(
                 "migration run not nudged",
@@ -380,6 +399,7 @@ pub(crate) fn mount(
         copies: Arc::default(),
         buckets: std::sync::OnceLock::new(),
         soon: Arc::default(),
+        queue: Arc::default(),
     };
     let service = Arc::new(service);
     let weak = Arc::downgrade(&service);
@@ -388,6 +408,13 @@ pub(crate) fn mount(
             .ok_or_else(|| "the migration routes are gone".to_owned())?
             .adopt(id)
     }));
+    let weak = Arc::downgrade(&service);
+    role.migration_nudges()
+        .set_unqueue(Box::new(move |id: &str| {
+            if let Some(service) = weak.upgrade() {
+                service.forget_queued(id);
+            }
+        }));
     adopt::watch(&service);
     routes(router, service).map_err(crate::assemble::AssembleError::Route)
 }

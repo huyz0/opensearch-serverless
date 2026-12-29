@@ -138,6 +138,7 @@ pub(super) fn end(
     record.phase = phase;
     record.reason = Some(why.to_owned());
     record.retry_at_millis = None;
+    record.queued = false;
     let mut at = generation;
     let mut last = Ok(None);
     // A cancel written meanwhile moved it: read once more and end it, unless

@@ -17,10 +17,16 @@ pub type TenancySink = Arc<dyn Fn(&str, &Tenancy) + Send + Sync>;
 /// have waited, out.
 pub type WriteGate = Arc<dyn Fn(&str, usize) -> Result<u64, u64> + Send + Sync>;
 
+/// The most indices whose bucket group a role keeps.
+const MAX_KNOWN_GROUPS: usize = 1 << 16;
+
 /// What the tenant levels hang on a role.
 #[derive(Default)]
 pub(super) struct TenantHooks {
     groups: OnceLock<TenancySink>,
+    /// The bucket group of each index opened here that names one, bounded
+    /// by [`MAX_KNOWN_GROUPS`]: past it a new index reads as its own group.
+    known: std::sync::Mutex<std::collections::HashMap<String, String>>,
     gate: OnceLock<WriteGate>,
     /// Whole seconds the last refusal asked a writer to wait; 0 when the
     /// last write was let through.
@@ -36,9 +42,40 @@ impl WriterRole {
 
     /// Tells the sink the billing settings of `index`.
     pub(crate) fn note_tenancy(&self, index: &str, tenancy: &Tenancy) {
+        {
+            let mut known = self
+                .tenant
+                .known
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match &tenancy.group {
+                Some(group) if known.len() < MAX_KNOWN_GROUPS || known.contains_key(index) => {
+                    // ALLOC: one entry an index with a group, bounded by MAX_KNOWN_GROUPS.
+                    known.insert(index.to_owned(), group.clone());
+                }
+                Some(_) => oss_obs::warn!(
+                    "index group not kept: the bound of known groups is reached, so it counts as its own tenant",
+                    index = index
+                ),
+                None => {
+                    known.remove(index);
+                }
+            }
+        }
         if let Some(sink) = self.tenant.groups.get() {
             sink(index, tenancy);
         }
+    }
+
+    /// The bucket group `index` named when a shard of it was last opened
+    /// here, if it named one and is still known.
+    pub(crate) fn group_of(&self, index: &str) -> Option<String> {
+        self.tenant
+            .known
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(index)
+            .cloned()
     }
 
     /// Installs how many times longer the writes of an index may wait to be

@@ -25,9 +25,14 @@ impl MigrationService {
         id: &str,
     ) -> Result<bool, String> {
         let live = self.fleet.as_ref().map(|f| f.get()).unwrap_or_default();
-        let Some((record, _)) = record::read(&*self.store, &self.base, id)? else {
+        let Some((record, at)) = record::read(&*self.store, &self.base, id)? else {
             return Ok(false);
         };
+        if record.queued && record.phase == Phase::Copying && record.seal.is_none() {
+            // A queued start, whose node is gone or whose source's writer
+            // is now this node: it waits here.
+            return self.requeue(record, at);
+        }
         // A run waiting is resumed when asked: the node that asks judged
         // it due by its own clock.
         let waiting = waits(&record);

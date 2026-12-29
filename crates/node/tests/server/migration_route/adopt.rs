@@ -56,7 +56,7 @@ fn entry(store: &FsStore, id: &str) -> Option<bucket::Entry> {
 }
 
 /// Registers `record` in its bucket as run by `runner`, and writes it.
-fn seed(store: &FsStore, record: &record::Record, runner: (&str, &str)) {
+pub(super) fn seed(store: &FsStore, record: &record::Record, runner: (&str, &str)) {
     let count = bucket::count(store, "").expect("count");
     let e = bucket::Entry {
         id: record.id.clone(),
