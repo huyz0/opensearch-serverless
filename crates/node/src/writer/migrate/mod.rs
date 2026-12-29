@@ -5,6 +5,7 @@
 pub mod count;
 mod divert;
 pub mod guard;
+pub mod nudge;
 pub mod plan;
 pub mod record;
 pub mod run;

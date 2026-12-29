@@ -4,8 +4,8 @@
 //! (docs/specs/index-migration, ADR 0220).
 //!
 //! The record lives in a register under the cluster's base, so any node
-//! reads it. A cancel or a signal reaches the run only on the node running
-//! it: elsewhere it is refused, naming that node's role.
+//! reads it. A cancel or a signal is written into the record on any node,
+//! and the node running the migration is told.
 
 mod fields;
 mod launch;
@@ -112,55 +112,139 @@ impl MigrationService {
         resp.send(200, JSON, record.to_json().as_bytes())
     }
 
-    /// Hands `tell` the control of migration `id` when it runs here.
+    /// Writes `ask` into migration `id`'s record, on whichever node, then
+    /// tells its run: directly when it runs here, else by a nudge to the
+    /// node the record names (best effort: the run also reads its record
+    /// after every shard it copies). A cancel of a run whose process no
+    /// live lease names moves the record to `cancelled` at once, as nothing
+    /// will read it.
     fn tell(
         &self,
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
-        tell: impl FnOnce(&Control) -> Result<(), RestError>,
+        ask: &Ask,
     ) -> Result<(), RestError> {
         let id = Self::id(req)?;
-        let control = self.running().get(&id).cloned();
-        let Some(control) = control else {
-            let record = self.read(&id)?;
-            let why = if record.phase.is_final() {
+        let mut written = None;
+        for _ in 0..TELL_TRIES {
+            let (mut record, at) = record::read(&*self.store, &self.base, &id)
+                .map_err(unavailable)?
+                .ok_or_else(|| {
+                    // ALLOC: error path; one message.
+                    refuse(
+                        404,
+                        "resource_not_found_exception",
+                        format!("migration [{id}] missing"),
+                    )
+                })?;
+            if record.phase.is_final() {
                 // ALLOC: error path; one message.
-                format!("migration [{id}] already ended: {}", record.phase.name())
-            } else {
+                return Err(refuse(
+                    409,
+                    "illegal_state_exception",
+                    format!("migration [{id}] already ended: {}", record.phase.name()),
+                ));
+            }
+            match ask {
+                Ask::Cancel => {
+                    record.cancel_requested = true;
+                    if !self.runs_live(&id, &record) {
+                        record.phase = record::Phase::Cancelled;
+                    }
+                }
+                Ask::Signal(name) => {
+                    if record.wait_for_signal.as_deref() != Some(name.as_str()) {
+                        // ALLOC: error path; one message.
+                        return Err(RestError::illegal_argument(format!(
+                            "the migration waits for no signal [{name}]"
+                        )));
+                    }
+                    if !record.signals.iter().any(|s| s == name) {
+                        // ALLOC: one name, the one signal the record waits for.
+                        record.signals.push(name.clone());
+                    }
+                }
+            }
+            if record::swap(&*self.store, &self.base, at, &record)
+                .map_err(unavailable)?
+                .is_some()
+            {
+                written = Some(record);
+                break;
+            }
+        }
+        let Some(record) = written else {
+            return Err(refuse(
+                409,
+                "illegal_state_exception",
                 // ALLOC: error path; one message.
-                format!(
-                    "migration [{id}] does not run on this node: send this to the node writing [{}]",
-                    record.source
-                )
-            };
-            return Err(refuse(409, "illegal_state_exception", why));
+                format!("migration [{id}] kept changing: try again"),
+            ));
         };
-        tell(&control)?;
+        let control = self.running().get(&id).cloned();
+        if let Some(control) = control {
+            match ask {
+                Ask::Cancel => control.cancel.store(true, Ordering::Release),
+                Ask::Signal(_) => control.signalled.store(true, Ordering::Release),
+            }
+            // And the record read: it may hold what another node wrote.
+            self.role.migration_nudges().nudge(&id);
+        } else if let Some(node) = record
+            .node
+            .as_deref()
+            .filter(|n| *n != self.node && !record.phase.is_final())
+            && let Err(e) = self.role.migration_nudge_remote(node, &id)
+        {
+            oss_obs::warn!(
+                "migration run not nudged",
+                id = id.as_str(),
+                node = node,
+                reason = e.as_str()
+            );
+        }
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 
+    /// Whether migration `id`, as `record` holds it, may still be running:
+    /// here, or in a process a live lease names. Unknown members count as
+    /// running, so nothing is ended on a guess.
+    fn runs_live(&self, id: &str, record: &Record) -> bool {
+        if self.running().contains_key(id) {
+            return true;
+        }
+        let (Some(node), Some(ephemeral)) = (&record.node, &record.ephemeral) else {
+            return true;
+        };
+        if node == &self.node && ephemeral == &self.ephemeral {
+            // This process, and not in its running set: its thread ended.
+            return false;
+        }
+        let live = self.fleet.as_ref().map(|f| f.get()).unwrap_or_default();
+        live.is_empty()
+            || live
+                .iter()
+                .any(|l| &l.node_id == node && &l.ephemeral_id == ephemeral)
+    }
+
     fn cancel(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        self.tell(req, resp, |c| {
-            c.cancel.store(true, Ordering::Release);
-            Ok(())
-        })
+        self.tell(req, resp, &Ask::Cancel)
     }
 
     fn signal(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let name = req.path_param("name").unwrap_or_default().into_owned();
         start::check_id(&name).map_err(RestError::illegal_argument)?;
-        self.tell(req, resp, move |c| {
-            if c.signal.as_deref() != Some(name.as_str()) {
-                // ALLOC: error path; one message.
-                return Err(RestError::illegal_argument(format!(
-                    "the migration waits for no signal [{name}]"
-                )));
-            }
-            c.signalled.store(true, Ordering::Release);
-            Ok(())
-        })
+        self.tell(req, resp, &Ask::Signal(name))
     }
 }
+
+/// What a cancel or a signal writes into a record.
+enum Ask {
+    Cancel,
+    Signal(String),
+}
+
+/// Times a cancel or a signal is written again on a record that moved.
+const TELL_TRIES: u32 = 4;
 
 /// The migration routes.
 ///

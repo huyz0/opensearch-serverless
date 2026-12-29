@@ -201,6 +201,13 @@ impl MigrationService {
             // until its run writes its own, so a refused resume is refused
             // again.
             seal: resume.as_ref().and_then(|(was, _)| was.seal),
+            // A resume is asked for again: an earlier cancel is spent, the
+            // signals that arrived still count.
+            cancel_requested: false,
+            signals: resume
+                .as_ref()
+                .map(|(was, _)| was.signals.clone())
+                .unwrap_or_default(),
         };
         // The record is this run's first, by a conditional write, so two
         // starts, or two resumes, never both move the seal.
