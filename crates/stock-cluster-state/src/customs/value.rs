@@ -15,6 +15,7 @@ use std::marker::PhantomData;
 use oss_transport::stream::{Input, Output};
 use oss_transport::version::WireVersion;
 
+use crate::between::{complete, whole};
 use crate::ctx::WireCtx;
 use crate::custom::{CompleteCustomDiff, Custom, CustomCodec, CustomDiff};
 use crate::diff::{CompleteDiff, MapDiff, MapDiffCodec, read_string_key, write_string_key};
@@ -125,6 +126,11 @@ impl<T: Value> CustomCodec for CompleteCodec<T> {
             Ok(Box::new(T::read(i, c)?))
         })?))
     }
+
+    fn diff(&self, _: &dyn Custom, after: &dyn Custom) -> Result<Box<dyn CustomDiff>, StateError> {
+        let after = downcast::<T>(after)?;
+        Ok(Box::new(CompleteCustomDiff(Some(Box::new(after.clone())))))
+    }
 }
 
 /// The codec of a custom whose diff is the whole value after, with no flag
@@ -163,6 +169,10 @@ impl<T: Value> CustomCodec for WholeCodec<T> {
         ctx: &WireCtx<'_>,
     ) -> Result<Box<dyn CustomDiff>, StateError> {
         Ok(Box::new(WholeDiff(T::read(input, ctx)?)))
+    }
+
+    fn diff(&self, _: &dyn Custom, after: &dyn Custom) -> Result<Box<dyn CustomDiff>, StateError> {
+        Ok(Box::new(WholeDiff(downcast::<T>(after)?.clone())))
     }
 }
 
@@ -359,6 +369,22 @@ impl<T: MapValue> CustomCodec for MapCodec<T> {
         let diff = MapDiff::read(input, &EntryCodec::<T>::new())?;
         Ok(Box::new(MapCustomDiff::<T>(diff)))
     }
+
+    fn diff(
+        &self,
+        before: &dyn Custom,
+        after: &dyn Custom,
+    ) -> Result<Box<dyn CustomDiff>, StateError> {
+        let (before, after) = (downcast::<T>(before)?, downcast::<T>(after)?);
+        let diff = MapDiff::between(before.entries(), after.entries(), |b, a| {
+            if T::DIFFABLE {
+                complete(b, a)
+            } else {
+                whole(b, a)
+            }
+        });
+        Ok(Box::new(MapCustomDiff::<T>(diff)))
+    }
 }
 
 #[cfg(test)]
@@ -404,6 +430,20 @@ mod tests {
             keep.apply(&StoredScripts::default()),
             Err(StateError::DiffMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn a_whole_custom_diffs_as_the_custom_after() {
+        use crate::customs::replication::BulkReplication;
+        let codec = WholeCodec::<BulkReplication>::new();
+        let (before, after) = (
+            BulkReplication { task: None },
+            BulkReplication { task: None },
+        );
+        let diff = codec.diff(&before, &after).unwrap();
+        assert!(diff.apply(&before).unwrap().eq_custom(&after));
+        assert!(codec.diff(&StoredScripts::default(), &after).is_ok());
+        assert!(codec.diff(&before, &StoredScripts::default()).is_err());
     }
 
     #[test]

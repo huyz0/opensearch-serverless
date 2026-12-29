@@ -6,6 +6,7 @@ src/map.rs	new		Java HashMap and HashSet equality over an order-keeping vector, 
 src/custom.rs	port	server/src/main/java/org/opensearch/cluster/NamedDiffableValueSerializer.java	plus the NamedWriteableRegistry lookup for Metadata.Custom and ClusterState.Custom
 src/customs/mod.rs	port	server/src/main/java/org/opensearch/cluster/ClusterModule.java	getNamedWriteables: the custom codecs a node registers, and those refused at join
 src/diff.rs	port	server/src/main/java/org/opensearch/cluster/DiffableUtils.java	MapDiff and JdkMapDiff; CompleteDiff from AbstractDiffable.java
+src/between.rs	port	server/src/main/java/org/opensearch/cluster/DiffableUtils.java	making diffs from two states: JdkMapDiff constructor, AbstractDiffable.diff, DiffableStringMapDiff, IndexMetadataDiff, MetadataDiff, RoutingTableDiff and ClusterStateDiff constructors
 src/wire/mod.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java	fixed-width, optional and array reads; StreamOutput.java for the writes
 src/wire/generic.rs	port	libs/core/src/main/java/org/opensearch/core/common/io/stream/StreamInput.java	readGenericValue; writeGenericValue in StreamOutput.java
 src/wire/settings.rs	port	server/src/main/java/org/opensearch/common/settings/Settings.java	readSettingsFromStream and writeSettingsToStream
