@@ -9,9 +9,9 @@
 //! the bucket, and the page cache is the node's, not the copy's), with
 //! `reserved_size` unknown. Every other asked section is zeros, as Java's
 //! `new CommonStats(flags)` builds it: the Java coordinator adds each node's
-//! answer into its own, and most sections' `add` reads the other side
-//! without a null check (`RequestCacheStats.add(null)` throws), so an asked
-//! section left absent fails the whole index stats request.
+//! answer into its own, and `RequestCacheStats.add` has no null check, so
+//! an asked request cache section left absent fails the whole index stats
+//! request.
 
 use oss_meta::CommitSegments;
 use oss_stock_wire::stats::{CommonStats, CommonStatsFlags, DocsStats, Flag, StoreStats};
