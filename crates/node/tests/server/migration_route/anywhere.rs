@@ -237,7 +237,8 @@ fn a_resumed_run_waits_for_a_signal_of_its_own() {
     signalled.signals.push("go".to_owned());
     write(&dir, at, &signalled);
 
-    let r = call(&node, "POST", "/_serverless/migrations/m/_resume", None);
+    // The cancelled run frees its indices just after it records its end.
+    let r = super::resume_when_free(&node, "m");
     assert_eq!(r.status, 200, "{}", r.text());
     let resumed = wait_for(&node, "m", "catching_up");
     assert!(resumed.get("signals").is_none(), "{resumed}");
