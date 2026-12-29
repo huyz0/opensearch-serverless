@@ -225,7 +225,7 @@ fn the_lane_holds_enough_writes_waiting_on_the_log_to_fill_a_window() {
     // A write here waits for its log window (100 ms by default) on its lane
     // thread; one thread a core, as Java sizes `write` for a translog fsync,
     // lets only that many shard bulks of the whole member share a window.
-    let lanes = super::lanes();
+    let lanes = super::lanes(true);
     let Some(lane) = lanes
         .iter()
         .find(|lane| lane.actions.iter().any(|a| a == BULK_SHARD))
@@ -242,7 +242,7 @@ fn every_hop_that_may_wait_runs_on_a_lane_and_refreshes_apart_from_the_bulks() {
     // A hop that waits for the routed state on a shared worker could hold
     // back that state; a refresh or flush on the write lane would be
     // rejected when bulks fill it.
-    let lanes = super::lanes();
+    let lanes = super::lanes(true);
     let lane_of = |action: &str| {
         lanes
             .iter()
@@ -262,6 +262,17 @@ fn every_hop_that_may_wait_runs_on_a_lane_and_refreshes_apart_from_the_bulks() {
     assert_eq!(lane_of(super::broadcast::FLUSH_REPLICA), replicas);
     assert_ne!(replicas, writes);
     assert_ne!(replicas, broadcasts);
+    // A stock primary's recovery source holds its thread for the whole
+    // copy: apart from every other lane, and only where stock shards are.
+    let sources = lane_of(oss_stock_wire::recovery::actions::START_RECOVERY);
+    assert!(![writes, broadcasts, replicas].contains(&sources));
+    let plain = super::lanes(false);
+    assert_eq!(plain.len(), lanes.len() - 1);
+    assert!(plain.iter().all(|lane| {
+        lane.actions
+            .iter()
+            .all(|a| a != oss_stock_wire::recovery::actions::START_RECOVERY)
+    }));
 }
 
 /// The time a call or a wait may take from now.

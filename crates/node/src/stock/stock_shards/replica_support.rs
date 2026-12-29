@@ -23,6 +23,12 @@ use oss_transport::node::DiscoveryNode;
 use oss_transport::server::Handlers;
 use oss_transport::stream::{Output, TaskId};
 
+use oss_transport::actions::read::{GetRequest, GetResponse};
+use oss_transport::actions::write::{BulkRequest, BulkResponse};
+
+use super::super::data_plane::Engine;
+use super::super::shard_actions::{Copy, SearchAsk, Searched, Shards};
+use super::StockShards;
 use super::peers::PeerCall;
 
 use super::super::data_plane::INDEX;
@@ -396,5 +402,30 @@ impl PeerCall for Network {
                 Replica::Fails(e) => Err(CallError::Remote(e.clone())),
             },
         }
+    }
+}
+
+/// The shard actions' view of a node holding the primary `a0`.
+pub(super) struct Lead(pub(super) Arc<StockShards>);
+
+impl Shards for Lead {
+    fn copy(&self, _: &oss_stock_wire::shard::ShardId) -> Option<Copy> {
+        Some(Copy {
+            allocation_id: "a0".into(),
+            primary: true,
+            primary_term: 1,
+        })
+    }
+
+    fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {
+        self.0.bulk(request)
+    }
+
+    fn get(&self, request: &GetRequest) -> Result<GetResponse, RemoteException> {
+        self.0.get(request)
+    }
+
+    fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
+        self.0.search(ask)
     }
 }

@@ -226,7 +226,7 @@ fn a_close_with_bytes_past_its_end_or_naming_no_shard_is_refused_unread() {
 
 #[test]
 fn a_close_runs_on_its_own_lane_never_on_the_shared_workers() {
-    let lanes = super::lanes();
+    let lanes = super::lanes(true);
     let serving: Vec<_> = lanes
         .iter()
         .filter(|lane| lane.actions.iter().any(|a| a == CLOSE_SHARD))

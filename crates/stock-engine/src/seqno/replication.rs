@@ -237,9 +237,11 @@ impl ReplicationTracker {
         let global = self.global_checkpoint;
         let pending = self.pending_in_sync.contains(allocation_id);
         let c = self.state_mut(allocation_id)?;
-        if !c.tracked || c.in_sync || pending {
+        // A copy in sync already is marked again: a recovery that failed
+        // after marking it is tried again, as Java allows.
+        if !c.tracked || pending {
             return Err(TrackerError::Refused(format!(
-                "shard copy {allocation_id} must be tracked, not in sync and not waiting to mark it in sync"
+                "shard copy {allocation_id} must be tracked and not waiting to mark it in sync"
             )));
         }
         c.local_checkpoint = c.local_checkpoint.max(local_checkpoint);

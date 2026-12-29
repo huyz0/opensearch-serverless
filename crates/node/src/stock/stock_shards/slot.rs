@@ -291,6 +291,21 @@ impl Slot {
         })
     }
 
+    /// Runs `f` over an open primary's directory, engine and replication
+    /// group, for a recovery it is the source of.
+    pub(super) fn with_source<T>(
+        &mut self,
+        f: impl FnOnce(&FsDirectory, &mut LocalShard<'_>, &mut super::primary_group::Group) -> T,
+    ) -> Option<T> {
+        let group = self.group.as_mut()?;
+        self.cell.as_mut().and_then(|cell| {
+            cell.with_dependent_mut(|dir, held| match held {
+                Held::Open(shard) => Some(f(dir, shard, group)),
+                Held::Recovering(_) | Held::Gone => None,
+            })
+        })
+    }
+
     /// Runs `f` over the engine of a replica copy: open, or opened by its
     /// recovery for the operations past the files, which a primary sends
     /// once it tracks the copy.
