@@ -190,6 +190,9 @@ fn a_new_primary_takes_writes_and_reads_them_back() {
     engine.refresh(&copy.shard).unwrap();
     let stats = engine.stats(&copy.shard, &CommonStatsFlags::all()).unwrap();
     assert_eq!(stats.docs.map(|d| d.count), Some(1));
+    // Every section asked is answered, at zero where not counted: Java's
+    // `CommonStats.add` fails on some sections one copy leaves out.
+    assert!(stats.request_cache.is_some() && stats.query_cache.is_some());
 }
 
 #[test]

@@ -10,3 +10,6 @@ Evidence for [SPEC.md](SPEC.md), each line a test run on the branch.
 - AC-6: `crates/node/src/stock/stock_shards/primary_writes_tests.rs` `copies_not_tracked_are_counted_and_skipped`; `crates/node/src/stock/stock_shards/tests.rs` `a_new_primary_takes_writes_and_reads_them_back`.
 - AC-7: `crates/node/src/stock/stock_shards/primary_writes_tests.rs` `an_in_sync_copy_no_longer_assigned_is_marked_stale_first`.
 - AC-8: `crates/node/src/stock/stock_shards/primary_writes_tests.rs` `the_primary_phase_replicates_as_the_hop_does`, `a_replica_unreached_or_closed_is_reported_and_answered`.
+- AC-9: `crates/node/src/stock/stock_shards/primary_broadcast_tests.rs` `a_refresh_and_a_flush_reach_the_replica_and_count_it`.
+- AC-10: `crates/node/src/stock/stock_shards/primary_broadcast_tests.rs` `a_replica_failing_a_refresh_is_counted_and_not_reported`.
+- AC-11: `crates/node/src/stock/stock_shards/tests.rs` `a_new_primary_takes_writes_and_reads_them_back` (its stats assertion).

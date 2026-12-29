@@ -282,20 +282,38 @@ pub(super) fn refresh_body(to: To<'_>) -> Vec<u8> {
     encode(|o| c.write(o, |h, o| h.write(o)))
 }
 
+/// A flush's `ShardFlushRequest` after its replication fields.
+fn flush_fields(o: &mut Output<'_>, force: bool) -> Result<(), oss_stock_wire::Error> {
+    TaskId::EMPTY.write(o)?;
+    o.string_array(&[INDEX])?;
+    o.vint(1)?;
+    o.vint(0)?;
+    o.vint(0)?;
+    o.bool(force)?;
+    o.bool(true)?;
+    Ok(())
+}
+
+/// A refresh's shard request, as a coordinator sends it to the primary.
+pub(super) fn shard_refresh_body() -> Vec<u8> {
+    encode(|o| full().write(o))
+}
+
+/// A flush's shard request, as a coordinator sends it to the primary.
+pub(super) fn shard_flush_body(force: bool) -> Vec<u8> {
+    encode(|o| {
+        full().write(o)?;
+        flush_fields(o, force)
+    })
+}
+
 /// A flush's replica phase.
 pub(super) fn flush_body(to: To<'_>, force: bool) -> Vec<u8> {
     let c = concrete(to, full());
     encode(|o| {
         c.write(o, |h, o: &mut Output<'_>| {
             h.write(o)?;
-            TaskId::EMPTY.write(o)?;
-            o.string_array(&[INDEX])?;
-            o.vint(1)?;
-            o.vint(0)?;
-            o.vint(0)?;
-            o.bool(force)?;
-            o.bool(true)?;
-            Ok(())
+            flush_fields(o, force)
         })
     })
 }
@@ -427,5 +445,9 @@ impl Shards for Lead {
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
         self.0.search(ask)
+    }
+
+    fn refresh(&self, shard: &oss_stock_wire::shard::ShardId) -> Result<(), RemoteException> {
+        self.0.refresh(shard)
     }
 }

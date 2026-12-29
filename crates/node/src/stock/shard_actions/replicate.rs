@@ -1,11 +1,11 @@
-//! What a shard bulk's primary phase asks of the copies beyond the one
-//! that applied it: a stock primary held on this member sends the bulk to
-//! the shard's other copies, as Java's `ReplicationOperation` does; a
-//! hybrid or ebs primary has none, its replicas reading the bucket.
+//! What a shard bulk's, refresh's or flush's primary phase asks of the
+//! copies beyond the one that took it: a stock primary held on this member
+//! sends it to the shard's other copies, as Java's `ReplicationOperation`
+//! does; a hybrid or ebs primary has none, its replicas reading the bucket.
 
 use std::time::Instant;
 
-use oss_stock_wire::bulk::{BulkShardRequest, BulkShardResponse};
+use oss_stock_wire::bulk::{BulkShardRequest, BulkShardResponse, ShardInfo};
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::RemoteException;
 
@@ -32,6 +32,35 @@ pub(crate) trait Replicate: Send + Sync {
         request: &BulkShardRequest,
         response: &mut BulkShardResponse,
     ) -> Result<(), RemoteException>;
+
+    /// Takes a refresh or flush on a stock primary of `shard` held here: a
+    /// flush commits the primary (a refresh was taken by the shard's
+    /// engine already), then `request`, the shard request as the primary
+    /// got it, goes to every other copy of the replication group. The
+    /// copies it reached; `None` when the primary is not a stock one held
+    /// here.
+    ///
+    /// # Errors
+    ///
+    /// The primary failing its flush.
+    fn broadcast(
+        &self,
+        shard: &ShardId,
+        asked: Broadcast,
+        request: &[u8],
+    ) -> Result<Option<ShardInfo>, RemoteException>;
+}
+
+/// A refresh or flush a broadcast asks of a shard's primary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Broadcast {
+    /// `indices:admin/refresh[s]`.
+    Refresh,
+    /// `indices:admin/flush[s]`, with its `force`.
+    Flush {
+        /// Commit even when nothing changed since the last commit.
+        force: bool,
+    },
 }
 
 /// Applies `request` on the primary of `shard` held in `shards`, then sends
