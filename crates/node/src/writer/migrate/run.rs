@@ -47,7 +47,7 @@ const BULK_FAILED: &str = "the target bulk failed (";
 
 /// Whether a run that failed for `reason` may succeed if resumed: every
 /// failure but a check that found the target and source apart, a later run
-/// into the target, one of [`NEVER_PASS`], a bulk or a document the target
+/// into the target, one of the never-passing failures, a bulk or a document the target
 /// refused with a status other than 429 or 5xx, and a panic.
 #[must_use]
 pub fn may_pass(reason: &str) -> bool {
