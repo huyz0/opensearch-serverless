@@ -75,25 +75,35 @@ fn wide_and_deep_comparisons_fit_the_caller_reservation() {
             reverse_members(value);
         }
         let bound = compare::comparison_bytes(&a).saturating_add(compare::comparison_bytes(&b));
-        // Keep the baseline above the allocator's previous high-water mark;
-        // PeakWindow otherwise conservatively includes fixture construction.
-        let padding = vec![
-            0u8;
-            ALLOC
-                .max_allocated()
-                .saturating_sub(ALLOC.allocated())
-                .saturating_add(4096)
-        ];
-        std::hint::black_box(&padding);
-        let window = PeakWindow::start(&ALLOC);
-        let same = compare::equivalent(&a, &b);
-        let peak = window.peak_bytes();
-        assert!(same);
+        // The reading is an upper bound: another thread of the process that
+        // frees memory between the padding and the window's start lowers the
+        // baseline under the old maximum (96 bytes failed the empty case once,
+        // under coverage). The least of three readings is still an upper bound.
+        let mut peak = usize::MAX;
+        for _ in 0..3 {
+            // Keep the baseline above the allocator's previous high-water mark;
+            // PeakWindow otherwise conservatively includes fixture construction.
+            let padding = vec![
+                0u8;
+                ALLOC
+                    .max_allocated()
+                    .saturating_sub(ALLOC.allocated())
+                    .saturating_add(4096)
+            ];
+            std::hint::black_box(&padding);
+            let window = PeakWindow::start(&ALLOC);
+            let same = compare::equivalent(&a, &b);
+            peak = peak.min(window.peak_bytes());
+            assert!(same);
+            drop(padding);
+            if peak <= bound {
+                break;
+            }
+        }
         assert!(
             peak <= bound,
             "{width}/{depth}: peak{peak} exceeds reserved{bound}"
         );
-        drop(padding);
     }
     let a = members(br#"{"items":[{"x":1,"y":2},{"x":3,"y":4}]}"#);
     let b = members(br#"{"items":[{"y":2,"x":1},{"y":4,"x":3}]}"#);
