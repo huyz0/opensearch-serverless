@@ -79,11 +79,21 @@ Record the exact head and dirty changes (the commands print head/dirty state), b
 |---|---|---|
 | pre-commit hook | every commit | fmt, the tree checks, commit message (seconds) |
 | pre-push hook | every push | the whole gate: clippy, tests, coverage, docs |
-| `ci.yml` | each PR push, main | PR text and risk, commit messages, tree checks; for Rust changes fmt, clippy, docs, tests of affected crates, mutants on changed lines |
+| `ci.yml` | each PR push, the merge queue, main | PR text and risk, commit messages, tree checks; for Rust changes fmt, clippy, docs, tests of affected crates, mutants on changed lines |
 | `nightly.yml` | 03:17 UTC | coverage, mutants (8 lanes, four at a time, one 336th each, round-robin), slow tests, arm64 clippy, chunkjson fuzzing |
 | `docs-site.yml` | a PR or main push that changes docs, `AGENTS.md`, the skills, the site generator or a settings or boot-config file | generates the mdBook source and builds the site, so a change that breaks it fails its PR; the built site is kept 7 days as an artifact ([building the site](site/building.md)) |
 | `ci-report.yml` | Mondays | cost and queue report |
 | `strip-comment-footer.yml` | a PR or issue comment, review or review comment posted or edited | removes the tool-appended Claude Code footer with its own token, as `ci.yml` does for PR bodies (`strip-pr-footer.py`, run from the default branch) |
+
+## Merge queue
+
+`ci.yml` also runs on `merge_group`, the queue's merge of `main` and the queued
+pull requests, with the steps chosen by what the group changes against `main`
+(the PR-only steps, PR text, commit messages, torch worker and mutants, are
+skipped). The queue itself is a ruleset on `main` that requires `ci`;
+`scripts/merge-queue-setup.sh` creates it. Once it is on, a green PR is
+enqueued with auto-merge (`gh api -X PUT repos/zeroio/opensearch-serverless/pulls/N/ccr/auto_merge -f merge_method=squash`),
+not merged directly, and the squash commit takes the PR title and body.
 
 ## Enforced by
 

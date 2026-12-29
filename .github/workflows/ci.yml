@@ -14,6 +14,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main]
+  # The merge queue's temporary branch (gh-readonly-queue/main/*): main plus
+  # the queued pull requests, checked on what they change together.
+  merge_group:
   workflow_dispatch:
 
 # A newer push to the same PR replaces the run in flight, and a newer main
@@ -62,10 +65,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
+          if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
             git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
             git diff --name-only --diff-filter=A "$BASE...$HEAD" > "$RUNNER_TEMP/added.txt"
           else
