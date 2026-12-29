@@ -23,7 +23,6 @@ use super::recovery::{After, Job, after};
 use super::recovery_support::{
     LOCAL, Primary, assigned, call, encode, member, opensearch, remote, settle, shard, state_with,
 };
-use super::replica_permit::PROMOTION_LATER;
 use super::replica_support::sync_body;
 use super::target_actions::HANDOFF_LATER;
 use super::{Split, StockShards, add_handlers};
@@ -304,20 +303,21 @@ fn the_syncs_and_stray_requests_reach_only_the_copy_held() {
     )
     .unwrap_err();
     assert!(old.root().message.as_deref().unwrap().contains("too old"));
-    let newer = call(
+    // A newer term is a primary promoted elsewhere: the copy follows it,
+    // and its old primary's term is then too old.
+    call(
         &handlers,
         GLOBAL_CHECKPOINT_SYNC_REPLICA,
         &sync_body(GLOBAL_CHECKPOINT_SYNC_REPLICA, "r0", 2, 3),
     )
+    .unwrap();
+    let stale = call(
+        &handlers,
+        GLOBAL_CHECKPOINT_SYNC_REPLICA,
+        &sync_body(GLOBAL_CHECKPOINT_SYNC_REPLICA, "r0", 1, 3),
+    )
     .unwrap_err();
-    assert!(
-        newer
-            .root()
-            .message
-            .as_deref()
-            .unwrap()
-            .contains(PROMOTION_LATER)
-    );
+    assert!(stale.root().message.as_deref().unwrap().contains("too old"));
 
     // A target request naming no recovery under way is a shard not held.
     let stray = PrepareForTranslogRequest {

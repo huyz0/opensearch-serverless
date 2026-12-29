@@ -4,11 +4,13 @@
 //!
 //! A request naming another allocation id is a shard not held here, as
 //! Java answers it. An older primary term is refused
-//! as too old. A newer term means the primary was promoted, which this
-//! member does not follow yet, so it is refused too, and the primary fails
-//! the copy. The request's global checkpoint is then taken unless it is
-//! past the copy's persisted local checkpoint
-//! (`updateGlobalCheckpointOnReplica`), as a recovering copy gets it.
+//! as too old. A newer term means a primary was promoted elsewhere: an
+//! open copy takes the request's global checkpoint, resets to it when it
+//! holds operations above it, and takes the term (`bumpPrimaryTerm`); a
+//! copy still recovering is refused, as Java refuses a shard not started.
+//! The request's global checkpoint is then taken unless it is past the
+//! copy's persisted local checkpoint (`updateGlobalCheckpointOnReplica`),
+//! as a recovering copy gets it.
 
 use std::sync::Arc;
 
@@ -19,10 +21,6 @@ use oss_transport::exception::RemoteException;
 use super::super::shard_actions::refuse;
 use super::shards::{StockShards, lock};
 use super::slot::Slot;
-
-/// Why a replica phase under a newer primary term is refused.
-pub(crate) const PROMOTION_LATER: &str =
-    "a Rust stock replica does not follow a promoted primary yet";
 
 /// The shard, copy, term and global checkpoint a replica phase names.
 pub(super) struct Asked {
@@ -101,15 +99,23 @@ pub(super) fn with_permit<T>(
             shard,
         ));
     }
-    if asked.primary_term > term {
-        // ALLOC: one message a refused request.
-        return Err(refuse::on(
-            refuse::illegal_state(format!(
-                "{PROMOTION_LATER}: operation primary term [{}], held [{term}]",
-                asked.primary_term
-            )),
-            shard,
-        ));
+    if asked.primary_term > term
+        && let Err(why) = follow(&mut held, asked)?
+    {
+        // `failShard("exception during primary term transition")`: the
+        // copy is let go, and the data plane reports it failed.
+        drop(held.shut(false));
+        drop(held);
+        drop(shards.forget(shard));
+        oss_obs::error!(
+            "a stock replica failed its primary term transition",
+            index = shard.index.name.as_str(),
+            shard = shard.id,
+            primary_term = asked.primary_term,
+            why = why.as_str()
+        );
+        // ALLOC: one message a failed term transition.
+        return Err(refuse::on(refuse::illegal_state(why), shard));
     }
     held.with_replica(|s| {
         // `updateGlobalCheckpointOnReplica`: a checkpoint past the copy's
@@ -143,4 +149,74 @@ pub(super) fn failed(
 ) -> RemoteException {
     // ALLOC: one message a failed replica phase.
     refuse::on(refuse::illegal_state(e.to_string()), shard)
+}
+
+/// Follows a primary promoted elsewhere under the newer term `asked`
+/// names (`innerAcquireReplicaOperationPermit`'s term transition): the
+/// copy's operations above the global checkpoint, which the new primary
+/// may not hold, are dropped by a reset, then its resync sends its own.
+/// Answers `Err` inside when the transition failed, which fails the copy.
+///
+/// # Errors
+///
+/// The copy still recovering or leading a group here, which Java refuses
+/// as a shard not started (an `IndexShardNotStartedException` carries the
+/// shard's state, which this member's transport does not write, so it is
+/// an illegal state here; the primary fails the copy on either).
+fn follow(held: &mut Slot, asked: &Asked) -> Result<Result<(), String>, RemoteException> {
+    let shard = &asked.shard;
+    let state = if held.group.is_some() {
+        Some("a primary")
+    } else if !held.is_open() {
+        Some("a copy still recovering")
+    } else {
+        None
+    };
+    if let Some(state) = state {
+        // ALLOC: one message a refused request.
+        return Err(refuse::on(
+            refuse::illegal_state(format!(
+                "{state} does not follow a newer primary term [{}]",
+                asked.primary_term
+            )),
+            shard,
+        ));
+    }
+    let (global_checkpoint, max_seq_no) = held
+        .with(|s| {
+            if asked.global_checkpoint <= s.seq_no_stats().local_checkpoint {
+                s.set_global_checkpoint(asked.global_checkpoint);
+            }
+            let stats = s.seq_no_stats();
+            (stats.global_checkpoint, stats.max_seq_no)
+        })
+        .ok_or_else(|| refuse::not_held(shard))?;
+    oss_obs::info!(
+        "stock replica detected a new primary",
+        index = shard.index.name.as_str(),
+        shard = shard.id,
+        primary_term = asked.primary_term,
+        global_checkpoint = global_checkpoint,
+        max_seq_no = max_seq_no
+    );
+    if global_checkpoint < max_seq_no {
+        let replayed = held.reset_to_global_checkpoint(asked.primary_term);
+        if let Ok(replayed) = replayed {
+            oss_obs::info!(
+                "stock replica reset to its global checkpoint",
+                index = shard.index.name.as_str(),
+                shard = shard.id,
+                replayed = replayed
+            );
+        }
+        return Ok(replayed.map(|_| ()));
+    }
+    Ok(
+        match held.with(|s| s.set_primary_term(asked.primary_term)) {
+            Some(Ok(())) => Ok(()),
+            Some(Err(e)) => Err(e.to_string()),
+            // ALLOC: one message a failed term transition.
+            None => Err("the copy is not open".to_owned()),
+        },
+    )
 }

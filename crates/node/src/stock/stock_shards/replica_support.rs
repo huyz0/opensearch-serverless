@@ -167,7 +167,7 @@ fn written(
     kind: ResponseKind,
     id: &str,
     (seq_no, version): (i64, i64),
-    result: u8,
+    (result, primary_term): (u8, i64),
 ) -> DocWriteResponse {
     DocWriteResponse {
         kind,
@@ -175,7 +175,7 @@ fn written(
         id: id.into(),
         version,
         seq_no,
-        primary_term: 1,
+        primary_term,
         forced_refresh: false,
         result,
         get: None,
@@ -194,18 +194,19 @@ fn failure(id: &str, seq_no: i64, term: i64) -> ItemFailure {
     }
 }
 
-fn item(position: i32, item: &Item<'_>) -> BulkItemRequest {
+/// Item `item` at `position`, written by a primary of `term`.
+fn item(position: i32, item: &Item<'_>, term: i64) -> BulkItemRequest {
     let (request, op_type, response, failure) = match *item {
         Item::Index(id, seq, version) => (
             DocWriteRequest::Index(index_request(id)),
             0,
-            Some(written(ResponseKind::Index, id, (seq, version), 0)),
+            Some(written(ResponseKind::Index, id, (seq, version), (0, term))),
             None,
         ),
         Item::Delete(id, seq, version) => (
             DocWriteRequest::Delete(delete_request(id)),
             3,
-            Some(written(ResponseKind::Delete, id, (seq, version), 2)),
+            Some(written(ResponseKind::Delete, id, (seq, version), (2, term))),
             None,
         ),
         Item::RoutedDelete(id, routing, seq, version) => (
@@ -214,7 +215,7 @@ fn item(position: i32, item: &Item<'_>) -> BulkItemRequest {
                 ..delete_request(id)
             }),
             3,
-            Some(written(ResponseKind::Delete, id, (seq, version), 2)),
+            Some(written(ResponseKind::Delete, id, (seq, version), (2, term))),
             None,
         ),
         Item::Media(id, seq, media) => (
@@ -223,7 +224,7 @@ fn item(position: i32, item: &Item<'_>) -> BulkItemRequest {
                 ..index_request(id)
             }),
             0,
-            Some(written(ResponseKind::Index, id, (seq, 1), 0)),
+            Some(written(ResponseKind::Index, id, (seq, 1), (0, term))),
             None,
         ),
         Item::Failed(id, seq) => (
@@ -247,7 +248,7 @@ fn item(position: i32, item: &Item<'_>) -> BulkItemRequest {
         Item::Noop(id) => (
             DocWriteRequest::Index(index_request(id)),
             2,
-            Some(written(ResponseKind::Update, id, (3, 1), 4)),
+            Some(written(ResponseKind::Update, id, (3, 1), (4, term))),
             None,
         ),
     };
@@ -270,7 +271,10 @@ pub(super) fn bulk_body(to: To<'_>, refresh: RefreshPolicy, items: &[Item<'_>]) 
         BulkShardRequest {
             header: full(),
             refresh,
-            items: (0..).zip(items).map(|(i, it)| Some(item(i, it))).collect(),
+            items: (0..)
+                .zip(items)
+                .map(|(i, it)| Some(item(i, it, to.primary_term)))
+                .collect(),
         },
     );
     encode(|o| BulkShardRequest::write_concrete(&c, o))
@@ -318,16 +322,21 @@ pub(super) fn flush_body(to: To<'_>, force: bool) -> Vec<u8> {
     })
 }
 
-/// A resync's replica phase, with no operations.
-pub(super) fn resync_body(to: To<'_>) -> Vec<u8> {
+/// A resync's replica phase: `operations`, then the earlier terms'
+/// operations above `trim_above_seq_no` trimmed.
+pub(super) fn resync_body(
+    to: To<'_>,
+    trim_above_seq_no: i64,
+    operations: Vec<oss_stock_wire::replication::Operation>,
+) -> Vec<u8> {
     let c = concrete(
         to,
         ResyncReplicationRequest {
             header: full(),
             refresh: RefreshPolicy::None,
-            trim_above_seq_no: -2,
+            trim_above_seq_no,
             max_seen_auto_id_timestamp: -1,
-            operations: Vec::new(),
+            operations,
         },
     );
     encode(|o| c.write(o, |r, o| r.write(o)))

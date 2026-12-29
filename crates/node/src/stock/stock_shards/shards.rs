@@ -141,7 +141,7 @@ impl StockShards {
         Some((id.clone(), self.slot(&id)?))
     }
 
-    fn forget(&self, shard: &ShardId) -> Option<Arc<Mutex<Slot>>> {
+    pub(super) fn forget(&self, shard: &ShardId) -> Option<Arc<Mutex<Slot>>> {
         let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = slots.remove(&key(shard))?;

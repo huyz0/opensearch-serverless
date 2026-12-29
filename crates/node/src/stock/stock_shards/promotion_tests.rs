@@ -18,12 +18,13 @@ use oss_transport::stream::{Input, Output};
 use super::super::committed::Committed;
 use super::super::data_plane::{Assigned, Engine, INDEX, Prepared, routing, test_state};
 use super::super::shard_actions::Copy;
+use super::super::shard_actions::broadcast::REFRESH_REPLICA;
 use super::add_handlers;
 use super::peers::PeerCall;
 use super::primary_writes_tests::{REPLICA_NODE, add_node, reported};
 use super::recovery::{Recoveries, StartCall};
 use super::recovery_support::{LOCAL, Open, Primary, assigned, call, remote, settle, state_with};
-use super::replica_support::{Item, Network, Replica, To, bulk_body};
+use super::replica_support::{Item, Network, Replica, To, bulk_body, refresh_body};
 use super::shards::{StockShards, lock};
 
 /// A copy that answers a resync batch at this local checkpoint.
@@ -81,6 +82,15 @@ fn holding_nothing(root: &TempDir, network: &Arc<Network>) -> (Arc<StockShards>,
 /// A replica `r1` recovered empty here, its peers `network`, holding the
 /// operations 0, 1 and 3 of term 1 with the global checkpoint at 0.
 fn holding(root: &TempDir, network: &Arc<Network>) -> (Arc<StockShards>, Arc<Committed>) {
+    let (stock, committed, _) = holding_with_handlers(root, network);
+    (stock, committed)
+}
+
+/// [`holding`], with the member's handlers.
+fn holding_with_handlers(
+    root: &TempDir,
+    network: &Arc<Network>,
+) -> (Arc<StockShards>, Arc<Committed>, Handlers) {
     let (stock, committed, handlers) = recovered(root, network);
     // The global checkpoint a replica phase carries is taken before its
     // operations: the second's 0 is below the copy's checkpoint by then.
@@ -96,7 +106,7 @@ fn holding(root: &TempDir, network: &Arc<Network>) -> (Arc<StockShards>, Arc<Com
         let body = bulk_body(to, RefreshPolicy::None, items);
         call(&handlers, BULK_SHARD_REPLICA, &body).unwrap();
     }
-    (stock, committed)
+    (stock, committed, handlers)
 }
 
 /// `r1` the primary here at term 2, `r2` a started replica on the other
@@ -297,4 +307,49 @@ fn the_members_engine_resyncs_on_a_thread_of_its_own() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(resyncs(&network).len(), 3);
+}
+
+// stock-replica-follow AC-8
+#[test]
+fn a_copy_reset_for_another_primary_restores_its_history_when_promoted() {
+    let root = TempDir::new("stock-promotion-restore");
+    let mut handlers = Handlers::new();
+    handlers.insert(RESYNC_REPLICA.to_owned(), Arc::new(Resynced(3)));
+    let network = Network::new(Replica::Takes(handlers), false);
+    let (stock, committed, member) = holding_with_handlers(&root, &network);
+    // A primary of term 2 elsewhere: the copy resets to its checkpoint 0.
+    let elsewhere = To {
+        allocation_id: "r1",
+        primary_term: 2,
+        global_checkpoint: 0,
+    };
+    call(&member, REFRESH_REPLICA, &refresh_body(elsewhere)).unwrap();
+    let (state, copy) = promoted_state(&committed);
+    let slot = stock.slot(&copy.shard).unwrap();
+    let max = lock(&slot).with(|s| s.seq_no_stats().max_seq_no);
+    assert_eq!(max, Some(0), "reset to the global checkpoint");
+
+    // That primary failed before its resync: this copy, promoted, gets
+    // back operations 1 and 3 from its translog and fills 2.
+    let copy = Assigned {
+        copy: Copy {
+            primary_term: 3,
+            ..copy.copy
+        },
+        ..copy
+    };
+    stock.promote(&state, &copy).unwrap();
+    let stats = lock(&slot).with(|s| s.seq_no_stats()).expect("open");
+    assert_eq!((stats.local_checkpoint, stats.max_seq_no), (3, 3));
+    let ops: Vec<(i64, i64, bool)> = resyncs(&network)
+        .iter()
+        .flat_map(|(_, r, _, _)| r.operations.iter())
+        .map(|op| match op {
+            Operation::Index(i) => (i.seq_no, i.primary_term, false),
+            Operation::Delete(d) => (d.seq_no, d.primary_term, false),
+            Operation::NoOp(n) => (n.seq_no, n.primary_term, true),
+        })
+        .collect();
+    assert!(ops.contains(&(1, 1, false)), "{ops:?}");
+    assert!(ops.contains(&(3, 1, false)), "{ops:?}");
 }

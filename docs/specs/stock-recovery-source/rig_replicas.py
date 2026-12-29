@@ -11,6 +11,10 @@ beside the Java nodes and checks both directions:
 - `promotion`: a primary on `stock-1` with a Rust replica has its copy
   cancelled; the Rust replica is promoted, takes more writes, and the Java
   copy assigned again recovers from it and counts every document.
+- `follow`: a primary on `stock-1` with replicas on `stock-0` and the Rust
+  member has its copy cancelled; the manager promotes the Java replica, and
+  the Rust replica follows it under the new term, keeping its allocation id
+  (not failed and recovered again), and holds every later write.
 
 Each copy must be started and in sync, the Java copy must hold every
 operation, and a Java primary's global checkpoint must cover them all (it
@@ -162,7 +166,7 @@ def in_sync(index):
     return ids, {s["allocation_id"]["id"] for s in shards if s.get("allocation_id")}
 
 
-def settled(index, total, java_holds_gcp):
+def settled(index, total, java_holds_gcp, node=JAVA_NODE, count=2):
     """The Java copy has every operation, both copies are in sync, and, when
     `java_holds_gcp` (a Java primary), its global checkpoint covers them all,
     which it takes only once the Rust replica's local checkpoint does. The
@@ -171,13 +175,13 @@ def settled(index, total, java_holds_gcp):
     last = total - 1
 
     def same():
-        max_seq_no, local, gcp = seq_nos(index)[JAVA_NODE]
+        max_seq_no, local, gcp = seq_nos(index)[node]
         ids, copies_ = in_sync(index)
         return (
             max_seq_no == last
             and local == last
             and (gcp == last or not java_holds_gcp)
-            and len(copies_) == 2
+            and len(copies_) == count
             and ids == copies_
         )
     wait(f"{index} copies in step at {total}", same, 120)
@@ -238,10 +242,53 @@ def promotion():
     return f"{index}: Rust replica promoted, Java copy recovered from it and counts all {total} documents"
 
 
+def rust_allocation_id(index):
+    nodes = call("GET", "/_nodes")["nodes"]
+    names = {k: v["name"] for k, v in nodes.items()}
+    shards = call("GET", "/_cluster/state/routing_table/" + index)["routing_table"]["indices"][index]["shards"]["0"]
+    return next((s["allocation_id"]["id"] for s in shards if names.get(s["node"]) == RUST and s.get("allocation_id")), None)
+
+
+def follow(lines):
+    """A Java primary with a Java and a Rust replica loses its copy: the
+    Java replica is promoted, and the Rust replica follows it without being
+    failed, then holds every later write."""
+    index = "rig-follow"
+    other = "stock-0"
+    create(index, JAVA_NODE)
+    load(index, 0, FIRST)
+    call("PUT", f"/{index}/_settings", {
+        "index.routing.allocation.require._name": None,
+        "index.routing.allocation.include._name": f"{JAVA_NODE},{other},{RUST}",
+        "index.number_of_replicas": 2,
+    })
+    want = sorted([(JAVA_NODE, True, "STARTED"), (other, False, "STARTED"), (RUST, False, "STARTED")], key=str)
+    wait(f"{index} replicas on {other} and {RUST}", lambda: sorted(copies(index), key=str) == want, 300)
+    load(index, FIRST, 100)
+    before = rust_allocation_id(index)
+    call("POST", "/_cluster/reroute", {
+        "commands": [{"cancel": {"index": index, "shard": 0, "node": JAVA_NODE, "allow_primary": True}}],
+    })
+    wait(f"{index} primary moved off {JAVA_NODE}", lambda: (JAVA_NODE, True, "STARTED") not in copies(index), 120)
+    primary = next(n for n, p, st in copies(index) if p)
+    if primary == RUST:
+        raise RuntimeError("the manager promoted the Rust replica, so no Rust copy followed a Java one")
+    load(index, FIRST + 100, MORE)
+    call("POST", f"/{index}/_refresh")
+    total = FIRST + 100 + MORE
+    want = sorted([(other, True, "STARTED"), (JAVA_NODE, False, "STARTED"), (RUST, False, "STARTED")], key=str)
+    wait(f"{index} copies started again", lambda: sorted(copies(index), key=str) == want, 300)
+    settled(index, total, True, node=other, count=3)
+    after = rust_allocation_id(index)
+    assert after == before, f"the Rust copy was failed and recovered again: {before} then {after}"
+    assert any("stock replica detected a new primary" in l for l in lines), "the member logged no term transition"
+    return f"{index}: Rust replica followed the Java replica promoted on {other} as {before} and holds {total} operations"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(REPO / "target" / "debug" / "oss-node"))
-    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion"])
+    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion", "follow"])
     p.add_argument("--keep", action="store_true", help="leave the indices and member log behind")
     args = p.parse_args()
     call("PUT", "/_cluster/settings", {"persistent": {"cluster.routing.rebalance.enable": "none"}})
@@ -250,7 +297,12 @@ def main():
     failed = False
     try:
         wait("the Rust member to join", lambda: RUST in {n["name"] for n in call("GET", "/_nodes")["nodes"].values()}, 120)
-        runs = {"java-primary": java_primary, "rust-primary": rust_primary, "promotion": promotion}
+        runs = {
+            "java-primary": java_primary,
+            "rust-primary": rust_primary,
+            "promotion": promotion,
+            "follow": lambda: follow(lines),
+        }
         for name, run in runs.items():
             if args.only and name != args.only:
                 continue
@@ -261,7 +313,7 @@ def main():
                 print("FAIL", name, e, flush=True)
     finally:
         if not args.keep:
-            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion"):
+            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion", "rig-follow"):
                 try:
                     call("DELETE", f"/{index}")
                 except RuntimeError:
