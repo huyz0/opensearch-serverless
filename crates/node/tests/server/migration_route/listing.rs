@@ -78,7 +78,8 @@ fn a_walk_finds_a_run_once_active_and_then_final() {
     assert_eq!(counts, (0, 1));
 
     // A resume makes it active again, and it stays one entry.
-    let r = call(&node, "POST", "/_serverless/migrations/m/_resume", None);
+    // The cancelled run frees its indices just after it records its end.
+    let r = super::resume_when_free(&node, "m");
     assert_eq!(r.status, 200, "{}", r.text());
     wait_for(&node, "m", "catching_up");
     let (found, counts, _) = walk(&node, "m");
