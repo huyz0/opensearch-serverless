@@ -16,7 +16,7 @@ Not in this change:
 - **Byte and binary exact-only vectors** (`data_type: byte` or `binary` on an index without graphs) are refused by the mapping reader, so such an index's copy fails its open.
 - **The vector engine with graphs.** At `index.knn: true` a field without a method is written as Lucene HNSW; Java's k-NN default engine is faiss. A field naming the Lucene engine is written as Java writes it.
 - **Codecs.** `index.codec.compression_level` is not read (zstd at level 3) and `qat_*` codecs write the default stored-field format; Java reads either from each segment's own info.
-- **Vector queries on a Rust copy.** A Java coordinator's `knn` and `script_score` shard queries are not decoded by the stock search request reader, so a vector search pinned to a Rust copy fails that shard; the rig checks the vectors Rust wrote as Java reads them.
+- **Vector queries on a Rust copy** were not decoded from a Java coordinator when this shipped; [stock-vector-queries](../stock-vector-queries/SPEC.md) reads them, and the rig now runs them on both copies.
 - Pinned analyzer modules (`ext_` analyzers) are a serverless feature and are not offered to stock indices.
 
 ## Acceptance criteria

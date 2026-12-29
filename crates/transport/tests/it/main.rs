@@ -6,6 +6,7 @@ mod search_shard;
 mod search_shard_aggs;
 mod search_shard_geo_distance;
 mod search_shard_histogram;
+mod search_shard_knn;
 mod search_shard_match;
 mod search_shard_num_histogram;
 mod search_shard_pipeline;

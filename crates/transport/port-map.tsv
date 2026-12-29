@@ -90,3 +90,5 @@ src/secure_tests.rs	new		tests of the channel halves: writes, flushes, shared ti
 src/actions/search_shard/query_text.rs	port	server/src/main/java/org/opensearch/index/query/MultiMatchQueryBuilder.java@429b4cbc	the StreamInput constructors of MatchPhraseQueryBuilder, MultiMatchQueryBuilder, QueryStringQueryBuilder, SimpleQueryStringBuilder, PrefixQueryBuilder and WildcardQueryBuilder
 src/actions/write_extension.rs	new		the forwarded bulk's trailing extension between Rust nodes: client versions and the migration run; written only when set, so a Java peer is sent its own layout
 src/client/socket_tests.rs	new		tests that a request is never written to a socket its peer closed or one already dead
+src/actions/search_shard/query_knn.rs	port	server/src/main/java/org/opensearch/index/query/ScriptScoreQueryBuilder.java@429b4cbc	the k-NN plugin's KNNQueryBuilderParser.streamInput (3.10.0.0), ScriptScoreQueryBuilder(StreamInput), Script(StreamInput) and the readGenericValue kinds they use
+tests/it/search_shard_knn.rs	new		the knn and script_score refusals of a forwarded shard search

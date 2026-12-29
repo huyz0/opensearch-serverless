@@ -446,3 +446,5 @@ mod support;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+mod vector_queries_tests;

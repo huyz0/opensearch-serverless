@@ -9,6 +9,7 @@ use oss_transport::actions::search_shard::{
 };
 use serde_json::{Map, Number, Value as Json, json};
 
+use super::convert_knn::{knn_body, script_score_body};
 pub use super::convert_sort::search_source_sorted;
 use super::convert_text::{match_body, text_body};
 
@@ -63,7 +64,7 @@ fn nodes(list: &[Node]) -> Result<Json, ConvertError> {
         .map(Json::Array)
 }
 
-fn node(n: &Node) -> Result<Json, ConvertError> {
+pub(super) fn node(n: &Node) -> Result<Json, ConvertError> {
     let (kind, mut body) = match &n.query {
         Query::MatchAll => ("match_all", Map::new()),
         Query::Term {
@@ -164,12 +165,14 @@ fn node(n: &Node) -> Result<Json, ConvertError> {
         }
         Query::Match(m) => ("match", match_body(m)?),
         Query::Text(t) => (t.kind, text_body(t)?),
+        Query::Knn(k) => ("knn", knn_body(k)?),
+        Query::ScriptScore(s) => ("script_score", script_score_body(s)?),
     };
     // `boost` and `_name` sit beside the field of a field query, in the
     // field's object, and in the body of any other.
     let carries_field = matches!(
         n.query,
-        Query::Term { .. } | Query::Range { .. } | Query::Match(_)
+        Query::Term { .. } | Query::Range { .. } | Query::Match(_) | Query::Knn(_)
     ) || matches!(&n.query, Query::Text(t) if t.field.is_some());
     let holder = if carries_field {
         body.values_mut().next().and_then(Json::as_object_mut)
