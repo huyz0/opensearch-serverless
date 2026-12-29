@@ -2,6 +2,7 @@
 //! a query names, copied into another index while writes go on, then the
 //! aliases moved. Each source shard's worker runs on that shard's writer.
 
+pub mod bucket;
 pub mod count;
 mod divert;
 pub mod guard;

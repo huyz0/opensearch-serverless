@@ -66,3 +66,68 @@ fn a_quiet_copy_costs_its_budget_and_lists_nothing() {
         detail,
     );
 }
+
+/// docs/specs/index-migration AC-12: what the registry adds to a run's
+/// start, resume and end, on a bucket with room in its first page.
+#[test]
+fn a_runs_registry_entry_costs_one_read_and_one_write_at_each_step() {
+    use oss_node::writer::migrate::bucket::{self, Entry, Kind, State};
+    let store = Emulator::new(1 << 24, 7);
+    let meter = store.meter();
+    let counts = || {
+        (
+            meter.class_total(PriceClass::GetClass),
+            meter
+                .count(S3Op::Put)
+                .saturating_add(meter.count(S3Op::Copy)),
+            meter.count(S3Op::List),
+        )
+    };
+    let entry = Entry {
+        id: "m".to_owned(),
+        kind: Kind::Migration,
+        source: "src".to_owned(),
+        target: "dst".to_owned(),
+        state: State::Active,
+        started_millis: 1,
+    };
+    // Another run already in the bucket.
+    let other = Entry {
+        id: "other".to_owned(),
+        ..entry.clone()
+    };
+    bucket::put(&store, "", 1, &other).expect("puts");
+    let spent = |before: (u64, u64, u64)| {
+        let now = counts();
+        (
+            now.0.saturating_sub(before.0),
+            now.1.saturating_sub(before.1),
+            now.2.saturating_sub(before.2),
+        )
+    };
+    let before = counts();
+    bucket::put(&store, "", 1, &entry).expect("puts");
+    let start = spent(before);
+    let detail = "a run's registry entry on a bucket with room in its first page";
+    oss_testkit::budget::check("migration.registry.start.gets", start.0, detail);
+    oss_testkit::budget::check("migration.registry.start.puts", start.1, detail);
+    let before = counts();
+    bucket::mark_final(&store, "", 1, "m", 1).expect("marks");
+    let end = spent(before);
+    oss_testkit::budget::check("migration.registry.end.gets", end.0, detail);
+    oss_testkit::budget::check("migration.registry.end.puts", end.1, detail);
+    let before = counts();
+    let resumed = Entry {
+        started_millis: 2,
+        ..entry
+    };
+    bucket::put(&store, "", 1, &resumed).expect("puts");
+    let resume = spent(before);
+    oss_testkit::budget::check("migration.registry.resume.gets", resume.0, detail);
+    oss_testkit::budget::check("migration.registry.resume.puts", resume.1, detail);
+    oss_testkit::budget::check(
+        "migration.registry.lists",
+        start.2 + end.2 + resume.2,
+        detail,
+    );
+}

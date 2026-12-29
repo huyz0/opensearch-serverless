@@ -255,7 +255,7 @@ fn a_resumed_run_waits_for_a_signal_of_its_own() {
 /// A node over an emulated S3 front end, so a conditional write costs one
 /// request as on S3 (the fs store reads a generation to make one), that
 /// reports a request's store cost when asked.
-fn boot_costed() -> (S3Server, Node) {
+pub(super) fn boot_costed() -> (S3Server, Node) {
     let server = S3Server::start(
         Arc::new(Emulator::new(1 << 28, 11)),
         "askcost",
@@ -287,7 +287,17 @@ fn boot_costed() -> (S3Server, Node) {
 }
 
 /// The store requests of `method target`, from the cost header.
-fn cost(node: &Node, method: &str, target: &str) -> (u16, Vec<(String, u64)>) {
+pub(super) fn cost(node: &Node, method: &str, target: &str) -> (u16, Vec<(String, u64)>) {
+    let (status, counts, _) = cost_and_body(node, method, target);
+    (status, counts)
+}
+
+/// As [`cost`], with the response's body.
+pub(super) fn cost_and_body(
+    node: &Node,
+    method: &str,
+    target: &str,
+) -> (u16, Vec<(String, u64)>, String) {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(node.addr()).expect("connects");
     let head = format!(
@@ -314,10 +324,14 @@ fn cost(node: &Node, method: &str, target: &str) -> (u16, Vec<(String, u64)>) {
         .filter_map(|kv| kv.split_once('='))
         .filter_map(|(k, v)| Some((k.to_owned(), v.parse().ok()?)))
         .collect();
-    (status, counts)
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, counts, body)
 }
 
-fn of(counts: &[(String, u64)], kinds: &[&str]) -> u64 {
+pub(super) fn of(counts: &[(String, u64)], kinds: &[&str]) -> u64 {
     counts
         .iter()
         .filter(|(k, _)| kinds.contains(&k.as_str()))
