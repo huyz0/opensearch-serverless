@@ -76,7 +76,8 @@ impl SettingsService {
         self.buffer_bytes.saturating_mul(2)
     }
 
-    /// Removes the write block a release created `index` with, while the
+    /// Removes the write block a release created `index` with, and the mark
+    /// of a follower's leader (`FOLLOWER_KEY`), while the
     /// name still holds the incarnation `uuid`: true once no block is
     /// stored, false when the name holds no index or another incarnation,
     /// which is left as it is. Each try is one read and one swap on that
@@ -87,8 +88,12 @@ impl SettingsService {
     ///
     /// The store failing, or the swap kept losing.
     pub fn lift_write_block_of(&self, index: &str, uuid: &str) -> Result<bool, String> {
-        let requested = parse(Some(br#"{"index.blocks.write":null}"#), &self.registry)
-            .map_err(|r| r.reason.to_string())?;
+        // The follower mark goes in the same swap: a follower's stop lifts
+        // both, and no writer opens before its block is lifted.
+        let requested: [super::Setting; 2] = [
+            ("index.blocks.write".to_owned(), None),
+            (oss_writer::bulk::FOLLOWER_KEY.to_owned(), None),
+        ];
         // ALLOC: two buffers of buffer_bytes for the one swap; the caller
         // reserves them.
         let mut read = vec![0u8; self.buffer_bytes];

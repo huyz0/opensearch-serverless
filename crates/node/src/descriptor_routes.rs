@@ -200,7 +200,13 @@ fn is_on(settings: &[(String, Json)], key: &str) -> bool {
 
 /// The write block the index's settings name.
 fn write_block(settings: &[(String, Json)]) -> WriteBlock {
-    if is_on(settings, oss_format::CLOSED_KEY)
+    // A follower's mark counts only beside its block: a clone whose block
+    // was lifted is an index like any other.
+    let mark = value_of(settings, oss_writer::bulk::FOLLOWER_KEY);
+    let marked = matches!(mark, Some(Json::Str(leader)) if !leader.is_empty());
+    if marked && is_on(settings, "index.blocks.write") {
+        WriteBlock::Following
+    } else if is_on(settings, oss_format::CLOSED_KEY)
         || is_on(settings, "index.blocks.write")
         || is_on(settings, "index.blocks.read_only")
     {

@@ -39,6 +39,11 @@ impl WriterRole {
                 index.name
             ))
         };
+        // A follow lands commits on a follower's shards; a writer's publish
+        // at a landed step's term would drop them (docs/specs/replication).
+        if index.write_block == oss_writer::bulk::WriteBlock::Following {
+            return Err(OpenRefused::from(following(&index.name)));
+        }
         let opener = self.opener.as_ref().ok_or_else(not_open)?;
         let _opening = lock(self.opening.stripe(&index.uuid, shard));
         // Another group may have opened it while this one waited.
@@ -72,6 +77,14 @@ impl WriterRole {
         }
         Err(moved.unwrap_or_else(not_open))
     }
+}
+
+/// Why no writer opens a shard of `index`, a follower while its follow runs.
+pub(in crate::writer) fn following(index: &str) -> String {
+    // ALLOC: error path; one message.
+    format!(
+        "[{index}] follows a leader index: its shards open no writer until the follow is stopped"
+    )
 }
 
 impl WriterRole {

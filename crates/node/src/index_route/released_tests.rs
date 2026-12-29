@@ -95,6 +95,7 @@ fn a_released_index_keeps_javas_uuid_and_shards_and_is_created_write_blocked() {
         uuid: "java-uuid-1",
         check: &check,
         dry: false,
+        following: None,
     };
     service
         .create_released(
@@ -142,6 +143,7 @@ fn a_release_asks_only_its_own_check_and_refuses_before_writing() {
         uuid: "u",
         check: &check,
         dry: false,
+        following: None,
     };
     let refused = service
         .create_released(&mut scratch(), "other", asked(&[]), &released)
@@ -199,6 +201,7 @@ fn a_dry_release_refuses_what_the_create_refuses_and_writes_nothing() {
         uuid: "u",
         check: &check,
         dry: true,
+        following: None,
     };
     service
         .create_released(&mut scratch(), "logs", asked(&[]), &dry)
@@ -242,6 +245,7 @@ fn an_ebs_only_node_releases_nothing() {
         uuid: "u",
         check: &check,
         dry: false,
+        following: None,
     };
     let refused = service
         .create_released(&mut scratch(), "logs", asked(&[]), &released)

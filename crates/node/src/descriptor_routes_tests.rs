@@ -182,3 +182,26 @@ fn an_alias_whose_member_the_store_could_not_read_is_an_error_for_a_write() {
         Ok(Some("logs".to_owned()))
     );
 }
+
+#[test]
+fn a_follower_mark_counts_only_beside_its_write_block() {
+    let block_of = |settings: &[u8]| {
+        let mut record = IndexRecord::new("f", "u1", 1);
+        record.settings = settings;
+        info(&record).expect("routes").0.write_block
+    };
+    let leader = oss_writer::bulk::FOLLOWER_KEY;
+    assert_eq!(
+        block_of(format!(r#"{{"index.blocks.write":"true","{leader}":"one"}}"#).as_bytes()),
+        WriteBlock::Following
+    );
+    // A copy whose block was lifted, or a mark naming no leader.
+    assert_eq!(
+        block_of(format!(r#"{{"{leader}":"one"}}"#).as_bytes()),
+        WriteBlock::None
+    );
+    assert_eq!(
+        block_of(format!(r#"{{"index.blocks.write":true,"{leader}":""}}"#).as_bytes()),
+        WriteBlock::Full
+    );
+}

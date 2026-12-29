@@ -78,20 +78,68 @@ fn a_bucket_member_leader_is_copied_into_a_follower_and_handed_over_by_stop() {
     assert_eq!(r.status, 200, "{}", r.text());
 }
 
+/// The owner the head of `shard` of `index` names under `root`, `None`
+/// when no head is written or none owns it.
+fn head_owner(root: &std::path::Path, index: &str, shard: u32) -> Option<String> {
+    use std::sync::Arc;
+
+    use oss_blob::{BlobState, FsStore, StateStore};
+    let state = BlobState::new(Arc::new(FsStore::new(root).expect("store")));
+    let mut buf = vec![0u8; 1 << 16];
+    let read = state
+        .read(
+            &oss_cluster::heads::shard_head_key("", index, shard),
+            &mut buf,
+        )
+        .expect("reads")?;
+    oss_format::ShardHead::parse(&buf[..read.len])
+        .expect("parses")
+        .owner_node_id
+}
+
 #[test]
-fn a_stop_refuses_a_follower_a_realtime_get_opened_a_writer_on() {
-    let leader_root = TempDir::new("follow-bucket-held-leader");
-    let follower_root = TempDir::new("follow-bucket-held-follower");
+fn no_writer_opens_on_a_follower_until_its_stop_lifts_the_mark() {
+    let leader_root = TempDir::new("follow-bucket-mark-leader");
+    let follower_root = TempDir::new("follow-bucket-mark-follower");
     bucketed_leader(leader_root.path());
     let node = follower(follower_root.path(), leader_root.path(), &[]);
     let r = start_follow(&node, "copy", "east", "one");
     assert_eq!(r.status, 200, "{}", r.text());
     wait_status(&node, "copy", "SYNCING");
     wait_count(&node, "copy", 12);
-    // The GET opens a writer at the landed step's term: a publish of its
-    // own at that term would pass the fence and drop the copied files.
+    let r = call(&node, "GET", "/copy/_settings?flat_settings=true", None);
+    assert_eq!(
+        json(&r)["copy"]["settings"]["index.plugins.replication.follower.leader_index"],
+        "one",
+        "{}",
+        r.text()
+    );
+
+    // A realtime GET, an update and a refresh: none opens a writer, whose
+    // publish at a landed step's term would drop the copied files.
     let r = call(&node, "GET", "/copy/_doc/d7", None);
+    assert_eq!(r.status, 503, "{}", r.text());
+    assert!(r.text().contains("follows a leader index"), "{}", r.text());
+    let r = call(
+        &node,
+        "POST",
+        "/copy/_update/d7",
+        Some(r#"{"doc":{"n":70}}"#),
+    );
+    assert_eq!(r.status, 403, "{}", r.text());
+    let r = call(&node, "POST", "/copy/_refresh", None);
     assert_eq!(r.status, 200, "{}", r.text());
+    let r = call(&node, "GET", "/copy/_doc/d7?refresh=true", None);
+    assert_eq!(r.status, 503, "{}", r.text());
+    assert_eq!(head_owner(follower_root.path(), "copy", 0), None);
+    // The mark is the follow's: a settings update neither sets nor removes it.
+    for body in [
+        r#"{"index.plugins.replication.follower.leader_index":null}"#,
+        r#"{"index.plugins.replication.follower.leader_index":"other"}"#,
+    ] {
+        let r = call(&node, "PUT", "/copy/_settings", Some(body));
+        assert_eq!(r.status, 400, "{body}: {}", r.text());
+    }
 
     let r = call(
         &node,
@@ -99,15 +147,26 @@ fn a_stop_refuses_a_follower_a_realtime_get_opened_a_writer_on() {
         "/_plugins/_replication/copy/_stop",
         Some("{}"),
     );
-    assert_eq!(r.status, 409, "{}", r.text());
-    assert!(r.text().contains("held by a writer"), "{}", r.text());
-    // Still blocked, and every copied document is still there.
-    let r = call(
-        &node,
-        "PUT",
-        "/copy/_doc/x?refresh=true",
-        Some(r#"{"n":99}"#),
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = call(&node, "GET", "/copy/_settings?flat_settings=true", None);
+    let settings = &json(&r)["copy"]["settings"];
+    assert!(
+        settings
+            .get("index.plugins.replication.follower.leader_index")
+            .is_none(),
+        "{}",
+        r.text()
     );
-    assert_eq!(r.status, 403, "{}", r.text());
+    // The node's routing cache sees the lift within its refresh.
+    let started = Instant::now();
+    let r = loop {
+        let r = call(&node, "GET", "/copy/_doc/d7", None);
+        if r.status != 503 || started.elapsed() > Duration::from_secs(30) {
+            break r;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(head_owner(follower_root.path(), "copy", 0).is_some());
     wait_count(&node, "copy", 12);
 }
