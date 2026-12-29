@@ -2,7 +2,7 @@
 //! states.
 //!
 //! Ported from `server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java`
-//! (the state changes) and `AllocationId.java` at 3.10.0. A [`Copy`] is the
+//! (the state changes) and `AllocationId.java` at 3.10.0. A [`Copy`](struct@Copy) is the
 //! wire [`ShardRouting`] with the shard it belongs to and the monotonic time
 //! it became unassigned, which Java keeps beside the wire fields.
 
