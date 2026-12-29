@@ -5,6 +5,7 @@ use std::sync::Arc;
 use lucene_search::Clause;
 use lucene_search::extended_query::{DocumentClause, ExtendedQuery};
 use lucene_search::knn_search::{KnnLeafKind, KnnLeafQuery};
+use lucene_search::values_source;
 
 use super::{
     Engine, Failure, Knn, Mode, QueryContext, byte, check, engine, exact, ignored, illegal, nested,
@@ -44,6 +45,16 @@ pub(super) fn threshold(mode: Mode, space: Space, engine: Engine) -> Result<f32,
     }
 }
 
+/// The mode the graph is walked in. A `knn_score` script scores every
+/// document its filter matches, as Java's script does: the walk keeps all,
+/// and the script's `min_score` floors the boosted score once the query runs.
+pub(super) fn walk(knn: &Knn) -> Mode {
+    match knn.script_space {
+        Some(_) => Mode::MinScore(0.0),
+        None => knn.mode,
+    }
+}
+
 /// The name the plugin gives a query's mode in its parameter-combination messages.
 pub(super) fn mode_name(mode: &Mode) -> &'static str {
     match mode {
@@ -67,7 +78,8 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     if field.exact_only {
         return exact::query(knn, cx, scope);
     }
-    let min_score = threshold(knn.mode, field.space, field.engine)?;
+    let walk = walk(knn);
+    let min_score = threshold(walk, field.space, field.engine)?;
     if knn.script_space.is_none() {
         stats::record(knn.mode, knn.filter.is_some());
     }
@@ -78,7 +90,7 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     )
     .map_err(engine)?;
     // ALLOC: one key a radial query, from the field and the vector.
-    let key = format!("knn:{}:{:?}:{:?}", knn.field, knn.mode, knn.vector);
+    let key = format!("knn:{}:{:?}:{:?}", knn.field, walk, knn.vector);
     // ALLOC: one box a radial query.
     let mut clause = DocumentClause::new(key, Arc::new(leaf));
     if let Some(filter) = &knn.filter {
@@ -91,5 +103,9 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
         );
     }
     // ALLOC: one box a radial query.
-    Ok(Clause::Extended(Box::new(ExtendedQuery::Document(clause))))
+    let clause = Clause::Extended(Box::new(ExtendedQuery::Document(clause)));
+    Ok(match (knn.script_space, knn.mode) {
+        (Some(_), Mode::MinScore(floor)) => exact::floored(clause, values_source::scores(), floor),
+        _ => clause,
+    })
 }

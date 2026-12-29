@@ -14,11 +14,11 @@
 ## Acceptance criteria
 
 - AC-1: each recorded 3.10.0 shard request (`fixtures/search-shard/java-knn-requests-3.10.0.txt`, taken by the stock rig's recorder from a Java coordinator: `knn` with defaults, with a filter, boost and name, with method parameters, radial by distance and by score, with rescore (a factor, `true`, `false`), with `ignore_unmapped`, radial with `from`, inside a `bool`; `script_score` with `knn_score`, plain, with boost and name, and filtered with `min_score`) reads whole into the values it carries.
-- AC-2: each, and each option and script param kind not recorded, converts to what the reader's parser makes of the same query's REST JSON; the one the REST parser refuses (`min_score` beside a `knn_score` script) is refused with its reason.
+- AC-2: each, and each option and script param kind not recorded, converts to what the reader's parser makes of the same query's REST JSON.
 - AC-3: a stored script, a generic value kind outside those listed, generic values past their count bound or nesting, engine method parameters, and a vector longer than the request's bytes allow are refused by name.
+- AC-5: a `knn_score` script's `min_score` keeps the documents whose boosted score reaches it, as `ScriptScoreQuery`'s `MinScoreScorer` over `score * boost` does, on exact-only fields and on graph fields, the total counting only those. The boost is the one in effect when the query runs (enclosing boosts too, repeated clauses' boosts summed as Lucene's rewrite does), and on a graph field the walk still keeps every document, so the floor never makes the script approximate. A NaN floor keeps nothing (`crates/search/src/knn/exact.rs`, `knn/radial.rs`; it was refused before).
 - AC-4: on the bundle rig, `knn` and `script_score` searches pinned to a Rust copy answer as the Java copy of the same shard does, both ways round (`docs/specs/stock-index-schema/rig_schema.py --vectors`).
 
 ## Gaps
 
-- **`min_score` beside a `knn_score` script** runs on Java and is refused by the Rust reader, over REST as from a Java coordinator: the exact search has no score floor yet.
 - **Script `options`** reach the reader as JSON, whose script parser takes no `options` field, so a script sent with options is refused. Java's `knn_score` takes none.

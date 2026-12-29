@@ -13,7 +13,7 @@ use lucene_search::values_source::{
 };
 use lucene_search::{Clause, Error, Result};
 
-use crate::dsl::queries::knn::{Knn, ScriptSpace};
+use crate::dsl::queries::knn::{Knn, Mode, ScriptSpace};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build, match_all};
 use crate::mapping::{KnnField, Space};
@@ -66,10 +66,26 @@ pub(super) fn query(
         query_norm: magnitude_squared(&knn.vector),
         space,
     };
+    let floor = match knn.mode {
+        Mode::MinScore(floor) => floor,
+        _ => 0.0,
+    };
+    Ok(floored(filter, Arc::new(source), floor))
+}
+
+/// `query` scored by `source`, keeping the documents whose boosted score
+/// reaches a `knn_score` script's `min_score`, as Java's `MinScoreScorer`
+/// does: scores are never below 0, so a floor at or under 0 keeps all, and a
+/// NaN floor keeps none.
+pub(super) fn floored(query: Clause, source: Arc<dyn DoubleValuesSource>, floor: f32) -> Clause {
+    let query = FunctionScoreQuery::new(query, source);
+    let query = if floor > 0.0 || floor.is_nan() {
+        query.with_min_score(floor)
+    } else {
+        query
+    };
     // ALLOC: one query and its score source.
-    Ok(Clause::Extended(Box::new(ExtendedQuery::FunctionScore(
-        FunctionScoreQuery::new(filter, Arc::new(source)),
-    ))))
+    Clause::Extended(Box::new(ExtendedQuery::FunctionScore(query)))
 }
 
 struct ExactScore {

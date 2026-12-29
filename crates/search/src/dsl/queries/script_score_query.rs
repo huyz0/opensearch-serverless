@@ -202,14 +202,13 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
             vector,
             space,
         } => {
-            if min_score.is_some() {
-                return Err(refuse("[min_score] beside a [knn_score] script"));
-            }
             // ALLOC: one box a knn query, bounded by the body.
             More::Knn(Box::new(Knn {
                 field,
                 vector,
-                mode: Mode::MinScore(0.0),
+                // `min_score`, compared with the boosted score as
+                // `ScriptScoreQuery`'s `MinScoreScorer` does; none keeps all.
+                mode: Mode::MinScore(min_score.unwrap_or(0.0)),
                 filter: Some(query),
                 boost,
                 ignore_unmapped: false,

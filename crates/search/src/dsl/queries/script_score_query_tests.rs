@@ -80,7 +80,6 @@ fn a_knn_script_outside_what_is_recorded_is_refused() {
     };
     let hamming = KNN.replace("\"l2\"", "\"hamming\"");
     assert!(with(&hamming, "").contains("space_type"));
-    assert!(with(KNN, r#","min_score":0.1"#).contains("min_score"));
     let missing = KNN.replace(r#""field":"v","#, "");
     assert!(with(&missing, "").contains("[field]"));
     let bad = KNN.replace("[1,0,0]", "[1,\"a\"]");
