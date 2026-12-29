@@ -152,7 +152,7 @@ fn a_primary_held_here_does_not_follow_a_newer_term_as_a_replica() {
             .message
             .as_deref()
             .unwrap()
-            .contains("a primary does not follow a newer primary term [2]"),
+            .contains("a primary takes no replica phase"),
         "{refused:?}"
     );
     let slot = stock.slot(&assigned("a0").shard).unwrap();

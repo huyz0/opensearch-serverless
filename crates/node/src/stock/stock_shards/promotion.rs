@@ -135,6 +135,10 @@ pub(super) fn promote(
     let (starting, snapshot, max_seen_auto_id_timestamp) = taken
         .ok_or_else(|| "the promoted copy has not finished its recovery".to_owned())?
         .map_err(|e| e.to_string())?;
+    // A promoted primary grows its mapping only as the cluster's does, as
+    // any primary opened here.
+    let gate = stock.growth_gate(shard);
+    held.with(|engine| engine.set_growth_gate(gate));
     held.lead(state, shard);
     Ok(Some(Resync {
         // ALLOC: the shard's id, once a promotion.

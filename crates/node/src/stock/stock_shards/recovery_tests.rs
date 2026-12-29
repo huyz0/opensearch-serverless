@@ -24,7 +24,6 @@ use super::recovery_support::{
     LOCAL, Primary, assigned, call, encode, member, opensearch, remote, settle, shard, state_with,
 };
 use super::replica_support::sync_body;
-use super::target_actions::HANDOFF_LATER;
 use super::{Split, StockShards, add_handlers};
 
 // AC-1, AC-4
@@ -331,8 +330,8 @@ fn the_syncs_and_stray_requests_reach_only_the_copy_held() {
     };
     let refused = call(&handlers, PREPARE_TRANSLOG, &encode(|o| stray.write(o))).unwrap_err();
     assert_eq!(kind(&refused), Some(ExceptionKind::OpenSearch(11)));
-    let handoff = call(&handlers, HANDOFF_PRIMARY_CONTEXT, &[]).unwrap_err();
-    assert_eq!(handoff.message.as_deref(), Some(HANDOFF_LATER));
+    // A handoff that does not read is refused, taking nothing.
+    assert!(call(&handlers, HANDOFF_PRIMARY_CONTEXT, &[]).is_err());
 }
 
 // AC-6

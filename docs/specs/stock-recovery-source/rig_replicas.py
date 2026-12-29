@@ -15,6 +15,9 @@ beside the Java nodes and checks both directions:
   member has its copy cancelled; the manager promotes the Java replica, and
   the Rust replica follows it under the new term, keeping its allocation id
   (not failed and recovered again), and holds every later write.
+- `relocate`: a replica on `stock-0` of a primary on `stock-1` moves to the
+  Rust member; then the primary moves to the Rust member, takes more
+  writes, and a Java replica recovered from it counts every document.
 
 Each copy must be started and in sync, the Java copy must hold every
 operation, and a Java primary's global checkpoint must cover them all (it
@@ -285,10 +288,39 @@ def follow(lines):
     return f"{index}: Rust replica followed the Java replica promoted on {other} as {before} and holds {total} operations"
 
 
+def relocate():
+    """A replica, then the primary, relocate from Java nodes onto the Rust
+    member, which then leads; a Java replica recovered from it counts every
+    document."""
+    index = "rig-relocate"
+    other = "stock-0"
+    create(index, JAVA_NODE)
+    load(index, 0, FIRST)
+    add_replica(index, JAVA_NODE, other)
+    call("PUT", f"/{index}/_settings", {"index.routing.allocation.include._name": f"{JAVA_NODE},{RUST}"})
+    want = sorted([(JAVA_NODE, True, "STARTED"), (RUST, False, "STARTED")], key=str)
+    wait(f"{index} replica relocated to {RUST}", lambda: sorted(copies(index), key=str) == want, 300)
+    load(index, FIRST, 100)
+    call("PUT", f"/{index}/_settings", {
+        "index.routing.allocation.include._name": None,
+        "index.number_of_replicas": 0,
+        "index.routing.allocation.require._name": RUST,
+    })
+    wait(f"{index} primary relocated to {RUST}", lambda: copies(index) == [(RUST, True, "STARTED")], 300)
+    load(index, FIRST + 100, MORE)
+    call("POST", f"/{index}/_refresh")
+    total = FIRST + 100 + MORE
+    add_replica(index, RUST, JAVA_NODE)
+    settled(index, total, False)
+    count = call("GET", f"/{index}/_count?preference=_only_nodes:{JAVA_NODE}")["count"]
+    assert count == total, f"Java replica counts {count}, want {total}"
+    return f"{index}: replica then primary relocated onto {RUST}; a Java replica of it counts all {total} documents"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(REPO / "target" / "debug" / "oss-node"))
-    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion", "follow"])
+    p.add_argument("--only", choices=["java-primary", "rust-primary", "promotion", "follow", "relocate"])
     p.add_argument("--keep", action="store_true", help="leave the indices and member log behind")
     args = p.parse_args()
     call("PUT", "/_cluster/settings", {"persistent": {"cluster.routing.rebalance.enable": "none"}})
@@ -302,6 +334,7 @@ def main():
             "rust-primary": rust_primary,
             "promotion": promotion,
             "follow": lambda: follow(lines),
+            "relocate": relocate,
         }
         for name, run in runs.items():
             if args.only and name != args.only:
@@ -313,7 +346,7 @@ def main():
                 print("FAIL", name, e, flush=True)
     finally:
         if not args.keep:
-            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion", "rig-follow"):
+            for index in ("rig-java-primary", "rig-rust-primary", "rig-promotion", "rig-follow", "rig-relocate"):
                 try:
                     call("DELETE", f"/{index}")
                 except RuntimeError:

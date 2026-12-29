@@ -28,7 +28,8 @@ use oss_transport::actions::write::{
     BulkOperation, BulkOutcome, BulkRequest, BulkResponse, Versioned,
 };
 use oss_transport::exception::RemoteException;
-use oss_writer::index::{Expect, GrowthGate as ShardGate, Outcome, Refused, VersionType};
+pub(super) use oss_writer::index::GrowthGate as ShardGate;
+use oss_writer::index::{Expect, Outcome, Refused, VersionType};
 
 use super::super::catalog::mapping::inflate;
 use super::super::data_plane::{Assigned, Engine, Prepared};
@@ -72,7 +73,7 @@ pub(crate) struct StockShards {
     /// The node this member is, named in answers.
     node_id: String,
     /// The gate a write's new fields wait on: the cluster's mapping.
-    gate: Arc<dyn GrowthGate>,
+    pub(super) gate: Arc<dyn GrowthGate>,
     /// By index uuid and shard: the copy.
     pub(super) slots: Mutex<HashMap<Key, Arc<Mutex<Slot>>>>,
     /// By index name and shard: the index uuid held.
@@ -306,7 +307,7 @@ impl Engine for StockShards {
         if assigned.closed {
             return Err(CLOSED_LATER.to_owned());
         }
-        if !assigned.copy.primary {
+        if !assigned.copy.primary || assigned.relocation_target {
             return self.open_replica(assigned);
         }
         let from = match assigned.recovery {
@@ -329,10 +330,7 @@ impl Engine for StockShards {
             }
             self.close(shard);
         }
-        let gate = Arc::clone(&self.gate);
-        // ALLOC: the index's name and uuid, once a copy opened.
-        let (name, uuid) = (shard.index.name.clone(), shard.index.uuid.clone());
-        let held: ShardGate = Arc::new(move |addition: &Mapping| gate.held(&name, &uuid, addition));
+        let held = self.growth_gate(shard);
         let slot = Slot::open(
             &self.dir(shard),
             from,

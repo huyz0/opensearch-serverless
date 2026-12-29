@@ -7,10 +7,11 @@
 use std::collections::BTreeSet;
 
 use oss_stock_cluster_state::ClusterState;
-use oss_stock_cluster_state::routing::shard::state;
+use oss_stock_cluster_state::routing::shard::{ShardRouting, state};
 use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::seqno::{
-    CopyState, InSync, ReplicationTracker, ShardCopy, ShardRoutingTable, TrackerSettings,
+    CopyState, InSync, PrimaryContext, ReplicationTracker, ShardCopy, ShardRoutingTable,
+    TrackerSettings,
 };
 use oss_stock_wire::shard::ShardId;
 
@@ -65,8 +66,13 @@ fn routing_of(
         .filter(|t| t.index.uuid == shard.index.uuid)?
         .shards
         .get(&shard.id)?;
+    Some((in_sync, table_routing(&table.shards)))
+}
+
+/// The tracker's routing of `copies`, a shard's routing table.
+pub(super) fn table_routing(copies: &[ShardRouting]) -> ShardRoutingTable {
     let mut routing = ShardRoutingTable::default();
-    for copy in &table.shards {
+    for copy in copies {
         let (Some(node), Some(id)) = (&copy.current_node_id, &copy.allocation_id) else {
             routing.unassigned = routing.unassigned.saturating_add(1);
             continue;
@@ -98,7 +104,7 @@ fn routing_of(
                 .push(ShardCopy::initializing(target, to, copy.primary));
         }
     }
-    Some((in_sync, routing))
+    routing
 }
 
 impl Group {
@@ -141,6 +147,54 @@ impl Group {
         group
     }
 
+    /// The group of `own`, a primary's relocation target recovered to
+    /// `engine`, over `state`, activated with the `context` its source
+    /// handed off (`activateWithPrimaryContext`).
+    ///
+    /// # Errors
+    ///
+    /// A context that does not track `own` at the local checkpoint
+    /// `engine` reached.
+    pub(super) fn handed(
+        own: &str,
+        engine: &LocalShard<'_>,
+        (state, shard): (&ClusterState, &ShardId),
+        context: PrimaryContext,
+    ) -> Result<Self, String> {
+        let stats = engine.seq_no_stats();
+        let tracked = context.checkpoints.get(own).map(|c| c.local_checkpoint);
+        if tracked != Some(stats.local_checkpoint) {
+            // ALLOC: one message a refused context.
+            return Err(format!(
+                "the context tracks this copy at {tracked:?}, not at its local checkpoint {}",
+                stats.local_checkpoint
+            ));
+        }
+        let mut group = Self {
+            // ALLOC: the target's id, once a relocation handed off.
+            own: own.to_owned(),
+            tracker: ReplicationTracker::new(
+                own,
+                TrackerSettings::default(),
+                engine.shard().primary_term(),
+                stats.global_checkpoint,
+            ),
+            routing: ShardRoutingTable::default(),
+            followed: i64::MIN,
+            sources: BTreeSet::new(),
+        };
+        group.follow(state, shard);
+        if group.routing.copies.is_empty() {
+            // ALLOC: the context's routing, once a relocation handed off.
+            group.routing = context.routing.clone();
+        }
+        group
+            .tracker
+            .activate_with_primary_context(context, now_millis())
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(group)
+    }
+
     /// Takes `state`'s in-sync ids and routing, when newer than the last
     /// one looked at. The primary itself counts in sync before the manager
     /// lists it, which it does once it reports the copy started, as Java's
@@ -165,6 +219,12 @@ impl Group {
             self.tracker
                 .update_from_cluster_manager(state.version, &in_sync, routing);
         }
+    }
+
+    /// Whether the group is in primary mode: not yet handed off to a
+    /// relocation target.
+    pub(super) fn is_primary_mode(&self) -> bool {
+        self.tracker.is_primary_mode()
     }
 
     /// This primary's allocation id.

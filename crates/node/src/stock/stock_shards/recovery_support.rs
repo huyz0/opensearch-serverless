@@ -19,7 +19,8 @@ use oss_stock_engine::recovery::{RecoverySource, SourceLimits, TargetLease, Targ
 use oss_stock_engine::translog::{MemDisk, TranslogDisk};
 use oss_stock_wire::bulk::ReplicaResponse;
 use oss_stock_wire::recovery::actions::{
-    CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, PREPARE_TRANSLOG, TRANSLOG_OPS,
+    CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, HANDOFF_PRIMARY_CONTEXT, PREPARE_TRANSLOG,
+    TRANSLOG_OPS,
 };
 use oss_stock_wire::recovery::{
     CleanFilesRequest, FileChunkRequest, FilesInfoRequest, FinalizeRecoveryRequest,
@@ -77,7 +78,16 @@ pub(super) struct Primary {
     pub(super) while_recovering: Mutex<Vec<(&'static str, Vec<u8>)>>,
     /// The copy's answers to the sync, then to each of those.
     pub(super) answered_while_recovering: Mutex<Vec<ReplicaResponse>>,
+    /// A primary relocation's handoff body, from the request, the target's
+    /// last local checkpoint and the primary's global checkpoint, sent
+    /// after the finalize.
+    pub(super) handoff: Mutex<Option<Handoff>>,
+    /// A failure answered once a start has run, as a lost connection.
+    pub(super) fail_after: Mutex<Option<CallError>>,
 }
+
+/// Builds a handoff body: see [`Primary::handoff`].
+pub(super) type Handoff = fn(&StartRecoveryRequest, i64, i64) -> Vec<u8>;
 
 impl Primary {
     pub(super) fn new(docs: usize, repeat: bool) -> Arc<Self> {
@@ -94,6 +104,8 @@ impl Primary {
             repeat,
             while_recovering: Mutex::default(),
             answered_while_recovering: Mutex::default(),
+            handoff: Mutex::default(),
+            fail_after: Mutex::default(),
         });
         primary.write("a", docs);
         primary
@@ -235,6 +247,7 @@ impl Primary {
             self.answered_while_recovering.lock().unwrap().push(answer);
         }
         source.start_phase2(&mut shard).map_err(failed)?;
+        let mut target_checkpoint = shard.seq_no_stats().local_checkpoint;
         while let Some(batch) = source.next_ops().map_err(failed)? {
             let request = TranslogOperationsRequest {
                 header: header(),
@@ -259,6 +272,7 @@ impl Primary {
             let lcp = TranslogOperationsResponse::read(&mut Input::new(&answer))
                 .unwrap()
                 .local_checkpoint;
+            target_checkpoint = lcp;
             source.ops_done(lcp).map_err(failed)?;
         }
         let request = FinalizeRecoveryRequest {
@@ -269,6 +283,12 @@ impl Primary {
             trim_above_seq_no: source.trim_above_seq_no(),
         };
         self.send(FINALIZE, &encode(|o| request.write(o)))?;
+        let stats = shard.seq_no_stats();
+        let handoff = *self.handoff.lock().unwrap();
+        if let Some(body) = handoff.filter(|_| start.primary_relocation) {
+            let body = body(start, target_checkpoint, stats.global_checkpoint);
+            self.send(HANDOFF_PRIMARY_CONTEXT, &body)?;
+        }
         source.finish(&mut shard).map_err(failed)?;
         Ok(seq_no_based)
     }
@@ -303,7 +323,7 @@ impl StartCall for Primary {
             .lock()
             .unwrap()
             .push((request.clone(), seq_no_based));
-        Ok(())
+        self.fail_after.lock().unwrap().take().map_or(Ok(()), Err)
     }
 }
 
@@ -415,6 +435,16 @@ pub(super) fn member(
     primary: &Arc<Primary>,
     state: ClusterState,
 ) -> (Arc<StockShards>, Arc<Committed>, Handlers) {
+    member_gated(root, primary, state, Arc::new(Open))
+}
+
+/// [`member`], its primaries' new fields held at `gate`.
+pub(super) fn member_gated(
+    root: &TempDir,
+    primary: &Arc<Primary>,
+    state: ClusterState,
+    gate: Arc<dyn GrowthGate>,
+) -> (Arc<StockShards>, Arc<Committed>, Handlers) {
     let committed = Arc::new(Committed::default());
     committed.applied(Arc::new(state));
     let recoveries = Arc::new(Recoveries::new(
@@ -428,7 +458,7 @@ pub(super) fn member(
     let stock = Arc::new(StockShards::new(
         root.path().join("stock"),
         LOCAL.into(),
-        Arc::new(Open),
+        gate,
         recoveries,
     ));
     let mut handlers = Handlers::new();

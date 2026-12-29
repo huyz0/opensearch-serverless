@@ -99,6 +99,20 @@ pub(super) fn with_permit<T>(
             shard,
         ));
     }
+    if held
+        .group
+        .as_ref()
+        .is_some_and(super::primary_group::Group::is_primary_mode)
+    {
+        // A copy in primary mode, a relocation target handed its context
+        // included, takes no replica phase: Java only asserts this
+        // (`assertReplicationTarget`).
+        // ALLOC: one message a refused request.
+        return Err(refuse::on(
+            refuse::illegal_state("a primary takes no replica phase".to_owned()),
+            shard,
+        ));
+    }
     if asked.primary_term > term
         && let Err(why) = follow(&mut held, asked)?
     {
