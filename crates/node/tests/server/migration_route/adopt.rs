@@ -179,9 +179,21 @@ fn runs_whose_process_is_gone_are_taken_over_at_boot() {
         s.started_millis, lost.started_millis,
         "made the record's again"
     );
+    // An entry is marked final just after its record ends, so each is
+    // waited for.
     for id in ["m", "c", "f", "e", "d", "s"] {
-        let e = entry(&store, id).expect("an entry");
-        assert_eq!(e.state, bucket::State::Final, "{id}");
+        let started = std::time::Instant::now();
+        loop {
+            let e = entry(&store, id).expect("an entry");
+            if e.state == bucket::State::Final {
+                break;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(30),
+                "{id} never marked final: {e:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
     assert!(entry(&store, "x").is_none(), "past its grace");
     assert!(entry(&store, "y").is_some(), "in its grace");
