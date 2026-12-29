@@ -193,3 +193,79 @@ fn hostile_sizes_and_scalar_brackets_are_handled() {
         .contains("backslash")
     );
 }
+
+#[test]
+fn the_index_gram_and_shingle_diffs_widen_what_builds() {
+    let ngram = |extra: &[(&str, &[&str])]| {
+        let mut pairs: Vec<(&str, &[&str])> = vec![
+            ("index.analysis.analyzer.a.tokenizer", &["t"]),
+            ("index.analysis.tokenizer.t.type", &["ngram"]),
+            ("index.analysis.tokenizer.t.min_gram", &["2"]),
+            ("index.analysis.tokenizer.t.max_gram", &["5"]),
+        ];
+        pairs.extend_from_slice(extra);
+        Registry::from_settings(&settings(&pairs))
+    };
+    assert!(ngram(&[]).is_err());
+    assert!(ngram(&[("index.max_ngram_diff", &["2"])]).is_err());
+    let r = ngram(&[("index.max_ngram_diff", &["3"])]).expect("built");
+    assert_eq!(terms(&r, "a", "abcde").len(), 4 + 3 + 2 + 1);
+    let shingle = |extra: &[(&str, &[&str])]| {
+        let mut pairs: Vec<(&str, &[&str])> = vec![
+            ("index.analysis.analyzer.a.tokenizer", &["whitespace"]),
+            ("index.analysis.analyzer.a.filter", &["s"]),
+            ("index.analysis.filter.s.type", &["shingle"]),
+            ("index.analysis.filter.s.max_shingle_size", &["5"]),
+        ];
+        pairs.extend_from_slice(extra);
+        Registry::from_settings(&settings(&pairs))
+    };
+    // 5 - 2, plus 1 for the unigrams Java emits by default.
+    assert!(shingle(&[]).is_err());
+    assert!(shingle(&[("index.max_shingle_diff", &["4"])]).is_ok());
+    assert!(shingle(&[("index.analysis.filter.s.output_unigrams", &["false"])]).is_ok());
+    // Past the difference, the sizes keep their own bounds: 2 <= min <= max <= 100.
+    let sized = |min: &str, max: &str| {
+        Registry::from_settings(&settings(&[
+            ("index.max_shingle_diff", &["200"]),
+            ("index.analysis.analyzer.a.tokenizer", &["whitespace"]),
+            ("index.analysis.analyzer.a.filter", &["s"]),
+            ("index.analysis.filter.s.type", &["shingle"]),
+            ("index.analysis.filter.s.min_shingle_size", &[min]),
+            ("index.analysis.filter.s.max_shingle_size", &[max]),
+        ]))
+        .err()
+        .map(|e| e.to_string())
+    };
+    for (min, max) in [("2", "100"), ("3", "4")] {
+        assert_eq!(sized(min, max), None, "{min}..{max}");
+    }
+    for (min, max) in [("1", "2"), ("3", "2"), ("2", "101")] {
+        let refused = sized(min, max).unwrap_or_default();
+        assert!(
+            refused.contains("shingle sizes must satisfy 2 <= min <= max"),
+            "{min}..{max}: {refused}"
+        );
+    }
+    // edge_ngram is never bounded by the difference, as in Java.
+    let edge: &[(&str, &[&str])] = &[
+        ("index.analysis.analyzer.a.tokenizer", &["e"]),
+        ("index.analysis.tokenizer.e.type", &["edge_ngram"]),
+        ("index.analysis.tokenizer.e.min_gram", &["1"]),
+        ("index.analysis.tokenizer.e.max_gram", &["10"]),
+    ];
+    assert!(Registry::from_settings(&settings(edge)).is_ok());
+    for bad in ["-1", "x", " 2", "2147483648"] {
+        assert!(error(&[("index.max_ngram_diff", &[bad])]).contains("index.max_ngram_diff"));
+    }
+    // A stock copy's settings carry them beside the analysis keys; alone
+    // they define nothing.
+    let descriptor = br#"{"index.max_ngram_diff":"3",
+        "index.analysis.analyzer.a.tokenizer":"t",
+        "index.analysis.tokenizer.t.type":"ngram",
+        "index.analysis.tokenizer.t.min_gram":"2",
+        "index.analysis.tokenizer.t.max_gram":"5"}"#;
+    assert!(from_descriptor(descriptor).expect("reads").is_some());
+    let alone = br#"{"index.max_ngram_diff":"3","index.max_shingle_diff":"4"}"#;
+    assert!(from_descriptor(alone).expect("reads").is_none());
+}

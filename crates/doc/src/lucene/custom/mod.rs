@@ -9,6 +9,7 @@
 //! call this one function, so an indexed term and a searched term agree.
 
 mod inline;
+mod limits;
 mod normalizer;
 mod special;
 mod stages;
@@ -75,11 +76,15 @@ struct Definitions {
     filters: BTreeMap<String, Params>,
     char_filters: BTreeMap<String, Params>,
     normalizers: BTreeMap<String, Params>,
+    limits: limits::Limits,
 }
 
 impl Definitions {
     fn read(settings: &[(String, Vec<String>)]) -> Result<Self, AnalysisError> {
-        let mut out = Self::default();
+        let mut out = Self {
+            limits: limits::Limits::read(settings)?,
+            ..Self::default()
+        };
         let mut bytes = 0_usize;
         for (key, values) in settings {
             let Some(rest) = key.strip_prefix(PREFIX) else {
@@ -152,7 +157,13 @@ fn is_extension(key: &str) -> bool {
     key.starts_with("index.analysis.analyzer.ext_")
 }
 
-/// Whether any of `settings` is one this module reads.
+/// Whether this module reads `key`: an analysis setting outside the pins,
+/// or an index setting that bounds what one may define.
+fn read_here(key: &str) -> bool {
+    (key.starts_with(PREFIX) && !is_extension(key)) || limits::Limits::KEYS.contains(&key)
+}
+
+/// Whether any of `settings` defines analysis: the limits alone do not.
 pub fn defines<'a>(mut keys: impl Iterator<Item = &'a str>) -> bool {
     keys.any(|k| k.starts_with(PREFIX) && !is_extension(k))
 }
@@ -229,7 +240,7 @@ pub fn from_descriptor(settings: &[u8]) -> Result<Option<Registry>, AnalysisErro
     };
     let mut flat = Vec::new();
     for (key, value) in members {
-        if !key.starts_with(PREFIX) || is_extension(&key) {
+        if !read_here(&key) {
             continue;
         }
         let values = match value {
@@ -247,7 +258,7 @@ pub fn from_descriptor(settings: &[u8]) -> Result<Option<Registry>, AnalysisErro
         // ALLOC: one entry an analysis setting, bounded by the descriptor.
         flat.push((key, values));
     }
-    if flat.is_empty() {
+    if !flat.iter().any(|(k, _)| k.starts_with(PREFIX)) {
         return Ok(None);
     }
     Registry::from_settings(&flat).map(Some)
@@ -263,8 +274,9 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Builds every analyzer `settings` define. Keys outside
-    /// `index.analysis.` and the `ext_` pins are skipped.
+    /// Builds every analyzer `settings` define, bounded by the index's
+    /// `index.max_ngram_diff` and `index.max_shingle_diff`. Other keys
+    /// outside `index.analysis.`, and the `ext_` pins, are skipped.
     ///
     /// # Errors
     ///
@@ -275,7 +287,7 @@ impl Registry {
         let defs = Definitions::read(settings)?;
         // Every component the index defines is checked, referenced or not,
         // as OpenSearch builds them all when the index is created.
-        let mut scratch = Resources::default();
+        let mut scratch = Resources::bounded_by(defs.limits);
         for kind in [Kind::Tokenizer, Kind::Filter, Kind::CharFilter] {
             for (name, params) in defs.of(kind) {
                 let ty = one(params, "type").ok_or_else(|| {
@@ -309,7 +321,7 @@ impl Registry {
         // ALLOC: the settings again, inside the 64 KiB bound.
         let settings = settings
             .iter()
-            .filter(|(k, _)| k.starts_with(PREFIX) && !is_extension(k))
+            .filter(|(k, _)| read_here(k))
             .cloned()
             .collect();
         Ok(Self {
@@ -409,7 +421,7 @@ fn build(name: &str, params: &Params, defs: &Definitions) -> Result<Analyzer, An
     let empty = Params::new();
     let tokenizer = one(params, "tokenizer")
         .ok_or_else(|| AnalysisError::new(at("must specify a tokenizer")))?;
-    let mut resources = Resources::default();
+    let mut resources = Resources::bounded_by(defs.limits);
     let (kind, tparams) = resolve(Kind::Tokenizer, tokenizer, defs, &empty);
     let tok = table::translate(Kind::Tokenizer, &kind, tparams, tokenizer, &mut resources)?;
     let mut chars = Vec::new();
