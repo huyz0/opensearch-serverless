@@ -55,6 +55,9 @@ pub(crate) struct MemberConfig {
     /// (`serverless.node.stock_shards`): `stock/` under its local copy
     /// directory.
     pub(crate) stock_dir: Option<std::path::PathBuf>,
+    /// The query pool a search of the stock shards held here keeps its hits
+    /// in: a member's query share of `serverless.node.memory_bytes`.
+    pub(crate) stock_query_bytes: usize,
 }
 
 impl MemberConfig {
@@ -114,6 +117,14 @@ impl MemberConfig {
         } else {
             None
         };
+        // A member holding stock shards searches them in its query share.
+        let stock_query_bytes = if placement.holds_stock() {
+            let memory_bytes =
+                crate::boot::config::memory_bytes(get("OSS_MEMORY_BYTES").as_deref())?;
+            (memory_bytes / 100).saturating_mul(crate::boot::config::QUERY_PERCENT)
+        } else {
+            0
+        };
         Ok(Self {
             cluster,
             name: get("OSS_NODE_ID").unwrap_or_else(|| id.clone()),
@@ -127,6 +138,7 @@ impl MemberConfig {
             data,
             manager,
             stock_dir,
+            stock_query_bytes,
         })
     }
 

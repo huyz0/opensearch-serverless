@@ -79,7 +79,7 @@ impl NodeConfig {
         };
         BudgetConfig::new(self.memory_bytes)
             .with_pool(Pool::RequestBodies, share(shares.request_bodies))?
-            .with_pool(Pool::QueryExecution, share(15))?
+            .with_pool(Pool::QueryExecution, share(super::QUERY_PERCENT))?
             .with_pool(Pool::WriteBuffers, share(WRITE_BUFFER_PERCENT))?
             .with_pool(Pool::PageCache, cache.saturating_sub(knn_models))?
             .with_pool(Pool::Training, training)?

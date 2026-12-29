@@ -39,15 +39,24 @@ pub(super) const FRESHEN_CEILING: Duration = Duration::from_secs(30);
 const REFRESH_INTERVAL: &str = "index.refresh_interval";
 const DEFAULT_REFRESH: Duration = Duration::from_secs(1);
 
-/// A stock time value of milliseconds, seconds or minutes (`500ms`, `1s`,
-/// `2m`); `None` for any other.
-pub(super) fn time_value(text: &str) -> Option<Duration> {
+/// A stock time value (`TimeValue.parseTimeValue`) in any of its units:
+/// `nanos`, `micros`, `ms`, `s`, `m`, `h` or `d`, or a bare `0`; `None` for
+/// any other.
+pub(crate) fn time_value(text: &str) -> Option<Duration> {
+    let text = text.trim();
+    if text == "0" {
+        return Some(Duration::ZERO);
+    }
     let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
     let n: u64 = number.parse().ok()?;
     match unit {
+        "nanos" => Some(Duration::from_nanos(n)),
+        "micros" => Some(Duration::from_micros(n)),
         "ms" => Some(Duration::from_millis(n)),
         "s" => Some(Duration::from_secs(n)),
         "m" => n.checked_mul(60).map(Duration::from_secs),
+        "h" => n.checked_mul(3_600).map(Duration::from_secs),
+        "d" => n.checked_mul(86_400).map(Duration::from_secs),
         _ => None,
     }
 }
@@ -63,7 +72,12 @@ mod tests {
         assert_eq!(time_value("500ms"), Some(Duration::from_millis(500)));
         assert_eq!(time_value("1s"), Some(Duration::from_secs(1)));
         assert_eq!(time_value("2m"), Some(Duration::from_secs(120)));
-        assert_eq!(time_value("1h"), None);
+        assert_eq!(time_value("1h"), Some(Duration::from_secs(3_600)));
+        assert_eq!(time_value("2d"), Some(Duration::from_secs(172_800)));
+        assert_eq!(time_value("500micros"), Some(Duration::from_micros(500)));
+        assert_eq!(time_value("7nanos"), Some(Duration::from_nanos(7)));
+        assert_eq!(time_value("0"), Some(Duration::ZERO));
+        assert_eq!(time_value("1w"), None);
         assert_eq!(time_value("s"), None);
     }
 

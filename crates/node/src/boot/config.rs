@@ -38,6 +38,29 @@ pub use store::StoreChoice;
 
 /// The smallest memory total the pools' shares make workable.
 pub const MIN_MEMORY_BYTES: usize = 512 << 20;
+/// The share of the memory total, in percent, a node's query pool takes.
+pub(crate) const QUERY_PERCENT: usize = 15;
+
+/// `OSS_MEMORY_BYTES` read: 1 GiB when unset.
+///
+/// # Errors
+///
+/// A value that is not a number, or below [`MIN_MEMORY_BYTES`].
+pub(crate) fn memory_bytes(set: Option<&str>) -> Result<usize, String> {
+    let memory_bytes: usize = match set {
+        Some(text) => text
+            .trim()
+            .parse()
+            .map_err(|e| format!("OSS_MEMORY_BYTES: {e}"))?,
+        None => 1 << 30,
+    };
+    if memory_bytes < MIN_MEMORY_BYTES {
+        return Err(format!(
+            "OSS_MEMORY_BYTES [{memory_bytes}] is below the {MIN_MEMORY_BYTES} the pools need"
+        ));
+    }
+    Ok(memory_bytes)
+}
 pub(crate) const WRITE_BUFFER_PERCENT: usize = 15;
 
 /// How a node is configured.

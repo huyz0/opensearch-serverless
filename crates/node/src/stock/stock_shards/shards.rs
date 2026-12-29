@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_doc::mapping::Mapping;
+use oss_mem::MemoryBudget;
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_engine::engine::{EngineError, LocalShard};
 use oss_stock_engine::seqno::UNASSIGNED_SEQ_NO;
@@ -48,9 +49,6 @@ pub(crate) const CLOSED_LATER: &str =
 /// Why a copy recovering from anything but a store is failed here.
 pub(crate) const RECOVERY_LATER: &str =
     "a Rust node opens a stock primary from an empty store or its own files only";
-/// Why a search of a stock copy held here is refused.
-pub(crate) const SEARCH_LATER: &str =
-    "a search of a stock shard held by a Rust node is not served yet";
 
 /// The words a started report uses for an empty and an existing store.
 const NEW: &str = "new shard recovery";
@@ -80,6 +78,8 @@ pub(crate) struct StockShards {
     pub(super) names: Mutex<HashMap<(String, i32), String>>,
     /// The replicas' recoveries.
     pub(super) recoveries: Arc<Recoveries>,
+    /// The query pool a search's hits are held in.
+    pub(super) budget: std::sync::RwLock<MemoryBudget>,
 }
 
 pub(super) fn lock(slot: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
@@ -102,6 +102,7 @@ impl StockShards {
             slots: Mutex::default(),
             names: Mutex::default(),
             recoveries,
+            budget: std::sync::RwLock::new(super::search::query_budget(super::search::QUERY_BYTES)),
         }
     }
 
@@ -168,7 +169,7 @@ impl StockShards {
     /// Runs `f` over `shard`'s engine. A copy shut meanwhile is not held;
     /// an engine that fails is shut and no longer held, and the request is
     /// refused as unavailable.
-    fn run<T>(
+    pub(super) fn run<T>(
         &self,
         shard: &ShardId,
         slot: &Mutex<Slot>,
@@ -454,11 +455,7 @@ impl Engine for StockShards {
     }
 
     fn search(&self, ask: &SearchAsk<'_>) -> Result<Arc<dyn Searched>, RemoteException> {
-        // ALLOC: the refusal's words, once a refused search.
-        Err(refuse::unsupported(format!(
-            "{SEARCH_LATER}: [{}][{}]",
-            ask.shard.index.name, ask.shard.id
-        )))
+        self.search_copy(ask)
     }
 
     fn refresh(&self, shard: &ShardId) -> Result<(), RemoteException> {
