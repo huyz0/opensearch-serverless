@@ -17,6 +17,7 @@ fn entry(id: &str) -> Entry {
         target: "dst \"quoted\"".to_owned(),
         state: State::Active,
         started_millis: 7,
+        runner: None,
     }
 }
 
@@ -145,9 +146,15 @@ fn an_entry_is_put_once_made_a_resumes_marked_and_removed() {
     assert_eq!(state(&store), State::Active);
     assert_eq!(ids(&store, bucket), ["m"], "one entry");
 
-    remove(&store, BASE, 4, "m").expect("removes");
+    remove(&store, BASE, 4, "m", 7).expect("an earlier run's removal");
+    assert_eq!(
+        ids(&store, bucket),
+        ["m"],
+        "not the earlier run's to remove"
+    );
+    remove(&store, BASE, 4, "m", 9).expect("removes");
     assert!(ids(&store, bucket).is_empty());
-    remove(&store, BASE, 4, "gone").expect("nothing to remove");
+    remove(&store, BASE, 4, "gone", 1).expect("nothing to remove");
     mark_final(&store, BASE, 4, "never", 1).expect("nothing to mark");
 }
 
@@ -172,7 +179,7 @@ fn a_full_page_chains_to_the_next_and_freed_room_is_used_again() {
     mark_final(&store, BASE, 1, last, 7).expect("marks");
     assert_eq!(ids(&store, 0).len(), 400);
     // Room freed on the first page is used again before the chain grows.
-    remove(&store, BASE, 1, &all[0]).expect("removes");
+    remove(&store, BASE, 1, &all[0], 7).expect("removes");
     put(&store, BASE, 1, &entry("again")).expect("puts");
     let (first, _) = read_page(&store, BASE, 0, 0)
         .expect("reads")
@@ -283,7 +290,7 @@ fn an_item_a_later_build_wrote_survives_this_builds_writes() {
         .expect("writes");
     put(&store, BASE, 1, &entry("m")).expect("puts");
     mark_final(&store, BASE, 1, "m", 7).expect("marks");
-    remove(&store, BASE, 1, "m").expect("removes");
+    remove(&store, BASE, 1, "m", 7).expect("removes");
     put(&store, BASE, 1, &entry("r")).expect("puts");
     let (page, _) = read_page(&store, BASE, 0, 0)
         .expect("reads")

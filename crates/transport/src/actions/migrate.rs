@@ -240,6 +240,11 @@ impl IdsResponse {
 /// node), so the run reads it now rather than at its next checkpoint.
 pub const NUDGE_ACTION: &str = "internal:serverless/migrate/nudge";
 
+/// `internal:serverless/migrate/adopt`: asks the node that writes a
+/// migration's source to resume a run whose node is gone. The ask and the
+/// answer are a nudge's: the id, and whether the run now runs there.
+pub const ADOPT_ACTION: &str = "internal:serverless/migrate/adopt";
+
 /// The ask: the migration's id.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NudgeRequest {

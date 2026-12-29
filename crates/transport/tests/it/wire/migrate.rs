@@ -2,8 +2,8 @@
 //! action, so the checks are round trips and every shorter cut.
 
 use oss_transport::actions::migrate::{
-    COUNT_ACTION, CountRequest, CountResponse, IDS_ACTION, IdsRequest, IdsResponse, NUDGE_ACTION,
-    NudgeRequest, NudgeResponse, PageDoc,
+    ADOPT_ACTION, COUNT_ACTION, CountRequest, CountResponse, IDS_ACTION, IdsRequest, IdsResponse,
+    NUDGE_ACTION, NudgeRequest, NudgeResponse, PageDoc,
 };
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::error::WireError;
@@ -115,6 +115,7 @@ fn a_page_and_a_refusal_round_trip() {
 #[test]
 fn a_nudge_and_its_answer_round_trip() {
     assert_eq!(NUDGE_ACTION, "internal:serverless/migrate/nudge");
+    assert_eq!(ADOPT_ACTION, "internal:serverless/migrate/adopt");
     let request = NudgeRequest {
         parent: TaskId::default(),
         id: "move-a".into(),

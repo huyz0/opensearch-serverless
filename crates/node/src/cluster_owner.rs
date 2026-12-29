@@ -256,7 +256,11 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     }
 
     fn nudge_remote(&self, node: &str, id: &str) -> Result<bool, String> {
-        self.ask_nudge(node, id)
+        self.ask_nudge(node, oss_transport::actions::migrate::NUDGE_ACTION, id)
+    }
+
+    fn adopt_remote(&self, node: &str, id: &str) -> Result<bool, String> {
+        self.ask_nudge(node, oss_transport::actions::migrate::ADOPT_ACTION, id)
     }
 
     fn prepare_remote(

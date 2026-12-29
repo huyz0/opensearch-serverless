@@ -471,6 +471,7 @@ fn a_start_is_refused_past_the_running_limit_or_on_an_index_already_migrating() 
     wait_for(&node, "three", "cut_over");
 }
 
+mod adopt;
 mod anywhere;
 mod listing;
 mod resume;

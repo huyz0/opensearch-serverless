@@ -87,6 +87,7 @@ pub trait BulkSend: Send + Sync {
     fn nudge(
         &self,
         _node_id: &str,
+        _action: &'static str,
         _request: &NudgeRequest,
     ) -> Result<NudgeResponse, ForwardError> {
         Err(ForwardError::NoPeer)
@@ -132,7 +133,12 @@ impl<L: Leases> BulkSend for BulkForwarder<L> {
         BulkForwarder::ids(self, node_id, request, wait)
     }
 
-    fn nudge(&self, node_id: &str, request: &NudgeRequest) -> Result<NudgeResponse, ForwardError> {
-        BulkForwarder::nudge(self, node_id, request)
+    fn nudge(
+        &self,
+        node_id: &str,
+        action: &'static str,
+        request: &NudgeRequest,
+    ) -> Result<NudgeResponse, ForwardError> {
+        BulkForwarder::nudge(self, node_id, action, request)
     }
 }

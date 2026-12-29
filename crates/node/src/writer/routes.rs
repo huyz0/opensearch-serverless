@@ -148,6 +148,17 @@ pub trait Routes: Send + Sync {
         Err("no transport to tell another node".to_owned())
     }
 
+    /// Asks node `node` to resume migration `id`, whose node is gone:
+    /// whether its run now runs there. A route with no transport asks no
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached, or the resume failing there.
+    fn adopt_remote(&self, _node: &str, _id: &str) -> Result<bool, String> {
+        Err("no transport to ask another node".to_owned())
+    }
+
     /// Asks node `node` to prepare `shard` of the index named and of the
     /// uuid given, held here at `term` with its commit at `generation`,
     /// before it is handed over, naming the `readers` this node counts as

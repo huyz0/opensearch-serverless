@@ -44,6 +44,13 @@ impl MigrationService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let id = Self::id(req)?;
+        self.resume_id(&id)?;
+        resp.send(200, JSON, br#"{"accepted":true}"#)
+    }
+
+    /// Resumes migration `id` here, as its route does.
+    pub(super) fn resume_id(&self, id: &str) -> Result<(), RestError> {
+        let id = id.to_owned();
         let (record, at) = record::read(&*self.store, &self.base, &id)
             .map_err(unavailable)?
             .ok_or_else(|| {
@@ -76,7 +83,7 @@ impl MigrationService {
                 record.source
             )));
         }
-        self.launch(&id, checked, Some((record, at)), resp)
+        self.launch(&id, checked, Some((record, at)))
     }
 
     /// Why migration `id`, as `record` holds it, cannot be resumed here: a
@@ -124,7 +131,6 @@ impl MigrationService {
         id: &str,
         checked: Start,
         resume: Option<(Record, u64)>,
-        resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         self.cluster.read().map_err(unavailable)?;
         let values = self.cluster.live().current();
@@ -217,6 +223,7 @@ impl MigrationService {
             target: record.target.clone(),
             state: bucket::State::Active,
             started_millis: record.started_millis,
+            runner: Some((self.node.clone(), self.ephemeral.clone())),
         };
         // A resume's entry is made this run's.
         bucket::put(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
@@ -227,6 +234,9 @@ impl MigrationService {
             Some((_, at)) => record::swap(&*self.store, &self.base, *at, &record),
         };
         let Some(generation) = written.map_err(unavailable)? else {
+            // The entry put above names this start; the record names the
+            // run that won it.
+            super::ended::restore_entry(&*self.store, (&self.base, buckets), id);
             return Err(match resume {
                 None => exists(id),
                 Some(_) => refuse(
@@ -313,6 +323,6 @@ impl MigrationService {
             );
             return Err(unavailable(e));
         }
-        resp.send(200, JSON, br#"{"accepted":true}"#)
+        Ok(())
     }
 }

@@ -1707,6 +1707,7 @@ src/writer/merging_tests.rs	new		tests of the node merge gate and merge settings
 src/writer/migrate/mod.rs	new		online index migration (ADR 0220), no Java counterpart: the Java shell has none and stock needs a plugin (AOSC)
 src/writer/migrate/nudge.rs	new		the in-memory seats through which another node tells a running migration its record changed (ADR 0220); no Java counterpart
 src/writer/migrate/bucket.rs	new		the registry of migration runs in fixed-count bucket registers (ADR 0220 item 13); no Java counterpart
+src/writer/migrate/bucket_read.rs	new		the migration registry's bucket count and the active runs of one bucket; no Java counterpart
 src/writer/migrate/bucket_tests.rs	new		tests of the migration registry's buckets
 src/writer/migrate/settings.rs	new		the persisted serverless.migration.* settings of ADR 0220
 src/writer/migrate/subset.rs	new		the restricted subset query a migration copies, decided on one document as the index decides it; no Java counterpart
@@ -1726,6 +1727,8 @@ src/migration_route/fields.rs	new		the fields a migration query may name, refusi
 src/migration_route/start.rs	new		the checks a migration start passes before anything is written (AC-1)
 src/migration_route/list.rs	new		the administrator's cursor page through the migration registry (ADR 0220 item 13); no Java counterpart
 src/migration_route/ended.rs	new		the end of a migration's record and registry entry outside its run; no Java counterpart
+src/migration_route/adopt.rs	new		taking over a migration whose node is gone, by the owner of its registry bucket (ADR 0220 item 14); no Java counterpart
+src/migration_route/adopt_take.rs	new		the resuming node's side of a migration takeover: open the source, resume, or fail it for good; no Java counterpart
 src/migration_route/launch.rs	new		the reservation, record, seal and thread of a started or resumed migration, and the resume's checks; no Java equivalent
 src/migration_route/runner.rs	new		a started migration's thread: its record's phases and the alias cutover
 src/alias_route/cutover.rs	new		a migration's alias cutover, one compare-and-swap an alias; no Java counterpart

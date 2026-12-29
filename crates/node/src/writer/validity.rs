@@ -26,7 +26,7 @@ impl super::WriterRole {
     }
 
     /// Whether this node may serve a shard now.
-    pub(super) fn lease_standing(&self) -> bool {
+    pub(crate) fn lease_standing(&self) -> bool {
         self.validity.0.get().is_none_or(|standing| standing())
     }
 
