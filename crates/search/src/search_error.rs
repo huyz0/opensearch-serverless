@@ -2,6 +2,9 @@
 
 use crate::failure::Failure;
 
+/// How `ScriptScoreQuery`'s refusal of a script score begins.
+const INVALID_SCRIPT_SCORE: &str = "script_score script returned an invalid score [";
+
 /// A failure on the shard, with the HTTP status it answers with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShardError {
@@ -86,6 +89,15 @@ impl ShardError {
         let message = e.to_string();
         if let Some(failure) = crate::script_failure::of_message(&message) {
             return Self::bad_request(failure);
+        }
+        // `ScriptScoreQuery`'s refusal of a NaN or negative script score,
+        // an `IllegalArgumentException` in Java.
+        if let Some(at) = message.find(INVALID_SCRIPT_SCORE) {
+            // ALLOC: error path; one message.
+            return Self::bad_request(Failure::plain(
+                "illegal_argument_exception",
+                message[at..].to_owned(),
+            ));
         }
         // No holder of a shard on node disks answered: retryable.
         if message.contains(oss_blob::NO_HOLDER) {

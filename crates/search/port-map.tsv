@@ -570,6 +570,7 @@ src/search_ltr_query.rs	port	opensearch-learning-to-rank-base/src/main/java/com/
 src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves
 src/kind.rs	new		the shard a search runs over: the shard-kind seam (directory, index metadata) and the static query-cache opt-out
 src/knn/exact.rs	new		KNNScoreScript and KNNScoringSpace over binary doc values for an exact-only index (opensearch-project/k-NN 3.10.0.0)
+src/knn/exact_score.rs	new		KNNScoringSpace and KNNScoringUtil formulas over float, half-float and byte vectors (opensearch-project/k-NN 3.10.0.0)
 src/field_guard.rs	new		the check an include-list field view puts on a request against each index mapping
 src/field_guard_tests.rs	new		tests of the include-list field guard
 src/search_slices.rs	new		hands a long search's remaining segments to idle cores

@@ -47,7 +47,6 @@ fn object(next: &mut Object, prior: Option<&Object>, updating: bool) -> Result<(
                 updating,
             )?,
             Mapper::Leaf(field) => leaf(
-                name,
                 field,
                 match old {
                     Some(Mapper::Leaf(old)) => Some(old),
@@ -60,19 +59,9 @@ fn object(next: &mut Object, prior: Option<&Object>, updating: bool) -> Result<(
     Ok(())
 }
 
-fn leaf(
-    name: &str,
-    next: &mut Leaf,
-    prior: Option<&Leaf>,
-    updating: bool,
-) -> Result<(), MappingError> {
+fn leaf(next: &mut Leaf, prior: Option<&Leaf>, updating: bool) -> Result<(), MappingError> {
     if next.ty() == FieldType::Knn {
-        normalize(
-            name,
-            next,
-            prior.filter(|p| p.ty() == FieldType::Knn),
-            updating,
-        )?;
+        normalize(next, prior.filter(|p| p.ty() == FieldType::Knn), updating)?;
     }
     for (name, field) in &mut next.fields {
         let old = prior.and_then(|p| {
@@ -81,17 +70,12 @@ fn leaf(
                 .find(|(n, _)| n == name)
                 .map(|(_, f)| f)
         });
-        leaf(name, field, old, updating)?;
+        leaf(field, old, updating)?;
     }
     Ok(())
 }
 
-fn normalize(
-    name: &str,
-    next: &mut Leaf,
-    prior: Option<&Leaf>,
-    updating: bool,
-) -> Result<(), MappingError> {
+fn normalize(next: &mut Leaf, prior: Option<&Leaf>, updating: bool) -> Result<(), MappingError> {
     if let Some(old) = prior.filter(|p| !p.uses_exact_knn_values(false)) {
         // Older mapping updates could install graph fields on an index with
         // ANN disabled. Preserve their storage contract on a mapping echo.
@@ -116,12 +100,6 @@ fn normalize(
         } else {
             error.failed_to_parse()
         });
-    }
-    if next.get("data_type").and_then(Value::text) == Some("BYTE") {
-        // ALLOC: error path; one field name bounded by the mapping.
-        return Err(MappingError::unsupported(&format!(
-            "exact-only knn_vector [{name}] with data_type [byte]"
-        )));
     }
     next.set("doc_values", Value::Bool(true));
     Ok(())

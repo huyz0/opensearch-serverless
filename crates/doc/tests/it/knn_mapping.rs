@@ -275,13 +275,16 @@ fn updating_a_nested_legacy_graph_refuses_storage_changes_but_allows_an_exact_si
     assert!(written.contains(r#""exact":{"type":"knn_vector","doc_values":true,"dimension":3}"#));
     assert!(written.contains(r#""v":{"type":"knn_vector","dimension":3}"#));
 
-    let byte = field(r#","data_type":"byte""#);
-    let error = Mapping::parse_with(byte.as_bytes(), off).expect_err("plain floats only");
-    assert!(
-        error
-            .reason
-            .contains("exact-only knn_vector [v] with data_type [byte]")
-    );
+    // Byte and binary vectors are exact-only too, their bytes as they are.
+    for data_type in ["byte", "binary"] {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":8,"data_type":"{data_type}"}}}}}}"#
+        );
+        let written = Mapping::parse_with(text.as_bytes(), off)
+            .expect(data_type)
+            .to_json();
+        assert!(written.contains(r#""doc_values":true"#), "{written}");
+    }
 }
 
 // docs/specs/knn-binary-vectors AC-1, AC-2: the refusals recorded from the stock plugin.

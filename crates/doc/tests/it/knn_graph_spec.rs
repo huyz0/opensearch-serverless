@@ -286,17 +286,16 @@ fn a_stored_dynamic_template_cannot_materialize_a_native_field() {
     );
 }
 
-#[test]
-fn an_exact_only_vector_is_a_binary_doc_value_without_a_graph() {
+/// The binary doc value an exact-only field of `field` gets for `source`.
+fn exact_bytes(field: &str, source: &[u8]) -> (FieldInfo, Option<FieldValue>, bool) {
     let mapping = Mapping::parse_with(
-        br#"{"properties":{"v":{"type":"knn_vector","dimension":2}}}"#,
+        format!(r#"{{"properties":{{"v":{{"type":"knn_vector",{field}}}}}}}"#).as_bytes(),
         ParseOptions {
             knn: Some(false),
             ..ON
         },
     )
     .unwrap();
-    let source = br#"{"v":[1,-2.5]}"#;
     let parsed = document::parse(&mapping, "1", source).unwrap();
     let meta = Meta {
         id: "1",
@@ -310,22 +309,64 @@ fn an_exact_only_vector_is_a_binary_doc_value_without_a_graph() {
         .with_exact_knn()
         .document_with_vectors(&mut numbers, &mapping, &parsed, &meta, None)
         .unwrap();
-    let info = numbers.infos.iter().find(|info| info.name == "v").unwrap();
-    assert_eq!(info.doc_values_type, DocValuesType::Binary);
-    assert_eq!(info.vector_dimension, 0);
-    assert!(numbers.graphs.is_empty());
-    assert!(vectors.is_empty());
+    let info = numbers
+        .infos
+        .iter()
+        .find(|info| info.name == "v")
+        .unwrap()
+        .clone();
     let bytes = doc
         .fields
         .doc_values
         .iter()
         .find(|value| value.field_number == info.number)
-        .map(|value| &value.value);
+        .map(|value| value.value.clone());
+    (info, bytes, numbers.graphs.is_empty() && vectors.is_empty())
+}
+
+#[test]
+fn an_exact_only_vector_is_a_binary_doc_value_without_a_graph() {
+    let (info, bytes, no_graph) = exact_bytes(r#""dimension":2"#, br#"{"v":[1,-2.5]}"#);
+    assert_eq!(info.doc_values_type, DocValuesType::Binary);
+    assert_eq!(info.vector_dimension, 0);
+    assert!(no_graph);
     assert_eq!(
         bytes,
-        Some(&FieldValue::Binary(vec![
-            0x3f, 0x80, 0, 0, 0xc0, 0x20, 0, 0
-        ]))
+        Some(FieldValue::Binary(vec![0x3f, 0x80, 0, 0, 0xc0, 0x20, 0, 0]))
+    );
+}
+
+// docs/specs/stock-index-schema AC-8: as the k-NN plugin's `VectorField`
+// serializes each data type.
+#[test]
+fn an_exact_only_vector_is_written_as_its_data_type_serializes() {
+    let binary = |field: &str, source: &[u8]| exact_bytes(field, source).1;
+    // `Float.floatToFloat16`, low byte first.
+    assert_eq!(
+        binary(
+            r#""dimension":2,"data_type":"half_float""#,
+            br#"{"v":[1,-2.5]}"#
+        ),
+        Some(FieldValue::Binary(vec![0x00, 0x3c, 0x00, 0xc1]))
+    );
+    // Rounded to the nearest half, a subnormal one too, and a zero below it:
+    // 0x2e66, 0x0002, 0x0000 as Java gives them.
+    assert_eq!(
+        binary(
+            r#""dimension":3,"data_type":"half_float""#,
+            br#"{"v":[0.1,1e-7,2.98023224e-8]}"#
+        ),
+        Some(FieldValue::Binary(vec![0x66, 0x2e, 0x02, 0x00, 0x00, 0x00]))
+    );
+    // Bytes as they are, signed.
+    assert_eq!(
+        binary(r#""dimension":2,"data_type":"byte""#, br#"{"v":[1,-2]}"#),
+        Some(FieldValue::Binary(vec![0x01, 0xfe]))
+    );
+    // Eight bits a component.
+    assert_eq!(
+        binary(r#""dimension":16,"data_type":"binary""#, br#"{"v":[5,-1]}"#),
+        Some(FieldValue::Binary(vec![0x05, 0xff]))
     );
 }
 

@@ -15,6 +15,7 @@ pub mod builtin;
 pub mod custom;
 pub mod derived;
 mod encode;
+pub(crate) mod exact_kind;
 pub(crate) mod fields;
 pub(crate) mod invert;
 mod metered;
@@ -388,7 +389,7 @@ impl Indexer {
                 MappingError::illegal_state(&format!("no mapper for field [{name}]"))
             })?;
             let mut spec = if leaf.uses_exact_knn_values(!self.exact_knn) {
-                Spec::exact_vector()
+                Spec::exact_vector(leaf)
             } else {
                 Spec::in_mapping(leaf, mapping)
             };
@@ -431,8 +432,8 @@ impl Indexer {
             (Shape::Vector, FieldValue::Vector(components)) => {
                 out.vector(name, components, spec.vector.is_some_and(|v| v.byte));
             }
-            (Shape::ExactVector, FieldValue::Vector(components)) => {
-                out.exact_vector(number, name, components)?;
+            (Shape::ExactVector(kind), FieldValue::Vector(components)) => {
+                out.exact_vector(number, name, components, kind)?;
             }
             (Shape::GeoPoint, FieldValue::GeoPoint { lat, lon }) => {
                 out.geo_point(number, spec, *lat, *lon)?;

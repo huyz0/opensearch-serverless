@@ -140,6 +140,11 @@ def launch(home, node_dir):
     env = dict(os.environ)
     env["OPENSEARCH_PATH_CONF"] = str(node_dir / "config")
     env["OPENSEARCH_TMPDIR"] = str(node_dir / "tmp")
+    # The k-NN plugin's native libraries load each other from its lib
+    # directory, which a tarball install puts on the library path itself.
+    knn_lib = home / "plugins" / "opensearch-knn" / "lib"
+    if knn_lib.is_dir():
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(knn_lib), env.get("LD_LIBRARY_PATH")]))
     cmd = [str(home / "bin" / "opensearch")]
     if os.geteuid() == 0:
         chown_tree(node_dir, 65534, 65534)

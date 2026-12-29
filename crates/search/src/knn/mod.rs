@@ -25,6 +25,7 @@ use model::{check_model_method, check_model_query, model_field};
 mod byte;
 mod effort;
 mod exact;
+mod exact_score;
 pub mod explain;
 pub(crate) use effort::reserved as effort_bytes;
 pub use effort::{SearchEffort, index_effort, needs_index_effort};
@@ -250,7 +251,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
             ),
         ));
     }
-    if field.half_float && knn.vector.iter().any(|c| c.abs() > 65504.0) {
+    if byte::half_float_out_of_range(knn, field) {
         let message = "[data_type] field was set as [half_float] in index mapping. But, KNN \
                        vector values are not within in the FP16 range [-65504, 65504]";
         // ALLOC: error path; one message.

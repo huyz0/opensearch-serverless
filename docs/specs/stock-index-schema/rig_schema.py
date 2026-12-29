@@ -56,7 +56,13 @@ MAPPING = {
 # Exact-only: no method, as `index.knn` unset allows. With graphs, the
 # Lucene engine's HNSW, which Rust writes; the rig's Java nodes do not load
 # the faiss library, the k-NN default engine.
-EXACT = {"v": {"type": "knn_vector", "dimension": 3}}
+EXACT = {"v": {"type": "knn_vector", "dimension": 3},
+         # Each other data type's exact-only bytes (docs/specs/stock-index-schema AC-8).
+         "b": {"type": "knn_vector", "dimension": 4, "data_type": "byte"},
+         "h": {"type": "knn_vector", "dimension": 3, "data_type": "half_float"},
+         "bits": {"type": "knn_vector", "dimension": 16, "data_type": "binary"}}
+# Whether the documents carry the fields only EXACT maps.
+OTHER_TYPES = False
 GRAPH = {"v": {"type": "knn_vector", "dimension": 3, "method": {"name": "hnsw", "engine": "lucene", "space_type": "l2"}}}
 
 
@@ -74,6 +80,10 @@ def documents():
             "gram": " ".join(words[:2]),
             "v": [round(rng.uniform(-1, 1), 3) for _ in range(3)],
         }
+        if VECTORS and OTHER_TYPES:
+            doc["b"] = [rng.randint(-128, 127) for _ in range(4)]
+            doc["h"] = [round(rng.uniform(-1, 1), 3) for _ in range(3)]
+            doc["bits"] = [rng.randint(-128, 127) for _ in range(2)]
         if not VECTORS:
             del doc["v"]
         yield str(i), doc
@@ -90,10 +100,10 @@ SEARCHES = {
     "ngram term": {"query": {"term": {"gram": "dog"}}, "size": 0, "track_total_hits": True},
     "normalized terms agg": {"size": 0, "aggs": {"codes": {"terms": {"field": "code", "size": 10}}}},
 }
-def knn_score(vector):
+def knn_score(vector, field="v", space="l2"):
     return {"script_score": {"query": {"match_all": {}}, "script": {
         "source": "knn_score", "lang": "knn",
-        "params": {"field": "v", "query_value": vector, "space_type": "l2"}}}}
+        "params": {"field": field, "query_value": vector, "space_type": space}}}}
 
 
 # A field without a graph is searched by the k-NN script; one with, by `knn`.
@@ -105,6 +115,14 @@ EXACT_SEARCHES = {
     "knn script floored": {"query": {"script_score": {**knn_score([-0.5, 0.0, 0.5])["script_score"],
                                                       "boost": 2.0, "min_score": 0.5}},
                            "size": 20, "_source": ["n"]},
+    **{f"byte {space}": {"query": knn_score([3, -100, 127, 0], "b", space), "size": 10, "_source": ["n"]}
+       for space in ("l2", "l1", "linf", "innerproduct", "cosinesimil")},
+    **{f"half float {space}": {"query": knn_score([0.25, -0.5, 0.75], "h", space), "size": 10, "_source": ["n"]}
+       for space in ("l2", "cosinesimil")},
+}
+# Java alone: the Rust reader does not serve the hamming space.
+JAVA_EXACT_SEARCHES = {
+    "binary hamming": {"query": knn_score([5, -1], "bits", "hamming"), "size": 10, "_source": ["n"]},
 }
 GRAPH_SEARCHES = {
     "knn": {"query": {"knn": {"v": {"vector": [0.1, 0.2, 0.3], "k": 10}}}, "size": 10, "_source": ["n"]},
@@ -130,6 +148,8 @@ def case(index, primary, replica, extra, vectors=None):
     # Java coordinator (docs/specs/stock-vector-queries).
     searched = EXACT_SEARCHES if vectors is EXACT else GRAPH_SEARCHES if vectors is GRAPH else {}
     rc.SEARCHES = {**SEARCHES, **searched}
+    global OTHER_TYPES
+    OTHER_TYPES = vectors is EXACT
     rig.call("PUT", f"/{index}", {"settings": settings, "mappings": mapping})
     rig.wait(f"{index} primary on {primary}", lambda: rig.copies(index) == [(primary, True, "STARTED")])
     rc.load(index)
@@ -187,7 +207,7 @@ def main():
                 failed = True
                 print("FAIL", index, str(e)[:3000], flush=True)
         if args.vectors:
-            for kind, searches in (("exact", EXACT_SEARCHES), ("graph", GRAPH_SEARCHES)):
+            for kind, searches in (("exact", {**EXACT_SEARCHES, **JAVA_EXACT_SEARCHES}), ("graph", GRAPH_SEARCHES)):
                 try:
                     print("PASS", vectors_alike(f"rig-schema-java-{kind}", f"rig-schema-rust-{kind}", searches), flush=True)
                 except (RuntimeError, AssertionError) as e:
