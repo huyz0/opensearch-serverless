@@ -8,10 +8,16 @@ so a codec or vector format Java does not read fails it. Runs on
 `scripts/stock-rig/rig.py up --nodes 2` with a debug `oss-node`, as
 docs/specs/stock-search/rig_compare.py does, whose comparison it reuses;
 `--vectors` adds vector fields, exact-only and with graphs, which needs the
-k-NN plugin: `rig.py up --nodes 2 --dist bundle`.
+k-NN plugin: `rig.py up --nodes 2 --dist bundle`. `--faiss` instead runs
+only indices on the k-NN default engine, faiss, whose native library the
+bundle's Java nodes load from the k-NN plugin's `lib` (the rig puts it on
+the library path); it also checks that the copy Java wrote holds native
+faiss files and the one it recovered from Rust holds none.
 """
 
 import argparse
+import json
+import os
 import random
 import shutil
 import signal
@@ -54,8 +60,7 @@ MAPPING = {
     }
 }
 # Exact-only: no method, as `index.knn` unset allows. With graphs, the
-# Lucene engine's HNSW, which Rust writes; the rig's Java nodes do not load
-# the faiss library, the k-NN default engine.
+# Lucene engine's HNSW, which Rust writes.
 EXACT = {"v": {"type": "knn_vector", "dimension": 3},
          # Each other data type's exact-only bytes (docs/specs/stock-index-schema AC-8).
          "b": {"type": "knn_vector", "dimension": 4, "data_type": "byte"},
@@ -64,6 +69,8 @@ EXACT = {"v": {"type": "knn_vector", "dimension": 3},
 # Whether the documents carry the fields only EXACT maps.
 OTHER_TYPES = False
 GRAPH = {"v": {"type": "knn_vector", "dimension": 3, "method": {"name": "hnsw", "engine": "lucene", "space_type": "l2"}}}
+# No method at `index.knn: true`: the k-NN default, faiss HNSW.
+FAISS = {"v": {"type": "knn_vector", "dimension": 3}}
 
 
 def documents():
@@ -146,7 +153,7 @@ def case(index, primary, replica, extra, vectors=None):
     mapping = {"properties": {**MAPPING["properties"], **(vectors or {})}}
     # Vector searches pinned to each copy, the Rust one taking them from a
     # Java coordinator (docs/specs/stock-vector-queries).
-    searched = EXACT_SEARCHES if vectors is EXACT else GRAPH_SEARCHES if vectors is GRAPH else {}
+    searched = EXACT_SEARCHES if vectors is EXACT else GRAPH_SEARCHES if vectors in (GRAPH, FAISS) else {}
     rc.SEARCHES = {**SEARCHES, **searched}
     global OTHER_TYPES
     OTHER_TYPES = vectors is EXACT
@@ -159,6 +166,16 @@ def case(index, primary, replica, extra, vectors=None):
     if bad:
         raise AssertionError(f"{index}: {len(bad)} differences:\n  " + "\n  ".join(bad))
     return f"{index} {extra}: {len(rc.SEARCHES)} searches, gets and an mget answer alike on {primary} (primary) and {replica} (replica)"
+
+
+def native_files(index):
+    """The faiss files of the Java node's copy of `index`."""
+    # The rig's home, as scripts/stock-rig/rig.py finds it.
+    home = Path(os.environ.get("STOCK_RIG_HOME", rig.REPO / "target" / "stock-rig"))
+    run = Path(json.loads((home / "state.json").read_text())["run"])
+    uuid = rig.call("GET", f"/{index}/_settings")[index]["settings"]["index"]["uuid"]
+    return sorted(f.name for f in (run / rc.JAVA_NODE / "data").glob(f"nodes/*/indices/{uuid}/*/index/*")
+                  if f.suffix in (".faiss", ".faissc"))
 
 
 def vectors_alike(java_written, rust_written, searches):
@@ -178,12 +195,15 @@ def vectors_alike(java_written, rust_written, searches):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(rig.REPO / "target" / "debug" / "oss-node"))
-    p.add_argument("--vectors", action="store_true", help="vector fields too (needs --dist bundle)")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--vectors", action="store_true", help="vector fields too (needs --dist bundle)")
+    modes.add_argument("--faiss", action="store_true",
+                       help="only faiss default-engine indices (needs --dist bundle, whose k-NN native libraries the rig loads)")
     p.add_argument("--keep", action="store_true", help="leave the indices and member log behind")
     args = p.parse_args()
     rc.documents = documents
     global VECTORS
-    VECTORS = args.vectors
+    VECTORS = args.vectors or args.faiss
     rig.call("PUT", "/_cluster/settings", {"persistent": {"cluster.routing.rebalance.enable": "none"}})
     root = Path(tempfile.mkdtemp(prefix="rig-schema-"))
     proc, lines = rig.member(args.binary, root)
@@ -198,16 +218,33 @@ def main():
     if args.vectors:
         indices["rig-schema-java-graph"] = (rc.JAVA_NODE, rc.RUST, graph, GRAPH)
         indices["rig-schema-rust-graph"] = (rc.RUST, rc.JAVA_NODE, graph, GRAPH)
+    if args.faiss:
+        # Every segment gets a native graph, however few its vectors.
+        native = {**graph, "index.knn.advanced.approximate_threshold": 0}
+        indices = {
+            "rig-schema-java-faiss": (rc.JAVA_NODE, rc.RUST, native, FAISS),
+            "rig-schema-rust-faiss": (rc.RUST, rc.JAVA_NODE, native, FAISS),
+        }
     try:
         rig.wait("the Rust member to join", lambda: rc.RUST in {n["name"] for n in rig.call("GET", "/_nodes")["nodes"].values()}, 120)
         for index, (primary, replica, extra, vectors) in indices.items():
             try:
                 print("PASS", case(index, primary, replica, extra, vectors), flush=True)
+                if vectors is FAISS:
+                    files = native_files(index)
+                    # Java built its own segment's graph; the copy it
+                    # recovered holds Rust's Lucene graphs only.
+                    if bool(files) != (primary == rc.JAVA_NODE):
+                        raise AssertionError(f"{index}: Java's copy holds faiss files {files}")
+                    print("PASS", index, "Java's copy holds faiss files", files, flush=True)
             except (RuntimeError, AssertionError) as e:
                 failed = True
                 print("FAIL", index, str(e)[:3000], flush=True)
-        if args.vectors:
-            for kind, searches in (("exact", {**EXACT_SEARCHES, **JAVA_EXACT_SEARCHES}), ("graph", GRAPH_SEARCHES)):
+        if VECTORS:
+            kinds = (("exact", {**EXACT_SEARCHES, **JAVA_EXACT_SEARCHES}), ("graph", GRAPH_SEARCHES))
+            if args.faiss:
+                kinds = (("faiss", GRAPH_SEARCHES),)
+            for kind, searches in kinds:
                 try:
                     print("PASS", vectors_alike(f"rig-schema-java-{kind}", f"rig-schema-rust-{kind}", searches), flush=True)
                 except (RuntimeError, AssertionError) as e:
