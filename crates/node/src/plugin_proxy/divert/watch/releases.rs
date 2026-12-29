@@ -46,8 +46,9 @@ pub(crate) struct Found {
 }
 
 /// Checks the release marks `java` carries and the `fences` the stock
-/// cluster holds at `now_millis`, reading the record of each name they
-/// name once.
+/// cluster holds at `now_millis`, with the records a pass already `read`:
+/// each of those is judged, and the record of every other name a mark or
+/// fence names is read once.
 ///
 /// # Errors
 ///
@@ -55,28 +56,33 @@ pub(crate) struct Found {
 pub(crate) fn check(
     java: &[JavaIndex],
     fences: &[Fence],
-    look: &dyn Look,
+    (look, read): (&dyn Look, Vec<(String, Release)>),
     now_millis: i64,
 ) -> Result<Found, String> {
     let mut found = Found::default();
+    // ALLOC: one record a name a pass read or a mark or fence names, few:
+    // fences are bounded by the releases running, marks by those left
+    // behind.
+    let mut records: BTreeMap<String, Option<Release>> =
+        read.into_iter().map(|(n, r)| (n, Some(r))).collect();
+    // ALLOC: one name a mark or fence names.
     let named: BTreeSet<&str> = java
         .iter()
         .filter(|i| i.releasing())
         .map(|i| i.name.as_str())
         .chain(fences.iter().map(|f| f.name.as_str()))
         .collect();
-    // ALLOC: one record a name a mark or fence names, few: fences are
-    // bounded by the releases running, marks by those left behind.
-    let mut records = BTreeMap::new();
     for name in named {
+        if records.contains_key(name) {
+            continue;
+        }
         look.pace();
         found.reads = found.reads.saturating_add(1);
-        records.insert(name, look.release(name)?);
+        records.insert(name.to_owned(), look.release(name)?);
     }
     for (name, record) in &records {
-        let lapsed = |r: &Release| now_millis > r.expires_millis.saturating_add(STUCK_GRACE_MILLIS);
-        if record.as_ref().is_some_and(|r| r.stuck || lapsed(r)) {
-            found.stuck.push((*name).to_owned());
+        if record.as_ref().is_some_and(|r| stuck(r, now_millis)) {
+            found.stuck.push(name.clone());
         }
     }
     let live = |name: &str, (uuid, id): (&str, &str)| matches!(records.get(name), Some(Some(r)) if r.uuid == uuid && r.id == id);
@@ -92,6 +98,16 @@ pub(crate) fn check(
         }
     }
     Ok(found)
+}
+
+/// Whether `r` is stuck at `now_millis`: its last run stopped short and no
+/// runner holds it now (a resumed run keeps the reason until its step
+/// moves on, and is not stuck while its claim holds), or its claim ran out
+/// more than [`STUCK_GRACE_MILLIS`] ago.
+fn stuck(r: &Release, now_millis: i64) -> bool {
+    let lapsed = now_millis > r.expires_millis;
+    let long_lapsed = now_millis > r.expires_millis.saturating_add(STUCK_GRACE_MILLIS);
+    (r.stuck && lapsed) || long_lapsed
 }
 
 #[cfg(test)]

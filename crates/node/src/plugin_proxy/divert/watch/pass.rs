@@ -62,6 +62,9 @@ pub(crate) struct Found {
     pub shadowed: Vec<String>,
     /// Listed hybrid indices past their bound, no release marking them.
     pub placeholders: Vec<String>,
+    /// The release records the check read, by name, so a release check
+    /// reads none of them again.
+    pub records: Vec<(String, Release)>,
     /// How many catalog and release reads the check made.
     pub reads: u64,
 }
@@ -104,8 +107,9 @@ pub(crate) fn check(
             }
             look.pace();
             found.reads = found.reads.saturating_add(1);
-            if look.release(&index.name)?.is_none() {
-                found.shadowed.push(index.name.clone());
+            match look.release(&index.name)? {
+                Some(release) => found.records.push((index.name.clone(), release)),
+                None => found.shadowed.push(index.name.clone()),
             }
         } else if age >= SETTLE_MILLIS {
             next.insert(index.name.clone(), index.uuid.clone());

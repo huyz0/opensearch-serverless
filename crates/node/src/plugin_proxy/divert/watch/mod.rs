@@ -182,13 +182,14 @@ impl Watch {
         let bound = i64::try_from(self.upstream.placeholder_warn().as_millis()).unwrap_or(i64::MAX);
         let checked =
             java_names::fetch(&self.agent, &origin, &self.budget).and_then(|(java, _held)| {
-                let (fences, _fenced) = java_fences::fetch(&self.agent, &origin, &self.budget)?;
-                let found =
+                let mut found =
                     pass::check(&java, &mut state.settled, &*self.look, (now_millis, bound))?;
-                Ok((
-                    found,
-                    releases::check(&java, &fences, &*self.look, now_millis)?,
-                ))
+                // Read after the pass, so its memory is held only while
+                // judged and a release that ends meanwhile is seen ended.
+                let (fences, _fenced) = java_fences::fetch(&self.agent, &origin, &self.budget)?;
+                let read = std::mem::take(&mut found.records);
+                let releases = releases::check(&java, &fences, (&*self.look, read), now_millis)?;
+                Ok((found, releases))
             });
         let before = state
             .known
