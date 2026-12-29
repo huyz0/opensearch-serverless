@@ -238,9 +238,7 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
                 Arc::new(Source),
                 ("n1", "assembled", "127.0.0.1:9200".parse().expect("addr")),
                 Default::default(),
-                Some(Box::new(|| {
-                    Some(r#"{"shadowed":{"count":1,"names":["a"]}}"#.to_owned())
-                })),
+                Some(Arc::new(Watched)),
             )
             .expect("registers"),
     );
@@ -256,6 +254,28 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
             "{path}: warnings leave the status alone"
         );
     }
+    let stats: serde_json::Value =
+        serde_json::from_str(&call(&warned, "GET", "/_nodes/_local/stats", None).text())
+            .expect("json");
+    assert_eq!(stats["nodes"]["n1"]["serverless_unlisted"]["checks"], 3);
+    let picked = call(
+        &warned,
+        "GET",
+        "/_nodes/_local/stats/serverless_unlisted",
+        None,
+    )
+    .text();
+    assert!(picked.contains("\"serverless_unlisted\""), "{picked}");
+    let other = call(&warned, "GET", "/_nodes/_local/stats/os", None).text();
+    assert!(
+        !other.contains("serverless_unlisted"),
+        "another metric: {other}"
+    );
+    let plain = call(&healthy, "GET", "/_nodes/_local/stats", None).text();
+    assert!(
+        !plain.contains("serverless_unlisted"),
+        "none given: {plain}"
+    );
     assert_eq!(
         call(&healthy, "GET", "/_cat/health?ts=false", None).text(),
         "assembled green 2 2 false - - 0 0 0 0 - 100.0%\n"
@@ -308,4 +328,17 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         "{}",
         ran.text()
     );
+}
+
+/// A route node's check that warns of one shadowed name and has run three.
+struct Watched;
+
+impl oss_node::plugin_gates::StockWatch for Watched {
+    fn warnings(&self) -> Option<String> {
+        Some(r#"{"shadowed":{"count":1,"names":["a"]}}"#.to_owned())
+    }
+
+    fn stats(&self) -> Option<String> {
+        Some(r#"{"owning":true,"checks":3}"#.to_owned())
+    }
 }

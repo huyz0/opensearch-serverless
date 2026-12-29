@@ -212,6 +212,22 @@ fn only_the_owner_asks_java_and_writes_only_when_the_warnings_change() {
     owning.tick(&live, NOW);
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 1);
     assert_eq!(rig.puts(), 0, "a shadow seen once is not shown yet");
+    let stats: serde_json::Value =
+        serde_json::from_str(&owning.stats().expect("an upstream")).expect("json");
+    assert_eq!(stats["owning"], true);
+    assert_eq!(stats["checks"], 1);
+    assert_eq!(stats["stock_requests"], 2, "settings and fences");
+    assert_eq!(
+        stats["record_reads"], 3,
+        "logs and stock held, logs' release"
+    );
+    assert_eq!(stats["register_reads"], 1);
+    let other: serde_json::Value =
+        serde_json::from_str(&not.stats().expect("an upstream")).expect("json");
+    assert_eq!(
+        (&other["owning"], &other["checks"]),
+        (&false.into(), &0.into())
+    );
     owning.tick(&live, NOW);
     assert_eq!(
         rig.java.asked.load(Ordering::SeqCst),
@@ -366,6 +382,7 @@ fn nothing_is_asked_with_no_upstream_or_the_check_off() {
     rig.java_holds(&["logs"]);
     node.tick(&leases(&["a"]), NOW);
     assert_eq!(node.warnings(), None);
+    assert_eq!(node.stats(), None, "no counters with the check off");
     assert_eq!(rig.java.asked.load(Ordering::SeqCst), 0);
     assert_eq!(rig.store.meter().total(), 0);
     rig.upstream.apply(&Held(BTreeMap::from([(
@@ -389,6 +406,19 @@ fn java_failing_twice_in_a_row_is_shown_and_its_recovery_clears_it() {
     node.tick(&leases(&["a"]), NOW + 1_000);
     let shown = node.warnings().expect("warns");
     assert!(shown.contains("\"failed\""), "{shown}");
+    let stats: serde_json::Value = serde_json::from_str(&node.stats().expect("on")).expect("json");
+    assert_eq!(stats["checks"], 2);
+    assert_eq!(stats["failed"], 2);
+    assert_eq!(
+        stats["stock_requests"], 2,
+        "no fences asked after a failed read"
+    );
+    assert_eq!(stats["register_writes"], 1, "the failure shown");
+    assert_eq!(
+        stats["register_reads"], 1,
+        "the check's first read; health shows what it wrote"
+    );
+    assert_eq!(stats["last_check_millis"], NOW + 1_000);
     rig.java.status.store(200, Ordering::SeqCst);
     later();
     node.tick(&leases(&["a"]), NOW + 2_000);

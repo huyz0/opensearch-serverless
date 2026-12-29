@@ -96,14 +96,11 @@ pub struct NodesService {
     /// Reads this process's and host's figures, and when the node started.
     sampler: crate::proc_stats::Sampler,
     started: std::time::Instant,
-    /// The `serverless_copies` section, when this node gates its publishes.
-    copies: Option<StatsSection>,
-    /// The `serverless_quorum_log` section, when this node runs a replica.
-    quorum_log: Option<StatsSection>,
-    /// The `serverless_cost` section, on a booted node.
-    cost: Option<StatsSection>,
-    /// The `serverless_tail` section, when this node keeps a tail.
-    tail: Option<StatsSection>,
+    /// The node's own stats sections it draws, by name (`serverless_copies`
+    /// when it gates its publishes, `serverless_quorum_log` when it runs a
+    /// replica, `serverless_cost` on a booted node, `serverless_tail` when
+    /// it keeps a tail, `serverless_unlisted` on a route node).
+    sections: Vec<(&'static str, StatsSection)>,
     /// The page cache the node's searches read through, whose counters
     /// `GET /_nodes/stats` reports under `page_cache`.
     page_cache: Option<Arc<lucene_store::page_cache::PageCache>>,
@@ -120,7 +117,8 @@ pub struct NodesService {
 }
 
 /// Draws one of a node's own stats sections (`serverless_copies`,
-/// `serverless_quorum_log`, `serverless_tail`): `None` without one.
+/// `serverless_quorum_log`, `serverless_tail`, `serverless_unlisted`):
+/// `None` without one.
 pub type StatsSection = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 impl NodesService {
@@ -139,10 +137,7 @@ impl NodesService {
             http,
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
-            copies: None,
-            quorum_log: None,
-            cost: None,
-            tail: None,
+            sections: Vec::new(),
             page_cache: None,
             search_slots: None,
             connections: None,

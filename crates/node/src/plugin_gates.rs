@@ -73,6 +73,16 @@ pub struct PluginGates {
     pub split: crate::writer::SplitSwitch,
 }
 
+/// A route node's check of the stock cluster, as health and node stats show
+/// it (ADR 0218 section 9).
+pub trait StockWatch: Send + Sync {
+    /// `_cluster/health`'s `serverless_warnings`, asked once an answer: a
+    /// JSON object, or `None` to show nothing.
+    fn warnings(&self) -> Option<String>;
+    /// `_nodes/stats`'s `serverless_unlisted`: a JSON object, or `None`.
+    fn stats(&self) -> Option<String>;
+}
+
 impl PluginGates {
     /// Each flag with the setting that sets it.
     fn pairs(&self) -> Vec<(&Arc<AtomicBool>, &'static BoolSetting)> {
@@ -178,8 +188,7 @@ impl PluginGates {
     pub(crate) fn stock_warnings(&self) -> Option<crate::health_route::Warnings> {
         #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
         {
-            let upstream = Arc::clone(&self.stock_upstream);
-            Some(Box::new(move || upstream.health_warnings()))
+            Some(Arc::clone(&self.stock_upstream) as crate::health_route::Warnings)
         }
         #[cfg(not(all(feature = "reader", feature = "writer", feature = "coordinator")))]
         None

@@ -43,6 +43,16 @@ pub struct Upstream {
     pub(super) placeholder_warn: AtomicU64,
 }
 
+impl crate::plugin_gates::StockWatch for Upstream {
+    fn warnings(&self) -> Option<String> {
+        self.watch.get()?.warnings()
+    }
+
+    fn stats(&self) -> Option<String> {
+        self.watch.get()?.stats()
+    }
+}
+
 impl Default for Upstream {
     fn default() -> Self {
         let reads = setting::CATALOG_READS.default();
@@ -210,12 +220,6 @@ impl Upstream {
         if let Some(watch) = self.watch.get() {
             watch.tick_apart(leases, now_millis);
         }
-    }
-
-    /// What `_cluster/health` shows under `serverless_warnings`, when
-    /// anything.
-    pub fn health_warnings(&self) -> Option<String> {
-        self.watch.get()?.warnings()
     }
 
     /// How often the health check runs
