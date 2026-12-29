@@ -100,25 +100,16 @@ fn each_recorded_knn_query_runs_as_its_rest_form() {
             r#"{"script_score":{"query":{"term":{"tag":"red"}},"boost":1.5,"_name":"s","script":{"source":"knn_score","lang":"knn","params":{"field":"v","query_value":[0.1,0.2,0.3],"space_type":"l1"}}}}"#.to_owned(),
         ),
         (
+            "script.knn_score_filtered",
+            r#"{"script_score":{"query":{"term":{"tag":"red"}},"min_score":0.1,"boost":1.5,"script":{"source":"knn_score","lang":"knn","params":{"field":"v","query_value":[0.1,0.2,0.3],"space_type":"cosinesimil"}}}}"#.to_owned(),
+        ),
+        (
             "script.knn_score",
             r#"{"script_score":{"query":{"match_all":{}},"script":{"source":"knn_score","lang":"knn","params":{"field":"v","query_value":[0.1,0.2,0.3],"space_type":"l2"}}}}"#.to_owned(),
         ),
     ] {
         assert_eq!(query_of(name), rest(&json), "{name}");
     }
-}
-
-#[test]
-fn a_knn_score_with_min_score_is_refused_as_its_rest_form_is() {
-    // Java runs it; the reader refuses `min_score` beside `knn_score` over
-    // REST too, and the refusal names it.
-    let Err(ConvertError::Parse(e)) = converted("script.knn_score_filtered") else {
-        panic!("refused");
-    };
-    assert!(
-        format!("{e:?}").contains("[min_score] beside a [knn_score] script"),
-        "{e:?}"
-    );
 }
 
 /// `node` converted in a recorded request's place, and the same query's

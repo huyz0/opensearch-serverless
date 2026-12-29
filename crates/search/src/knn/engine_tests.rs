@@ -68,6 +68,85 @@ mod script {
     }
 
     #[test]
+    fn a_knn_script_keeps_what_scores_at_least_its_min_score_once_boosted() {
+        let script = knn_script("l2", r#"{"match_all":{}}"#);
+        let boosted = |rest: &str| {
+            let query = script.replacen(r#""query":"#, &format!(r#"{rest}"query":"#), 1);
+            run(&query)
+        };
+        let all: Vec<f32> = boosted(r#""boost":2,"#)
+            .hits
+            .iter()
+            .filter_map(|h| h.score)
+            .collect();
+        let floor = all[all.len() / 2];
+        let kept = boosted(&format!(r#""boost":2,"min_score":{floor},"#));
+        let scores: Vec<f32> = kept.hits.iter().filter_map(|h| h.score).collect();
+        let want: Vec<f32> = all.iter().copied().filter(|s| *s >= floor).collect();
+        assert_eq!(scores, want);
+        assert!(want.len() < all.len() && !want.is_empty());
+        // Unboosted, the same floor keeps fewer.
+        let unboosted = boosted(&format!(r#""min_score":{floor},"#));
+        assert!(unboosted.hits.len() < want.len());
+    }
+
+    #[test]
+    fn a_knn_script_floors_the_score_its_enclosing_boosts_give() {
+        let script = |rest: &str| {
+            knn_script("l2", r#"{"match_all":{}}"#).replacen(
+                r#""query":"#,
+                &format!(r#"{rest}"query":"#),
+                1,
+            )
+        };
+        let base: Vec<f32> = run(&script(""))
+            .hits
+            .iter()
+            .filter_map(|h| h.score)
+            .collect();
+        let mid = base[base.len() / 2];
+        let at_least =
+            |floor: f32, boost: f32| base.iter().filter(|s| **s * boost >= floor).count();
+        // An enclosing bool's boost counts, as Java's weight boost does.
+        let floor = mid * 2.0;
+        let outer = run(&format!(
+            r#"{{"bool":{{"boost":2,"must":[{}]}}}}"#,
+            script(&format!(r#""min_score":{floor},"#))
+        ));
+        assert_eq!(outer.hits.len(), at_least(floor, 2.0));
+        assert!(outer.hits.len() < base.len());
+        // Clauses apart only by boost floor the boost they sum to.
+        let b1 = script(&format!(r#""min_score":{mid},"#));
+        let b4 = script(&format!(r#""boost":4,"min_score":{mid},"#));
+        let must = |a: &str, b: &str| {
+            run(&format!(r#"{{"bool":{{"must":[{a},{b}]}}}}"#))
+                .hits
+                .len()
+        };
+        // Lucene sums the boosts of a repeated must clause, as Java's
+        // BooleanQuery rewrite does, so both orders floor the score at 1 + 4.
+        assert_eq!(must(&b1, &b4), at_least(mid, 5.0));
+        assert_eq!(must(&b4, &b1), at_least(mid, 5.0));
+        assert_eq!(must(&b1, &b1), at_least(mid, 2.0));
+        assert!(at_least(mid, 2.0) < at_least(mid, 5.0));
+        // A floor above 1, reached only once boosted.
+        let high = run(&script(r#""boost":100,"min_score":1.5,"#));
+        assert_eq!(high.hits.len(), at_least(1.5, 100.0));
+        assert!(!high.hits.is_empty());
+        // A filter drops the script's own boost, as Java's constant score
+        // rewrite does; a must_not floors with the bool's.
+        let filter = run(&format!(r#"{{"bool":{{"filter":[{b4}]}}}}"#));
+        assert_eq!(filter.hits.len(), at_least(mid, 1.0));
+        let not = run(&format!(
+            r#"{{"bool":{{"boost":2,"must":[{{"match_all":{{}}}}],"must_not":[{b1}]}}}}"#
+        ));
+        let docs = run(r#"{"match_all":{}}"#).hits.len();
+        assert_eq!(not.hits.len(), docs - at_least(mid, 2.0));
+        // A NaN floor keeps nothing.
+        assert!(run(&script(r#""min_score":"NaN","#)).hits.is_empty());
+    }
+
+    #[test]
     fn an_l2_script_over_a_field_in_another_space_is_refused() {
         use lucene_codecs::field_infos::VectorSimilarityFunction;
         let shard = super::super::tests::shard(VectorSimilarityFunction::Cosine);

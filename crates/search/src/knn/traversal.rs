@@ -97,7 +97,7 @@ fn validate_node(
     }
     let field = check(knn, cx, scope)?;
     if !matches!(knn.mode, Mode::TopK(_)) {
-        threshold(knn.mode, field.space, field.engine)?;
+        threshold(super::radial::walk(knn), field.space, field.engine)?;
     }
     Ok(true)
 }

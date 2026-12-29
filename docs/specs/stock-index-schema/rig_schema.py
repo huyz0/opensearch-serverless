@@ -94,11 +94,15 @@ EXACT_SEARCHES = {
     "knn script filtered": {"query": {"script_score": {**knn_score([-0.5, 0.0, 0.5])["script_score"],
                                                        "query": {"term": {"tag": "red"}}}},
                             "size": 5, "_source": ["n"]},
+    "knn script floored": {"query": {"script_score": {**knn_score([-0.5, 0.0, 0.5])["script_score"],
+                                                      "boost": 2.0, "min_score": 0.5}},
+                           "size": 20, "_source": ["n"]},
 }
 GRAPH_SEARCHES = {
     "knn": {"query": {"knn": {"v": {"vector": [0.1, 0.2, 0.3], "k": 10}}}, "size": 10, "_source": ["n"]},
     "knn filtered": {"query": {"knn": {"v": {"vector": [-0.5, 0.0, 0.5], "k": 5,
                                              "filter": {"term": {"tag": "red"}}}}}, "size": 5, "_source": ["n"]},
+    "knn script floored": EXACT_SEARCHES["knn script floored"],
 }
 
 

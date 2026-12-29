@@ -144,6 +144,29 @@ fn exact_only_vectors_replay_stock_float_scores_and_ann_refusal() {
         &serde_json::json!({"hits":[{"_id":"b","_score":0.5},{"_id":"missing","_score":0.0}]}),
     );
 
+    // `min_score` keeps what scores at least it once boosted, as
+    // `ScriptScoreQuery`'s `MinScoreScorer` over `score * boost` does: a
+    // floor above 1 too.
+    let floored = ok(
+        &node,
+        "POST",
+        "/flat/_search",
+        Some(
+            r#"{"size":3,"query":{"script_score":{
+            "query":{"bool":{"must_not":[{"ids":{"values":["a"]}}]}},
+            "boost":4,"min_score":1.2,
+            "script":{"lang":"knn","source":"knn_score","params":{
+                "field":"v","query_value":[1,0],"space_type":"l2"
+            }}
+        }}}"#,
+        ),
+    );
+    compare_hits(
+        &floored,
+        &serde_json::json!({"hits":[{"_id":"b","_score":2.0}]}),
+    );
+    assert_eq!(floored["hits"]["total"]["value"], 1, "{floored}");
+
     let other_spaces = serde_json::from_str(include_str!(
         "../../../../fixtures/stock-plugins/exact-only-update-recording.json"
     ))
