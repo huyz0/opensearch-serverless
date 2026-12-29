@@ -78,5 +78,6 @@ src/release_copy_tests.rs	new		tests of a release's shard copy
 src/copy_checked.rs	new		a commit's files by name and a copied file's footer-checked stream, shared by the release copy and the follow step
 src/follow_apply.rs	new		one step of following a leader shard in another store (ADR 0085): files into the term above the follower manifest's, manifest swapped from the generation read
 src/follow_apply_tests.rs	new		tests of the follow step
+src/follow_apply_stop_tests.rs	new		tests of follow steps that stop before they land: a cancel, and a follow that ended while the step copied
 src/stock_records.rs	new		the stock members' index.serverless.* settings records: key, bounded read and parse, shared by a stock member and a release
 src/stock_records_tests.rs	new		tests of the records' key, read and parse

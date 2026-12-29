@@ -326,12 +326,12 @@ pub fn assemble(
     #[cfg(feature = "coordinator")]
     let (router, drain, tasks, ism_backend, ip2geo) = {
         use crate::index_assemble::{
-            delete_service, index_service, pin_policy, restore_routes, stream_routes,
+            alias_routes, delete_service, index_service, pin_policy, restore_routes,
+            settings_routes, stream_routes,
         };
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
-        let (router, aliases) =
-            crate::index_assemble::alias_routes(router, config, &store, &clock, &role)?;
+        let (router, aliases) = alias_routes(router, config, &store, &clock, &role)?;
         let deletes = delete_service(&role, config, &store, &clock, bucket_wiring.as_ref(), &bus)?;
         let (router, restores) = restore_routes(router, config, &store, &clock, &deletes, budget)?;
         let drain = index_delete::DrainTimer::spawn_gated(
@@ -340,8 +340,8 @@ pub fn assemble(
             config.reclaim_gate.clone(),
         )
         .with_restores(restores);
-        let (router, settings) =
-            crate::index_assemble::settings_routes(router, config, &store, &role)?;
+        let with = (&role, &indices, budget);
+        let (router, settings) = settings_routes(router, config, &store, with)?;
         let local = (&indices, &settings, &deletes, budget);
         let router = crate::plugin_proxy::divert::assembled(router, &store, config, local)?;
         let ism_backend = Arc::new(crate::ism_run::node_backend::NodeBackend::new(

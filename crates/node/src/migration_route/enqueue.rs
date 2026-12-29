@@ -120,7 +120,7 @@ impl MigrationService {
             let buckets = self.bucket_count()?;
             bucket::put(
                 &*self.store,
-                &crate::writer::migrate::bucket::migrations(&self.base),
+                &self.registry(),
                 buckets,
                 &super::ended::entry_of(&record),
             )

@@ -15,6 +15,9 @@ use crate::index_templates::TemplateSets;
 // migration routes are mounted only beside the alias routes they move.
 #[path = "migration_route/mod.rs"]
 mod migration_route;
+// Likewise the follow routes, which create their followers with the index service.
+#[path = "replication_route/mod.rs"]
+mod replication_route;
 
 pub(crate) fn index_service(
     config: &crate::assemble::Config,
@@ -310,12 +313,16 @@ pub(crate) fn alias_service(
 }
 
 /// The settings update route over the same descriptors and change stripes as
-/// the index routes.
+/// the index routes, and the follow routes, whose stop lifts a block through it.
 pub(crate) fn settings_routes(
     router: oss_rest::Router,
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
-    role: &Arc<crate::writer::WriterRole>,
+    (role, indices, budget): (
+        &Arc<crate::writer::WriterRole>,
+        &Arc<IndexService>,
+        &oss_mem::MemoryBudget,
+    ),
 ) -> Result<
     (
         oss_rest::Router,
@@ -339,10 +346,12 @@ pub(crate) fn settings_routes(
             config.ingest_pipelines,
         )
         .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines))
-        .with_role(Arc::clone(role)),
+        .with_role(Arc::clone(role))
+        .with_follows(Arc::clone(store), &config.base),
     );
     let router = crate::settings_route::routes(router, &service)
         .map_err(crate::assemble::AssembleError::Route)?;
+    let router = replication_route::mount(router, config, store, (indices, &service, budget))?;
     Ok((router, service))
 }
 

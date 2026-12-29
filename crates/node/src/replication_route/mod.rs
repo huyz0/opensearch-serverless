@@ -1,0 +1,202 @@
+//! `/_plugins/_replication/{index}/_start`, `_status` and `_stop`: follows
+//! of a leader index in another deployment's store (ADR 0085 as amended,
+//! `docs/specs/replication` AC-10 to AC-12).
+//!
+//! `_start` creates the follower with the leader's shard count and mapping
+//! and its write block, writes the follow's registry entry and then its
+//! record, and copies each shard once on a thread of its own. `_status`
+//! reads the record. `_stop` writes the record stopped, moves each follower
+//! manifest so no copy step lands after it, raises each shard head past
+//! the manifest's term, and lifts the block.
+
+mod bootstrap;
+mod start;
+mod stop;
+
+use std::sync::{Arc, OnceLock};
+
+use oss_blob::state::StateStore;
+use oss_blob::{BlobStore, SourceRoots};
+use oss_mem::MemoryBudget;
+use oss_meta::DescriptorStore;
+use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_types::settings::Live;
+
+use crate::cluster_live::ClusterFeed;
+use crate::index_route::IndexService;
+use crate::settings_route::SettingsService;
+use crate::stock_s3::SourceS3;
+use crate::writer::migrate::bucket;
+use crate::writer::migrate::follow::{self, Follow, State};
+
+/// Serves the follow routes.
+pub(crate) struct ReplicationService {
+    /// `serverless.replication.enabled`.
+    enabled: bool,
+    store: Arc<dyn BlobStore>,
+    /// The shards' registers: commit manifests and heads.
+    shards: Arc<dyn StateStore>,
+    base: String,
+    /// The cluster settings, where the remotes are.
+    cluster: ClusterFeed,
+    /// Where a remote may be read from.
+    roots: SourceRoots,
+    /// This node's S3 endpoint and credentials, for an `s3` remote.
+    s3: Option<SourceS3>,
+    indices: Arc<IndexService>,
+    descriptors: DescriptorStore,
+    /// Lifts the follower's block at `_stop`.
+    settings: Arc<SettingsService>,
+    /// Where a copy's buffers are reserved.
+    budget: MemoryBudget,
+    /// The registry's bucket count, read once.
+    buckets: OnceLock<u32>,
+}
+
+fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
+    RestError::exception(status, Exception::new(kind, reason.into()))
+}
+
+fn unavailable(e: impl std::fmt::Display) -> RestError {
+    refuse(503, "unavailable", e.to_string())
+}
+
+/// No follow into `index`.
+fn not_following(index: &str) -> RestError {
+    refuse(
+        404,
+        "resource_not_found_exception",
+        // ALLOC: error path; one message.
+        format!("no replication into [{index}] is in progress"),
+    )
+}
+
+impl ReplicationService {
+    fn enabled(&self) -> Result<(), RestError> {
+        if self.enabled {
+            return Ok(());
+        }
+        Err(refuse(
+            403,
+            "security_exception",
+            "cross-cluster replication is off on this node (serverless.replication.enabled)",
+        ))
+    }
+
+    fn follower(req: &Request<'_>) -> String {
+        // ALLOC: one name a request.
+        req.path_param("index").unwrap_or_default().into_owned()
+    }
+
+    fn bucket_count(&self) -> Result<u32, String> {
+        if let Some(count) = self.buckets.get() {
+            return Ok(*count);
+        }
+        let count = bucket::count(&*self.store, &bucket::replications(&self.base))?;
+        Ok(*self.buckets.get_or_init(|| count))
+    }
+
+    /// `GET /_plugins/_replication/{index}/_status`: one GET.
+    fn status(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        self.enabled()?;
+        let index = Self::follower(req);
+        let Some((record, _)) =
+            follow::read(&*self.store, &self.base, &index).map_err(unavailable)?
+        else {
+            return resp.send(200, JSON, br#"{"status":"REPLICATION NOT IN PROGRESS"}"#);
+        };
+        resp.send(200, JSON, status_body(&record).as_bytes())
+    }
+}
+
+/// `_status`'s answer for `record`, in the stock plugin's shape.
+fn status_body(record: &Follow) -> String {
+    use oss_doc::mapping::json::write_str;
+    let status = match record.state {
+        State::Bootstrapping => "BOOTSTRAPPING",
+        State::Syncing => "SYNCING",
+        State::Stopped => "STOPPED",
+        State::Failed => "FAILED",
+    };
+    // ALLOC: one answer a request, bounded by the record's.
+    let mut out = String::from("{\"status\":");
+    write_str(&mut out, status);
+    out.push_str(",\"leader_alias\":");
+    write_str(&mut out, &record.leader_alias);
+    out.push_str(",\"leader_index\":");
+    write_str(&mut out, &record.leader_index);
+    out.push_str(",\"follower_index\":");
+    write_str(&mut out, &record.follower);
+    if let Some(reason) = &record.reason {
+        out.push_str(",\"reason\":");
+        write_str(&mut out, reason);
+    }
+    out.push('}');
+    out
+}
+
+/// Mounts the follow routes on `router`.
+///
+/// # Errors
+///
+/// The store refusing the base, or a route registered twice.
+pub(crate) fn mount(
+    router: Router,
+    config: &crate::assemble::Config,
+    store: &Arc<dyn BlobStore>,
+    (indices, settings, budget): (&Arc<IndexService>, &Arc<SettingsService>, &MemoryBudget),
+) -> Result<Router, crate::assemble::AssembleError> {
+    let failed = |e: &dyn std::fmt::Display| crate::assemble::AssembleError::Store(e.to_string());
+    let cluster = ClusterFeed::new(
+        &config.registers,
+        Arc::clone(store),
+        &config.base,
+        Arc::new(Live::new()),
+    )
+    .map_err(|e| failed(&e))?;
+    let descriptors = config
+        .registers
+        .descriptors(Arc::clone(store), &config.base, config.delete_mode)
+        .map_err(|e| failed(&e))?;
+    let service = Arc::new(ReplicationService {
+        enabled: config.replication,
+        store: Arc::clone(store),
+        shards: config.registers.shard_state(store),
+        base: config.base.clone(),
+        cluster,
+        roots: SourceRoots::parse(
+            &config.replication_remote_roots.0,
+            &config.replication_remote_roots.1,
+        ),
+        s3: config.stock_s3.clone(),
+        indices: Arc::clone(indices),
+        descriptors,
+        settings: Arc::clone(settings),
+        budget: budget.clone(),
+        buckets: OnceLock::new(),
+    });
+    routes(router, service).map_err(crate::assemble::AssembleError::Route)
+}
+
+fn routes(router: Router, service: Arc<ReplicationService>) -> Result<Router, RouteError> {
+    let (start, status, stop) = (Arc::clone(&service), Arc::clone(&service), service);
+    router
+        .route(
+            Method::Put,
+            "/_plugins/_replication/{index}/_start",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| start.start(req, resp),
+        )?
+        .route(
+            Method::Get,
+            "/_plugins/_replication/{index}/_status",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| status.status(req, resp),
+        )?
+        .route(
+            Method::Post,
+            "/_plugins/_replication/{index}/_stop",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| stop.stop(req, resp),
+        )
+}

@@ -17,6 +17,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 mod access;
 mod block;
+mod follow_guard;
 
 use crate::metadata_block;
 use crate::route_util::{read_body, refuse};
@@ -226,6 +227,8 @@ pub struct SettingsService {
     pattern_cap: usize,
     /// Told the billing settings of an index after an update changed them.
     role: Option<Arc<crate::writer::WriterRole>>,
+    /// Where an update lifting a write block reads the follow holding it.
+    follows: follow_guard::Follows,
 }
 
 impl SettingsService {
@@ -242,6 +245,7 @@ impl SettingsService {
             },
             pattern_cap: PATTERN_CAP,
             role: None,
+            follows: None,
         }
     }
 
@@ -405,6 +409,7 @@ impl SettingsService {
             let Target::Index(record) = held.target else {
                 return Err(crate::get_route::index_not_found(index));
             };
+            self.refuse_lifting_a_follow(index, &record.uuid, requested)?;
             let preserve = mode.check(index, record.settings, requested)?;
             let Some(text) = apply(record.settings, requested, preserve).map_err(|e| failed(&e))?
             else {

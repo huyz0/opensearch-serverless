@@ -61,6 +61,7 @@ pub fn raise_unowned(
     let mut buf = vec![0u8; MAX_SHARD_HEAD_BYTES];
     let read = state.read(&key, &mut buf)?;
     let outcome = match read {
+        // ALLOC: one empty list, which allocates nothing.
         None => state.create(&key, &raised(Vec::new()).to_bytes()?)?,
         Some(read) => {
             let head = ShardHead::parse(buf.get(..read.len).unwrap_or_default())?;

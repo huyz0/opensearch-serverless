@@ -85,12 +85,16 @@ impl MigrationService {
     }
 
     /// The cluster's registry bucket count: one GET the first time.
+    /// The migrations' registry root.
+    fn registry(&self) -> String {
+        bucket::migrations(&self.base)
+    }
+
     fn bucket_count(&self) -> Result<u32, RestError> {
         if let Some(count) = self.buckets.get() {
             return Ok(*count);
         }
-        let count =
-            bucket::count(&*self.store, &bucket::migrations(&self.base)).map_err(unavailable)?;
+        let count = bucket::count(&*self.store, &self.registry()).map_err(unavailable)?;
         Ok(*self.buckets.get_or_init(|| count))
     }
 
