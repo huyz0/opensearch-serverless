@@ -48,3 +48,4 @@ src/engine/history.rs	port	server/src/main/java/org/opensearch/index/shard/Index
 src/recovery/source.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	LocalStorePeerRecoverySourceHandler.innerRecoveryToTarget's plan, phase1 (recoveryDiff, filesInfo, chunks under max_concurrent_file_chunks), finalize's trim; leases and tracking stay the caller's
 src/recovery/source/ops.rs	port	server/src/main/java/org/opensearch/indices/recovery/RecoverySourceHandler.java@b9f09249	phase2: OperationBatchSender's skip and byte-closed batches, requiredOpsTracker's range check
 src/recovery/messages.rs	new		the values a recovery source decides and sends; the node maps them to the wire
+src/engine/schema.rs	new		the mapping, segment format and analyzers a shard writes by, which the index's settings give and a reopen keeps

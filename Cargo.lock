@@ -2443,6 +2443,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "lucene-index",
+ "lucene-search",
  "lucene-store",
  "oss-doc",
  "oss-shard-engine",

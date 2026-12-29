@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lucene_store::FsDirectory;
-use oss_doc::mapping::Mapping;
 use oss_stock_cluster_state::ClusterState;
-use oss_stock_engine::engine::{EngineError, LocalShard};
+use oss_stock_engine::engine::{EngineError, LocalShard, Schema};
 use oss_stock_engine::recovery::{RecoveryTarget, start_metadata, starting_seq_no};
 use oss_stock_engine::translog::{FsDisk, TranslogDisk};
 use oss_stock_wire::gateway::store::MetadataSnapshot;
@@ -95,7 +94,7 @@ pub(super) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
 
 impl Slot {
     /// Opens the copy in `dir` under `primary_term`, its documents read
-    /// against `mapping`.
+    /// against `schema`.
     ///
     /// # Errors
     ///
@@ -104,7 +103,7 @@ impl Slot {
     pub(super) fn open(
         dir: &Path,
         from: From,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         (primary_term, allocation_id): (i64, &str),
         gate: oss_writer::index::GrowthGate,
     ) -> Result<Self, String> {
@@ -125,10 +124,10 @@ impl Slot {
             Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
         let cell = Cell::try_new(FsDirectory::open(index), |dir| {
             let mut shard = match from {
-                From::Empty => LocalShard::create(dir, disk, mapping, primary_term, Box::new(now))?,
+                From::Empty => LocalShard::create(dir, disk, schema, primary_term, Box::new(now))?,
                 From::Existing => {
                     let (mut shard, _) =
-                        LocalShard::open(dir, disk, mapping, primary_term, Box::new(now))?;
+                        LocalShard::open(dir, disk, schema, primary_term, Box::new(now))?;
                     // What the translog replayed is searched at once, as
                     // Java refreshes after a translog recovery.
                     shard.refresh()?;
@@ -182,7 +181,7 @@ impl Slot {
     /// The copy let go, or the disk.
     pub(super) fn begin_recovery(
         &mut self,
-        mapping: Arc<Mapping>,
+        schema: Schema,
         (primary_term, files): (i64, &str),
         replay: bool,
     ) -> Result<Start, String> {
@@ -204,7 +203,7 @@ impl Slot {
             let from = starting_seq_no(
                 dir,
                 Arc::clone(&disk),
-                Arc::clone(&mapping),
+                schema.clone(),
                 primary_term,
                 Box::new(now),
                 replay,
@@ -217,7 +216,7 @@ impl Slot {
             Held::Recovering(Box::new(RecoveryTarget::new(
                 dir,
                 disk,
-                mapping,
+                schema,
                 primary_term,
                 Box::new(now),
                 files,
@@ -374,12 +373,11 @@ impl Slot {
     /// The copy not open, or the engine failing: the caller then shuts the
     /// copy and lets it go.
     pub(super) fn reset_to_global_checkpoint(&mut self, primary_term: i64) -> Result<u64, String> {
-        let mapping = self
-            .with(|s| -> Result<Arc<Mapping>, EngineError> {
+        let schema = self
+            .with(|s| -> Result<Schema, EngineError> {
                 s.sync()?;
                 s.flush(true)?;
-                // ALLOC: the copy's mapping, once a reset.
-                Ok(Arc::new(s.shard().mapping().clone()))
+                Ok(s.schema())
             })
             // ALLOC: one message a failed reset.
             .ok_or_else(|| "the copy is not open".to_owned())?
@@ -399,7 +397,7 @@ impl Slot {
             let (shard, n) = LocalShard::open_at_global_checkpoint(
                 dir,
                 disk,
-                mapping,
+                schema,
                 primary_term,
                 Box::new(now),
             )?;

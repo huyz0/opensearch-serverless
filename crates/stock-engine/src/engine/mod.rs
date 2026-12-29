@@ -12,6 +12,7 @@ mod history;
 mod open;
 mod ops;
 mod recovering;
+mod schema;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -23,6 +24,7 @@ pub use error::EngineError;
 pub use history::HeldCommit;
 pub use open::Clock;
 pub use ops::Replicated;
+pub use schema::Schema;
 
 use crate::seqno::LocalCheckpointTracker;
 use crate::translog::Translog;
@@ -51,6 +53,8 @@ pub struct LocalShard<'d> {
     /// Translog operations kept for recovery sources: from each sequence
     /// number, how many holds.
     history_holds: std::collections::BTreeMap<i64, usize>,
+    /// The format and analyzers it opened with, which a reopen keeps.
+    schema: Schema,
 }
 
 impl std::fmt::Debug for LocalShard<'_> {
@@ -121,6 +125,14 @@ impl<'d> LocalShard<'d> {
     /// The global checkpoint the translog last persisted.
     pub fn synced_global_checkpoint(&self) -> i64 {
         self.synced_global_checkpoint.load(Ordering::Acquire)
+    }
+
+    /// What it writes by, with the mapping it holds now: a reopen of the
+    /// same copy opens with it.
+    pub fn schema(&self) -> Schema {
+        // ALLOC: the copy's mapping, once a reopen.
+        self.schema
+            .with_mapping(Arc::new(self.shard.mapping().clone()))
     }
 
     /// Why the shard failed, if it has.

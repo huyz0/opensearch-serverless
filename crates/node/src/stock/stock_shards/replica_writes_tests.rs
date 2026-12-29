@@ -1,6 +1,7 @@
 //! A stock replica held here taking its primary's writes, refreshes and
 //! flushes, as a Java primary sends them over the wire.
 
+use oss_stock_engine::engine::Schema;
 use std::sync::Arc;
 
 use lucene_store::FsDirectory;
@@ -185,7 +186,7 @@ fn refreshes_and_flushes_reach_an_open_copy() {
     let (reopened, replayed) = LocalShard::open(
         &index,
         disk,
-        Arc::new(Mapping::default()),
+        Schema::new(Arc::new(Mapping::default())),
         1,
         Box::new(|| 0),
     )

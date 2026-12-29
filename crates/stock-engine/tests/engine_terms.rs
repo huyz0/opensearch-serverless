@@ -2,6 +2,7 @@
 //! gaps, a replica reset to its global checkpoint for a primary promoted
 //! elsewhere, and a reset history restored from the translog.
 
+use oss_stock_engine::engine::Schema;
 use std::sync::Arc;
 
 use lucene_store::ByteBuffersDirectory;
@@ -15,7 +16,7 @@ fn mapping() -> Arc<Mapping> {
 
 fn create<'d>(dir: &'d ByteBuffersDirectory, disk: &Arc<MemDisk>) -> LocalShard<'d> {
     let disk: Arc<dyn TranslogDisk> = disk.clone();
-    LocalShard::create(dir, disk, mapping(), 1, Box::new(|| 0)).expect("creates")
+    LocalShard::create(dir, disk, Schema::new(mapping()), 1, Box::new(|| 0)).expect("creates")
 }
 
 fn reopen<'d>(
@@ -24,7 +25,7 @@ fn reopen<'d>(
     term: i64,
 ) -> (LocalShard<'d>, u64) {
     let disk: Arc<dyn TranslogDisk> = disk.clone();
-    LocalShard::open(dir, disk, mapping(), term, Box::new(|| 0)).expect("opens")
+    LocalShard::open(dir, disk, Schema::new(mapping()), term, Box::new(|| 0)).expect("opens")
 }
 
 fn source(shard: &mut LocalShard<'_>, id: &str) -> Option<String> {
@@ -87,9 +88,14 @@ fn a_replica_reset_for_a_new_primary_drops_what_is_above_its_global_checkpoint()
         s.flush(true).expect("flushes");
     }
     let disk_dyn: Arc<dyn TranslogDisk> = disk.clone();
-    let (mut s, replayed) =
-        LocalShard::open_at_global_checkpoint(&dir, disk_dyn, mapping(), 2, Box::new(|| 0))
-            .expect("reset");
+    let (mut s, replayed) = LocalShard::open_at_global_checkpoint(
+        &dir,
+        disk_dyn,
+        Schema::new(mapping()),
+        2,
+        Box::new(|| 0),
+    )
+    .expect("reset");
     assert_eq!(replayed, 2, "the empty commit, then up to the checkpoint");
     let stats = s.seq_no_stats();
     assert_eq!((stats.local_checkpoint, stats.max_seq_no), (1, 1));
@@ -137,9 +143,14 @@ fn a_reset_copy_promoted_before_any_resync_restores_its_history_from_the_translo
         s.flush(true).expect("flushes");
     }
     let disk_dyn: Arc<dyn TranslogDisk> = disk.clone();
-    let (mut s, _) =
-        LocalShard::open_at_global_checkpoint(&dir, disk_dyn, mapping(), 2, Box::new(|| 0))
-            .expect("reset");
+    let (mut s, _) = LocalShard::open_at_global_checkpoint(
+        &dir,
+        disk_dyn,
+        Schema::new(mapping()),
+        2,
+        Box::new(|| 0),
+    )
+    .expect("reset");
     assert_eq!(source(&mut s, "d"), None);
     assert_eq!(
         s.restore_local_history_from_translog().expect("restores"),

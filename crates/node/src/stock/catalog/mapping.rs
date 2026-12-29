@@ -59,6 +59,29 @@ pub(crate) fn json_of(index: &IndexMetadata) -> Result<Arc<str>, String> {
     })
 }
 
+/// `index`'s mapping as its shards write by it: a vector field on an index
+/// without graphs ([`index_knn`]) is the exact-only one the k-NN plugin
+/// writes there.
+///
+/// # Errors
+///
+/// As [`json_of`], or a mapping the writer does not read.
+pub(crate) fn stock_mapping(index: &IndexMetadata) -> Result<oss_doc::mapping::Mapping, String> {
+    let json = json_of(index)?;
+    oss_doc::mapping::Mapping::from_stock(Some(&json), index_knn(index))
+        .map_err(|e| format!("mapping: {e}"))
+}
+
+/// Whether the k-NN plugin builds vector graphs for `index`: only at
+/// `index.knn: true`; unset, it keeps vectors for exact search.
+pub(crate) fn index_knn(index: &IndexMetadata) -> bool {
+    index
+        .settings
+        .get("index.knn")
+        .map(|v| AsRef::<str>::as_ref(v).trim())
+        == Some("true")
+}
+
 /// Inflates a `CompressedXContent`, at most the reader's mapping bound.
 ///
 /// # Errors

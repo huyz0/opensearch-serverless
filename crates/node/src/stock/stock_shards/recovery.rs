@@ -39,7 +39,8 @@ use oss_transport::stream::{Input, Output, TaskId};
 
 use super::super::committed::Committed;
 pub(crate) use super::recovery_after::{After, after};
-use super::shards::{lock, mapping_in};
+use super::schema::schema_in;
+use super::shards::lock;
 use super::slot::Slot;
 
 /// `indices.recovery.retry_delay_state_sync`'s default: the wait before a
@@ -396,7 +397,7 @@ impl Recoveries {
         let Some((source, target)) = self.nodes(&state, &copy.shard) else {
             return Err(After::Retry(RETRY_STATE));
         };
-        let mapping = mapping_in(&state, &copy.shard.index.name, &copy.shard.index.uuid)
+        let schema = schema_in(&state, &copy.shard.index.name, &copy.shard.index.uuid)
             .map_err(After::Fail)?;
         let recovery_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let start = {
@@ -409,7 +410,7 @@ impl Recoveries {
             // ALLOC: one name a recovery attempt.
             let files = format!("{:x}.{recovery_id}", self.nonce);
             let start = held
-                .begin_recovery(mapping, (copy.primary_term, &files), true)
+                .begin_recovery(schema, (copy.primary_term, &files), true)
                 .map_err(After::Fail)?;
             let mut job = Job::new(recovery_id);
             job.primary_relocation = copy.primary_relocation;

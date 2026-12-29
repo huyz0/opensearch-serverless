@@ -1,6 +1,34 @@
-//! Canonical binary doc values for vectors on an index with ANN disabled.
+//! Canonical binary doc values for vectors on an index with ANN disabled,
+//! and the reading of a stock index's stored mapping that applies them.
 
-use super::{FieldType, Leaf, Mapper, MappingError, Object, Value};
+use super::{FieldType, Leaf, Limits, Mapper, Mapping, MappingError, Object, ParseOptions, Value};
+
+impl Mapping {
+    /// As [`Mapping::from_descriptor`], for the mapping a stock index's
+    /// metadata holds: Java stores a vector field as it was given, so on an
+    /// index without `index.knn: true` it is read as the exact-only field
+    /// the k-NN plugin writes there, with binary doc values.
+    ///
+    /// # Errors
+    ///
+    /// As [`Mapping::parse`].
+    pub fn from_stock(text: Option<&str>, index_knn: bool) -> Result<Self, MappingError> {
+        match text {
+            None => Ok(Mapping::default()),
+            Some(t) => Self::parse_inner(
+                t.as_bytes(),
+                ParseOptions {
+                    knn: Some(index_knn),
+                    ..ParseOptions::STORED
+                },
+                false,
+                true,
+                None,
+                Limits::default(),
+            ),
+        }
+    }
+}
 
 pub(crate) fn apply(next: &mut Object, prior: Option<&Object>) -> Result<(), MappingError> {
     object(next, prior, prior.is_some())

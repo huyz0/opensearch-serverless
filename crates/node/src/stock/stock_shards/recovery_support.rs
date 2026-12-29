@@ -6,6 +6,7 @@
     reason = "test counters and deadlines"
 )]
 
+use oss_stock_engine::engine::Schema;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -93,8 +94,14 @@ impl Primary {
     pub(super) fn new(docs: usize, repeat: bool) -> Arc<Self> {
         let dir: &'static ByteBuffersDirectory = Box::leak(Box::new(ByteBuffersDirectory::new()));
         let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
-        let shard =
-            LocalShard::create(dir, disk, Arc::new(Mapping::default()), 1, Box::new(|| 0)).unwrap();
+        let shard = LocalShard::create(
+            dir,
+            disk,
+            Schema::new(Arc::new(Mapping::default())),
+            1,
+            Box::new(|| 0),
+        )
+        .unwrap();
         let primary = Arc::new(Self {
             dir,
             shard: Mutex::new(shard),

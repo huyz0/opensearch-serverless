@@ -7,6 +7,7 @@
 
 mod sim;
 
+use oss_stock_engine::engine::Schema;
 use std::sync::Arc;
 
 use lucene_store::{ByteBuffersDirectory, Directory};
@@ -23,8 +24,8 @@ fn a_cancel_gives_back_the_commit_and_the_history() {
         ByteBuffersDirectory::new(),
         Arc::new(MemDisk::new()) as Arc<dyn TranslogDisk>,
     );
-    let mut primary =
-        LocalShard::create(&pdir, pdisk, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut primary = LocalShard::create(&pdir, pdisk, Schema::new(mapping()), 1, Box::new(|| 0))
+        .expect("creates");
     write(&mut primary, "a", 20);
     primary.set_global_checkpoint(19);
     primary.flush(true).expect("flushes");
@@ -44,8 +45,15 @@ fn a_cancel_gives_back_the_commit_and_the_history() {
     let dir = ByteBuffersDirectory::new();
     let disk: Arc<dyn TranslogDisk> = Arc::new(MemDisk::new());
     {
-        let mut target =
-            RecoveryTarget::new(&dir, disk, mapping(), 1, Box::new(|| 0), "c", 1 << 20);
+        let mut target = RecoveryTarget::new(
+            &dir,
+            disk,
+            Schema::new(mapping()),
+            1,
+            Box::new(|| 0),
+            "c",
+            1 << 20,
+        );
         let chunk = source
             .next_file_chunk(&mut primary, &pdir)
             .expect("reads")
@@ -104,8 +112,15 @@ fn a_cancel_at_any_step_gives_back_what_was_held() {
         .expect("starts");
         let (dir, disk) = fresh();
         {
-            let mut target =
-                RecoveryTarget::new(&dir, disk, mapping(), 1, Box::new(|| 0), "c", 1 << 20);
+            let mut target = RecoveryTarget::new(
+                &dir,
+                disk,
+                Schema::new(mapping()),
+                1,
+                Box::new(|| 0),
+                "c",
+                1 << 20,
+            );
             if step != "start" {
                 target.files_info().expect("info");
                 while let Some(chunk) = source.next_file_chunk(&mut primary, &pdir).expect("reads")
@@ -156,7 +171,14 @@ fn a_cancelled_sequence_number_based_start_gives_back_its_history() {
     let (dir, disk) = fresh();
     drop(recover(&mut primary, &pdir, &dir, &disk, &mut |_| Vec::new()).0);
     write(&mut primary, "b", 4);
-    let start = starting_seq_no(&dir, Arc::clone(&disk), mapping(), 1, Box::new(|| 0), true);
+    let start = starting_seq_no(
+        &dir,
+        Arc::clone(&disk),
+        Schema::new(mapping()),
+        1,
+        Box::new(|| 0),
+        true,
+    );
     let (md, start) = start_metadata(&dir, disk.as_ref(), start);
     let source = RecoverySource::start(
         &mut primary,

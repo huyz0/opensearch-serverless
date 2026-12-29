@@ -38,7 +38,7 @@ fn compressed(mapping: &str) -> MappingMetadata {
 }
 
 /// The recorded state with `logs` mapped as `mapping` and `settings` set.
-fn state(mapping: &str, settings: &[(&str, &str)]) -> ClusterState {
+pub(in super::super) fn state(mapping: &str, settings: &[(&str, &str)]) -> ClusterState {
     let mut state = test_state(1, "rust-1", &[]);
     let mut index = state.metadata.indices.remove(INDEX).unwrap();
     index.mappings = oss_stock_cluster_state::Map::new();
@@ -53,16 +53,16 @@ fn state(mapping: &str, settings: &[(&str, &str)]) -> ClusterState {
     state
 }
 
-struct Member {
+pub(in super::super) struct Member {
     _root: TempDir,
     committed: Arc<Committed>,
-    stock: Arc<StockShards>,
+    pub(in super::super) stock: Arc<StockShards>,
     shard: ShardId,
 }
 
 /// A member holding the only copy of `logs` shard 0 as primary, the state
 /// `state` applied.
-fn member(name: &str, state: ClusterState) -> Member {
+pub(in super::super) fn member(name: &str, state: ClusterState) -> Member {
     let root = TempDir::new(name);
     let committed = Arc::new(Committed::default());
     let recoveries = Arc::new(Recoveries::new(
@@ -169,7 +169,7 @@ fn run(member: &Member, source: &Source) -> Result<Arc<dyn Searched>, RemoteExce
 }
 
 /// The total and the ids of every hit, sorted.
-fn hits(member: &Member, query: Option<Query>) -> (u64, Vec<String>) {
+pub(in super::super) fn hits(member: &Member, query: Option<Query>) -> (u64, Vec<String>) {
     let answer = run(member, &source(query, 10)).unwrap();
     let positions: Vec<usize> = (0..answer.top().scores.len()).collect();
     let mut ids: Vec<String> = answer
@@ -182,7 +182,7 @@ fn hits(member: &Member, query: Option<Query>) -> (u64, Vec<String>) {
     (answer.top().total, ids)
 }
 
-fn term(field: &str, value: Value) -> Option<Query> {
+pub(in super::super) fn term(field: &str, value: Value) -> Option<Query> {
     Some(Query::Term {
         field: field.into(),
         value,

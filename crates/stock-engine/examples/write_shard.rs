@@ -8,6 +8,7 @@
 #[path = "../tests/engine_ops/mod.rs"]
 mod engine_ops;
 
+use oss_stock_engine::engine::Schema;
 use std::sync::Arc;
 
 use lucene_store::FsDirectory;
@@ -24,6 +25,7 @@ fn main() {
     let dir = FsDirectory::open(out.join("index"));
     let disk: Arc<dyn TranslogDisk> =
         Arc::new(FsDisk::new(out.join("translog")).expect("translog disk"));
-    let mut shard = LocalShard::create(&dir, disk, mapping, 1, Box::new(|| 0)).expect("creates");
+    let mut shard =
+        LocalShard::create(&dir, disk, Schema::new(mapping), 1, Box::new(|| 0)).expect("creates");
     engine_ops::run(&mut shard, &engine_ops::read_json("ops.json"));
 }

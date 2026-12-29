@@ -85,3 +85,63 @@ fn the_gate_gives_the_cluster_s_mapping_once_it_names_every_new_field_and_object
 
 /// The recorded index's mapping.
 const LOGS: &str = r#"{"properties":{"level":{"type":"keyword"},"msg":{"type":"text"}}}"#;
+
+/// The committed state with `logs` holding a vector field, marked for a
+/// storage mode or not.
+fn with_vectors(marked: bool) -> (Arc<Committed>, String) {
+    use std::io::Write;
+
+    use oss_stock_cluster_state::SettingValue;
+    use oss_stock_cluster_state::metadata::alias::CompressedXContent;
+    use oss_stock_cluster_state::metadata::parts::MappingMetadata;
+
+    let mut state = test_state(20, "rust-1", &[]);
+    let mut index = state.metadata.indices.remove("logs").unwrap();
+    let mut deflater = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    deflater.write_all(VECTORS.as_bytes()).unwrap();
+    let mut bytes = b"DFL\0".to_vec();
+    bytes.extend(deflater.finish().unwrap());
+    index.mappings = oss_stock_cluster_state::Map::new();
+    index.mappings.insert(
+        "_doc".into(),
+        MappingMetadata {
+            type_name: "_doc".into(),
+            source: CompressedXContent { crc32: 0, bytes },
+            routing_required: false,
+        },
+    );
+    if marked {
+        index.settings.0.insert(
+            "index.routing.allocation.require.oss_storage_hybrid".into(),
+            SettingValue::String("true".into()),
+        );
+    }
+    let uuid = index.settings.get("index.uuid").unwrap().to_string();
+    state.metadata.indices.insert("logs".into(), index);
+    let committed = Arc::new(Committed::default());
+    committed.applied(Arc::new(state));
+    (committed, uuid)
+}
+
+#[test]
+fn a_stock_index_s_vectors_read_as_its_copies_write_them_and_a_marked_index_s_as_its_writers_do() {
+    let exact = |marked| {
+        let (committed, uuid) = with_vectors(marked);
+        let held = InState::new(committed)
+            .mapping("logs", &uuid)
+            .expect("held");
+        let leaves = held.leaves();
+        let (_, v) = leaves.iter().find(|(n, _)| n == "v").expect("v");
+        v.uses_exact_knn_values(false)
+    };
+    assert!(
+        exact(false),
+        "a stock copy without index.knn writes exact-only vectors"
+    );
+    assert!(
+        !exact(true),
+        "a hybrid writer keeps the mapping it holds, so a new field merges"
+    );
+}
+
+const VECTORS: &str = r#"{"_doc":{"properties":{"v":{"type":"knn_vector","dimension":2}}}}"#;

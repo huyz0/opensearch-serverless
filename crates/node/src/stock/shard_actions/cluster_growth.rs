@@ -12,9 +12,10 @@ use oss_transport::client::{Call, CallError, Client, PeerId};
 use oss_transport::node::DiscoveryNode;
 use oss_writer::mapping::Mapping;
 
-use super::super::catalog::mapping::inflate;
+use super::super::catalog::mapping::{inflate, stock_mapping};
 use super::super::committed::Committed;
 use super::super::data_plane::Settled;
+use super::super::placement::is_marked;
 use super::grow::Grow;
 use super::mapping_put::{AUTO_PUT, AutoPut, Cluster, Put, names_all};
 use crate::writer::GrowthGate;
@@ -64,11 +65,17 @@ impl Cluster for InState {
         }
         // A mapping that does not read holds nothing: the write waits, then
         // fails with the timeout.
-        let mapping = Arc::new(match metadata.mappings.iter().next() {
-            None => Mapping::default(),
-            Some((_, held)) => inflate(&held.source.bytes)
-                .ok()
-                .and_then(|json| Mapping::from_descriptor(Some(&json)).ok())?,
+        // A marked index's writers read its mapping as a serverless one; a
+        // stock copy, as the k-NN plugin writes its vector fields.
+        let mapping = Arc::new(if is_marked(&metadata.settings) {
+            match metadata.mappings.iter().next() {
+                None => Mapping::default(),
+                Some((_, held)) => inflate(&held.source.bytes)
+                    .ok()
+                    .and_then(|json| Mapping::from_descriptor(Some(&json)).ok())?,
+            }
+        } else {
+            stock_mapping(metadata).ok()?
         });
         if read.len() >= CACHED {
             read.clear();

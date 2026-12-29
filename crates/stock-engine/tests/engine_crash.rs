@@ -9,6 +9,7 @@
 #[path = "fault_disk/mod.rs"]
 mod fault_disk;
 
+use oss_stock_engine::engine::Schema;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -100,8 +101,8 @@ fn run_once(label: &str, torn: bool, arm: impl Fn(&CrashingDirectory, &FaultDisk
         ..Acked::default()
     };
     let shared: Arc<dyn TranslogDisk> = Arc::new(disk.clone());
-    let mut shard =
-        LocalShard::create(&dir, shared, mapping(), 1, Box::new(|| 0)).expect("creates");
+    let mut shard = LocalShard::create(&dir, shared, Schema::new(mapping()), 1, Box::new(|| 0))
+        .expect("creates");
     let (ops_before, writes_before) = (dir.ops(), disk.writes_left.load(Ordering::SeqCst));
     arm(&dir, &disk);
     let outcome = workload(&mut shard, &mut acked);
@@ -124,9 +125,14 @@ fn run_once(label: &str, torn: bool, arm: impl Fn(&CrashingDirectory, &FaultDisk
     mem.crash(torn);
     let dir = FsDirectory::open(tmp.path());
     let shared: Arc<dyn TranslogDisk> = Arc::new(mem.clone());
-    let (mut shard, _) =
-        LocalShard::open(&dir as &dyn Directory, shared, mapping(), 1, Box::new(|| 0))
-            .unwrap_or_else(|e| panic!("{label}: reopen failed: {e:?}"));
+    let (mut shard, _) = LocalShard::open(
+        &dir as &dyn Directory,
+        shared,
+        Schema::new(mapping()),
+        1,
+        Box::new(|| 0),
+    )
+    .unwrap_or_else(|e| panic!("{label}: reopen failed: {e:?}"));
     for (id, doc) in &acked.docs {
         let found = get(&mut shard, id);
         let doubt = acked.in_doubt.as_ref().filter(|(d, _)| d == id);
