@@ -30,7 +30,6 @@ use super::source::StockSource;
 use crate::doc_route::scratch::{Detached, Scratch};
 use crate::index_delete::DeleteService;
 use crate::index_route::IndexService;
-use crate::plugin_proxy::relay;
 use crate::settings_route::SettingsService;
 
 /// Releases a node runs at once.
@@ -65,7 +64,8 @@ pub(crate) struct Releases {
     /// Sleeps a release's waits, in milliseconds.
     sleep: fn(u64),
     budget: MemoryBudget,
-    agent: ureq::Agent,
+    /// The route node's own questions: a release asks Java as itself.
+    agent: crate::plugin_proxy::divert::identity::Own,
     /// The names released here now.
     running: Mutex<HashSet<String>>,
     /// How releases run here ended, by name, in the order they ended.
@@ -182,10 +182,10 @@ impl Releases {
     ) -> R {
         let upstream = Arc::clone(&self.upstream);
         let java = JavaHttp {
-            agent: &self.agent,
+            agent: self.agent.agent(),
             origin,
             name,
-            authorization: None,
+            authorization: self.agent.authorization(),
             budget: &self.budget,
             secured: Box::new(move || upstream.secured()),
         };
@@ -470,7 +470,7 @@ pub(crate) fn mount(
         window,
         sleep: |millis| std::thread::sleep(Duration::from_millis(millis)),
         budget: budget.clone(),
-        agent: relay::agent(CONNECT, TIMEOUT),
+        agent: upstream.identity().own(CONNECT, TIMEOUT),
         running: Mutex::default(),
         ended: Mutex::default(),
     });

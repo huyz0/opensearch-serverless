@@ -146,6 +146,7 @@ impl NodeConfig {
             search_slots,
             search_queue: search_queue::read(&bounded, search_slots.slots)?,
             edge: edge::read(&get, &bounded)?,
+            stock_identity: crate::assemble::StockIdentityFiles::read(&get)?,
             tuning: page_cache::read_tuning(page_cache.is_some(), &bounded, &flag)?,
             page_cache,
             local_copy: local_copy::read(&or, &bounded)?,

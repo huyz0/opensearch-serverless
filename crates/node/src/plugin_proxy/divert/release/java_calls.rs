@@ -29,7 +29,7 @@ pub struct JavaHttp<'a> {
     pub origin: &'a str,
     /// The index released.
     pub name: &'a str,
-    /// The caller's `authorization` header.
+    /// The `authorization` header sent: the route node's own, if any.
     pub authorization: Option<&'a str>,
     /// The pool answers are read within.
     pub budget: &'a MemoryBudget,

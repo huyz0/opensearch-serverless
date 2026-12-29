@@ -27,7 +27,7 @@ use crate::tail_node::{self, TailError, TailNode, TailParts};
 use crate::update_route::{self, UpdateService};
 use crate::writer::{JanitorTimer, PublishTimer, WriterRole};
 
-pub use crate::assemble_config::Config;
+pub use crate::assemble_config::{Config, StockIdentityFiles};
 pub use crate::assemble_error::AssembleError;
 pub use crate::assemble_running::Running;
 pub use crate::assemble_writer::{Drain, Writer};

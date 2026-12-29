@@ -18,7 +18,7 @@ struct Fake {
 }
 
 impl Ask for Arc<Fake> {
-    fn ask(&self, name: &str, _: Option<&str>) -> Says {
+    fn ask(&self, name: &str, _: super::super::holds::Asker<'_>) -> Says {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.says
             .lock()

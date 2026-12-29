@@ -152,7 +152,8 @@ impl Rig {
             &self.upstream,
             (&self.store, "route/", id),
             Box::new(Arc::clone(&self.names)),
-            crate::plugin_proxy::relay::agent(Duration::from_secs(2), Duration::from_secs(5)),
+            crate::plugin_proxy::divert::identity::Identity::none()
+                .own(Duration::from_secs(2), Duration::from_secs(5)),
             MemoryBudget::new(
                 &oss_mem::BudgetConfig::new(64 << 20)
                     .with_pool(oss_mem::Pool::RequestBodies, 64 << 20)

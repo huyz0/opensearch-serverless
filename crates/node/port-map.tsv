@@ -231,6 +231,7 @@ src/plugin_proxy/divert/mod.rs	new		a route node's divert of reads of names its 
 src/plugin_proxy/divert/bulk_scan.rs	new		the check of a forwarded bulk's action lines as they stream: no other index, no pipeline
 src/plugin_proxy/divert/bulk_scan_tests.rs	new		tests of the bulk line check
 src/plugin_proxy/divert/ask.rs	new		the HTTP questions a route node asks the stock cluster: whether it holds a name, whether it runs the security plugin
+src/plugin_proxy/divert/identity.rs	new		the trust and the route node's own identity on its connections to the stock cluster
 src/plugin_proxy/divert/creates.rs	new		the catalog's create check on a route node: no name the stock cluster holds is created here
 src/plugin_proxy/divert/creates_tests.rs	new		tests of the create check
 src/plugin_proxy/divert/forward.rs	new		the forward of a diverted request to the stock cluster, a path-index bulk through the line check
@@ -1829,6 +1830,7 @@ src/settings_route/follow_guard.rs	new		the refusal to lift a write block an act
 src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart
 src/writer/migrate/followed.rs	new		the follower shards a follow step landed on here, swept by this node's janitor until the follow ends; no Java counterpart
 src/plugin_proxy/divert/ask_tests.rs	new		tests of reading the stock cluster's answer whether it holds a name
+src/plugin_proxy/divert/identity_tests.rs	new		tests of the route node's identity against an HTTPS stand-in
 src/plugin_proxy/divert/write_tests.rs	new		tests of writes to a stock-held name the route node refuses
 src/plugin_proxy/divert/watch/pipelines_tests.rs	new		tests of stock indices with a default pipeline in the health report
 src/stock/stock_shards/on_disk.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShards.java@b9f09249	the stock copies on this member's disk as the gateway allocator asks after them, and the shard state each copy writes (also TransportNodesListShardStoreMetadata, IndexShard.persistMetadata)

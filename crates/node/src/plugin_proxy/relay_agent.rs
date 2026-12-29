@@ -11,6 +11,17 @@ pub(crate) fn agent(connect: Duration, timeout: Duration) -> ureq::Agent {
     config(connect, timeout).into()
 }
 
+/// [`agent`]'s, its TLS connections made as `tls` says: the roots it
+/// trusts and the client certificate it presents.
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub(crate) fn agent_with(
+    connect: Duration,
+    timeout: Duration,
+    tls: ureq::tls::TlsConfig,
+) -> ureq::Agent {
+    builder(connect, timeout).tls_config(tls).build().into()
+}
+
 /// [`agent`]'s, its connections made by plain TCP and then `tls`, which
 /// takes over every `https` request.
 #[allow(
@@ -32,6 +43,13 @@ where
 }
 
 fn config(connect: Duration, timeout: Duration) -> ureq::config::Config {
+    builder(connect, timeout).build()
+}
+
+fn builder(
+    connect: Duration,
+    timeout: Duration,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -43,5 +61,4 @@ fn config(connect: Duration, timeout: Duration) -> ureq::config::Config {
         .timeout_connect(Some(connect))
         .timeout_recv_response(Some(timeout))
         .timeout_per_read(Some(timeout))
-        .build()
 }

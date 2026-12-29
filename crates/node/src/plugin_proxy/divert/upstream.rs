@@ -44,6 +44,9 @@ pub struct Upstream {
     /// Whether a write to a stock index with a default pipeline is
     /// forwarded.
     pub(super) forward_default_pipeline: AtomicBool,
+    /// The trust and the route node's own identity toward the stock
+    /// cluster, from node-local files, once the divert is assembled.
+    pub(super) identity: OnceLock<Arc<super::identity::Identity>>,
 }
 
 impl crate::plugin_gates::StockWatch for Upstream {
@@ -89,6 +92,7 @@ impl Default for Upstream {
                 u64::try_from(setting::PLACEHOLDER_WARN.default()).unwrap_or(86_400),
             ),
             forward_default_pipeline: AtomicBool::new(false),
+            identity: OnceLock::new(),
         }
     }
 }
@@ -170,6 +174,16 @@ impl Upstream {
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
         self.on.store(slot.is_some(), Ordering::Relaxed);
+    }
+
+    /// The trust and the route node's own identity toward the stock
+    /// cluster: none until the divert is assembled with its files.
+    pub(super) fn identity(&self) -> Arc<super::identity::Identity> {
+        self.identity
+            .get()
+            .cloned()
+            // ALLOC: once a mount of a divert assembled without files.
+            .unwrap_or_else(|| Arc::new(super::identity::Identity::none()))
     }
 
     /// The stock members' base path, when one is set.

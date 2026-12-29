@@ -35,7 +35,7 @@ pub(crate) struct Fence {
 /// The pool full, Java unreachable or refusing, an answer past
 /// [`ANSWER_BYTES`], or one [`read`] refuses.
 pub(crate) fn fetch(
-    agent: &ureq::Agent,
+    agent: &crate::plugin_proxy::divert::identity::Own,
     origin: &str,
     budget: &MemoryBudget,
 ) -> Result<(Vec<Fence>, Reservation), String> {

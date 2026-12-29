@@ -237,6 +237,9 @@ pub struct NodeConfig {
     pub search_queue: crate::search_queue::Config,
     /// `OSS_EDGE_*`: the HTTP/2 front; no listener unless one is named.
     pub edge: edge::EdgeSettings,
+    /// The node-local files a route node's connections to a stock cluster
+    /// use.
+    pub stock_identity: crate::assemble::StockIdentityFiles,
     /// `OSS_PAGE_CACHE_DIR` and `OSS_PAGE_CACHE_BYTES`: a disk tier for the page cache.
     pub page_cache: Option<page_cache::DiskCache>,
     /// `OSS_LOCAL_COPY_*`: local copies of the shards this node opens; none is off.

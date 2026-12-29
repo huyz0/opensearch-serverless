@@ -84,7 +84,7 @@ fn node() -> Node {
         window: Duration::from_secs(5),
         sleep: |_| {},
         budget: budget.clone(),
-        agent: relay::agent(CONNECT, TIMEOUT),
+        agent: crate::plugin_proxy::divert::identity::Identity::none().own(CONNECT, TIMEOUT),
         running: Mutex::default(),
         ended: Mutex::default(),
     });
@@ -342,7 +342,7 @@ fn a_release_another_runner_holds_is_refused_until_its_claim_runs_out() {
         window: Duration::from_secs(5),
         sleep: |_| {},
         budget: node.service.budget.clone(),
-        agent: relay::agent(CONNECT, TIMEOUT),
+        agent: crate::plugin_proxy::divert::identity::Identity::none().own(CONNECT, TIMEOUT),
         running: Mutex::default(),
         ended: Mutex::default(),
     };

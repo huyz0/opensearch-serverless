@@ -90,7 +90,7 @@ pub(crate) struct Watch {
     base: String,
     node: String,
     look: Box<dyn Look + Send + Sync>,
-    agent: ureq::Agent,
+    agent: super::identity::Own,
     budget: MemoryBudget,
     owning: Mutex<Option<Owning>>,
     /// A check's thread is running.
@@ -105,7 +105,7 @@ impl Watch {
         upstream: &Arc<Upstream>,
         (store, base, node): (&Arc<dyn BlobStore>, &str, &str),
         look: Box<dyn Look + Send + Sync>,
-        agent: ureq::Agent,
+        agent: super::identity::Own,
         budget: MemoryBudget,
     ) -> Self {
         Self {
