@@ -435,7 +435,12 @@ impl MigrationService {
             id = id,
             reason = why
         );
-        let wait = RESUME_FIRST_MILLIS.saturating_mul(u64::from(tries.saturating_add(1)));
+        let tries = tries.saturating_add(1);
+        if tries >= MAX_TRIES {
+            // Left waiting: the next pass that judges it queues it again.
+            return;
+        }
+        let wait = RESUME_FIRST_MILLIS.saturating_mul(u64::from(tries));
         self.soon
             .add_try(crate::writer::now_millis().saturating_add(wait), id, tries);
     }

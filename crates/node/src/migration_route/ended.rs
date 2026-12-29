@@ -78,24 +78,52 @@ pub(super) fn never_ran(
 
 /// Writes `record`, at `generation`, `failed` for `why` and waiting to be
 /// resumed again at `at`: a retry that could not begin. Its entry stays
-/// active; a record moved meanwhile is left as it is.
+/// active. A record a cancel moved meanwhile is ended `cancelled`; one
+/// another run made its own is left as it is. Whether it now waits.
 pub(super) fn wait_again(
     store: &dyn BlobStore,
-    base: &str,
+    (base, buckets): (&str, u32),
     mut record: Record,
     generation: u64,
     (why, at): (&str, u64),
-) {
+) -> bool {
     record.phase = Phase::Failed;
     record.reason = Some(why.to_owned());
     record.retry_at_millis = Some(at);
-    if let Err(e) = record::swap(store, base, generation, &record) {
-        oss_obs::warn!(
-            "migration record not moved to wait again",
-            id = record.id.as_str(),
-            reason = e.as_str()
-        );
+    let mut moved = generation;
+    for attempt in 0..2 {
+        match record::swap(store, base, moved, &record) {
+            Ok(Some(_)) => return true,
+            Ok(None) if attempt == 0 => {}
+            Ok(None) => return false,
+            Err(e) => {
+                oss_obs::warn!(
+                    "migration record not moved to wait again",
+                    id = record.id.as_str(),
+                    reason = e.as_str()
+                );
+                return false;
+            }
+        }
+        match record::read(store, base, &record.id) {
+            Ok(Some((fresh, at)))
+                if !fresh.phase.is_final()
+                    && fresh.started_millis == record.started_millis
+                    && fresh.node == record.node
+                    && fresh.ephemeral == record.ephemeral
+                    && fresh.seal == record.seal =>
+            {
+                if fresh.cancel_requested {
+                    end(store, (base, buckets), fresh, at, (Phase::Cancelled, why));
+                    return false;
+                }
+                record.signals = fresh.signals;
+                moved = at;
+            }
+            _ => return false,
+        }
     }
+    false
 }
 
 /// Moves `record`, at `generation`, to `phase` for `why`, and marks it final

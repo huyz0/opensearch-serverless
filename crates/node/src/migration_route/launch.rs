@@ -318,13 +318,18 @@ impl MigrationService {
                     })
                     .flatten();
                 match again {
-                    Some(at) => super::ended::wait_again(
-                        &*self.store,
-                        &self.base,
-                        record,
-                        generation,
-                        (&why, at),
-                    ),
+                    Some(at) => {
+                        if super::ended::wait_again(
+                            &*self.store,
+                            (&self.base, buckets),
+                            record,
+                            generation,
+                            (&why, at),
+                        ) {
+                            // The record names this node now: it resumes it.
+                            self.soon.add(at, id);
+                        }
+                    }
                     None => super::ended::never_ran(
                         &*self.store,
                         (&self.base, buckets),

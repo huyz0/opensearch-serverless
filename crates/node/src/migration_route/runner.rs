@@ -442,7 +442,11 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         Err(reason) => {
             r.phase = Phase::Failed;
             r.reason = Some(reason.clone());
-            r.retry_at_millis = super::adopt::retry_at(reason, r.attempts, tuning.attempts);
+            // A run that never named its seal copied nothing: a resume of it
+            // is refused, so it is not queued for one.
+            r.retry_at_millis = r
+                .seal
+                .and_then(|_| super::adopt::retry_at(reason, r.attempts, tuning.attempts));
         }
     };
     let mut last = Ok(());

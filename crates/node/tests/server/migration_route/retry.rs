@@ -314,3 +314,39 @@ fn a_waiting_run_whose_node_is_gone_is_resumed_by_its_source_writer() {
     assert_eq!(s.status, 200, "{}", s.text());
     wait_for(&n1, id, "cut_over");
 }
+
+/// What a resume costs on its node, before its run's thread copies: a
+/// retry is this resume, and three reads of the record more (the queue's,
+/// the resuming node's, and the one after it settled).
+#[test]
+fn a_resume_costs_its_budget_before_it_copies() {
+    let (_server, node) = super::anywhere::boot_costed();
+    indices(&node);
+    let held = r#"{"source":"src","target":"dst","wait_for_signal":"go"}"#;
+    let r = call(&node, "POST", "/_serverless/migrations/m", Some(held));
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_for(&node, "m", "catching_up");
+    let c = call(&node, "POST", "/_serverless/migrations/m/_cancel", None);
+    assert_eq!(c.status, 200, "{}", c.text());
+    wait_for(&node, "m", "cancelled");
+    let (status, counts) =
+        super::anywhere::cost(&node, "POST", "/_serverless/migrations/m/_resume");
+    assert_eq!(status, 200);
+    let detail = "a resume of a cancelled run on the node that writes its source";
+    let of = super::anywhere::of;
+    oss_testkit::budget::check(
+        "migration.resume.gets",
+        of(&counts, &["get", "get_range", "head"]),
+        detail,
+    );
+    oss_testkit::budget::check(
+        "migration.resume.puts",
+        of(&counts, &["put", "copy"]),
+        detail,
+    );
+    oss_testkit::budget::check("migration.resume.lists", of(&counts, &["list"]), detail);
+    wait_for(&node, "m", "catching_up");
+    let c = call(&node, "POST", "/_serverless/migrations/m/_cancel", None);
+    assert_eq!(c.status, 200, "{}", c.text());
+    wait_for(&node, "m", "cancelled");
+}
