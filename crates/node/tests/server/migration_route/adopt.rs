@@ -2,7 +2,8 @@
 //! whose process is gone are taken over by the owner of their bucket once
 //! it learns the live members. A run left mid-copy is resumed and cuts
 //! over; one a cancel was asked of is cancelled; one that never named its
-//! seal is failed; one whose source is gone is failed with why; an entry a
+//! seal is failed; one whose source is gone is failed with why, and so is
+//! a failed one waiting to be resumed on its own; an entry a
 //! start that lost its record left behind is made the record's again; a
 //! final record's entry is marked final; and an entry that named no record
 //! past its grace is removed.
@@ -119,6 +120,13 @@ fn runs_whose_process_is_gone_are_taken_over_at_boot() {
     let mut deleted = like("d");
     "nosuch".clone_into(&mut deleted.source);
     seed(&store, &deleted, ("n1", &process));
+    // A failed run waiting to be resumed on its own, due now, whose node
+    // is gone: this node resumes it, and its source is gone too.
+    let mut waiting = like("w");
+    "nosuch".clone_into(&mut waiting.source);
+    waiting.phase = record::Phase::Failed;
+    waiting.retry_at_millis = Some(now_millis());
+    seed(&store, &waiting, ("n1", &process));
     let mut ended = like("e");
     ended.phase = record::Phase::Cancelled;
     seed(&store, &ended, ("n1", &process));
@@ -172,6 +180,12 @@ fn runs_whose_process_is_gone_are_taken_over_at_boot() {
         "{}",
         r.text()
     );
+    let r = call(&node, "GET", "/_serverless/migrations/w", None);
+    assert!(
+        r.text().contains("could not be resumed") && !r.text().contains("retry_at_millis"),
+        "{}",
+        r.text()
+    );
     let r = call(&node, "GET", "/_serverless/migrations/s", None);
     assert!(r.text().contains(r#""phase":"cancelled""#), "{}", r.text());
     let s = entry(&store, "s").expect("an entry");
@@ -181,7 +195,7 @@ fn runs_whose_process_is_gone_are_taken_over_at_boot() {
     );
     // An entry is marked final just after its record ends, so each is
     // waited for.
-    for id in ["m", "c", "f", "e", "d", "s"] {
+    for id in ["m", "c", "f", "e", "d", "s", "w"] {
         let started = std::time::Instant::now();
         loop {
             let e = entry(&store, id).expect("an entry");

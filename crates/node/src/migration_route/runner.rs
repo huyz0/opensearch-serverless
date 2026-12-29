@@ -122,6 +122,8 @@ pub(super) struct Job {
     pub buckets: u32,
     pub control: Arc<Control>,
     pub copies: Arc<Copies>,
+    /// Failed runs to resume on their own once due.
+    pub soon: Arc<super::adopt::Soon>,
 }
 
 /// The run's settings, as the cluster register held them at start.
@@ -132,6 +134,8 @@ pub(super) struct Tuning {
     hold: Duration,
     guard: Duration,
     copies: u64,
+    /// The most attempts, and the first wait before one.
+    attempts: (u32, u64),
 }
 
 impl Tuning {
@@ -148,6 +152,10 @@ impl Tuning {
             hold: millis(&s::HOLD_MILLIS),
             guard: millis(&s::GUARD_MILLIS),
             copies: unsigned(&s::MAX_SHARDS_PER_NODE),
+            attempts: (
+                u32::try_from(long(&s::MAX_ATTEMPTS)).unwrap_or(0),
+                unsigned(&s::RETRY_MILLIS),
+            ),
         }
     }
 }
@@ -428,6 +436,7 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         Err(reason) => {
             r.phase = Phase::Failed;
             r.reason = Some(reason.clone());
+            r.retry_at_millis = super::adopt::retry_at(reason, r.attempts, tuning.attempts);
         }
     };
     let mut last = Ok(());
@@ -447,7 +456,13 @@ pub(super) fn run(job: &Job, tuning: &Tuning) {
         }
     }
     if last.is_ok() {
-        super::ended::mark_final(&*job.store, (&job.base, job.buckets), &job.record);
+        let (ended, _) = &*kept.at.borrow();
+        match ended.retry_at_millis {
+            // Resumed on its own once due, by this node or, if it is gone,
+            // by the owner of its bucket.
+            Some(at) => job.soon.add(at, &job.record.id),
+            None => super::ended::mark_final(&*job.store, (&job.base, job.buckets), &job.record),
+        }
     }
     if let Err(e) = last {
         oss_obs::warn!(

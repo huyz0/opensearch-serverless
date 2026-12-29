@@ -26,7 +26,11 @@ impl MigrationService {
         let Some((record, _)) = record::read(&*self.store, &self.base, id)? else {
             return Ok(false);
         };
-        if record.phase.is_final() {
+        // A failed run is resumed only once its retry is due.
+        let due = record
+            .retry_at_millis
+            .is_some_and(|at| at <= crate::writer::now_millis());
+        if record.phase.is_final() && !due {
             return Ok(false);
         }
         // The source's shards are opened first: one the gone node's claim
@@ -47,7 +51,7 @@ impl MigrationService {
             self.end_if_gone(&record, &live, (Phase::Failed, &not_resumed(&why)));
             return Ok(false);
         }
-        let Err(refused) = self.resume_id(id) else {
+        let Err(refused) = self.resume_id(id, true) else {
             return Ok(true);
         };
         let why = refused.as_exception().map_or_else(
@@ -100,7 +104,8 @@ impl MigrationService {
             (Some(node), Some(ephemeral)) => is_live(live, node, ephemeral),
             _ => false,
         };
-        if record.phase.is_final() || !same || running {
+        let waiting = record.retry_at_millis.is_some();
+        if (record.phase.is_final() && !waiting) || !same || running {
             return;
         }
         let Ok(count) = self.bucket_count() else {

@@ -1728,6 +1728,7 @@ src/migration_route/start.rs	new		the checks a migration start passes before any
 src/migration_route/list.rs	new		the administrator's cursor page through the migration registry (ADR 0220 item 13); no Java counterpart
 src/migration_route/ended.rs	new		the end of a migration's record and registry entry outside its run; no Java counterpart
 src/migration_route/adopt.rs	new		taking over a migration whose node is gone, by the owner of its registry bucket (ADR 0220 item 14); no Java counterpart
+src/migration_route/adopt_soon.rs	new		failed migrations a node resumes on its own: when one is due, by its reason and attempts, and the queue of those due (ADR 0220 item 15); no Java counterpart
 src/migration_route/adopt_take.rs	new		the resuming node's side of a migration takeover: open the source, resume, or fail it for good; no Java counterpart
 src/migration_route/launch.rs	new		the reservation, record, seal and thread of a started or resumed migration, and the resume's checks; no Java equivalent
 src/migration_route/runner.rs	new		a started migration's thread: its record's phases and the alias cutover

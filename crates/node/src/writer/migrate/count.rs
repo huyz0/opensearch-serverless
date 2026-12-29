@@ -24,7 +24,7 @@ use oss_writer::index::DirectoryReader;
 
 use super::super::slot::ShardSlot;
 use super::super::{WriterRole, lock};
-use super::run::{HELD_TOO_LONG, RunHooks};
+use super::run::{HELD_TOO_LONG, MISMATCH, REPLACED, RunHooks};
 
 /// Counts the source documents a subset matches on one shard's reader.
 pub type MatchCounter<'a> = dyn Fn(&DirectoryReader) -> Result<u64, String> + Sync + 'a;
@@ -140,7 +140,7 @@ impl RunHooks for Checked<'_> {
         if source != target {
             // ALLOC: error path; one message.
             return Err(format!(
-                "the check before the cutover failed: source [{}] has {source} documents the \
+                "{MISMATCH}: source [{}] has {source} documents the \
                  migration moves, target [{}] holds {target}; nothing was cut over",
                 self.source, self.check.target.name
             ));
@@ -163,7 +163,7 @@ impl RunHooks for Checked<'_> {
                 Ok(false) => {
                     // ALLOC: error path; one message.
                     return Err(format!(
-                        "another migration into [{}] started, which ended this one",
+                        "{REPLACED} [{}] started, which ended this one",
                         self.check.target.name
                     ));
                 }

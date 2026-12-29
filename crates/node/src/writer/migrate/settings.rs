@@ -135,6 +135,30 @@ pub const GUARD_MILLIS: LongSetting = LongSetting::new(
 )
 .dynamic();
 
+/// `serverless.migration.max_attempts`: the times a failed run is resumed
+/// on its own.
+pub const MAX_ATTEMPTS: LongSetting = LongSetting::new(
+    "serverless.migration.max_attempts",
+    3,
+    0,
+    100,
+    Scope::Node,
+    "How many times a run that failed for a reason that may pass (its node's lease, its pin, the store, a fence held too long) is resumed on its own, backing off; 0 resumes none.",
+)
+.dynamic();
+
+/// `serverless.migration.retry_millis`: the wait before a failed run's
+/// first resume on its own.
+pub const RETRY_MILLIS: LongSetting = LongSetting::new(
+    "serverless.migration.retry_millis",
+    30_000,
+    100,
+    3_600_000,
+    Scope::Node,
+    "How long a run that failed for a reason that may pass waits before it is resumed on its own; the wait doubles each attempt, to at most ten minutes.",
+)
+.dynamic();
+
 /// Every migration setting, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     MAX_SHARDS_PER_NODE.setting(),
@@ -148,6 +172,8 @@ pub static SETTINGS: &[&Setting] = &[
     PIN_MILLIS.setting(),
     MAX_PINNED_BLOBS.setting(),
     GUARD_MILLIS.setting(),
+    MAX_ATTEMPTS.setting(),
+    RETRY_MILLIS.setting(),
 ];
 
 #[cfg(test)]
@@ -156,12 +182,14 @@ mod tests {
 
     #[test]
     fn every_setting_is_dynamic_and_named_under_migration() {
-        assert_eq!(SETTINGS.len(), 11);
+        assert_eq!(SETTINGS.len(), 13);
         for s in SETTINGS {
             assert!(s.key.starts_with("serverless.migration."), "{}", s.key);
             assert!(s.dynamic, "{} is not dynamic", s.key);
             assert!(
-                s.check("0").is_err() || s.key.ends_with("converge_ops"),
+                s.check("0").is_err()
+                    || s.key.ends_with("converge_ops")
+                    || s.key.ends_with("max_attempts"),
                 "{} takes 0",
                 s.key
             );

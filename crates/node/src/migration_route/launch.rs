@@ -44,12 +44,13 @@ impl MigrationService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let id = Self::id(req)?;
-        self.resume_id(&id)?;
+        self.resume_id(&id, false)?;
         resp.send(200, JSON, br#"{"accepted":true}"#)
     }
 
-    /// Resumes migration `id` here, as its route does.
-    pub(super) fn resume_id(&self, id: &str) -> Result<(), RestError> {
+    /// Resumes migration `id` here, as its route does; `auto` when this
+    /// node resumes it on its own, which counts as an attempt.
+    pub(super) fn resume_id(&self, id: &str, auto: bool) -> Result<(), RestError> {
         let id = id.to_owned();
         let (record, at) = record::read(&*self.store, &self.base, &id)
             .map_err(unavailable)?
@@ -83,7 +84,7 @@ impl MigrationService {
                 record.source
             )));
         }
-        self.launch(&id, checked, Some((record, at)))
+        self.launch(&id, checked, Some((record, at)), auto)
     }
 
     /// Why migration `id`, as `record` holds it, cannot be resumed here: a
@@ -131,6 +132,7 @@ impl MigrationService {
         id: &str,
         checked: Start,
         resume: Option<(Record, u64)>,
+        auto: bool,
     ) -> Result<(), RestError> {
         self.cluster.read().map_err(unavailable)?;
         let values = self.cluster.live().current();
@@ -212,6 +214,12 @@ impl MigrationService {
             // last run's, and its fence waits for a signal of its own.
             cancel_requested: false,
             signals: Vec::new(),
+            // A resume asked for starts the count again.
+            attempts: match &resume {
+                Some((was, _)) if auto => was.attempts.saturating_add(1),
+                _ => 0,
+            },
+            retry_at_millis: None,
         };
         // The run is registered in its bucket before its record exists, so
         // a node walking the buckets never misses a run that has one.
@@ -303,6 +311,7 @@ impl MigrationService {
             buckets,
             control,
             copies: Arc::clone(&self.copies),
+            soon: Arc::clone(&self.soon),
         };
         let tuning = Tuning::of(&*values);
         let spawned = std::thread::Builder::new()

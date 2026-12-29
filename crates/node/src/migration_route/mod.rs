@@ -53,6 +53,8 @@ pub(crate) struct MigrationService {
     copies: Arc<runner::Copies>,
     /// The cluster's registry bucket count, read once.
     buckets: std::sync::OnceLock<u32>,
+    /// Failed runs this node resumes on its own once due.
+    soon: Arc<adopt::Soon>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -104,7 +106,7 @@ impl MigrationService {
         }
         let checked =
             start::check(&self.role, &self.aliases, &body).map_err(RestError::illegal_argument)?;
-        self.launch(&id, checked, None)?;
+        self.launch(&id, checked, None, false)?;
         resp.send(200, JSON, br#"{"accepted":true}"#)
     }
 
@@ -153,7 +155,10 @@ impl MigrationService {
                         format!("migration [{id}] missing"),
                     )
                 })?;
-            if record.phase.is_final() {
+            // A failed run waiting to be resumed on its own runs nowhere: a
+            // cancel ends it at once.
+            let waiting = record.retry_at_millis.is_some() && matches!(ask, Ask::Cancel);
+            if record.phase.is_final() && !waiting {
                 // ALLOC: error path; one message.
                 return Err(refuse(
                     409,
@@ -161,10 +166,13 @@ impl MigrationService {
                     format!("migration [{id}] already ended: {}", record.phase.name()),
                 ));
             }
-            self.reachable(&record)?;
+            if !waiting {
+                self.reachable(&record)?;
+            }
             let changed = match ask {
                 Ask::Cancel => {
-                    let ended = self.ended_here(&id, &record);
+                    let ended = waiting || self.ended_here(&id, &record);
+                    record.retry_at_millis = None;
                     let changed = !record.cancel_requested || ended;
                     record.cancel_requested = true;
                     if ended {
@@ -371,6 +379,7 @@ pub(crate) fn mount(
         running: Arc::default(),
         copies: Arc::default(),
         buckets: std::sync::OnceLock::new(),
+        soon: Arc::default(),
     };
     let service = Arc::new(service);
     let weak = Arc::downgrade(&service);

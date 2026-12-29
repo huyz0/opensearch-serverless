@@ -14,7 +14,8 @@ pub(super) fn entry_of(record: &Record) -> Entry {
         kind: Kind::Migration,
         source: record.source.clone(),
         target: record.target.clone(),
-        state: if record.phase.is_final() {
+        // A failed run waiting to be resumed on its own is still active.
+        state: if record.phase.is_final() && record.retry_at_millis.is_none() {
             State::Final
         } else {
             State::Active
@@ -46,6 +47,10 @@ pub(super) fn restore_entry(store: &dyn BlobStore, (base, buckets): (&str, u32),
 /// if the entry is still that run's: best effort, as the record is the
 /// truth.
 pub(super) fn mark_final(store: &dyn BlobStore, (base, buckets): (&str, u32), record: &Record) {
+    // A failed run waiting to be resumed on its own is not final yet.
+    if record.retry_at_millis.is_some() {
+        return;
+    }
     let id = record.id.as_str();
     let marked =
         crate::writer::migrate::bucket::mark_final(store, base, buckets, id, record.started_millis);
@@ -82,6 +87,7 @@ pub(super) fn end(
 ) -> bool {
     record.phase = phase;
     record.reason = Some(why.to_owned());
+    record.retry_at_millis = None;
     let mut at = generation;
     let mut last = Ok(None);
     // A cancel written meanwhile moved it: read once more and end it, unless
