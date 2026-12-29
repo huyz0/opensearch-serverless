@@ -40,7 +40,7 @@ fn compressed(mapping: &str) -> MappingMetadata {
 /// The recorded state with `logs` mapped as `mapping` and `settings` set.
 pub(in super::super) fn state(mapping: &str, settings: &[(&str, &str)]) -> ClusterState {
     let mut state = test_state(1, "rust-1", &[]);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.mappings = oss_stock_cluster_state::Map::new();
     index.mappings.insert("_doc".into(), compressed(mapping));
     for (key, value) in settings {
@@ -385,7 +385,7 @@ fn the_view_is_kept_until_a_refresh_or_a_metadata_change() {
         r#"{"_doc":{"properties":{"n":{"type":"long"},"tag":{"type":"keyword"},"m":{"type":"long"}}}}"#,
         &[("index.refresh_interval", "-1")],
     );
-    let mut index = moved.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(moved.metadata.indices.remove(INDEX).unwrap());
     index.mapping_version += 1;
     moved.metadata.indices.insert(INDEX.to_owned(), index);
     member.committed.applied(Arc::new(moved));
@@ -397,7 +397,7 @@ fn the_view_is_kept_until_a_refresh_or_a_metadata_change() {
         MAPPING,
         &[("index.refresh_interval", "-1"), ("index.knn", "true")],
     );
-    let mut index = set.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(set.metadata.indices.remove(INDEX).unwrap());
     index.settings_version += 1;
     set.metadata.indices.insert(INDEX.to_owned(), index);
     member.committed.applied(Arc::new(set));
@@ -423,7 +423,7 @@ fn a_copy_not_held_or_not_in_the_state_is_not_found() {
     );
     // The state names another incarnation of the index: not this copy's.
     let mut again = state(MAPPING, &[]);
-    let mut index = again.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(again.metadata.indices.remove(INDEX).unwrap());
     index
         .settings
         .0

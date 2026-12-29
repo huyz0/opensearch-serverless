@@ -102,7 +102,7 @@ fn a_pass_opens_only_while_the_fence_holds_and_a_state_is_applied() {
 /// `state` with `logs`'s release mark set to `value`, and its uuid.
 fn marked(state: &ClusterState, value: SettingValue) -> (ClusterState, String) {
     let mut state = state.clone();
-    let mut meta = state.metadata.indices.remove(INDEX).unwrap();
+    let mut meta = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     let uuid = meta.settings.get("index.uuid").unwrap().to_owned();
     meta.settings.0.insert(RELEASE_MARK.to_owned(), value);
     state.metadata.indices.insert(INDEX.to_owned(), meta);

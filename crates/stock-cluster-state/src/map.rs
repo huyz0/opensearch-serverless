@@ -42,8 +42,11 @@ impl<K: Hash + Eq + Clone, V> Map<K, V> {
         self.entries.get(at).map(|(_, v)| v)
     }
 
-    /// Sets `key` to `value`, in place when present, else at the end.
-    pub fn insert(&mut self, key: K, value: V) {
+    /// Sets `key` to `value`, in place when present, else at the end. A
+    /// value converts on the way in, so a plain value goes into a map of
+    /// shared (`Arc`) values.
+    pub fn insert(&mut self, key: K, value: impl Into<V>) {
+        let value = value.into();
         if let Some(slot) = self
             .index
             .get(&key)

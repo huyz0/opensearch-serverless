@@ -282,7 +282,8 @@ fn the_split_sends_stock_copies_to_the_stock_engine_and_marked_ones_on() {
     assert!(split.stock.slot(&stock.shard).is_none());
     // The same index marked for a storage mode goes to the serverless engines.
     let mut marked = unmarked;
-    let mut metadata = marked.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(marked.metadata.indices.get(INDEX).unwrap().clone());
     metadata.settings.0.insert(
         "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
         oss_stock_cluster_state::SettingValue::String("true".to_owned()),

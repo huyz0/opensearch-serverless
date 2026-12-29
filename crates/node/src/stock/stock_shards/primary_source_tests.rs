@@ -135,7 +135,8 @@ pub(super) fn cluster(version: i64, replica: bool) -> ClusterState {
     node.name = REPLICA_NODE.to_owned();
     node.ephemeral_id = format!("{REPLICA_NODE}-ephemeral");
     state.nodes.nodes.insert(REPLICA_NODE.to_owned(), node);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     if replica {
         table
@@ -144,7 +145,8 @@ pub(super) fn cluster(version: i64, replica: bool) -> ClusterState {
     }
     index.shards.insert(0, table);
     state.routing_table.indices.insert(INDEX.to_owned(), index);
-    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let in_sync = Set::from_vec(vec!["a0".to_owned()]);
     metadata.in_sync_allocation_ids.insert(0, in_sync);
     state.metadata.indices.insert(INDEX.to_owned(), metadata);
@@ -359,7 +361,8 @@ fn a_start_for_a_shard_not_held_here_is_a_shard_not_found() {
     // A copy of an index marked for a storage mode opens from the bucket:
     // refused, never retried.
     let mut marked = cluster(3, true);
-    let mut metadata = marked.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(marked.metadata.indices.get(INDEX).unwrap().clone());
     metadata.settings.0.insert(
         "index.routing.allocation.require.oss_storage_hybrid".into(),
         oss_stock_cluster_state::SettingValue::String("true".into()),

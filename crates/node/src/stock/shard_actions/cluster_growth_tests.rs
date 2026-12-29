@@ -96,7 +96,7 @@ fn with_vectors(marked: bool) -> (Arc<Committed>, String) {
     use oss_stock_cluster_state::metadata::parts::MappingMetadata;
 
     let mut state = test_state(20, "rust-1", &[]);
-    let mut index = state.metadata.indices.remove("logs").unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove("logs").unwrap());
     let mut deflater = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
     deflater.write_all(VECTORS.as_bytes()).unwrap();
     let mut bytes = b"DFL\0".to_vec();

@@ -81,8 +81,9 @@ pub(crate) fn test_state(version: i64, local: &str, placed: &[Placed<'_>]) -> Cl
     state.nodes.nodes.insert(local.to_owned(), node);
     let mut shards: Vec<i32> = placed.iter().map(|p| p.0).collect();
     shards.dedup();
-    let index = state.routing_table.indices.get(INDEX).unwrap().clone();
-    let mut index = index;
+    let mut index = oss_stock_cluster_state::routing::IndexRoutingTable::clone(
+        state.routing_table.indices.get(INDEX).unwrap(),
+    );
     for shard in shards {
         let copies = placed
             .iter()

@@ -63,6 +63,13 @@ pub trait Custom: fmt::Debug + Send + Sync + Any {
     fn as_any(&self) -> &dyn Any;
 }
 
+/// A boxed custom of a known type goes into a map of customs as is.
+impl<T: Custom> From<Box<T>> for Box<dyn Custom> {
+    fn from(custom: Box<T>) -> Self {
+        custom
+    }
+}
+
 impl Clone for Box<dyn Custom> {
     fn clone(&self) -> Self {
         self.clone_custom()

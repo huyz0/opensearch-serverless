@@ -24,7 +24,7 @@ fn a_copy_of_an_index_the_state_does_not_mark_fails_by_name() {
 fn an_ebs_copy_with_rust_nodes_in_fewer_than_three_zones_fails_saying_so() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let mut state = hybrid();
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(Storage::Hybrid.marker());
     index.settings.0.insert(
         Storage::Ebs.marker().to_owned(),

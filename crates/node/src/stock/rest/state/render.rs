@@ -160,7 +160,7 @@ pub(crate) fn all_indices(routing: &RoutingTable) -> Indices<'_> {
         routing
             .indices
             .iter()
-            .map(|(name, index)| (name.as_str(), index))
+            .map(|(name, index)| (name.as_str(), &**index))
             .collect(),
     )
 }

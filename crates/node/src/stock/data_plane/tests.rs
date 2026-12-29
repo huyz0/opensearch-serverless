@@ -54,7 +54,7 @@ fn held(plane: &Plane) -> Held {
 
 /// `state` with `logs` shard 0's copies replaced by `copies`.
 fn with_copies(mut state: ClusterState, copies: Vec<ShardRouting>) -> ClusterState {
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index = Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     index.shards.insert(
         0,
         IndexShardRoutingTable {
@@ -142,7 +142,7 @@ fn an_assigned_primary_is_opened_and_reported_started_with_each_new_state() {
     assert_eq!(calls(&engine), vec!["stats 0"]);
     // Started, nothing is owed; a term the table raises is taken.
     let mut started_state = test_state(22, "rust-1", &[(0, true, state::STARTED, "a0")]);
-    let mut meta = started_state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut meta = Arc::unwrap_or_clone(started_state.metadata.indices.get(INDEX).unwrap().clone());
     meta.primary_terms.insert(0, 9);
     started_state
         .metadata
@@ -312,7 +312,7 @@ fn relocating_here() -> ShardRouting {
 fn a_hybrid_relocation_onto_the_member_is_failed_by_name() {
     let (plane, engine, reporter) = plane();
     let mut state = with_copies(test_state(20, "rust-1", &[]), vec![relocating_here()]);
-    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata = Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     metadata.settings.0.insert(
         "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
         oss_stock_cluster_state::SettingValue::String("true".to_owned()),

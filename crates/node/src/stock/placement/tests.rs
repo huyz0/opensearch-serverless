@@ -46,7 +46,8 @@ fn first_index(state: &mut ClusterState, settings: &[(&str, &str)]) -> String {
         .next()
         .expect("an index")
         .clone();
-    let mut index = state.metadata.indices.get(&name).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(&name).unwrap().clone());
     for (key, value) in settings {
         put(&mut index.settings, key, string(value));
     }
@@ -257,7 +258,8 @@ fn an_exclude_counts_only_when_true_in_either_form() {
     );
     assert!(p.check_join(&state).is_err(), "false is no exclude");
     let name = state.metadata.indices.keys().next().unwrap().clone();
-    let mut index = state.metadata.indices.get(&name).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(&name).unwrap().clone());
     put(
         &mut index.settings,
         key,

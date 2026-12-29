@@ -47,12 +47,14 @@ pub(super) fn add_node(state: &mut ClusterState, id: &str) {
 fn lead_state(replica: Option<ShardRouting>, in_sync: &[&str]) -> ClusterState {
     let mut state = test_state(1, LOCAL, &[(0, true, state::STARTED, "a0")]);
     add_node(&mut state, REPLICA_NODE);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards.extend(replica);
     index.shards.insert(0, table);
     state.routing_table.indices.insert(INDEX.to_owned(), index);
-    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = in_sync.iter().map(|&id| id.to_owned()).collect();
     metadata
         .in_sync_allocation_ids
@@ -370,14 +372,16 @@ fn every_failed_copy_is_reported_before_the_bulk_is_refused() {
     let network = Network::new(Replica::Fails(remote(14, "the replica broke")), true);
     let mut state = with_replica();
     add_node(&mut state, "rust-3");
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table
         .shards
         .push(routing("rust-3", false, state::STARTED, "r2"));
     index.shards.insert(0, table);
     state.routing_table.indices.insert(INDEX.to_owned(), index);
-    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = ["a0", "r1", "r2"].map(str::to_owned).to_vec();
     metadata
         .in_sync_allocation_ids

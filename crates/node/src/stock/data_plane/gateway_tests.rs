@@ -47,7 +47,7 @@ pub(crate) fn local(id: &str) -> DiscoveryNode {
 /// `in_sync` lists.
 fn marked(in_sync: &[&str]) -> ClusterState {
     let mut state = test_state(20, "rust-1", &[(0, true, state::STARTED, "a0")]);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.insert(
         Storage::Hybrid.marker().to_owned(),
         SettingValue::String("true".into()),
@@ -182,7 +182,8 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
     // After a full restart every copy is unassigned: the first in-sync id
     // is answered.
     let mut unassigned = marked(&["x9", "a0"]);
-    let mut table = unassigned.routing_table.indices.remove(INDEX).unwrap();
+    let mut table =
+        std::sync::Arc::unwrap_or_clone(unassigned.routing_table.indices.remove(INDEX).unwrap());
     let mut copies = table.shards.get(&0).unwrap().clone();
     for copy in &mut copies.shards {
         copy.current_node_id = None;
@@ -212,7 +213,7 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
 #[test]
 fn a_member_answers_each_mode_it_serves() {
     let mut state = marked(&["a0"]);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(Storage::Hybrid.marker());
     index.settings.0.insert(
         Storage::Ebs.marker().to_owned(),
@@ -261,7 +262,7 @@ fn what_the_member_cannot_open_is_answered_as_held_nowhere() {
     assert_eq!(answer.shards, vec![(s7, nothing.clone())]);
     // An index the state does not mark is a stock index.
     let mut stock = state;
-    let mut index = stock.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(stock.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(Storage::Hybrid.marker());
     stock.metadata.indices.insert(INDEX.to_owned(), index);
     let answer = started(

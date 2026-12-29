@@ -48,7 +48,7 @@ impl RecordStore for Records {
 
 /// Sets `key` on `logs` and bumps its versions as the manager would.
 fn set(state: &mut ClusterState, key: &str, value: &str) {
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(key);
     index
         .settings
@@ -147,7 +147,7 @@ fn a_generation_moves_only_with_the_descriptor_and_is_never_reused() {
     assert!(second > first);
     assert!(String::from_utf8_lossy(&bytes).contains("5s"));
     // Deleted, the register is gone; recreated, a new generation.
-    let gone = state.metadata.indices.remove(INDEX).unwrap();
+    let gone = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     state.metadata.version += 1;
     projection.apply(&views(&catalog, &state));
     assert!(read(&projection).is_none());
@@ -285,7 +285,7 @@ fn stripe(projection: &Projection) -> (i64, Vec<String>) {
 /// `logs` with `shards` shards routed by `routing` routing shards.
 fn routed(shards: i32, routing: i32) -> ClusterState {
     let mut state = marked(Storage::Hybrid);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove("index.number_of_shards");
     index.settings.0.insert(
         "index.number_of_shards".to_owned(),
@@ -335,14 +335,14 @@ fn a_closed_index_is_served_closed_and_reopened_open() {
     let projection = Projection::new(BASE);
     projection.apply(&views(&catalog, &state));
     assert!(settings_of(&projection).get(CLOSED_KEY).is_none());
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.state = 1;
     index.version += 1;
     state.metadata.indices.insert(INDEX.to_owned(), index);
     state.metadata.version += 1;
     projection.apply(&views(&catalog, &state));
     assert_eq!(settings_of(&projection)[CLOSED_KEY], "true");
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.state = 0;
     index.version += 1;
     state.metadata.indices.insert(INDEX.to_owned(), index);

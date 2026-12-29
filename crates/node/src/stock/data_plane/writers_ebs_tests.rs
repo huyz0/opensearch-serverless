@@ -181,7 +181,7 @@ fn ebs_on(members: &[&str]) -> ClusterState {
         node.ephemeral_id = format!("{name}-ephemeral");
         state.nodes.nodes.insert((*name).to_owned(), node);
     }
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove("index.blocks.write");
     index.settings.0.insert(
         Storage::Ebs.marker().to_owned(),

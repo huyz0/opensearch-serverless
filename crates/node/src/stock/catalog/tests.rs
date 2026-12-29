@@ -59,7 +59,7 @@ impl RecordStore for Records {
 /// Changes the index `name` of `state` with `change`, then bumps the
 /// metadata versions as the manager would.
 pub(super) fn edit(state: &mut ClusterState, name: &str, change: impl FnOnce(&mut IndexMetadata)) {
-    let mut index = state.metadata.indices.remove(name).unwrap();
+    let mut index = Arc::unwrap_or_clone(state.metadata.indices.remove(name).unwrap());
     change(&mut index);
     index.version += 1;
     state.metadata.indices.insert(name.to_owned(), index);
@@ -429,7 +429,7 @@ fn publications_read_the_bucket_only_for_a_record_new_to_its_index() {
         .unwrap()
     };
     let mut state = logs_state();
-    let logs = state.metadata.indices.get("logs").unwrap().clone();
+    let logs = IndexMetadata::clone(state.metadata.indices.get("logs").unwrap());
     for i in 0..INDICES {
         let mut index = logs.clone();
         index.name = format!("h{i}");

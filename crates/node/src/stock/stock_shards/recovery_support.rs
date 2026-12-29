@@ -409,7 +409,8 @@ pub(super) fn state_with(replica: Option<&str>) -> ClusterState {
         .collect();
     let mut state = test_state(1, LOCAL, &placed);
     let manager = state.nodes.cluster_manager.clone().unwrap();
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards.retain(|c| !c.primary);
     table

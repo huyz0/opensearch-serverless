@@ -74,7 +74,8 @@ fn restoring_state(recovery: RecoverySource, repo: Repository) -> ClusterState {
 
 fn restoring_state_of(id: &str, recovery: RecoverySource, repo: Repository) -> ClusterState {
     let mut s = test_state(3, LOCAL, &[(0, true, state::INITIALIZING, id)]);
-    let mut index = s.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(s.routing_table.indices.get(INDEX).unwrap().clone());
     let mut shard = index.shards.get(&0).unwrap().clone();
     shard.shards[0].recovery_source = Some(recovery);
     index.shards.insert(0, shard);
@@ -295,7 +296,8 @@ fn a_snapshot_into_an_ebs_or_unreadably_marked_index_fails_by_name_and_lands_not
             RecoverySource::Snapshot(Box::new(source("stock"))),
             repo.clone(),
         );
-        let mut index = s.metadata.indices.get(INDEX).unwrap().clone();
+        let mut index =
+            std::sync::Arc::unwrap_or_clone(s.metadata.indices.get(INDEX).unwrap().clone());
         index.settings.0.insert(
             format!("index.routing.allocation.require.{key}"),
             SettingValue::String("true".to_owned()),
@@ -344,7 +346,7 @@ fn the_placement_guard_readies_only_copies_of_marked_indices() {
         Prepared::Ready,
         "a stock index's copy"
     );
-    let mut index = s.metadata.indices.get(INDEX).unwrap().clone();
+    let mut index = std::sync::Arc::unwrap_or_clone(s.metadata.indices.get(INDEX).unwrap().clone());
     index.settings.0.insert(
         "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
         SettingValue::String("true".to_owned()),

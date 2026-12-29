@@ -42,7 +42,7 @@ pub(super) fn hybrid() -> ClusterState {
     state.nodes.nodes.insert("rust-1".to_owned(), node.clone());
     node.id = "rust-2".to_owned();
     state.nodes.nodes.insert("rust-2".to_owned(), node);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     for (key, value) in [(Storage::Hybrid.marker(), "true"), (RECORD_KEY, "rec1")] {
         index
             .settings

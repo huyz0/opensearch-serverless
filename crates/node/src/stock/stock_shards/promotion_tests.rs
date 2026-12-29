@@ -114,14 +114,16 @@ fn holding_with_handlers(
 fn promoted_state(committed: &Committed) -> (ClusterState, Assigned) {
     let mut state = test_state(2, LOCAL, &[(0, true, state::STARTED, "r1")]);
     add_node(&mut state, REPLICA_NODE);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table
         .shards
         .push(routing(REPLICA_NODE, false, state::STARTED, "r2"));
     index.shards.insert(0, table);
     state.routing_table.indices.insert(INDEX.to_owned(), index);
-    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = vec!["r1".to_owned(), "r2".to_owned()];
     metadata
         .in_sync_allocation_ids
