@@ -427,3 +427,45 @@ fn a_transfer_read_ahead_costs_one_read_and_its_swap_one_swap_and_a_head_changed
             .is_none()
     );
 }
+
+#[test]
+fn a_raised_head_is_taken_past_the_raised_term_and_a_lower_raise_leaves_it() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    heads.raise_unowned("f", 0, "Fu1", 7).unwrap();
+    assert_eq!(heads.read("f", 0).unwrap().unwrap().term, 7);
+    heads.raise_unowned("f", 0, "Fu1", 3).unwrap();
+    assert_eq!(heads.read("f", 0).unwrap().unwrap().term, 7);
+    let Acquisition::Won { head, .. } = heads.acquire("f", 0, "n1", "en1", Some("Fu1")).unwrap()
+    else {
+        panic!("an unowned raised head is taken");
+    };
+    assert_eq!(head.term, 8);
+}
+
+#[test]
+fn an_owned_head_is_not_raised() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    heads.acquire("f", 0, "n1", "en1", Some("Fu1")).unwrap();
+    assert!(matches!(
+        heads.raise_unowned("f", 0, "Fu1", 9),
+        Err(oss_cluster::ClusterError::Contended)
+    ));
+    assert_eq!(heads.read("f", 0).unwrap().unwrap().term, 1);
+}
+
+#[test]
+fn a_head_an_earlier_index_of_the_name_left_is_replaced_unowned() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    // The earlier index's writer holds its head at term 1.
+    heads.acquire("f", 0, "n1", "en1", Some("old")).unwrap();
+    heads.raise_unowned("f", 0, "Fu1", 4).unwrap();
+    let head = heads.read("f", 0).unwrap().unwrap();
+    assert_eq!(
+        (head.term, head.owner_node_id, head.index_uuid.as_deref()),
+        (4, None, Some("Fu1"))
+    );
+    assert!(head.writers.is_empty());
+}

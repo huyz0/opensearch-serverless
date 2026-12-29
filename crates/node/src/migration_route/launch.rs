@@ -227,7 +227,7 @@ impl MigrationService {
         if !matches!(prior, Prior::Dequeued(..)) {
             let entry = super::ended::entry_of(&record);
             // A resume's entry is made this run's.
-            bucket::put(&*self.store, &self.base, buckets, &entry).map_err(unavailable)?;
+            bucket::put(&*self.store, &self.registry(), buckets, &entry).map_err(unavailable)?;
         }
         // The record is this run's first, by a conditional write, so two
         // starts, or two resumes, never both move the seal.

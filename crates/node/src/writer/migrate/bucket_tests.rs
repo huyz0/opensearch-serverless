@@ -4,7 +4,7 @@ use oss_blob::{BlobStore, Emulator, PriceClass, S3Op};
 
 use super::{
     DEFAULT_BUCKETS, Entry, Kind, MAX_PAGE_BYTES, MAX_PAGES, Page, State, bucket_of, count, fits,
-    mark_final, put, read_page, remove, write_page,
+    mark_final, migrations, page_key, put, read_page, remove, replications, scan, write_page,
 };
 
 const BASE: &str = "base/";
@@ -69,16 +69,14 @@ fn the_count_is_chosen_once_and_read_after() {
 fn a_recorded_count_is_kept_and_a_bad_one_refused() {
     let store = Emulator::new(1 << 20, 3);
     store
-        .create_register("a/migration-buckets/count", br#"{"count":16}"#)
+        .create_register("a/count", br#"{"count":16}"#)
         .expect("writes");
     assert_eq!(count(&store, "a/"), Ok(16));
     store
-        .create_register("b/migration-buckets/count", br#"{"count":0}"#)
+        .create_register("b/count", br#"{"count":0}"#)
         .expect("writes");
     assert!(count(&store, "b/").is_err());
-    store
-        .create_register("c/migration-buckets/count", b"{}")
-        .expect("writes");
+    store.create_register("c/count", b"{}").expect("writes");
     assert!(count(&store, "c/").is_err());
 }
 
@@ -327,4 +325,34 @@ fn a_page_past_its_bound_is_never_written() {
     };
     assert!(write_page(&store, BASE, (0, 0), None, &page).is_err());
     assert_eq!(read_page(&store, BASE, 0, 0), Ok(None));
+}
+
+#[test]
+fn each_registry_keeps_its_own_keys_and_the_migration_keys_are_unchanged() {
+    assert_eq!(page_key(&migrations("d/"), 7, 2), "d/migration-buckets/7/2");
+    assert_eq!(
+        page_key(&replications("d/"), 7, 2),
+        "d/replication-buckets/7/2"
+    );
+    let store = Emulator::new(1 << 20, 3);
+    count(&store, &migrations("d/")).expect("a count");
+    let mut buf = vec![0u8; 256];
+    assert!(
+        store
+            .read_register("d/migration-buckets/count", &mut buf)
+            .expect("reads")
+            .is_some(),
+        "the count a cluster already holds"
+    );
+    let mut follow = entry("f");
+    follow.kind = Kind::Replication;
+    put(&store, &replications("d/"), 4, &follow).expect("puts");
+    assert!(
+        scan(&store, &migrations("d/"), bucket_of("f", 4))
+            .expect("scans")
+            .is_empty()
+    );
+    let found = scan(&store, &replications("d/"), bucket_of("f", 4)).expect("scans");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].kind, Kind::Replication);
 }

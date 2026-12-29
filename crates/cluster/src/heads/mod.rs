@@ -9,6 +9,7 @@
 
 mod bucket;
 mod descriptor;
+mod raise;
 mod registers;
 mod store;
 
@@ -16,6 +17,7 @@ pub use bucket::{BucketHeads, Member, bucket_head_index};
 pub use descriptor::{
     Described, DescriptorBucketHeads, Descriptors, MEMBERSHIP_CACHE_MILLIS, OpenShards,
 };
+pub use raise::raise_unowned;
 pub use registers::{HeadAt, HeadRegisters};
 pub use store::{Acquisition, ShardHeadStore, TransferRead};
 

@@ -10,7 +10,7 @@ use super::bucket::{DEFAULT_BUCKETS, Entry, MAX_PAGES, State, read_page};
 /// The key of the register holding the cluster's bucket count.
 fn count_key(base: &str) -> String {
     // ALLOC: one key a call.
-    format!("{base}migration-buckets/count")
+    format!("{base}count")
 }
 
 /// The cluster's bucket count: one GET, and one conditional create the

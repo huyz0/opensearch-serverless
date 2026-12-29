@@ -49,15 +49,15 @@ pub(super) fn boot_fast(root: &std::path::Path, id: &str) -> Node {
 
 /// The registry entry for `id`, as the store holds it.
 fn entry(store: &FsStore, id: &str) -> Option<bucket::Entry> {
-    let count = bucket::count(store, "").expect("count");
+    let count = bucket::count(store, &bucket::migrations("")).expect("count");
     let b = bucket::bucket_of(id, count);
-    let (page, _) = bucket::read_page(store, "", b, 0).expect("reads")?;
+    let (page, _) = bucket::read_page(store, &bucket::migrations(""), b, 0).expect("reads")?;
     page.entries.into_iter().find(|e| e.id == id)
 }
 
 /// Registers `record` in its bucket as run by `runner`, and writes it.
 pub(super) fn seed(store: &FsStore, record: &record::Record, runner: (&str, &str)) {
-    let count = bucket::count(store, "").expect("count");
+    let count = bucket::count(store, &bucket::migrations("")).expect("count");
     let e = bucket::Entry {
         id: record.id.clone(),
         kind: bucket::Kind::Migration,
@@ -67,7 +67,7 @@ pub(super) fn seed(store: &FsStore, record: &record::Record, runner: (&str, &str
         started_millis: record.started_millis,
         runner: Some((runner.0.to_owned(), runner.1.to_owned())),
     };
-    bucket::put(store, "", count, &e).expect("put");
+    bucket::put(store, &bucket::migrations(""), count, &e).expect("put");
     assert!(record::create(store, "", record).expect("writes").is_some());
 }
 
@@ -132,7 +132,7 @@ fn runs_whose_process_is_gone_are_taken_over_at_boot() {
     seed(&store, &ended, ("n1", &process));
     // An entry whose start stopped before its record, an hour ago, and one
     // just now, still in its grace.
-    let count = bucket::count(&store, "").expect("count");
+    let count = bucket::count(&store, &bucket::migrations("")).expect("count");
     for (id, age) in [("x", 3_600_000u64), ("y", 0)] {
         let e = bucket::Entry {
             id: id.to_owned(),
@@ -143,7 +143,7 @@ fn runs_whose_process_is_gone_are_taken_over_at_boot() {
             started_millis: now_millis().saturating_sub(age),
             runner: Some(("n1".to_owned(), process.clone())),
         };
-        bucket::put(&store, "", count, &e).expect("put");
+        bucket::put(&store, &bucket::migrations(""), count, &e).expect("put");
     }
 
     // Another node takes over from it.

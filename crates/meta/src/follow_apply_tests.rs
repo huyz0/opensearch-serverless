@@ -129,6 +129,7 @@ fn step(copy: &FollowCopy) -> Result<Followed, RestoreError> {
             write: &mut write,
         },
         &|| false,
+        &|| true,
     )
 }
 
@@ -291,6 +292,7 @@ fn a_step_whose_swap_loses_is_a_conflict_and_leaves_the_winner() {
             write: &mut write,
         },
         &cancel,
+        &|| true,
     );
     assert!(
         matches!(lost, Err(RestoreError::Conflict { shard: 0 })),
@@ -340,25 +342,6 @@ fn a_leader_that_never_published_has_nothing_to_follow() {
         step(&copier(&leader, &follower)).unwrap(),
         Followed::NoCommit
     );
-    assert!(manifest(&follower).is_none());
-}
-
-#[test]
-fn a_cancel_before_a_copy_stops_the_step_with_no_manifest() {
-    let (leader, follower) = stores();
-    publish(&leader, 3, &[("_0.cfs", b"compound")]);
-    let (mut read, mut write) = (vec![0u8; 16], vec![0u8; 16]);
-    let cancelled = copier(&leader, &follower).follow_shard(
-        LEADER,
-        FOLLOWER,
-        &mut vec![0u8; 1 << 16],
-        &mut CopyBuffers {
-            read: &mut read,
-            write: &mut write,
-        },
-        &|| true,
-    );
-    assert!(matches!(cancelled, Err(RestoreError::Cancelled)));
     assert!(manifest(&follower).is_none());
 }
 
@@ -485,3 +468,6 @@ fn a_leader_file_only_node_disks_hold_is_unsupported() {
         "{refused:?}"
     );
 }
+
+#[path = "follow_apply_stop_tests.rs"]
+mod stop;

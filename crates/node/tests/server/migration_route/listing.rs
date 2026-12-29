@@ -125,8 +125,8 @@ fn a_start_whose_bucket_cannot_be_written_records_nothing() {
     indices(&node);
     // The bucket of `m` holds a page no build reads.
     let store = FsStore::new(dir.path()).expect("opens");
-    let count = bucket::count(&store, "").expect("a count");
-    let key = bucket::page_key("", bucket::bucket_of("m", count), 0);
+    let count = bucket::count(&store, &bucket::migrations("")).expect("a count");
+    let key = bucket::page_key(&bucket::migrations(""), bucket::bucket_of("m", count), 0);
     store.create_register(&key, b"not json").expect("writes");
     let r = call(&node, "POST", "/_serverless/migrations/m", Some(HELD));
     assert_eq!(r.status, 503, "{}", r.text());

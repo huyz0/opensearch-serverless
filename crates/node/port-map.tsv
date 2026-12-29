@@ -1817,3 +1817,9 @@ src/stock/stock_shards/search_tests.rs	new		tests of search on stock copies held
 src/stock/stop_signal.rs	new		a member waiting for SIGTERM or SIGINT before it stops
 src/search_shard_action/convert_knn.rs	new		a forwarded knn and script_score query as the JSON the reader parses
 src/stock/data_plane/vector_queries_tests.rs	new		tests of the recorded k-NN queries a Java coordinator sends, as the reader runs them
+src/replication_route/mod.rs	new		the follow routes `_start`, `_status`, `_stop` over another deployment's store (ADR 0085 as amended); the stock plugin's routes, with no Java in the path
+src/replication_route/start.rs	new		a follow's start: the leader read through a remote, the follower created blocked, the registry entry, then the record (ADR 0085 as amended)
+src/replication_route/bootstrap.rs	new		a follow's first copy of each leader shard on a thread, then its record moved to syncing or failed
+src/replication_route/stop.rs	new		a follow's stop: record stopped, each follower manifest moved and head raised, block lifted, registry entry final
+src/settings_route/follow_guard.rs	new		the refusal to lift a write block an active follow holds (ADR 0085 as amended)
+src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart

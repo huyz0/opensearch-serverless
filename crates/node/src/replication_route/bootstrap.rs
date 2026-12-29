@@ -1,0 +1,200 @@
+//! A follow's first copy: each leader shard's published commit copied into
+//! the follower on a thread of the node that started it, then the record
+//! moved to `syncing`, or to `failed` naming why.
+//!
+//! Each step asks the record, one GET, just before it lands, so no step
+//! lands after a `_stop` (see `oss_meta::FollowCopy::follow_shard`).
+
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oss_blob::BlobStore;
+use oss_meta::{CopyBuffers, FollowCopy, RestoreError};
+use oss_rest::RestError;
+
+use super::{ReplicationService, refuse};
+use crate::doc_route::scratch::{Detached, Scratch};
+use crate::writer::migrate::follow::{self, Follow, State};
+
+/// The bytes of each copy buffer.
+const COPY_BYTES: usize = 1 << 20;
+/// The most a follower or leader commit register holds, as the writer reads it.
+const MANIFEST_BYTES: usize = 4 << 20;
+/// The tries at a shard whose follower manifest another step moved first.
+const TRIES: u32 = 3;
+/// How often a copy in progress reads its record, to stop with a stop.
+const RECHECK_MILLIS: u64 = 5_000;
+
+/// A started follow and where its leader is read.
+pub(super) struct Job {
+    pub(super) record: Follow,
+    /// The record's generation as `_start` wrote it.
+    pub(super) generation: u64,
+    pub(super) leader: Arc<dyn BlobStore>,
+    pub(super) leader_base: String,
+}
+
+impl ReplicationService {
+    /// Starts `job`'s copy on a thread of its own; when no thread can be
+    /// started, the record is moved to `failed` naming why.
+    pub(super) fn spawn_bootstrap(self: &Arc<Self>, job: Job) -> Result<(), RestError> {
+        let me = Arc::clone(self);
+        let shared = Arc::new(job);
+        let handed = Arc::clone(&shared);
+        let spawned = std::thread::Builder::new()
+            .name("replication-bootstrap".to_owned())
+            .spawn(move || me.bootstrap(&handed));
+        if spawned.is_ok() {
+            return Ok(());
+        }
+        let why = "this node cannot start a thread for the replication";
+        // ALLOC: error path; one reason.
+        let _ = self.move_record(&shared, State::Failed, Some(why.to_owned()));
+        Err(refuse(503, "node_unavailable", why))
+    }
+
+    /// Whether `record`'s follow is still the one running: active, into
+    /// the same follower, started at the same time. One GET, tried again
+    /// after a short wait when the store fails; a record that stays
+    /// unread is an error, never taken as an end.
+    fn still_following(&self, record: &Follow) -> Result<bool, String> {
+        let mut last = String::new();
+        for wait in [0u64, 100, 500, 2_000] {
+            std::thread::sleep(Duration::from_millis(wait));
+            match follow::read(&*self.store, &self.base, &record.follower) {
+                Ok(held) => {
+                    return Ok(matches!(
+                        held,
+                        Some((held, _)) if held.state.is_active()
+                            && held.follower_uuid == record.follower_uuid
+                            && held.started_millis == record.started_millis
+                    ));
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    fn bootstrap(&self, job: &Job) {
+        let outcome = self.copy_all(job);
+        let (state, reason) = match outcome {
+            Ok(()) => (State::Syncing, None),
+            // Stopped, or another follow replaced this one: nothing to write.
+            Err(None) => return,
+            Err(Some(why)) => (State::Failed, Some(why)),
+        };
+        if let Err(e) = self.move_record(job, state, reason) {
+            oss_obs::warn!(
+                "replication record not moved after its first copy",
+                index = job.record.follower.as_str(),
+                reason = e.as_str()
+            );
+        }
+    }
+
+    /// Copies each shard once. `Err(None)` for a follow that ended
+    /// meanwhile, `Err(Some(why))` for one that failed.
+    fn copy_all(&self, job: &Job) -> Result<(), Option<String>> {
+        let record = &job.record;
+        let mut scratch = Detached::new(self.budget.clone());
+        let held = COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES);
+        scratch
+            .reserve(held)
+            // ALLOC: error path; one message.
+            .map_err(|_| Some("no memory for the copy's buffers".to_owned()))?;
+        // ALLOC: two copy buffers and one register buffer a follow, reserved above.
+        let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
+        let mut manifest = vec![0u8; MANIFEST_BYTES];
+        let copy = FollowCopy::new(
+            Arc::clone(&job.leader),
+            &job.leader_base,
+            Arc::clone(&self.store),
+            &self.base,
+        )
+        .with_state(Arc::clone(&self.shards));
+        // A record that stays unread fails the follow rather than ending it
+        // unseen; a step it refused is then not a stop.
+        let unread: Cell<Option<String>> = Cell::new(None);
+        let ask = || match self.still_following(record) {
+            Ok(following) => following,
+            Err(e) => {
+                unread.set(Some(e));
+                false
+            }
+        };
+        // A stop is also seen while files copy, at most one GET a
+        // `RECHECK_MILLIS`, so a stopped follow stops copying.
+        let checked = Cell::new(Instant::now());
+        let cancel = || {
+            if checked.get().elapsed() < Duration::from_millis(RECHECK_MILLIS) {
+                return false;
+            }
+            checked.set(Instant::now());
+            !ask()
+        };
+        // Why the step failed, or `None` for a follow that ended.
+        let ended = |e: RestoreError| match (unread.take(), e) {
+            // ALLOC: error path; one message.
+            (Some(why), _) => Some(format!("the follow's record could not be read: {why}")),
+            (None, RestoreError::Cancelled) => None,
+            // ALLOC: error path; one message.
+            (None, e) => Some(e.to_string()),
+        };
+        for shard in 0..record.shards {
+            // One GET a shard after the first, so a stop ends the copy
+            // between shards.
+            if shard > 0 && !ask() {
+                return Err(ended(RestoreError::Cancelled));
+            }
+            let mut tries = 0;
+            loop {
+                let step = copy.follow_shard(
+                    (&record.leader_index, &record.leader_uuid, shard),
+                    (&record.follower, &record.follower_uuid, shard),
+                    &mut manifest,
+                    &mut CopyBuffers {
+                        read: &mut read,
+                        write: &mut write,
+                    },
+                    &cancel,
+                    &ask,
+                );
+                match step {
+                    Ok(_) => break,
+                    Err(RestoreError::Conflict { .. }) if tries < TRIES => {
+                        tries = tries.saturating_add(1);
+                    }
+                    Err(e) => return Err(ended(e)),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves `job`'s record to `state` while it is still this follow and
+    /// active: one swap, and a GET and a swap more a conflict.
+    fn move_record(&self, job: &Job, state: State, reason: Option<String>) -> Result<(), String> {
+        let mut next = job.record.clone();
+        next.state = state;
+        next.reason = reason;
+        let mut generation = job.generation;
+        for _ in 0..TRIES {
+            if follow::swap(&*self.store, &self.base, generation, &next)?.is_some() {
+                return Ok(());
+            }
+            let Some((held, at)) = follow::read(&*self.store, &self.base, &next.follower)? else {
+                return Ok(());
+            };
+            if !held.state.is_active()
+                || held.follower_uuid != next.follower_uuid
+                || held.started_millis != next.started_millis
+            {
+                return Ok(());
+            }
+            generation = at;
+        }
+        Err("the record kept changing".to_owned())
+    }
+}
