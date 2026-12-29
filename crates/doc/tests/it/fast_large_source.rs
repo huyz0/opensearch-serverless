@@ -1,7 +1,7 @@
 //! One large source (a text field of several MB beside mapped fields) built by the plan and by
 //! the complete path: time and the process's peak memory. Release only; run once with
 //! `LARGE=fast` and once with `LARGE=slow` (peak memory is per process):
-//! `LARGE=fast cargo test --release -p oss-doc --test fast_large_source -- --ignored --nocapture`.
+//! `LARGE=fast cargo test --release -p oss-doc --test it fast_large_source:: -- --ignored --nocapture`.
 
 // ARITH: test sizes are small; an overflow panics the test, which fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]

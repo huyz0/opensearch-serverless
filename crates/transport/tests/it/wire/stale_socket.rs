@@ -191,3 +191,31 @@ fn closing_a_dead_peer_reaches_its_retired_socket() {
     });
     sockets_fall_to(&client, 0);
 }
+
+/// A pooled socket the peer closed after answering (an idle close) is not
+/// written to: the next call goes out on a fresh socket and is answered.
+#[test]
+fn a_socket_the_peer_closed_is_left_for_a_fresh_one() {
+    let peer = fake_many(vec![
+        Box::new(|mut s| {
+            handshakes(&mut s);
+            let id = request_id(&mut s);
+            answer(&mut s, id, false, |o| o.bytes(b"first"));
+        }),
+        Box::new(|mut s| {
+            handshakes(&mut s);
+            let id = request_id(&mut s);
+            answer(&mut s, id, false, |o| o.bytes(b"again"));
+            hold_until_closed(&mut s);
+        }),
+    ]);
+    let client = client();
+    for expected in [&b"first"[..], b"again"] {
+        let answered = client
+            .call(&peer, echo_call(Duration::from_secs(3)), |o| o.bytes(b"x"))
+            .map(|a| a.message().to_vec());
+        assert_eq!(answered.unwrap(), expected);
+        // The first socket's end reaches this side meanwhile.
+        thread::sleep(Duration::from_millis(50));
+    }
+}

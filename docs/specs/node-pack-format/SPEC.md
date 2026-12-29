@@ -20,7 +20,7 @@ Parity plan R11 (node packs), invariant "one immutable blob per segment" (a pack
 
 ## Test plan
 
-`crates/format/tests/pack_writers.rs`, one test per criterion. Written first and seen to fail (the module did not compile).
+`crates/format/tests/it/pack_writers.rs`, one test per criterion. Written first and seen to fail (the module did not compile).
 
 ## S3 request budget
 

@@ -1,5 +1,5 @@
 //! Provisional per-call cost of a module (docs/specs/extension-analyzer AC-16, AC-20):
-//! run with `cargo test -p oss-ext-wasm --release --test cost -- --ignored --nocapture`.
+//! run with `cargo test -p oss-ext-wasm --release --test it cost:: -- --ignored --nocapture`.
 
 use crate::common;
 

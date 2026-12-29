@@ -1,6 +1,6 @@
 # Change-stripe recordings
 
-Change stripes written by the Java's own code: `Stripes.java` copies `State.add`, `State.parse`, `State.encode` and `stripeOf` verbatim from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/metadata/ChangeStripes.java` at `3920dc36`, since running `ChangeStripes` itself needs the whole shell build. `crates/format/tests/change_stripes.rs` replays the same bumps in Rust and checks the bytes match.
+Change stripes written by the Java's own code: `Stripes.java` copies `State.add`, `State.parse`, `State.encode` and `stripeOf` verbatim from huyz0/OpenSearch `serverless/shell/src/main/java/org/opensearch/serverless/metadata/ChangeStripes.java` at `3920dc36`, since running `ChangeStripes` itself needs the whole shell build. `crates/format/tests/it/change_stripes.rs` replays the same bumps in Rust and checks the bytes match.
 
 ```bash
 java fixtures/change-stripes/Stripes.java fixtures/change-stripes

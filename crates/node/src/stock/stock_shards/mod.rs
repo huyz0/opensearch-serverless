@@ -3,6 +3,7 @@
 
 mod peers;
 mod primary_group;
+mod primary_source;
 mod primary_writes;
 mod recovery;
 mod replica_permit;
@@ -65,13 +66,15 @@ pub(crate) fn over(
 /// Adds the actions a stock replica held here takes from its primary: the
 /// recovery's target actions and the replica phases of syncs, writes,
 /// refreshes, flushes and resyncs, the bulk's in place of the shard
-/// actions' refusal, so after them. A member holding no stock shards adds
-/// none.
+/// actions' refusal, so after them; and the recovery a stock primary held
+/// here is the source of, which the data plane then leaves in place. A
+/// member holding no stock shards adds none.
 pub(crate) fn add_handlers(handlers: &mut Handlers, stock: Option<&Arc<StockShards>>) {
     if let Some(stock) = stock {
         target_actions::add(handlers, stock);
         replica_syncs::add(handlers, stock);
         replica_writes::add(handlers, stock);
+        primary_source::add(handlers, stock);
     }
 }
 
@@ -93,6 +96,8 @@ pub(crate) fn add_with_shard_actions(
     add_handlers(handlers, stock);
 }
 
+#[cfg(test)]
+mod primary_source_tests;
 #[cfg(test)]
 mod primary_writes_tests;
 #[cfg(test)]

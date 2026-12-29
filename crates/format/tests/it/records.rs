@@ -1,7 +1,7 @@
 //! Name records written byte for byte as the Java shell writes them
 //! (docs/specs/descriptor-store/SPEC.md, AC-1 to AC-4).
 
-mod common;
+use crate::common;
 
 use std::borrow::Cow;
 

@@ -166,7 +166,7 @@ fn a_block_verify_with_bytes_past_its_end_or_naming_no_shard_is_refused_unread()
 
 #[test]
 fn a_block_verify_runs_on_the_close_lane() {
-    let lanes = super::super::lanes();
+    let lanes = super::super::lanes(true);
     let serving: Vec<_> = lanes
         .iter()
         .filter(|lane| lane.actions.iter().any(|a| a == BLOCK_SHARD))

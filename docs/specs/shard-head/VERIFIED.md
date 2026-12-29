@@ -1,7 +1,7 @@
 # Verified: shard head
 
-- AC-1: `every_case_reads_and_writes_as_the_javas` in crates/format/tests/shard_heads.rs
-- AC-2: `truncated_and_corrupt_heads_are_refused` in crates/format/tests/shard_heads.rs
+- AC-1: `every_case_reads_and_writes_as_the_javas` in crates/format/tests/it/shard_heads.rs
+- AC-2: `truncated_and_corrupt_heads_are_refused` in crates/format/tests/it/shard_heads.rs
 - AC-3: `a_read_is_one_get_and_an_absent_head_is_none` in crates/cluster/tests/it/leases/heads.rs
 - AC-4: `an_absent_head_is_created_at_term_one_with_one_create` in crates/cluster/tests/it/leases/heads.rs
 - AC-5: `a_live_owner_keeps_the_shard_and_nothing_is_written` in crates/cluster/tests/it/leases/heads.rs

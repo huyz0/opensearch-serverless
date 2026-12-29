@@ -5,7 +5,7 @@
 // ARITH: offsets here are fixture lengths and small constants; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
 
-mod common;
+use crate::common;
 
 use common::*;
 use oss_format::{

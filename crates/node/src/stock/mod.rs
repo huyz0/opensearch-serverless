@@ -203,7 +203,7 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;
-    server_config.lanes = shard_actions::lanes();
+    server_config.lanes = shard_actions::lanes(stock.is_some());
     repo_verify::wire(
         (&mut handlers, &mut server_config.lanes),
         config,

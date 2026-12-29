@@ -1,5 +1,5 @@
 //! The fast path against the complete path on log-shaped documents: building each document's
-//! Lucene fields. Release only (`cargo test --release -p oss-doc --test fast_bench -- --ignored
+//! Lucene fields. Release only (`cargo test --release -p oss-doc --test it fast_bench:: -- --ignored
 //! --nocapture`); numbers on an emulator-free in-memory directory are provisional.
 
 // ARITH: test sizes are small; an overflow panics the test, which fails it as it should.

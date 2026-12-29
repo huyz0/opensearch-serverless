@@ -2,6 +2,7 @@
 //! workers that carry the cluster manager's publications.
 
 use oss_stock_wire::bulk::actions::{BULK_SHARD, BULK_SHARD_PRIMARY, BULK_SHARD_REPLICA};
+use oss_stock_wire::recovery::actions::START_RECOVERY;
 use oss_transport::server::Lane;
 
 use super::{broadcast, close};
@@ -113,13 +114,40 @@ pub(crate) fn replica_lane() -> Lane {
     }
 }
 
+/// The recovery source lane's threads: a stock primary held here answers
+/// a replica's `start_recovery` once the copy is recovered, holding its
+/// thread for the whole copy; the manager starts at most
+/// `cluster.routing.allocation.node_concurrent_outgoing_recoveries` (2)
+/// from one node at once by default.
+pub(crate) const RECOVERY_SOURCE_WORKERS: usize = 8;
+
+/// The recovery source lane's starts waiting, at most.
+const RECOVERY_SOURCE_QUEUE: usize = 1_024;
+
+/// The lane a stock primary's recoveries of its replicas run on, apart
+/// from the shared workers and the write lanes their copies' writes use.
+pub(crate) fn recovery_source_lane() -> Lane {
+    Lane {
+        // ALLOC: one action name, once a member.
+        actions: vec![START_RECOVERY.to_owned()],
+        workers: RECOVERY_SOURCE_WORKERS,
+        queue: RECOVERY_SOURCE_QUEUE,
+        header: None,
+    }
+}
+
 /// The lanes the shard actions run on: the write, broadcast, close and
-/// replica lanes.
-pub(crate) fn lanes() -> Vec<Lane> {
-    vec![
+/// replica lanes, and on a member holding stock shards the recovery source
+/// lane.
+pub(crate) fn lanes(stock: bool) -> Vec<Lane> {
+    let mut lanes = vec![
         write_lane(WRITE_WORKERS, WRITE_QUEUE),
         broadcast_lane(WRITE_QUEUE),
         close_lane(WRITE_QUEUE),
         replica_lane(),
-    ]
+    ];
+    if stock {
+        lanes.push(recovery_source_lane());
+    }
+    lanes
 }

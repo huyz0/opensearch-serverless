@@ -35,6 +35,8 @@ mod open;
 mod peer;
 mod pool;
 mod socket;
+#[cfg(test)]
+mod socket_tests;
 mod tap;
 mod traced;
 
@@ -52,9 +54,10 @@ pub enum CallError {
     /// No answer before the deadline after the request may have been sent:
     /// the peer may have acted on it.
     Timeout,
-    /// The connect or its handshakes timed out, or the host or network is
-    /// unreachable, before any byte of the request was sent: the peer cannot
-    /// have acted on it, so the call is safe to retry elsewhere.
+    /// The connect or its handshakes timed out, the host or network is
+    /// unreachable, or the peer had closed the pooled socket, before any
+    /// byte of the request was sent: the peer cannot have acted on it, so
+    /// the call is safe to retry elsewhere.
     Unreached,
     /// The socket was reset or closed during the call, or its bytes were not
     /// the wire.
@@ -144,6 +147,18 @@ impl Connection {
     fn close(&self) {
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = writer.shutdown();
+    }
+
+    /// Whether the socket is no use for a new request: marked dead, or the
+    /// peer closed it (an idle close, or its process stopped) before its
+    /// reader saw the end. Marks it dead, so the pool hands it out no more.
+    fn closed_by_peer(&self) -> bool {
+        let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let closed = self.dead.load(Ordering::Acquire) || writer.peer_closed();
+        if closed {
+            self.dead.store(true, Ordering::Release);
+        }
+        closed
     }
 
     fn fail_all(&self, kind: io::ErrorKind) {
@@ -236,7 +251,13 @@ impl Client {
     where
         F: FnOnce(&mut Output<'_>) -> Result<(), WireError>,
     {
-        let connection = self.connection(peer, (call.deadline, give_up), quick)?;
+        let mut connection = self.connection(peer, (call.deadline, give_up), quick)?;
+        if connection.closed_by_peer() {
+            // Another socket, opened afresh if none is left: a peer that only
+            // closed an idle socket answers on it; a stopped one ends this
+            // call as refused or unreached, with nothing sent.
+            connection = self.connection(peer, (call.deadline, give_up), quick)?;
+        }
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         // ALLOC: the call's headers and up to three more, a handful.
         let mut request_headers = call.headers.to_vec();

@@ -7,14 +7,14 @@ javac -cp jackson-core-3.2.3.jar:jackson-dataformat-smile-3.2.3.jar GenSmile.jav
 java  -cp jackson-core-3.2.3.jar:jackson-dataformat-smile-3.2.3.jar:. GenSmile fixtures/snapshots/stock-smile
 ```
 
-The cases cover every value type, long and unicode strings, binary of every tail length, shared names and strings (including past 31 and past 1,024 entries, where the table restarts) and long names. Test: `crates/format/tests/smile_fixtures.rs`. They are not documents a stock OpenSearch node wrote; a recorded stock snapshot joins them when the repository reader lands.
+The cases cover every value type, long and unicode strings, binary of every tail length, shared names and strings (including past 31 and past 1,024 entries, where the table restarts) and long names. Test: `crates/format/tests/it/smile_fixtures.rs`. They are not documents a stock OpenSearch node wrote; a recorded stock snapshot joins them when the repository reader lands.
 
 ## The encoder's output, read by Jackson
 
 `CheckSmileWrite.java` reads what the Rust encoder wrote (`smile_from_json`) with Jackson's `SmileFactory` and compares the tree with the case's `.json`:
 
 ```
-OSS_WRITE_SMILE=/tmp/smw cargo test -p oss-format --test smile_write every_recorded
+OSS_WRITE_SMILE=/tmp/smw cargo test -p oss-format --test it smile_write:: every_recorded
 javac -proc:none -cp "$CP" -d /tmp/csw CheckSmileWrite.java
 java -cp "$CP:/tmp/csw" CheckSmileWrite /tmp/smw fixtures/snapshots/stock-smile
 ```

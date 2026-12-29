@@ -34,6 +34,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # The instrumented coverage build and a mutants lane's test build fill
+      # the runner's disk with its preinstalled toolchains in place ("No space
+      # left on device" ended coverage and six of eight lanes from 21 Dec).
+      # None of these is used here: drop them before the build.
+      - name: reclaim unused preinstalled toolchains
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          df -h "$GITHUB_WORKSPACE"
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -120,6 +130,16 @@ jobs:
     timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
+      # The instrumented coverage build and a mutants lane's test build fill
+      # the runner's disk with its preinstalled toolchains in place ("No space
+      # left on device" ended coverage and six of eight lanes from 21 Dec).
+      # None of these is used here: drop them before the build.
+      - name: reclaim unused preinstalled toolchains
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          df -h "$GITHUB_WORKSPACE"
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -155,6 +175,7 @@ jobs:
       - name: how far the slice got
         if: always()
         run: |
+          df -h "$GITHUB_WORKSPACE"
           python3 - <<'PY'
           import json
           o = json.load(open("mutants.out/outcomes.json"))

@@ -10,7 +10,7 @@ use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::routing::shard::state;
 use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::seqno::{
-    CopyState, ReplicationTracker, ShardCopy, ShardRoutingTable, TrackerSettings,
+    CopyState, InSync, ReplicationTracker, ShardCopy, ShardRoutingTable, TrackerSettings,
 };
 use oss_stock_wire::shard::ShardId;
 
@@ -30,6 +30,8 @@ pub(crate) struct Group {
     routing: ShardRoutingTable,
     /// The version of the last applied state looked at.
     followed: i64,
+    /// The copies a recovery from this primary is running for.
+    sources: BTreeSet<String>,
 }
 
 /// The milliseconds since the epoch, for the tracker's leases.
@@ -120,6 +122,7 @@ impl Group {
             ),
             routing: ShardRoutingTable::default(),
             followed: i64::MIN,
+            sources: BTreeSet::new(),
         };
         group.follow(state, shard);
         if group.tracker.checkpoint_state(own).is_none() {
@@ -231,5 +234,72 @@ impl Group {
             .unassigned
             .saturating_add(assigned_others.saturating_sub(targets.len()));
         (targets, skipped)
+    }
+
+    /// Whether `allocation_id` is a copy recovering into this group on
+    /// `node`: initializing there in the routing last taken, and known to
+    /// the tracker.
+    pub(super) fn recovering(&self, allocation_id: &str, node: &str) -> bool {
+        self.routing.copies.iter().any(|c| {
+            c.allocation_id == allocation_id
+                && c.node_id == node
+                && c.state == CopyState::Initializing
+        }) && self.tracker.checkpoint_state(allocation_id).is_some()
+    }
+
+    /// Registers a recovery from this primary to `allocation_id`; `false`
+    /// when one runs for it already.
+    pub(super) fn begin_source(&mut self, allocation_id: &str) -> bool {
+        // ALLOC: the copy's id, once a recovery.
+        self.sources.insert(allocation_id.to_owned())
+    }
+
+    /// The recovery to `allocation_id` ended.
+    pub(super) fn end_source(&mut self, allocation_id: &str) {
+        self.sources.remove(allocation_id);
+    }
+
+    /// Starts sending writes to the recovering copy `allocation_id`.
+    ///
+    /// # Errors
+    ///
+    /// The tracker no longer knowing the copy.
+    pub(super) fn initiate_tracking(&mut self, allocation_id: &str) -> Result<(), String> {
+        self.tracker
+            .initiate_tracking(allocation_id)
+            // ALLOC: one message a refused recovery.
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// Marks the recovered copy `allocation_id`, at `local_checkpoint`, in
+    /// sync: `true` once it is, `false` while it catches up with the global
+    /// checkpoint.
+    ///
+    /// # Errors
+    ///
+    /// The tracker no longer knowing the copy, or refusing.
+    pub(super) fn mark_in_sync(
+        &mut self,
+        allocation_id: &str,
+        local_checkpoint: i64,
+    ) -> Result<bool, String> {
+        self.tracker
+            .mark_allocation_id_as_in_sync(allocation_id, local_checkpoint)
+            .map(|done| done == InSync::Done)
+            // ALLOC: one message a refused recovery.
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// Whether `allocation_id` is in sync; `None` once the tracker dropped
+    /// it.
+    pub(super) fn in_sync(&self, allocation_id: &str) -> Option<bool> {
+        self.tracker
+            .checkpoint_state(allocation_id)
+            .map(|c| c.in_sync)
+    }
+
+    /// Stops waiting for `allocation_id` to turn in sync.
+    pub(super) fn cancel_in_sync(&mut self, allocation_id: &str) {
+        self.tracker.cancel_in_sync(allocation_id);
     }
 }

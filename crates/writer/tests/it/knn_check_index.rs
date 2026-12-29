@@ -16,7 +16,7 @@ use serde_json::Value;
 /// k-NN plugin on the class path) to read:
 ///
 /// ```text
-/// KNN_SEGMENT_DIR=/tmp/knn cargo test -p oss-writer --test knn_check_index -- --ignored
+/// KNN_SEGMENT_DIR=/tmp/knn cargo test -p oss-writer --test it knn_check_index:: -- --ignored
 /// java -cp <lucene-core and the plugin's jars> org.apache.lucene.index.CheckIndex /tmp/knn/knn-cosine
 /// java -cp <the same, and fixtures/segments> SegmentDump /tmp/knn/knn-cosine
 /// ```

@@ -7,7 +7,7 @@ import tools.jackson.dataformat.smile.*;
 
 /**
  * Reads each `<name>.rust.smile` the Rust encoder wrote (OSS_WRITE_SMILE=dir
- * cargo test -p oss-format --test smile_write) with Jackson's SmileFactory
+ * cargo test -p oss-format --test it smile_write::) with Jackson's SmileFactory
  * and compares the tree it reads with `<name>.json`, both printed as compact
  * JSON. Prints one line a case and exits non-zero on a difference.
  */

@@ -151,7 +151,7 @@ impl WriterRole {
                     job.index.name, job.shard
                 )
             })?;
-        match self.copy_and_converge(job, sink, &slot, (&log_key, term)) {
+        match self.copy_and_converge(job, sink, &slot, (&log_key, pin, term)) {
             Ok((through, end, copied, tail, rounds)) => Ok(Converged {
                 _migrating: migrating,
                 slot,
@@ -193,7 +193,7 @@ impl WriterRole {
             job,
             sink,
             (&converged.slot, converged.term),
-            &converged.log_key,
+            (&converged.log_key, converged.pin),
             (converged.end, converged.through),
         )?;
         converged.end = end;
@@ -207,7 +207,7 @@ impl WriterRole {
         job: &ShardJob<'_>,
         sink: &mut dyn Sink,
         slot: &Arc<Mutex<ShardSlot>>,
-        (log_key, term): (&ShardKey, i64),
+        (log_key, pin, term): (&ShardKey, PinId, i64),
     ) -> Result<(i64, Option<Position>, u64, u64, u64), String> {
         // The commit is taken after the pin, under the slot's lock: every
         // record above its sequence numbers landed after the pin.
@@ -258,8 +258,13 @@ impl WriterRole {
         let mut tail = 0u64;
         let mut rounds = 0u64;
         loop {
-            let (next, n) =
-                self.tail_round(job, batch.sink, (slot, term), log_key, (end, through))?;
+            let (next, n) = self.tail_round(
+                job,
+                batch.sink,
+                (slot, term),
+                (log_key, pin),
+                (end, through),
+            )?;
             end = next;
             tail = tail.saturating_add(n);
             rounds = rounds.saturating_add(1);
@@ -281,20 +286,25 @@ impl WriterRole {
     /// moved), under a standing lease. A shard let go here, or a lease
     /// run out, stops the run now rather than reading a log that may no
     /// longer get the shard's writes. A slot opened again is a new slot,
-    /// so the one the copy began with reads as released.
+    /// so the one the copy began with reads as released. Once the round's
+    /// writes landed in the target, the pin advances past what it read:
+    /// those records are let go of, and the pin's bounds count again, so
+    /// they bound the gap between two rounds (the copy being the first). A
+    /// round that fails does not advance, and the next one reads its
+    /// records again.
     fn tail_round(
         &self,
         job: &ShardJob<'_>,
         sink: &mut dyn Sink,
         (slot, term): (&Arc<Mutex<ShardSlot>>, i64),
-        log_key: &ShardKey,
+        (log_key, pin): (&ShardKey, PinId),
         (after, through): (Option<Position>, i64),
     ) -> Result<(Option<Position>, u64), String> {
         self.still_mine(job, &lock(slot), term)?;
         let held = self
             .committer
             .s3()
-            .held_runs(log_key)
+            .pinned_runs(log_key, pin)
             .map_err(|lapsed| lapse_reason(job, lapsed))?;
         let own = self.committer.s3().own_reader(job.node);
         let mut batch = Batch {
@@ -325,7 +335,12 @@ impl WriterRole {
         })
         .map_err(|e| e.to_string())?;
         batch.flush()?;
-        Ok((end.or(after), n))
+        let end = end.or(after);
+        self.committer
+            .s3()
+            .advance_pin(log_key, pin, end)
+            .map_err(|lapsed| lapse_reason(job, lapsed))?;
+        Ok((end, n))
     }
 }
 
@@ -442,19 +457,19 @@ fn lapse_reason(job: &ShardJob<'_>, lapsed: PinLapsed) -> String {
     // ALLOC: error path; one message.
     match lapsed {
         PinLapsed::Time(ttl) => format!(
-            "[{index}][{shard}]: the pin on its log records passed its time, [{}] ({} ms), \
-             so records it kept may be gone; raise the setting, or copy in less time \
-             (fewer documents a shard, or no long wait for a signal)",
+            "[{index}][{shard}]: the pin on its log records passed its time between two \
+             reads of its tail (the copy being the first), [{}] ({} ms), so records it kept \
+             may be gone; raise the setting, or copy in less time (fewer documents a shard)",
             super::settings::PIN_MILLIS.key(),
             ttl.as_millis()
         ),
         PinLapsed::Blobs(max) => format!(
-            "[{index}][{shard}]: the pin on its log records passed its blob bound, [{}] ({max}), \
-             so records it kept may be gone; raise the setting, or migrate while the node \
-             takes fewer writes",
+            "[{index}][{shard}]: the pin on its log records passed its blob bound between \
+             two reads of its tail (the copy being the first), [{}] ({max}), so records it \
+             kept may be gone; raise the setting, or migrate while the node takes fewer writes",
             super::settings::MAX_PINNED_BLOBS.key()
         ),
-        PinLapsed::Unpinned => format!("[{index}][{shard}]: {lapsed}"),
+        PinLapsed::Unpinned | PinLapsed::Replaced => format!("[{index}][{shard}]: {lapsed}"),
     }
 }
 

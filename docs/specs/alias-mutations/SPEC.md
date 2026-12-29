@@ -52,7 +52,7 @@ A writer that finds a reservation whose deadline is not after now aborts it befo
 
 ## Test plan
 
-`crates/meta/tests/it/descriptors/alias_mutations.rs` over the three backends, with exact meter counts. Races, in `alias_races.rs`, are planted through a test store that runs another writer's step just before a chosen request. Format helpers are tested in `crates/format/tests/alias_records.rs`.
+`crates/meta/tests/it/descriptors/alias_mutations.rs` over the three backends, with exact meter counts. Races, in `alias_races.rs`, are planted through a test store that runs another writer's step just before a chosen request. Format helpers are tested in `crates/format/tests/it/alias_records.rs`.
 
 ## S3 request budget
 

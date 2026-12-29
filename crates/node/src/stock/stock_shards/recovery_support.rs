@@ -16,7 +16,7 @@ use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::routing::shard::state;
 use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::recovery::{RecoverySource, SourceLimits, TargetLease, TargetStart};
-use oss_stock_engine::translog::{MemDisk, Operation as LocalOp, TranslogDisk};
+use oss_stock_engine::translog::{MemDisk, TranslogDisk};
 use oss_stock_wire::bulk::ReplicaResponse;
 use oss_stock_wire::recovery::actions::{
     CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, PREPARE_TRANSLOG, TRANSLOG_OPS,
@@ -26,8 +26,8 @@ use oss_stock_wire::recovery::{
     PrepareForTranslogRequest, RecoveryHeader, StartRecoveryRequest, TranslogOperationsRequest,
     TranslogOperationsResponse,
 };
+use oss_stock_wire::replication::RetentionLeases;
 use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
-use oss_stock_wire::replication::{DeleteOp, IndexOp, NoOp, Operation, RetentionLeases};
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_testkit::TempDir;
 use oss_transport::client::CallError;
@@ -240,7 +240,11 @@ impl Primary {
                 header: header(),
                 recovery_id: id,
                 shard: shard_id.clone(),
-                operations: batch.operations.into_iter().map(wire).collect(),
+                operations: batch
+                    .operations
+                    .into_iter()
+                    .map(super::primary_source::wire)
+                    .collect(),
                 total_translog_ops: batch.total_operations,
                 max_seen_auto_id_timestamp: batch.max_seen_auto_id_timestamp,
                 max_seq_no_of_updates_or_deletes: batch.max_seq_no_of_updates_or_deletes,
@@ -300,32 +304,6 @@ impl StartCall for Primary {
             .unwrap()
             .push((request.clone(), seq_no_based));
         Ok(())
-    }
-}
-
-pub(super) fn wire(op: LocalOp) -> Operation {
-    match op {
-        LocalOp::Index(i) => Operation::Index(IndexOp {
-            id: i.id,
-            source: i.source,
-            routing: i.routing,
-            version: i.version,
-            auto_generated_id_timestamp: i.auto_generated_id_timestamp,
-            seq_no: i.seq_no,
-            primary_term: i.primary_term,
-        }),
-        LocalOp::Delete(d) => Operation::Delete(DeleteOp {
-            id: d.id,
-            version: d.version,
-            seq_no: d.seq_no,
-            primary_term: d.primary_term,
-            routing: d.routing,
-        }),
-        LocalOp::NoOp(n) => Operation::NoOp(NoOp {
-            seq_no: n.seq_no,
-            primary_term: n.primary_term,
-            reason: n.reason,
-        }),
     }
 }
 

@@ -65,7 +65,7 @@ use oss_transport::node::DiscoveryNode;
 use oss_transport::server::Handlers;
 
 pub(crate) use deleted::deleted;
-pub(crate) use engine::{Engine, Held, Later, Prepared};
+pub(crate) use engine::{Engine, Held, Later, Prepared, recovery_refused};
 #[cfg(test)]
 pub(crate) use engine::{NO_BUCKET, NoBucket};
 pub(crate) use plan::{Assigned, Ledger};
@@ -80,7 +80,8 @@ const RETRY: Duration = Duration::from_secs(1);
 
 /// Adds the gateway allocator's actions, answered for `local` serving the
 /// modes `placement` names, from the state `committed` holds and what
-/// `engine` writes, and the actions the data plane refuses by name.
+/// `engine` writes, and the actions the data plane refuses by name
+/// unless a handler answers them already.
 pub(crate) fn add_handlers(
     handlers: &mut Handlers,
     member: (&DiscoveryNode, &Placement),
@@ -88,10 +89,13 @@ pub(crate) fn add_handlers(
     engine: &Arc<dyn Engine>,
 ) {
     gateway::add(handlers, member, committed, engine);
-    handlers.insert(
-        engine::START_RECOVERY.to_owned(),
-        Arc::new(engine::RefuseRecovery),
-    );
+    // A member holding stock primaries answers it from them already.
+    if handlers.get(engine::START_RECOVERY).is_none() {
+        handlers.insert(
+            engine::START_RECOVERY.to_owned(),
+            Arc::new(engine::RefuseRecovery),
+        );
+    }
 }
 
 /// The running data plane; dropping it stops its reports, closes the

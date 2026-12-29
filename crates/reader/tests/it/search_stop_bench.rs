@@ -1,7 +1,7 @@
 //! What checking a search's limits inside a shard costs, and how soon a cancel
 //! ends the shards: docs/specs/search-limits-in-shard.
 //!
-//! `cargo test -p oss-reader --release --test search_stop_bench -- --ignored --nocapture`
+//! `cargo test -p oss-reader --release --test it search_stop_bench:: -- --ignored --nocapture`
 //! prints the timings (provisional: in-process emulator, one machine). The
 //! fast test checks only that the shard counts every document with no limit.
 

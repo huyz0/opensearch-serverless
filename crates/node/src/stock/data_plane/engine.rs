@@ -340,11 +340,15 @@ pub(crate) struct RefuseRecovery;
 
 impl Handler for RefuseRecovery {
     fn handle(&self, _: &Request<'_>, _: &mut Output<'_>) -> Result<(), RemoteException> {
-        Err(refuse::illegal_state(
-            "peer recovery from a Rust node is refused: a hybrid or ebs shard copy opens from \
-             the object store, never from a peer, and a stock primary held here gives no copy \
-             to a peer yet"
-                .to_owned(),
-        ))
+        Err(recovery_refused())
     }
+}
+
+/// Why a peer recovery from a hybrid or ebs copy held here is refused.
+pub(crate) fn recovery_refused() -> RemoteException {
+    refuse::illegal_state(
+        "peer recovery from a Rust node is refused: a hybrid or ebs shard copy opens from \
+         the object store, never from a peer"
+            .to_owned(),
+    )
 }

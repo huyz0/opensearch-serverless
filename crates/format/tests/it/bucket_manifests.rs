@@ -1,6 +1,6 @@
 //! docs/specs/bucket-manifest-reader/SPEC.md, AC-1 to AC-5 and AC-7.
 
-mod bucket_support;
+use crate::bucket_support;
 
 use bucket_support::{
     DEFLATE, File, LZ4, Len, Loc, Member, NONE, ZSTD, compact, json, sample_commit,

@@ -25,10 +25,11 @@ impl NodeLogCommitter {
                 up_to.ordinal.saturating_add(1)
             };
             let kept = trim_below(runs, below);
-            if pinned {
+            if let Some(read) = pinned {
                 // Published, but pinned: kept readable, and the trim point
-                // stays below it, until the pin goes.
-                let dropped = super::pin::kept_below(runs, below);
+                // stays below it, until the pin goes, but for what its
+                // holder read already.
+                let dropped = super::pin::unread(super::pin::kept_below(runs, below), *epoch, read);
                 if !dropped.is_empty() {
                     // ALLOC: one entry a pinned shard, its runs a handful.
                     state

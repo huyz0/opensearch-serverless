@@ -160,8 +160,17 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
         nodes[1].copy_rates()
     );
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
-    let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
-    assert!((200..300).contains(&put.status), "{}", put.text());
+    // Refused (503, too few holders) while this node does not see enough
+    // others live yet: asked again until it is taken.
+    let mut put = String::new();
+    assert!(
+        until(30, || {
+            let r = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
+            put = r.text();
+            (200..300).contains(&r.status)
+        }),
+        "{put}"
+    );
     // Published only once the other node keeps a copy; asked again until
     // the writer's view of the fleet names it.
     let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;

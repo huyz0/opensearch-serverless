@@ -1,7 +1,7 @@
 //! Alias records read and written as the Java's `AliasRecord` reads and
 //! writes them (docs/specs/alias-records/SPEC.md, AC-1 and AC-2).
 
-mod common;
+use crate::common;
 
 use std::borrow::Cow;
 

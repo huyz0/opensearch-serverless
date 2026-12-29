@@ -16,7 +16,7 @@ import org.opensearch.index.snapshots.blobstore.BlobStoreIndexShardSnapshots;
 
 /**
  * Reads what the Rust writers left (OSS_WRITE_STOCK=dir cargo test -p
- * oss-format --test stock_envelope_write --test stock_repository_data_write):
+ * oss-format --test it stock_envelope_write::, then the same for stock_repository_data_write::):
  * each `<codec>.dat` through Lucene's CodecUtil (header at version 1, then
  * checksumEntireFile and retrieveChecksum), and each `index-N` through the
  * server's RepositoryData.snapshotsFromXContent. One line each; non-zero exit

@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! KNN_DOCS=100000 KNN_DIM=128 KNN_SEGMENT=10000 \
-//!   cargo test -p oss-reader --release --test knn_requests -- --ignored --nocapture
+//!   cargo test -p oss-reader --release --test it knn_requests:: -- --ignored --nocapture
 //! ```
 
 // ARITH: measurement code over small counts.

@@ -377,15 +377,19 @@ fn marking_in_sync_is_refused_off_a_primary_or_for_the_wrong_copy() {
     let mut t = primary(&["a"], &["i"]);
     t.update_local_checkpoint("p", 5);
     t.update_local_checkpoint("a", 5);
-    // Untracked, then already in sync.
+    // Untracked.
     assert!(matches!(
         t.mark_allocation_id_as_in_sync("i", 9),
         Err(TrackerError::Refused(_))
     ));
-    assert!(matches!(
-        t.mark_allocation_id_as_in_sync("a", 9),
-        Err(TrackerError::Refused(_))
-    ));
+    // In sync already, from a recovery that failed after marking it: marked
+    // again, as Java's `markAllocationIdAsInSync` allows, at the newer
+    // checkpoint.
+    assert_eq!(
+        t.mark_allocation_id_as_in_sync("a", 9).unwrap(),
+        InSync::Done
+    );
+    assert_eq!(t.checkpoint_state("a").unwrap().local_checkpoint, 9);
     // Pending, then asked again.
     t.initiate_tracking("i").unwrap();
     assert_eq!(
