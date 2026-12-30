@@ -13,18 +13,24 @@
 //! The store listing is the last commit's files
 //! (`TransportNodesListShardStoreMetadata`), read under the copy's lock
 //! when it is held, so no commit moves under it; a commit that does not
-//! read lists nothing, as Java's.
+//! read lists nothing, as Java's. A copy held here lists its peer-recovery
+//! retention leases with it, which the allocator matches a replica's
+//! node against to choose a no-op recovery
+//! (`TransportNodesListShardStoreMetadataHelper`); a copy only on disk
+//! lists none, as Java's.
 
 use std::path::Path;
 
 use lucene_store::FsDirectory;
 use oss_stock_engine::recovery::metadata::last_commit_metadata;
+use oss_stock_engine::seqno::PEER_RECOVERY_RETENTION_LEASE_SOURCE;
 use oss_stock_wire::exception::WireException;
 use oss_stock_wire::gateway::{GatewayStartedShard, StoreFilesMetadata};
 use oss_stock_wire::shard::ShardId;
 
 use super::super::data_plane::OnDisk;
 use super::super::shard_actions::refuse;
+use super::lease_state;
 use super::shard_state::{self, ShardState};
 use super::shards::{StockShards, lock};
 use super::slot::paths;
@@ -108,12 +114,27 @@ impl OnDisk for StockShards {
         let held = slot.as_ref().map(|s| lock(s));
         let (index, _) = paths(&self.dir(shard));
         let snapshot = last_commit_metadata(&FsDirectory::open(&index)).ok()??;
-        drop(held);
+        // An open copy lists its peer-recovery leases: a primary's
+        // tracker's, a replica's synced ones; one not open lists none.
+        let leases = held
+            .map(|held| {
+                let set = held
+                    .group
+                    .as_ref()
+                    .map_or(held.leases.current(), |g| g.leases());
+                set.leases()
+                    .iter()
+                    .filter(|l| l.source() == PEER_RECOVERY_RETENTION_LEASE_SOURCE)
+                    .map(lease_state::to_wire)
+                    // ALLOC: one lease a copy of the shard, once a listing.
+                    .collect()
+            })
+            .unwrap_or_default();
         Some(StoreFilesMetadata {
             // ALLOC: the shard id, once a listing.
             shard: shard.clone(),
             snapshot,
-            leases: Vec::new(),
+            leases,
         })
     }
 }
