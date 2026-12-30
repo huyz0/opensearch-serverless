@@ -66,11 +66,18 @@ EXACT = {"v": {"type": "knn_vector", "dimension": 3},
          "b": {"type": "knn_vector", "dimension": 4, "data_type": "byte"},
          "h": {"type": "knn_vector", "dimension": 3, "data_type": "half_float"},
          "bits": {"type": "knn_vector", "dimension": 16, "data_type": "binary"}}
-# Whether the documents carry the fields only EXACT maps.
+# Whether the documents carry the fields only EXACT maps, or only FAISS.
 OTHER_TYPES = False
+FAISS_TYPES = False
 GRAPH = {"v": {"type": "knn_vector", "dimension": 3, "method": {"name": "hnsw", "engine": "lucene", "space_type": "l2"}}}
-# No method at `index.knn: true`: the k-NN default, faiss HNSW.
-FAISS = {"v": {"type": "knn_vector", "dimension": 3}}
+# No method at `index.knn: true`: the k-NN default, faiss HNSW; in cosine, and
+# an explicit faiss method in inner product with its own graph parameters.
+FAISS = {"v": {"type": "knn_vector", "dimension": 3},
+         "cv": {"type": "knn_vector", "dimension": 3, "space_type": "cosinesimil"},
+         "iv": {"type": "knn_vector", "dimension": 3, "method": {
+             "name": "hnsw", "engine": "faiss", "space_type": "innerproduct",
+             "parameters": {"m": 8, "ef_construction": 64, "ef_search": 50}}}}
+FAISS_FIELDS = ("v", "cv", "iv")
 
 
 def documents():
@@ -91,6 +98,9 @@ def documents():
             doc["b"] = [rng.randint(-128, 127) for _ in range(4)]
             doc["h"] = [round(rng.uniform(-1, 1), 3) for _ in range(3)]
             doc["bits"] = [rng.randint(-128, 127) for _ in range(2)]
+        if VECTORS and FAISS_TYPES:
+            doc["cv"] = [round(rng.uniform(-1, 1), 3) for _ in range(3)]
+            doc["iv"] = [round(rng.uniform(-1, 1), 3) for _ in range(3)]
         if not VECTORS:
             del doc["v"]
         yield str(i), doc
@@ -137,6 +147,18 @@ GRAPH_SEARCHES = {
                                              "filter": {"term": {"tag": "red"}}}}}, "size": 5, "_source": ["n"]},
     "knn script floored": EXACT_SEARCHES["knn script floored"],
 }
+FAISS_SEARCHES = {
+    **GRAPH_SEARCHES,
+    "knn cosine": {"query": {"knn": {"cv": {"vector": [0.1, -0.2, 0.3], "k": 10}}}, "size": 10, "_source": ["n"]},
+    "knn inner product": {"query": {"knn": {"iv": {"vector": [0.4, 0.2, -0.3], "k": 10}}}, "size": 10, "_source": ["n"]},
+    "knn inner product filtered": {"query": {"knn": {"iv": {"vector": [-0.5, 0.0, 0.5], "k": 5,
+                                                            "filter": {"term": {"tag": "red"}}}}},
+                                   "size": 5, "_source": ["n"]},
+}
+# Compared between the copies: stock 3.10.0's faiss cosine search found 9
+# of k=10 on this data, over its own files as over Rust's, where Rust finds
+# the same 9 and the true tenth; it is compared on Java over both files only.
+FAISS_COPY_SEARCHES = {k: v for k, v in FAISS_SEARCHES.items() if k != "knn cosine"}
 
 
 def case(index, primary, replica, extra, vectors=None):
@@ -153,10 +175,12 @@ def case(index, primary, replica, extra, vectors=None):
     mapping = {"properties": {**MAPPING["properties"], **(vectors or {})}}
     # Vector searches pinned to each copy, the Rust one taking them from a
     # Java coordinator (docs/specs/stock-vector-queries).
-    searched = EXACT_SEARCHES if vectors is EXACT else GRAPH_SEARCHES if vectors in (GRAPH, FAISS) else {}
+    searched = (EXACT_SEARCHES if vectors is EXACT else GRAPH_SEARCHES if vectors is GRAPH
+                else FAISS_COPY_SEARCHES if vectors is FAISS else {})
     rc.SEARCHES = {**SEARCHES, **searched}
-    global OTHER_TYPES
+    global OTHER_TYPES, FAISS_TYPES
     OTHER_TYPES = vectors is EXACT
+    FAISS_TYPES = vectors is FAISS
     rig.call("PUT", f"/{index}", {"settings": settings, "mappings": mapping})
     rig.wait(f"{index} primary on {primary}", lambda: rig.copies(index) == [(primary, True, "STARTED")])
     rc.load(index)
@@ -178,15 +202,33 @@ def native_files(index):
                   if f.suffix in (".faiss", ".faissc"))
 
 
+def graph_queries():
+    """The k-NN plugin's count, summed over the nodes that answer it, of
+    segment searches run through a native index: it counts only once the
+    segment's faiss file was found, never an exact fallback."""
+    stats = rig.call("GET", "/_plugins/_knn/stats/graph_query_requests")
+    return sum(n.get("graph_query_requests", 0) for n in stats["nodes"].values())
+
+
 def vectors_alike(java_written, rust_written, searches):
     """Java's answers over the copy Java wrote and over the copy it recovered
     from Rust's files: the vectors Rust wrote, as Java reads them."""
     bad = []
     pin = f"preference=_only_nodes:{rc.JAVA_NODE}"
+    native = 0
     for name, body in searches.items():
-        a, b = (rc.shape(rig.call("POST", f"/{i}/_search?{pin}", body)) for i in (java_written, rust_written))
+        a = rc.shape(rig.call("POST", f"/{java_written}/_search?{pin}", body))
+        before = graph_queries()
+        b = rc.shape(rig.call("POST", f"/{rust_written}/_search?{pin}", body))
+        native += graph_queries() > before
         if a["failed"] or not rc.close(a, b):
             bad.append(f"[{name}]: java-written {a} rust-written {b}")
+    # Over faiss fields, every unfiltered `knn` search of Rust's files runs
+    # natively; a filter this narrow is scored exactly, as on Java's files.
+    wanted = sum("knn" in body["query"] and not any("filter" in f for f in body["query"]["knn"].values())
+                 for body in searches.values()) if FAISS_TYPES else 0
+    if native < wanted:
+        bad.append(f"{wanted - native} knn searches of {rust_written} ran exact on Java, not through faiss")
     if bad:
         raise AssertionError("\n  ".join(bad))
     return f"{len(searches)} vector searches answer alike on Java over {java_written} and over {rust_written}, whose files Rust wrote"
@@ -232,9 +274,10 @@ def main():
                 print("PASS", case(index, primary, replica, extra, vectors), flush=True)
                 if vectors is FAISS:
                     files = native_files(index)
-                    # Java built its own segment's graph; the copy it
-                    # recovered holds Rust's Lucene graphs only.
-                    if bool(files) != (primary == rc.JAVA_NODE):
+                    # Whichever copy wrote the segment, Java's copy holds a
+                    # faiss index a field: its own, or the one Rust wrote.
+                    fields = sorted({f.rsplit(".", 1)[0].split("_", 3)[3] for f in files})
+                    if fields != sorted(FAISS_FIELDS):
                         raise AssertionError(f"{index}: Java's copy holds faiss files {files}")
                     print("PASS", index, "Java's copy holds faiss files", files, flush=True)
             except (RuntimeError, AssertionError) as e:
@@ -243,7 +286,7 @@ def main():
         if VECTORS:
             kinds = (("exact", {**EXACT_SEARCHES, **JAVA_EXACT_SEARCHES}), ("graph", GRAPH_SEARCHES))
             if args.faiss:
-                kinds = (("faiss", GRAPH_SEARCHES),)
+                kinds = (("faiss", FAISS_SEARCHES),)
             for kind, searches in kinds:
                 try:
                     print("PASS", vectors_alike(f"rig-schema-java-{kind}", f"rig-schema-rust-{kind}", searches), flush=True)

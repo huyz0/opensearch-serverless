@@ -7,7 +7,7 @@ use crate::mapping::{Mapping, MappingError};
 
 use super::builder::Builder;
 use super::encode::encode_id;
-use super::fields::MetaField;
+use super::meta_field::MetaField;
 use super::{FieldNumbers, Indexer, Meta};
 
 impl Indexer {

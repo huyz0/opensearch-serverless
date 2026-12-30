@@ -150,15 +150,15 @@ mod tests {
     #[test]
     fn each_operation_lowers_to_its_substring_kind() {
         let q = build("f", Op::Term, "a*b", false).expect("term");
-        assert_eq!(substring(&q).kind, SubstringKind::Exact);
-        assert_eq!(substring(&q).pattern, "a*b");
+        assert_eq!(substring(&q).kind(), SubstringKind::Exact);
+        assert_eq!(substring(&q).pattern(), "a*b");
         let q = build("f", Op::Prefix, "a?b", false).expect("prefix");
-        assert_eq!(substring(&q).kind, SubstringKind::Wildcard);
-        assert_eq!(substring(&q).pattern, "a?b*", "the value is not escaped");
+        assert_eq!(substring(&q).kind(), SubstringKind::Wildcard);
+        assert_eq!(substring(&q).pattern(), "a?b*", "the value is not escaped");
         let q = build("f", Op::Wildcard, "*x*", true).expect("wildcard");
-        assert!(substring(&q).case_insensitive);
+        assert!(substring(&q).matcher().matches(b"aXb", &mut Vec::new()));
         let q = build("f", Op::Regexp, "a.+b", false).expect("regexp");
-        assert_eq!(substring(&q).kind, SubstringKind::Regexp);
+        assert_eq!(substring(&q).kind(), SubstringKind::Regexp);
     }
 
     #[test]
@@ -176,7 +176,7 @@ mod tests {
             assert!(matches!(&*inner.inner, Clause::Exists(_)), "{op:?} {value}");
         }
         let q = build("f", Op::Term, "*", false).expect("term");
-        assert_eq!(substring(&q).kind, SubstringKind::Exact);
+        assert_eq!(substring(&q).kind(), SubstringKind::Exact);
     }
 
     #[test]

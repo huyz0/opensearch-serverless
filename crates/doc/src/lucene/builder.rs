@@ -21,8 +21,9 @@ use super::encode::{
     double_to_sortable_long, float_to_sortable_int, int_point, long_point, short_point,
 };
 use super::exact_kind::ExactKind;
-use super::fields::{MetaField, Spec};
+use super::fields::Spec;
 use super::invert::Inverted;
+use super::meta_field::MetaField;
 use super::numbers::FieldNumbers;
 use crate::document::FieldValue;
 use crate::mapping::MappingError;

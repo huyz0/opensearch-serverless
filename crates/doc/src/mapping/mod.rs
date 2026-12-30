@@ -27,6 +27,7 @@ mod intern;
 mod join;
 pub mod json;
 mod knn;
+pub(crate) use knn::KnnMethod;
 mod knn_admission;
 mod knn_binary;
 mod knn_encoder;
@@ -100,6 +101,8 @@ pub struct Mapping {
     meta: Option<Json>,
     /// The one field `context_aware_grouping` groups segments by.
     grouping: Option<root_options::Grouping>,
+    /// Whether vector fields write the stock k-NN plugin's files ([`Mapping::from_stock`]).
+    stock_vectors: bool,
 }
 
 impl Default for Mapping {
@@ -113,6 +116,7 @@ impl Default for Mapping {
             templates: Vec::new(),
             meta: None,
             grouping: None,
+            stock_vectors: false,
         }
     }
 }
@@ -349,6 +353,7 @@ impl Mapping {
             date_detection: update.date_detection.or(self.date_detection),
             numeric_detection: update.numeric_detection.or(self.numeric_detection),
             grouping: root_options::merge_grouping(&self.grouping, &update.grouping)?,
+            stock_vectors: self.stock_vectors,
             // A mapping that sets `_meta` replaces it, as `DocumentMapper.merge` does.
             meta: update.meta.clone().or_else(|| self.meta.clone()),
             // A mapping that lists templates replaces the list.

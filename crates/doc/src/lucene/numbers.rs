@@ -106,6 +106,9 @@ pub(super) fn configure_vector(
         Some(NativeVectorFormat::DiskHnsw) => {
             KnnVectorsFormat::hnsw_disk(spec.quantizer, spec.m, spec.beam_width)
         }
+        Some(NativeVectorFormat::StockFaiss { ef_search }) => {
+            KnnVectorsFormat::faiss_stock_hnsw(spec.m, spec.beam_width, ef_search)
+        }
         None => {
             numbers.vector_graph(name, spec.m, spec.beam_width);
             return Ok(());
@@ -170,9 +173,17 @@ pub(super) fn wildcard_attribute(info: FieldInfo, shift: u8) -> FieldInfo {
 
 impl Spec {
     /// The field `leaf` maps in `mapping`, whose index sets the block size of
-    /// a `wildcard` field.
+    /// a `wildcard` field, and whether a faiss field writes the stock k-NN
+    /// plugin's files.
     pub fn in_mapping(leaf: &Leaf, mapping: &crate::mapping::Mapping) -> Self {
         let mut spec = Self::of(leaf);
+        if mapping.writes_stock_vectors()
+            && let Some(v) = spec.vector.as_mut()
+            && v.native.is_none()
+            && let Some(ef_search) = super::stock_faiss::ef_search(leaf)
+        {
+            v.native = Some(NativeVectorFormat::StockFaiss { ef_search });
+        }
         if matches!(spec.shape, Shape::Wildcard { .. }) {
             spec.shape = Shape::Wildcard {
                 shift: mapping.limits().wildcard_block_shift,

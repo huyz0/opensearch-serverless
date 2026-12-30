@@ -13,8 +13,8 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn from_stock(text: Option<&str>, index_knn: bool) -> Result<Self, MappingError> {
-        match text {
-            None => Ok(Mapping::default()),
+        let mut mapping = match text {
+            None => Mapping::default(),
             Some(t) => Self::parse_inner(
                 t.as_bytes(),
                 ParseOptions {
@@ -25,8 +25,17 @@ impl Mapping {
                 true,
                 None,
                 Limits::default(),
-            ),
-        }
+            )?,
+        };
+        mapping.stock_vectors = true;
+        Ok(mapping)
+    }
+
+    /// Whether vector fields write the stock k-NN plugin's files: a faiss
+    /// HNSW field its `NativeEngines990KnnVectorsFormat` with a `.faiss` index
+    /// a segment, as [`Mapping::from_stock`] reads a stock index's mapping.
+    pub fn writes_stock_vectors(&self) -> bool {
+        self.stock_vectors
     }
 }
 
