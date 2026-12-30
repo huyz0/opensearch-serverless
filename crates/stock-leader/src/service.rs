@@ -176,6 +176,12 @@ impl<K: Hash + Eq + Clone, T> ManagerService<K, T> {
             .submit(key, priority, source, tasks, now_ms, timeout_ms)
     }
 
+    /// Whether `tasks` more tasks fit in the queue, so a submission of
+    /// them is not refused as full.
+    pub fn has_room(&self, tasks: usize) -> bool {
+        self.queue.has_room(tasks)
+    }
+
     /// Tasks whose time-out passed, failed `TimedOut`.
     pub fn expire(&mut self, now_ms: u64) -> Vec<(Queued<T>, TaskFailure)> {
         self.queue

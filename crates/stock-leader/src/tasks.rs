@@ -192,6 +192,12 @@ impl<K: Hash + Eq + Clone, T> TaskQueue<K, T> {
         self.queued
     }
 
+    /// Whether `tasks` more tasks fit under the limit, so
+    /// [`TaskQueue::submit`] would not refuse them as full.
+    pub fn has_room(&self, tasks: usize) -> bool {
+        self.queued.saturating_add(tasks) <= self.limit
+    }
+
     /// Whether no task waits.
     pub fn is_empty(&self) -> bool {
         self.queued == 0

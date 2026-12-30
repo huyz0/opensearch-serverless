@@ -13,6 +13,14 @@ mod intake;
 mod joins;
 /// The lag detector: applied versions, checks, the bound.
 mod lag;
+/// The leader loop: joins, publications, the hand-over of the role.
+mod leader;
+/// The leader's edges: room, failed writes, later terms, checks.
+mod leader_edges;
+/// A leader over a failing store, answered as Java nodes would.
+mod leader_sim;
+/// The leader and terms: missing votes, late answers, pre-votes, later joins.
+mod leader_terms;
 /// A publication round: forms, commit, completion, failures.
 mod publication;
 /// The voting configuration: the Java examples, voters, exclusions.
