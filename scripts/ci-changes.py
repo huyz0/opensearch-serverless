@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Decides what a change needs CI to run.
 
-  ci-changes.py FILE            changed paths, one per line
-  ci-changes.py --self-test     prove the classification on fixed examples
+  ci-changes.py FILE                       changed paths, one per line
+  ci-changes.py FILE --retest-after DELTA  only what FILE's change needs
+                                           again after DELTA's paths changed
+  ci-changes.py --self-test                prove the classification on fixed examples
 
 Prints `key=value` lines (append them to $GITHUB_OUTPUT):
   full=true|false     run everything: Cargo.lock, the root manifest, the
@@ -12,6 +14,14 @@ Prints `key=value` lines (append them to $GITHUB_OUTPUT):
                       depends on them, as `-p a -p b` (empty when full)
 
 Docs-only and script-only changes give rust=false: the tree checks still run.
+
+--retest-after is for a merge-queue run whose pull request already passed a
+code run on another `main`: DELTA lists what differs between the `main` that
+run was merged with and the queue's parent. A crate needs testing again only
+if both changes reach it (the intersection of the two affected sets): one
+only the pull request reaches has the closure that pull request run tested,
+and one only DELTA reaches has the closure the queue's parent was checked
+with.
 Any path this script does not recognise answers "run everything", because a
 wrong skip costs more than a wasted run.
 
@@ -47,7 +57,8 @@ def workspace():
     return by_dir, deps
 
 
-def classify(paths, by_dir, deps):
+def affected(paths, by_dir, deps):
+    """(full, the changed crates and every workspace crate depending on them)."""
     full, crates = False, set()
     for path in paths:
         if any(re.search(p, path) for p in FULL):
@@ -67,9 +78,30 @@ def classify(paths, by_dir, deps):
             if pkg not in affected and ds & affected:
                 affected.add(pkg)
                 grew = True
-    rust = full or bool(affected)
-    packages = "" if full else " ".join(f"-p {p}" for p in sorted(affected))
+    return full, affected
+
+
+def outputs(full, crates):
+    rust = full or bool(crates)
+    packages = "" if full else " ".join(f"-p {p}" for p in sorted(crates))
     return {"full": str(full).lower(), "rust": str(rust).lower(), "packages": packages}
+
+
+def classify(paths, by_dir, deps):
+    return outputs(*affected(paths, by_dir, deps))
+
+
+def retest(paths, delta, by_dir, deps):
+    """What `paths` needs again once `delta` changed under it: a full side
+    stands for every crate, so the other side's set is the answer."""
+    (full_a, a), (full_b, b) = affected(paths, by_dir, deps), affected(delta, by_dir, deps)
+    if full_a and full_b:
+        return outputs(True, set())
+    if full_a:
+        return outputs(False, b)
+    if full_b:
+        return outputs(False, a)
+    return outputs(False, a & b)
 
 
 def self_test():
@@ -87,17 +119,45 @@ def self_test():
     ]
     bad = [f"{paths} -> {got}, expected {want}" for paths, want in cases
            if (got := classify(paths, by_dir, deps)) != want]
-    print("\n".join(bad) if bad else f"ci-changes: self-test ok ({len(cases)} cases)")
+    none = {"full": "false", "rust": "false", "packages": ""}
+    retests = [
+        # Nothing moved under the pull request: nothing to test again.
+        (["crates/reader/src/lib.rs"], [], none),
+        # Both reach oss-node through different crates: only the shared dependents.
+        (["crates/reader/src/lib.rs"], ["crates/blob/src/lib.rs"],
+         {"full": "false", "rust": "true", "packages": "-p oss-node -p oss-reader"}),
+        # A docs-only delta reaches no crate.
+        (["crates/types/src/lib.rs"], ["docs/ci.md"], none),
+        # A full side stands for every crate: the other side decides.
+        (["Cargo.lock"], ["crates/reader/src/lib.rs"],
+         {"full": "false", "rust": "true", "packages": "-p oss-node -p oss-reader"}),
+        (["crates/reader/src/lib.rs"], [".github/workflows/ci.yml"],
+         {"full": "false", "rust": "true", "packages": "-p oss-node -p oss-reader"}),
+        (["Cargo.lock"], ["Cargo.lock"], {"full": "true", "rust": "true", "packages": ""}),
+    ]
+    bad += [f"{paths} after {delta} -> {got}, expected {want}" for paths, delta, want in retests
+            if (got := retest(paths, delta, by_dir, deps)) != want]
+    total = len(cases) + len(retests)
+    print("\n".join(bad) if bad else f"ci-changes: self-test ok ({total} cases)")
     return 1 if bad else 0
+
+
+def read_paths(name):
+    with open(name, encoding="utf-8") as f:
+        return [line.strip() for line in f if line.strip()]
 
 
 def main():
     if "--self-test" in sys.argv:
         return self_test()
-    with open(sys.argv[1], encoding="utf-8") as f:
-        paths = [line.strip() for line in f if line.strip()]
+    paths = read_paths(sys.argv[1])
     by_dir, deps = workspace()
-    for k, v in classify(paths, by_dir, deps).items():
+    if "--retest-after" in sys.argv:
+        delta = read_paths(sys.argv[sys.argv.index("--retest-after") + 1])
+        result = retest(paths, delta, by_dir, deps)
+    else:
+        result = classify(paths, by_dir, deps)
+    for k, v in result.items():
         print(f"{k}={v}")
     return 0
 
