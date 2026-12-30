@@ -410,11 +410,7 @@ mod tests {
         }
         assert!(failed() > before, "a 503 loses the batch, counted");
         // A port nobody listens on.
-        let closed = TcpListener::bind("127.0.0.1:0")
-            .expect("binds")
-            .local_addr()
-            .expect("addr")
-            .port();
+        let closed = oss_testkit::ports::spare_port();
         configure(Some(
             Endpoint::parse(&format!("http://127.0.0.1:{closed}")).expect("ok"),
         ));

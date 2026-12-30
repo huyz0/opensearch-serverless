@@ -150,11 +150,7 @@ fn three_again(root: &Path, ports: &[u16]) -> Vec<Node> {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 fn until(node: &Node, method: &str, path: &str, body: &str, want: u16) -> String {

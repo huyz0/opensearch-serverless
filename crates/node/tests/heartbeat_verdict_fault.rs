@@ -52,11 +52,7 @@ impl Drop for Proc {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 fn spawn(cluster: &Cluster, id: &str) -> Proc {

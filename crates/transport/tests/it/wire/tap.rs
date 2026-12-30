@@ -2,7 +2,6 @@
 //! request frame once written and its answer frame once read, with the
 //! peer's zone and the action, and the call's result is unchanged.
 
-use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,10 +87,7 @@ fn an_answered_call_tells_its_request_and_answer_frames_with_the_peers_zone() {
 #[test]
 fn a_call_failing_before_writing_tells_nothing_and_after_tells_its_request() {
     let (client, told) = tapped();
-    let address = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()));
     let closed = PeerId {
         address,
         ephemeral_id: None,

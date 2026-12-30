@@ -5,7 +5,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::HashMap;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -118,10 +118,7 @@ pub(super) fn request() -> BulkRequest<'static> {
 
 /// An address nothing listens on.
 fn closed() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let address = listener.local_addr().expect("address");
-    drop(listener);
-    address
+    SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()))
 }
 
 #[derive(Clone)]

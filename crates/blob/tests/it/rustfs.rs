@@ -9,7 +9,7 @@
 //! is created with one signed `PUT /bucket`, and the scenario then runs
 //! through `S3Store` alone.
 
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,11 +34,7 @@ impl Drop for RustFs {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 /// Creates the bucket with one signed request, as a provisioning step

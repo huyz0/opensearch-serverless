@@ -88,10 +88,7 @@ fn a_live_lease_of_the_same_id_at_another_address_is_a_duplicate() {
 #[test]
 fn a_restart_at_another_address_takes_over_when_the_old_port_refuses() {
     // A port nothing listens on: the process that held the id is gone.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let closed = std::net::SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()));
     let fleet = Fleet::new();
     let mut old = lease("n1");
     old.address = closed.to_string();
@@ -105,10 +102,7 @@ fn a_restart_at_another_address_takes_over_when_the_old_port_refuses() {
 
 #[test]
 fn a_restart_at_another_address_is_a_duplicate_when_the_takeover_probe_is_off() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let closed = std::net::SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()));
     let fleet = Fleet::new();
     let mut old = lease("n1");
     old.address = closed.to_string();

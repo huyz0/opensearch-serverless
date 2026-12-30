@@ -9,7 +9,7 @@
     reason = "a test steps small versions and terms"
 )]
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -55,11 +55,7 @@ fn budget() -> MemoryBudget {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 fn at(address: SocketAddr) -> TransportAddress {

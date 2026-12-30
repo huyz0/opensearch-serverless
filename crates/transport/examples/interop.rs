@@ -65,9 +65,7 @@ fn serve() {
     let mut handlers: Handlers = HashMap::new();
     handlers.insert("interop:echo".into(), Arc::new(Echo));
     handlers.insert("interop:fail".into(), Arc::new(Fail));
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().expect("address").port();
-    drop(listener);
+    let port = oss_testkit::ports::spare_port();
     let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let node = DiscoveryNode {
         name: "w1".into(),

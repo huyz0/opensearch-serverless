@@ -73,11 +73,7 @@ impl Drop for RustFs {
 /// Starts the RustFS binary `bin` and creates the bucket, as
 /// `crates/blob/tests/it/rustfs.rs` does; returns the process and the store.
 fn start_rustfs(bin: &std::ffi::OsStr) -> (RustFs, S3Store) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("port")
-        .local_addr()
-        .expect("addr")
-        .port();
+    let port = oss_testkit::ports::spare_port();
     let dir = std::env::temp_dir().join(format!("oss-knn-rustfs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("data dir");
     let host = format!("127.0.0.1:{port}");

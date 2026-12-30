@@ -241,11 +241,7 @@ fn a_failed_delivery_is_a_status_never_a_5xx_and_a_redirect_is_not_followed() {
     assert_eq!(moved.seen.lock().unwrap().len(), 1, "and not repeated");
 
     // nothing listening
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = oss_testkit::ports::spare_port();
     let s = rig(Some(deliverer(port)));
     let id = make(&s, hook(&format!("http://127.0.0.1:{port}/")));
     assert_eq!(

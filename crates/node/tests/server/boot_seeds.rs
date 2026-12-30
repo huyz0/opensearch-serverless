@@ -71,9 +71,7 @@ fn join(seeded: bool) -> (f64, usize) {
     }
     // One seed that answers, one with nothing listening, so a joiner that
     // picks the dead one first still finds the fleet.
-    let dead = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a free port");
+    let dead = std::net::SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()));
     let seeds = format!("{},{dead}", fleet[1].transport_addr());
     let joiner = boot(&root, "d4", seeded.then_some(seeds.as_str()));
     let gets = requests(&joiner, "get");
