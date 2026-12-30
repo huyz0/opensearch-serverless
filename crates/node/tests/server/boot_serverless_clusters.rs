@@ -113,12 +113,13 @@ fn create(node: &Node, method: &str, path: &str) -> (u16, String) {
     (r.status, r.text())
 }
 
-/// `path`'s answer once it is `want`, as the node reads the map it was given.
+/// `path`'s answer once it is `want`: the settings route applies the map it
+/// writes, so the first answer is the one wanted; a later poll is a margin.
 fn answered(node: &Node, method: &str, path: &str, want: u16) -> (u16, String) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let start = std::time::Instant::now();
     loop {
         let (status, text) = create(node, method, path);
-        if status == want || std::time::Instant::now() > deadline {
+        if status == want || start.elapsed() > std::time::Duration::from_secs(30) {
             return (status, text);
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -167,11 +168,12 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     );
     assert_eq!(status, 200, "{text}");
     let (status, text) = answered(&node, "PUT", "/initech_x", 503);
-    assert!(text.contains("gained"), "{status} {text}");
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("gained"), "{text}");
     // A gained time never moves.
     let (status, text) = put(
         &node,
-        r#""serverless.clusters.slots":"4;_;0-12000=a@1000;12001-16383=b""#,
+        r#""serverless.clusters.slots":"4;_;0-8000=a;8001-12000=a@1000;12001-16383=b""#,
     );
     assert_eq!(status, 400, "{text}");
     assert!(text.contains("keeps its gained time"), "{text}");

@@ -7,7 +7,7 @@
 //! derived target, whatever path named the name.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use oss_format::{SELF_KEY, SLOTS_KEY, SlotGate, SlotMap};
@@ -44,27 +44,33 @@ const LOCAL_PREFIXES: [&str; 5] = [".plugins-", ".opendistro", ".opensearch", ".
 enum Held {
     /// No map: one cluster, every name is its own.
     None,
-    /// A map and this cluster's id, with the values they were read from.
-    Map {
-        map: SlotMap,
-        this: String,
-        text: (String, String),
-    },
+    /// A map and this cluster's id.
+    Map { map: SlotMap, this: String },
     /// A map is set but does not read with this cluster's id.
     Unread(String),
+}
+
+/// What a node read, with the values (slots, self) it was read from.
+#[derive(Debug)]
+struct Seen {
+    held: Held,
+    text: (String, String),
 }
 
 /// The slot map and pause a node follows, set from each register read.
 #[derive(Debug)]
 pub(crate) struct LiveClusters {
-    held: RwLock<Arc<Held>>,
+    seen: RwLock<Arc<Seen>>,
     pause_ms: AtomicU64,
 }
 
 impl Default for LiveClusters {
     fn default() -> Self {
         Self {
-            held: RwLock::new(Arc::new(Held::None)),
+            seen: RwLock::new(Arc::new(Seen {
+                held: Held::None,
+                text: (String::new(), String::new()),
+            })),
             pause_ms: AtomicU64::new(pause_ms(GAIN_PAUSE.default())),
         }
     }
@@ -82,10 +88,8 @@ impl LiveClusters {
         }
         let slots = held.value(SLOTS_KEY).unwrap_or_default();
         let this = held.value(SELF_KEY).unwrap_or_default();
-        if let Held::Map { text, .. } = &*self.current()
-            && text.0 == slots
-            && text.1 == this
-        {
+        let seen = self.current();
+        if seen.text.0 == slots && seen.text.1 == this {
             return;
         }
         let next = if slots.is_empty() {
@@ -94,9 +98,8 @@ impl LiveClusters {
             match SlotMap::parse(slots) {
                 Ok(map) if !this.is_empty() => Held::Map {
                     map,
-                    // ALLOC: one copy of each value, at a register read that changed them.
+                    // ALLOC: one copy of the id, at a register read that changed it.
                     this: this.to_owned(),
-                    text: (slots.to_owned(), this.to_owned()),
                 },
                 // ALLOC: one message, at a register read that changed the map.
                 Ok(_) => Held::Unread(format!("[{SELF_KEY}] is not set")),
@@ -104,16 +107,16 @@ impl LiveClusters {
                 Err(why) => Held::Unread(format!("[{SLOTS_KEY}]: {why}")),
             }
         };
-        if let Ok(mut held) = self.held.write() {
-            // ALLOC: one, at a register read that changed the map.
-            *held = Arc::new(next);
-        }
+        // ALLOC: one, and a copy of each value, at a register read that changed them.
+        let next = Arc::new(Seen {
+            held: next,
+            text: (slots.to_owned(), this.to_owned()),
+        });
+        *self.seen.write().unwrap_or_else(PoisonError::into_inner) = next;
     }
 
-    fn current(&self) -> Arc<Held> {
-        self.held
-            .read()
-            .map_or_else(|e| Arc::clone(&e.into_inner()), |held| Arc::clone(&held))
+    fn current(&self) -> Arc<Seen> {
+        Arc::clone(&self.seen.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Whether `name` may be created here at `now_ms`.
@@ -127,8 +130,8 @@ impl LiveClusters {
         if name.starts_with('.') && LOCAL_PREFIXES.iter().any(|p| name.starts_with(p)) {
             return Ok(());
         }
-        let held = self.current();
-        let (map, this) = match &*held {
+        let seen = self.current();
+        let (map, this) = match &seen.held {
             Held::None => return Ok(()),
             Held::Unread(why) => {
                 // ALLOC: error path; one message.

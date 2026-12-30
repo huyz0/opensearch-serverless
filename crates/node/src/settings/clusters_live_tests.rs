@@ -43,17 +43,18 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
         status(live.may_create(".ds-tenant-42_s-000001", until)),
         Some(400)
     );
-    assert_eq!(status(live.may_create(".plugins-ml-config", until)), None);
-    // A user's dot name is placed like any other.
-    let placed = match SlotMap::parse(MAP)
-        .unwrap()
-        .gate(".kibana_1", "b", until, 0)
-    {
-        SlotGate::Here => None,
-        SlotGate::Elsewhere(_) => Some(400),
-        _ => Some(503),
-    };
-    assert_eq!(status(live.may_create(".kibana_1", until)), placed);
+    for name in [
+        ".plugins-ml-config",
+        ".opendistro-job",
+        ".opensearch-x",
+        ".tasks",
+        ".ql-x",
+    ] {
+        assert_eq!(status(live.may_create(name, until)), None, "{name}");
+    }
+    // A user's dot name is placed like any other: `.kibana` is slot 15429, c's.
+    assert_eq!(oss_format::slot_of(".kibana"), 15_429);
+    assert_eq!(status(live.may_create(".kibana_1", until)), Some(400));
 }
 
 #[test]
