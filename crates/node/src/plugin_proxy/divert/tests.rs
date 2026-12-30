@@ -228,9 +228,10 @@ fn a_held_name_is_served_here() {
     assert!(send(&node, LOCAL).contains(r#""served":"here""#));
 }
 
-/// A stock node stand-in: `HEAD /<name>` answers the status `heads` gives
-/// the name, else 404; anything else 201. Every request it is sent is
-/// recorded, its head and body.
+/// A stock node stand-in: the question whether it holds a name answers the
+/// status `heads` gives the name, else 404, a `200` naming the default
+/// pipeline `by-date` for a name starting `piped`; anything else 201.
+/// Every request it is sent is recorded, its head and body.
 fn stock_answering(heads: &'static [(&'static str, u16)]) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
@@ -241,18 +242,34 @@ fn stock_answering(heads: &'static [(&'static str, u16)]) -> (String, Arc<Mutex<
             let Ok(mut socket) = socket else { return };
             let got = String::from_utf8_lossy(&read_request(&mut socket)).into_owned();
             let line = got.lines().next().unwrap_or("").to_owned();
+            let mut asked = None;
             let status = match line.split(' ').collect::<Vec<_>>()[..] {
-                ["HEAD", path, _] => heads
-                    .iter()
-                    .find(|(n, _)| *n == path.trim_start_matches('/'))
-                    .map_or(404, |(_, s)| *s),
+                ["GET", path, _] if path.contains("/_settings/index.default_pipeline") => {
+                    let name = path
+                        .trim_start_matches('/')
+                        .split('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_owned();
+                    let status = heads
+                        .iter()
+                        .find(|(n, _)| *n == name)
+                        .map_or(404, |(_, s)| *s);
+                    asked = Some(name);
+                    status
+                }
                 _ => 201,
             };
             log.lock().expect("log").push(got);
-            let body = if status == 201 {
-                r#"{"served":"stock"}"#
-            } else {
-                ""
+            let body = match (status, asked) {
+                (201, _) => r#"{"served":"stock"}"#.to_owned(),
+                (200, Some(name)) if name.starts_with("piped") => {
+                    format!(r#"{{"{name}":{{"settings":{{"index.default_pipeline":"by-date"}}}}}}"#)
+                }
+                (200, Some(name)) => format!(
+                    r#"{{"{name}":{{"settings":{{}},"defaults":{{"index.default_pipeline":"_none"}}}}}}"#
+                ),
+                _ => String::new(),
             };
             let reply = format!(
                 "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -262,6 +279,13 @@ fn stock_answering(heads: &'static [(&'static str, u16)]) -> (String, Arc<Mutex<
         }
     });
     (origin, seen)
+}
+
+/// The request line asking the stand-in whether it holds `name`.
+fn asked(name: &str) -> String {
+    format!(
+        "GET /{name}/_settings/index.default_pipeline?flat_settings=true&expand_wildcards=all&include_defaults=true HTTP/1.1"
+    )
 }
 
 /// The request lines a stand-in was sent.
@@ -290,7 +314,7 @@ fn a_write_to_a_name_neither_home_holds_is_served_here_and_java_gets_no_write() 
     }
     assert_eq!(
         lines(&seen),
-        ["HEAD /new-logs HTTP/1.1"],
+        [asked("new-logs")],
         "one question, kept for the window, and no write"
     );
 }
@@ -308,9 +332,9 @@ fn a_write_to_a_name_java_holds_is_sent_there_with_its_credentials() {
     assert_eq!(
         lines(&seen),
         [
-            "HEAD /java-logs HTTP/1.1",
-            "PUT /java-logs/_doc/1 HTTP/1.1",
-            "PUT /java-logs/_doc/1 HTTP/1.1"
+            asked("java-logs"),
+            "PUT /java-logs/_doc/1 HTTP/1.1".to_owned(),
+            "PUT /java-logs/_doc/1 HTTP/1.1".to_owned()
         ]
     );
     for request in seen.lock().expect("seen").iter() {
@@ -387,7 +411,7 @@ fn a_name_the_catalog_cannot_be_read_for_is_refused_not_guessed() {
         "GET /third/_search HTTP/1.1\r\nConnection: close\r\n\r\n",
     );
     assert!(read.starts_with("HTTP/1.1 429"), "a read too: {read}");
-    assert_eq!(lines(&seen), ["HEAD /first HTTP/1.1"]);
+    assert_eq!(lines(&seen), [asked("first")]);
 }
 
 #[test]
@@ -442,29 +466,6 @@ fn a_refused_origin_sends_nothing() {
 }
 
 #[test]
-fn a_write_java_will_not_place_is_refused_and_never_sent() {
-    let node = node();
-    let (origin, seen) = stock_answering(&[("locked", 403), ("busy", 503)]);
-    set_upstream(&node, &origin);
-    let answer = send(&node, &put("locked", ""));
-    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
-    assert!(answer.contains("security_exception"), "{answer}");
-    let answer = send(&node, &put("busy", ""));
-    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
-    assert!(
-        answer.contains("stock_forward_unavailable_exception"),
-        "{answer}"
-    );
-    assert_eq!(
-        lines(&seen),
-        ["HEAD /locked HTTP/1.1", "HEAD /busy HTTP/1.1"],
-        "asked, never written, and neither answer kept"
-    );
-    let _ = send(&node, &put("busy", ""));
-    assert_eq!(lines(&seen).len(), 3);
-}
-
-#[test]
 fn a_read_naming_one_index_of_each_home_is_refused_and_sends_nothing() {
     let node = node();
     let (origin, seen) = stock_answering(&[]);
@@ -484,3 +485,6 @@ fn a_read_naming_one_index_of_each_home_is_refused_and_sends_nothing() {
     );
     assert!(lines(&seen).is_empty());
 }
+
+#[path = "write_tests.rs"]
+mod writes;

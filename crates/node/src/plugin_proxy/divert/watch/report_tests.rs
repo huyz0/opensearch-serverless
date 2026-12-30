@@ -14,6 +14,7 @@ fn a_report_reads_back_as_written() {
         stuck: Kind::of(names(1)),
         fences: Kind::of(vec!["oss-release-x-r".to_owned()]),
         marks: Kind::of(names(2)),
+        pipelines: Kind::of(vec!["logs".to_owned()]),
         failed: Some("java said 503".to_owned()),
     };
     assert_eq!(
@@ -29,7 +30,12 @@ fn a_report_reads_back_as_written() {
         .expect("warns"),
     )
     .expect("json");
-    for key in ["stuck_releases", "leftover_fences", "stale_release_marks"] {
+    for key in [
+        "stuck_releases",
+        "leftover_fences",
+        "stale_release_marks",
+        "default_pipelines",
+    ] {
         assert!(doc[key]["count"].as_u64() > Some(0), "{key}");
     }
     assert!(Report::parse(br#"{"format":"2","owner":"x","changed_millis":1}"#).is_err());
@@ -112,7 +118,8 @@ fn the_longest_names_still_fit_the_register() {
         placeholders: Kind::of(long.clone()),
         stuck: Kind::of(long.clone()),
         fences: Kind::of(long.clone()),
-        marks: Kind::of(long),
+        marks: Kind::of(long.clone()),
+        pipelines: Kind::of(long),
         failed: Some("y".repeat(5_000)),
     };
     assert_eq!(report.shadowed.count, (MAX_NAMES + 10) as u64);

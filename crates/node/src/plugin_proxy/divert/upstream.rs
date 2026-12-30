@@ -41,6 +41,9 @@ pub struct Upstream {
     pub(super) health_check: AtomicU64,
     /// Seconds a listed hybrid index may live before health warns of it.
     pub(super) placeholder_warn: AtomicU64,
+    /// Whether a write to a stock index with a default pipeline is
+    /// forwarded.
+    pub(super) forward_default_pipeline: AtomicBool,
 }
 
 impl crate::plugin_gates::StockWatch for Upstream {
@@ -85,6 +88,7 @@ impl Default for Upstream {
             placeholder_warn: AtomicU64::new(
                 u64::try_from(setting::PLACEHOLDER_WARN.default()).unwrap_or(86_400),
             ),
+            forward_default_pipeline: AtomicBool::new(false),
         }
     }
 }
@@ -126,6 +130,10 @@ impl Upstream {
         if let Ok(n) = setting::PLACEHOLDER_WARN.get(held) {
             self.placeholder_warn
                 .store(u64::try_from(n).unwrap_or(86_400), Ordering::Relaxed);
+        }
+        if let Ok(word) = setting::FORWARD_DEFAULT_PIPELINE.get(held) {
+            self.forward_default_pipeline
+                .store(word == "allow", Ordering::Relaxed);
         }
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write

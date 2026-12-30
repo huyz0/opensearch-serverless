@@ -236,6 +236,15 @@ impl Watch {
                     stuck: Kind::of(releases.stuck),
                     fences: Kind::of(twice(fences, releases.fences)),
                     marks: Kind::of(twice(marks, releases.marks)),
+                    pipelines: if self
+                        .upstream
+                        .forward_default_pipeline
+                        .load(Ordering::Relaxed)
+                    {
+                        Kind::of(found.pipelines)
+                    } else {
+                        Kind::default()
+                    },
                     ..Report::default()
                 }
             }

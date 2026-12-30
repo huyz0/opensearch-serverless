@@ -72,17 +72,18 @@ fn stock() -> (String, Arc<Mutex<Vec<Seen>>>) {
             if done.is_none() {
                 continue;
             }
-            let status = if head.starts_with("HEAD /java-logs ") {
-                200
-            } else if head.starts_with("HEAD ") {
+            let asked = is_question(head.as_bytes());
+            let status = if asked && !head.starts_with("GET /java-logs/") {
                 404
             } else {
                 200
             };
-            let body = if head.starts_with("HEAD ") {
-                ""
-            } else {
-                r#"{"errors":false}"#
+            let body = match (asked, status) {
+                (true, 200) => {
+                    r#"{"java-logs":{"settings":{},"defaults":{"index.default_pipeline":"_none"}}}"#
+                }
+                (true, _) => "",
+                _ => r#"{"errors":false}"#,
             };
             let reply = format!(
                 "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -92,6 +93,14 @@ fn stock() -> (String, Arc<Mutex<Vec<Seen>>>) {
         }
     });
     (origin, seen)
+}
+
+/// Whether a request the stand-in got asks whether it holds a name.
+fn is_question(request: &[u8]) -> bool {
+    request.starts_with(b"GET ")
+        && request
+            .windows(b"/_settings/index.default_pipeline".len())
+            .any(|w| w == b"/_settings/index.default_pipeline")
 }
 
 /// Sends `raw` on one connection and reads until the node closes it.
@@ -139,7 +148,7 @@ fn forwarded(seen: &Mutex<Vec<Seen>>, n: usize) -> Vec<Seen> {
             .lock()
             .expect("seen")
             .iter()
-            .filter(|s| !s.bytes.starts_with(b"HEAD "))
+            .filter(|s| !is_question(&s.bytes))
             .cloned()
             .collect();
         if sent.len() >= n || std::time::Instant::now() > deadline {
