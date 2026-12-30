@@ -96,9 +96,36 @@ skipped). The queue itself is a ruleset on `main` that requires `ci`;
 enqueued with auto-merge (`gh api -X PUT repos/zeroio/opensearch-serverless/pulls/N/ccr/auto_merge -f merge_method=squash`),
 not merged directly, and the squash commit takes the PR title and body.
 
+### No commit checked twice
+
+A pull request is checked on its branch, again in the queue, and once more on
+`main` after it lands. `scripts/ci-tested.py` removes the repeats:
+
+- **Queue run.** The pull request's last passed run recorded the `main` it was
+  merged with (a `tested on` notice). The queue run diffs that `main` against
+  its own parent and tests again only the crates that both the pull request
+  and those later `main` changes reach (`ci-changes.py --retest-after`). A
+  crate only the pull request reaches has the closure its own run tested; one
+  only `main` reaches was checked when that change went through the queue. The
+  tree checks always run. With no record, or a `main` that is not an ancestor
+  of the parent, every affected crate runs, as before.
+- **Main push.** The queue pushes the commit it checked, so a `main` push whose
+  commit passed a queue run builds the workspace's test binaries (main alone
+  writes the caches), runs fmt, clippy and rustdoc (builds the caches keep too)
+  and runs no test. A commit that reached `main` any other
+  way runs everything. Tests across the whole workspace still run nightly
+  under coverage.
+
+Both rest on the queue's ruleset as `merge-queue-setup.sh` writes it: one pull
+request per queue entry, `ALLGREEN` grouping (every entry's run must pass, so
+the parent a queue run leans on was itself checked), squash merges. Switching
+to `HEADGREEN` or to entries holding several pull requests needs this logic
+revisited first.
+
 ## Enforced by
 
 - `scripts/ci-changes.py --self-test` (in the tree-checks step) pins the path classification.
+- `scripts/ci-tested.py --self-test` pins how an earlier passed run is found: only a job whose last step passed, only a record for the same head, only a queue branch.
 - `scripts/ci-code-run.py --self-test` pins the text-only run's verdict: no code run, a cancelled one or a failed one fails; a passed one passes; one still going waits.
 - The workflows themselves; changing one runs everything, so a broken workflow shows at once.
 - Not mechanical: keeping the PR job under 10 minutes. Watch the weekly report.

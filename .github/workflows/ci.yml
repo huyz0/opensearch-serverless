@@ -7,6 +7,11 @@
 # changed crates and their dependents; Cargo.lock, the toolchain, the root
 # manifest or CI files run everything. Coverage, the full mutation sweep and
 # arm64 run nightly (nightly.yml), not here.
+#
+# No commit is checked twice (scripts/ci-tested.py): a queue run tests again
+# only the crates that both its pull request and the `main` commits since that
+# pull request's passed run reach, and a `main` push of a commit the queue
+# already passed only builds, to refresh the caches that only main writes.
 name: ci
 
 on:
@@ -30,6 +35,8 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'text' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Annotations (ci-tested.py) are read without `checks: read` because the
+# repository is public.
 permissions:
   actions: read
   contents: read
@@ -67,14 +74,33 @@ jobs:
           ACTION: ${{ github.event.action }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          verified=false retest=""
           if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
             git diff --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
             git diff --name-only --diff-filter=A "$BASE...$HEAD" > "$RUNNER_TEMP/added.txt"
           else
             echo Cargo.lock > "$RUNNER_TEMP/changed.txt"; : > "$RUNNER_TEMP/added.txt"
           fi
-          python3 scripts/ci-changes.py "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "merge_group" ]; then
+            # The pull request's own run passed on another `main`: test again
+            # only what both changes reach. Its `main` must be an ancestor of
+            # the queue's parent, or every affected crate runs.
+            tested=$(python3 scripts/ci-tested.py parent "$GITHUB_REPOSITORY" "$QUEUE_REF" | sed -n 's/^tested_parent=//p')
+            if [ -n "$tested" ] && git merge-base --is-ancestor "$tested" "$BASE" 2>/dev/null; then
+              git diff --name-only "$tested" "$BASE" > "$RUNNER_TEMP/delta.txt"
+              echo "pull request passed on ${tested:0:12}; $(wc -l < "$RUNNER_TEMP/delta.txt") paths changed on main since"
+              retest="--retest-after $RUNNER_TEMP/delta.txt"
+            fi
+          elif [ "$EVENT" = "push" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            python3 scripts/ci-tested.py merged "$GITHUB_REPOSITORY" "$GITHUB_SHA" > "$RUNNER_TEMP/merged.txt"
+            grep -q '^verified=true$' "$RUNNER_TEMP/merged.txt" && verified=true
+          fi
+          echo "verified=$verified" | tee -a "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2086
+          python3 scripts/ci-changes.py "$RUNNER_TEMP/changed.txt" $retest | tee -a "$GITHUB_OUTPUT"
           # A description edit changes no code: check the PR text only.
           case "$ACTION" in edited) echo "text_only=true" >> "$GITHUB_OUTPUT";; *) echo "text_only=false" >> "$GITHUB_OUTPUT";; esac
 
@@ -131,7 +157,7 @@ jobs:
           done
 
       - name: tree checks (no build)
-        if: steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false'
         run: scripts/tree-checks.sh
 
       - name: toolchain
@@ -215,6 +241,8 @@ jobs:
             cargo check --locked -p oss-node --no-default-features --features "$features"
           done
 
+      # Kept on a commit the queue passed: clippy and rustdoc builds fill the
+      # caches PR runs read.
       - name: fmt, clippy, docs
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         run: |
@@ -228,8 +256,14 @@ jobs:
         with:
           tool: cargo-nextest
 
+      # The queue passed this very commit: build what the tests would, so main
+      # still writes every library to the caches, and run no test.
+      - name: build only, for the caches (the merge queue checked this commit)
+        if: steps.changes.outputs.verified == 'true'
+        run: cargo test --locked --all-features --workspace --no-run
+
       - name: tests (affected crates)
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false'
         env:
           FULL: ${{ steps.changes.outputs.full }}
           PACKAGES: ${{ steps.changes.outputs.packages }}
@@ -248,7 +282,7 @@ jobs:
       # Every other test run builds --all-features, so code behind
       # cfg(not(feature = "stock")) is tested only here (docs/adr/0218).
       - name: request-count, idle and depth tests without the stock feature
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && (steps.changes.outputs.full == 'true' || contains(steps.changes.outputs.packages, '-p oss-node'))
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false' && (steps.changes.outputs.full == 'true' || contains(steps.changes.outputs.packages, '-p oss-node'))
         run: python3 scripts/no-stock-tests.py
 
       # tools/torch-worker is its own workspace (docs/adr/0096), so the steps above never
@@ -285,7 +319,12 @@ jobs:
         run: sccache --show-stats || true
 
       # Last, and only when every step above passed: what ci-code-run.py looks
-      # for in a text-only run's wake.
+      # for in a text-only run's wake. A pull request run also records the
+      # `main` it was merged with, for its queue run (ci-tested.py parent).
       - name: code checked
         if: steps.changes.outputs.text_only == 'false'
-        run: echo "every step passed"
+        run: |
+          echo "every step passed"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^2 > /dev/null; then
+            echo "::notice title=tested on::parent=$(git rev-parse HEAD^1) head=$(git rev-parse HEAD^2)"
+          fi
