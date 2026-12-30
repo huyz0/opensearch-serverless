@@ -15,6 +15,8 @@ struct Fake {
     asked: AtomicUsize,
     auth: Mutex<Vec<Option<String>>>,
     unanswered: std::sync::atomic::AtomicBool,
+    secured: std::sync::atomic::AtomicBool,
+    uuid: Mutex<Option<Arc<str>>>,
 }
 
 impl Fake {
@@ -41,7 +43,11 @@ impl Ask for Arc<Fake> {
 
     fn secured(&self) -> Option<bool> {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        (!self.unanswered.load(Ordering::SeqCst)).then_some(false)
+        (!self.unanswered.load(Ordering::SeqCst)).then_some(self.secured.load(Ordering::SeqCst))
+    }
+
+    fn cluster_uuid(&self) -> Option<Arc<str>> {
+        self.uuid.lock().unwrap().clone()
     }
 }
 
@@ -253,4 +259,35 @@ fn a_write_never_takes_an_answer_the_route_node_asked_as_itself() {
         "the client is asked with its own credentials"
     );
     assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
+}
+
+// docs/specs/unlisted-indices AC-38
+#[test]
+fn a_look_that_finds_the_plugin_but_not_the_cluster_is_kept_only_a_window() {
+    let (h, fake, clock) = holds();
+    let period = Duration::from_secs(60);
+    fake.secured.store(true, Ordering::SeqCst);
+    assert_eq!(h.secured(1, period), Some(true));
+    assert_eq!(h.cluster_uuid(1), None);
+    clock.advance(WINDOW);
+    *fake.uuid.lock().unwrap() = Some(Arc::from("u1"));
+    assert_eq!(h.secured(1, period), Some(true));
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        2,
+        "looked at again after a window"
+    );
+    assert_eq!(h.cluster_uuid(1).as_deref(), Some("u1"));
+    assert_eq!(
+        h.cluster_uuid(2),
+        None,
+        "only for the origin it was read from"
+    );
+    clock.advance(WINDOW);
+    assert_eq!(h.secured(1, period), Some(true));
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        2,
+        "a named cluster is kept a period"
+    );
 }

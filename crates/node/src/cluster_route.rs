@@ -73,9 +73,12 @@ fn admin_only_key(key: &str) -> bool {
 }
 
 /// The settings only the security administrator may read: the administrator-only settings
-/// less the repository roots, which are paths and not secrets.
+/// less the repository roots and the stock cluster a route node serves beside, which are
+/// not secrets.
 fn hidden_key(key: &str) -> bool {
-    admin_only_key(key) && !crate::settings::snapshots::ROOT_KEYS.contains(&key)
+    admin_only_key(key)
+        && !crate::settings::snapshots::ROOT_KEYS.contains(&key)
+        && !crate::security_runtime::SERVED_BESIDE.contains(&key)
 }
 
 /// Whether `key` is an awareness setting EBS copies read: the attributes,

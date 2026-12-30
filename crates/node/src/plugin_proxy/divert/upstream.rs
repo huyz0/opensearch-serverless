@@ -2,7 +2,7 @@
 //! node holds, as the cluster settings say now.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use oss_types::settings::Source;
@@ -55,6 +55,9 @@ pub struct Upstream {
     /// The stock cluster the mirror is pinned to
     /// (`serverless.security.stock_cluster_uuid`), when set.
     pub(super) pinned: RwLock<Option<Arc<str>>>,
+    /// The last reason logged for not serving beside the security plugin,
+    /// with its origin generation: each is logged once, not each request.
+    logged: Mutex<Option<(u64, &'static str)>>,
 }
 
 impl crate::plugin_gates::StockWatch for Upstream {
@@ -104,6 +107,7 @@ impl Default for Upstream {
             guarded: AtomicBool::new(false),
             mirrored: AtomicBool::new(false),
             pinned: RwLock::new(None),
+            logged: Mutex::new(None),
         }
     }
 }
@@ -258,6 +262,9 @@ impl Upstream {
         let read = self.holds.get().and_then(|h| h.cluster_uuid(origin));
         match (pinned, read) {
             (Some(pin), Some(read)) if pin == read => None,
+            (_, None) => Some(
+                "the stock cluster did not tell the route node its cluster_uuid (GET / needs cluster:monitor/main)",
+            ),
             _ => {
                 Some("the upstream is not the cluster serverless.security.stock_cluster_uuid pins")
             }
@@ -285,10 +292,16 @@ impl Upstream {
         let Some(missing) = self.secured_unserved(origin) else {
             return false;
         };
-        oss_obs::warn!(
-            "refused beside the stock cluster's security plugin",
-            missing = missing
-        );
+        let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
+        if *logged != Some((origin, missing)) {
+            *logged = Some((origin, missing));
+            let read = self.holds.get().and_then(|h| h.cluster_uuid(origin));
+            oss_obs::warn!(
+                "refused beside the stock cluster's security plugin",
+                missing = missing,
+                cluster_uuid = read.as_deref().unwrap_or("")
+            );
+        }
         true
     }
 

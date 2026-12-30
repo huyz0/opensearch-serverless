@@ -154,13 +154,15 @@ impl Holds {
     /// stock cluster that does not answer holds one request, not each.
     pub(crate) fn secured(&self, origin: u64, period: Duration) -> Option<bool> {
         let now = (self.now)();
-        if let Some((secured, at, from)) =
-            *self.secured.lock().unwrap_or_else(PoisonError::into_inner)
-        {
-            let trusted = if secured.is_some() {
-                period
-            } else {
-                self.window
+        let named = self.cluster_uuid(origin).is_some();
+        let last = *self.secured.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((secured, at, from)) = last {
+            // A look that did not say, or that found the plugin but not
+            // which cluster it is, is looked at again after one window.
+            let trusted = match secured {
+                Some(false) => period,
+                Some(true) if named => period,
+                _ => self.window,
             };
             if from == origin && now.saturating_duration_since(at) < trusted {
                 return secured;

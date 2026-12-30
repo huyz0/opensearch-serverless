@@ -79,7 +79,7 @@ pub fn admin_only_setting(key: &str) -> bool {
 /// The settings that decide which stock cluster a route node sends to and
 /// whose security configuration it enforces: written by the security
 /// administrator only, since a route node asks that cluster as itself.
-const SERVED_BESIDE: &[&str] = &[
+pub(crate) const SERVED_BESIDE: &[&str] = &[
     "serverless.stock.upstream",
     "serverless.stock.base",
     "serverless.security.source",
