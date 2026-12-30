@@ -1893,3 +1893,4 @@ src/stock/data_plane/engine_tests.rs	new		tests of a member with no bucket yet a
 src/stock/data_plane/forward_tests.rs	new		tests that the restore, close and placement wrappers forward every call
 src/stock/stock_shards/over_client_tests.rs	new		tests of a member's peer, recovery, report and mapping calls over its transport client
 src/stock/stock_shards/search_budget_tests.rs	new		tests of a stock search held to its query pool
+src/route_util/continuation.rs	new		where a point in time or scroll id tagged with a serverless cluster is served, and sending it there

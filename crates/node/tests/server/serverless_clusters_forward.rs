@@ -9,7 +9,7 @@ use oss_testkit::TempDir;
 
 use crate::support;
 
-fn boot(root: &std::path::Path, id: &str) -> Node {
+pub(crate) fn boot(root: &std::path::Path, id: &str) -> Node {
     let root = root.display().to_string();
     let config = NodeConfig::from_lookup(|key| {
         Some(
@@ -27,12 +27,12 @@ fn boot(root: &std::path::Path, id: &str) -> Node {
     start(&config).expect("starts")
 }
 
-fn send(node: &Node, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
+pub(crate) fn send(node: &Node, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
     let r = support::request(node.addr(), method, path, body.map(str::as_bytes));
     (r.status, r.text())
 }
 
-fn map(node: &Node, this: &str, origins: &str, slots: &str) {
+pub(crate) fn map(node: &Node, this: &str, origins: &str, slots: &str) {
     let body = format!(
         r#"{{"persistent":{{"serverless.clusters.origins":"{origins}","serverless.clusters.self":"{this}","serverless.clusters.slots":"{slots}"}}}}"#
     );

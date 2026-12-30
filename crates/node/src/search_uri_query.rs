@@ -119,13 +119,15 @@ pub(super) const SEARCH_PARAMS: &[&str] = &[
     "expand_wildcards",
 ];
 
-/// The body and URL parameters of a `_search`, a `q` replacing the body's query.
+/// The body and URL parameters of a `_search`, a `q` replacing the body's
+/// query; the raw body copied to `kept` when there is one.
 pub(super) fn read_search_source(
     req: &mut Request<'_>,
     view: Option<&ReadView>,
     docs: super::body::Docs<'_>,
+    kept: Option<&mut Vec<u8>>,
 ) -> Result<SearchSource, Answer> {
-    let rec = super::body::record_body(req)?;
+    let rec = super::body::record_body_kept(req, kept)?;
     read_search_source_recorded(req, &rec, view, docs)
 }
 
@@ -136,9 +138,10 @@ pub(super) fn read_search_source(
 pub(super) fn read_search_source_deciding(
     req: &mut Request<'_>,
     docs: super::body::Docs<'_>,
+    kept: Option<&mut Vec<u8>>,
     decide: impl FnOnce(&mut Request<'_>, &SearchSource) -> Result<Option<ReadView>, Answer>,
 ) -> Result<(SearchSource, Option<ReadView>), Answer> {
-    let rec = super::body::record_body(req)?;
+    let rec = super::body::record_body_kept(req, kept)?;
     let probe = super::body::parse_recorded_source(req, &rec, None, docs)?;
     let view = decide(req, &probe)?;
     drop(probe);

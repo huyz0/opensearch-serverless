@@ -101,6 +101,30 @@ pub fn looks_like_an_id(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// A point in time's id as a client holds it, split into the id the store
+/// knows and the tag after it naming the serverless cluster that holds the
+/// view (`<id>.<tag>`), when it carries one. The tag never reaches the
+/// store: `.` is outside the id's characters.
+pub fn split_view_tag(id: &str) -> (&str, Option<&str>) {
+    match id.split_at_checked(22) {
+        Some((own, rest)) => match rest.strip_prefix('.') {
+            Some(tag) if !tag.is_empty() => (own, Some(tag)),
+            _ => (id, None),
+        },
+        None => (id, None),
+    }
+}
+
+/// `id` as a client is given it: followed by `.<tag>` when there is a tag.
+pub fn tag_view(id: &str, tag: Option<&str>) -> String {
+    match tag {
+        // ALLOC: one id, the length of its parts.
+        Some(tag) => [id, ".", tag].concat(),
+        // ALLOC: one id.
+        None => id.to_owned(),
+    }
+}
+
 /// The key of a point in time's inventory entry (`pits/<id>`).
 ///
 /// # Errors

@@ -15,9 +15,21 @@ use super::{Answer, bad_request};
 
 /// The body streamed through the recorder, its growth reserved first.
 pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
+    record_body_kept(req, None)
+}
+
+/// [`record_body`], the raw bytes also copied to `kept` when there is one,
+/// each chunk's copy reserved first: a search of a point in time another
+/// serverless cluster holds is sent there as it came.
+pub(super) fn record_body_kept(
+    req: &mut Request<'_>,
+    mut kept: Option<&mut Vec<u8>>,
+) -> Result<Recorder, Answer> {
     let mut rec = Recorder::new(MAX_RECORDED_BYTES);
     let mut tokenizer = source::tokenizer();
     let body = req.body();
+    // What the copy holds reserved, apart from the recording's share.
+    let mut copied: usize = 0;
     loop {
         // What the recording may grow to is reserved before it grows.
         let left = body
@@ -26,15 +38,31 @@ pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
         let chunk = left.map_or(body.max_chunk(), |n| {
             usize::try_from(n).map_or(body.max_chunk(), |n| n.min(body.max_chunk()))
         });
-        let more = rec.bytes_after(chunk).saturating_sub(body.reserved());
+        let held = body.reserved().saturating_sub(copied);
+        let more = rec.bytes_after(chunk).saturating_sub(held);
         if more > 0 {
             body.reserve(more).map_err(Answer::Rest)?;
         }
-        let Some(chunk) = body.next_chunk().map_err(Answer::Rest)? else {
+        if kept.is_some() {
+            // The copy's growth: at most one chunk, the rest given back.
+            body.reserve(chunk).map_err(Answer::Rest)?;
+        }
+        let Some(read) = body.next_chunk().map_err(Answer::Rest)? else {
+            if kept.is_some() {
+                body.release(chunk);
+            }
             break;
         };
-        super::insights::note_body(chunk);
-        tokenizer.feed(chunk, &mut rec).map_err(bad_request)?;
+        super::insights::note_body(read);
+        tokenizer.feed(read, &mut rec).map_err(bad_request)?;
+        let n = read.len();
+        if let Some(kept) = kept.as_deref_mut() {
+            // ALLOC: a copy of the body, bounded as the recording is,
+            // reserved above.
+            kept.extend_from_slice(read);
+            body.release(chunk.saturating_sub(n));
+            copied = copied.saturating_add(n);
+        }
     }
     tokenizer.finish(&mut rec).map_err(bad_request)?;
     Ok(rec)

@@ -363,25 +363,37 @@ impl<S: BlobStore + 'static> SearchService<S> {
     pub(super) fn read_pit_source(
         &self,
         req: &mut Request<'_>,
+        kept: Option<&mut Vec<u8>>,
     ) -> Result<(oss_reader::dsl::SearchSource, Option<ReadView>), Answer> {
-        super::uri_query::read_search_source_deciding(req, self.lookup_docs(), |req, probe| {
-            let items = self
-                .item_scope(req)
-                .map_err(Answer::Rest)?
-                .ok_or_else(|| Answer::Rest(RestError::simple(403, "no scope")))?;
-            // Without a point in time there is no index to hold the caller to.
-            let Some(pit) = probe.pit.as_ref() else {
-                return Err(Answer::Rest(RestError::simple(
-                    403,
-                    "no permissions for [indices:data/read/search] on a search that names no index or point in time",
-                )));
-            };
-            let held = self.read_view(req, &pit.id, None, false)?;
-            items
-                .scope(&[held.index.as_str()])
-                .map(|item| item.view)
-                .map_err(Answer::Rest)
-        })
+        super::uri_query::read_search_source_deciding(
+            req,
+            self.lookup_docs(),
+            kept,
+            |req, probe| {
+                let items = self
+                    .item_scope(req)
+                    .map_err(Answer::Rest)?
+                    .ok_or_else(|| Answer::Rest(RestError::simple(403, "no scope")))?;
+                // Without a point in time there is no index to hold the caller to.
+                let Some(pit) = probe.pit.as_ref() else {
+                    return Err(Answer::Rest(RestError::simple(
+                        403,
+                        "no permissions for [indices:data/read/search] on a search that names no index or point in time",
+                    )));
+                };
+                // A view another cluster holds is not read here: the search is
+                // placed by its tag once its body is read.
+                let (own, tag) = oss_format::split_view_tag(&pit.id);
+                if req.continued(tag).map_err(Answer::Rest)? != oss_rest::Continued::Here {
+                    return Ok(None);
+                }
+                let held = self.read_view(req, own, None, false)?;
+                items
+                    .scope(&[held.index.as_str()])
+                    .map(|item| item.view)
+                    .map_err(Answer::Rest)
+            },
+        )
     }
 
     /// Whether the route let this request's single name through unresolved

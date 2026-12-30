@@ -188,6 +188,35 @@ pub(crate) fn send_marked_by(
     )
 }
 
+/// As [`send_marked_by`], for a request whose whole body the caller has
+/// read as `read`: it is sent as it was read.
+///
+/// # Errors
+///
+/// As [`send`].
+#[allow(
+    dead_code,
+    reason = "its one caller, a route node's slot divert, is built only on a full node"
+)]
+pub(crate) fn send_read_marked_by(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
+    (read, max_request_bytes): (Vec<u8>, u64),
+    by: Instant,
+    marker: &str,
+) -> Result<Answer, Failed> {
+    let declared = Some(u64::try_from(read.len()).unwrap_or(u64::MAX));
+    send_through(
+        agent,
+        base,
+        req,
+        (read, declared),
+        max_request_bytes,
+        (None, Some(by), Some(marker)),
+    )
+}
+
 /// As [`send`], the body passed through `gate` as it streams: only what
 /// the gate gives out is sent. When the gate refuses, the upstream
 /// connection is dropped before the body ends (no pooled connection, no

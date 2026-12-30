@@ -407,24 +407,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// Answers `source` over the shards of the view `id` froze, as one
-    /// response that names the view first, as a search of one shard of it
-    /// does.
+    /// response that names the view first as the client named it (`shown`),
+    /// as a search of one shard of it does.
     pub(super) fn handle_view(
         &self,
         resp: &mut Response<'_>,
         view: &PointInTime,
-        id: &str,
+        (id, shown): (&str, &str),
         source: &SearchSource,
         started: Instant,
     ) -> Result<(), RestError> {
-        // The id is 22 characters of letters, digits, '-' and '_': it needs
-        // no escaping.
+        // The tag is the client's text: escaped, its length at most six
+        // times its bytes.
         let name = |bytes: Vec<u8>| {
-            let mut named =
-                Vec::with_capacity(bytes.len().saturating_add(id.len()).saturating_add(12));
-            named.extend_from_slice(b"{\"pit_id\":\"");
-            named.extend_from_slice(id.as_bytes());
-            named.extend_from_slice(b"\",");
+            let mut named = Vec::with_capacity(
+                bytes
+                    .len()
+                    .saturating_add(shown.len().saturating_mul(6))
+                    .saturating_add(12),
+            );
+            named.extend_from_slice(b"{\"pit_id\":");
+            // Writing to a Vec does not fail.
+            let _ = oss_rest::write_json_str(&mut named, shown);
+            named.extend_from_slice(b",");
             named.extend_from_slice(bytes.get(1..).unwrap_or_default());
             named
         };

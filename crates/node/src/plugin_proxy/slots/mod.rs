@@ -144,14 +144,18 @@ fn retry(why: &'static str) -> RestError {
 /// `router` with the slot divert over the map `live` follows, a forwarded
 /// body at most `max_body` bytes. Mount it before the stock divert.
 pub(crate) fn mount(router: Router, live: &Arc<LiveClusters>, max_body: u64) -> Router {
-    let forward = Forward {
+    // ALLOC: once a node.
+    let forward = Arc::new(Forward {
         live: Arc::clone(live),
         agent: relay::agent(CONNECT, TIMEOUT),
         in_flight: AtomicUsize::new(0),
         max_body,
-    };
+    });
     router
-        .with_item_place(Arc::new(items::SlotItems::new(Arc::clone(live))))
+        .with_item_place(Arc::new(items::SlotItems::new(
+            Arc::clone(live),
+            Arc::clone(&forward),
+        )))
         .with_divert(
             // ALLOC: once a node.
             Arc::new(Slots {

@@ -2,6 +2,8 @@
 
 #[cfg(feature = "writer")]
 pub(crate) mod catalog_page;
+#[cfg(any(feature = "reader", feature = "writer"))]
+pub(crate) mod continuation;
 #[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
 pub(crate) mod descriptor_reads;
 

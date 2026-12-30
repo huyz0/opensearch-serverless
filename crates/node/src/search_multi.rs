@@ -264,12 +264,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        let mut source = match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
-        {
-            Ok(source) => source,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
+        let mut source =
+            match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs(), None) {
+                Ok(source) => source,
+                Err(Answer::Rest(e)) => return Err(e),
+                Err(Answer::Search(e)) => return send(resp, &e),
+            };
         // No index's default pipeline runs over several.
         match self.run_pipeline(req, &mut source, None) {
             Ok(()) => {}

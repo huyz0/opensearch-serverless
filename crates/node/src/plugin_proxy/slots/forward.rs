@@ -9,7 +9,7 @@ use oss_rest::{Exception, Request, Response, RestError};
 
 use super::{hop, names, owner, retry, unread};
 use crate::plugin_proxy::relay::{self, Failed};
-use crate::settings::clusters_live::LiveClusters;
+use crate::settings::clusters_live::{LiveClusters, Mapped};
 
 /// How long a forwarded request's body may take to send: the gain pause's
 /// floor covers it.
@@ -26,24 +26,61 @@ pub(super) struct Forward {
 }
 
 impl Forward {
+    /// Sends a request the divert placed to the cluster that owns the
+    /// names its path gives.
     pub(super) fn handle(
         &self,
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let start = Instant::now();
         // The map may have changed since the divert placed the request.
-        let mapped = match self.live.routing() {
-            Some(Ok(mapped)) => mapped,
-            Some(Err(_)) => return Err(unread()),
-            None => return Err(retry("this node no longer follows a slot map; retry")),
-        };
+        let mapped = self.mapped()?;
         let names = names::named(req.raw_path()).unwrap_or_default();
         let Some(to) = owner(&mapped, &names)? else {
             return Err(retry(
                 "the slot map changed while the request was placed; retry",
             ));
         };
+        self.send(&mapped, to, req, resp, None)
+    }
+
+    /// Sends a request whose body the handler has read as `body` to the
+    /// cluster `to`: a continuation whose id names that cluster.
+    pub(super) fn send_read(
+        &self,
+        to: &str,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        body: Vec<u8>,
+    ) -> Result<(), RestError> {
+        let mapped = self.mapped()?;
+        if to == mapped.this() {
+            return Err(retry(
+                "the slot map changed while the request was placed; retry",
+            ));
+        }
+        self.send(&mapped, to, req, resp, Some(body))
+    }
+
+    fn mapped(&self) -> Result<Arc<Mapped>, RestError> {
+        match self.live.routing() {
+            Some(Ok(mapped)) => Ok(mapped),
+            Some(Err(_)) => Err(unread()),
+            None => Err(retry("this node no longer follows a slot map; retry")),
+        }
+    }
+
+    /// Sends `req` to cluster `to`, its body `read` when the handler read
+    /// it, else streamed from the client, and the answer back.
+    fn send(
+        &self,
+        mapped: &Mapped,
+        to: &str,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        read: Option<Vec<u8>>,
+    ) -> Result<(), RestError> {
+        let start = Instant::now();
         let Some(origin) = mapped.origin(to) else {
             return Err(retry("the slot map names a cluster with no origin; retry"));
         };
@@ -68,23 +105,33 @@ impl Forward {
         }
         let _held = Held(&self.in_flight);
         let declared = req.body().declared_length();
-        if declared.is_some_and(|n| n > self.max_body) {
+        if read.is_none() && declared.is_some_and(|n| n > self.max_body) {
             return Err(RestError::too_large());
         }
         // ALLOC: one chunk buffer a forwarded request, and on a 409 a peek
         // of PEEK bytes and one more beside it, reserved first.
         req.body()
             .reserve(relay::CHUNK.saturating_add(PEEK).saturating_add(1))?;
-        let marker = hop::marker(&mapped);
+        let marker = hop::marker(mapped);
         let by = start.checked_add(SEND_BY).unwrap_or(start);
-        let answer = relay::send_marked_by(
-            &self.agent,
-            origin,
-            req,
-            (declared, self.max_body),
-            by,
-            &marker,
-        )
+        let answer = match read {
+            Some(read) => relay::send_read_marked_by(
+                &self.agent,
+                origin,
+                req,
+                (read, self.max_body),
+                by,
+                &marker,
+            ),
+            None => relay::send_marked_by(
+                &self.agent,
+                origin,
+                req,
+                (declared, self.max_body),
+                by,
+                &marker,
+            ),
+        }
         .map_err(failed)?;
         // ALLOC: the chunk reserved above.
         let mut chunk = vec![0u8; relay::CHUNK];

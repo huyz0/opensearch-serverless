@@ -1,0 +1,210 @@
+//! docs/specs/serverless-clusters, continuations: a point in time or a
+//! scroll taken in one serverless cluster carries that cluster's id, and a
+//! continuation sent to another cluster's node is sent on to it.
+
+#![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+
+use oss_testkit::TempDir;
+
+use crate::serverless_clusters_forward::{boot, map, send};
+use crate::support;
+
+fn json(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+// AC-16
+#[test]
+fn a_continuation_is_served_by_the_cluster_that_holds_its_view() {
+    let (dir_a, dir_b) = (TempDir::new("continue-a"), TempDir::new("continue-b"));
+    let (a, b) = (boot(dir_a.path(), "na"), boot(dir_b.path(), "nb"));
+    let origins = format!("a=http://{},b=http://{}", a.addr(), b.addr());
+    // globex -> 12846 (b), tenant-42 -> 3554 (a).
+    let slots = "1;_;0-8000=a;8001-16383=b";
+    map(&a, "a", &origins, slots);
+    map(&b, "b", &origins, slots);
+    let docs = "{\"index\":{\"_id\":\"1\"}}\n{\"n\":1}\n{\"index\":{\"_id\":\"2\"}}\n{\"n\":2}\n{\"index\":{\"_id\":\"3\"}}\n{\"n\":3}\n";
+    let (status, text) = send(&b, "POST", "/globex_x/_bulk?refresh=true", Some(docs));
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = send(&b, "GET", "/globex_x/_count", None);
+    assert!(text.contains(r#""count":3"#), "{status} {text}");
+
+    // A point in time taken through a is taken in b, and its id says so.
+    let (status, text) = send(
+        &a,
+        "POST",
+        "/globex_x/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let pit = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    let (own, tag) = oss_format::split_view_tag(&pit);
+    assert_eq!(tag, Some("b"), "{pit}");
+    assert!(oss_format::looks_like_an_id(own), "{pit}");
+
+    // A search of it through a is answered by b, the id echoed as given.
+    let body = format!(r#"{{"pit":{{"id":"{pit}"}},"size":10}}"#);
+    let (status, text) = send(&a, "POST", "/_search", Some(&body));
+    assert_eq!(status, 200, "{text}");
+    let answer = json(&text);
+    assert_eq!(answer["pit_id"], pit.as_str(), "{text}");
+    assert_eq!(answer["hits"]["hits"].as_array().map(Vec::len), Some(3));
+    // And through b itself.
+    let (status, text) = send(&b, "POST", "/_search", Some(&body));
+    assert_eq!(status, 200, "{text}");
+
+    // A tag naming no cluster finds no view; nor does one a cluster was
+    // sent by another (a hop is never sent on).
+    let stray = format!(r#"{{"pit":{{"id":"{own}.z"}}}}"#);
+    let (status, text) = send(&a, "POST", "/_search", Some(&stray));
+    assert_eq!(status, 404, "{text}");
+    let r = support::request_with(
+        a.addr(),
+        "POST",
+        "/_search",
+        Some(body.as_bytes()),
+        None,
+        &[("x-serverless-hop", "b;1;16384/_")],
+    );
+    assert_eq!(r.status, 404, "{}", r.text());
+
+    // The listing on b shows the tagged id.
+    let (status, text) = send(&b, "GET", "/_search/point_in_time/_all", None);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(&pit), "{text}");
+
+    // A scroll taken through a pages through a, from b's view.
+    let (status, text) = send(
+        &a,
+        "POST",
+        "/globex_x/_search?scroll=1m&size=2",
+        Some(r#"{"sort":["_doc"]}"#),
+    );
+    assert_eq!(status, 200, "{text}");
+    let first = json(&text);
+    assert_eq!(first["hits"]["hits"].as_array().map(Vec::len), Some(2));
+    let scroll = first["_scroll_id"].as_str().expect("scroll id").to_owned();
+    let next = format!(r#"{{"scroll":"1m","scroll_id":"{scroll}"}}"#);
+    let (status, text) = send(&a, "POST", "/_search/scroll", Some(&next));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(
+        json(&text)["hits"]["hits"].as_array().map(Vec::len),
+        Some(1),
+        "{text}"
+    );
+    // Cleared through a, in b.
+    let clear = format!(r#"{{"scroll_id":"{scroll}"}}"#);
+    let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&clear));
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""num_freed":1"#), "{text}");
+
+    // Released through a, by its path and by a body.
+    let (status, text) = send(&a, "DELETE", &format!("/_search/point_in_time/{pit}"), None);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""successful":true"#), "{text}");
+    let (status, text) = send(
+        &a,
+        "DELETE",
+        "/_search/point_in_time",
+        Some(&format!(r#"{{"pit_id":["{pit}"]}}"#)),
+    );
+    assert_eq!(status, 404, "{text}");
+    let (status, text) = send(&b, "POST", "/_search", Some(&body));
+    assert_eq!(status, 404, "{text}");
+
+    // A view a takes for its own index carries a's id and is served there.
+    let (status, text) = send(
+        &a,
+        "PUT",
+        "/tenant-42_x/_doc/1?refresh=true",
+        Some(r#"{"n":1}"#),
+    );
+    assert!(status == 200 || status == 201, "{status} {text}");
+    let (status, text) = send(
+        &b,
+        "POST",
+        "/tenant-42_x/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let ours = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    assert!(ours.ends_with(".a"), "{ours}");
+    let (status, text) = send(
+        &b,
+        "DELETE",
+        "/_search/point_in_time",
+        Some(&format!(r#"{{"pit_id":"{ours}"}}"#)),
+    );
+    assert_eq!(status, 200, "{text}");
+}
+
+// AC-16
+#[test]
+fn without_a_map_ids_carry_no_tag() {
+    let dir = TempDir::new("continue-none");
+    let node = boot(dir.path(), "n1");
+    let (status, text) = send(
+        &node,
+        "PUT",
+        "/globex_x/_doc/1?refresh=true",
+        Some(r#"{"n":1}"#),
+    );
+    assert!(status == 200 || status == 201, "{status} {text}");
+    let (status, text) = send(
+        &node,
+        "POST",
+        "/globex_x/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let pit = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    assert!(oss_format::looks_like_an_id(&pit), "{pit}");
+    // A tagged id is read as its own part here: no map, nowhere to send it.
+    let (status, text) = send(
+        &node,
+        "POST",
+        "/_search",
+        Some(&format!(r#"{{"pit":{{"id":"{pit}.b"}}}}"#)),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["pit_id"], format!("{pit}.b").as_str());
+}
+
+// AC-16
+#[test]
+fn a_secured_search_of_a_view_is_placed_before_its_view_is_read() {
+    use crate::boot_security_dls::{admin, node_with};
+    let dir = TempDir::new("continue-secured");
+    let n = node_with(&dir, r#"{"index_permissions":[]}"#);
+    // docs -> 7538 (a); b's origin takes no connection.
+    let body = r#"{"persistent":{"serverless.clusters.origins":"a=http://127.0.0.1:1,b=http://127.0.0.1:1","serverless.clusters.self":"a","serverless.clusters.slots":"1;_;0-8000=a;8001-16383=b"}}"#;
+    let (status, text) = admin(&n, "PUT", "/_cluster/settings", Some(body));
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = admin(
+        &n,
+        "POST",
+        "/docs/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let pit = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    assert!(pit.ends_with(".a"), "{pit}");
+    let search = |id: &str| {
+        admin(
+            &n,
+            "POST",
+            "/_search",
+            Some(&format!(r#"{{"pit":{{"id":"{id}"}}}}"#)),
+        )
+    };
+    let (status, text) = search(&pit);
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["pit_id"], pit.as_str());
+    let (own, _) = oss_format::split_view_tag(&pit);
+    // Another cluster's view is sent there (here: nothing answers) without
+    // being looked for here, and an unknown cluster's is missing.
+    let (status, text) = search("AAAAAAAAAAAAAAAAAAAAAA.b");
+    assert_eq!(status, 503, "{text}");
+    let (status, text) = search(&format!("{own}.z"));
+    assert_eq!(status, 404, "{text}");
+}

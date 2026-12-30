@@ -9,10 +9,10 @@ mod params;
 use std::io::Write;
 use std::sync::Arc;
 
-use oss_format::looks_like_an_id;
+use oss_format::{looks_like_an_id, split_view_tag, tag_view};
 use oss_meta::{CaptureError, DescriptorStore, MetaError, PitClock, PointInTimeStore};
 use oss_rest::{
-    Exception, JSON, Length, Method, Request, Response, RestError, RouteError, Router,
+    Continued, Exception, JSON, Length, Method, Request, Response, RestError, RouteError, Router,
     write_json_str,
 };
 
@@ -136,9 +136,10 @@ impl PitService {
             Ok(view) => view,
         };
         let shards = view.shards.len();
+        let id = tag_view(&view.id, req.continuation_tag().as_deref());
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
         out.write_all(b"{\"pit_id\":")?;
-        write_json_str(&mut out, &view.id)?;
+        write_json_str(&mut out, &id)?;
         write!(
             out,
             ",\"_shards\":{{\"total\":{shards},\"successful\":{shards},\"skipped\":0,\"failed\":0}},\"creation_time\":{now},\"index\":"
@@ -162,11 +163,22 @@ impl PitService {
     }
 
     /// `DELETE /_search/point_in_time` with a body, and `/{id}`.
+    /// Ids that all name one other serverless cluster's views are sent to
+    /// it; in a list naming several clusters, another cluster's ids are
+    /// answered as not released here.
     pub fn delete(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let ids = match req.path_param("id") {
-            Some(id) => vec![id.into_owned()],
-            None => ids_of(req.body())?,
+        let (ids, in_body) = match req.path_param("id") {
+            Some(id) => (vec![id.into_owned()], false),
+            None => (ids_of(req.body())?, true),
         };
+        if let Some(tag) = crate::route_util::continuation::one_elsewhere(req, &ids)? {
+            let body = if in_body {
+                params::ids_body(&ids)
+            } else {
+                Vec::new()
+            };
+            return req.send_on(resp, &tag, body);
+        }
         self.release(req, resp, ids)
     }
 
@@ -188,9 +200,10 @@ impl PitService {
         let mut buf = self.buffer(req)?;
         let all = ids.iter().any(|id| id == "_all");
         let targets = if all {
+            let tag = req.continuation_tag();
             self.finished(&mut buf)?
                 .into_iter()
-                .map(|view| view.id)
+                .map(|view| tag_view(&view.id, tag.as_deref()))
                 .collect()
         } else {
             ids
@@ -203,11 +216,13 @@ impl PitService {
                 continue;
             }
             // An id that is no id was never a view, so it is not found, not
-            // a failure of the store.
-            let existed = looks_like_an_id(&id)
-                && self.pits.release(&id, &mut buf).map_err(|e| failed(&e))?;
+            // a failure of the store; nor is one another cluster holds.
+            let (own, tag) = split_view_tag(&id);
+            let existed = req.continued(tag)? == Continued::Here
+                && looks_like_an_id(own)
+                && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?;
             if existed && let Some(hook) = self.on_release.get() {
-                hook(&id);
+                hook(own);
             }
             released.push((id, existed));
         }
@@ -239,6 +254,7 @@ impl PitService {
     pub fn views(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let mut buf = self.buffer(req)?;
         let views = self.finished(&mut buf)?;
+        let tag = req.continuation_tag();
         let now = (self.clock)();
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
         out.write_all(b"{\"pits\":[")?;
@@ -247,7 +263,7 @@ impl PitService {
                 out.write_all(b",")?;
             }
             out.write_all(b"{\"pit_id\":")?;
-            write_json_str(&mut out, &view.id)?;
+            write_json_str(&mut out, &tag_view(&view.id, tag.as_deref()))?;
             write!(
                 out,
                 ",\"keep_alive\":{},\"index\":",
@@ -290,10 +306,14 @@ impl crate::search::ScrollViews for PitService {
         let mut buf = self.buffer(req)?;
         let mut freed: usize = 0;
         for id in ids {
-            if looks_like_an_id(id) && self.pits.release(id, &mut buf).map_err(|e| failed(&e))? {
+            let (own, tag) = split_view_tag(id);
+            if req.continued(tag)? == Continued::Here
+                && looks_like_an_id(own)
+                && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?
+            {
                 freed = freed.saturating_add(1);
                 if let Some(hook) = self.on_release.get() {
-                    hook(id);
+                    hook(own);
                 }
             }
         }

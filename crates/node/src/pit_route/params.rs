@@ -110,3 +110,24 @@ pub(super) fn ids_of(body: &mut Body<'_>) -> Result<Vec<String>, RestError> {
         )),
     }
 }
+
+/// A delete body naming `ids`, sent on to the cluster that holds them.
+pub(super) fn ids_body(ids: &[String]) -> Vec<u8> {
+    // ALLOC: the ids named, at most MAX_IDS of MAX_ID_BYTES, and their quotes.
+    let mut body = Vec::with_capacity(
+        ids.iter()
+            .map(|id| id.len().saturating_add(3))
+            .sum::<usize>()
+            .saturating_add(12),
+    );
+    body.extend_from_slice(b"{\"pit_id\":[");
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            body.push(b',');
+        }
+        // Writing to a Vec does not fail.
+        let _ = oss_rest::write_json_str(&mut body, id);
+    }
+    body.extend_from_slice(b"]}");
+    body
+}
