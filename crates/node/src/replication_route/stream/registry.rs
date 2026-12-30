@@ -220,7 +220,7 @@ impl ReplicationService {
     pub(super) fn reread(&self, tuning: &Tuning, now: u64, all: bool) {
         let buckets: Vec<u32> = {
             let mut inner = self.stream.lock();
-            inner.registry_due = now.saturating_add(tuning.registry);
+            inner.registry_read_at = now;
             inner
                 .served
                 .iter()

@@ -61,8 +61,10 @@ struct Inner {
     /// Buckets whose read failed, read again at `retry_at`.
     retry: BTreeSet<u32>,
     retry_at: u64,
-    /// When the served buckets with follows are read again.
-    registry_due: u64,
+    /// When the served buckets with follows were last read: the next read
+    /// is `registry_read_millis` after it, by the settings read each round,
+    /// so a lowered setting takes effect at once.
+    registry_read_at: u64,
     /// Copies running, and shards waiting for one, with whether each may
     /// make the follower's first manifest.
     copies: usize,
@@ -212,7 +214,7 @@ impl ReplicationService {
                 std::mem::take(&mut inner.members) || own_due,
                 std::mem::take(&mut inner.nudged),
                 std::mem::take(&mut inner.reread),
-                inner.registry_due <= now,
+                inner.registry_read_at.saturating_add(tuning.registry) <= now,
                 retry,
             )
         };
@@ -297,7 +299,7 @@ impl ReplicationService {
             at = at.min(due);
         }
         if inner.served.values().any(|held| *held) {
-            at = at.min(inner.registry_due);
+            at = at.min(inner.registry_read_at.saturating_add(tuning.registry));
         }
         if !inner.retry.is_empty() {
             at = at.min(inner.retry_at);

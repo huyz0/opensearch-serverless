@@ -42,10 +42,15 @@ fn index_docs(node: &oss_node::boot::Node, from: u32, to: u32) {
     assert_eq!(r.status, 200, "{}", r.text());
 }
 
-#[test]
-fn a_document_indexed_on_the_leader_after_the_first_copy_reaches_the_follower() {
-    let (leader_root, follower_root) = (TempDir::new("stream-l"), TempDir::new("stream-f"));
-    let leader = boot(leader_root.path(), &[]);
+/// A leader `logs` of two shards holding 20 documents that publishes
+/// within a second, and a follower node polling every 200 ms that knows its
+/// live members, with `settings` set too.
+fn pair(
+    leader_root: &std::path::Path,
+    follower_root: &std::path::Path,
+    settings: &str,
+) -> (oss_node::boot::Node, oss_node::boot::Node) {
+    let leader = boot(leader_root, &[]);
     // A leader writes its shard registers a checkpoint age after its
     // commits: a second here, so its writes are published within the test.
     let r = call(
@@ -65,20 +70,23 @@ fn a_document_indexed_on_the_leader_after_the_first_copy_reaches_the_follower() 
     );
     assert_eq!(r.status, 200, "{}", r.text());
     index_docs(&leader, 0, 20);
-    let node = follower(follower_root.path(), leader_root.path(), &[]);
-    let r = call(
-        &node,
-        "PUT",
-        "/_cluster/settings",
-        Some(
-            r#"{"persistent":{"serverless.replication.poll_millis":200,"serverless.replication.idle_max_millis":400}}"#,
-        ),
+    let node = follower(follower_root, leader_root, &[]);
+    let body = format!(
+        r#"{{"persistent":{{"serverless.replication.poll_millis":200,"serverless.replication.idle_max_millis":400{settings}}}}}"#
     );
+    let r = call(&node, "PUT", "/_cluster/settings", Some(&body));
     assert_eq!(r.status, 200, "{}", r.text());
     // The node learns its live members from its dead-log pass, about 20 s
     // after boot here; the cluster's first follow starts after that, before
     // any follow registered the registry, and must still find its server.
     std::thread::sleep(Duration::from_secs(30));
+    (leader, node)
+}
+
+#[test]
+fn a_document_indexed_on_the_leader_after_the_first_copy_reaches_the_follower() {
+    let (leader_root, follower_root) = (TempDir::new("stream-l"), TempDir::new("stream-f"));
+    let (leader, node) = pair(leader_root.path(), follower_root.path(), "");
     let r = start_follow(&node, "copy", "east", "logs");
     assert_eq!(r.status, 200, "{}", r.text());
     wait_status(&node, "copy", "SYNCING");
@@ -92,4 +100,98 @@ fn a_document_indexed_on_the_leader_after_the_first_copy_reaches_the_follower() 
         super::replication_follow::status(&node, "copy")["status"],
         "SYNCING"
     );
+}
+
+/// The active registry entries of `follower_root`'s bucket of `name`.
+fn active(follower_root: &std::path::Path, name: &str) -> Vec<String> {
+    use oss_node::writer::migrate::bucket;
+    let store = oss_blob::FsStore::new(follower_root).expect("opens");
+    let count = bucket::count(&store, &bucket::replications("")).expect("count");
+    let b = bucket::bucket_of(name, count);
+    bucket::scan(&store, &bucket::replications(""), b)
+        .expect("scans")
+        .into_iter()
+        .map(|e| e.id)
+        .collect()
+}
+
+/// `follower`'s status once `done` holds of it, within 60 s.
+fn wait_until(
+    node: &oss_node::boot::Node,
+    follower: &str,
+    done: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let started = Instant::now();
+    loop {
+        let now = super::replication_follow::status(node, follower);
+        if done(&now) {
+            return now;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "still {now}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_follow_past_the_cap_says_why_a_stop_ends_its_entry_and_an_orphan_entry_goes() {
+    use oss_node::writer::migrate::bucket::{self, Entry, Kind, State};
+    let (leader_root, follower_root) = (TempDir::new("stream-cap-l"), TempDir::new("stream-cap-f"));
+    let (_leader, node) = pair(
+        leader_root.path(),
+        follower_root.path(),
+        r#","serverless.replication.max_followed_shards":2,"serverless.replication.registry_read_millis":10000"#,
+    );
+    let r = start_follow(&node, "copy", "east", "logs");
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_status(&node, "copy", "SYNCING");
+    // A second follow of two shards is past this node's two.
+    let r = start_follow(&node, "over", "east", "logs");
+    assert_eq!(r.status, 200, "{}", r.text());
+    let over = wait_until(&node, "over", |s| {
+        s["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("max_followed_shards"))
+    });
+    assert_eq!(over["status"], "SYNCING", "{over}");
+    // An entry with no record, started long ago, in the bucket of a follow
+    // the node serves: the next read of that bucket removes it.
+    let store = oss_blob::FsStore::new(follower_root.path()).expect("opens");
+    let root = bucket::replications("");
+    let count = bucket::count(&store, &root).expect("count");
+    let ghost = (0..100_000)
+        .map(|n| format!("ghost-{n}"))
+        .find(|g| bucket::bucket_of(g, count) == bucket::bucket_of("copy", count))
+        .expect("a name in copy's bucket");
+    let entry = Entry {
+        id: ghost.clone(),
+        kind: Kind::Replication,
+        source: "east:logs".into(),
+        target: ghost.clone(),
+        state: State::Active,
+        started_millis: 1,
+        runner: None,
+    };
+    bucket::put(&store, &root, count, &entry).expect("puts");
+    assert!(active(follower_root.path(), "copy").contains(&ghost));
+    let started = Instant::now();
+    while active(follower_root.path(), "copy").contains(&ghost) {
+        assert!(started.elapsed() < Duration::from_secs(60), "{ghost} kept");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // A stop ends the follow's entry: no read serves it again.
+    let r = call(
+        &node,
+        "POST",
+        "/_plugins/_replication/copy/_stop",
+        Some("{}"),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let started = Instant::now();
+    while active(follower_root.path(), "copy").contains(&"copy".to_owned()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "copy still active"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
