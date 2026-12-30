@@ -1,7 +1,8 @@
-//! A shard's segments searched in slices answer as one collector does
-//! (`serverless.search.segment_slices`), and run faster.
+//! An aggregation pass split into slices answers as an unsplit one does
+//! (`serverless.search.segment_slices`), and a search for hits is one
+//! collector over the segments in order whatever the setting.
 //!
-//! The equivalence test is plain. The timing is ignored and prints its
+//! The equivalence tests are plain. The timing is ignored and prints its
 //! numbers (provisional: in-process emulator, one machine):
 //! `cargo test -p oss-reader --release --test it segment_slices:: -- --ignored --nocapture`.
 
@@ -17,11 +18,15 @@ use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_reader::dsl::parse_chunks;
 use oss_reader::search::{Hits, search};
-use oss_reader::search_slices::{set_escalation_micros, set_max_slices, splits};
+use oss_reader::search_slices::{set_max_slices, splits};
 use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs};
 
 const DOCS: usize = 120_000;
+
+/// Held by each test that sets the process-wide slice count or reads the
+/// split counter, so tests running at once do not see each other's.
+static SETTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The shard's size: `DOCS`, or `SLICE_DOCS` for a timing run on a bigger one.
 fn docs() -> usize {
@@ -67,18 +72,20 @@ const BODIES: &[&str] = &[
     r#"{"size":10,"sort":[{"k0":"asc"}],"query":{"match":{"x1":"u2"}}}"#,
 ];
 
-/// Both settings in one test: the slice count is process-wide.
+/// A search for hits answers the same at every setting and is never split:
+/// one collector over the segments in order, as Lucene's `IndexSearcher`
+/// without an executor. One test: the slice count is process-wide.
 #[test]
-fn slices_return_the_hits_and_totals_of_one_collector() {
+fn a_search_for_hits_is_one_collector_whatever_the_setting() {
+    let _setting = SETTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let shard = shard();
-    // Every search splits as soon as it has searched a few segments, so the
-    // equivalence is of searches that were cut, not of ones that were not.
-    set_escalation_micros(0, 0);
     let before = splits();
     for body in BODIES {
         set_max_slices(1);
         let one = run(&shard, body);
-        for n in [2, 3, 8, 64] {
+        for n in [2, 8, 64] {
             set_max_slices(n);
             let many = run(&shard, body);
             assert_eq!(many.hits, one.hits, "{n} slices: {body}");
@@ -87,20 +94,8 @@ fn slices_return_the_hits_and_totals_of_one_collector() {
             assert_eq!(many.max_score, one.max_score, "{n} slices max: {body}");
         }
     }
-    assert!(
-        splits() > before,
-        "no search was split: the equivalence above compared nothing"
-    );
-    // Searches that are not long keep their thread, whatever the setting.
-    set_max_slices(8);
-    set_escalation_micros(u64::MAX / 2, u64::MAX / 2);
-    let before = splits();
-    for body in BODIES {
-        run(&shard, body);
-    }
-    assert_eq!(splits(), before, "a search split before it was long");
     set_max_slices(1);
-    set_escalation_micros(500, 1_500);
+    assert_eq!(splits(), before, "a search for hits was split");
 }
 
 /// Aggregations a slice split merges exactly (integer values, so sums are
@@ -118,6 +113,9 @@ const AGGS: &[&str] = &[
 /// A split pass merges to the aggregations of an unsplit one.
 #[test]
 fn split_aggregations_equal_unsplit_ones() {
+    let _setting = SETTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let shard = shard();
     let mut split_some = false;
     for body in AGGS {
@@ -146,44 +144,9 @@ fn split_aggregations_equal_unsplit_ones() {
     assert_eq!(splits(), before, "a pass split with the setting at 1");
 }
 
-/// Queries with a lot to scan: every match counted, and no pruning.
-const HEAVY: &[&str] = &[
-    r#"{"size":10,"track_total_hits":true,"query":{"match":{"x0":"w3 u5 w1 u2"}}}"#,
-    r#"{"size":100,"track_total_hits":true,"query":{"bool":{"must":[{"match":{"x0":"w3"}}],"should":[{"match":{"x1":"u2"}},{"match":{"x1":"w4"}}],"filter":[{"range":{"n":{"gte":1000}}}]}}}"#,
-    r#"{"size":10,"track_total_hits":true,"query":{"bool":{"filter":[{"range":{"n":{"gte":1000,"lt":900000}}}]}}}"#,
-    r#"{"size":10,"track_total_hits":true,"sort":[{"n":"asc"}],"query":{"match":{"x0":"w3 u5 w1 u2"}}}"#,
-    r#"{"size":50,"track_total_hits":true,"sort":[{"n":"desc"},{"k0":"asc"}],"query":{"bool":{"must":[{"match":{"x0":"w3"}}],"filter":[{"range":{"n":{"gte":1000}}}]}}}"#,
-    r#"{"size":10,"sort":[{"k0":"asc"}],"query":{"match":{"x1":"u2"}}}"#,
-    r#"{"size":10,"sort":[{"n":"desc"}],"query":{"match_all":{}}}"#,
-];
-
 fn p50_p90(mut times: Vec<Duration>) -> (Duration, Duration) {
     times.sort();
     (times[times.len() / 2], times[times.len() * 9 / 10])
-}
-
-#[test]
-#[ignore = "a timing run; prints its numbers"]
-fn timings() {
-    let shard = shard();
-    for body in BODIES.iter().chain(HEAVY) {
-        for n in [1, 4] {
-            set_max_slices(n);
-            for _ in 0..3 {
-                run(&shard, body);
-            }
-            let times: Vec<Duration> = (0..30)
-                .map(|_| {
-                    let t = Instant::now();
-                    run(&shard, body);
-                    t.elapsed()
-                })
-                .collect();
-            let (p50, p90) = p50_p90(times);
-            println!("{n} slices p50 {p50:?} p90 {p90:?}  {body}");
-        }
-    }
-    set_max_slices(1);
 }
 
 #[test]
@@ -205,49 +168,6 @@ fn agg_timings() {
                 .collect();
             let (p50, p90) = p50_p90(times);
             println!("{n} slices p50 {p50:?} p90 {p90:?}  {body}");
-        }
-    }
-    set_max_slices(1);
-}
-
-/// `clients` threads search in a loop for two seconds: throughput and the
-/// latency a search sees, with slicing off and at 4.
-#[test]
-#[ignore = "a timing run; prints its numbers"]
-fn under_load() {
-    let shard = shard();
-    for body in HEAVY.iter().take(2).chain(&BODIES[3..4]) {
-        for clients in [1, 2, 4, 8] {
-            for n in [1, 4] {
-                set_max_slices(n);
-                let stop = Instant::now() + Duration::from_secs(2);
-                let all: Vec<Vec<Duration>> = std::thread::scope(|s| {
-                    let handles: Vec<_> = (0..clients)
-                        .map(|_| {
-                            s.spawn(|| {
-                                let mut times = Vec::new();
-                                while Instant::now() < stop {
-                                    let t = Instant::now();
-                                    run(&shard, body);
-                                    times.push(t.elapsed());
-                                }
-                                times
-                            })
-                        })
-                        .collect();
-                    handles
-                        .into_iter()
-                        .map(|h| h.join().expect("joins"))
-                        .collect()
-                });
-                let times: Vec<Duration> = all.into_iter().flatten().collect();
-                let done = times.len();
-                let (p50, p90) = p50_p90(times);
-                println!(
-                    "{clients} clients, {n} slices: {} searches/s p50 {p50:?} p90 {p90:?}  {body}",
-                    done / 2
-                );
-            }
         }
     }
     set_max_slices(1);

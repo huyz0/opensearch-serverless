@@ -7,15 +7,17 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use lucene_store::{Directory, SizedFile};
+use lucene_store::Directory;
+
+use super::whole::WholeFile;
 use oss_blob::{BlobError, BlobStore, ByteRange};
 use oss_format::{CommitManifest, ShardRef};
 
 use oss_blob::state::StateStore;
 
 use super::{
-    FileAt, Member, Reads, RestoreError, Restored, SIZED_MOST, blobs_of, read_manifest,
-    restore_files_as, restore_value_as, spread,
+    FileAt, Member, Reads, RestoreError, Restored, blobs_of, read_manifest, restore_files_as,
+    restore_value_as, spread,
 };
 use crate::takeover::fanout::ReadFanout;
 
@@ -121,7 +123,7 @@ fn fanned(
     fanout: &ReadFanout,
 ) -> Result<(), RestoreError> {
     // ALLOC: one entry a large file of the commit, one a blob of the rest.
-    let mut parted: Vec<(SizedFile, String, u64)> = Vec::new();
+    let mut parted: Vec<(WholeFile, String, u64)> = Vec::new();
     let mut spans: Vec<(String, Vec<Member>)> = Vec::new();
     for (blob, members) in blobs {
         // The files between two parted ones are one span: a span never
@@ -130,11 +132,11 @@ fn fanned(
         let mut rest = Vec::with_capacity(members.len());
         for m in members {
             let sized = match m.length {
-                Some(len) if len > PART && len <= SIZED_MOST => dir
-                    .create_sized_file(&m.name, len)
+                Some(len) if len > PART => WholeFile::create(dir, &m.name, len)
                     // ALLOC: error path; one message.
                     .map_err(|e| RestoreError::Directory(e.to_string()))?,
-                // A directory with no sized files reads it in the span.
+                // A directory that does not keep files in memory reads it in
+                // the span.
                 _ => None,
             };
             match sized {
@@ -155,7 +157,9 @@ fn fanned(
     run(store, &tasks, dir, buf, fanout)?;
     drop(tasks);
     for (file, _, _) in parted {
-        file.publish();
+        file.publish(dir)
+            // ALLOC: error path; one message.
+            .map_err(|e| RestoreError::Directory(e.to_string()))?;
     }
     Ok(())
 }
@@ -179,7 +183,7 @@ enum Task<'a> {
 /// The parts of every large file, then the spans: the long reads start
 /// first.
 fn plan<'a>(
-    parted: &'a mut [(SizedFile, String, u64)],
+    parted: &'a mut [(WholeFile, String, u64)],
     spans: &'a [(String, Vec<Member>)],
 ) -> Vec<Task<'a>> {
     // ALLOC: one task a part and one a span, bounded by the commit's files

@@ -1,6 +1,6 @@
 # 0173: A long search hands its unsearched segments to idle cores, behind a setting, default off
 
-**Status:** Accepted after two independent reviews, 2026-12-07 (see Review).
+**Status:** Superseded 2026-12-30: a search for hits is one collector over the segments in order again, as Lucene's `IndexSearcher` without an executor. lucene-rust removed the escalating searches (#1058: no Java counterpart, threads outside any budget), and two independent reviews plus a tie-break chose to drop the feature rather than restore or re-implement it: off by default, gains only provisional (4-core emulator) and mixed under load. Aggregation passes still split ([ADR 0174](0174-metric-and-histogram-aggregations-split-across-idle-cores-behind-a-setting.md)). Accepted after two independent reviews, 2026-12-07 (see Review).
 
 ## Context
 

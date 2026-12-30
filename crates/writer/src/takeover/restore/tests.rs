@@ -190,8 +190,8 @@ fn reading_by_runs_refuses_a_file_of_unknown_length_before_any_read() {
     assert_eq!(st.meter().total(), before, "nothing read");
 }
 
-/// A memory directory that remembers the length each sized file was
-/// created with.
+/// A memory directory that remembers the length of each file handed to it
+/// whole.
 #[derive(Default)]
 struct Sizes {
     dir: ByteBuffersDirectory,
@@ -209,12 +209,18 @@ impl Directory for Sizes {
     fn create_output(&self, name: &str) -> lucene_store::Result<FsIndexOutput> {
         self.dir.create_output(name)
     }
-    fn create_output_sized(&self, name: &str, len: u64) -> lucene_store::Result<FsIndexOutput> {
+    fn keeps_files_in_memory(&self) -> bool {
+        true
+    }
+    fn write_file(&self, name: &str, bytes: std::sync::Arc<[u8]>) -> lucene_store::Result<()> {
         if let Ok(mut sized) = self.sized.lock() {
             // ALLOC: test data, one name.
-            sized.push((name.to_owned(), len));
+            sized.push((
+                name.to_owned(),
+                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            ));
         }
-        self.dir.create_output_sized(name, len)
+        self.dir.write_file(name, bytes)
     }
     fn sync(&self, names: &[String]) -> lucene_store::Result<()> {
         self.dir.sync(names)
@@ -243,7 +249,8 @@ fn a_file_of_known_length_is_created_at_that_length() {
         member("a", 0, Some(4)),
         member("huge", 4, Some(SIZED_MOST + 1)),
     ];
-    // The huge file is created growing, then found short of its length.
+    // The huge file streams through an output, then is found short of its
+    // length; the other is handed over whole.
     assert!(matches!(
         spread(&st, "blob", &members, &dir, &mut [0u8; 3]),
         Err(RestoreError::Short(_))
