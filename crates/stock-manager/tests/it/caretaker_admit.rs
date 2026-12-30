@@ -1,16 +1,30 @@
 use oss_stock_coordination::wire::{PublishResponse, PublishWithJoinResponse};
-use oss_stock_manager::caretaker::{CARETAKER_ATTRIBUTE, Caretaker, Effect, Mode};
+use oss_stock_manager::abdication::{CARETAKER_ATTRIBUTE, LEADER_ATTRIBUTE};
+use oss_stock_manager::caretaker::{Caretaker, Effect, Mode};
 use oss_stock_manager::{CoordinationState, DefaultElectionStrategy, InMemoryPersistedState};
 use oss_transport::node::DiscoveryNode;
 
 use crate::caretaker_sim::{node, uuids};
 use crate::support::{config, node_with_ephemeral, state};
 
-type Keeper = Caretaker<InMemoryPersistedState, DefaultElectionStrategy>;
+pub(crate) type Keeper = Caretaker<InMemoryPersistedState, DefaultElectionStrategy>;
 
 /// A lone Rust voter that won, committed and found no one to hand to,
 /// with `known` in its state.
-fn stayed(known: &[DiscoveryNode]) -> Keeper {
+pub(crate) fn stayed(known: &[DiscoveryNode]) -> Keeper {
+    let mut keeper = won(known);
+    let effects = drain(&mut keeper);
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::NoAbdicationTarget))
+    );
+    assert_eq!(keeper.mode(), &Mode::Leader);
+    keeper
+}
+
+/// As [`stayed`], its effects not yet polled.
+pub(crate) fn won(known: &[DiscoveryNode]) -> Keeper {
     let rust_node = node("rust", true);
     let voters = config(&["rust"]);
     let mut s = state(2, 5, &rust_node, &voters, &voters, 5);
@@ -27,13 +41,6 @@ fn stayed(known: &[DiscoveryNode]) -> Keeper {
         uuids(),
     );
     keeper.election_due().expect("no write fails");
-    let effects = drain(&mut keeper);
-    assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, Effect::NoAbdicationTarget))
-    );
-    assert_eq!(keeper.mode(), &Mode::Leader);
     keeper
 }
 
@@ -310,10 +317,11 @@ fn a_node_at_the_joiners_address_is_replaced_and_others_kept() {
 }
 
 #[test]
-fn only_the_caretaker_value_of_the_attribute_marks_a_caretaker() {
+fn only_the_rust_manager_values_of_the_attribute_mark_a_rust_manager() {
     let keeper = stayed(&[]);
     for (key, value, caretaker) in [
         (CARETAKER_ATTRIBUTE.0, CARETAKER_ATTRIBUTE.1, true),
+        (LEADER_ATTRIBUTE.0, LEADER_ATTRIBUTE.1, true),
         (CARETAKER_ATTRIBUTE.0, "other", false),
         ("other", CARETAKER_ATTRIBUTE.1, false),
     ] {

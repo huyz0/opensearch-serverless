@@ -4,6 +4,8 @@
 // ARITH: test terms, versions and counters stay far below their types' bounds.
 #![allow(clippy::arithmetic_side_effects)]
 
+/// Who a Rust manager may hand the role to, and the caretaker's hand-over.
+mod abdication;
 /// The caretaker: stand, publish, hand on, against Java-shaped voters.
 mod caretaker;
 /// A Java node taken in after the caretaker found no one to hand to.

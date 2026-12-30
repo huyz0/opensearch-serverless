@@ -10,7 +10,7 @@
 //! joiner the role as after its first publication.
 //!
 //! Only a Java node is taken in: a caretaker never hands the role to
-//! another caretaker, which would hand it on in turn. Any other joiner is
+//! another Rust manager, which would hand it on in turn. Any other joiner is
 //! refused as before. A joiner that conflicts with a known node (a
 //! restarted node: the same id with a new ephemeral id, or the same
 //! address) replaces it, as `becomeClusterManagerAndTrimConflictingNodes`
@@ -24,30 +24,23 @@ use oss_stock_coordination::wire::ApplyCommitRequest;
 use oss_transport::node::DiscoveryNode;
 
 use super::{Caretaker, Effect, Mode};
+use crate::abdication::{abdication_candidates, is_rust_manager, may_win_election};
 use crate::persisted::PersistedState;
 use crate::state::CoordinationError;
 use crate::strategy::ElectionStrategy;
 
-/// The node attribute a Rust caretaker announces, and its value.
-pub const CARETAKER_ATTRIBUTE: (&str, &str) = ("oss_cluster_manager", "caretaker");
-
-/// Whether `node` announces itself a caretaker.
-pub fn is_caretaker(node: &DiscoveryNode) -> bool {
-    node.attributes
-        .iter()
-        .any(|(key, value)| key == CARETAKER_ATTRIBUTE.0 && value == CARETAKER_ATTRIBUTE.1)
-}
-
 impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
     /// Whether it stays the manager of a committed state, having found no
     /// one to hand to, and would take `joiner` in: a Java
-    /// cluster-manager-eligible node.
+    /// cluster-manager-eligible node that may win an election, as only
+    /// such a node can be handed the role once it accepted.
     pub fn admits(&self, joiner: &DiscoveryNode) -> bool {
         self.mode == Mode::Leader
             && self.published.is_none()
             && joiner.id != self.local.id
             && is_cluster_manager_eligible(joiner)
-            && !is_caretaker(joiner)
+            && !is_rust_manager(joiner)
+            && may_win_election(self.coordination.last_accepted(), joiner)
     }
 
     /// Publishes the committed state with `joiner` in it, if it
@@ -105,22 +98,30 @@ impl<P: PersistedState, S: ElectionStrategy> Caretaker<P, S> {
         Ok(commit.or(counted))
     }
 
-    /// The node `abdicateTo` hands the role to: a Java manager-eligible
-    /// node that accepted the publication, a voter first; never a
-    /// caretaker.
+    /// The node `abdicateTo` hands the role to: one of the nodes that
+    /// accepted the publication the role may go to
+    /// ([`abdication_candidates`]) in the committed state, as the Java reads
+    /// the last accepted state after the commit; a voter first, where the
+    /// Java picks at random.
     pub(super) fn abdication_target(&self) -> Option<DiscoveryNode> {
+        let state = self.coordination.last_accepted();
+        // The nodes that completed it: those that accepted, and this one,
+        // as the Java's publication targets include the local node.
+        // ALLOC: one entry per node that accepted, and this one.
+        let mut completed = self.acked.clone();
+        if !completed.iter().any(|n| n.id == self.local.id) {
+            completed.push(self.local.clone());
+        }
+        let candidates =
+            abdication_candidates(state, &completed, &self.local, self.coordination.strategy());
         // Abdication follows a commit, which made the accepted
         // configuration the committed one.
         let voters = self.coordination.last_committed_configuration();
-        let eligible = |node: &&DiscoveryNode| {
-            node.id != self.local.id && is_cluster_manager_eligible(node) && !is_caretaker(node)
-        };
-        self.acked
+        candidates
             .iter()
-            .filter(eligible)
             .find(|node| voters.contains(&node.id))
-            .or_else(|| self.acked.iter().find(eligible))
-            .cloned()
+            .or_else(|| candidates.first())
+            .map(|node| (*node).clone())
     }
 }
 

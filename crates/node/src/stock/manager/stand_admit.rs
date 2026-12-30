@@ -22,7 +22,7 @@ use oss_stock_coordination::wire::{
 };
 use oss_stock_coordination::{CallFailure, Follower, Millis, RequestId};
 use oss_stock_manager::CoordinationError;
-use oss_stock_manager::caretaker::is_caretaker;
+use oss_stock_manager::abdication::is_rust_manager;
 use oss_transport::node::DiscoveryNode;
 
 use super::{Out, Purpose, Stand, unreadable};
@@ -159,7 +159,7 @@ impl Stand {
         let Some(vote) = follower.last_vote() else {
             return false;
         };
-        if vote.term <= self.voted_java || is_caretaker(&vote.target) {
+        if vote.term <= self.voted_java || is_rust_manager(&vote.target) {
             return false;
         }
         self.voted_java = vote.term;
