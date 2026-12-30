@@ -386,3 +386,42 @@ fn a_min_score_keeps_a_function_score_without_functions() {
     assert!(k.contains("Multiply/"), "{k}");
     assert!(needs);
 }
+
+/// An expression reads number params and the number or date doc values of
+/// a field (`value`, `min`, `max`, `avg`, `median`, `sum`, `empty`,
+/// `length`); any other variable fails the shard with a script error.
+#[test]
+fn an_expression_binds_number_params_and_number_doc_values_only() {
+    let built_with = |src: &str| {
+        built(&format!(
+            r#"{{"script_score":{{"script":{{"lang":"expression","source":"{src}","params":{{"factor":2,"l":5000000000,"d":1.5}}}}}}}}"#
+        ))
+    };
+    for src in [
+        "doc['year'].max + doc['year'].avg + doc['year'].median + doc['year'].sum + doc['big'].min",
+        "doc['year'].empty ? 1 : doc['year'].length",
+        "factor * 2",
+        "l * d",
+    ] {
+        assert!(built_with(src).is_ok(), "{src}");
+    }
+    for (src, want) in [
+        (
+            "doc['title'].value",
+            "[title] is not a number or a date field, which an expression reads",
+        ),
+        ("doc['nope'].value", "No field found for [nope] in mapping"),
+        (
+            "doc['year'].bogus",
+            "Variable [doc['year'].bogus] is not served: only value, min, max, avg, median, sum, empty and length of a field",
+        ),
+        ("x.y", "Variable [x.y] is not a number param or a doc value"),
+    ] {
+        let failure = built_with(src).expect_err(src);
+        assert_eq!(
+            (failure.kind, failure.reason.as_str()),
+            ("script_exception", want),
+            "{src}"
+        );
+    }
+}
