@@ -2,7 +2,7 @@
 //! node holds, as the cluster settings say now.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use oss_types::settings::Source;
@@ -47,6 +47,17 @@ pub struct Upstream {
     /// The trust and the route node's own identity toward the stock
     /// cluster, from node-local files, once the divert is assembled.
     pub(super) identity: OnceLock<Arc<super::identity::Identity>>,
+    /// Whether this node authenticates and authorizes every request.
+    pub(super) guarded: AtomicBool,
+    /// Whether this node takes its security configuration from the stock
+    /// cluster's mirror (`serverless.security.source: stock`).
+    pub(super) mirrored: AtomicBool,
+    /// The stock cluster the mirror is pinned to
+    /// (`serverless.security.stock_cluster_uuid`), when set.
+    pub(super) pinned: RwLock<Option<Arc<str>>>,
+    /// The last reason logged for not serving beside the security plugin,
+    /// with its origin generation: each is logged once, not each request.
+    logged: Mutex<Option<(u64, &'static str)>>,
 }
 
 impl crate::plugin_gates::StockWatch for Upstream {
@@ -93,6 +104,10 @@ impl Default for Upstream {
             ),
             forward_default_pipeline: AtomicBool::new(false),
             identity: OnceLock::new(),
+            guarded: AtomicBool::new(false),
+            mirrored: AtomicBool::new(false),
+            pinned: RwLock::new(None),
+            logged: Mutex::new(None),
         }
     }
 }
@@ -139,6 +154,17 @@ impl Upstream {
             self.forward_default_pipeline
                 .store(word == "allow", Ordering::Relaxed);
         }
+        let source = crate::security_setting::mirror::SOURCE;
+        self.mirrored.store(
+            held.value(source.key()).map(|v| source.parse(v)) == Some(Ok("stock")),
+            Ordering::Relaxed,
+        );
+        let pin = held
+            .value(crate::security_setting::mirror::STOCK_CLUSTER_UUID.key())
+            .filter(|v| !v.is_empty())
+            // ALLOC: one uuid a settings change.
+            .map(Arc::from);
+        *self.pinned.write().unwrap_or_else(PoisonError::into_inner) = pin;
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
@@ -204,6 +230,79 @@ impl Upstream {
     /// (`serverless.stock.release_fence_hold_seconds`).
     pub(crate) fn release_fence_hold(&self) -> Duration {
         Duration::from_secs(self.fence_hold.load(Ordering::Relaxed))
+    }
+
+    /// What keeps this node from serving beside a stock cluster running the
+    /// security plugin, at origin generation `origin`, if anything (ADR 0218
+    /// section 10): it must check every request (its guard on), against the
+    /// stock cluster's own configuration (reading the mirror), of the
+    /// cluster it sends to (the `cluster_uuid` the route node read at the
+    /// last look is the mirror's pin), and ask that cluster as itself, so a
+    /// create's check and a release's calls are authorized there.
+    pub(crate) fn secured_unserved(&self, origin: u64) -> Option<&'static str> {
+        if !self.guarded.load(Ordering::Relaxed) {
+            return Some("this node's security is off");
+        }
+        if !self.mirrored.load(Ordering::Relaxed) {
+            return Some("serverless.security.source is not stock");
+        }
+        let url = self
+            .origin
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if !url.is_some_and(|o| self.identity().speaks_to(&o)) {
+            return Some("the route node has no identity of its own toward the stock cluster");
+        }
+        let pinned = self
+            .pinned
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let read = self.holds.get().and_then(|h| h.cluster_uuid(origin));
+        match (pinned, read) {
+            (Some(pin), Some(read)) if pin == read => None,
+            (_, None) => Some(
+                "the stock cluster did not tell the route node its cluster_uuid (GET / needs cluster:monitor/main)",
+            ),
+            _ => {
+                Some("the upstream is not the cluster serverless.security.stock_cluster_uuid pins")
+            }
+        }
+    }
+
+    /// Whether a release is refused for the stock cluster's security plugin:
+    /// it runs it ([`Self::secured`]) and this node cannot serve beside it
+    /// ([`Self::secured_unserved`]), which is logged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::secured`].
+    pub(crate) fn secured_refused(&self) -> Result<bool, String> {
+        let origin = self.generation.load(Ordering::Acquire);
+        if !self.secured()? {
+            return Ok(false);
+        }
+        Ok(self.unserved_logged(origin))
+    }
+
+    /// Whether [`Self::secured_unserved`] has a reason, logging it: a
+    /// client is told only that the node is not set up for it.
+    pub(crate) fn unserved_logged(&self, origin: u64) -> bool {
+        let Some(missing) = self.secured_unserved(origin) else {
+            return false;
+        };
+        let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
+        if *logged != Some((origin, missing)) {
+            *logged = Some((origin, missing));
+            let read = self.holds.get().and_then(|h| h.cluster_uuid(origin));
+            oss_obs::warn!(
+                "refused beside the stock cluster's security plugin",
+                missing = missing,
+                cluster_uuid = read.as_deref().unwrap_or("")
+            );
+        }
+        true
     }
 
     /// Whether the stock cluster runs the security plugin, as the divert

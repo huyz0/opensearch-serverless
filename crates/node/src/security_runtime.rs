@@ -63,8 +63,9 @@ pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
 
 /// Whether `key` is a setting only the security administrator writes and a snapshot restore
 /// never sets: the SAML domain's (ADR 0146), the Kerberos acceptor's (ADR 0192) and the authentication
-/// domains' and audit log's node settings (ADR 0191), and the stock repository roots, which
-/// bound what a restore may read and an export may write.
+/// domains' and audit log's node settings (ADR 0191), the stock repository roots, which
+/// bound what a restore may read and an export may write, and the settings naming the stock
+/// cluster a route node asks as itself and whose security it enforces.
 #[must_use]
 pub fn admin_only_setting(key: &str) -> bool {
     key.starts_with(SAML_PREFIX)
@@ -72,7 +73,18 @@ pub fn admin_only_setting(key: &str) -> bool {
         || key == KERBEROS_PRINCIPALS
         || key == KERBEROS_SKEW
         || crate::security_setting::knobs::is_knob(key)
+        || SERVED_BESIDE.contains(&key)
 }
+
+/// The settings that decide which stock cluster a route node sends to and
+/// whose security configuration it enforces: written by the security
+/// administrator only, since a route node asks that cluster as itself.
+pub(crate) const SERVED_BESIDE: &[&str] = &[
+    "serverless.stock.upstream",
+    "serverless.stock.base",
+    "serverless.security.source",
+    "serverless.security.stock_cluster_uuid",
+];
 
 /// Seconds of a Kerberos clock skew: a whole number of `s`, `m` or `h`, from 1 s to an hour.
 #[must_use]

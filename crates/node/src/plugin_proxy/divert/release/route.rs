@@ -7,8 +7,8 @@
 //! releases: one resumes only when a caller asks again. The run goes on in
 //! a thread of its own unless `wait_for_completion=true`, which holds the
 //! request, and an HTTP worker, until the run ends. Both routes are
-//! `all_access`, the only gate: a stock cluster running the security
-//! plugin is refused, and no caller's credentials are sent to Java.
+//! `all_access`; Java is asked as the route node, never with a caller's
+//! credentials, and beside its security plugin only by a node serving it.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -171,9 +171,8 @@ impl Releases {
     }
 
     /// Calls `body` with the ports of a release of `name` asking Java at
-    /// `origin`. No credentials are sent: a stock cluster running the
-    /// security plugin is refused, so this cluster's `all_access` is the
-    /// only gate, and its callers' credentials are not Java's to see.
+    /// `origin`, as the route node: callers' credentials are not Java's to
+    /// see, and beside its security plugin only a node serving it releases.
     fn with_ports<R>(
         &self,
         (name, origin): (&str, &str),
@@ -187,7 +186,7 @@ impl Releases {
             name,
             authorization: self.agent.authorization(origin),
             budget: &self.budget,
-            secured: Box::new(move || upstream.secured()),
+            secured: Box::new(move || upstream.secured_refused()),
         };
         let here = Here {
             indices: &self.indices,

@@ -86,6 +86,14 @@ impl Identity {
         })
     }
 
+    /// Whether the route node's own questions to `origin` carry an identity:
+    /// a client certificate over `https`, or basic auth where
+    /// [`Own::authorization`] sends it.
+    pub(crate) fn speaks_to(&self, origin: &str) -> bool {
+        (self.client.is_some() && origin.starts_with("https://"))
+            || (self.basic.is_some() && private_line(origin))
+    }
+
     /// The agent for forwarded requests and questions asked with a client's
     /// credentials: the trust, and no identity of the route node's.
     pub(crate) fn agent(&self, connect: Duration, timeout: Duration) -> ureq::Agent {
@@ -111,7 +119,8 @@ impl Identity {
 }
 
 /// Loads the identity `files` name into `upstream`, before any agent is
-/// made from it. A second assembly of the node keeps the first's.
+/// made from it, and whether the node checks every request (`guarded`). A
+/// second assembly of the node keeps the first's identity.
 ///
 /// # Errors
 ///
@@ -119,7 +128,11 @@ impl Identity {
 pub(crate) fn install(
     upstream: &super::Upstream,
     files: &StockIdentityFiles,
+    guarded: bool,
 ) -> Result<(), crate::assemble::AssembleError> {
+    upstream
+        .guarded
+        .store(guarded, std::sync::atomic::Ordering::Relaxed);
     let identity = Identity::load(files).map_err(crate::assemble::AssembleError::Settings)?;
     if upstream.identity.set(Arc::new(identity)).is_err() {
         oss_obs::info!("the stock identity was already loaded; changed files take a restart");

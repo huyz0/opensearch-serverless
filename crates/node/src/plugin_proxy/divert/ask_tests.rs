@@ -143,3 +143,15 @@ fn a_question_carries_the_clients_credentials_or_the_route_nodes_never_both() {
         heads[3]
     );
 }
+
+// docs/specs/unlisted-indices AC-38
+#[test]
+fn the_cluster_uuid_is_read_from_the_root_answer() {
+    use super::cluster_uuid_of;
+    let body =
+        br#"{"name":"n1","cluster_name":"c","cluster_uuid":"Ab_Cd","version":{"number":"3.1.0"}}"#;
+    assert_eq!(cluster_uuid_of(body).as_deref(), Some("Ab_Cd"));
+    assert_eq!(cluster_uuid_of(br#"{"cluster_uuid":""}"#), None);
+    assert_eq!(cluster_uuid_of(br#"{"cluster_uuid":7}"#), None);
+    assert_eq!(cluster_uuid_of(b"not json"), None);
+}

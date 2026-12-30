@@ -211,7 +211,10 @@ impl Java for JavaHttp<'_> {
         // ALLOC: the reasons of one refused release, a few messages.
         let mut refused = Vec::new();
         if (self.secured)()? {
-            refused.push("the stock cluster runs the security plugin".to_owned());
+            refused.push(
+                "the stock cluster runs the security plugin and this route node is not set up to serve beside it"
+                    .to_owned(),
+            );
         }
         // ALLOC: one URL a call.
         let mut url = format!("{}/_plugins/_ism/explain/", self.origin);

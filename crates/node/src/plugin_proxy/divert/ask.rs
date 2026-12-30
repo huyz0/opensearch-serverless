@@ -2,7 +2,8 @@
 //! holds a name and whether an index of it has a default pipeline
 //! (`GET /<name>/_settings/index.default_pipeline`, with the client's
 //! credentials, or as the route node for a create), and whether it runs the
-//! security plugin (`GET /_nodes/_local/plugins`, as the route node).
+//! security plugin (`GET /_nodes/_local/plugins`, as the route node), and
+//! then which cluster it is (`GET /`'s `cluster_uuid`, as the route node).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,7 +91,38 @@ impl Ask for SettingsOfName {
             _ => None,
         }
     }
+
+    fn cluster_uuid(&self) -> Option<Arc<str>> {
+        let origin = self.upstream.origin()?;
+        // ALLOC: one URL a look, at most once a check period.
+        let url = format!("{origin}/");
+        let mut answer = self.own.get(&url).call().ok()?;
+        if answer.status().as_u16() != 200 {
+            return None;
+        }
+        // ALLOC: one answer a look, at most ROOT_BYTES.
+        let body = answer
+            .body_mut()
+            .with_config()
+            .limit(ROOT_BYTES)
+            .read_to_vec()
+            .ok()?;
+        cluster_uuid_of(&body)
+    }
 }
+
+/// The `cluster_uuid` of a `GET /` answer.
+pub(super) fn cluster_uuid_of(body: &[u8]) -> Option<Arc<str>> {
+    use oss_doc::mapping::json::{Json, parse};
+    match parse(body).ok()?.get("cluster_uuid") {
+        // ALLOC: one uuid a look.
+        Some(Json::Str(uuid)) if !uuid.is_empty() => Some(Arc::from(uuid.as_str())),
+        _ => None,
+    }
+}
+
+/// The most of Java's `GET /` answer a look reads.
+const ROOT_BYTES: u64 = 16 << 10;
 
 /// The most of Java's plugin list a look reads: one node's, the node the
 /// upstream reached, since the security plugin runs on every node or none.

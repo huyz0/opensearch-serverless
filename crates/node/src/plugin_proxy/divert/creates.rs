@@ -3,10 +3,13 @@
 //! local create never shadows a Java index (ADR 0218 section 9; the slice 2
 //! decision in `docs/specs/unlisted-indices`).
 //!
-//! While Java runs the security plugin no serverless index is created at
-//! all: its rules are not yet evaluated here. Whether it does is looked up
-//! unauthenticated (`GET /_nodes/_local/plugins`, a `401` or `403` counting as the
-//! plugin) at the first create after `serverless.stock.security_check_seconds`.
+//! While Java runs the security plugin a serverless index is created only by
+//! a route node that serves beside it (AC-38: its guard on, reading the
+//! stock cluster's mirror, asking as itself the cluster the mirror pins);
+//! otherwise the create is refused and the reason logged. Whether Java runs
+//! it is looked up as the route node (`GET /_nodes/_local/plugins`, a `401`
+//! or `403` counting as the plugin) at the first create after
+//! `serverless.stock.security_check_seconds`.
 //!
 //! The check sits at the catalog's create, so it covers an explicit create,
 //! an auto-create by a write or a bulk item, an alias create and every
@@ -54,13 +57,15 @@ impl CreateCheck for NotHeldThere {
             Some(false) => {}
             // ALLOC: error path; one message.
             Some(true) => {
-                return Err(MetaError::Refused {
-                    status: 400,
-                    kind: "illegal_argument_exception",
-                    reason: format!(
-                        "the stock cluster runs the security plugin, so no serverless index is created beside it yet; [{name}] is not created"
-                    ),
-                });
+                if self.upstream.unserved_logged(origin) {
+                    return Err(MetaError::Refused {
+                        status: 400,
+                        kind: "illegal_argument_exception",
+                        reason: format!(
+                            "the stock cluster runs the security plugin and this route node is not set up to serve beside it; [{name}] is not created"
+                        ),
+                    });
+                }
             }
             None => return Err(unavailable(name)),
         }
