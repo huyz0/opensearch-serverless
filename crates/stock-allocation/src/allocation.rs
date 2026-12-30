@@ -7,6 +7,7 @@
 //! keeps off some nodes, the debug mode, and the awareness values the
 //! round has worked out.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -36,7 +37,7 @@ pub enum DebugMode {
 
 /// One round's view for the deciders.
 pub struct RoutingAllocation<'a> {
-    nodes: &'a RoutingNodes,
+    nodes: Cow<'a, RoutingNodes>,
     state: &'a ClusterState,
     settings: Settings,
     nanos: i64,
@@ -51,6 +52,26 @@ impl<'a> RoutingAllocation<'a> {
     /// under the state's cluster settings, at `nanos`.
     pub fn new(
         nodes: &'a RoutingNodes,
+        state: &'a ClusterState,
+        node_settings: &Settings,
+        nanos: i64,
+    ) -> Self {
+        Self::over(Cow::Borrowed(nodes), state, node_settings, nanos)
+    }
+
+    /// A round that owns `nodes`, so its allocators can move copies
+    /// between the deciders' questions.
+    pub fn owning(
+        nodes: RoutingNodes,
+        state: &'a ClusterState,
+        node_settings: &Settings,
+        nanos: i64,
+    ) -> Self {
+        Self::over(Cow::Owned(nodes), state, node_settings, nanos)
+    }
+
+    fn over(
+        nodes: Cow<'a, RoutingNodes>,
         state: &'a ClusterState,
         node_settings: &Settings,
         nanos: i64,
@@ -84,11 +105,21 @@ impl<'a> RoutingAllocation<'a> {
 
     /// The round's copies.
     pub fn routing_nodes(&self) -> &RoutingNodes {
-        self.nodes
+        &self.nodes
+    }
+
+    /// The round's copies, to move (a borrowed round copies them first).
+    pub(crate) fn routing_nodes_mut(&mut self) -> &mut RoutingNodes {
+        self.nodes.to_mut()
+    }
+
+    /// The round's copies once it is over.
+    pub fn into_routing_nodes(self) -> RoutingNodes {
+        self.nodes.into_owned()
     }
 
     /// The state the round started from.
-    pub fn state(&self) -> &ClusterState {
+    pub fn state(&self) -> &'a ClusterState {
         self.state
     }
 

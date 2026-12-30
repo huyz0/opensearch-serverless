@@ -2,13 +2,13 @@
 //! round.
 
 use oss_stock_allocation::{
-    AllocationError, AllocationService, Clock, CopyRef, DelayClock, FailedShard, SequenceIds,
-    StaleShard, delayed_unassigned_count, next_delayed_allocation,
+    AllocationError, AllocationService, Clock, CopyRef, DelayClock, FailedShard, StaleShard,
+    delayed_unassigned_count, next_delayed_allocation,
 };
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::wire::settings::{SettingValue, Settings};
 
-use crate::support::{Case, cases, shard};
+use crate::support::{Case, cases, host, node_of, shard};
 
 fn case(name: &str) -> Case {
     cases().into_iter().find(|c| c.name == name).unwrap()
@@ -28,19 +28,18 @@ fn set(settings: &mut Settings, key: &str, value: &str) {
 #[test]
 fn empty_rounds_change_nothing() {
     let state = case("start_replica").before;
-    let service = AllocationService::default();
+    let service = AllocationService::routing_only(Settings::default());
     let delays = DelayClock::new();
-    let mut ids = SequenceIds::new("x");
     let started = service
-        .apply_started_shards(&state, &[], &delays, &CLOCK, &mut ids)
+        .apply_started_shards(&state, &[], &mut host(&delays, &CLOCK))
         .unwrap();
     assert!(started.state.is_none());
     let failed = service
-        .apply_failed_shards(&state, &[], &[], &delays, &CLOCK)
+        .apply_failed_shards(&state, &[], &[], &mut host(&delays, &CLOCK))
         .unwrap();
     assert!(failed.state.is_none() && failed.delays.is_empty());
     let dead = service
-        .disassociate_dead_nodes(&state, &delays, &CLOCK)
+        .disassociate_dead_nodes(&state, &mut host(&delays, &CLOCK))
         .unwrap();
     assert!(dead.state.is_none());
 }
@@ -48,8 +47,7 @@ fn empty_rounds_change_nothing() {
 #[test]
 fn starting_what_is_not_initializing_is_refused() {
     let state = case("start_replica").before;
-    let service = AllocationService::default();
-    let mut ids = SequenceIds::new("x");
+    let service = AllocationService::routing_only(Settings::default());
     let s = shard(&state, "i", "0");
     for id in ["p0", "nobody"] {
         let refused = service.apply_started_shards(
@@ -58,9 +56,7 @@ fn starting_what_is_not_initializing_is_refused() {
                 shard: s.clone(),
                 allocation_id: id.into(),
             }],
-            &DelayClock::new(),
-            &CLOCK,
-            &mut ids,
+            &mut host(&DelayClock::new(), &CLOCK),
         );
         let err = refused.unwrap_err();
         assert!(
@@ -74,7 +70,7 @@ fn starting_what_is_not_initializing_is_refused() {
 #[test]
 fn copies_of_unknown_indices_are_refused() {
     let state = case("fail_replica_stale").before;
-    let service = AllocationService::default();
+    let service = AllocationService::routing_only(Settings::default());
     let mut s = shard(&state, "i", "0");
     s.index.uuid = "not-this-one".into();
     let failed = FailedShard {
@@ -85,8 +81,14 @@ fn copies_of_unknown_indices_are_refused() {
         message: "m".into(),
         failure: None,
         mark_as_stale: false,
+        node: "n1".into(),
     };
-    let refused = service.apply_failed_shards(&state, &[failed], &[], &DelayClock::new(), &CLOCK);
+    let refused = service.apply_failed_shards(
+        &state,
+        &[failed],
+        &[],
+        &mut host(&DelayClock::new(), &CLOCK),
+    );
     assert_eq!(refused.unwrap_err().to_string(), "no such index [i]");
     let stale = StaleShard {
         shard: s,
@@ -94,7 +96,7 @@ fn copies_of_unknown_indices_are_refused() {
     };
     assert!(
         service
-            .apply_failed_shards(&state, &[], &[stale], &DelayClock::new(), &CLOCK)
+            .apply_failed_shards(&state, &[], &[stale], &mut host(&DelayClock::new(), &CLOCK))
             .is_err()
     );
 }
@@ -112,8 +114,8 @@ fn a_cluster_migrating_to_a_remote_store_is_refused() {
         "cluster.migration.direction",
         "remote_store",
     );
-    let refused =
-        AllocationService::default().disassociate_dead_nodes(&state, &DelayClock::new(), &CLOCK);
+    let refused = AllocationService::routing_only(Settings::default())
+        .disassociate_dead_nodes(&state, &mut host(&DelayClock::new(), &CLOCK));
     let err = refused.unwrap_err();
     assert!(matches!(err, AllocationError::Unsupported { .. }));
     assert!(
@@ -130,8 +132,8 @@ fn a_bad_timeout_fails_the_round() {
         "cluster.routing.allocation.unassigned.node_left.delayed_timeout",
         "1.5m",
     );
-    let refused =
-        AllocationService::default().disassociate_dead_nodes(&state, &DelayClock::new(), &CLOCK);
+    let refused = AllocationService::routing_only(Settings::default())
+        .disassociate_dead_nodes(&state, &mut host(&DelayClock::new(), &CLOCK));
     assert!(matches!(refused, Err(AllocationError::Setting { .. })));
 }
 
@@ -144,8 +146,8 @@ fn node_settings_sit_under_the_clusters() {
         "cluster.routing.allocation.unassigned.node_left.delayed_timeout",
         "0s",
     );
-    let outcome = AllocationService::new(node)
-        .disassociate_dead_nodes(&state, &DelayClock::new(), &CLOCK)
+    let outcome = AllocationService::routing_only(node)
+        .disassociate_dead_nodes(&state, &mut host(&DelayClock::new(), &CLOCK))
         .unwrap();
     assert_eq!(delayed_unassigned_count(&outcome.state.unwrap()), 0);
 }
@@ -168,10 +170,10 @@ fn delayed(state: &ClusterState) -> Vec<bool> {
 
 #[test]
 fn a_delay_runs_on_the_clock_kept_between_rounds() {
-    let service = AllocationService::default();
+    let service = AllocationService::routing_only(Settings::default());
     let state = case("dead_node_promotes_and_delays").before;
     let left = service
-        .disassociate_dead_nodes(&state, &DelayClock::new(), &CLOCK)
+        .disassociate_dead_nodes(&state, &mut host(&DelayClock::new(), &CLOCK))
         .unwrap();
     let after = left.state.unwrap();
     assert_eq!(delayed_unassigned_count(&after), 2);
@@ -212,11 +214,12 @@ fn a_delay_runs_on_the_clock_kept_between_rounds() {
     let fail = FailedShard {
         copy: CopyRef {
             shard: s0,
-            allocation_id: promoted.id,
+            allocation_id: promoted.id.clone(),
         },
         message: "late".into(),
         failure: None,
         mark_as_stale: false,
+        node: node_of(&after, &promoted.id).unwrap(),
     };
     let early = Clock {
         nanos: half,
@@ -227,8 +230,7 @@ fn a_delay_runs_on_the_clock_kept_between_rounds() {
             &after,
             std::slice::from_ref(&fail),
             &[],
-            &left.delays,
-            &early,
+            &mut host(&left.delays, &early),
         )
         .unwrap();
     assert_eq!(
@@ -243,7 +245,7 @@ fn a_delay_runs_on_the_clock_kept_between_rounds() {
         millis: CLOCK.millis,
     };
     let cleared = service
-        .apply_failed_shards(&after, &[fail], &[], &left.delays, &late)
+        .apply_failed_shards(&after, &[fail], &[], &mut host(&left.delays, &late))
         .unwrap();
     let next = cleared.state.unwrap();
     assert!(delayed(&next).iter().all(|d| !d));
@@ -255,10 +257,10 @@ fn a_delay_runs_on_the_clock_kept_between_rounds() {
 
 #[test]
 fn a_delayed_copy_of_an_unknown_index_is_refused() {
-    let service = AllocationService::default();
+    let service = AllocationService::routing_only(Settings::default());
     let state = case("dead_node_promotes_and_delays").before;
     let mut after = service
-        .disassociate_dead_nodes(&state, &DelayClock::new(), &CLOCK)
+        .disassociate_dead_nodes(&state, &mut host(&DelayClock::new(), &CLOCK))
         .unwrap()
         .state
         .unwrap();

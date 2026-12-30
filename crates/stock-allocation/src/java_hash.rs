@@ -6,8 +6,10 @@
 //! buckets, a key's bucket is its spread `String.hashCode` masked to the
 //! table, and keys in one bucket keep their insertion order (a resize
 //! splits a bucket without reordering it). Buckets turned into trees, past
-//! eight keys in one bucket, are not modelled: the sets ordered here hold a
-//! shard's copies.
+//! eight keys in one bucket of a table of 64 or more, are not modelled: a
+//! tree's root moves to the front of its bucket. The sets ordered here hold
+//! a shard's copies, node ids, index names and constraint keys; a tree
+//! bucket needs thousands of names.
 
 /// `String.hashCode`: over the UTF-16 code units.
 pub fn string_hash(s: &str) -> i32 {
@@ -41,6 +43,28 @@ impl JavaHashSet {
             keys: Vec::new(),
             capacity: 16,
         }
+    }
+
+    /// `new HashMap<>(m)` of a map holding `items` in this order: room
+    /// for the keys at three quarters full plus one, rounded up to a
+    /// power of two, then the keys added in order.
+    pub fn copied<'a>(items: impl ExactSizeIterator<Item = &'a str>) -> Self {
+        // `(int) ((float) size / 0.75f + 1.0f)`.
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
+        // ARITH: a map's size is far below f32's exact integer range.
+        let wanted = (items.len() as f32 / 0.75 + 1.0) as usize;
+        let mut set = Self {
+            keys: Vec::new(),
+            capacity: table_size_for(wanted),
+        };
+        for item in items {
+            set.insert(item);
+        }
+        set
     }
 
     /// `new HashSet<>(c)` as JDK 19 and later size it (3.10.0 ships on
@@ -136,6 +160,13 @@ mod tests {
         assert_eq!(string_hash("hello"), 99_162_322);
         assert_eq!(string_hash("polygenelubricants"), i32::MIN);
         assert_eq!(string_hash("\u{1F600}"), 1772899);
+    }
+
+    #[test]
+    fn a_copy_is_sized_from_its_source() {
+        // (int) (3 / 0.75f + 1.0f) = 5, so eight buckets, not four.
+        assert_eq!(JavaHashSet::copied(["a", "b", "c"].into_iter()).capacity, 8);
+        assert_eq!(JavaHashSet::copied(std::iter::empty()).capacity, 1);
     }
 
     #[test]

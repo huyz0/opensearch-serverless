@@ -247,28 +247,7 @@ public final class DeciderRecordings {
             NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_FLAT_SKEW_SETTING,
             AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_ATTRIBUTE_SETTING,
             AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_FORCE_GROUP_SETTING));
-        List<AllocationDecider> list = List.of(
-            new MaxRetryAllocationDecider(),
-            new ResizeAllocationDecider(),
-            new ReplicaAfterPrimaryActiveAllocationDecider(),
-            new RebalanceOnlyWhenActiveAllocationDecider(),
-            new ClusterRebalanceAllocationDecider(merged, cs),
-            new ConcurrentRebalanceAllocationDecider(merged, cs),
-            new ConcurrentRecoveriesAllocationDecider(merged, cs),
-            new EnableAllocationDecider(merged, cs),
-            new NodeVersionAllocationDecider(merged),
-            new SnapshotInProgressAllocationDecider(),
-            new RestoreInProgressAllocationDecider(),
-            new FilterAllocationDecider(merged, cs),
-            new SearchReplicaAllocationDecider(),
-            new SameShardAllocationDecider(merged, cs),
-            new ThrottlingAllocationDecider(merged, cs),
-            new ShardsLimitAllocationDecider(merged, cs),
-            new AwarenessAllocationDecider(merged, cs),
-            new NodeLoadAwareAllocationDecider(merged, cs),
-            new TargetPoolAllocationDecider(),
-            new DeploymentAllocationDecider(),
-            new RemoteStoreMigrationAllocationDecider(merged, cs));
+        List<AllocationDecider> list = stock(merged, cs);
         AllocationDeciders deciders = new AllocationDeciders(list);
         ignoringDisable = name.endsWith("_ignoring_disable");
         out.println("case " + name);
@@ -322,6 +301,32 @@ public final class DeciderRecordings {
                 deciders.canAllocateAnyShardToNode(on.routingNodes().node(n), on));
         }
         out.println("end");
+    }
+
+    /** ClusterModule's deciders but the disk thresholds, in its order. */
+    static List<AllocationDecider> stock(Settings merged, ClusterSettings cs) {
+        return List.of(
+            new MaxRetryAllocationDecider(),
+            new ResizeAllocationDecider(),
+            new ReplicaAfterPrimaryActiveAllocationDecider(),
+            new RebalanceOnlyWhenActiveAllocationDecider(),
+            new ClusterRebalanceAllocationDecider(merged, cs),
+            new ConcurrentRebalanceAllocationDecider(merged, cs),
+            new ConcurrentRecoveriesAllocationDecider(merged, cs),
+            new EnableAllocationDecider(merged, cs),
+            new NodeVersionAllocationDecider(merged),
+            new SnapshotInProgressAllocationDecider(),
+            new RestoreInProgressAllocationDecider(),
+            new FilterAllocationDecider(merged, cs),
+            new SearchReplicaAllocationDecider(),
+            new SameShardAllocationDecider(merged, cs),
+            new ThrottlingAllocationDecider(merged, cs),
+            new ShardsLimitAllocationDecider(merged, cs),
+            new AwarenessAllocationDecider(merged, cs),
+            new NodeLoadAwareAllocationDecider(merged, cs),
+            new TargetPoolAllocationDecider(),
+            new DeploymentAllocationDecider(),
+            new RemoteStoreMigrationAllocationDecider(merged, cs));
     }
 
     /** Rounds of cases named `*_ignoring_disable` are reroute-command rounds. */

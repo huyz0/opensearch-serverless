@@ -11,6 +11,7 @@
 //! from the round before.
 
 pub mod allocation;
+mod balancer;
 mod changes;
 mod copy;
 pub mod deciders;
@@ -21,6 +22,8 @@ mod ids;
 mod java_hash;
 mod metadata_update;
 mod nodes;
+pub mod random;
+mod reroute;
 mod service;
 mod settings;
 mod summary;
@@ -38,7 +41,8 @@ pub use error::AllocationError;
 pub use ids::{AllocationIds, SequenceIds};
 pub use metadata_update::StaleShard;
 pub use nodes::{RoutingNode, RoutingNodes};
-pub use service::{AllocationService, CopyRef, FailedShard, Outcome};
+pub use random::{Lcg, Randomness};
+pub use service::{AllocationService, CopyRef, FailedShard, Host, Outcome};
 
 /// The time of a round: the monotonic clock for delays, the wall clock
 /// for unassigned infos.

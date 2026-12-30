@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use oss_stock_allocation::ShardId;
+use oss_stock_allocation::{Clock, DelayClock, Host, Lcg, SequenceIds, ShardId};
 use oss_stock_cluster_state::customs::registry;
 use oss_stock_cluster_state::routing::Index;
 use oss_stock_cluster_state::{ClusterState, CustomRegistry, WireCtx};
@@ -27,9 +27,13 @@ pub fn hex(text: &str) -> Vec<u8> {
 }
 
 pub fn cases() -> Vec<Case> {
+    cases_in(include_str!("../fixtures/allocation.txt"))
+}
+
+/// The cases a recording file holds.
+pub fn cases_in(text: &str) -> Vec<Case> {
     let registry: CustomRegistry = registry();
     let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
-    let text = include_str!("../fixtures/allocation.txt");
     let mut cases = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
@@ -165,4 +169,39 @@ pub fn normalized(
             .insert(name.clone(), std::sync::Arc::new(index));
     }
     state
+}
+
+/// What a round borrows from its host, with fresh ids and the recorder's
+/// draws (each call leaks its small id and draw sources, as tests may).
+pub fn host<'h>(delays: &'h DelayClock, clock: &'h Clock) -> Host<'h> {
+    Host {
+        delays,
+        clock,
+        ids: Box::leak(Box::new(SequenceIds::new("rust-new-"))),
+        random: Box::leak(Box::new(Lcg::new(DRAW_SEED))),
+    }
+}
+
+/// The seed the recorder's stand-in randomness starts every call from.
+pub const DRAW_SEED: u64 = 42;
+
+/// The node a copy is on in `state`, found by its allocation id; a
+/// relocation's target is on its source's relocating node.
+pub fn node_of(state: &ClusterState, allocation_id: &str) -> Option<String> {
+    state
+        .routing_table
+        .indices
+        .iter()
+        .flat_map(|(_, t)| t.shards.iter())
+        .flat_map(|(_, s)| &s.shards)
+        .find_map(|c| {
+            let id = c.allocation_id.as_ref()?;
+            if id.id == allocation_id {
+                c.current_node_id.clone()
+            } else if id.relocation_id.as_deref() == Some(allocation_id) {
+                c.relocating_node_id.clone()
+            } else {
+                None
+            }
+        })
 }

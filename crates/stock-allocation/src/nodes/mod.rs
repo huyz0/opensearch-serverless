@@ -9,6 +9,7 @@
 
 mod mutate;
 mod recoveries;
+mod unassigned_ops;
 
 use std::collections::HashMap;
 
@@ -296,6 +297,11 @@ impl RoutingNodes {
     /// The copy of `shard` on node `id` (`RoutingNode.getByShardId`).
     pub(crate) fn slot_on(&self, id: &str, shard: &ShardId) -> Option<Slot> {
         self.nodes.get(id)?.shards.get(shard).copied()
+    }
+
+    /// How many nodes the round has (`size()`).
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
     }
 
     /// The nodes in the order Java's `HashMap` of them iterates.

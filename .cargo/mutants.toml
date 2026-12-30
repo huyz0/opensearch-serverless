@@ -330,4 +330,39 @@ exclude_re = [
     # At an equal term `handle_start_join` refuses and changes nothing, and
     # the refusal is dropped, so the guard only saves building its message.
     "crates/stock-coordination/src/follower/mod.rs:.*replace < with <= in Follower<A>::ensure_term_at_least",
+    # The stock balancer. Before moving copies Java marks the nodes that
+    # take no shard at all; the move asks each target the same question
+    # again, and within a round a node's incoming recoveries only grow, so
+    # the early marks are only a shortcut.
+    "crates/stock-allocation/src/balancer/mod.rs:.*replace Local<'d>::check_eligible -> Result<\\(\\), AllocationError> with Ok\\(\\(\\)\\)",
+    # The average copies per node is subtracted from every node's weight
+    # alike, and weights are only compared with one another.
+    "crates/stock-allocation/src/balancer/mod.rs:.*replace <impl Averages for Local<'_>>::shards -> f32 with 1.0",
+    # A reroute refuses remote_snapshot indices before the balancer runs, so
+    # every copy it sees is in the local pool.
+    "crates/stock-allocation/src/balancer/mod.rs:.*replace local -> Result<bool, AllocationError> with Ok\\(true\\)",
+    # `balanceByWeights`: once a pair's spread is under the threshold, a
+    # move needs a later pair whose spread is over it. The guards below
+    # only change whether the walk stops or skips on when no later pair
+    # can be over it (the lightest node to the next heaviest spans at most
+    # the pair's spread when the low end is the lightest node, and a node
+    # with none of the index has nothing to move), so either way nothing
+    # moves. Pinned by line: the threshold test itself is not equivalent.
+    "crates/stock-allocation/src/balancer/rebalance.rs:84:[0-9]+: replace > with >= in Local<'_>::balance_by_weights",
+    "crates/stock-allocation/src/balancer/rebalance.rs:(88|89|90):[0-9]+: replace && with \\|\\| in Local<'_>::balance_by_weights",
+    "crates/stock-allocation/src/balancer/rebalance.rs:(88|89|91):[0-9]+: replace > with >= in Local<'_>::balance_by_weights",
+    "crates/stock-allocation/src/balancer/rebalance.rs:109:[0-9]+: replace < with <= in Local<'_>::balance_by_weights",
+    # Placement ties: no candidate node holds the primary of the copy's own
+    # shard (the same-shard decider refuses it, and a replica waits for an
+    # active primary), so a node's highest primary is never the shard
+    # number and `<`/`>` read as `<=`/`>=`. A weight above the best was
+    # skipped, so `<` and `<=` agree on the rest.
+    "crates/stock-allocation/src/balancer/unassigned.rs:.*replace > with >= in Local<'_>::decide_unassigned",
+    "crates/stock-allocation/src/balancer/unassigned.rs:.*replace < with <= in Local<'_>::decide_unassigned",
+    # `AutoExpandReplicas.getDesiredNumberOfReplicas`: the maximum is never
+    # above the nodes less one, so clamping at the minimum or maximum when
+    # equal gives the same number, and below the minimum both forms fail
+    # the closing range check.
+    "crates/stock-allocation/src/reroute.rs:.*replace < with (<=|==) in desired_replicas",
+    "crates/stock-allocation/src/reroute.rs:.*replace > with >= in desired_replicas",
 ]

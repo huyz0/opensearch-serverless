@@ -20,3 +20,14 @@ java -ea -cp "$CP:out" org.opensearch.cluster.routing.AllocationRecordings crate
 javac -proc:none -nowarn -cp "$CP" -d out crates/stock-allocation/tests/fixtures/AllocationRecordings.java crates/stock-allocation/tests/fixtures/DeciderRecordings.java
 java -ea -cp "$CP:out" org.opensearch.cluster.routing.DeciderRecordings crates/stock-allocation/tests/fixtures
 ```
+
+## Balancer recordings
+
+`balancer.txt` holds rounds of 3.10.0's `AllocationService` with the stock deciders (all but the disk thresholds), `BalancedShardsAllocator` and a no-op gateway, in `allocation.txt`'s block format with one more op, `reroute`. Cases that chain rounds (`fail_replica` then `after_failed_replica`) start each from the state the last one made. Java draws its shuffles from `Randomness.get()`, which under the test framework's class asks `com.carrotsearch.randomizedtesting.RandomizedContext`; `RandomizedContext.java` here stands in for it with a linear congruential generator reseeded to 42 before every call, which `oss_stock_allocation::Lcg::new(42)` replays. `BalancerRecordings.java` makes it, on the class path of the decider recordings.
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-allocation/tests/fixtures/{RandomizedContext,AllocationRecordings,DeciderRecordings,BalancerRecordings}.java
+java -ea -cp "$CP:out" org.opensearch.cluster.routing.BalancerRecordings crates/stock-allocation/tests/fixtures
+```
+
+`crates/stock-allocation/tests/it/balancer.rs` checks every round.
