@@ -224,6 +224,26 @@ fn free_slot_and_wait(node: &oss_node::boot::Node) -> serde_json::Value {
 }
 
 #[test]
+fn a_source_deleted_while_queued_fails_the_start_with_why() {
+    let dir = TempDir::new("migration-queue-source-gone");
+    let node = boot(dir.path());
+    one_held(&node);
+    let body = r#"{"source":"src2","target":"dst2"}"#;
+    assert_eq!(start(&node, "two", body)["queued"], true);
+    let d = call(&node, "DELETE", "/src2", None);
+    assert_eq!(d.status, 200, "{}", d.text());
+    let r = call(&node, "PUT", "/src2", Some(super::MAPPING));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let ended = free_slot_and_wait(&node);
+    assert_eq!(ended["phase"], "failed", "{ended}");
+    let reason = ended["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("was deleted while the run was queued"),
+        "{ended}"
+    );
+}
+
+#[test]
 fn a_cancel_whose_nudge_was_lost_ends_the_queued_start_when_its_slot_frees() {
     let dir = TempDir::new("migration-queue-cancel-lost");
     let node = boot(dir.path());
