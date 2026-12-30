@@ -135,11 +135,15 @@ fn a_shard_to_copy_waits_for_a_place_and_one_of_another_follow_is_skipped() {
     // Copying, it is not polled.
     assert_eq!(inner.table.pop_due(0), Some(("copy".to_owned(), 1)));
     assert_eq!(inner.table.pop_due(u64::MAX), None);
-    // No copy is built yet for it: the entry is skipped, taking no place.
-    assert!(next_copy(&mut inner, &tuning()).is_none());
+    // No copy is built yet for it: it takes no place, and is polled again.
+    assert!(next_copy(&mut inner, &tuning(), 0).is_none());
     assert_eq!(inner.copies, 0);
-    // A waiting shard of a follow replaced since is skipped too.
+    assert_eq!(inner.table.pop_due(u64::MAX), Some(("copy".to_owned(), 0)));
+    // A waiting shard of a follow replaced since, or of a shard no longer
+    // copying, is skipped.
     inner.waiting.push_back((follow(6, None), 1, true));
-    assert!(next_copy(&mut inner, &tuning()).is_none());
+    inner.waiting.push_back((Arc::clone(&f), 1, true));
+    assert!(next_copy(&mut inner, &tuning(), 0).is_none());
     assert!(inner.waiting.is_empty());
+    assert_eq!(inner.table.pop_due(u64::MAX), None);
 }

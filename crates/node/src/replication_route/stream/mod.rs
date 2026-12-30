@@ -69,6 +69,8 @@ struct Inner {
     waiting: VecDeque<(Arc<super::Follow>, u32, bool)>,
     /// The memory the held follows are counted at.
     reserved: Option<Reservation>,
+    /// Something changed since the worker last looked: it does not wait.
+    woken: bool,
 }
 
 /// The worker's state, shared by its thread, its copies and its nudges.
@@ -89,8 +91,10 @@ impl Stream {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Wakes the worker.
+    /// Wakes the worker, or has its next wait not wait. Called with the
+    /// lock not held.
     fn poke(&self) {
+        self.lock().woken = true;
         self.wake.notify_all();
     }
 
@@ -167,8 +171,9 @@ fn work(service: &Weak<ReplicationService>, stream: &Stream) {
             LIVENESS_MILLIS
         };
         drop(service);
-        let inner = stream.lock();
-        if standing && (inner.members || !inner.nudged.is_empty() || inner.reread) {
+        let mut inner = stream.lock();
+        let woken = std::mem::take(&mut inner.woken);
+        if standing && (woken || inner.members || !inner.nudged.is_empty() || inner.reread) {
             continue;
         }
         let wait = Duration::from_millis(wait.clamp(1, LIVENESS_MILLIS));
@@ -189,6 +194,8 @@ impl ReplicationService {
     /// One round: the members and nudges first, then the registry reads
     /// due, then the polls due under the budget.
     fn round(self: &Arc<Self>, tuning: &Tuning, buf: &mut Option<(Detached, Vec<u8>)>) {
+        // Copies held back while the lease did not stand start now.
+        self.pump(tuning);
         let now = crate::clock::now_millis();
         let (members, nudged, all, due, retry) = {
             let mut inner = self.stream.lock();
@@ -312,7 +319,7 @@ impl ReplicationService {
         );
         let mut inner = self.stream.lock();
         if let Some(held) = inner.table.get_mut(&follow.follower)
-            && Arc::ptr_eq(&held.follow, follow)
+            && settle::same_follow(&held.follow, follow)
         {
             held.copy = Some((snapshot, Arc::clone(&copy)));
         }

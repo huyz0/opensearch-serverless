@@ -237,8 +237,15 @@ impl ReplicationService {
     /// its bucket.
     pub(super) fn consider_nudged(&self, follower: &str, tuning: &Tuning) {
         let first = self.stream.lock().count.is_none();
-        let Ok(Some(count)) = self.registry_count() else {
-            return;
+        let count = match self.registry_count() {
+            Ok(Some(count)) => count,
+            Ok(None) => return,
+            // The members are judged again soon, reading the count again.
+            Err(_) => {
+                let at = crate::clock::now_millis().saturating_add(BUCKET_RETRY_MILLIS);
+                self.stream.lock().own_at = Some(at);
+                return;
+            }
         };
         if first {
             // The members are judged again, and a bucket gained is read whole.

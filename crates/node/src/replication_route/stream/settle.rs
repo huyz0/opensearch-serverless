@@ -15,6 +15,10 @@ use super::{Inner, Tuning};
 use crate::writer::migrate::bucket;
 use crate::writer::migrate::follow::{Follow, State};
 
+/// The reason a held follow's record is taken to hold after a write of it
+/// failed: no reason is this, so the next settle writes again.
+const UNWRITTEN: &str = "the record's reason is not known";
+
 /// What a settled step asks of the caller, done outside the lock.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Then {
@@ -107,6 +111,15 @@ impl ReplicationService {
                     index = follow.follower.as_str(),
                     reason = e.as_str()
                 );
+                // What the record holds is not known now: the next step
+                // that settles writes its reason again.
+                let mut inner = self.stream.lock();
+                if let Some(held) = inner.table.get_mut(&follow.follower)
+                    && same_follow(&held.follow, follow)
+                {
+                    // ALLOC: one reason a record write that failed.
+                    held.written = Some(UNWRITTEN.to_owned());
+                }
             }
         }
     }
@@ -138,7 +151,8 @@ impl ReplicationService {
             return;
         }
         loop {
-            let Some((job, may_create)) = next_copy(&mut self.stream.lock(), tuning) else {
+            let now = crate::clock::now_millis();
+            let Some((job, may_create)) = next_copy(&mut self.stream.lock(), tuning, now) else {
                 return;
             };
             let me = Arc::clone(self);
@@ -149,7 +163,14 @@ impl ReplicationService {
                     // A copy that panics frees its place and backs off.
                     let (outcome, seen) =
                         catch_unwind(AssertUnwindSafe(|| me.copy_step(&job, may_create)))
-                            .unwrap_or((Outcome::Passing(kind::STORE), Seen::default()));
+                            .unwrap_or_else(|_| {
+                                oss_obs::error!(
+                                    "replication copy panicked",
+                                    index = job.follow.follower.as_str(),
+                                    shard = job.shard
+                                );
+                                (Outcome::Passing(kind::STORE), Seen::default())
+                            });
                     me.copy_done();
                     me.settle(&job.follow, job.shard, outcome, seen, &me.tuning());
                 });
@@ -175,16 +196,25 @@ impl ReplicationService {
 /// The next shard waiting for a copy, taking a copy's place, while fewer
 /// than `max_copies` run; a waiting shard whose follow is no longer held
 /// is skipped.
-pub(super) fn next_copy(inner: &mut Inner, tuning: &Tuning) -> Option<(Job, bool)> {
+pub(super) fn next_copy(inner: &mut Inner, tuning: &Tuning, now: u64) -> Option<(Job, bool)> {
     while inner.copies < tuning.copies {
         let (follow, shard, may_create) = inner.waiting.pop_front()?;
         let Some(held) = inner.table.get_mut(&follow.follower) else {
             continue;
         };
-        if !same_follow(&held.follow, &follow) {
+        let copying = held
+            .shards
+            .get(usize::try_from(shard).unwrap_or(usize::MAX))
+            .is_some_and(|s| s.copying);
+        if !same_follow(&held.follow, &follow) || !copying {
             continue;
         }
         let Some((_, copy)) = held.copy.clone() else {
+            // No copy to run it with: it is polled again, not lost.
+            let waits = (tuning.poll, tuning.idle_max);
+            inner
+                .table
+                .after((&follow.follower, shard), Came::Idle, now, waits);
             continue;
         };
         inner.copies = inner.copies.saturating_add(1);
