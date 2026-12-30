@@ -33,6 +33,12 @@ pub struct Nudges {
     seats: Mutex<HashMap<String, Arc<AtomicBool>>>,
     adopt: OnceLock<Adopt>,
     unqueue: OnceLock<Unqueue>,
+    /// What holds or drops a follow a nudge names, on the node serving its
+    /// registry bucket.
+    follow: OnceLock<Unqueue>,
+    /// The cluster settings in force, which the node's settings poll
+    /// replaces: the follow worker reads its settings here, with no request.
+    settings: OnceLock<Arc<oss_types::settings::Live>>,
 }
 
 /// A run's place in [`Nudges`], left when dropped.
@@ -103,6 +109,30 @@ impl Nudges {
         let _ = self.unqueue.set(unqueue);
     }
 
+    /// Sets what holds or drops a follow a nudge names; the first set stays.
+    pub fn set_follow(&self, follow: Unqueue) {
+        let _ = self.follow.set(follow);
+    }
+
+    /// Sets the cluster settings in force; the first set stays.
+    pub fn set_settings(&self, live: Arc<oss_types::settings::Live>) {
+        let _ = self.settings.set(live);
+    }
+
+    /// The cluster settings in force, once the node's poll of them runs.
+    pub fn settings(&self) -> Option<Arc<oss_types::settings::Snapshot>> {
+        self.settings.get().map(|live| live.current())
+    }
+
+    /// Tells the follow worker here that follow `follower` started or
+    /// stopped: whether one runs here to be told.
+    pub fn follow_nudged(&self, follower: &str) -> bool {
+        self.follow.get().is_some_and(|follow| {
+            follow(follower);
+            true
+        })
+    }
+
     /// Nudges the run of migration `id`, or a start of it queued here:
     /// whether it runs here.
     pub fn nudge_or_unqueue(&self, id: &str) -> bool {
@@ -142,6 +172,16 @@ impl WriterRole {
     /// The node not reached.
     pub fn migration_nudge_remote(&self, node: &str, id: &str) -> Result<bool, String> {
         self.routes.nudge_remote(node, id)
+    }
+
+    /// Tells node `node`, serving follow `follower`'s registry bucket, that
+    /// the follow started or stopped: whether a worker there was told.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached.
+    pub fn follow_nudge_remote(&self, node: &str, follower: &str) -> Result<bool, String> {
+        self.routes.follow_nudge_remote(node, follower)
     }
 
     /// Asks node `node` to resume migration `id`, whose node is gone:
@@ -195,6 +235,33 @@ impl Handler for NudgeHandler {
             RemoteException::status(&format!("bad nudge: {e}"), "BAD_REQUEST")
         })?;
         let running = self.role.migration_nudges().nudge_or_unqueue(&ask.id);
+        NudgeResponse { running }.write(out).map_err(|_| {
+            RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
+        })
+    }
+}
+
+/// Answers [`oss_transport::actions::migrate::FOLLOW_NUDGE_ACTION`]: tells
+/// the follow worker of `role`'s node.
+pub struct FollowNudgeHandler {
+    role: Arc<WriterRole>,
+}
+
+impl FollowNudgeHandler {
+    /// A handler telling the follow worker on `role`'s node.
+    #[must_use]
+    pub fn new(role: Arc<WriterRole>) -> Self {
+        Self { role }
+    }
+}
+
+impl Handler for FollowNudgeHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let ask = NudgeRequest::read(&mut Input::new(request.message)).map_err(|e| {
+            // ALLOC: error path; one message.
+            RemoteException::status(&format!("bad follow nudge: {e}"), "BAD_REQUEST")
+        })?;
+        let running = self.role.migration_nudges().follow_nudged(&ask.id);
         NudgeResponse { running }.write(out).map_err(|_| {
             RemoteException::status("the answer could not be written", "INTERNAL_SERVER_ERROR")
         })

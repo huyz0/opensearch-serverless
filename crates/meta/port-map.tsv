@@ -82,3 +82,4 @@ src/follow_apply_stop_tests.rs	new		tests of follow steps that stop before they 
 src/follow_apply_bucket_tests.rs	new		tests of follow steps from a leader that is a member of a shared bucket
 src/stock_records.rs	new		the stock members' index.serverless.* settings records: key, bounded read and parse, shared by a stock member and a release
 src/stock_records_tests.rs	new		tests of the records' key, read and parse
+src/follow_apply_seen_tests.rs	new		tests of a follow step that remembers what it read and may not create a follower

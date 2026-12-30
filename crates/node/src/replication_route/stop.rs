@@ -35,6 +35,8 @@ impl ReplicationService {
         self.enabled()?;
         let index = Self::follower(req)?;
         let record = self.write_stopped(&index)?;
+        // The bucket's server drops the follow at once, not at its next read.
+        self.nudge_server(&index);
         if self.indices.held_uuid(req.body(), &index)?.as_deref()
             == Some(record.follower_uuid.as_str())
         {

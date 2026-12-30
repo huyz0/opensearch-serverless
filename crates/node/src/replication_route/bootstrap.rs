@@ -58,7 +58,7 @@ impl ReplicationService {
     /// the same follower, started at the same time. One GET, tried again
     /// after a short wait when the store fails; a record that stays
     /// unread is an error, never taken as an end.
-    fn still_following(&self, record: &Follow) -> Result<bool, String> {
+    pub(super) fn still_following(&self, record: &Follow) -> Result<bool, String> {
         let mut last = String::new();
         for wait in [0u64, 100, 500, 2_000] {
             std::thread::sleep(Duration::from_millis(wait));
@@ -89,7 +89,8 @@ impl ReplicationService {
             Err(Some(why)) => (State::Failed, Some(why)),
         };
         match self.move_record(job, state, reason) {
-            Ok(true) => {}
+            // The bucket's server takes a syncing follow on from here.
+            Ok(true) => self.nudge_server(&job.record.follower),
             // Stopped or replaced as its last step landed.
             Ok(false) => self.role.follow_ended(&job.record.follower_uuid),
             Err(e) => {
@@ -171,7 +172,7 @@ impl ReplicationService {
                     &ask,
                 );
                 match step {
-                    Ok(Followed::Landed { term, .. }) => {
+                    Ok(Followed::Landed { term, manifest, .. }) => {
                         // The files the landed manifest drops are the
                         // janitor's to judge.
                         self.role.follow_landed(
@@ -179,6 +180,12 @@ impl ReplicationService {
                             &record.follower_uuid,
                             shard,
                             term,
+                        );
+                        self.role.follow_published(
+                            &record.follower,
+                            &record.follower_uuid,
+                            shard,
+                            &manifest,
                         );
                         break;
                     }
@@ -194,25 +201,40 @@ impl ReplicationService {
     }
 
     /// Moves `job`'s record to `state` while it is still this follow and
-    /// active: one swap, and a GET and a swap more a conflict. `false` when
-    /// it no longer is.
+    /// active: `false` when it no longer is.
     fn move_record(&self, job: &Job, state: State, reason: Option<String>) -> Result<bool, String> {
-        let mut next = job.record.clone();
+        Ok(self
+            .rewrite(&job.record, job.generation, state, reason)?
+            .is_some())
+    }
+
+    /// Writes `record`, last read or written at `generation`, with `state`
+    /// and `reason` while it is still this follow and active: one swap, and
+    /// a GET and a swap more a conflict. The generation written, or `None`
+    /// when the follow is no longer this one or active.
+    pub(super) fn rewrite(
+        &self,
+        record: &Follow,
+        mut generation: u64,
+        state: State,
+        reason: Option<String>,
+    ) -> Result<Option<u64>, String> {
+        // ALLOC: one record a write, as its record is.
+        let mut next = record.clone();
         next.state = state;
         next.reason = reason;
-        let mut generation = job.generation;
         for _ in 0..TRIES {
-            if follow::swap(&*self.store, &self.base, generation, &next)?.is_some() {
-                return Ok(true);
+            if let Some(written) = follow::swap(&*self.store, &self.base, generation, &next)? {
+                return Ok(Some(written));
             }
             let Some((held, at)) = follow::read(&*self.store, &self.base, &next.follower)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if !held.state.is_active()
                 || held.follower_uuid != next.follower_uuid
                 || held.started_millis != next.started_millis
             {
-                return Ok(false);
+                return Ok(None);
             }
             generation = at;
         }

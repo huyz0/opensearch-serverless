@@ -1871,3 +1871,10 @@ src/stock/security_mirror/run_tests.rs	new		tests of the designation and the mir
 src/settings/clusters.rs	new		the slot map, cluster origins and cluster id as dynamic cluster settings, checked alone and judged against the value replaced
 src/settings/clusters_live.rs	new		the slot map a node follows and the catalog create check refusing names outside this cluster's slots, moving or within the gain pause
 src/settings/clusters_live_tests.rs	new		tests of the slot create check
+src/replication_route/settings.rs	new		the replication stream worker's persisted cluster settings
+src/replication_route/stream/held.rs	new		the follows a bucket server holds, each shard's schedule, and the poll budget
+src/replication_route/stream/held_tests.rs	new		tests of held.rs
+src/replication_route/stream/mod.rs	new		the replication stream worker: its thread, rounds and remote resolution
+src/replication_route/stream/registry.rs	new		which registry buckets a node serves, their reads and the follow nudges
+src/replication_route/stream/settle.rs	new		what a follow step's outcome does to the schedule, the copies and the record
+src/replication_route/stream/step.rs	new		one poll or copy step of a followed shard

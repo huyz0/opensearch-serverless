@@ -28,7 +28,12 @@ fn seen_step(
 fn served(leader: &Emulator, follower: &Emulator) -> u64 {
     S3Op::ALL
         .iter()
-        .map(|op| follower.meter().count(*op) + leader.meter().count(*op))
+        .map(|op| {
+            follower
+                .meter()
+                .count(*op)
+                .saturating_add(leader.meter().count(*op))
+        })
         .sum()
 }
 

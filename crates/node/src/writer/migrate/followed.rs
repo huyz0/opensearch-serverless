@@ -38,6 +38,17 @@ impl WriterRole {
             .insert((uuid.to_owned(), shard), entry);
     }
 
+    /// Tells this node's reader and the follower shard's readers that a
+    /// follow step landed `manifest` into `shard` of `name` (`uuid`), as a
+    /// writer tells them of a commit it publishes. Sent as a takeover's
+    /// commit is, to every reader: a follower has no tail overlay to serve
+    /// the commits between.
+    pub fn follow_published(&self, name: &str, uuid: &str, shard: u32, manifest: &[u8]) {
+        if let Some(sink) = self.commits.get() {
+            sink.published(name, uuid, shard, manifest, true);
+        }
+    }
+
     /// The follow into the index `uuid` ended here: its shards are a
     /// writer's to sweep now.
     pub fn follow_ended(&self, uuid: &str) {

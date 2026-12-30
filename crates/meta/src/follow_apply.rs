@@ -81,6 +81,9 @@ pub enum Followed {
         bytes: u64,
         /// Every file the landed manifest names, in name order.
         names: Vec<String>,
+        /// The manifest landed, as its register holds it: what a reader of
+        /// the follower is told to open.
+        manifest: Vec<u8>,
     },
 }
 
@@ -431,6 +434,7 @@ impl FollowCopy {
             files,
             bytes,
             names,
+            manifest: value,
         })
     }
 }

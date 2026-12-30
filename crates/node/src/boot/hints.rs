@@ -35,11 +35,18 @@ pub(super) struct Hints {
 
 impl Hints {
     /// Has the cluster settings thread read when a peer hints it, the node
-    /// tell peers the register generation it has applied, and `search` read
-    /// its dynamic settings from the snapshot the thread keeps.
-    pub(super) fn follow(&self, following: &Following, search: &SearchService<oss_blob::Shared>) {
+    /// tell peers the register generation it has applied, and `search` and
+    /// `role`'s follow worker read their dynamic settings from the snapshot
+    /// the thread keeps.
+    pub(super) fn follow(
+        &self,
+        following: &Following,
+        search: &SearchService<oss_blob::Shared>,
+        role: &crate::writer::WriterRole,
+    ) {
         self.settings.set(following.reread());
         search.set_settings(following.live(), Default::default());
+        role.migration_nudges().set_settings(following.live());
         self.topics.track(TOPIC_SETTINGS, following.generation());
     }
 }
