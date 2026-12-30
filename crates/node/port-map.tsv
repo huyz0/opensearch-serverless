@@ -1865,3 +1865,8 @@ src/stock/security_mirror/publish.rs	new		publishing the mirror: body by conditi
 src/stock/security_mirror/publish_tests.rs	new		tests of publishing the mirror over the S3 emulator
 src/stock/security_mirror/run.rs	new		the designated member's mirror loop, its nudge and its transport reads
 src/stock/security_mirror/run_tests.rs	new		tests of the designation and the mirror passes
+src/stock/data_plane/echo.rs	new		a recording engine for tests of the engines that wrap another
+src/stock/data_plane/engine_tests.rs	new		tests of a member with no bucket yet and the shard actions' view of the engine
+src/stock/data_plane/forward_tests.rs	new		tests that the restore, close and placement wrappers forward every call
+src/stock/stock_shards/over_client_tests.rs	new		tests of a member's peer, recovery, report and mapping calls over its transport client
+src/stock/stock_shards/search_budget_tests.rs	new		tests of a stock search held to its query pool

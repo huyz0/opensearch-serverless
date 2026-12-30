@@ -387,3 +387,18 @@ fn an_index_merely_absent_is_left_and_an_intent_naming_a_live_index_is_dropped()
         "an unreadable intent is no failure to retry"
     );
 }
+
+#[test]
+fn a_member_s_reclaim_leaves_every_call_to_the_engine_it_wraps() {
+    use super::super::echo::{ALL, Echo, assert_forwards, state_and_copy};
+    use super::super::reclaim_engine::Reclaiming;
+    let store = Arc::new(Emulator::new(1 << 20, 3));
+    let clock = Arc::new(Clock(AtomicI64::new(1_000)));
+    let (state, assigned) = state_and_copy();
+    let echo = Arc::new(Echo::default());
+    let engine = Reclaiming::new(
+        Arc::clone(&echo) as Arc<dyn super::super::engine::Engine>,
+        reclaim(&store, "member-1", &clock, state.clone()),
+    );
+    assert_forwards(&engine, &echo, (&state, &assigned), &ALL);
+}

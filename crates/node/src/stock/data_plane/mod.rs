@@ -469,6 +469,10 @@ impl Plane {
 pub(crate) use support::{INDEX, routing, test_state, without_logs};
 
 #[cfg(test)]
+pub(crate) mod echo;
+#[cfg(test)]
+mod forward_tests;
+#[cfg(test)]
 #[path = "support.rs"]
 mod support;
 

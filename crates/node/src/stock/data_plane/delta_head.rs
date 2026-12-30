@@ -183,4 +183,59 @@ pub(crate) mod tests {
         taken.give_back();
         assert_eq!(*refusing.calls.lock().unwrap(), ["take logs U 0"]);
     }
+
+    struct FixedClock;
+
+    impl oss_cluster::LeaseClock for FixedClock {
+        fn now_millis(&self) -> i64 {
+            1_000
+        }
+
+        fn pause(&self, _: std::time::Duration) {}
+    }
+
+    /// The member's heads over an emulated bucket, as node `node`.
+    fn member(store: &std::sync::Arc<oss_blob::Emulator>, node: &str) -> super::MemberHeads {
+        use std::sync::Arc;
+
+        use oss_blob::BlobStore;
+        use oss_cluster::heads::ShardHeadStore;
+        use oss_cluster::{LeaseClock, LeaseConfig, LivenessOracle, Membership};
+        let blob: Arc<dyn BlobStore> = store.clone();
+        let clock: Arc<dyn LeaseClock> = Arc::new(FixedClock);
+        let config = LeaseConfig {
+            ttl_millis: 60_000,
+            max_members: 4,
+            conditional_deletes: false,
+        };
+        let members = Membership::new(Arc::clone(&blob), "c/", Arc::clone(&clock), config).unwrap();
+        let oracle = Arc::new(LivenessOracle::new(Arc::new(members)));
+        super::MemberHeads {
+            heads: Arc::new(ShardHeadStore::new(blob, "c/", clock, 60_000, oracle).unwrap()),
+            node: node.to_owned(),
+            ephemeral: format!("{node}-eph"),
+        }
+    }
+
+    #[test]
+    fn a_member_takes_a_free_head_one_term_up_and_gives_it_back() {
+        let store = std::sync::Arc::new(oss_blob::Emulator::new(1 << 20, 3));
+        let one = member(&store, "member-1");
+        let first = one.take("logs", "U", 0).unwrap();
+        one.give_back("logs", "U", 0, first);
+        let second = one.take("logs", "U", 0).unwrap();
+        assert!(second > first, "{first} then {second}");
+        // A term the head no longer holds is left, with a warning.
+        one.give_back("logs", "U", 0, first);
+        one.give_back("logs", "U", 0, second);
+        // Another member finds the head given back and takes it above.
+        let two = member(&store, "member-2");
+        let third = two.take("logs", "U", 0).unwrap();
+        assert!(third > second, "{second} then {third}");
+        // Held by member-2, the head is no delta's for member-1.
+        match one.take("logs", "U", 0) {
+            Err(RestoreError::NoDelta { shard: 0, why }) => assert!(why.contains("head"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
 }

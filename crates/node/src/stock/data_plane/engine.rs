@@ -265,6 +265,10 @@ impl Engine for Later {
         self.engine().tidy();
     }
 
+    fn lost(&self) -> Vec<Lost> {
+        self.engine().lost()
+    }
+
     fn closes_at_once(&self) -> usize {
         self.engine().closes_at_once()
     }
@@ -371,3 +375,7 @@ pub(crate) fn recovery_refused() -> RemoteException {
             .to_owned(),
     )
 }
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

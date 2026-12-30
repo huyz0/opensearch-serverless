@@ -126,6 +126,8 @@ mod lease_sync_tests;
 #[cfg(test)]
 mod lease_tests;
 #[cfg(test)]
+mod over_client_tests;
+#[cfg(test)]
 mod primary_broadcast_tests;
 #[cfg(test)]
 mod primary_source_tests;
@@ -149,6 +151,8 @@ mod replica_retry_tests;
 mod replica_support;
 #[cfg(test)]
 mod replica_writes_tests;
+#[cfg(test)]
+mod search_budget_tests;
 #[cfg(test)]
 mod source_leases_tests;
 #[cfg(test)]
