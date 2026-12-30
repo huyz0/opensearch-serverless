@@ -28,7 +28,6 @@ use oss_stock_wire::recovery::{
     PrepareForTranslogRequest, RecoveryHeader, StartRecoveryRequest, TranslogOperationsRequest,
     TranslogOperationsResponse,
 };
-use oss_stock_wire::replication::RetentionLeases;
 use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
 use oss_stock_wire::shard::{Index, ShardId};
 use oss_testkit::TempDir;
@@ -268,11 +267,7 @@ impl Primary {
                 total_translog_ops: batch.total_operations,
                 max_seen_auto_id_timestamp: batch.max_seen_auto_id_timestamp,
                 max_seq_no_of_updates_or_deletes: batch.max_seq_no_of_updates_or_deletes,
-                retention_leases: RetentionLeases {
-                    primary_term: 1,
-                    version: 0,
-                    leases: Vec::new(),
-                },
+                retention_leases: super::lease_tests::recovery_leases(),
                 mapping_version: 0,
             };
             let answer = self.send(TRANSLOG_OPS, &encode(|o| request.write(o)))?;

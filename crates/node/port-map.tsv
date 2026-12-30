@@ -1829,8 +1829,12 @@ src/plugin_proxy/divert/write_tests.rs	new		tests of writes to a stock-held name
 src/plugin_proxy/divert/watch/pipelines_tests.rs	new		tests of stock indices with a default pipeline in the health report
 src/stock/stock_shards/on_disk.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShards.java@b9f09249	the stock copies on this member's disk as the gateway allocator asks after them, and the shard state each copy writes (also TransportNodesListShardStoreMetadata, IndexShard.persistMetadata)
 src/stock/stock_shards/on_disk_tests.rs	new		tests of the gateway answers from the stock copies on disk
-src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	a stock copy's shard state file (ShardStateMetadata) in Java's format
+src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/index/shard/ShardStateMetadata.java@b9f09249	a stock copy's shard state document (ShardStateMetadata), in state_file's frame
 src/stock/stock_shards/shard_state_tests.rs	new		tests of the shard state file against one stock 3.10.0 wrote
+src/stock/stock_shards/state_file.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	the frame and generations of a stock copy's _state files
+src/stock/stock_shards/lease_state.rs	port	server/src/main/java/org/opensearch/index/seqno/RetentionLeases.java@b9f09249	a stock copy's retention lease file and the leases a replica holds
+src/stock/stock_shards/lease_state_tests.rs	new		tests of the retention lease file against one stock 3.10.0 wrote
+src/stock/stock_shards/lease_tests.rs	new		tests of the leases a stock replica takes, persists, lists and carries into its promotion
 src/stock/stock_shards/lost.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy that fails while open let go and recorded for the data plane to report (failShard)
 src/stock/stock_shards/lost_tests.rs	new		tests of a stock copy lost while open
 src/stock/stock_shards/upkeep.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy kept between requests: periodic and idle flush, translog roll, background refresh, maybeSyncGlobalCheckpoint (with IndexingMemoryController, IndexService tasks)

@@ -3,6 +3,7 @@
 
 mod gcp_sync;
 mod handoff;
+mod lease_state;
 mod lost;
 mod on_disk;
 mod peers;
@@ -26,6 +27,7 @@ mod shard_state;
 mod shards;
 pub(crate) mod slot;
 mod split;
+mod state_file;
 mod target_actions;
 mod upkeep;
 
@@ -109,6 +111,8 @@ pub(crate) fn add_with_shard_actions(
     add_handlers(handlers, stock);
 }
 
+#[cfg(test)]
+mod lease_tests;
 #[cfg(test)]
 mod primary_broadcast_tests;
 #[cfg(test)]

@@ -38,7 +38,9 @@ use oss_transport::server::{Handler, Handlers, Request};
 use oss_transport::stream::{Input, Output};
 
 use super::super::shard_actions::refuse;
+use super::lease_state;
 use super::shards::{StockShards, lock};
+use super::slot::Slot;
 
 /// One decoded request: its recovery, shard, number, and what it asks.
 struct Asked {
@@ -54,7 +56,11 @@ enum Step {
     Chunk(StoreFileMetadata, u64, Vec<u8>, bool),
     Clean(Box<oss_stock_wire::gateway::MetadataSnapshot>, i64),
     Prepare,
-    Ops(Vec<LocalOp>, i64),
+    Ops(
+        Vec<LocalOp>,
+        i64,
+        oss_stock_wire::replication::RetentionLeases,
+    ),
     Finalize(i64, i64),
 }
 
@@ -176,7 +182,7 @@ fn read(action: &str, message: &[u8]) -> Result<Asked, RemoteException> {
                 recovery_id: r.recovery_id,
                 shard: r.shard,
                 header: r.header,
-                step: Step::Ops(ops, r.max_seen_auto_id_timestamp),
+                step: Step::Ops(ops, r.max_seen_auto_id_timestamp, r.retention_leases),
             }
         }
         _ => {
@@ -201,15 +207,55 @@ fn apply(target: &mut RecoveryTarget<'_>, step: Step) -> Result<Option<i64>, Eng
             .map(|()| None),
         Step::Clean(snapshot, gcp) => target.clean_files(&snapshot, gcp).map(|()| None),
         Step::Prepare => target.prepare_for_translog().map(|()| None),
-        Step::Ops(ops, max_seen) => target.index_translog_ops(&ops, max_seen).map(Some),
+        Step::Ops(ops, max_seen, _) => target.index_translog_ops(&ops, max_seen).map(Some),
         Step::Finalize(gcp, trim) => target.finalize(gcp, trim).map(|()| None),
+    }
+}
+
+/// Before a step: the leases the directory persisted, taken as the engine
+/// opens for the operations (`innerOpenEngineAndTranslog` loads them), and
+/// the leases an operation batch carries, taken before its operations
+/// (`updateRetentionLeasesOnReplica`). A lease file that does not read
+/// fails the step, as Java's.
+fn leases_before(held: &mut Slot, step: &mut Step, shard: &ShardId) -> Result<(), RemoteException> {
+    let refused = |why: String| refuse::on(refuse::illegal_state(why), shard);
+    match step {
+        Step::Prepare => {
+            let loaded = lease_state::read(held.dir())
+                // ALLOC: one message a lease file that does not read.
+                .map_err(|e| refused(format!("the retention leases did not load: {e}")))?;
+            if let Some(loaded) = loaded {
+                held.leases.take(loaded);
+            }
+        }
+        Step::Ops(_, _, leases) => held
+            .leases
+            .take(lease_state::from_wire(leases).map_err(refused)?),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// After a step: the files cleaned, the copy's new, empty set written over
+/// whatever the directory held (a file-based recovery's copy is a new one,
+/// `cleanFiles`); the recovery finalized, its leases persisted
+/// (`finalizeRecovery`, which persists before trimming the translog; here
+/// after, a failure failing the recovery either way).
+fn leases_after(held: &mut Slot, action: &str, shard: &ShardId) -> Result<(), RemoteException> {
+    match action {
+        CLEAN_FILES => {
+            held.leases = lease_state::Leases::default();
+            lease_state::persist(held, shard)
+        }
+        FINALIZE => lease_state::persist(held, shard),
+        _ => Ok(()),
     }
 }
 
 impl Handler for Target {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let asked = read(self.action, request.message)?;
-        let shard = asked.shard;
+        let mut asked = read(self.action, request.message)?;
+        let shard = asked.shard.clone();
         let slot = self
             .shards
             .slot(&shard)
@@ -226,11 +272,16 @@ impl Handler for Target {
         let answer = match earlier {
             Some(answer) => answer,
             None => {
-                let answer = held
-                    .target(|t| apply(t, asked.step))
-                    .ok_or_else(|| refuse::not_held(&shard))?
-                    // ALLOC: one message a failed step.
-                    .map_err(|e| refuse::on(refuse::illegal_state(e.to_string()), &shard));
+                let answer = leases_before(&mut held, &mut asked.step, &shard)
+                    .and_then(|()| {
+                        held.target(|t| apply(t, asked.step))
+                            .ok_or_else(|| refuse::not_held(&shard))?
+                            // ALLOC: one message a failed step.
+                            .map_err(|e| refuse::on(refuse::illegal_state(e.to_string()), &shard))
+                    })
+                    .and_then(|checkpoint| {
+                        leases_after(&mut held, self.action, &shard).map(|()| checkpoint)
+                    });
                 if let Some(job) = held.job.as_mut() {
                     // ALLOC: one answer kept a request (see `Job::answer`).
                     job.answer(seq_no, answer.clone());

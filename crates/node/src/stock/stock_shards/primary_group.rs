@@ -10,8 +10,8 @@ use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::routing::shard::{ShardRouting, state};
 use oss_stock_engine::engine::LocalShard;
 use oss_stock_engine::seqno::{
-    CopyState, InSync, PrimaryContext, ReplicationTracker, ShardCopy, ShardRoutingTable,
-    TrackerSettings,
+    CopyState, InSync, PrimaryContext, ReplicationTracker, RetentionLeases, ShardCopy,
+    ShardRoutingTable, TrackerSettings,
 };
 use oss_stock_wire::shard::ShardId;
 
@@ -113,9 +113,9 @@ pub(super) fn table_routing(copies: &[ShardRouting]) -> ShardRoutingTable {
 
 impl Group {
     /// The group of the primary `own` opened at `engine`'s checkpoints,
-    /// over `state`.
+    /// over `state`, its tracker holding the `leases` the copy held.
     pub(super) fn lead(
-        own: &str,
+        (own, leases): (&str, RetentionLeases),
         engine: &LocalShard<'_>,
         state: &ClusterState,
         shard: &ShardId,
@@ -147,6 +147,7 @@ impl Group {
             let ids = BTreeSet::from([own.to_owned()]);
             group.tracker.update_from_cluster_manager(0, &ids, alone);
         }
+        group.tracker.update_retention_leases_on_replica(leases);
         group
             .tracker
             .activate_primary_mode(stats.local_checkpoint, now_millis());
@@ -155,14 +156,15 @@ impl Group {
 
     /// The group of `own`, a primary's relocation target recovered to
     /// `engine`, over `state`, activated with the `context` its source
-    /// handed off (`activateWithPrimaryContext`).
+    /// handed off (`activateWithPrimaryContext`), its tracker holding the
+    /// `leases` the copy took as a replica.
     ///
     /// # Errors
     ///
     /// A context that does not track `own` at the local checkpoint
     /// `engine` reached.
     pub(super) fn handed(
-        own: &str,
+        (own, leases): (&str, RetentionLeases),
         engine: &LocalShard<'_>,
         (state, shard): (&ClusterState, &ShardId),
         context: PrimaryContext,
@@ -196,11 +198,23 @@ impl Group {
             // ALLOC: the context's routing, once a relocation handed off.
             group.routing = context.routing.clone();
         }
+        group.tracker.update_retention_leases_on_replica(leases);
         group
             .tracker
             .activate_with_primary_context(context, now_millis())
             .map_err(|e| format!("{e:?}"))?;
         Ok(group)
+    }
+
+    /// The tracker's retention leases.
+    pub(super) fn leases(&self) -> &RetentionLeases {
+        self.tracker.retention_leases()
+    }
+
+    /// The tracker, for a test to change what it holds.
+    #[cfg(test)]
+    pub(super) fn tracker_mut(&mut self) -> &mut ReplicationTracker {
+        &mut self.tracker
     }
 
     /// Takes `state`'s in-sync ids and routing, when newer than the last

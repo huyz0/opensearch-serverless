@@ -28,7 +28,7 @@ use super::replica_support::{Item, Network, Replica, To, bulk_body, refresh_body
 use super::shards::{StockShards, lock};
 
 /// A copy that answers a resync batch at this local checkpoint.
-struct Resynced(i64);
+pub(super) struct Resynced(pub(super) i64);
 
 impl Handler for Resynced {
     fn handle(&self, _: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
@@ -42,7 +42,7 @@ impl Handler for Resynced {
 
 /// A replica `r1` recovered empty here, its peers `network`, and its
 /// handlers.
-fn recovered(
+pub(super) fn recovered(
     root: &TempDir,
     network: &Arc<Network>,
 ) -> (Arc<StockShards>, Arc<Committed>, Handlers) {
@@ -111,7 +111,7 @@ fn holding_with_handlers(
 
 /// `r1` the primary here at term 2, `r2` a started replica on the other
 /// node, both in sync, applied to `committed`.
-fn promoted_state(committed: &Committed) -> (ClusterState, Assigned) {
+pub(super) fn promoted_state(committed: &Committed) -> (ClusterState, Assigned) {
     let mut state = test_state(2, LOCAL, &[(0, true, state::STARTED, "r1")]);
     add_node(&mut state, REPLICA_NODE);
     let mut index =

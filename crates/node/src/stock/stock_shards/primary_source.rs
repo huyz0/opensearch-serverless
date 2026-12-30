@@ -21,7 +21,7 @@ use oss_stock_wire::recovery::{
     PrepareForTranslogRequest, RecoveryHeader, RecoveryResponse, StartRecoveryRequest,
     TranslogOperationsRequest, TranslogOperationsResponse,
 };
-use oss_stock_wire::replication::{DeleteOp, IndexOp, NoOp, Operation, RetentionLeases};
+use oss_stock_wire::replication::{DeleteOp, IndexOp, NoOp, Operation};
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::server::{Handler, Handlers, Request};
@@ -30,6 +30,7 @@ use oss_transport::stream::{Input, Output, TaskId};
 use super::super::data_plane::recovery_refused;
 use super::super::placement::is_marked;
 use super::super::shard_actions::refuse;
+use super::lease_state;
 use super::shards::{StockShards, lock};
 use super::slot::Slot;
 
@@ -252,11 +253,13 @@ impl Sending<'_> {
         };
         self.send(PREPARE_TRANSLOG, |o| request.write(o), LONG_STEP_DEADLINE)?;
         let target = &self.start.target_allocation_id;
-        self.at(|_, engine, group| {
-            group.initiate_tracking(target)?;
-            source.start_phase2(engine).map_err(|e| e.to_string())
-        })?
-        .map_err(failed)?;
+        let leases = self
+            .at(|_, engine, group| {
+                group.initiate_tracking(target)?;
+                source.start_phase2(engine).map_err(|e| e.to_string())?;
+                Ok::<_, String>(lease_state::set_to_wire(group.leases()))
+            })?
+            .map_err(failed)?;
         // The mapping the operations were written under, or a newer one: a
         // target behind it waits for the state that brings it.
         let mapping_version = self
@@ -287,11 +290,8 @@ impl Sending<'_> {
                 total_translog_ops: total_operations,
                 max_seen_auto_id_timestamp,
                 max_seq_no_of_updates_or_deletes,
-                retention_leases: RetentionLeases {
-                    primary_term: self.term,
-                    version: 0,
-                    leases: Vec::new(),
-                },
+                // ALLOC: the leases held as the operations started, a batch.
+                retention_leases: leases.clone(),
                 mapping_version,
             };
             let answer = self.send(TRANSLOG_OPS, |o| request.write(o), STEP_DEADLINE)?;

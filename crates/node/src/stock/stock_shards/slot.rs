@@ -71,6 +71,9 @@ pub(crate) struct Slot {
     pub(super) refreshed: super::search::Refreshed,
     /// What the copy's upkeep last saw of it.
     pub(super) upkeep: super::upkeep::Upkeep,
+    /// The retention leases the copy holds as a replica, and persisted;
+    /// a primary's are its group's tracker's.
+    pub(super) leases: super::lease_state::Leases,
 }
 
 /// How a copy is opened.
@@ -122,6 +125,8 @@ impl Slot {
         for path in [&index, &translog] {
             std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
         }
+        let leases = super::lease_state::Leases::load(dir)
+            .map_err(|e| format!("the retention leases did not load: {e}"))?;
         let disk: Arc<dyn TranslogDisk> =
             Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
         let cell = Cell::try_new(FsDirectory::open(index), |dir| {
@@ -153,6 +158,7 @@ impl Slot {
             view: None,
             refreshed: None,
             upkeep: super::upkeep::Upkeep::default(),
+            leases,
         })
     }
 
@@ -172,6 +178,7 @@ impl Slot {
             view: None,
             refreshed: None,
             upkeep: super::upkeep::Upkeep::default(),
+            leases: super::lease_state::Leases::default(),
         }
     }
 
@@ -201,6 +208,9 @@ impl Slot {
         for path in [&index, &translog] {
             std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
         }
+        // None until the engine opens over the recovered files (see
+        // `target_actions`), as Java's new copy holds none.
+        self.leases = super::lease_state::Leases::default();
         let disk: Arc<dyn TranslogDisk> =
             Arc::new(FsDisk::new(&translog).map_err(|e| format!("{}: {e}", translog.display()))?);
         let mut start = None;
@@ -230,6 +240,11 @@ impl Slot {
         });
         self.cell = Some(cell);
         start.ok_or_else(|| "the recovery did not start".to_owned())
+    }
+
+    /// The copy's directory.
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// Runs `f` over the recovery under way; `None` when there is none.
@@ -308,8 +323,10 @@ impl Slot {
     /// primary opened, or a replica promoted.
     pub(super) fn lead(&mut self, state: &ClusterState, shard: &ShardId) {
         let own = self.allocation_id.clone();
-        self.group =
-            self.with(|engine| super::primary_group::Group::lead(&own, engine, state, shard));
+        // ALLOC: the copy's leases, once a primary leads.
+        let leases = self.leases.current().clone();
+        self.group = self
+            .with(|engine| super::primary_group::Group::lead((&own, leases), engine, state, shard));
     }
 
     /// Runs `f` over an open primary's engine and replication group; `None`
