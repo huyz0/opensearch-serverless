@@ -95,6 +95,7 @@ fn a_failed_step_forgets_what_it_saw() {
     let mut seen = Seen {
         leader: Some([9; 16]),
         follower: Some((1, 1)),
+        generation: None,
     };
     let copy = copier(&leader, &follower).with_leader_bucket(Some("b1"));
     // A bucket member past shard 0 is refused: an error.

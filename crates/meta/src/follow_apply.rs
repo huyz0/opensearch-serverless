@@ -100,6 +100,10 @@ pub struct Seen {
     pub leader: Option<[u8; 16]>,
     /// The follower manifest's generation and term.
     pub follower: Option<(u64, u64)>,
+    /// The generation of the leader register the commit was read from: a
+    /// leader bucket's manifest for a bucket member, so a later answer
+    /// from an older read of it can be told apart.
+    pub generation: Option<u64>,
 }
 
 impl Seen {
@@ -301,7 +305,7 @@ impl FollowCopy {
             Some(given) => given,
             None => self.leader_commit(&from, record_buf)?,
         };
-        let Some((lead, _)) = commit else {
+        let Some((lead, read_at)) = commit else {
             return Ok(Followed::NoCommit);
         };
         let lead_digest = crate::follow_bucket::digest(&lead);
@@ -311,6 +315,7 @@ impl FollowCopy {
             *seen = Seen {
                 leader: Some(lead_digest),
                 follower: Some((at, term)),
+                generation: Some(read_at),
             };
             return Ok(Followed::Unchanged { term });
         }
@@ -338,6 +343,7 @@ impl FollowCopy {
             *seen = Seen {
                 leader: Some(lead_digest),
                 follower: Some((at, term)),
+                generation: Some(read_at),
             };
             return Ok(Followed::Unchanged { term });
         }
@@ -437,6 +443,7 @@ impl FollowCopy {
         *seen = Seen {
             leader: Some(lead_digest),
             follower: Some((landed, term)),
+            generation: Some(read_at),
         };
         // ALLOC: one name a landed file, at most the manifest's file bound.
         let mut names: Vec<String> = lead_files.into_keys().collect();

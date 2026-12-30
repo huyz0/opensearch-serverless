@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use oss_blob::emulator::http::S3Server;
 use oss_blob::{BlobStore, Credentials, Emulator};
 use oss_node::boot::{Node, NodeConfig, start};
+use oss_node::writer::migrate::bucket;
 
 use crate::replication_follow::{call, json, start_follow, wait_status};
 use crate::replication_leader_bucket::{
@@ -49,12 +50,10 @@ fn boot_follower(server: &S3Server, id: &str) -> Node {
     start(&config).expect("starts")
 }
 
-/// The follower node that polls leader bucket `bucket` of remote `east`,
-/// ranked over the leases `store` holds under `foll/` for `ids`.
-fn poller_of(store: &Emulator, bucket: &str, ids: &[&str]) -> String {
+/// The leases `store` holds under `foll/` for `ids`.
+fn leases(store: &Emulator, ids: &[&str]) -> Vec<oss_format::NodeLease> {
     let mut buf = vec![0u8; 1 << 16];
-    let leases: Vec<oss_format::NodeLease> = ids
-        .iter()
+    ids.iter()
         .map(|id| {
             let key = oss_format::lease_key("foll/", id).expect("key");
             let read = store
@@ -63,11 +62,14 @@ fn poller_of(store: &Emulator, bucket: &str, ids: &[&str]) -> String {
                 .expect("a lease");
             oss_format::NodeLease::parse(&buf[..read.len]).expect("parses")
         })
-        .collect();
-    let role = format!("replication-leader-east-{bucket}");
-    oss_cluster::placement::reapers_for(&role, leases.iter(), 1)
+        .collect()
+}
+
+/// The node of `leases` ranked first for `role`.
+fn first_for(role: &str, leases: &[oss_format::NodeLease]) -> String {
+    oss_cluster::placement::reapers_for(role, leases.iter(), 1)
         .first()
-        .expect("a poller")
+        .expect("a node")
         .to_string()
 }
 
@@ -132,6 +134,17 @@ fn follower_nodes_of_one_leader_bucket_pull_it_from_its_poller() {
         );
     }
 
+    // The follows are served on both nodes, so each pulls.
+    let live = leases(&store, &["f1", "f2"]);
+    let servers: std::collections::BTreeSet<String> = LEADERS
+        .iter()
+        .map(|index| {
+            let b = bucket::bucket_of(&format!("{index}-copy"), bucket::DEFAULT_BUCKETS);
+            first_for(&format!("replication-bucket-{b}"), &live)
+        })
+        .collect();
+    assert_eq!(servers.len(), 2, "both nodes serve follows: {servers:?}");
+
     // Quiet: the poller reads the bucket once a one-second round for both
     // nodes, where each node reading for itself would be two a round.
     std::thread::sleep(Duration::from_secs(3));
@@ -148,7 +161,7 @@ fn follower_nodes_of_one_leader_bucket_pull_it_from_its_poller() {
 
     // The poller goes: the other node reads for itself, then polls, and
     // every follow keeps in step.
-    let poller = poller_of(&store, &shared, &["f1", "f2"]);
+    let poller = first_for(&format!("replication-leader-east-{shared}"), &live);
     let [f1, f2] = nodes;
     let survivor = if poller == "f1" {
         drop(f1);

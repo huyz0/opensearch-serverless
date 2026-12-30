@@ -7,7 +7,7 @@
 //! node reads the bucket itself (AC-22).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_meta::{NOT_A_MEMBER, RestoreError, Seen};
 use oss_transport::actions::leader_poll::{Asked, LeaderPollRequest, LeaderPollResponse, Member};
@@ -16,6 +16,35 @@ use oss_transport::stream::TaskId;
 use super::super::ReplicationService;
 use super::step::Job;
 use crate::writer::migrate::follow::Follow;
+
+/// How long a poller that could not be asked is not asked again.
+const UNREACHED_MILLIS: u64 = 30_000;
+/// The most pollers remembered as not reached.
+const MAX_UNREACHED: usize = 1_024;
+
+/// Pollers this node could not ask, each with when it is asked again.
+#[derive(Default)]
+pub(super) struct Unreached {
+    until: Mutex<HashMap<String, u64>>,
+}
+
+impl Unreached {
+    /// Whether `node` is not to be asked at `now`.
+    fn holds(&self, node: &str, now: u64) -> bool {
+        let until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        until.get(node).is_some_and(|at| now < *at)
+    }
+
+    /// Remembers that `node` could not be asked at `now`.
+    fn mark(&self, node: &str, now: u64) {
+        let mut until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        until.retain(|_, at| now < *at);
+        if until.len() < MAX_UNREACHED {
+            // ALLOC: one name a poller not reached, at most MAX_UNREACHED.
+            until.insert(node.to_owned(), now.saturating_add(UNREACHED_MILLIS));
+        }
+    }
+}
 
 /// A member's commit, `None` before its first, at the generation read.
 pub(super) type Commit = Result<Option<(Vec<u8>, u64)>, RestoreError>;
@@ -37,9 +66,11 @@ pub(super) struct Pulled {
 }
 
 impl Pulled {
-    /// The answer as a pull, `None` when the follower reads the bucket
-    /// itself: the poller said so, or could not read a member.
-    pub(super) fn of_answer(answer: LeaderPollResponse) -> Option<Self> {
+    /// The answer to an ask that saw generation `floor`, as a pull;
+    /// `None` when the follower reads the bucket itself: the poller said
+    /// so, answered from an older read, could not read a member, or found
+    /// a member gone, which a read here confirms before its follow fails.
+    pub(super) fn of_answer(answer: LeaderPollResponse, floor: u64) -> Option<Self> {
         let LeaderPollResponse::Changed {
             generation,
             members,
@@ -47,10 +78,9 @@ impl Pulled {
         else {
             return None;
         };
-        if members
-            .iter()
-            .any(|(_, member)| matches!(member, Member::Unreadable(_)))
-        {
+        let doubtful =
+            |member: &Member| matches!(member, Member::Unreadable(_) | Member::NotAMember);
+        if generation < floor || members.iter().any(|(_, member)| doubtful(member)) {
             return None;
         }
         // ALLOC: one entry a member that moved, at most the members asked about.
@@ -67,23 +97,27 @@ impl Pulled {
                 Found::Commit(Ok(Some((commit.clone(), self.generation))))
             }
             Some(Member::NoCommit) => Found::Commit(Ok(None)),
-            Some(Member::NotAMember) => Found::Commit(Err(RestoreError::Unsupported(NOT_A_MEMBER))),
             // Never kept: an answer with one is read here instead.
-            Some(Member::Unreadable(_)) => Found::Unchanged,
+            Some(Member::NotAMember | Member::Unreadable(_)) => {
+                Found::Commit(Err(RestoreError::Unsupported(NOT_A_MEMBER)))
+            }
         }
     }
 }
 
 /// The ask for `follows` of `bucket` of remote `alias`: each leader once,
 /// with the digest of its commit when every follow of it saw that commit
-/// and its follower, so its step would read nothing more.
+/// and its follower, so its step would read nothing more; and the newest
+/// generation of the bucket any of them was stepped from.
 pub(super) fn ask<'f>(
     (alias, bucket): (&str, &str),
     follows: impl Iterator<Item = (&'f str, &'f Seen)>,
 ) -> LeaderPollRequest {
     // ALLOC: one entry a leader asked about, at most the follows held of the bucket.
     let mut seen: Vec<Asked> = Vec::new();
+    let mut min_generation = 0;
     for (uuid, last) in follows {
+        min_generation = min_generation.max(last.generation.unwrap_or(0));
         let digest = last.follower.and(last.leader);
         match seen.iter_mut().find(|asked| asked.uuid == uuid) {
             Some(asked) if asked.seen != digest => asked.seen = None,
@@ -101,6 +135,7 @@ pub(super) fn ask<'f>(
         alias: alias.to_owned(),
         bucket: bucket.to_owned(),
         members: seen,
+        min_generation,
     }
 }
 
@@ -111,37 +146,57 @@ fn poller_role(alias: &str, bucket: &str) -> String {
 }
 
 impl ReplicationService {
-    /// Asks the poller of `job`'s leader bucket for `job`'s and `mates`'
-    /// members; `None` when this node reads the bucket itself.
-    pub(super) fn pull(&self, job: &Job, mates: &[(Arc<Follow>, Seen)]) -> Option<Pulled> {
-        let bucket = job.follow.leader_bucket.as_deref()?;
-        let live = self.fleet.as_ref()?.get();
+    /// Asks the poller of `job`'s leader bucket for `job`'s and `mates'`
+    /// members: the pull, `None` when this node reads the bucket itself,
+    /// and the requests this node made to the store for it.
+    pub(super) fn pull(
+        &self,
+        job: &Job,
+        mates: &[(Arc<Follow>, Seen)],
+        on: bool,
+    ) -> (Option<Pulled>, u64) {
+        let Some(bucket) = job.follow.leader_bucket.as_deref().filter(|_| on) else {
+            return (None, 0);
+        };
+        let Some(fleet) = self.fleet.as_ref() else {
+            return (None, 0);
+        };
+        let live = fleet.get();
         let role = poller_role(&job.follow.leader_alias, bucket);
-        let poller = oss_cluster::placement::reapers_for(&role, live.iter(), 1)
+        let Some(poller) = oss_cluster::placement::reapers_for(&role, live.iter(), 1)
             .first()
-            .map(|n| (*n).to_owned())?;
+            .map(|n| (*n).to_owned())
+        else {
+            return (None, 0);
+        };
+        let now = crate::clock::now_millis();
+        if self.stream.unreached.holds(&poller, now) {
+            return (None, 0);
+        }
         let follows = std::iter::once((&*job.follow.leader_uuid, &job.seen)).chain(
             mates
                 .iter()
                 .map(|(follow, seen)| (&*follow.leader_uuid, seen)),
         );
         let ask = ask((&job.follow.leader_alias, bucket), follows);
-        let answer = if poller == self.node {
-            self.leader_poll(&ask)
+        let (answer, requests) = if poller == self.node {
+            let (answer, read) = self.poll_answer(&ask);
+            (answer, u64::from(read))
         } else {
             match self.role.leader_poll_remote(&poller, &ask) {
-                Ok(answer) => answer,
+                Ok(answer) => (answer, 0),
                 Err(e) => {
-                    oss_obs::debug!(
-                        "leader poller not reached",
+                    self.stream.unreached.mark(&poller, now);
+                    oss_obs::info!(
+                        "leader poller not reached; reading the bucket here",
                         poller = poller.as_str(),
                         reason = e.as_str()
                     );
-                    return None;
+                    return (None, 0);
                 }
             }
         };
-        Pulled::of_answer(answer)
+        (Pulled::of_answer(answer, ask.min_generation), requests)
     }
 }
 

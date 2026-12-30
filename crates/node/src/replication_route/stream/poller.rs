@@ -4,16 +4,17 @@
 //! most once a poll interval, so K follower nodes of one bucket cost one
 //! GET an interval rather than K.
 //!
-//! It keeps no timer: a bucket is read only when an ask finds its read
-//! older than `serverless.replication.poll_millis`, and a bucket nobody
-//! asked about for twice `serverless.replication.idle_max_millis` is
-//! dropped at the next ask. An answer carries only the members whose
+//! It keeps no timer of its own: a bucket is read only when an ask finds
+//! its read older than `serverless.replication.poll_millis`, or older than
+//! a read the asker has seen; a bucket nobody asked about for twice
+//! `serverless.replication.idle_max_millis` is dropped at the next ask or
+//! the stream worker's next round. An answer carries only the members whose
 //! commit is not the one the asker saw, up to [`ANSWER_CAP_BYTES`]; past
-//! it, or when the poller cannot read the bucket, the asker reads the
-//! bucket itself.
+//! it, while another ask reads the bucket, or when the poller cannot read
+//! it, the asker reads the bucket itself.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use oss_meta::{LeaderBucket, NOT_A_MEMBER, RestoreError, commit_digest};
 use oss_transport::actions::leader_poll::{Asked, LeaderPollRequest, LeaderPollResponse, Member};
@@ -31,6 +32,10 @@ const MAX_BUCKETS: usize = 1_024;
 const MAX_ASKED: usize = 1_024;
 /// The most commit bytes one answer carries.
 pub(crate) const ANSWER_CAP_BYTES: usize = 1 << 20;
+/// The shortest time between two reads of one bucket that asks found
+/// behind what their askers had seen: an asker cannot make the poller read
+/// more often than this.
+const MIN_REREAD_MILLIS: u64 = 1_000;
 
 /// A leader bucket: the remote's alias and the bucket's id.
 type Key = (String, String);
@@ -45,15 +50,20 @@ pub(crate) struct Polled {
     buckets: Mutex<Buckets>,
 }
 
+/// A read register, with the memory its bytes are counted at.
+struct Kept {
+    bucket: LeaderBucket,
+    _kept: Detached,
+}
+
 /// One leader bucket's last read.
 struct Cached {
     /// When it was read, and the settings it resolved the remote from.
     read: Option<(u64, Arc<Snapshot>)>,
     /// What the read found: the register, `None` when the bucket has no
-    /// manifest, or why it could not be read.
-    found: Result<Option<LeaderBucket>, String>,
-    /// The memory the register's bytes are counted at.
-    kept: Option<Detached>,
+    /// manifest, or why it could not be read. A failed read is kept for the
+    /// interval too: askers read for themselves meanwhile.
+    found: Result<Option<Arc<Kept>>, String>,
 }
 
 impl Default for Cached {
@@ -61,7 +71,6 @@ impl Default for Cached {
         Self {
             read: None,
             found: Ok(None),
-            kept: None,
         }
     }
 }
@@ -69,6 +78,13 @@ impl Default for Cached {
 impl Polled {
     fn lock(&self) -> MutexGuard<'_, Buckets> {
         self.buckets.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Drops the buckets not asked about since `idle` before `now`, and
+    /// the memory their reads hold.
+    pub(super) fn prune(&self, now: u64, idle: u64) {
+        self.lock()
+            .retain(|_, (asked, _)| now.saturating_sub(*asked) <= idle);
     }
 
     /// Bucket `key`'s read, asked about at `now`; buckets not asked about
@@ -98,68 +114,75 @@ impl Polled {
 }
 
 impl ReplicationService {
-    /// Answers `ask` from the bucket's last read, reading it first when
-    /// that read is older than the poll interval or was resolved from
-    /// other settings.
+    /// Answers `ask` from the bucket's last read; see [`Self::poll_answer`].
     pub(crate) fn leader_poll(&self, ask: &LeaderPollRequest) -> LeaderPollResponse {
-        if !self.enabled {
-            return read_yourself("replication is off on the poller");
-        }
-        if ask.members.len() > MAX_ASKED {
-            return read_yourself("the ask names more members than a bucket holds");
-        }
+        self.poll_answer(ask).0
+    }
+
+    /// Answers `ask` from the bucket's last read, reading it first when
+    /// that read is older than the poll interval, was resolved from other
+    /// settings, or is older than one the asker saw; and whether it read.
+    pub(super) fn poll_answer(&self, ask: &LeaderPollRequest) -> (LeaderPollResponse, bool) {
         let tuning = self.tuning();
-        let now = crate::clock::now_millis();
+        if let Err(why) = refusal(ask, self.enabled && tuning.leader_poller) {
+            return (read_yourself(why), false);
+        }
+        let Some(current) = self.role.migration_nudges().settings() else {
+            return (
+                read_yourself("the poller has not read the cluster settings"),
+                false,
+            );
+        };
+        // An alias this node cannot resolve takes no room.
+        let Some((_, leader, base)) = self.leader(&ask.alias) else {
+            return (read_yourself("the poller cannot resolve the remote"), false);
+        };
         let key = (ask.alias.clone(), ask.bucket.clone());
+        let now = crate::clock::now_millis();
         let idle = tuning.idle_max.saturating_mul(2);
         let Some(cached) = self.stream.polled.slot(key, now, idle) else {
-            return read_yourself("the poller holds its most buckets");
+            return (read_yourself("the poller holds its most buckets"), false);
         };
-        // Held across the read: asks of one bucket at once wait for one GET.
-        let mut cached = cached.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(current) = self.role.migration_nudges().settings() else {
-            return read_yourself("the poller has not read the cluster settings");
-        };
-        if stale(cached.read.as_ref(), &current, now, tuning.poll) {
-            self.poll_read(&mut cached, &ask.alias, &ask.bucket);
-            cached.read = Some((now, current));
-        }
-        match &cached.found {
-            Ok(read) => answer(read.as_ref(), &ask.bucket, &ask.members, ANSWER_CAP_BYTES),
-            Err(why) => read_yourself(why),
-        }
-    }
-
-    /// Reads `bucket` of remote `alias` into `cached`, the register's bytes
-    /// reserved before they are kept.
-    fn poll_read(&self, cached: &mut Cached, alias: &str, bucket: &str) {
-        // The last read's bytes go before the next is reserved.
-        cached.found = Ok(None);
-        cached.kept = None;
-        match self.read_leader(alias, bucket) {
-            Ok(Some((read, kept))) => {
-                cached.found = Ok(Some(read));
-                cached.kept = Some(kept);
+        // A transport worker never waits on another's read.
+        let mut cached = match cached.try_lock() {
+            Ok(cached) => cached,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return (read_yourself("the poller is reading the bucket"), false);
             }
-            Ok(None) => {}
-            Err(why) => cached.found = Err(why),
+        };
+        let read = must_read(&cached, &current, now, (tuning.poll, ask.min_generation));
+        if read {
+            // The last read's bytes go before the next is reserved.
+            cached.found = Ok(None);
+            let copy =
+                oss_meta::FollowCopy::new(leader, &base, Arc::clone(&self.store), &self.base);
+            cached.found = self
+                .read_leader(&copy, &ask.bucket)
+                .map(|r| r.map(Arc::new));
+            cached.read = Some((crate::clock::now_millis(), current));
         }
+        let found = cached.found.clone();
+        drop(cached);
+        let answer = match found {
+            Ok(kept) => from_read(kept.as_deref().map(|k| &k.bucket), ask),
+            Err(why) => read_yourself(&why),
+        };
+        (answer, read)
     }
 
+    /// Reads `bucket` through `copy`, the register's bytes reserved before
+    /// they are kept.
     fn read_leader(
         &self,
-        alias: &str,
+        copy: &oss_meta::FollowCopy,
         bucket: &str,
-    ) -> Result<Option<(LeaderBucket, Detached)>, String> {
-        let (_, leader, base) = self
-            .leader(alias)
-            .ok_or_else(|| "the poller cannot resolve the remote".to_owned())?;
-        let copy = oss_meta::FollowCopy::new(leader, &base, Arc::clone(&self.store), &self.base);
+    ) -> Result<Option<Kept>, String> {
         let mut scratch = Detached::new(self.budget.clone());
         scratch
             .reserve(step::MANIFEST_BYTES)
             .map_err(|_| "the poller has no memory to read the bucket".to_owned())?;
-        // ALLOC: one register buffer an interval's read, reserved above.
+        // ALLOC: one register buffer a read, at most one a bucket a poll interval, reserved above.
         let mut buf = vec![0u8; step::MANIFEST_BYTES];
         let Some((len, generation)) = copy
             .read_leader_bucket(bucket, &mut buf)
@@ -171,22 +194,65 @@ impl ReplicationService {
         let mut kept = Detached::new(self.budget.clone());
         kept.reserve(LeaderBucket::kept_length(bytes))
             .map_err(|_| "the poller has no memory to keep the bucket".to_owned())?;
-        let read = LeaderBucket::of(bytes, generation).map_err(|e| e.to_string())?;
-        Ok(Some((read, kept)))
+        let bucket = LeaderBucket::of(bytes, generation).map_err(|e| e.to_string())?;
+        Ok(Some(Kept {
+            bucket,
+            _kept: kept,
+        }))
     }
 }
 
-/// Whether a read made at `read` must be made again at `now`: none yet,
-/// another settings snapshot, or older than `poll`.
-fn stale(
-    read: Option<&(u64, Arc<Snapshot>)>,
+/// Why `ask` is not answered from a read here, if it is not: the poller is
+/// off (`on` false), the ask names more members than a bucket holds, or
+/// its bucket is no bucket id.
+fn refusal(ask: &LeaderPollRequest, on: bool) -> Result<(), &'static str> {
+    if !on {
+        return Err("the leader poller is off on the poller");
+    }
+    if ask.members.len() > MAX_ASKED {
+        return Err("the ask names more members than a bucket holds");
+    }
+    if oss_format::bucket_manifest_key("", &ask.bucket).is_err() {
+        return Err("the ask names no bucket");
+    }
+    Ok(())
+}
+
+/// Whether `cached` is read again at `now`: never read, read with other
+/// settings, older than `poll`, or at least [`MIN_REREAD_MILLIS`] old and
+/// of a generation below the `floor` an asker saw.
+fn must_read(
+    cached: &Cached,
     current: &Arc<Snapshot>,
     now: u64,
-    poll: u64,
+    (poll, floor): (u64, u64),
 ) -> bool {
-    read.is_none_or(|(at, snapshot)| {
-        !Arc::ptr_eq(snapshot, current) || now.saturating_sub(*at) >= poll
-    })
+    let Some((at, snapshot)) = &cached.read else {
+        return true;
+    };
+    let age = now.saturating_sub(*at);
+    if !Arc::ptr_eq(snapshot, current) || age >= poll {
+        return true;
+    }
+    let behind = match &cached.found {
+        Ok(kept) => generation_of(kept.as_deref().map(|k| &k.bucket)) < floor,
+        Err(_) => false,
+    };
+    behind && age >= MIN_REREAD_MILLIS
+}
+
+/// The generation `read` was made at, 0 for a bucket with no manifest.
+fn generation_of(read: Option<&LeaderBucket>) -> u64 {
+    read.map_or(0, LeaderBucket::generation)
+}
+
+/// The answer to `ask` from `read`: none from a read older than one the
+/// asker saw.
+fn from_read(read: Option<&LeaderBucket>, ask: &LeaderPollRequest) -> LeaderPollResponse {
+    if generation_of(read) < ask.min_generation {
+        return read_yourself("the poller's read is older than the asker's");
+    }
+    answer(read, &ask.bucket, &ask.members, ANSWER_CAP_BYTES)
 }
 
 fn read_yourself(why: &str) -> LeaderPollResponse {
@@ -203,7 +269,7 @@ fn answer(
     asked: &[Asked],
     cap: usize,
 ) -> LeaderPollResponse {
-    let generation = read.map_or(0, LeaderBucket::generation);
+    let generation = generation_of(read);
     // ALLOC: one entry a member asked about, at most MAX_ASKED.
     let mut members = Vec::with_capacity(asked.len());
     let mut bytes = 0usize;

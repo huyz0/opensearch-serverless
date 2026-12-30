@@ -36,6 +36,9 @@ pub struct LeaderPollRequest {
     pub bucket: String,
     /// The members asked about.
     pub members: Vec<Asked>,
+    /// The newest generation of the bucket's manifest the asker has read
+    /// or been answered from: an answer from an older read is no use.
+    pub min_generation: u64,
 }
 
 impl LeaderPollRequest {
@@ -59,7 +62,7 @@ impl LeaderPollRequest {
                 None => out.bool(false)?,
             }
         }
-        Ok(())
+        out.vlong(i64::try_from(self.min_generation).unwrap_or(i64::MAX))
     }
 
     /// Reads the request.
@@ -88,11 +91,14 @@ impl LeaderPollRequest {
             };
             members.push(Asked { uuid, seen });
         }
+        let min_generation = u64::try_from(input.vlong(WHAT)?)
+            .map_err(|_| WireError::malformed(WHAT, "a generation is not negative"))?;
         Ok(Self {
             parent,
             alias,
             bucket,
             members,
+            min_generation,
         })
     }
 }
@@ -231,6 +237,7 @@ mod tests {
                     seen: None,
                 },
             ],
+            min_generation: 41,
         };
         let bytes = round(&ask, LeaderPollRequest::write);
         assert_eq!(

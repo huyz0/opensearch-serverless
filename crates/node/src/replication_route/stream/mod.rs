@@ -92,6 +92,8 @@ pub(crate) struct Stream {
     leaders: Mutex<HashMap<String, Leader>>,
     /// The leader buckets this node answers other nodes' asks for.
     polled: poller::Polled,
+    /// The leader pollers this node could not ask lately.
+    unreached: pull::Unreached,
 }
 
 /// A resolved remote.
@@ -186,6 +188,12 @@ fn work(service: &Weak<ReplicationService>, stream: &Stream) {
         // A node whose own lease does not stand waits, keeping what it was
         // told, until it stands again.
         let standing = service.role.lease_standing();
+        // The poller's reads nobody asks about any longer go, with no request.
+        let idle = tuning.idle_max.saturating_mul(2);
+        service
+            .stream
+            .polled
+            .prune(crate::clock::now_millis(), idle);
         let wait = if standing {
             service.round(&tuning, &mut buf);
             service.wait_millis(&tuning)

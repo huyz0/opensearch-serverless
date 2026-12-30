@@ -4,7 +4,14 @@ use oss_meta::{LeaderBucket, commit_digest};
 use oss_transport::actions::leader_poll::{Asked, LeaderPollResponse, Member};
 use oss_types::settings::Snapshot;
 
-use super::{MAX_BUCKETS, Polled, answer, stale};
+use oss_transport::actions::leader_poll::LeaderPollRequest;
+use oss_transport::stream::TaskId;
+
+use super::{
+    Cached, Kept, MAX_ASKED, MAX_BUCKETS, MIN_REREAD_MILLIS, Polled, answer, from_read, must_read,
+    refusal,
+};
+use crate::doc_route::scratch::Detached;
 
 /// A commit at `term`, with no files.
 fn commit(term: u64) -> Vec<u8> {
@@ -104,17 +111,95 @@ fn commits_past_the_cap_send_the_asker_to_read_itself() {
     ));
 }
 
+/// A read of `bucket(generation)` made at `at` under `snapshot`.
+fn cached(at: u64, snapshot: &Arc<Snapshot>, generation: Option<u64>) -> Cached {
+    let config = oss_mem::BudgetConfig::new(1 << 20);
+    let found = generation.map(|g| {
+        Arc::new(Kept {
+            bucket: bucket(g),
+            _kept: Detached::new(oss_mem::MemoryBudget::new(&config)),
+        })
+    });
+    Cached {
+        read: Some((at, Arc::clone(snapshot))),
+        found: Ok(found),
+    }
+}
+
 #[test]
 fn a_read_is_made_again_once_older_than_the_interval_or_of_other_settings() {
     let current = Arc::new(Snapshot::default());
-    assert!(stale(None, &current, 5, 10), "never read");
-    let read = (100, Arc::clone(&current));
-    assert!(!stale(Some(&read), &current, 109, 10));
-    assert!(stale(Some(&read), &current, 110, 10));
+    assert!(
+        must_read(&Cached::default(), &current, 5, (10, 0)),
+        "never read"
+    );
+    let read = cached(100, &current, Some(3));
+    assert!(!must_read(&read, &current, 109, (10, 0)));
+    assert!(must_read(&read, &current, 110, (10, 0)));
     let other = Arc::new(Snapshot::default());
-    assert!(stale(Some(&read), &other, 101, 10), "other settings");
+    assert!(must_read(&read, &other, 101, (10, 0)), "other settings");
     // A clock that went back reads nothing.
-    assert!(!stale(Some(&read), &current, 50, 10));
+    assert!(!must_read(&read, &current, 50, (10, 0)));
+}
+
+#[test]
+fn a_read_older_than_the_askers_is_made_again_at_most_once_a_second() {
+    let current = Arc::new(Snapshot::default());
+    let poll = 60_000;
+    let read = cached(100, &current, Some(3));
+    let fresh = 100 + MIN_REREAD_MILLIS - 1;
+    let old = 100 + MIN_REREAD_MILLIS;
+    // The asker saw generation 3 or older: nothing to read.
+    assert!(!must_read(&read, &current, old, (poll, 3)));
+    // It saw generation 4: read again, once the read is a second old.
+    assert!(!must_read(&read, &current, fresh, (poll, 4)));
+    assert!(must_read(&read, &current, old, (poll, 4)));
+    // A bucket with no manifest is behind any generation seen.
+    let none = cached(100, &current, None);
+    assert!(must_read(&none, &current, old, (poll, 1)));
+    assert!(!must_read(&none, &current, old, (poll, 0)));
+    // A failed read is kept for the interval whatever the asker saw.
+    let failed = Cached {
+        read: Some((100, Arc::clone(&current))),
+        found: Err("down".to_owned()),
+    };
+    assert!(!must_read(&failed, &current, old, (poll, 9)));
+}
+
+fn ask_of(bucket: &str, members: usize, min_generation: u64) -> LeaderPollRequest {
+    LeaderPollRequest {
+        parent: TaskId::default(),
+        alias: "east".to_owned(),
+        bucket: bucket.to_owned(),
+        members: (0..members)
+            .map(|n| asked(&format!("Lu{n}"), None))
+            .collect(),
+        min_generation,
+    }
+}
+
+#[test]
+fn an_answer_from_a_read_older_than_the_askers_sends_it_to_read() {
+    let read = bucket(5);
+    let at = |floor| from_read(Some(&read), &ask_of("b1", 1, floor));
+    assert!(matches!(
+        at(5),
+        LeaderPollResponse::Changed { generation: 5, .. }
+    ));
+    assert!(matches!(at(6), LeaderPollResponse::ReadYourself(_)));
+    assert!(matches!(
+        from_read(None, &ask_of("b1", 1, 1)),
+        LeaderPollResponse::ReadYourself(_)
+    ));
+}
+
+#[test]
+fn an_ask_the_poller_cannot_answer_is_refused_before_any_read() {
+    assert!(refusal(&ask_of("b1", MAX_ASKED, 0), true).is_ok());
+    assert!(refusal(&ask_of("b1", 1, 0), false).is_err(), "off");
+    assert!(refusal(&ask_of("b1", MAX_ASKED + 1, 0), true).is_err());
+    assert!(refusal(&ask_of("../x", 1, 0), true).is_err());
+    assert!(refusal(&ask_of("", 1, 0), true).is_err());
 }
 
 #[test]
@@ -131,6 +216,11 @@ fn a_bucket_not_asked_about_for_the_idle_time_is_dropped() {
     assert_eq!(polled.len(), 1);
     let fresh = polled.slot(key("b1"), 201, 100).unwrap();
     assert!(!Arc::ptr_eq(&first, &fresh), "read again from nothing");
+    // With no ask, the worker's round drops them.
+    polled.prune(301, 100);
+    assert_eq!(polled.len(), 2);
+    polled.prune(302, 100);
+    assert_eq!(polled.len(), 0);
 }
 
 #[test]

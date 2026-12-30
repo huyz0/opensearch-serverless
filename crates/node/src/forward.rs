@@ -126,6 +126,10 @@ const COUNT_HINT_BYTES: usize = 256;
 /// each a uuid and a digest.
 const LEADER_POLL_HINT_BYTES: usize = 4_096;
 
+/// The longest a leader poll waits for its poller: past it the asker reads
+/// the bucket itself rather than hold its stream worker.
+const LEADER_POLL_TIMEOUT: Duration = Duration::from_secs(2);
+
 thread_local! {
     static CAP: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
@@ -406,7 +410,7 @@ impl<L: Leases> BulkForwarder<L> {
             &self.auth,
             LEADER_POLL_ACTION,
             (&lease, address),
-            self.timeout,
+            self.timeout.min(LEADER_POLL_TIMEOUT),
             LEADER_POLL_HINT_BYTES,
             |out| request.write(out),
         )?;

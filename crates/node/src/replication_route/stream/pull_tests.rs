@@ -1,7 +1,7 @@
 use oss_meta::{NOT_A_MEMBER, RestoreError, Seen};
 use oss_transport::actions::leader_poll::{Asked, LeaderPollResponse, Member};
 
-use super::{Found, Pulled, ask};
+use super::{Found, Pulled, UNREACHED_MILLIS, Unreached, ask};
 
 const D1: [u8; 16] = [1; 16];
 const D2: [u8; 16] = [2; 16];
@@ -10,6 +10,7 @@ fn seen(leader: Option<[u8; 16]>, follower: bool) -> Seen {
     Seen {
         leader,
         follower: follower.then_some((1, 1)),
+        generation: None,
     }
 }
 
@@ -31,6 +32,7 @@ fn an_ask_names_each_leader_once_with_the_digest_every_follow_of_it_saw() {
     ];
     let request = ask(("lead", "b1"), follows.iter().map(|(u, s)| (*u, s)));
     assert_eq!((&*request.alias, &*request.bucket), ("lead", "b1"));
+    assert_eq!(request.min_generation, 0, "nothing was stepped from a read");
     let asked = |uuid: &str, seen: Option<[u8; 16]>| Asked {
         uuid: uuid.to_owned(),
         seen,
@@ -55,26 +57,21 @@ fn a_pull_says_what_a_read_here_would_find() {
         members: vec![
             ("Lu1".to_owned(), Member::Commit(b"c".to_vec())),
             ("Lu2".to_owned(), Member::NoCommit),
-            ("Lu3".to_owned(), Member::NotAMember),
         ],
     };
-    let pulled = Pulled::of_answer(answer).unwrap();
+    let pulled = Pulled::of_answer(answer, 7).unwrap();
     assert!(
         matches!(pulled.of("Lu1"), Found::Commit(Ok(Some((c, 7)))) if c == b"c"),
         "{:?}",
         pulled.of("Lu1")
     );
     assert!(matches!(pulled.of("Lu2"), Found::Commit(Ok(None))));
-    assert!(matches!(
-        pulled.of("Lu3"),
-        Found::Commit(Err(RestoreError::Unsupported(why))) if why == NOT_A_MEMBER
-    ));
     assert!(matches!(pulled.of("Lu9"), Found::Unchanged));
 }
 
 #[test]
 fn an_answer_that_cannot_stand_for_a_read_sends_the_node_to_read() {
-    assert!(Pulled::of_answer(LeaderPollResponse::ReadYourself("full".to_owned())).is_none());
+    assert!(Pulled::of_answer(LeaderPollResponse::ReadYourself("full".to_owned()), 0).is_none());
     let unreadable = LeaderPollResponse::Changed {
         generation: 1,
         members: vec![
@@ -82,5 +79,59 @@ fn an_answer_that_cannot_stand_for_a_read_sends_the_node_to_read() {
             ("Lu2".to_owned(), Member::Unreadable("bad".to_owned())),
         ],
     };
-    assert!(Pulled::of_answer(unreadable).is_none());
+    assert!(Pulled::of_answer(unreadable, 0).is_none());
+    // A member gone is confirmed by a read here before its follow fails.
+    let gone = LeaderPollResponse::Changed {
+        generation: 1,
+        members: vec![("Lu3".to_owned(), Member::NotAMember)],
+    };
+    assert!(Pulled::of_answer(gone, 0).is_none());
+    // An answer from a read older than one a step here was made from.
+    let old = || LeaderPollResponse::Changed {
+        generation: 4,
+        members: vec![("Lu1".to_owned(), Member::NoCommit)],
+    };
+    assert!(Pulled::of_answer(old(), 5).is_none());
+    assert!(Pulled::of_answer(old(), 4).is_some());
+}
+
+#[test]
+fn an_ask_carries_the_newest_generation_any_follow_was_stepped_from() {
+    let at = |generation| Seen {
+        generation,
+        ..seen(Some(D1), true)
+    };
+    let follows = [
+        ("Lu1", at(Some(3))),
+        ("Lu2", at(Some(9))),
+        ("Lu3", at(None)),
+    ];
+    let request = ask(("lead", "b1"), follows.iter().map(|(u, s)| (*u, s)));
+    assert_eq!(request.min_generation, 9);
+}
+
+#[test]
+fn a_poller_not_reached_is_not_asked_again_for_a_while() {
+    let unreached = Unreached::default();
+    assert!(!unreached.holds("n2", 0));
+    unreached.mark("n2", 100);
+    assert!(unreached.holds("n2", 100));
+    assert!(unreached.holds("n2", 100 + UNREACHED_MILLIS - 1));
+    assert!(!unreached.holds("n2", 100 + UNREACHED_MILLIS));
+    assert!(!unreached.holds("n3", 100));
+}
+
+#[test]
+fn a_member_never_kept_as_gone_or_unreadable_would_fail_as_gone() {
+    // Only reachable if an answer with one were kept: say gone, never unchanged.
+    let pulled = Pulled {
+        generation: 1,
+        moved: [("Lu1".to_owned(), Member::Unreadable("x".to_owned()))]
+            .into_iter()
+            .collect(),
+    };
+    assert!(matches!(
+        pulled.of("Lu1"),
+        Found::Commit(Err(RestoreError::Unsupported(why))) if why == NOT_A_MEMBER
+    ));
 }

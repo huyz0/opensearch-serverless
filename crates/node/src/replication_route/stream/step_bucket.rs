@@ -33,7 +33,11 @@ impl ReplicationService {
             .table
             .bucket_mates(&job.follow.follower, now);
         // The bucket's poller answers from its own read when it can.
-        if let Some(pulled) = self.pull(job, &mates) {
+        let (pulled, requests) = self.pull(job, &mates, tuning.leader_poller);
+        if requests > 0 {
+            self.stream.lock().budget.spend(requests, tuning.rate);
+        }
+        if let Some(pulled) = pulled {
             self.step_bucket(job, mates, (buf, tuning), |follow| {
                 pulled.of(&follow.leader_uuid)
             });

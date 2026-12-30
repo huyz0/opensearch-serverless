@@ -3,6 +3,8 @@
 //! all of them, and a member that publishes is copied from that read while
 //! the others cost nothing more. Both deployments share one S3 emulator
 //! under different bases, so the leader bucket's reads are counted by key.
+//! The leader poller is off here, so the node reads the bucket itself; the
+//! poller's own test is `replication_leader_poller`.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 
@@ -127,7 +129,8 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
          \"cluster.remote.east.store.bucket\":\"{BUCKET}\",\
          \"cluster.remote.east.store.prefix\":\"lead/\",\
          \"serverless.replication.poll_millis\":1000,\
-         \"serverless.replication.idle_max_millis\":1000}}}}"
+         \"serverless.replication.idle_max_millis\":1000,\
+         \"serverless.replication.leader_poller\":false}}}}"
     );
     let r = call(&node, "PUT", "/_cluster/settings", Some(&body));
     assert_eq!(r.status, 200, "{}", r.text());
