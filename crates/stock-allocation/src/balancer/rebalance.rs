@@ -4,7 +4,8 @@
 use std::cmp::{Ordering, Reverse};
 
 use super::sorter::{ByWeight, by_spread};
-use super::{EXPECTED_SIZE, Local, Tools};
+use super::{Local, Tools};
+use crate::copy::UNAVAILABLE_SIZE;
 
 use crate::allocation::RoutingAllocation;
 use crate::deciders::pool::{Pool, index_pool};
@@ -223,7 +224,7 @@ impl Local<'_> {
             let both_yes = allocate.kind() == Kind::Yes && rebalance.kind() == Kind::Yes;
             self.nodes[max].remove(copy);
             self.total = self.total.saturating_sub(1);
-            let size = EXPECTED_SIZE;
+            let size = round.cluster_info().shard_size(copy, UNAVAILABLE_SIZE);
             if both_yes {
                 let slot = candidate.slot.ok_or_else(|| {
                     AllocationError::inconsistent("a started model copy without a slot")

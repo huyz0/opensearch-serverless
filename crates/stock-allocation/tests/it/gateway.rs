@@ -54,6 +54,7 @@ fn a_stored_primary_waits_for_every_node_then_goes_to_its_copy() {
             ids: &mut ids,
             random: &mut random,
             gateway: cache,
+            cluster_info: oss_stock_allocation::ClusterInfo::empty(),
         };
         service.reroute(state, &mut host).unwrap()
     };
@@ -136,6 +137,7 @@ fn once(
         ids: &mut SequenceIds::new("new-"),
         random: &mut Lcg::new(42),
         gateway: &mut cache,
+        cluster_info: oss_stock_allocation::ClusterInfo::empty(),
     };
     AllocationService::new(settings).reroute(state, &mut host)
 }
@@ -162,6 +164,7 @@ fn one_shard_at_a_time_is_refused_and_settings_read_as_javas() {
         ids: &mut SequenceIds::new("new-"),
         random: &mut Lcg::new(42),
         gateway: &mut cache,
+        cluster_info: oss_stock_allocation::ClusterInfo::empty(),
     };
     let recovering = AllocationService::without_gateway(Settings::default())
         .reroute(&left, &mut host)

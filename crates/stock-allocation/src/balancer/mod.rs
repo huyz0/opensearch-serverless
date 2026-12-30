@@ -29,7 +29,7 @@ use self::sorter::ByWeight;
 use self::weights::{Averages, Weights};
 use crate::allocation::RoutingAllocation;
 use crate::changes::Changes;
-use crate::copy::{Copy, UNAVAILABLE_SIZE};
+use crate::copy::Copy;
 use crate::deciders::Deciders;
 use crate::deciders::pool::{Pool, index_pool};
 use crate::error::AllocationError;
@@ -263,7 +263,3 @@ impl Averages for Local<'_> {
 fn local(round: &RoutingAllocation<'_>, copy: &Copy) -> Result<bool, AllocationError> {
     Ok(index_pool(index_safe(&round.state().metadata, &copy.shard)?) == Pool::LocalOnly)
 }
-
-/// `DiskThresholdDecider.getExpectedShardSize` and
-/// `clusterInfo.getShardSize` with no cluster info: unavailable.
-const EXPECTED_SIZE: i64 = UNAVAILABLE_SIZE;

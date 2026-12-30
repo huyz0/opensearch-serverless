@@ -9,7 +9,7 @@ Stock OpenSearch 3.10.0's allocation deciders in `oss-stock-allocation`, so a Ru
 - Deciders, in `ClusterModule`'s order: `max_retry`, `resize` (split and clone sources), `replica_after_primary_active`, `rebalance_only_when_active`, `cluster_rebalance`, `concurrent_rebalance`, `cluster_concurrent_recoveries`, `enable` (allocation and rebalance, index over cluster), `node_version` (replicas, relocating primaries, snapshot versions, segment replication), `snapshot_in_progress`, `restore_in_progress`, `filter` (cluster and index require/include/exclude, `DiscoveryNodeFilters`, `Regex.simpleMatch`), `awareness` (attributes, forced values, values of nodes the cluster exclude filter leaves out), `search_replica`, `same_shard` (node and same host), `throttling` (initial primaries, initial replicas, incoming and outgoing recoveries), `shards_limit` (per node and per index, local and remote-capable pools), `awareness`, `load_awareness`, `target_pool`, `deployment`, `remote_store_migration`.
 - Explanations in Java's words, built only when the round debugs.
 
-Later: the disk-threshold deciders, with cluster info; then the allocators.
+Later: the disk-threshold decider, with cluster info ([its spec](../stock-allocation-disk/SPEC.md)); then the allocators.
 
 ## Acceptance criteria
 

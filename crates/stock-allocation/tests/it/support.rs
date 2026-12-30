@@ -17,6 +17,8 @@ pub struct Case {
     pub before: ClusterState,
     pub after: ClusterState,
     pub millis: (i64, i64),
+    /// The disk usages and shard sizes the recorded call saw.
+    pub info: oss_stock_allocation::ClusterInfo,
 }
 
 pub fn hex(text: &str) -> Vec<u8> {
@@ -41,12 +43,14 @@ pub fn cases_in(text: &str) -> Vec<Case> {
         let mut op = String::new();
         let mut args = Vec::new();
         let (mut before, mut after, mut millis) = (None, None, (0, 0));
+        let mut info = oss_stock_allocation::ClusterInfo::default();
         for line in lines.by_ref() {
             let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
             match key {
                 "op" => op = rest.to_owned(),
                 "arg" => args.push(rest.splitn(6, ' ').map(str::to_owned).collect()),
                 "before" => before = Some(ClusterState::from_bytes(&hex(rest), &ctx).unwrap()),
+                "info" => read_info(rest, before.as_ref().unwrap(), &mut info),
                 "after" => after = Some(ClusterState::from_bytes(&hex(rest), &ctx).unwrap()),
                 "millis" => {
                     let (a, b) = rest.split_once(' ').unwrap();
@@ -63,6 +67,7 @@ pub fn cases_in(text: &str) -> Vec<Case> {
             before: before.unwrap(),
             after: after.unwrap(),
             millis,
+            info,
         });
     }
     cases
@@ -183,6 +188,7 @@ pub fn host<'h>(delays: &'h DelayClock, clock: &'h Clock) -> Host<'h> {
             64 << 20,
             Box::new(SequenceIds::new("batch-")),
         ))),
+        cluster_info: oss_stock_allocation::ClusterInfo::empty(),
     }
 }
 
@@ -208,4 +214,89 @@ pub fn node_of(state: &ClusterState, allocation_id: &str) -> Option<String> {
                 None
             }
         })
+}
+
+/// One `info` line of a case: a disk usage, a shard size, a copy's data
+/// path or a reservation.
+pub fn read_info(line: &str, state: &ClusterState, info: &mut oss_stock_allocation::ClusterInfo) {
+    let f: Vec<&str> = line.split(' ').collect();
+    let num = |i: usize| f[i].parse::<i64>().unwrap();
+    let shard = |index: &str, id: &str| {
+        let table = state.routing_table.indices.get(index).unwrap();
+        (table, ShardId::new(&table.index, id.parse().unwrap()))
+    };
+    match f[0] {
+        "least" | "most" => {
+            let usage = oss_stock_allocation::DiskUsage {
+                node_id: f[1].into(),
+                node_name: f[1].into(),
+                path: f[2].into(),
+                total_bytes: num(3),
+                free_bytes: num(4),
+            };
+            let map = if f[0] == "least" {
+                &mut info.least_available
+            } else {
+                &mut info.most_available
+            };
+            map.insert(f[1].into(), usage);
+        }
+        "size" => {
+            // `[index][id][p]` or `[index][id][r]`.
+            let parts: Vec<&str> = f[1].trim_matches(['[', ']']).split("][").collect();
+            let Some(table) = state.routing_table.indices.get(parts[0]) else {
+                return;
+            };
+            let id = ShardId::new(&table.index, parts[1].parse().unwrap());
+            let sizes = info.shard_sizes.entry(id).or_default();
+            if parts[2] == "p" {
+                sizes.primary = Some(num(2));
+            } else {
+                sizes.replica = Some(num(2));
+            }
+        }
+        // The recorder drops paths of indices the case does not hold.
+        "path" | "pathc" | "patht" if state.routing_table.indices.get(f[1]).is_none() => {}
+        "path" | "pathc" | "patht" => {
+            let (table, id) = shard(f[1], f[2]);
+            let routing = table
+                .shards
+                .get(&id.id)
+                .unwrap()
+                .shards
+                .iter()
+                .find(|r| r.allocation_id.as_ref().is_some_and(|a| a.id == f[3]));
+            let Some(routing) = routing else {
+                return;
+            };
+            let copy = oss_stock_allocation::Copy {
+                shard: id.clone(),
+                routing: routing.clone(),
+                unassigned_nanos: 0,
+            };
+            // `pathc`: the copy as its relocation cancelled leaves it;
+            // `patht`: its relocation's target.
+            let keyed = match f[0] {
+                "pathc" => copy.cancel_relocation(),
+                "patht" => copy.relocation_target().unwrap(),
+                _ => copy,
+            };
+            info.data_paths
+                .entry(id)
+                .or_default()
+                .push((keyed.routing, f[4].into()));
+        }
+        "reserved" => {
+            let (_, id) = shard(f[3], f[4]);
+            let space = info
+                .reserved
+                .entry(f[1].into())
+                .or_default()
+                .entry(f[2].into())
+                .or_default();
+            space.total = space.total.saturating_add(num(5));
+            space.shards.insert(id);
+        }
+        other => panic!("info {other}"),
+    }
 }

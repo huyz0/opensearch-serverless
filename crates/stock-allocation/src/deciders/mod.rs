@@ -14,6 +14,8 @@ mod composite;
 pub mod concurrent_rebalance;
 pub mod concurrent_recoveries;
 pub mod deployment;
+pub(crate) mod disk_settings;
+pub mod disk_threshold;
 pub mod enable;
 pub mod filter;
 pub mod max_retry;
@@ -146,7 +148,7 @@ pub trait Decider: Send + Sync {
     }
 }
 
-/// `ClusterModule`'s deciders in its order, but for the disk thresholds; each reads its
+/// `ClusterModule`'s deciders in its order, but for the warm disk threshold (remote-capable indices are refused); each reads its
 /// settings from the round.
 pub(crate) fn stock() -> Vec<Box<dyn Decider>> {
     vec![
@@ -164,6 +166,7 @@ pub(crate) fn stock() -> Vec<Box<dyn Decider>> {
         Box::new(filter::Filter),
         Box::new(search_replica::SearchReplica),
         Box::new(same_shard::SameShard),
+        Box::new(disk_threshold::DiskThreshold),
         Box::new(throttling::Throttling),
         Box::new(shards_limit::ShardsLimit),
         Box::new(awareness::Awareness),

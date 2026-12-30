@@ -8,7 +8,7 @@
 //! round has worked out.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use oss_stock_cluster_state::ClusterState;
@@ -16,7 +16,9 @@ use oss_stock_cluster_state::metadata::index::IndexMetadata;
 use oss_stock_cluster_state::wire::settings::Settings;
 use oss_transport::node::DiscoveryNode;
 
+use crate::cluster_info::ClusterInfo;
 use crate::copy::ShardId;
+use crate::deciders::disk_settings::{DiskRound, DiskSettings};
 use crate::deciders::node_filters::{NodeFilters, Op};
 use crate::decision::{Decision, Kind};
 use crate::error::AllocationError;
@@ -46,6 +48,8 @@ pub struct RoutingAllocation<'a> {
     ignored: HashMap<ShardId, HashSet<String>>,
     pending_fetch: bool,
     awareness: RefCell<HashMap<(String, bool), HashSet<String>>>,
+    info: &'a ClusterInfo,
+    disk: OnceCell<Result<DiskRound, AllocationError>>,
 }
 
 impl<'a> RoutingAllocation<'a> {
@@ -87,7 +91,44 @@ impl<'a> RoutingAllocation<'a> {
             ignored: HashMap::new(),
             pending_fetch: false,
             awareness: RefCell::new(HashMap::new()),
+            info: ClusterInfo::empty(),
+            disk: OnceCell::new(),
         }
+    }
+
+    /// The round with `info` as its cluster info (empty by default).
+    #[must_use]
+    pub fn with_cluster_info(mut self, info: &'a ClusterInfo) -> Self {
+        self.info = info;
+        self.disk = OnceCell::new();
+        self
+    }
+
+    /// `clusterInfo()`.
+    pub fn cluster_info(&self) -> &'a ClusterInfo {
+        self.info
+    }
+
+    /// The disk decider's settings and counts, read once a round.
+    pub(crate) fn disk(&self) -> Result<&DiskRound, AllocationError> {
+        self.disk
+            .get_or_init(|| {
+                let settings = DiskSettings::read(&self.settings)?;
+                let data_nodes = self
+                    .state
+                    .nodes
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| n.roles.iter().any(|r| r.can_contain_data))
+                    .count();
+                Ok(DiskRound {
+                    settings,
+                    data_nodes,
+                    averages: self.info.averages(),
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// `setDebugMode`.

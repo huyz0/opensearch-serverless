@@ -5,8 +5,9 @@
 use std::collections::VecDeque;
 
 use super::settings::Movement;
-use super::{EXPECTED_SIZE, Local, Tools, local};
+use super::{Local, Tools, local};
 use crate::allocation::RoutingAllocation;
+use crate::copy::UNAVAILABLE_SIZE;
 use crate::decision::Kind;
 use crate::error::AllocationError;
 use crate::nodes::{RoutingNodes, Slot};
@@ -59,10 +60,11 @@ impl Local<'_> {
             self.nodes[source].remove(&copy);
             self.total = self.total.saturating_sub(1);
             let target_id = self.nodes[target].id.clone();
+            let size = round.cluster_info().shard_size(&copy, UNAVAILABLE_SIZE);
             let target_slot = round.routing_nodes_mut().relocate_shard(
                 slot,
                 &target_id,
-                EXPECTED_SIZE,
+                size,
                 tools.changes,
                 tools.ids,
             )?;

@@ -407,4 +407,16 @@ exclude_re = [
     # ones, and the recovery check never asks with none eligible.
     "crates/stock-allocation/src/gateway/run.rs:.*replace && with \\|\\| in fetch",
     "crates/stock-allocation/src/gateway/run.rs:[0-9]+:44: replace == with != in fetch",
+    # An infinite value is never zero, so its sign test gives the same text
+    # with >= as with >.
+    "crates/stock-allocation/src/java_text.rs:.*replace > with >= in double",
+    # The empty cluster info is the same value whether shared or leaked.
+    "crates/stock-allocation/src/cluster_info.rs:.*replace ClusterInfo::empty -> &'static ClusterInfo with Box::leak",
+    # Equal source and target shard counts read the target's own id on
+    # every branch: the split and shrink factors are then 1.
+    "crates/stock-allocation/src/cluster_info.rs:.*replace > with >= in recover_from",
+    "crates/stock-allocation/src/cluster_info.rs:.*replace < with <= in recover_from",
+    # Only a primary has an empty-store recovery source, so testing the
+    # primary flag with || instead of && picks the same copies.
+    "crates/stock-allocation/src/deciders/disk_threshold.rs:[0-9]+:13: replace && with \\|\\| in <impl Decider for DiskThreshold>::can_allocate_on",
 ]

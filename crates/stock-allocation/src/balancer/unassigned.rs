@@ -8,9 +8,11 @@ use std::collections::HashMap;
 
 use oss_stock_cluster_state::routing::recovery::RecoverySource;
 
-use super::{EXPECTED_SIZE, Local, Tools, local};
+use super::{Local, Tools, local};
 use crate::allocation::RoutingAllocation;
+use crate::cluster_info::expected_shard_size;
 use crate::copy::Copy;
+use crate::copy::UNAVAILABLE_SIZE;
 use crate::decision::Kind;
 use crate::error::AllocationError;
 use crate::unassigned::status;
@@ -66,11 +68,17 @@ impl Local<'_> {
                 match placement {
                     Placement::Yes(at) => {
                         let id = self.nodes[at].id.clone();
+                        let size = expected_shard_size(
+                            &copy,
+                            UNAVAILABLE_SIZE,
+                            round.cluster_info(),
+                            round.state(),
+                        );
                         let slot = round.routing_nodes_mut().initialize_shard(
                             &copy,
                             &id,
                             None,
-                            EXPECTED_SIZE,
+                            size,
                             tools.changes,
                             tools.ids,
                         )?;
@@ -91,7 +99,13 @@ impl Local<'_> {
                     Placement::Throttled(_) | Placement::No => {
                         let status = if let Placement::Throttled(at) = placement {
                             let id = self.nodes[at].id.clone();
-                            let counted = copy.initialize(&id, None, String::new(), EXPECTED_SIZE);
+                            let size = expected_shard_size(
+                                &copy,
+                                UNAVAILABLE_SIZE,
+                                round.cluster_info(),
+                                round.state(),
+                            );
+                            let counted = copy.initialize(&id, None, String::new(), size);
                             self.nodes[at].add(counted, None);
                             self.total = self.total.saturating_add(1);
                             status::DECIDERS_THROTTLED

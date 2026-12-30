@@ -14,6 +14,7 @@ import java.util.List;
 
 import com.carrotsearch.randomizedtesting.RandomizedContext;
 import org.opensearch.cluster.ClusterState;
+import org.opensearch.cluster.ClusterInfo;
 import org.opensearch.cluster.EmptyClusterInfoService;
 import org.opensearch.cluster.metadata.IndexMetadata;
 import org.opensearch.cluster.metadata.Metadata;
@@ -54,12 +55,25 @@ public final class BalancerRecordings {
         AllocationService s = new AllocationService(
             deciders,
             balancer,
-            EmptyClusterInfoService.INSTANCE,
+            () -> currentInfo,
             () -> SnapshotShardSizeInfo.EMPTY,
             new org.opensearch.cluster.ClusterManagerMetrics(org.opensearch.telemetry.metrics.noop.NoopMetricsRegistry.INSTANCE)
         );
         s.setExistingShardsAllocators(Collections.singletonMap("gateway_allocator", new AllocationRecordings.NoopGateway()));
         return s;
+    }
+
+    /** The disk usages and shard sizes the next calls see, or none. */
+    static DeciderRecordings.Info disk;
+    static ClusterInfo currentInfo = ClusterInfo.EMPTY;
+
+    void chainWith(String name, ClusterState s, int steps, DeciderRecordings.Info info) throws Exception {
+        disk = info;
+        try {
+            chain(name, s, steps);
+        } finally {
+            disk = null;
+        }
     }
 
     static ClusterState fresh(ClusterState s) throws Exception {
@@ -72,6 +86,7 @@ public final class BalancerRecordings {
         out.println("op " + op);
         for (String a : args) out.println("arg " + a);
         out.println("before " + AllocationRecordings.hex(AllocationRecordings.bytes(before)));
+        if (disk != null) for (String line : disk.lines) out.println("info " + line);
         out.println("after " + AllocationRecordings.hex(AllocationRecordings.bytes(after)));
         out.println("millis " + t0 + " " + t1);
         out.println("end");
@@ -79,6 +94,7 @@ public final class BalancerRecordings {
 
     ClusterState reroute(String name, ClusterState state) throws Exception {
         ClusterState before = fresh(state);
+        currentInfo = disk == null ? ClusterInfo.EMPTY : disk.build(before);
         AllocationService s = service(before.metadata().settings());
         RandomizedContext.reseed(SEED);
         long t0 = System.currentTimeMillis();
@@ -95,6 +111,7 @@ public final class BalancerRecordings {
         if (init.isEmpty()) return null;
         List<String> args = new ArrayList<>();
         for (ShardRouting r : init) args.add("started " + r.getIndexName() + " " + r.id() + " " + r.allocationId().getId());
+        currentInfo = disk == null ? ClusterInfo.EMPTY : disk.build(before);
         AllocationService s = service(before.metadata().settings());
         RandomizedContext.reseed(SEED);
         long t0 = System.currentTimeMillis();
@@ -112,6 +129,7 @@ public final class BalancerRecordings {
             if (node.equals(r.currentNodeId())) copy = r;
         }
         if (copy == null) throw new IllegalStateException("no copy of " + index + "/" + shard + " on " + node);
+        currentInfo = disk == null ? ClusterInfo.EMPTY : disk.build(before);
         AllocationService s = service(before.metadata().settings());
         RandomizedContext.reseed(SEED);
         long t0 = System.currentTimeMillis();
@@ -135,6 +153,7 @@ public final class BalancerRecordings {
                 }
             }
         }
+        currentInfo = disk == null ? ClusterInfo.EMPTY : disk.build(before);
         AllocationService s = service(before.metadata().settings());
         RandomizedContext.reseed(SEED);
         long t0 = System.currentTimeMillis();
@@ -146,6 +165,7 @@ public final class BalancerRecordings {
 
     ClusterState dead(String name, ClusterState state, String... gone) throws Exception {
         ClusterState before = fresh(AllocationRecordings.without(state, gone));
+        currentInfo = disk == null ? ClusterInfo.EMPTY : disk.build(before);
         AllocationService s = service(before.metadata().settings());
         RandomizedContext.reseed(SEED);
         long t0 = System.currentTimeMillis();
@@ -438,6 +458,28 @@ public final class BalancerRecordings {
         keeps.copies.add(DeciderRecordings.searchCopy(keeps, 0, null, null));
         chain("ae_search_kept", state(none, searching, keeps), 2);
         // A closed index is adapted only when verified before closing.
+        // Disk thresholds: n1 past the high watermark, n2 between low and high (a fresh primary may still go there), n3 and
+        // n4 with room; copies take their last known sizes.
+        DeciderRecordings.Info filling = new DeciderRecordings.Info()
+            .usage("n1", "/a", 40, "/a", 40, 1000).usage("n2", "/b", 120, "/b", 120, 1000)
+            .usage("n3", "/c", 800, "/c", 800, 1000).usage("n4", "/d", 900, "/d", 900, 1000)
+            .size("[d][0][r]", 100).size("[d][1][r]", 150).size("[d][2][r]", 300).size("[d][0][p]", 90);
+        chainWith("disk_place", state(none, nodes(4), fresh("d", 3, 1)), 3, filling);
+        // A full disk moves its copies off; the moves carry their sizes.
+        DeciderRecordings.Info full = new DeciderRecordings.Info()
+            .usage("n1", "/a", 40, "/b", 600, 1000).usage("n2", "/c", 500, "/c", 500, 1000)
+            .usage("n3", "/d", 700, "/d", 700, 1000).usage("n4", "/e", 950, "/e", 950, 1000)
+            .size("[m][0][p]", 30).size("[m][1][p]", 30).size("[m][2][p]", 30).size("[m][0][r]", 30)
+            .path("m", 0, "m-0-0", "/a").path("m", 2, "m-2-1", "/a").path("m", 1, "m-1-1", "/x");
+        chainWith("disk_move", state(none, nodes(4), placed("m", 3, 1, "n1", "n2", "n3")), 3, full);
+        // Rebalancing onto joined nodes, the relocations sized.
+        DeciderRecordings.Info sized = new DeciderRecordings.Info()
+            .usage("n1", "/a", 500, "/a", 500, 1000).usage("n2", "/b", 500, "/b", 500, 1000)
+            .usage("n3", "/c", 990, "/c", 990, 1000).usage("n4", "/d", 120, "/d", 120, 1000)
+            .size("[a][0][p]", 11).size("[a][1][p]", 12).size("[a][2][p]", 13).size("[a][3][p]", 14)
+            .size("[a][0][r]", 21).size("[a][1][r]", 22).size("[a][2][r]", 23).size("[a][3][r]", 24);
+        chainWith("disk_rebalance", withNodes(state(none, nodes(2), placed("a", 4, 1, "n1", "n2")), List.of(
+            AllocationRecordings.node("n3", 13, false), AllocationRecordings.node("n4", 14, false))), 4, sized);
         chain("ae_closed", closed(closed(state(none, nodes(3), placed("a", 1, 1, "n1", "n2").set(auto, "0-all")
             .set("index.verified_before_close", "true"), placed("b", 1, 1, "n1", "n2").set(auto, "0-all")), "a"), "b"), 2);
     }

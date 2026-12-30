@@ -370,12 +370,19 @@ fn walk(
                 node,
                 allocation_id,
             }) => {
+                // `getExpectedShardSize`: a replica's last known size; a
+                // primary's is unknown (snapshot restores are refused).
+                let size = if copy.primary() {
+                    UNAVAILABLE_SIZE
+                } else {
+                    round.cluster_info().shard_size(&copy, UNAVAILABLE_SIZE)
+                };
                 let taken = round.routing_nodes_mut().take_unassigned(at);
                 round.routing_nodes_mut().initialize_shard(
                     &taken,
                     &node,
                     allocation_id.as_deref(),
-                    UNAVAILABLE_SIZE,
+                    size,
                     tools.changes,
                     tools.ids,
                 )?;

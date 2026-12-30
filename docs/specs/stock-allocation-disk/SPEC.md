@@ -1,0 +1,21 @@
+# Stock shard allocation: disk thresholds
+
+Stock OpenSearch 3.10.0's `DiskThresholdDecider` in `oss-stock-allocation`, with the cluster info it reads. A Rust cluster manager then keeps copies off full disks, moves them off disks past the high watermark and sizes the copies it places, as a Java one does, once its host gathers the nodes' disk usages and shard sizes.
+
+## Scope
+
+- **Cluster info** (`ClusterInfo`, `DiskUsage`): each node's least and most available data path, shard sizes by `[index][id][p|r]`, the data path of each copy (matched as `ShardRouting.equals` matches), space reserved by recoveries per node and path, and the averages over the most available paths. The host passes it on `Host::cluster_info`; `ClusterInfo::empty()` is Java's `EMPTY`. Gathering it (Java's `InternalClusterInfoService` polling node and index stats) is the host's.
+- **Settings** (`DiskThresholdSettings`): `threshold_enabled`, `watermark.low`/`high`/`flood_stage` as percentages, ratios or sizes, with Java's validators (each value a ratio or a size; all three percentages rising or all sizes falling) and the messages `Setting.get` gives for them; `include_relocations`; `enable_for_single_data_node`.
+- **The decider**: `canAllocate` (remote-capable pools left to the warm decider; disabled, a single data node or no usages say yes; free bytes below what is incoming says no; past the low watermark no, unless a never-allocated empty primary below the high one; no when the copy would take the node past the high watermark) and `canRemain` (a copy on the node's fullest path past the high watermark may not stay), with relocations counted from reserved space, incoming copies and, for `canRemain`, leaving ones. It sits after the same-shard decider, as in `ClusterModule`. Explanations are Java's, numbers printed as `Double.toString` and `ByteSizeValue.toString` print them, except that a copy asked about on a node it is not on names its shard id where Java prints the whole routing (a caller bug Java asserts against).
+- **Expected sizes** (`getExpectedShardSize`): the balancer's placements, moves and relocations and the gateway's replicas take a copy's last known size; a resize target built from local shards takes the sum of the source primaries it reads.
+
+Cluster info is read leniently: a shard size, path or reservation naming an index the state does not hold is ignored, and a missing one takes the default, as Java's lookups do. The per-round settings, data-node count and averages are computed once a round, on first use.
+
+Not ported: `WarmDiskThresholdDecider` (remote-capable indices are refused, and for others it always says yes), snapshot shard sizes (a copy restoring from a snapshot takes the default; restores are refused), `DiskThresholdMonitor` (flood-stage read-only blocks, a reroute on a usage change), node file cache and resource usage stats. `enable_for_single_data_node`, a node setting in Java, is read from the round's merged settings.
+
+## Acceptance criteria
+
+- AC-1: every decision Java 3.10.0's deciders made, the disk threshold now among them, over `crates/stock-allocation/tests/fixtures/deciders.txt` is the same here, with and without explanations; the disk cases cover percentages, sizes, a fresh primary between the watermarks and past the high one, the decider switched off, a single data node with and without the setting, a node with no usage, relocations in and out with reserved space, a reservation that already covers the incoming copy, paths known only for the cancelled leaving copy or for the target, a copy that may not remain once its outgoing size is taken off, and with relocations not counted, free space below what is incoming, a copy on and off the fullest path, and split, shrink and clone targets sized from their sources.
+- AC-2: every round Java recorded in `balancer.txt` replays here; three scenarios with cluster info place copies around full disks, move copies off one past the high watermark, and rebalance onto joined nodes, each copy carrying Java's expected size.
+- AC-3: watermark parsing, validation and Java's number texts hold in unit tests.
+- AC-4: crate coverage at or above 95% of lines; module size, layering and port-map checks pass.

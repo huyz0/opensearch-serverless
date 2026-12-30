@@ -60,6 +60,7 @@ impl Driver {
             ids: Box::leak(Box::new(SequenceIds::new("new-"))),
             random: Box::leak(Box::new(Lcg::new(42))),
             gateway: &mut self.cache,
+            cluster_info: oss_stock_allocation::ClusterInfo::empty(),
         }
     }
 

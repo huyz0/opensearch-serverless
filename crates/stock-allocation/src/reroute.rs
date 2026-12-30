@@ -51,7 +51,8 @@ impl AllocationService {
         let mut nodes = RoutingNodes::new(base, host.delays, host.clock.nanos)?;
         nodes.shuffle_unassigned(host.random);
         let mut round =
-            RoutingAllocation::owning(nodes, base, &self.node_settings, host.clock.nanos);
+            RoutingAllocation::owning(nodes, base, &self.node_settings, host.clock.nanos)
+                .with_cluster_info(host.cluster_info);
         let mut changes = Changes::default();
         self.reroute_round(&mut round, &mut changes, host)?;
         if fixed.is_none() && !changes.changed() {
