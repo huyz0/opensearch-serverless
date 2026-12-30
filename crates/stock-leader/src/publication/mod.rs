@@ -21,7 +21,7 @@ mod bodies;
 mod effects;
 mod target;
 
-pub use bodies::Bodies;
+pub use bodies::{Bodies, ValidationBody};
 pub use effects::{Coordination, Effect, Finished, Form, SendFailure};
 pub use target::TargetState;
 

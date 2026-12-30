@@ -5,6 +5,8 @@
 
 /// What a round sends: each form written once.
 mod bodies;
+/// Join requests: validation by the joiner, holding, refusals.
+mod intake;
 /// Joins: validation, adding nodes, voting exclusions.
 mod joins;
 /// A publication round: forms, commit, completion, failures.
