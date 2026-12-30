@@ -317,13 +317,15 @@ mod tests {
     fn hints_inside_the_gap_cost_one_read_now_and_one_when_it_ends() {
         let topics = Topics::default();
         let (n, reread) = counter();
-        topics.register("t", Duration::from_millis(150), reread);
+        // A gap long enough that twenty asks land inside it on a loaded
+        // runner: at 150 ms one ask came after it and cost a second read.
+        topics.register("t", Duration::from_secs(2), reread);
         let handler = HintHandler::new(topics);
         for _ in 0..20 {
             ask(&handler, &hint("t")).expect("ok");
         }
         assert_eq!(n.load(Ordering::SeqCst), 1);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while n.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }

@@ -1,0 +1,20 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list, re-exports and the round's Clock
+src/copy.rs	port	server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java@3.10.0	the state changes of a copy (moveToUnassigned, initialize, relocate, cancelRelocation, removeRelocationSource, reinitializeReplicaShard, moveToStarted, moveActiveReplicaToPrimary, moveUnassignedFromPrimary, getTargetRelocatingShard) with AllocationId.java; the copy carries its shard and unassigned nanos
+src/unassigned.rs	port	server/src/main/java/org/opensearch/cluster/routing/UnassignedInfo.java@3.10.0	reasons, statuses, failedShard, getNodeLeftDelayedTimeout, getRemainingDelay
+src/delay.rs	port	server/src/main/java/org/opensearch/cluster/routing/UnassignedInfo.java@3.10.0	findNextDelayedAllocation, getNumberOfDelayedUnassigned; the DelayClock keeps unassignedTimeNanos between rounds
+src/settings.rs	port	libs/common/src/main/java/org/opensearch/common/unit/TimeValue.java@3.10.0	parseTimeValue; RoutingAllocation.clusterSettings and RemoteStoreNodeService.isMigratingToRemoteStore
+src/java_hash.rs	new		Java HashSet<String> iteration order (String.hashCode, HashMap spread, resize at 0.75) where outcomes depend on it
+src/ids.rs	new		the host's source of new allocation ids (UUIDs.randomBase64UUID)
+src/error.rs	new		refusals, each a Java exception or assertion
+src/changes.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/IndexMetadataUpdater.java@3.10.0	the recording half (shardInitialized, shardStarted, shardFailed, relocationCompleted, removeAllocationId) with RoutingNodesChangedObserver.java
+src/metadata_update.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/IndexMetadataUpdater.java@3.10.0	applyChanges, updateInSyncAllocations, updatePrimaryTerm, removeStaleIdsWithoutRoutings; Metadata.Builder.put's version bump
+src/nodes/mod.rs	port	server/src/main/java/org/opensearch/cluster/routing/RoutingNodes.java@3.10.0	the constructor and reads, with RoutingNode.java; copies in slots in place of object identity
+src/nodes/mutate.rs	port	server/src/main/java/org/opensearch/cluster/routing/RoutingNodes.java@3.10.0	startShard, failShard, relocateShard, initializeShard, promotion and the private steps
+src/nodes/recoveries.rs	port	server/src/main/java/org/opensearch/cluster/routing/RoutingNodes.java@3.10.0	Recoveries, updateRecoveryCounts, findAssignedPrimaryIfPeerRecovery, assertRecoveriesPerNode as recount
+src/service.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/AllocationService.java@3.10.0	applyStartedShards, applyFailedShards, disassociateDeadNodes, removeDelayMarkers, buildResult with RoutingTable.Builder.updateNodes
+src/copy_tests.rs	new		unit tests of the copy moves
+src/unassigned_tests.rs	new		unit tests of failed-shard infos and the node-left timeout
+src/metadata_update_tests.rs	new		unit tests of forced primaries, stale ids and refusals
+src/nodes/tests.rs	new		unit tests of initialize, relocate and start with the recovery tallies recounted
+src/testkit.rs	new		recorded states for the unit tests
