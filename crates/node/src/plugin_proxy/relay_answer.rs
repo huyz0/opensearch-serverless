@@ -193,7 +193,9 @@ pub(crate) fn ask_marked(
 /// whether that is all of it (else the first `most`, and the rest unread
 /// but for one chunk). The buffer doubles as bytes arrive, never past
 /// `most`, and is cut to its length at the end; while it grows the old half
-/// is held beside it, so the caller reserves half as much again.
+/// is held beside it, so the caller reserves half as much again. The cut
+/// relies on the allocator shrinking a block in place, as the system one
+/// does.
 ///
 /// # Errors
 ///

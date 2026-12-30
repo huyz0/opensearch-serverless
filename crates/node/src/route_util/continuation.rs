@@ -160,13 +160,15 @@ fn freed_elsewhere(
         req.body().release(body.capacity());
         drop(body);
         let read = match asked {
-            Ok((200 | 404, read)) => {
+            Ok((200, read)) => {
                 match num_freed(&read) {
                     Some(n) => freed = freed.saturating_add(n),
                     None => answered = false,
                 }
                 read.len()
             }
+            // None of them was there: an answer, whatever its body.
+            Ok((404, read)) => read.len(),
             Ok((_, read)) => {
                 answered = false;
                 read.len()

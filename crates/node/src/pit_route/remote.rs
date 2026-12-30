@@ -47,14 +47,14 @@ pub(super) fn released_there(
     drop(body);
     // An answer that does not read is no answer.
     let (answered, read) = match asked? {
-        Some((200, read)) => (parse::<Released>(&read), read.len()),
+        Some((200, read)) => (parse::<Released>(req, &read)?, read.len()),
         // None of them was there: an answer, whatever its body.
         Some((404, read)) => (Some(Vec::new()), read.len()),
         Some((_, read)) => (None, read.len()),
         None => (None, 0),
     };
     let asked = answered.is_some();
-    // ALLOC: the owner's entries, one an id asked at most.
+    // ALLOC: the owner's entries, reserved by `parse`.
     let answered = answered.unwrap_or_default();
     let came = ids
         .iter()
@@ -64,8 +64,10 @@ pub(super) fn released_there(
                 .any(|pit| pit.pit_id == *id && pit.successful)
         })
         .collect();
-    // Only flags are kept: the answer's reservation is given back.
-    req.body().release(read);
+    // Only flags are kept: the answer's and its entries' reservations are
+    // given back.
+    req.body()
+        .release(read.saturating_add(answered.capacity().saturating_mul(size_of::<Released>())));
     Ok((came, asked))
 }
 
@@ -88,13 +90,11 @@ pub(super) fn all_there<T: for<'de> Deserialize<'de>>(
         // LIST: one listing in each other cluster, which it makes itself.
         match kept(req.ask_cluster(&tag, (method, "/_search/point_in_time/_all", b"")))? {
             Some((200, read)) => {
-                let Some(listed) = parse::<T>(&read) else {
+                // The strings are within the answer's bytes, kept reserved;
+                // the entries are reserved by `parse`.
+                let Some(listed) = parse::<T>(req, &read)? else {
                     return Err(not_read(502, "could not be read"));
                 };
-                // The strings are within the answer's bytes, kept reserved;
-                // the entries themselves are reserved here.
-                req.body()
-                    .reserve(listed.capacity().saturating_mul(std::mem::size_of::<T>()))?;
                 entries.push(listed);
             }
             Some((status @ (401 | 403 | 429 | 503), _)) => {
@@ -116,10 +116,33 @@ fn kept(asked: Result<oss_rest::Asked, RestError>) -> Result<Option<oss_rest::As
     }
 }
 
-/// The entries of an answer's `pits`, `None` when it does not read.
-fn parse<T: for<'de> Deserialize<'de>>(read: &[u8]) -> Option<Vec<T>> {
-    // ALLOC: one entry an answered entry; its strings within `read`.
-    serde_json::from_slice::<Pits<T>>(read).ok().map(|p| p.pits)
+/// The smallest entry an answer can hold, `{"pit_id":""}`.
+const MIN_ENTRY: usize = 13;
+
+/// The entries of an answer's `pits`, `None` when it does not read. Room
+/// for as many entries as the answer can hold, and their list doubling, is
+/// reserved before it is read; what the entries do not take is given back,
+/// and they stay reserved.
+///
+/// # Errors
+///
+/// The reservation refused.
+fn parse<T: for<'de> Deserialize<'de>>(
+    req: &mut Request<'_>,
+    read: &[u8],
+) -> Result<Option<Vec<T>>, RestError> {
+    let most = (read.len() / MIN_ENTRY)
+        .saturating_add(1)
+        .saturating_mul(2)
+        .saturating_mul(size_of::<T>());
+    req.body().reserve(most)?;
+    // ALLOC: at most `most`, reserved above; strings within `read`.
+    let parsed = serde_json::from_slice::<Pits<T>>(read).ok().map(|p| p.pits);
+    let kept = parsed
+        .as_ref()
+        .map_or(0, |p| p.capacity().saturating_mul(size_of::<T>()));
+    req.body().release(most.saturating_sub(kept));
+    Ok(parsed)
 }
 
 fn not_read(status: u16, how: &str) -> RestError {
