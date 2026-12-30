@@ -52,6 +52,36 @@ fn open(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, FormatError> {
     codec::body(codec_id, packed, raw_length)
 }
 
+/// The bytes a compressed compact manifest takes decompressed, header
+/// included; 0 for one stored plain.
+pub(super) fn plain_length(bytes: &[u8]) -> usize {
+    match (bytes.get(5), bytes.get(6..HEADER)) {
+        (Some(&codec_id), Some(length)) if codec_id != codec::ManifestCodec::None.id() => {
+            let raw = u32::from_be_bytes(length.try_into().unwrap_or_default());
+            usize::try_from(raw)
+                .unwrap_or(usize::MAX)
+                .saturating_add(HEADER)
+        }
+        _ => 0,
+    }
+}
+
+/// A compact manifest with its body stored plain: borrowed when it is.
+pub(super) fn plain(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, FormatError> {
+    if plain_length(bytes) == 0 {
+        return Ok(std::borrow::Cow::Borrowed(bytes));
+    }
+    let body = open(bytes)?;
+    // ALLOC: one decompressed body and its header, at most MAX_BODY_BYTES, once a read.
+    let mut out = Vec::with_capacity(body.len().saturating_add(HEADER));
+    out.extend_from_slice(bytes.get(..HEADER).unwrap_or_default());
+    if let Some(codec_id) = out.get_mut(5) {
+        *codec_id = codec::ManifestCodec::None.id();
+    }
+    out.extend_from_slice(&body);
+    Ok(std::borrow::Cow::Owned(out))
+}
+
 /// One member's entry from a compact manifest.
 pub(super) fn member(bytes: &[u8], uuid: &str) -> Result<BucketEntry, FormatError> {
     read_body(&open(bytes)?, uuid)

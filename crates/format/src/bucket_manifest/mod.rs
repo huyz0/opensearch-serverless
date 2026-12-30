@@ -101,6 +101,33 @@ pub fn parse_member(value: &[u8], index_uuid: &str) -> Result<BucketEntry, Forma
     }
 }
 
+/// The bytes [`plain_bucket_manifest`] makes of `value` beyond borrowing
+/// it: a compressed manifest's decompressed size, header included, else 0.
+/// Read from the header, so a caller can reserve them before decoding.
+#[must_use]
+pub fn plain_bucket_manifest_length(value: &[u8]) -> usize {
+    if value.starts_with(compact::MAGIC) {
+        compact::plain_length(value)
+    } else {
+        0
+    }
+}
+
+/// `value` with its body decompressed once, so each later
+/// [`parse_member`] of it walks the body without decompressing again;
+/// borrowed when it is stored plain already.
+///
+/// # Errors
+///
+/// A header or body that cannot be read.
+pub fn plain_bucket_manifest(value: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, FormatError> {
+    if value.starts_with(compact::MAGIC) {
+        compact::plain(value)
+    } else {
+        Ok(std::borrow::Cow::Borrowed(value))
+    }
+}
+
 fn json_member(value: &[u8], index_uuid: &str) -> Result<BucketEntry, FormatError> {
     let mut json = Reader::new(value, WHAT);
     json.start_object("expected an object")?;

@@ -57,8 +57,21 @@ pub(super) mod kind {
 /// Why a follow whose follower is gone fails.
 const FOLLOWER_GONE: &str = "the follower index was deleted or replaced";
 
+/// The follower manifest reads a step made, from what it came to, what the
+/// step before it saw (`held`) and what it saw: none when the leader had no
+/// commit or its commit was the one remembered with the follower seen.
+fn follower_reads(step: &Result<Followed, RestoreError>, held: &Seen, seen: &Seen) -> u64 {
+    match step {
+        Ok(Followed::NoCommit) => 0,
+        Ok(Followed::Unchanged { .. }) if held.follower.is_some() && held.leader == seen.leader => {
+            0
+        }
+        _ => 1,
+    }
+}
+
 /// The outcome of a step that failed with `e`.
-fn failed(e: RestoreError) -> Outcome {
+pub(super) fn failed(e: RestoreError) -> Outcome {
     match e {
         RestoreError::Conflict { .. } => Outcome::Passing(kind::CONFLICT),
         // A leader file retired between its commit's read and its copy is
@@ -76,6 +89,18 @@ impl ReplicationService {
     /// rather than done here. The outcome, what the step saw, and the
     /// requests it made.
     pub(super) fn poll(&self, job: &Job, buf: &mut [u8]) -> (Outcome, Seen, u64) {
+        self.poll_from(job, None, buf)
+    }
+
+    /// [`Self::poll`] from the leader commit `given`, as one read of the
+    /// leader's bucket found it, or read here when `None`: a given commit
+    /// costs no request of this step's own.
+    pub(super) fn poll_from(
+        &self,
+        job: &Job,
+        given: Option<Option<(Vec<u8>, u64)>>,
+        buf: &mut [u8],
+    ) -> (Outcome, Seen, u64) {
         let handed = Cell::new(false);
         let hand = || {
             handed.set(true);
@@ -86,31 +111,37 @@ impl ReplicationService {
             false
         };
         let mut seen = job.seen;
-        let step = job.copy.follow_shard_seen(
+        let shards = (
             (
-                (&job.follow.leader_index, &job.follow.leader_uuid, job.shard),
-                (&job.follow.follower, &job.follow.follower_uuid, job.shard),
+                &*job.follow.leader_index,
+                &*job.follow.leader_uuid,
+                job.shard,
             ),
-            buf,
-            &mut CopyBuffers {
-                read: &mut [],
-                write: &mut [],
-            },
-            (&hand, &land),
-            &mut seen,
-            false,
+            (&*job.follow.follower, &*job.follow.follower_uuid, job.shard),
         );
+        let mut none = CopyBuffers {
+            read: &mut [],
+            write: &mut [],
+        };
+        let leader_read = u64::from(given.is_none());
+        let step = match given {
+            None => {
+                job.copy
+                    .follow_shard_seen(shards, buf, &mut none, (&hand, &land), &mut seen, false)
+            }
+            Some(commit) => job.copy.follow_shard_given(
+                shards,
+                commit,
+                buf,
+                &mut none,
+                (&hand, &land),
+                &mut seen,
+                false,
+            ),
+        };
         // A step whose leader commit is the one remembered, or that found
         // none, read only that; any other read the follower's manifest too.
-        let reads: u64 = match step {
-            Ok(Followed::NoCommit) => 1,
-            Ok(Followed::Unchanged { .. })
-                if job.seen.follower.is_some() && job.seen.leader == seen.leader =>
-            {
-                1
-            }
-            _ => 2,
-        };
+        let reads = leader_read.saturating_add(follower_reads(&step, &job.seen, &seen));
         let outcome = match step {
             Ok(Followed::NoCommit | Followed::Unchanged { .. }) => Outcome::Came(Came::Idle),
             Ok(Followed::Landed { .. }) => Outcome::Came(Came::Landed),
@@ -216,7 +247,31 @@ mod tests {
     use oss_blob::BlobError;
     use oss_meta::RestoreError;
 
-    use super::{Outcome, failed, kind};
+    use oss_meta::{Followed, Seen};
+
+    use super::{Outcome, failed, follower_reads, kind};
+
+    #[test]
+    fn a_step_reads_the_follower_unless_nothing_moved() {
+        let held = Seen {
+            leader: Some([1; 16]),
+            follower: Some((3, 1)),
+        };
+        let unchanged = Ok(Followed::Unchanged { term: 1 });
+        assert_eq!(follower_reads(&Ok(Followed::NoCommit), &held, &held), 0);
+        assert_eq!(follower_reads(&unchanged, &held, &held), 0);
+        let other = Seen {
+            leader: Some([2; 16]),
+            ..held
+        };
+        assert_eq!(follower_reads(&unchanged, &held, &other), 1);
+        let unseen = Seen {
+            follower: None,
+            ..held
+        };
+        assert_eq!(follower_reads(&unchanged, &unseen, &held), 1);
+        assert_eq!(follower_reads(&Ok(Followed::NoFollower), &held, &held), 1);
+    }
 
     #[test]
     fn failures_that_may_pass_are_told_from_those_that_end_the_follow() {

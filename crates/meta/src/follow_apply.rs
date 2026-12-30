@@ -48,7 +48,7 @@ use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, CreateOutcome, ReadOnlyStore, SwapOutcome};
 use oss_format::{
     CommitManifest, FileLocation, ManifestEntry, ShardRef, StockFileCheck, bucket_manifest_key,
-    encode_manifest_with_docs, parse_bucket_member,
+    encode_manifest_with_docs,
 };
 
 use crate::copy_checked::{Checked, Files, files_of};
@@ -87,22 +87,29 @@ pub enum Followed {
     },
 }
 
-/// What a step saw of one shard, for the next step of it: the leader
-/// commit's register generation, and the follower manifest's generation
-/// and term. A step whose leader generation is the one seen, with the
-/// follower seen, reads nothing more: the follower still names that
-/// commit's files, unless a stop moved it, which no step lands over.
+/// What a step saw of one shard, for the next step of it: a digest of the
+/// leader commit's bytes, and the follower manifest's generation and term.
+/// A step whose leader commit is the one seen, with the follower seen,
+/// reads nothing more: the follower still names that commit's files,
+/// unless a stop moved it, which no step lands over. The commit, not its
+/// register's generation, is compared: a shared bucket's register moves
+/// on every member's publish.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
-    /// The leader commit's register generation.
-    pub leader: Option<u64>,
+    /// The first 128 bits of the SHA-256 of the leader commit's bytes.
+    pub leader: Option<[u8; 16]>,
     /// The follower manifest's generation and term.
     pub follower: Option<(u64, u64)>,
 }
 
-/// Why a step from a bucket member stops: the bucket's manifest no longer
-/// names the leader as its member.
-const NOT_A_MEMBER: &str = "the leader index is not a member of the bucket it was followed in";
+impl Seen {
+    /// Whether a step from leader commit `commit` would read nothing more:
+    /// the follower was seen and the commit is the one it names.
+    #[must_use]
+    pub fn unchanged(&self, commit: &[u8]) -> bool {
+        self.follower.is_some() && self.leader == Some(crate::follow_bucket::digest(commit))
+    }
+}
 
 /// Copies leader shards from another deployment's store into this one.
 pub struct FollowCopy {
@@ -168,25 +175,28 @@ impl FollowCopy {
                 buf,
             );
         };
-        // A member is one shard, shard 0, as the reader reads it.
-        if from.shard != 0 {
-            return Err(RestoreError::Unsupported(
-                "a member of a shared bucket has one shard",
-            ));
-        }
+        crate::follow_bucket::one_shard(from.shard)?;
         let key = bucket_manifest_key(&self.leader_base, bucket)?;
         // No manifest yet: the bucket has published nothing, as a
         // member's commit bytes read it.
         let Some(read) = self.leader_state.read(&key, buf)? else {
             return Ok(None);
         };
-        let entry = parse_bucket_member(buf.get(..read.len).unwrap_or_default(), from.uuid)?;
-        match entry.member {
-            Some(member) if entry.bucket == *bucket => {
-                Ok(member.commit.map(|commit| (commit, read.generation)))
-            }
-            _ => Err(RestoreError::Unsupported(NOT_A_MEMBER)),
-        }
+        crate::follow_bucket::member_commit(
+            buf.get(..read.len).unwrap_or_default(),
+            (bucket, from.uuid),
+            read.generation,
+        )
+    }
+
+    /// The leader's base, as its keys are under.
+    pub(crate) fn leader_base(&self) -> &str {
+        &self.leader_base
+    }
+
+    /// The leader's registers, read only.
+    pub(crate) fn leader_state(&self) -> &dyn StateStore {
+        self.leader_state.as_ref()
     }
 
     /// This copy, the follower's registers in `state`. The leader's stay
@@ -255,25 +265,22 @@ impl FollowCopy {
         seen: &mut Seen,
         may_create: bool,
     ) -> Result<Followed, RestoreError> {
-        let held = *seen;
-        *seen = Seen::default();
-        let step = self.step(
+        self.step_seen(
             (leader, follower),
+            None,
             record_buf,
             buffers,
             (cancel, may_land),
-            (held, seen),
+            seen,
             may_create,
-        );
-        if step.is_err() {
-            *seen = Seen::default();
-        }
-        step
+        )
     }
 
-    fn step(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step(
         &self,
         (leader, follower): (ShardAt<'_>, ShardAt<'_>),
+        given: Option<Option<(Vec<u8>, u64)>>,
         record_buf: &mut [u8],
         buffers: &mut CopyBuffers<'_>,
         (cancel, may_land): (&dyn Fn() -> bool, &dyn Fn() -> bool),
@@ -290,14 +297,19 @@ impl FollowCopy {
             uuid: follower.1,
             shard: follower.2,
         };
-        let Some((lead, lead_generation)) = self.leader_commit(&from, record_buf)? else {
+        let commit = match given {
+            Some(given) => given,
+            None => self.leader_commit(&from, record_buf)?,
+        };
+        let Some((lead, _)) = commit else {
             return Ok(Followed::NoCommit);
         };
+        let lead_digest = crate::follow_bucket::digest(&lead);
         if let (Some(seen_lead), Some((at, term))) = (held_seen.leader, held_seen.follower)
-            && seen_lead == lead_generation
+            && seen_lead == lead_digest
         {
             *seen = Seen {
-                leader: Some(lead_generation),
+                leader: Some(lead_digest),
                 follower: Some((at, term)),
             };
             return Ok(Followed::Unchanged { term });
@@ -324,7 +336,7 @@ impl FollowCopy {
             && same_files(&lead_files, &held)
         {
             *seen = Seen {
-                leader: Some(lead_generation),
+                leader: Some(lead_digest),
                 follower: Some((at, term)),
             };
             return Ok(Followed::Unchanged { term });
@@ -423,7 +435,7 @@ impl FollowCopy {
             return Err(RestoreError::Cancelled);
         }
         *seen = Seen {
-            leader: Some(lead_generation),
+            leader: Some(lead_digest),
             follower: Some((landed, term)),
         };
         // ALLOC: one name a landed file, at most the manifest's file bound.

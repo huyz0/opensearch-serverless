@@ -110,3 +110,113 @@ fn a_follow_is_counted_at_its_names_and_shards() {
     let large = Table::bytes_of(&follow("a", 100));
     assert_eq!(large.saturating_sub(small), 99 * 96);
 }
+
+fn member(name: &str, bucket: &str) -> Arc<Follow> {
+    let mut f = (*follow(name, 1)).clone();
+    f.leader_bucket = Some(bucket.to_owned());
+    f.leader_uuid = format!("{name}-leader");
+    Arc::new(f)
+}
+
+#[test]
+fn followers_of_one_leader_bucket_are_found_together_and_not_while_copying() {
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    t.hold(member("c", "s01-0"), 1, 5, 0);
+    t.hold(member("other", "s02-0"), 1, 3, 0);
+    t.hold(follow("plain", 1), 1, 3, 0);
+    let names = |t: &mut Table, of: &str| -> Vec<String> {
+        t.bucket_mates(of, 0)
+            .into_iter()
+            .map(|(f, _)| f.follower.clone())
+            .collect()
+    };
+    assert_eq!(names(&mut t, "a"), ["b", "c"]);
+    assert!(names(&mut t, "other").is_empty());
+    assert!(names(&mut t, "plain").is_empty());
+    // A follow whose shard copies is stepped by its copy, not a mate's read.
+    t.copying("c", 0);
+    assert_eq!(names(&mut t, "a"), ["b"]);
+    // A dropped follow leaves its bucket; the last one empties it.
+    t.drop_follow("b");
+    assert!(names(&mut t, "a").is_empty());
+    t.drop_follow("a");
+    t.drop_follow("c");
+    assert!(names(&mut t, "c").is_empty());
+}
+
+#[test]
+fn a_mate_backing_off_a_failure_keeps_its_own_time() {
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    if let Some(s) = t.get_mut("b").and_then(|h| h.shards.first_mut()) {
+        s.reason = Some("retrying: the object store failed");
+        s.due = 100;
+    }
+    let mates = |t: &mut Table, now| t.bucket_mates("a", now).len();
+    assert_eq!(mates(&mut t, 99), 0);
+    assert_eq!(mates(&mut t, 100), 1);
+}
+
+#[test]
+fn mates_are_handed_the_copy_of_the_follow_that_read_their_bucket() {
+    use oss_blob::{BlobStore, Emulator};
+    use oss_meta::FollowCopy;
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+    let copy = Arc::new(FollowCopy::new(Arc::clone(&store), "l/", store, "f/"));
+    let snapshot = Arc::new(oss_types::settings::Snapshot::default());
+    if let Some(held) = t.get_mut("a") {
+        held.copy = Some((snapshot, Arc::clone(&copy)));
+    }
+    assert_eq!(t.bucket_mates("a", 0).len(), 1);
+    let given = t.get_mut("b").and_then(|h| h.copy.clone()).expect("a copy");
+    assert!(Arc::ptr_eq(&given.1, &copy));
+}
+
+#[test]
+fn a_shard_stepped_early_again_and_again_keeps_one_live_queue_entry() {
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    assert_eq!(t.pop_due(0), Some(("a".to_owned(), 0)));
+    assert_eq!(t.pop_due(0), Some(("b".to_owned(), 0)));
+    t.after(("a", 0), Came::Idle, 0, WAITS);
+    t.after(("b", 0), Came::Idle, 0, WAITS);
+    // `a` lands every 10 ms and steps `b` from its read each time: `b`'s
+    // due moves later, its entry stays one.
+    let mut now = 0;
+    for _ in 0..50 {
+        now += 10;
+        assert_eq!(t.pop_due(now), Some(("a".to_owned(), 0)));
+        t.after(("a", 0), Came::Landed, now, WAITS);
+        t.after(("b", 0), Came::Idle, now, WAITS);
+        assert!(t.queue_len() <= 3, "queue {}", t.queue_len());
+    }
+    // `b` comes due once a's steps stop, at its own wait.
+    assert_eq!(t.pop_due(now + 79), Some(("a".to_owned(), 0)));
+    assert_eq!(t.pop_due(now + 79), None);
+    assert_eq!(t.pop_due(now + 80), Some(("b".to_owned(), 0)));
+}
+
+#[test]
+fn a_follow_held_again_under_another_leader_bucket_moves_with_it() {
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    t.hold(member("c", "s02-0"), 1, 5, 0);
+    // The same follow (uuid and start) read again naming another bucket.
+    t.hold(member("b", "s02-0"), 2, 4, 0);
+    let names = |t: &mut Table, of: &str| -> Vec<String> {
+        t.bucket_mates(of, 0)
+            .into_iter()
+            .map(|(f, _)| f.follower.clone())
+            .collect()
+    };
+    assert!(names(&mut t, "a").is_empty());
+    assert_eq!(names(&mut t, "c"), ["b"]);
+}

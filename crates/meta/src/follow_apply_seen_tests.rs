@@ -93,7 +93,7 @@ fn a_failed_step_forgets_what_it_saw() {
     let (leader, follower) = stores();
     publish(&leader, 3, &[("_0.cfs", b"compound")]);
     let mut seen = Seen {
-        leader: Some(99),
+        leader: Some([9; 16]),
         follower: Some((1, 1)),
     };
     let copy = copier(&leader, &follower).with_leader_bucket(Some("b1"));
