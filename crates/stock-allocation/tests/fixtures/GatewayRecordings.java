@@ -40,6 +40,13 @@ import org.opensearch.gateway.TransportNodesListGatewayStartedShardsBatch.NodeGa
 import org.opensearch.gateway.TransportNodesListGatewayStartedShardsBatch.NodesGatewayStartedShardsBatch;
 import org.opensearch.indices.store.ShardAttributes;
 import org.opensearch.indices.store.TransportNodesListShardStoreMetadataBatch;
+import org.opensearch.indices.store.TransportNodesListShardStoreMetadataBatch.NodeStoreFilesMetadata;
+import org.opensearch.indices.store.TransportNodesListShardStoreMetadataBatch.NodeStoreFilesMetadataBatch;
+import org.opensearch.indices.store.TransportNodesListShardStoreMetadataBatch.NodesStoreFilesMetadataBatch;
+import org.opensearch.indices.store.TransportNodesListShardStoreMetadataHelper.StoreFilesMetadata;
+import org.opensearch.index.seqno.RetentionLease;
+import org.opensearch.index.store.Store;
+import org.opensearch.index.store.StoreFileMetadata;
 import org.opensearch.snapshots.SnapshotShardSizeInfo;
 import org.opensearch.telemetry.metrics.noop.NoopMetricsRegistry;
 import org.opensearch.transport.ReceiveTimeoutTransportException;
@@ -79,6 +86,7 @@ public final class GatewayRecordings {
         Map<ShardId, ShardAttributes> shards;
         DiscoveryNode[] nodes;
         ActionListener<NodesGatewayStartedShardsBatch> listener;
+        ActionListener<NodesStoreFilesMetadataBatch> stores;
     }
 
     static final class StartedLister extends TransportNodesListGatewayStartedShardsBatch {
@@ -100,7 +108,7 @@ public final class GatewayRecordings {
         @Override
         public void list(Map<ShardId, ShardAttributes> shards, DiscoveryNode[] nodes,
             ActionListener<TransportNodesListShardStoreMetadataBatch.NodesStoreFilesMetadataBatch> l) {
-            current.listed("store", shards, nodes, null);
+            current.listed("store", shards, nodes, null).stores = l;
         }
     }
 
@@ -147,7 +155,7 @@ public final class GatewayRecordings {
         }
     }
 
-    void listed(String kind, Map<ShardId, ShardAttributes> shards, DiscoveryNode[] nodes,
+    Listed listed(String kind, Map<ShardId, ShardAttributes> shards, DiscoveryNode[] nodes,
         ActionListener<NodesGatewayStartedShardsBatch> l) {
         Listed c = new Listed();
         c.batch = gateway.batchOf(shards.keySet());
@@ -166,6 +174,7 @@ public final class GatewayRecordings {
             first = false;
         }
         lines.add(s.toString());
+        return c;
     }
 
     /** A new scenario: a fresh allocator and service over `cluster` settings. */
@@ -266,6 +275,39 @@ public final class GatewayRecordings {
     static final class Held {
         final Map<String, GatewayStartedShard> copies = new HashMap<>();
         final Map<String, Exception> failures = new HashMap<>();
+        final Map<String, StoreFilesMetadata> stores = new HashMap<>();
+
+        /**
+         * A store: `files` as name:length:checksum, comma separated; `leases` as node=retained; `sync` the
+         * commit's sync id or null.
+         */
+        Held store(String node, String index, int shard, String files, String leases, String sync) {
+            ShardId sid = new ShardId(index, index + "-uuid", shard);
+            Map<String, StoreFileMetadata> metadata = new LinkedHashMap<>();
+            for (String f : files.isEmpty() ? new String[0] : files.split(",")) {
+                String[] p = f.split(":");
+                metadata.put(p[0], new StoreFileMetadata(p[0], Long.parseLong(p[1]), p[2], org.apache.lucene.util.Version.LATEST,
+                    new org.apache.lucene.util.BytesRef(p[2])));
+            }
+            Map<String, String> user = new HashMap<>();
+            if (sync != null) user.put("sync_id", sync);
+            List<RetentionLease> kept = new ArrayList<>();
+            for (String l : leases.isEmpty() ? new String[0] : leases.split(",")) {
+                String[] p = l.split("=");
+                kept.add(new RetentionLease("peer_recovery/" + p[0], Long.parseLong(p[1]), 1, "peer recovery"));
+            }
+            stores.put(node + "/" + index + "/" + shard, new StoreFilesMetadata(sid, new Store.MetadataSnapshot(metadata, user, 0), kept));
+            return this;
+        }
+
+        final Map<String, Exception> broken = new HashMap<>();
+
+        /** A store that could not be listed: no files, its leases kept, and the failure. */
+        Held broken(String node, String index, int shard, String leases) {
+            store(node, index, shard, "", leases, null);
+            broken.put(node + "/" + index + "/" + shard, new java.io.IOException("unreadable"));
+            return this;
+        }
 
         Held copy(String node, String index, int shard, String id, boolean primary) {
             copies.put(node + "/" + index + "/" + shard, new GatewayStartedShard(id, primary, null, null));
@@ -300,6 +342,10 @@ public final class GatewayRecordings {
     /** Answers recorded call `call` with what `held` says each asked node holds. */
     void answer(String name, int call, Held held) throws Exception {
         Listed c = calls.get(call);
+        if (c.stores != null) {
+            answerStores(name, call, c, held);
+            return;
+        }
         List<NodeGatewayStartedShardsBatch> answers = new ArrayList<>();
         List<FailedNodeException> failures = new ArrayList<>();
         List<String> args = new ArrayList<>();
@@ -327,6 +373,57 @@ public final class GatewayRecordings {
         }
         c.listener.onResponse(new NodesGatewayStartedShardsBatch(new ClusterName("rig"), answers, failures));
         emit(name, "answer", args, null, null, 0, 0);
+    }
+
+    /** Answers a store call: each asked node's store of each shard, empty where `held` has none. */
+    void answerStores(String name, int call, Listed c, Held held) throws Exception {
+        List<NodeStoreFilesMetadataBatch> answers = new ArrayList<>();
+        List<FailedNodeException> failures = new ArrayList<>();
+        List<String> args = new ArrayList<>();
+        args.add("call " + call);
+        for (DiscoveryNode node : c.nodes) {
+            if (held.failures.containsKey(node.getId())) {
+                Exception cause = held.failures.get(node.getId());
+                boolean retry = cause == null;
+                if (retry) cause = new ReceiveTimeoutTransportException(node, "internal:cluster/nodes/indices/shard/store/batch[n]",
+                    "timed out");
+                failures.add(new FailedNodeException(node.getId(), "Failed node [" + node.getId() + "]", cause));
+                args.add("failed " + node.getId() + " " + (retry ? 1 : 0));
+                continue;
+            }
+            Map<ShardId, NodeStoreFilesMetadata> shards = new LinkedHashMap<>();
+            for (ShardId id : c.shards.keySet()) {
+                StoreFilesMetadata m = held.stores.get(node.getId() + "/" + id.getIndexName() + "/" + id.id());
+                if (m == null) m = new StoreFilesMetadata(id, Store.MetadataSnapshot.EMPTY, List.of());
+                shards.put(id, new NodeStoreFilesMetadata(m, held.broken.get(node.getId() + "/" + id.getIndexName() + "/" + id.id())));
+            }
+            NodeStoreFilesMetadataBatch a = new NodeStoreFilesMetadataBatch(node, shards);
+            BytesStreamOutput bytes = new BytesStreamOutput();
+            bytes.setVersion(Version.V_3_10_0);
+            a.writeTo(bytes);
+            args.add("store " + AllocationRecordings.hex(BytesReference.toBytes(bytes.bytes())));
+            answers.add(a);
+        }
+        c.stores.onResponse(new NodesStoreFilesMetadataBatch(new ClusterName("rig"), answers, failures));
+        emit(name, "answer", args, null, null, 0, 0);
+    }
+
+    /** Takes nodes out and fails their copies, without a reroute. */
+    ClusterState dead(String name, ClusterState state, String... gone) throws Exception {
+        ClusterState before = BalancerRecordings.fresh(AllocationRecordings.without(state, gone));
+        RandomizedContext.reseed(SEED);
+        long t0 = System.currentTimeMillis();
+        ClusterState after = service.disassociateDeadNodes(before, false, "test");
+        long t1 = System.currentTimeMillis();
+        emit(name, "dead", List.of(), before, after, t0, t1);
+        return after;
+    }
+
+    /** A started primary on n1 and a started replica on `replica` of a one-shard index. */
+    static AllocationRecordings.Idx pair(String name, String replica) throws Exception {
+        AllocationRecordings.Idx i = new AllocationRecordings.Idx(name, 1, 1);
+        i.cx(0, "n1", true, 'S', name + "-p").cx(0, replica, false, 'S', name + "-r").sync(0, name + "-p", name + "-r").term(0, 2);
+        return i;
     }
 
     static AllocationRecordings.Idx stored(String name, int shards, int replicas) throws Exception {
@@ -465,11 +562,147 @@ public final class GatewayRecordings {
         s = reroute("disabled/r1", s);
     }
 
+    void recordReplicas() throws Exception {
+        Settings none = Settings.EMPTY;
+        String now = "index.unassigned.node_left.delayed_timeout";
+
+        // A replica whose node left goes to the node that can recover with no copying, before one with more bytes alike.
+        start(none);
+        ClusterState s = state(none, 4, pair("m", "n3").set(now, "0"));
+        s = dead("matching/d0", s, "n3");
+        s = reroute("matching/r0", s);
+        answer("matching/a0", 0, new Held().store("n1", "m", 0, "a:100:x,b:50:y", "n1=10,n2=10", null)
+            .store("n2", "m", 0, "a:100:x", "", null).store("n4", "m", 0, "a:100:x,b:50:y", "", null));
+        s = reroute("matching/r1", s);
+
+        // A matching sync id is a no-op recovery too; a file alike in name only counts nothing.
+        start(none);
+        s = state(none, 4, pair("y", "n3").set(now, "0"));
+        s = dead("syncid/d0", s, "n3");
+        s = reroute("syncid/r0", s);
+        answer("syncid/a0", 0, new Held().store("n1", "y", 0, "a:100:x,b:50:y", "", "s1")
+            .store("n2", "y", 0, "a:100:z", "", "s1").store("n4", "y", 0, "a:100:x", "", "s2"));
+        s = reroute("syncid/r1", s);
+
+        // Bytes alike decide without a lease or sync id: a file of the same name and other checksum counts nothing.
+        start(none);
+        s = state(none, 4, pair("e", "n3").set(now, "0"));
+        s = dead("bytes/d0", s, "n3");
+        s = reroute("bytes/r0", s);
+        answer("bytes/a0", 0, new Held().store("n1", "e", 0, "a:100:x,b:50:y", "", null)
+            .store("n2", "e", 0, "a:100:z", "", null).store("n4", "e", 0, "b:50:y", "", null));
+        s = reroute("bytes/r1", s);
+
+        // Equal matches: the first in the map of matching nodes wins.
+        start(none);
+        s = state(none, 5, pair("h", "n3").set(now, "0"));
+        s = dead("tie/d0", s, "n3");
+        s = reroute("tie/r0", s);
+        answer("tie/a0", 0, new Held().store("n1", "h", 0, "a:100:x", "", null).store("n2", "h", 0, "a:100:x", "", null)
+            .store("n4", "h", 0, "a:100:x", "", null).store("n5", "h", 0, "a:100:x", "", null));
+        s = reroute("tie/r1", s);
+
+        // Two replicas of one shard: the batch holds one, the other is decided with the same data, the first node taken.
+        start(none);
+        AllocationRecordings.Idx two = new AllocationRecordings.Idx("k", 1, 2);
+        two.cx(0, "n1", true, 'S', "k-p").cx(0, "n3", false, 'S', "k-r").cx(0, "n4", false, 'S', "k-s")
+            .sync(0, "k-p", "k-r", "k-s").term(0, 2).set(now, "0");
+        s = state(none, 5, two);
+        s = dead("twice/d0", s, "n3", "n4");
+        s = reroute("twice/r0", s);
+        answer("twice/a0", 0, new Held().store("n1", "k", 0, "a:100:x,b:50:y", "n1=10,n2=10", null)
+            .store("n2", "k", 0, "a:100:x", "", null).store("n5", "k", 0, "b:50:y", "", null));
+        s = reroute("twice/r1", s);
+
+        // A primary whose store could not be listed still lends its leases; one that answered empty has no matches.
+        start(none);
+        s = state(none, 4, pair("v", "n3").set(now, "0"), pair("o", "n3"));
+        s = dead("broken/d0", s, "n3");
+        s = reroute("broken/r0", s);
+        answer("broken/a0", 0, new Held().broken("n1", "v", 0, "n1=10,n4=10").store("n4", "v", 0, "a:100:x", "", null)
+            .store("n2", "o", 0, "a:100:x", "", null));
+        s = reroute("broken/r1", s);
+
+        // A delayed replica with stores that match nothing is left to the balancer.
+        start(none);
+        s = state(none, 3, pair("x", "n3"));
+        s = dead("unmatched/d0", s, "n3");
+        s = reroute("unmatched/r0", s);
+        answer("unmatched/a0", 0, new Held().store("n1", "x", 0, "a:100:x", "", null).store("n2", "x", 0, "a:100:z", "", null));
+        s = reroute("unmatched/r1", s);
+
+        // A copying recovery whose node can recover by operations is not cancelled for a no-op match.
+        start(none);
+        s = state(none, 4, pair("g", "n3").set(now, "0"));
+        s = dead("kept/d0", s, "n3");
+        s = reroute("kept/r0", s);
+        answer("kept/a0", 0, new Held().store("n1", "g", 0, "a:100:x,b:50:y", "n1=10", null)
+            .store("n4", "g", 0, "a:100:x,b:50:y", "", null));
+        s = reroute("kept/r1", s);
+        s = reroute("kept/r2", s);
+        s = BalancerRecordings.withNodes(s, List.of(AllocationRecordings.node("n5", 15, false)));
+        s = reroute("kept/r3", s);
+        answer("kept/a1", 1, new Held().store("n1", "g", 0, "a:100:x,b:50:y", "n1=10,n4=3,n5=12", null)
+            .store("n5", "g", 0, "a:100:x", "", null));
+        s = reroute("kept/r4", s);
+
+        // One incoming recovery a node: the second replica whose best match is taken waits, though another node is free;
+        // with no other node, it waits without looking at the stores again.
+        Settings incoming = BalancerRecordings.cluster("cluster.routing.allocation.node_concurrent_incoming_recoveries", "1");
+        for (int nodes : new int[] { 4, 3 }) {
+            String name = nodes == 4 ? "throttled" : "crowded";
+            start(incoming);
+            s = state(incoming, nodes, pair("t", "n3").set(now, "0"), pair("q", "n3").set(now, "0"));
+            s = dead(name + "/d0", s, "n3");
+            s = reroute(name + "/r0", s);
+            answer(name + "/a0", 0, new Held().store("n1", "t", 0, "a:100:x", "n1=10,n2=10", null)
+                .store("n1", "q", 0, "a:100:x", "n1=10,n2=10", null).store("n2", "t", 0, "a:100:x", "", null)
+                .store("n2", "q", 0, "a:100:x", "", null));
+            s = reroute(name + "/r1", s);
+        }
+
+        // With no copy anywhere, a replica whose node left waits for it; a primary that cannot be listed leaves it.
+        start(none);
+        s = state(none, 3, pair("w", "n3"));
+        s = dead("delayed/d0", s, "n3");
+        s = reroute("delayed/r0", s);
+        answer("delayed/a0", 0, new Held().store("n1", "w", 0, "a:100:x", "n1=10", null));
+        s = reroute("delayed/r1", s);
+        start(none);
+        s = state(none, 3, pair("u", "n3"));
+        s = dead("unlisted/d0", s, "n3");
+        s = reroute("unlisted/r0", s);
+        answer("unlisted/a0", 0, new Held().fail("n1").store("n2", "u", 0, "a:100:x", "", null));
+        s = reroute("unlisted/r1", s);
+
+        // A recovery copying files is cancelled once a new node could recover with none, and the replica goes there; the
+        // nodes it failed on stay with it and are not a better match. A batch copy not yet seen initialising does not fetch.
+        start(none);
+        s = state(none, 4, pair("c", "n3").set(now, "0"));
+        s = dead("cancel/d0", s, "n3");
+        s = reroute("cancel/r0", s);
+        Held copying = new Held().store("n1", "c", 0, "a:100:x,b:50:y", "n1=10", null).store("n4", "c", 0, "a:100:x,b:50:y", "", null);
+        answer("cancel/a0", 0, copying);
+        s = reroute("cancel/r1", s);
+        s = fail("cancel/f0", s, "c", 0, "n4");
+        answer("cancel/a1", 1, copying);
+        s = reroute("cancel/r2", s);
+        s = BalancerRecordings.withNodes(s, List.of(AllocationRecordings.node("n5", 15, false)));
+        s = reroute("cancel/r3", s);
+        s = reroute("cancel/r4", s);
+        answer("cancel/a2", 2, new Held().store("n1", "c", 0, "a:100:x,b:50:y", "n1=10,n4=12,n5=11", null)
+            .store("n5", "c", 0, "a:100:x", "", null));
+        s = reroute("cancel/r5", s);
+        s = startAll("cancel/s0", s);
+        s = reroute("cancel/r6", s);
+    }
+
     public static void main(String[] args) throws Exception {
         Path dir = Path.of(args[0]);
         try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(dir.resolve("gateway.txt"), StandardCharsets.UTF_8))) {
             GatewayRecordings r = new GatewayRecordings(out);
             r.record();
+            r.recordReplicas();
             System.err.println("cases: " + r.cases);
         }
     }

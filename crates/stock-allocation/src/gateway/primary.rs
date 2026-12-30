@@ -12,6 +12,7 @@ use oss_stock_cluster_state::routing::recovery::RecoverySource;
 use oss_stock_wire::gateway::{GatewayStartedShard, ReplicationCheckpoint};
 use oss_transport::exception::ExceptionKind;
 
+use super::Decided;
 use super::fetch::Answer;
 use crate::allocation::RoutingAllocation;
 use crate::copy::Copy;
@@ -23,17 +24,6 @@ use crate::metadata_update::in_sync;
 /// `ShardLockObtainFailedException`'s registry id: a locked store still
 /// counts as a valid copy.
 const SHARD_LOCK_OBTAIN_FAILED: i32 = 147;
-
-/// What the primary allocator decided for one copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Decided {
-    /// `NOT_TAKEN`: the balancer places it.
-    NotTaken,
-    /// `yes`: on this node, under this allocation id.
-    Yes { node: String, allocation_id: String },
-    /// `no` or `throttle`: ignored with this `AllocationStatus`.
-    Ignore(u8),
-}
 
 /// `isResponsibleFor`: an unassigned primary recovering from its store or
 /// a snapshot.
@@ -118,7 +108,7 @@ pub(super) fn decide(
     Ok(match yes {
         Some(c) => Decided::Yes {
             node: c.node.to_owned(),
-            allocation_id: c.state.allocation_id.clone().unwrap_or_default(),
+            allocation_id: c.state.allocation_id.clone(),
         },
         None if throttle => Decided::Ignore(status::DECIDERS_THROTTLED),
         None => Decided::Ignore(status::DECIDERS_NO),

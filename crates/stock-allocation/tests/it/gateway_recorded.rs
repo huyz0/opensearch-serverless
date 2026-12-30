@@ -13,7 +13,7 @@ use oss_stock_allocation::{
 };
 use oss_stock_cluster_state::customs::registry;
 use oss_stock_cluster_state::{ClusterState, CustomRegistry, WireCtx};
-use oss_stock_wire::gateway::NodeGatewayStartedShardsBatch;
+use oss_stock_wire::gateway::{NodeGatewayStartedShardsBatch, NodeStoreFilesMetadataBatch};
 use oss_transport::stream::Input;
 use oss_transport::version::WireVersion;
 
@@ -164,6 +164,12 @@ fn replay(steps: &[Step]) -> Vec<String> {
                                 .unwrap();
                         (answer.node.id.clone(), FetchAnswer::Started(answer))
                     }
+                    "store" => {
+                        let answer =
+                            NodeStoreFilesMetadataBatch::read(&mut Input::new(&hex(&arg[1])))
+                                .unwrap();
+                        (answer.node.id.clone(), FetchAnswer::Store(answer))
+                    }
                     "failed" => (
                         arg[1].clone(),
                         FetchAnswer::Failed {
@@ -248,7 +254,7 @@ fn replay(steps: &[Step]) -> Vec<String> {
 #[test]
 fn every_recorded_gateway_step_matches_java() {
     let steps = steps();
-    assert!(steps.len() >= 49, "fixtures missing");
+    assert!(steps.len() >= 114, "fixtures missing");
     let failures = replay(&steps);
     assert!(
         failures.is_empty(),

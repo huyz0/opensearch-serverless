@@ -15,6 +15,8 @@
 mod batches;
 mod fetch;
 mod primary;
+mod recoveries;
+mod replica;
 mod run;
 
 use std::collections::{HashMap, HashSet};
@@ -95,6 +97,20 @@ pub fn retryable(cause: &RemoteException) -> bool {
         // OpenSearchRejectedExecutionException.
         Some(ExceptionKind::OpenSearch(83 | 118) | ExceptionKind::Jdk(18))
     )
+}
+
+/// What a gateway allocator decided for one copy (`AllocateUnassignedDecision`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Decided {
+    /// `NOT_TAKEN`: the balancer places it.
+    NotTaken,
+    /// `yes`: on this node, under this allocation id or a new one.
+    Yes {
+        node: String,
+        allocation_id: Option<String>,
+    },
+    /// `no` or `throttle`: ignored with this `AllocationStatus`.
+    Ignore(u8),
 }
 
 /// One shard of a batch (`ShardEntry`): its latest routing and data path.

@@ -151,6 +151,27 @@ fn one_shard_at_a_time_is_refused_and_settings_read_as_javas() {
     let fresh = crate::balancer::before("new_index_r0");
     let placed = once(&fresh, &[(mode, "false")], 1 << 20).unwrap();
     assert!(placed.state.is_some() && placed.fetches.is_empty());
+    // A replica recovering after its node left would be checked for a
+    // better match one shard at a time: refused. One of a new index is not.
+    let left = crate::balancer::before("after_node_left_r0");
+    let delays = DelayClock::new();
+    let mut cache = GatewayCache::new(1, Box::new(SequenceIds::new("b-")));
+    let mut host = Host {
+        delays: &delays,
+        clock: &CLOCK,
+        ids: &mut SequenceIds::new("new-"),
+        random: &mut Lcg::new(42),
+        gateway: &mut cache,
+    };
+    let recovering = AllocationService::without_gateway(Settings::default())
+        .reroute(&left, &mut host)
+        .unwrap()
+        .state
+        .unwrap();
+    let err = once(&recovering, &[(mode, "false")], 1 << 20).unwrap_err();
+    assert!(matches!(err, AllocationError::Unsupported { .. }), "{err}");
+    let created = placed.state.unwrap();
+    assert!(once(&created, &[(mode, "false")], 1 << 20).is_ok());
     let bad = once(&state, &[(mode, "yes")], 1 << 20).unwrap_err();
     assert!(bad.to_string().contains("only [true] or [false]"), "{bad}");
     // A node before 2.14 turns batch mode off in Java.

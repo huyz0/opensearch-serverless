@@ -6,10 +6,8 @@
 //! `innerAllocateUnassignedBatch` with `BatchRunnableExecutor`'s shuffle,
 //! `fetchDataAndCleanIneligibleShards`, `applyStartedShards`,
 //! `applyFailedShards`) with `PrimaryShardBatchAllocator.allocateUnassignedBatch`,
-//! `ReplicaShardBatchAllocator.allocateUnassignedBatch`'s decisions made
-//! without data, and `BaseGatewayShardAllocator.executeDecision`. A
-//! replica the deciders let go somewhere needs the store fetch, which is
-//! not ported yet: such a round is refused.
+//! `ReplicaShardBatchAllocator.allocateUnassignedBatch` and
+//! `BaseGatewayShardAllocator.executeDecision`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -18,17 +16,18 @@ use oss_stock_cluster_state::routing::recovery::RecoverySource;
 use oss_stock_wire::shard::{Index as WireIndex, ShardId as WireShardId};
 use oss_transport::version::WireVersion;
 
+use super::Decided;
 use super::fetch::Fetched;
-use super::primary::{self, Decided};
+use super::primary;
 use super::{Fetch, FetchKind, GatewayCache};
+use super::{recoveries, replica};
 use crate::allocation::RoutingAllocation;
 use crate::balancer::Tools;
 use crate::copy::{Copy, ShardId, UNAVAILABLE_SIZE};
 use crate::deciders::Deciders;
-use crate::decision::Kind;
 use crate::error::AllocationError;
 use crate::random::shuffle;
-use crate::unassigned::{reason, status};
+use crate::unassigned::status;
 
 /// `cluster.allocator.existing_shards_allocator.batch_enabled`.
 const BATCH_MODE: &str = "cluster.allocator.existing_shards_allocator.batch_enabled";
@@ -41,18 +40,23 @@ const BATCH_MIN_VERSION: u32 = 2_140_099;
 /// # Errors
 ///
 /// [`AllocationError::Unsupported`] when batch mode is off, for a primary
-/// restored from a snapshot, or for a replica that needs its store fetch.
+/// restored from a snapshot or from the remote store, or for a search
+/// replica with no active primary.
 pub(crate) fn allocate_existing(
     round: &mut RoutingAllocation<'_>,
     deciders: &Deciders,
     tools: &mut Tools<'_>,
     gateway: &mut GatewayCache,
+    millis: i64,
 ) -> Result<(), AllocationError> {
     if !batch_mode(round)? {
         return refuse_single_shard_mode(round);
     }
     gateway.ensure_primary_recency(round);
     for primary in [true, false] {
+        if !primary {
+            recoveries::process_existing(round, deciders, tools, gateway, millis)?;
+        }
         let mut ids = gateway.create_and_update(round, primary)?;
         shuffle(&mut ids, tools.random);
         for id in ids {
@@ -104,14 +108,20 @@ fn batch_mode(round: &RoutingAllocation<'_>) -> Result<bool, AllocationError> {
 
 /// One shard at a time (`GatewayAllocator`) is not ported: a round in
 /// that mode is refused when some unassigned copy is one it would take,
-/// and otherwise leaves every copy to the balancer, as it would.
+/// or when its `processExistingRecoveries` would look at an initialising
+/// replica; otherwise it leaves every copy to the balancer, as it would.
 fn refuse_single_shard_mode(round: &RoutingAllocation<'_>) -> Result<(), AllocationError> {
-    let taken = round.routing_nodes().unassigned().iter().any(|c| {
-        primary::responsible(c)
-            || (!c.primary()
-                && c.unassigned_info()
-                    .is_some_and(|i| i.reason != reason::INDEX_CREATED))
-    });
+    let nodes = round.routing_nodes();
+    let recovering = nodes.counts().1 > 0
+        && nodes
+            .table_copies()
+            .into_iter()
+            .any(|c| !replica::skips_recovery(c));
+    let taken = recovering
+        || nodes
+            .unassigned()
+            .iter()
+            .any(|c| primary::responsible(c) || replica::responsible(c));
     if taken {
         Err(AllocationError::unsupported(
             "gateway allocation",
@@ -122,7 +132,9 @@ fn refuse_single_shard_mode(round: &RoutingAllocation<'_>) -> Result<(), Allocat
     }
 }
 
-fn data_nodes<'s>(round: &RoutingAllocation<'s>) -> Vec<&'s oss_transport::node::DiscoveryNode> {
+pub(super) fn data_nodes<'s>(
+    round: &RoutingAllocation<'s>,
+) -> Vec<&'s oss_transport::node::DiscoveryNode> {
     round
         .state()
         .nodes
@@ -217,8 +229,10 @@ fn refuse_auto_restore(
     Ok(())
 }
 
-/// `ReplicaShardBatchAllocator.allocateUnassignedBatch` for the replicas
-/// it decides without data; one it would fetch for is refused.
+/// `ReplicaShardBatchAllocator.allocateUnassignedBatch`: the replicas
+/// decided without data leave the batch, the rest are fetched, then each
+/// unassigned replica of a batched shard is decided, again unless it is
+/// the very copy decided before.
 fn replica_batch(
     round: &mut RoutingAllocation<'_>,
     deciders: &Deciders,
@@ -229,17 +243,17 @@ fn replica_batch(
     let Some(batch) = gateway.store.by_id.get(id) else {
         return Ok(());
     };
+    // ALLOC: one copy, one id and at most one decision per batched shard.
     let copies: Vec<Copy> = batch.shards.values().map(|s| s.copy.clone()).collect();
-    let batched: HashMap<ShardId, Copy> = copies
-        .iter()
-        .map(|c| (c.shard.clone(), c.clone()))
-        .collect();
-    let mut decided: HashMap<ShardId, Decided> = HashMap::new();
+    let batched: HashSet<ShardId> = copies.iter().map(|c| c.shard.clone()).collect();
+    let mut decided: HashMap<ShardId, (Copy, Decided)> = HashMap::new();
     for copy in &copies {
-        decided.insert(copy.shard.clone(), without_data(copy, round, deciders)?);
+        if let Some(d) = replica::without_data(copy, round, deciders)? {
+            decided.insert(copy.shard.clone(), (copy.clone(), d));
+        }
     }
     let ineligible: Vec<ShardId> = decided.keys().cloned().collect();
-    fetch(
+    let data = fetch(
         round,
         gateway,
         FetchKind::Store,
@@ -248,57 +262,19 @@ fn replica_batch(
         copies.len(),
     )?;
     walk(round, tools, |round, copy| {
-        let Some(batched) = batched.get(&copy.shard).filter(|_| !copy.primary()) else {
+        if copy.primary() || !batched.contains(&copy.shard) {
             return Ok(None);
-        };
-        let same = batched == copy;
+        }
         match decided.get(&copy.shard) {
-            Some(d) if same => Ok(Some(d.clone())),
-            _ => without_data(copy, round, deciders).map(Some),
+            Some((before, d)) if before == copy => Ok(Some(d.clone())),
+            _ => replica::decide(copy, round, deciders, data.as_deref()).map(Some),
         }
     })
 }
 
-/// `getUnassignedShardAllocationDecision` without data.
-fn without_data(
-    copy: &Copy,
-    round: &RoutingAllocation<'_>,
-    deciders: &Deciders,
-) -> Result<Decided, AllocationError> {
-    let responsible = !copy.primary()
-        && copy.unassigned()
-        && copy
-            .unassigned_info()
-            .is_some_and(|i| i.reason != reason::INDEX_CREATED);
-    if !responsible {
-        return Ok(Decided::NotTaken);
-    }
-    let mut made = Kind::No;
-    for node in data_nodes(round) {
-        let Some(routing) = round.routing_nodes().node(&node.id) else {
-            continue;
-        };
-        match deciders.can_allocate_on(copy, routing, round)?.kind() {
-            Kind::Yes => {
-                return Err(AllocationError::unsupported(
-                    "gateway allocation",
-                    format!("replica of {} needs the store fetch", copy.shard),
-                ));
-            }
-            Kind::Throttle => made = Kind::Throttle,
-            Kind::No => {}
-        }
-    }
-    Ok(Decided::Ignore(if made == Kind::Throttle {
-        status::DECIDERS_THROTTLED
-    } else {
-        status::DECIDERS_NO
-    }))
-}
-
 /// `fetchDataAndCleanIneligibleShards`: the ineligible shards leave the
 /// batch; what is left is fetched. `None` while any node is asked.
-fn fetch(
+pub(super) fn fetch(
     round: &mut RoutingAllocation<'_>,
     gateway: &mut GatewayCache,
     kind: FetchKind,
@@ -395,7 +371,7 @@ fn walk(
                 round.routing_nodes_mut().initialize_shard(
                     &taken,
                     &node,
-                    Some(&allocation_id),
+                    allocation_id.as_deref(),
                     UNAVAILABLE_SIZE,
                     tools.changes,
                     tools.ids,

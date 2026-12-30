@@ -113,7 +113,13 @@ impl AllocationService {
                 random: host.random,
             };
             if !self.no_gateway {
-                gateway::allocate_existing(round, &deciders, &mut tools, host.gateway)?;
+                gateway::allocate_existing(
+                    round,
+                    &deciders,
+                    &mut tools,
+                    host.gateway,
+                    host.clock.millis,
+                )?;
             }
             balancer::allocate(round, &deciders, &mut tools)?;
         }
