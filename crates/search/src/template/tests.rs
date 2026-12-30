@@ -264,3 +264,102 @@ fn params_nested_too_deep_are_refused() {
     let e = request(&deep).expect_err("refused");
     assert!(e.contains("is not supported by this node yet"), "{e}");
 }
+
+/// mustache.java's `ExtendCode.init` names the class of the first code an
+/// extend section may not hold.
+#[test]
+fn an_extend_section_names_the_java_class_of_a_code_it_may_not_hold() {
+    let params = parse(r#"{"v":"a","s":[1]}"#);
+    for (template, class) in [
+        (
+            "{{<e}}{{v}}{{/e}}",
+            "com.github.mustachejava.codes.ValueCode",
+        ),
+        (
+            "{{<e}}{{{v}}}{{/e}}",
+            "com.github.mustachejava.codes.ValueCode",
+        ),
+        (
+            "{{<e}}{{#s}}{{/s}}{{/e}}",
+            "com.github.mustachejava.codes.IterableCode",
+        ),
+        (
+            "{{<e}}{{^s}}{{/s}}{{/e}}",
+            "com.github.mustachejava.codes.NotIterableCode",
+        ),
+        (
+            "{{<e}}{{#toJson}}s{{/toJson}}{{/e}}",
+            "org.opensearch.script.mustache.CustomMustacheFactory$ToJsonCode",
+        ),
+        (
+            "{{<e}}{{#join}}s{{/join}}{{/e}}",
+            "org.opensearch.script.mustache.CustomMustacheFactory$JoinerCode",
+        ),
+        (
+            "{{<e}}{{#join delimiter='-'}}s{{/join delimiter='-'}}{{/e}}",
+            "org.opensearch.script.mustache.CustomMustacheFactory$CustomJoinerCode",
+        ),
+        (
+            "{{<e}}{{#url}}s{{/url}}{{/e}}",
+            "org.opensearch.script.mustache.CustomMustacheFactory$UrlEncoderCode",
+        ),
+        (
+            "{{<e}}{{>p}}{{/e}}",
+            "com.github.mustachejava.codes.PartialCode",
+        ),
+        (
+            "{{<e}}{{<f}}{{/f}}{{/e}}",
+            "com.github.mustachejava.codes.ExtendCode",
+        ),
+    ] {
+        assert_eq!(
+            render(template, &params, 1 << 20),
+            // ALLOC: test data.
+            Err(TemplateError::Illegal(format!(
+                "Illegal code in extend section: {class}"
+            ))),
+            "{template}"
+        );
+    }
+    // Text and comments are allowed: the extended template is then missing.
+    assert_eq!(
+        render("{{<e}}x{{! c}}{{/e}}", &params, 1 << 20),
+        Err(TemplateError::Compile("Template e not found".into()))
+    );
+}
+
+/// A function's body is compiled again from its codes' text: every kind of
+/// code prints back as written, so a partial or extend inside it is still
+/// looked up, and a nested function still runs.
+#[test]
+fn a_function_body_prints_its_codes_back_and_compiles_them_again() {
+    let params = parse(r#"{"v":"a b","s":[1,2],"m":{"k":1}}"#);
+    let cases = [
+        ("{{#join}}{{#s}}x{{/s}}{{/join}}", Ok("xx")),
+        ("{{#join}}{{^s}}x{{/s}}{{/join}}", Ok("")),
+        ("{{#toJson}}{{v}}{{/toJson}}", Ok("")),
+        ("{{#toJson}}{{{v}}}{{/toJson}}", Ok("")),
+        ("{{#toJson}}{{&v}}{{/toJson}}", Ok("")),
+        ("{{#toJson}}{{! note}}{{/toJson}}", Ok("")),
+        ("{{#toJson}}{{#url}}v{{/url}}{{/toJson}}", Ok("a b")),
+        (
+            "{{#url}}{{#toJson}}m{{/toJson}}{{/url}}",
+            Ok("%7B%22k%22%3A1%7D"),
+        ),
+        (
+            "{{#toJson}}{{>part}}{{/toJson}}",
+            Err(TemplateError::Compile("Template part not found".into())),
+        ),
+        (
+            "{{#toJson}}{{<ext}}{{/ext}}{{/toJson}}",
+            Err(TemplateError::Compile("Template ext not found".into())),
+        ),
+    ];
+    for (template, want) in cases {
+        assert_eq!(
+            render(template, &params, 1 << 20),
+            want.map(str::to_owned),
+            "{template}"
+        );
+    }
+}

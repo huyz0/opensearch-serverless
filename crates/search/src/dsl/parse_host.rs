@@ -58,3 +58,42 @@ pub trait ParseHost {
         DslError::Failure(failure)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that only reserves: the defaults a host without document
+    /// reads keeps.
+    struct Plain;
+
+    impl ParseHost for Plain {
+        fn reserve(&mut self, _: usize) -> Result<(), DslError> {
+            Ok(())
+        }
+
+        fn release(&mut self, _: usize) {}
+    }
+
+    #[test]
+    fn a_host_that_reads_no_documents_refuses_lookups_and_answers_its_failure() {
+        let mut host = Plain;
+        host.reserve(1).unwrap();
+        host.release(1);
+        assert_eq!(
+            host.fetch_source("i", "1", Some("r")),
+            Err(DslError::unsupported("the [terms] lookup here"))
+        );
+        assert_eq!(
+            host.fetch_document("i", "1", None),
+            Err(DslError::unsupported(
+                "percolating an indexed document here"
+            ))
+        );
+        let failure = Failure::plain("x_exception", "why");
+        assert_eq!(
+            host.refuse(429, failure.clone()),
+            DslError::Failure(failure)
+        );
+    }
+}
