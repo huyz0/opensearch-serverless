@@ -261,6 +261,16 @@ fn an_item_naming_another_clusters_name_is_refused_alone() {
     // An empty name in a list is no name: it is not placed (its slot is b's).
     assert_eq!(responses[3]["hits"]["total"]["value"], 3, "{answer}");
 
+    // A reindex names both its indices in the body.
+    for body in [
+        r#"{"source":{"index":"globex_x"},"dest":{"index":"tenant-42_y"}}"#,
+        r#"{"source":{"index":"tenant-42_x"},"dest":{"index":"globex_y"}}"#,
+    ] {
+        let r = support::request(node.addr(), "POST", "/_reindex", Some(body.as_bytes()));
+        assert_eq!(r.status, 400, "{body}: {}", r.text());
+        assert!(r.text().contains(HELD_ELSEWHERE), "{}", r.text());
+    }
+
     // A GeoJSON upload names its index in the body.
     let r = support::request(
         node.addr(),

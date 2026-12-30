@@ -68,15 +68,18 @@ fn a_request_naming_another_clusters_names_is_served_by_that_cluster() {
     assert!(text.contains(r#""n":1"#), "{text}");
     let (status, text) = send(&b, "GET", "/globex_x/_count", None);
     assert!(text.contains(r#""count":1"#), "{status} {text}");
-    // a holds nothing of it.
-    let (status, _) = send(&a, "GET", "/_cat/indices/globex_x", None);
-    assert_ne!(status, 200);
+    // A root route naming it is served by b too.
+    let (status, text) = send(&a, "GET", "/_cat/indices/globex_x?h=index", None);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains("globex_x"), "{text}");
 
     // Its own names stay here.
     let (status, text) = send(&a, "PUT", "/tenant-42_x", Some("{}"));
     assert_eq!(status, 200, "{text}");
-    let (status, _) = send(&b, "GET", "/_cat/indices/tenant-42_x", None);
-    assert_ne!(status, 200);
+    // b serves it through a.
+    let (status, text) = send(&b, "GET", "/_cat/indices/tenant-42_x?h=index", None);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains("tenant-42_x"), "{text}");
 
     // Two clusters' names in one request are refused.
     let (status, text) = send(&a, "GET", "/globex_x,tenant-42_x/_search", None);
@@ -111,4 +114,18 @@ fn a_request_naming_another_clusters_names_is_served_by_that_cluster() {
         &[("x-serverless-hop", "b;1;16384/_")],
     );
     assert_eq!(r.status, 409, "{}", r.text());
+}
+
+// AC-15
+#[test]
+fn every_root_route_naming_indices_is_placed_by_them() {
+    let (node, _, _) = crate::assemble::assembled_with(&crate::assemble::config(), 256 << 20);
+    let routes = node.router().routes();
+    assert!(routes.len() > 100, "{}", routes.len());
+    let missing: Vec<&str> = routes
+        .iter()
+        .map(|(_, pattern)| *pattern)
+        .filter(|pattern| !oss_node::plugin_proxy::slot_route_classified(pattern))
+        .collect();
+    assert!(missing.is_empty(), "not placed and not listed: {missing:?}");
 }
