@@ -12,9 +12,9 @@ the data node differs: the index's shards (no replicas) are pinned by
 Java side and to the Rust member `rust-bench-1` on the Rust side. For the Rust
 side the bench starts RustFS and a Rust member as `bench.py` does, which runs
 the placement installer: its awareness attribute keeps stock shards off a
-Rust node until the node opts in with `serverless.node.stock_shards`, which
-announces that attribute. The member gets the opt-in once the node has that
-setting; before, the Rust side is skipped and says so. `--rust none` runs the
+Rust node unless it holds them (`serverless.node.stock_shards`), which
+announces that attribute. The bench sets it explicitly once the node has
+that setting; before, the Rust side is skipped and says so. `--rust none` runs the
 Java side alone.
 
 A round loads a fresh index on each side and runs the queries, the sides in

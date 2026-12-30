@@ -230,8 +230,77 @@ fn a_member_holding_stock_shards_keeps_them_under_its_local_copy_directory() {
         .err()
         .unwrap();
     assert!(small.contains("below"), "{small}");
+    // Unset, a copy directory and no storage mode is enough.
+    let unset = read(&[
+        "serverless.node.transport_addr=10.0.0.5:9300",
+        "discovery.seed_hosts=java-1",
+        "serverless.node.local_copy_dir=/data/rust-1",
+    ])
+    .unwrap();
+    assert!(unset.placement.holds_stock());
+    assert_eq!(
+        unset.stock_dir.as_deref(),
+        Some(std::path::Path::new("/data/rust-1/stock"))
+    );
     let refused = read(&[&base[..], &["serverless.node.stock_storage=ebs"]].concat())
         .err()
         .unwrap();
     assert!(refused.contains("not served together"), "{refused}");
+}
+
+#[test]
+fn a_member_off_by_its_settings_with_stock_copies_left_does_not_start() {
+    let root = oss_testkit::TempDir::new("stock-config-copies-left");
+    let dir = root.path().to_str().unwrap().to_owned();
+    let base = [
+        "serverless.node.transport_addr=10.0.0.5:9300".to_owned(),
+        "discovery.seed_hosts=java-1".to_owned(),
+        format!("serverless.node.local_copy_dir={dir}"),
+    ];
+    let with = |more: &[&str]| -> Vec<String> {
+        base.iter()
+            .cloned()
+            .chain(more.iter().map(|m| (*m).to_owned()))
+            .collect()
+    };
+    let start = |args: &[String]| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        read(&args)
+    };
+    let off = with(&["serverless.node.stock_shards=false"]);
+    let stock = root.path().join("stock");
+    // Nothing held: no directory, an empty one, empty index directories.
+    assert!(!start(&off).unwrap().placement.holds_stock());
+    std::fs::create_dir_all(stock.join("uuid/0")).unwrap();
+    assert!(!start(&off).unwrap().placement.holds_stock());
+    // A copy left: refused, set false or serving ebs.
+    std::fs::create_dir_all(stock.join("uuid/0/index")).unwrap();
+    let refused = start(&off).err().unwrap();
+    assert!(
+        refused.contains("holds stock copies") && refused.contains("set it true"),
+        "{refused}"
+    );
+    let ebs = start(&with(&["serverless.node.stock_storage=ebs"]))
+        .err()
+        .unwrap();
+    assert!(
+        ebs.contains("holds stock copies") && !ebs.contains("set it true"),
+        "{ebs}"
+    );
+    assert!(start(&base).unwrap().placement.holds_stock());
+    // A directory that does not read refuses too.
+    std::fs::remove_dir_all(&stock).unwrap();
+    std::fs::write(&stock, b"not a directory").unwrap();
+    let unreadable = start(&off).err().unwrap();
+    assert!(unreadable.contains("does not read"), "{unreadable}");
+}
+
+#[test]
+fn a_member_with_no_copy_directory_holds_no_stock_shards_unless_set() {
+    let none = read(&[
+        "serverless.node.transport_addr=10.0.0.5:9300",
+        "discovery.seed_hosts=java-1",
+    ])
+    .unwrap();
+    assert!(!none.placement.holds_stock() && none.stock_dir.is_none());
 }

@@ -314,9 +314,10 @@ fn a_member_holding_stock_shards_announces_the_sentinel_and_the_data_role() {
 #[test]
 fn stock_shards_is_true_or_false() {
     use super::parse_stock_shards;
-    assert_eq!(parse_stock_shards(None), Ok(false));
-    assert_eq!(parse_stock_shards(Some("false")), Ok(false));
-    assert_eq!(parse_stock_shards(Some(" true ")), Ok(true));
+    assert_eq!(parse_stock_shards(None), Ok(None));
+    assert_eq!(parse_stock_shards(Some("")), Ok(None));
+    assert_eq!(parse_stock_shards(Some("false")), Ok(Some(false)));
+    assert_eq!(parse_stock_shards(Some(" true ")), Ok(Some(true)));
     assert!(
         parse_stock_shards(Some("yes"))
             .unwrap_err()
@@ -334,4 +335,23 @@ fn a_member_holding_stock_shards_joins_a_cluster_that_rebalances() {
         string("all"),
     );
     assert_eq!(on.check_join(&state), Ok(()));
+}
+
+#[test]
+fn stock_shards_unset_is_on_where_a_member_names_a_copy_directory_and_serves_no_mode() {
+    use super::resolve_stock_shards as resolve;
+    for (set, mode, dir, on) in [
+        (None, false, true, true),
+        (None, false, false, false),
+        (None, true, true, false),
+        (None, true, false, false),
+        (Some(true), true, false, true),
+        (Some(true), false, false, true),
+        (Some(false), false, true, false),
+        (Some(false), true, true, false),
+    ] {
+        let (got, why) = resolve(set, mode, dir);
+        assert_eq!(got, on, "{set:?} {mode} {dir}: {why}");
+        assert!(!why.is_empty());
+    }
 }
