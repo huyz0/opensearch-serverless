@@ -12,7 +12,9 @@
 //! each node, the commit on a publish quorum, the end once every node
 //! applied it or dropped out.
 //!
-//! Not built yet: writing the published bytes, joins, the followers checker,
+//! [`Bodies`] writes what a round sends, each form once.
+//!
+//! Not built yet: joins, the followers checker,
 //! the lag detector, the reconfigurator, cluster bootstrap.
 
 pub mod publication;
@@ -20,7 +22,7 @@ pub mod service;
 pub mod tasks;
 
 pub use publication::{
-    Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
+    Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
 };
 pub use service::{
     BatchResult, ManagerService, NextState, Outcome, Published, Step, TaskExecutors, TaskFailure,

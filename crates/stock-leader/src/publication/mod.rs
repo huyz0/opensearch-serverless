@@ -17,9 +17,11 @@
 //! state and no global block disables state persistence, else the whole
 //! state; a diff the node refuses as incompatible is sent again whole.
 
+mod bodies;
 mod effects;
 mod target;
 
+pub use bodies::Bodies;
 pub use effects::{Coordination, Effect, Finished, Form, SendFailure};
 pub use target::TargetState;
 

@@ -3,6 +3,8 @@
 // ARITH: test versions, times and counters stay far below their types' bounds.
 #![allow(clippy::arithmetic_side_effects)]
 
+/// What a round sends: each form written once.
+mod bodies;
 /// A publication round: forms, commit, completion, failures.
 mod publication;
 /// Nodes, a fake coordination state and helpers for publication rounds.

@@ -20,3 +20,7 @@ Slice 2, 2026-12-29, on the branch of its PR. `cargo test -p oss-stock-leader`: 
 - AC-11: `a_time_out_before_the_commit_fails_every_node_still_in_the_round`, `a_time_out_after_the_commit_ends_the_round_and_it_finishes_when_the_local_node_applies`, `a_local_node_that_fails_to_apply_fails_the_round`, `a_vote_after_a_failed_round_is_dropped`, `the_local_node_must_be_in_the_published_state`, `target_states_carry_the_java_names` in crates/stock-leader/tests/it/publication.rs.
 
 A code review (subagent) found one blocking issue, fixed: a vote in an acceptance that came after the round finished was lost (now `Effect::Join` at once, as `onJoin` after `receivedJoinsProcessed`); and two minor ones, fixed: votes are handed back only on success, and the applied nodes are read after the host applies (`completed_nodes`) rather than snapshotted at the end.
+
+Bodies, 2026-12-30, on the branch of its PR. `cargo test -p oss-stock-leader`: 32 passed. `cargo llvm-cov`: publication/bodies.rs 100% of lines. `cargo mutants` on src/publication/bodies.rs: 6 mutants, all unviable (none missed).
+
+- AC-12: `the_whole_state_is_written_once_and_reads_back`, `the_diff_is_written_once_and_makes_the_state_of_the_previous_one`, `a_body_past_the_limit_is_refused` in crates/stock-leader/tests/it/bodies.rs.
