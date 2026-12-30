@@ -7,16 +7,16 @@
 #   --dry-run        print the requests, change nothing
 #   --bypass-admins  repository admins may still merge around the queue
 #   --remove         delete the ruleset again (settings are left as they are)
-# Env: REPO (default zeroio/opensearch-serverless), GROUP (default 3),
-#      WAIT_MINUTES (default 5), TIMEOUT_MINUTES (default 60).
+# Env: REPO (default zeroio/opensearch-serverless), GROUP (default 8),
+#      WAIT_MINUTES (default 10), TIMEOUT_MINUTES (default 120).
 set -euo pipefail
 # Print gh output inline instead of opening it in a pager.
 export GH_PAGER=cat PAGER=cat
 
 REPO="${REPO:-zeroio/opensearch-serverless}"
-GROUP="${GROUP:-3}"
-WAIT_MINUTES="${WAIT_MINUTES:-5}"
-TIMEOUT_MINUTES="${TIMEOUT_MINUTES:-60}"
+GROUP="${GROUP:-8}"
+WAIT_MINUTES="${WAIT_MINUTES:-10}"
+TIMEOUT_MINUTES="${TIMEOUT_MINUTES:-120}"
 NAME="main: ci + merge queue"
 DRY=0 BYPASS=0 REMOVE=0
 for a in "$@"; do
