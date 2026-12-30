@@ -102,6 +102,14 @@ fn until(secs: u64, mut what: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// The node's `repair` stats, as JSON text.
+fn repair_stats(addr: std::net::SocketAddr) -> String {
+    let stats = support::request(addr, "GET", "/_nodes/_local/stats/serverless_copies", None);
+    let text = stats.text();
+    text.find(r#""repair":{"#)
+        .map_or_else(|| text.to_string(), |at| text[at..].to_string())
+}
+
 fn grace(addr: std::net::SocketAddr, value: &str) {
     let body = format!(
         r#"{{"persistent":{{"cluster.routing.allocation.unassigned.node_left.delayed_timeout":"{value}"}}}}"#
@@ -134,11 +142,12 @@ fn a_lost_holders_record_is_cleared_after_the_grace_and_a_restarted_one_keeps_it
         pending(&root),
         support::request(addr, "GET", "/_nodes/_local/stats/serverless_copies", None).text()
     );
-    let stats = support::request(addr, "GET", "/_nodes/_local/stats/serverless_copies", None);
+    // The register changes inside a repair round; its stats are published
+    // when the round ends.
     assert!(
-        stats.text().contains(r#""repair":{"#) && stats.text().contains(r#""cleared":1"#),
+        until(10, || repair_stats(addr).contains(r#""cleared":1"#)),
         "{}",
-        stats.text()
+        repair_stats(addr)
     );
 
     // A long grace: the restart below comes within it.
@@ -170,11 +179,11 @@ fn a_lost_holders_record_is_cleared_after_the_grace_and_a_restarted_one_keeps_it
         after,
         "the restarted process keeps its record"
     );
-    let stats = support::request(addr, "GET", "/_nodes/_local/stats/serverless_copies", None);
     assert!(
-        stats.text().contains(r#""cleared":1,"revived":1"#),
+        until(10, || repair_stats(addr)
+            .contains(r#""cleared":1,"revived":1"#)),
         "ended as a revival, not a clear: {}",
-        stats.text()
+        repair_stats(addr)
     );
     drop((first, restarted));
 }
