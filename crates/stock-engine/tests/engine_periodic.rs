@@ -43,7 +43,11 @@ fn the_safe_commit_moves_once_the_global_checkpoint_covers_a_commit() {
     let mut s = create(&dir, Arc::new(MemDisk::new()));
     write(&mut s, 0, 3);
     s.flush(false).expect("flushes");
-    assert_eq!(s.safe_commit_local_checkpoint(), -1, "no checkpoint covers it");
+    assert_eq!(
+        s.safe_commit_local_checkpoint(),
+        -1,
+        "no checkpoint covers it"
+    );
     s.set_global_checkpoint(2);
     s.sync().expect("syncs");
     s.flush(true).expect("flushes");
