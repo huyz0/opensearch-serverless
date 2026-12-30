@@ -138,7 +138,7 @@ impl Shard<'_> {
                 });
             }
             self.enter_partition(Some(source), false)?;
-            self.write_block(key, false, false, docs, vectors)?;
+            self.write_block(key, false, docs, vectors)?;
         }
         self.last_write_millis = (self.clock)();
         Ok(())
