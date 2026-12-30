@@ -45,7 +45,7 @@ impl Decider for Filter {
             let initial = NodeFilters::from_settings(
                 &index.settings,
                 "index.routing.allocation.initial_recovery.",
-                Op::And,
+                Op::Or,
             );
             if let Some(initial) = initial.filter(|f| !f.matches(found)) {
                 return Ok(round.decision(Kind::No, NAME, || {

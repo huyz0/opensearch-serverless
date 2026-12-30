@@ -73,15 +73,19 @@ fn int_setting(settings: &Settings, key: &str) -> i32 {
     settings.get(key).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
+/// The attribute's value on a node of the round. Java's `equals` on a
+/// copy's node without the attribute throws; here it simply does not count.
 fn attribute_of<'n>(
     round: &'n RoutingAllocation<'_>,
     node: &str,
     attribute: &str,
 ) -> Option<&'n str> {
-    round
-        .routing_nodes()
-        .node(node)?
-        .node
+    attribute_on(round.routing_nodes().node(node)?, attribute)
+}
+
+/// The attribute's value on the routing node's own node (Java's `node.node()`).
+fn attribute_on<'n>(node: &'n RoutingNode, attribute: &str) -> Option<&'n str> {
+    node.node
         .as_ref()?
         .attributes
         .iter()
@@ -113,7 +117,7 @@ fn under_capacity(
         int_setting(&index.settings, NUMBER_OF_REPLICAS).saturating_add(1)
     };
     for attribute in &attributes {
-        let Some(value) = attribute_of(round, &node.id, attribute) else {
+        let Some(value) = attribute_on(node, attribute) else {
             return Ok(round.decision(Kind::No, NAME, || {
                 format!(
                     "node does not contain the awareness attribute [{attribute}]; required attributes cluster setting [{ATTRIBUTES}={}]",

@@ -3,7 +3,7 @@
 //! with and without debugging, is the same here.
 
 use oss_stock_allocation::{
-    Copy, DebugMode, Deciders, DelayClock, RoutingAllocation, RoutingNodes, ShardId,
+    Copy, DebugMode, Deciders, Decision, DelayClock, RoutingAllocation, RoutingNodes, ShardId,
 };
 use oss_stock_cluster_state::customs::registry;
 use oss_stock_cluster_state::wire::settings::Settings;
@@ -118,7 +118,15 @@ fn every_recorded_decision_is_javas() {
                     )
                 })
                 .collect();
-            if off.kind().name() != ask.off || on.kind().name() != ask.on || parts != ask.parts {
+            // Without debugging the first bare NO ends the composite, and
+            // every other answer is the list of what the deciders said.
+            let stopped = (off == Decision::NO) == (off.kind().name() == "NO")
+                && ((off == Decision::NO) || matches!(off, Decision::Multi(_)));
+            if !stopped
+                || off.kind().name() != ask.off
+                || on.kind().name() != ask.on
+                || parts != ask.parts
+            {
                 failures.push(format!(
                     "{name}: {} {}[{}] #{} on {}\n ours {} {} {parts:#?}\n java {} {} {:#?}",
                     ask.op,

@@ -71,6 +71,13 @@ public final class DeciderRecordings {
         return new ShardRouting(new ShardId(i.index, shard), null, null, primary, false, ShardRoutingState.UNASSIGNED, rs, ui, null, -1);
     }
 
+    static ShardRouting shrunkCopy(AllocationRecordings.Idx i, int shard) {
+        UnassignedInfo ui = new UnassignedInfo(UnassignedInfo.Reason.INDEX_CREATED, null, null, 0,
+            0, 1_700_000_000_000L, false, UnassignedInfo.AllocationStatus.NO_ATTEMPT, Set.of());
+        return new ShardRouting(new ShardId(i.index, shard), null, null, true, false, ShardRoutingState.UNASSIGNED,
+            RecoverySource.LocalShardsRecoverySource.INSTANCE, ui, null, -1);
+    }
+
     static ClusterState state(Settings cluster, List<DiscoveryNode> nodes, AllocationRecordings.Idx... indices) throws Exception {
         Metadata.Builder md = Metadata.builder().persistentSettings(cluster);
         RoutingTable.Builder rt = RoutingTable.builder();
@@ -242,6 +249,10 @@ public final class DeciderRecordings {
         failing.c(1, null, false, 'U', null);
         failing.sync(0, "p0").sync(1, "p1");
         record("max_retry", state(Settings.EMPTY, zoned, failing));
+        AllocationRecordings.Idx shrunk = new AllocationRecordings.Idx("i", 1, 0)
+            .set("index.routing.allocation.initial_recovery._id", "n1,n4");
+        shrunk.copies.add(shrunkCopy(shrunk, 0));
+        record("shrink_initial_recovery", state(Settings.EMPTY, zoned, shrunk));
     }
 
     public static void main(String[] args) throws Exception {

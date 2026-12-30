@@ -63,8 +63,8 @@ impl Deciders {
         Self { deciders }
     }
 
-    /// The deciders ported so far, in `ClusterModule`'s order, built from
-    /// `settings` (the cluster settings a round reads).
+    /// The deciders ported so far, in `ClusterModule`'s order; each reads
+    /// its settings from the round.
     pub fn stock() -> Self {
         Self::new(vec![
             Box::new(max_retry::MaxRetry),

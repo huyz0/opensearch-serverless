@@ -15,4 +15,5 @@ The routing core of `AllocationService`: `RoutingNodes` (each node's copies, eac
 - No reroute yet: a failed-shard round ends with the delay markers, as Java's does with allocators that place nothing; dead nodes are disassociated without the reroute that follows in Java.
 - Refused: a round while the cluster migrates to a remote store, and a state carrying a restore in progress (`RestoreInProgressUpdater` is not ported). Shard splits are not modelled.
 - Java shuffles unassigned copies each round; here they keep their order.
+- Deciders rebuild node filters and re-read settings on every question; the allocators will want them memoised per round. An awareness count skips a copy whose node lacks the attribute, where Java throws.
 - The filter decider's rule for replicas during a remote-store migration is left out (such rounds are refused); an unassigned info's failure prints without Java's nested detail.
