@@ -180,7 +180,8 @@ fn a_lost_holders_record_is_cleared_after_the_grace_and_a_restarted_one_keeps_it
         "the restarted process keeps its record"
     );
     assert!(
-        until(10, || repair_stats(addr).contains(r#""cleared":1,"revived":1"#)),
+        until(10, || repair_stats(addr)
+            .contains(r#""cleared":1,"revived":1"#)),
         "ended as a revival, not a clear: {}",
         repair_stats(addr)
     );
