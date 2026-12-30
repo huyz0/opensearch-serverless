@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::sync::Arc;
 
 use oss_meta::{FollowCopy, Seen};
+use oss_types::settings::Snapshot;
 
 use crate::writer::migrate::follow::Follow;
 
@@ -29,20 +30,31 @@ pub(super) struct Shard {
     pub(super) due: u64,
     /// A copy of it runs: it is not polled meanwhile.
     pub(super) copying: bool,
+    /// The kind of the failure that may pass its last step met.
+    pub(super) reason: Option<&'static str>,
 }
 
 /// One follow a node serves.
 pub(super) struct Held {
     pub(super) follow: Arc<Follow>,
-    /// The copy of its leader into it, once its remote is resolved.
-    pub(super) copy: Option<Arc<FollowCopy>>,
+    /// The copy of its leader into it, with the settings snapshot its
+    /// remote was resolved from: built again once the snapshot changes.
+    pub(super) copy: Option<(Arc<Snapshot>, Arc<FollowCopy>)>,
     /// The record's generation as last read or written.
     pub(super) generation: u64,
     /// The registry bucket its entry is in.
     pub(super) bucket: u32,
     pub(super) shards: Vec<Shard>,
-    /// The kind of the last passing failure written into its record.
-    pub(super) reason: Option<&'static str>,
+    /// The reason its record holds, as last read or written.
+    pub(super) written: Option<String>,
+}
+
+impl Held {
+    /// The reason its record should hold: the kind of the first shard's
+    /// failure that may pass, or none when every shard's last step passed.
+    pub(super) fn reason(&self) -> Option<&'static str> {
+        self.shards.iter().find_map(|s| s.reason)
+    }
 }
 
 /// What a step of a shard came to, for its schedule.
@@ -105,6 +117,8 @@ impl Table {
         });
         if same {
             if let Some(held) = self.follows.get_mut(&follow.follower) {
+                // ALLOC: one reason a record read that holds one.
+                held.written = follow.reason.clone();
                 held.follow = follow;
                 held.generation = generation;
                 held.bucket = bucket;
@@ -137,12 +151,13 @@ impl Table {
         self.follows.insert(
             name,
             Held {
+                // ALLOC: one reason a held record that holds one.
+                written: follow.reason.clone(),
                 follow,
                 copy: None,
                 generation,
                 bucket,
                 shards,
-                reason: None,
             },
         );
     }

@@ -1878,3 +1878,4 @@ src/replication_route/stream/mod.rs	new		the replication stream worker: its thre
 src/replication_route/stream/registry.rs	new		which registry buckets a node serves, their reads and the follow nudges
 src/replication_route/stream/settle.rs	new		what a follow step's outcome does to the schedule, the copies and the record
 src/replication_route/stream/step.rs	new		one poll or copy step of a followed shard
+src/replication_route/stream/settle_tests.rs	new		tests of settle.rs

@@ -86,11 +86,6 @@ impl ReplicationService {
             false
         };
         let mut seen = job.seen;
-        let reads: u64 = if seen.leader.is_some() && seen.follower.is_some() {
-            1
-        } else {
-            2
-        };
         let step = job.copy.follow_shard_seen(
             (
                 (&job.follow.leader_index, &job.follow.leader_uuid, job.shard),
@@ -105,6 +100,17 @@ impl ReplicationService {
             &mut seen,
             false,
         );
+        // A step whose leader commit is the one remembered, or that found
+        // none, read only that; any other read the follower's manifest too.
+        let reads: u64 = match step {
+            Ok(Followed::NoCommit) => 1,
+            Ok(Followed::Unchanged { .. })
+                if job.seen.follower.is_some() && job.seen.leader == seen.leader =>
+            {
+                1
+            }
+            _ => 2,
+        };
         let outcome = match step {
             Ok(Followed::NoCommit | Followed::Unchanged { .. }) => Outcome::Came(Came::Idle),
             Ok(Followed::Landed { .. }) => Outcome::Came(Came::Landed),
@@ -148,11 +154,19 @@ impl ReplicationService {
         let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
         let mut manifest = vec![0u8; MANIFEST_BYTES];
         let unread = Cell::new(false);
-        let ask = || match self.still_following(record) {
-            Ok(following) => following,
-            Err(_) => {
-                unread.set(true);
-                false
+        // A node whose own lease lapsed lands nothing, and steps again later.
+        let lapsed = Cell::new(false);
+        let ask = || {
+            if !self.role.lease_standing() {
+                lapsed.set(true);
+                return false;
+            }
+            match self.still_following(record) {
+                Ok(following) => following,
+                Err(_) => {
+                    unread.set(true);
+                    false
+                }
             }
         };
         let checked = Cell::new(Instant::now());
@@ -189,6 +203,7 @@ impl ReplicationService {
             }
             Ok(Followed::NoFollower) => self.no_follower(record, &mut manifest),
             Ok(_) => Outcome::Came(Came::Idle),
+            Err(RestoreError::Cancelled) if lapsed.get() => Outcome::Came(Came::Idle),
             Err(RestoreError::Cancelled) if unread.get() => Outcome::Passing(kind::RECORD),
             Err(e) => failed(e),
         };

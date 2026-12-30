@@ -10,7 +10,7 @@
 //! backstop for a lost nudge. A bucket with none is read only when the
 //! members change.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::super::ReplicationService;
@@ -19,6 +19,10 @@ use super::settle::{drop_same, same_follow};
 use super::{BUCKET_RETRY_MILLIS, Tuning};
 use crate::writer::migrate::bucket::{self, Kind};
 use crate::writer::migrate::follow::{self, Follow, State};
+
+/// How long a registry entry may name no record before it is taken for a
+/// start that stopped between its two writes, and removed.
+const ORPHAN_GRACE_MILLIS: u64 = 10 * 60 * 1000;
 
 /// Why a follow past a node's cap is not served, as its record says.
 const PAST_CAP: &str = "not served: its bucket's node serves serverless.replication.max_followed_shards shards, or has no memory for more";
@@ -80,7 +84,8 @@ impl ReplicationService {
             Ok(None) => return,
             Err(e) => {
                 oss_obs::warn!("replication buckets not read", reason = e.as_str());
-                self.stream.lock().members = true;
+                let at = crate::clock::now_millis().saturating_add(BUCKET_RETRY_MILLIS);
+                self.stream.lock().own_at = Some(at);
                 return;
             }
         };
@@ -92,7 +97,9 @@ impl ReplicationService {
             })
             .collect();
         let (lost, gained) = {
-            let inner = self.stream.lock();
+            let mut inner = self.stream.lock();
+            // A bucket whose read failed is read again only while served here.
+            inner.retry.retain(|b| owned.contains(b));
             // ALLOC: as above.
             let lost: Vec<u32> = inner
                 .served
@@ -117,13 +124,17 @@ impl ReplicationService {
     }
 
     /// The registry's bucket count, `None` before any follow registered it.
+    /// Once it is first found, the members are judged again: a node that
+    /// judged them before any follow serves no bucket yet.
     fn registry_count(&self) -> Result<Option<u32>, String> {
         if let Some(count) = self.stream.lock().count {
             return Ok(Some(count));
         }
         let count = bucket::count_if_set(&*self.store, &bucket::replications(&self.base))?;
         if let Some(count) = count {
-            self.stream.lock().count = Some(count);
+            let mut inner = self.stream.lock();
+            inner.count = Some(count);
+            inner.members = true;
         }
         Ok(count)
     }
@@ -132,6 +143,7 @@ impl ReplicationService {
     fn forget(&self, b: u32) {
         let mut inner = self.stream.lock();
         inner.served.remove(&b);
+        inner.retry.remove(&b);
         let mut ended = Vec::new();
         for name in inner.table.of_bucket(b) {
             let Some(held) = inner.table.get_mut(&name) else {
@@ -166,39 +178,53 @@ impl ReplicationService {
                 return;
             }
         };
-        // ALLOC: one name a follow of the bucket, bounded by its pages.
-        let named: BTreeSet<&str> = entries
+        // ALLOC: one entry a follow of the bucket, bounded by its pages.
+        let named: BTreeMap<&str, u64> = entries
             .iter()
             .filter(|e| e.kind == Kind::Replication)
-            .map(|e| e.id.as_str())
+            .map(|e| (e.id.as_str(), e.started_millis))
             .collect();
-        let gone: Vec<String> = {
+        let (gone, unheld) = {
             let mut inner = self.stream.lock();
             inner.served.insert(b, !named.is_empty());
-            inner
+            let gone: Vec<String> = inner
                 .table
                 .of_bucket(b)
                 .into_iter()
-                .filter(|n| !named.contains(n.as_str()))
-                .collect()
+                .filter(|n| !named.contains_key(n.as_str()))
+                .collect();
+            // A follow held from the start its entry names is not read again.
+            // ALLOC: one entry a follow not held, bounded by the bucket's pages.
+            let unheld: Vec<(&str, u64)> = named
+                .iter()
+                .filter(|(name, started)| {
+                    inner
+                        .table
+                        .get_mut(name)
+                        .is_none_or(|h| h.follow.started_millis != **started)
+                })
+                .map(|(name, started)| (*name, *started))
+                .collect();
+            (gone, unheld)
         };
         for name in gone {
             self.drop_named(&name);
         }
-        for name in named {
-            self.consider(name, b, tuning);
+        for (name, started) in unheld {
+            self.consider(name, b, Some(started), tuning);
         }
     }
 
-    /// Reads again each served bucket with follows, and schedules the next.
-    pub(super) fn reread(&self, tuning: &Tuning, now: u64) {
+    /// Reads again each served bucket with follows, or `all` of them, and
+    /// schedules the next.
+    pub(super) fn reread(&self, tuning: &Tuning, now: u64, all: bool) {
         let buckets: Vec<u32> = {
             let mut inner = self.stream.lock();
             inner.registry_due = now.saturating_add(tuning.registry);
             inner
                 .served
                 .iter()
-                .filter(|(_, held)| **held)
+                .filter(|(_, held)| all || **held)
                 .map(|(b, _)| *b)
                 .collect()
         };
@@ -210,9 +236,14 @@ impl ReplicationService {
     /// Reads the record of the follow a nudge named, when this node serves
     /// its bucket.
     pub(super) fn consider_nudged(&self, follower: &str, tuning: &Tuning) {
+        let first = self.stream.lock().count.is_none();
         let Ok(Some(count)) = self.registry_count() else {
             return;
         };
+        if first {
+            // The members are judged again, and a bucket gained is read whole.
+            return;
+        }
         let b = bucket::bucket_of(follower, count);
         let served = self.stream.lock().served.contains_key(&b);
         if !served {
@@ -221,7 +252,41 @@ impl ReplicationService {
             return;
         }
         self.stream.lock().served.insert(b, true);
-        self.consider(follower, b, tuning);
+        self.consider(follower, b, None, tuning);
+    }
+
+    /// Whether `record`'s follow is the one held into its follower.
+    fn holds_same(&self, record: &Follow) -> bool {
+        self.stream
+            .lock()
+            .table
+            .get_mut(&record.follower)
+            .is_some_and(|h| same_follow(&h.follow, record))
+    }
+
+    /// Removes the registry entry of `follower` started at `started` once
+    /// it is past the grace a start takes to write its record.
+    fn remove_orphan(&self, follower: &str, started: u64) {
+        let now = crate::clock::now_millis();
+        if now.saturating_sub(started) < ORPHAN_GRACE_MILLIS {
+            return;
+        }
+        let removed = self.bucket_count().and_then(|count| {
+            bucket::remove(
+                &*self.store,
+                &bucket::replications(&self.base),
+                count,
+                follower,
+                started,
+            )
+        });
+        if let Err(e) = removed {
+            oss_obs::warn!(
+                "replication entry with no record not removed",
+                index = follower,
+                reason = e.as_str()
+            );
+        }
     }
 
     /// Drops the follow held into `name`, telling its janitor.
@@ -239,15 +304,33 @@ impl ReplicationService {
     }
 
     /// Reads follow `follower`'s record, one GET, and holds it while it is
-    /// `syncing`, or drops it.
-    fn consider(&self, follower: &str, b: u32, tuning: &Tuning) {
+    /// `syncing`, or drops it. Read from a registry entry started at
+    /// `entry`, a follow that ended has its entry marked final, and an
+    /// entry with no record past [`ORPHAN_GRACE_MILLIS`] is removed: no read
+    /// serves either again.
+    fn consider(&self, follower: &str, b: u32, entry: Option<u64>, tuning: &Tuning) {
         match follow::read(&*self.store, &self.base, follower) {
             Ok(Some((record, generation))) if record.state == State::Syncing => {
                 self.hold(record, generation, b, tuning);
             }
             // Still in its first copy: the node copying it nudges when done.
-            Ok(Some((record, _))) if record.state == State::Bootstrapping => {}
-            Ok(_) => self.drop_named(follower),
+            Ok(Some((record, _))) if record.state == State::Bootstrapping => {
+                if !self.holds_same(&record) {
+                    self.drop_named(follower);
+                }
+            }
+            Ok(Some((record, _))) => {
+                self.drop_named(follower);
+                if entry == Some(record.started_millis) {
+                    self.mark_final(&record);
+                }
+            }
+            Ok(None) => {
+                self.drop_named(follower);
+                if let Some(started) = entry {
+                    self.remove_orphan(follower, started);
+                }
+            }
             Err(e) => {
                 oss_obs::warn!(
                     "replication record not read",

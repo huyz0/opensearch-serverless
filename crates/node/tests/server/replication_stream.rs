@@ -75,6 +75,10 @@ fn a_document_indexed_on_the_leader_after_the_first_copy_reaches_the_follower() 
         ),
     );
     assert_eq!(r.status, 200, "{}", r.text());
+    // The node learns its live members from its dead-log pass, about 20 s
+    // after boot here; the cluster's first follow starts after that, before
+    // any follow registered the registry, and must still find its server.
+    std::thread::sleep(Duration::from_secs(30));
     let r = start_follow(&node, "copy", "east", "logs");
     assert_eq!(r.status, 200, "{}", r.text());
     wait_status(&node, "copy", "SYNCING");

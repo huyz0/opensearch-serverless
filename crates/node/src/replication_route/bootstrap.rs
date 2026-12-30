@@ -89,8 +89,10 @@ impl ReplicationService {
             Err(Some(why)) => (State::Failed, Some(why)),
         };
         match self.move_record(job, state, reason) {
-            // The bucket's server takes a syncing follow on from here.
-            Ok(true) => self.nudge_server(&job.record.follower),
+            // The bucket's server takes a syncing follow on from here; a
+            // failed one's entry is marked final, so no server reads it.
+            Ok(true) if state == State::Syncing => self.nudge_server(&job.record.follower),
+            Ok(true) => self.mark_final(&job.record),
             // Stopped or replaced as its last step landed.
             Ok(false) => self.role.follow_ended(&job.record.follower_uuid),
             Err(e) => {

@@ -52,8 +52,12 @@ struct Inner {
     members: bool,
     /// Follows a nudge named, to read.
     nudged: BTreeSet<String>,
-    /// Nudges overflowed: read every served bucket.
+    /// Nudges overflowed: read every served bucket, those with no follow
+    /// too.
     reread: bool,
+    /// When the members are judged again after the registry's count could
+    /// not be read.
+    own_at: Option<u64>,
     /// Buckets whose read failed, read again at `retry_at`.
     retry: BTreeSet<u32>,
     retry_at: u64,
@@ -62,7 +66,7 @@ struct Inner {
     /// Copies running, and shards waiting for one, with whether each may
     /// make the follower's first manifest.
     copies: usize,
-    waiting: VecDeque<(String, u32, bool)>,
+    waiting: VecDeque<(Arc<super::Follow>, u32, bool)>,
     /// The memory the held follows are counted at.
     reserved: Option<Reservation>,
 }
@@ -122,10 +126,9 @@ pub(super) fn start(service: &Arc<ReplicationService>) {
         .set_follow(Box::new(move |follower: &str| told.nudged(follower)));
     if let Some(fleet) = &service.fleet {
         let watched = Arc::downgrade(&stream);
-        fleet.watch(Box::new(move |was, now| {
-            if was != now
-                && let Some(stream) = watched.upgrade()
-            {
+        // Told only when the live processes change, not at each renewal.
+        fleet.watch(Box::new(move |_, _| {
+            if let Some(stream) = watched.upgrade() {
                 stream.members_changed();
             }
         }));
@@ -154,11 +157,18 @@ fn work(service: &Weak<ReplicationService>, stream: &Stream) {
             return;
         };
         let tuning = service.tuning();
-        service.round(&tuning, &mut buf);
-        let wait = service.wait_millis(&tuning);
+        // A node whose own lease does not stand waits, keeping what it was
+        // told, until it stands again.
+        let standing = service.role.lease_standing();
+        let wait = if standing {
+            service.round(&tuning, &mut buf);
+            service.wait_millis(&tuning)
+        } else {
+            LIVENESS_MILLIS
+        };
         drop(service);
         let inner = stream.lock();
-        if inner.members || !inner.nudged.is_empty() || inner.reread {
+        if standing && (inner.members || !inner.nudged.is_empty() || inner.reread) {
             continue;
         }
         let wait = Duration::from_millis(wait.clamp(1, LIVENESS_MILLIS));
@@ -179,21 +189,23 @@ impl ReplicationService {
     /// One round: the members and nudges first, then the registry reads
     /// due, then the polls due under the budget.
     fn round(self: &Arc<Self>, tuning: &Tuning, buf: &mut Option<(Detached, Vec<u8>)>) {
-        if !self.role.lease_standing() {
-            return;
-        }
         let now = crate::clock::now_millis();
-        let (members, nudged, reread, retry) = {
+        let (members, nudged, all, due, retry) = {
             let mut inner = self.stream.lock();
             let retry = if inner.retry_at <= now {
                 std::mem::take(&mut inner.retry)
             } else {
                 BTreeSet::new()
             };
+            let own_due = inner.own_at.is_some_and(|at| at <= now);
+            if own_due {
+                inner.own_at = None;
+            }
             (
-                std::mem::take(&mut inner.members),
+                std::mem::take(&mut inner.members) || own_due,
                 std::mem::take(&mut inner.nudged),
-                std::mem::take(&mut inner.reread) || inner.registry_due <= now,
+                std::mem::take(&mut inner.reread),
+                inner.registry_due <= now,
                 retry,
             )
         };
@@ -206,8 +218,8 @@ impl ReplicationService {
         for b in retry {
             self.read_bucket(b, tuning);
         }
-        if reread {
-            self.reread(tuning, now);
+        if all || due {
+            self.reread(tuning, now, all);
         }
         self.polls(tuning, buf);
     }
@@ -232,8 +244,12 @@ impl ReplicationService {
             let Some((follow, copy, shard, seen)) = next else {
                 continue;
             };
-            let copy = match copy {
-                Some(copy) => copy,
+            // A copy built from older settings is built again: a remote's
+            // settings may have changed.
+            let current = self.role.migration_nudges().settings();
+            let fresh = copy.filter(|(at, _)| current.as_ref().is_some_and(|c| Arc::ptr_eq(at, c)));
+            let copy = match fresh {
+                Some((_, copy)) => copy,
                 None => match self.copy_of(&follow) {
                     Some(copy) => copy,
                     None => {
@@ -279,13 +295,16 @@ impl ReplicationService {
         if !inner.retry.is_empty() {
             at = at.min(inner.retry_at);
         }
+        if let Some(own_at) = inner.own_at {
+            at = at.min(own_at);
+        }
         at.saturating_sub(now)
     }
 
     /// The copy of `follow`'s leader into it, its remote resolved from the
     /// node's settings feed and kept per remote; `None` while it cannot be.
     fn copy_of(&self, follow: &Arc<super::Follow>) -> Option<Arc<oss_meta::FollowCopy>> {
-        let (leader, base) = self.leader(&follow.leader_alias)?;
+        let (snapshot, leader, base) = self.leader(&follow.leader_alias)?;
         let copy = Arc::new(
             oss_meta::FollowCopy::new(leader, &base, Arc::clone(&self.store), &self.base)
                 .with_state(Arc::clone(&self.shards))
@@ -295,13 +314,13 @@ impl ReplicationService {
         if let Some(held) = inner.table.get_mut(&follow.follower)
             && Arc::ptr_eq(&held.follow, follow)
         {
-            held.copy = Some(Arc::clone(&copy));
+            held.copy = Some((snapshot, Arc::clone(&copy)));
         }
         Some(copy)
     }
 
     /// Remote `alias`'s store and base, as the settings in force name it.
-    fn leader(&self, alias: &str) -> Option<(Arc<dyn BlobStore>, String)> {
+    fn leader(&self, alias: &str) -> Option<Leader> {
         let current = self.role.migration_nudges().settings()?;
         let mut leaders = self
             .stream
@@ -311,7 +330,7 @@ impl ReplicationService {
         if let Some((at, store, base)) = leaders.get(alias)
             && Arc::ptr_eq(at, &current)
         {
-            return Some((Arc::clone(store), base.clone()));
+            return Some((Arc::clone(&current), Arc::clone(store), base.clone()));
         }
         let (store, base) = match self.remote_in(alias, &current) {
             Ok(remote) => remote,
@@ -321,12 +340,13 @@ impl ReplicationService {
             }
         };
         let store: Arc<dyn BlobStore> = Arc::new(store);
+        let leader = (current, store, base);
         leaders.insert(
             // ALLOC: one entry a remote, at most the remotes configured.
             alias.to_owned(),
-            (current, Arc::clone(&store), base.clone()),
+            leader.clone(),
         );
-        Some((store, base))
+        Some(leader)
     }
 }
 

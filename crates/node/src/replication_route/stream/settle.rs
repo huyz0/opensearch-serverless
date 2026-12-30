@@ -1,22 +1,35 @@
 //! What the worker does with a step's outcome (docs/specs/replication
 //! AC-18 to AC-20): schedules the shard again, hands it to a copy, or
-//! drops the follow; and writes the follow's record only when its reason
-//! changes kind, or when it ends.
+//! drops the follow; and writes the follow's record only when the reason
+//! it should hold changes, or when it fails.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use oss_meta::Seen;
 
 use super::super::ReplicationService;
 use super::held::{Came, Table};
-use super::step::{Job, Outcome};
+use super::step::{Job, Outcome, kind};
 use super::{Inner, Tuning};
+use crate::writer::migrate::bucket;
 use crate::writer::migrate::follow::{Follow, State};
 
-/// A record write a settled step asks for, done outside the lock.
-struct Write {
-    state: State,
-    reason: Option<String>,
+/// What a settled step asks of the caller, done outside the lock.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Then {
+    /// Nothing.
+    Nothing,
+    /// The follow is no longer held: a step that landed after its drop
+    /// told the janitor of a shard it no longer serves.
+    NotHeld,
+    /// Write the record, from this generation, with this reason.
+    Reason(u64, Option<String>),
+    /// The follow was dropped: tell its janitor.
+    Ended,
+    /// The follow was dropped: write it failed with why, from this
+    /// generation, and tell its janitor.
+    Failed(u64, String),
 }
 
 impl ReplicationService {
@@ -32,103 +45,122 @@ impl ReplicationService {
         tuning: &Tuning,
     ) {
         let now = crate::clock::now_millis();
-        let write = {
+        let landed = outcome == Outcome::Came(Came::Landed);
+        let then = {
             let mut inner = self.stream.lock();
             settle_held(&mut inner, (follow, shard), outcome, seen, (now, tuning))
         };
-        match write {
-            Some((Some(write), generation, ended)) => {
-                self.write_follow(follow, generation, write, ended);
+        match then {
+            Then::Nothing => {}
+            Then::NotHeld => {
+                if landed {
+                    self.role.follow_ended(&follow.follower_uuid);
+                }
             }
-            Some((None, _, true)) => self.role.follow_ended(&follow.follower_uuid),
-            _ => {}
+            Then::Reason(generation, reason) => {
+                self.write_follow(follow, generation, State::Syncing, reason);
+            }
+            Then::Ended => self.role.follow_ended(&follow.follower_uuid),
+            Then::Failed(generation, why) => {
+                self.write_follow(follow, generation, State::Failed, Some(why));
+                self.role.follow_ended(&follow.follower_uuid);
+            }
         }
         self.pump(tuning);
+        self.stream.poke();
     }
 
-    /// Writes `follow`'s record as `write` asks, from `generation`, and
-    /// keeps the generation written; a follow that `ended`, or that the
-    /// write finds no longer this one, is dropped and its janitor told.
-    fn write_follow(&self, follow: &Arc<Follow>, generation: u64, write: Write, ended: bool) {
-        let written = self.rewrite(follow, generation, write.state, write.reason);
-        let mut inner = self.stream.lock();
+    /// Writes `follow`'s record as `state` with `reason`, from
+    /// `generation`, and keeps the generation written; a follow the write
+    /// finds no longer this one is dropped and its janitor told. A failed
+    /// follow's registry entry is marked final, so no read serves it again.
+    fn write_follow(
+        &self,
+        follow: &Arc<Follow>,
+        generation: u64,
+        state: State,
+        reason: Option<String>,
+    ) {
+        let written = self.rewrite(follow, generation, state, reason);
         match written {
-            Ok(Some(at)) if !ended => {
+            Ok(Some(at)) => {
+                let mut inner = self.stream.lock();
                 if let Some(held) = inner.table.get_mut(&follow.follower)
-                    && Arc::ptr_eq(&held.follow, follow)
+                    && same_follow(&held.follow, follow)
                 {
                     held.generation = at;
                 }
-            }
-            Ok(_) => {
-                let dropped = drop_same(&mut inner, follow);
                 drop(inner);
-                if dropped || ended {
+                if state == State::Failed {
+                    self.mark_final(follow);
+                }
+            }
+            Ok(None) => {
+                let dropped = drop_same(&mut self.stream.lock(), follow);
+                if dropped {
                     self.role.follow_ended(&follow.follower_uuid);
                 }
             }
             Err(e) => {
-                drop(inner);
                 oss_obs::warn!(
                     "replication record not written",
                     index = follow.follower.as_str(),
                     reason = e.as_str()
                 );
-                if ended {
-                    self.role.follow_ended(&follow.follower_uuid);
-                }
             }
         }
     }
 
+    /// Marks `follow`'s registry entry final: one write, once.
+    pub(in super::super) fn mark_final(&self, follow: &Follow) {
+        let marked = self.bucket_count().and_then(|count| {
+            bucket::mark_final(
+                &*self.store,
+                &bucket::replications(&self.base),
+                count,
+                &follow.follower,
+                follow.started_millis,
+            )
+        });
+        if let Err(e) = marked {
+            oss_obs::warn!(
+                "replication entry not marked final",
+                index = follow.follower.as_str(),
+                reason = e.as_str()
+            );
+        }
+    }
+
     /// Starts copies of the shards waiting, while fewer than `max_copies`
-    /// run.
+    /// run and this node's lease stands.
     pub(super) fn pump(self: &Arc<Self>, tuning: &Tuning) {
+        if !self.role.lease_standing() {
+            return;
+        }
         loop {
-            let job = {
-                let mut inner = self.stream.lock();
-                if inner.copies >= tuning.copies {
-                    return;
-                }
-                let Some((follower, shard, may_create)) = inner.waiting.pop_front() else {
-                    return;
-                };
-                let Some(held) = inner.table.get_mut(&follower) else {
-                    continue;
-                };
-                let Some(copy) = held.copy.clone() else {
-                    continue;
-                };
-                let job = Job {
-                    follow: Arc::clone(&held.follow),
-                    copy,
-                    shard,
-                    seen: Seen::default(),
-                };
-                inner.copies = inner.copies.saturating_add(1);
-                (job, may_create)
+            let Some((job, may_create)) = next_copy(&mut self.stream.lock(), tuning) else {
+                return;
             };
             let me = Arc::clone(self);
-            let tuning = *tuning;
-            let (job, may_create) = job;
-            let (follower, shard) = (job.follow.follower.clone(), job.shard);
+            let (follow, shard) = (Arc::clone(&job.follow), job.shard);
             let spawned = std::thread::Builder::new()
                 .name("oss-replication-copy".to_owned())
                 .spawn(move || {
-                    let (outcome, seen) = me.copy_step(&job, may_create);
+                    // A copy that panics frees its place and backs off.
+                    let (outcome, seen) =
+                        catch_unwind(AssertUnwindSafe(|| me.copy_step(&job, may_create)))
+                            .unwrap_or((Outcome::Passing(kind::STORE), Seen::default()));
                     me.copy_done();
                     me.settle(&job.follow, job.shard, outcome, seen, &me.tuning());
                 });
             if spawned.is_err() {
                 self.copy_done();
-                let mut inner = self.stream.lock();
                 let now = crate::clock::now_millis();
-                inner.table.after(
-                    (&follower, shard),
-                    Came::Idle,
-                    now,
-                    (tuning.poll, tuning.idle_max),
-                );
+                let waits = (tuning.poll, tuning.idle_max);
+                let mut inner = self.stream.lock();
+                inner
+                    .table
+                    .after((&follow.follower, shard), Came::Idle, now, waits);
                 return;
             }
         }
@@ -140,76 +172,94 @@ impl ReplicationService {
     }
 }
 
-/// Settles a step under the lock: the record write it asks for, if any,
-/// with the generation to write from, and whether the follow ended.
-fn settle_held(
+/// The next shard waiting for a copy, taking a copy's place, while fewer
+/// than `max_copies` run; a waiting shard whose follow is no longer held
+/// is skipped.
+pub(super) fn next_copy(inner: &mut Inner, tuning: &Tuning) -> Option<(Job, bool)> {
+    while inner.copies < tuning.copies {
+        let (follow, shard, may_create) = inner.waiting.pop_front()?;
+        let Some(held) = inner.table.get_mut(&follow.follower) else {
+            continue;
+        };
+        if !same_follow(&held.follow, &follow) {
+            continue;
+        }
+        let Some((_, copy)) = held.copy.clone() else {
+            continue;
+        };
+        inner.copies = inner.copies.saturating_add(1);
+        let job = Job {
+            follow,
+            copy,
+            shard,
+            seen: Seen::default(),
+        };
+        return Some((job, may_create));
+    }
+    None
+}
+
+/// Settles a step under the lock: what the caller does next.
+pub(super) fn settle_held(
     inner: &mut Inner,
     (follow, shard): (&Arc<Follow>, u32),
     outcome: Outcome,
     seen: Seen,
     (now, tuning): (u64, &Tuning),
-) -> Option<(Option<Write>, u64, bool)> {
-    let held = inner.table.get_mut(&follow.follower)?;
-    if !Arc::ptr_eq(&held.follow, follow) && !same_follow(&held.follow, follow) {
-        return None;
-    }
-    if let Some(s) = held.shards.get_mut(usize::try_from(shard).ok()?) {
-        s.seen = seen;
+) -> Then {
+    let Some(held) = inner.table.get_mut(&follow.follower) else {
+        return Then::NotHeld;
+    };
+    if !same_follow(&held.follow, follow) {
+        return Then::NotHeld;
     }
     let generation = held.generation;
-    let waits = (tuning.poll, tuning.idle_max);
-    let at = (follow.follower.as_str(), shard);
-    match outcome {
+    let Some(s) = held
+        .shards
+        .get_mut(usize::try_from(shard).unwrap_or(usize::MAX))
+    else {
+        return Then::Nothing;
+    };
+    s.seen = seen;
+    let came = match outcome {
         Outcome::Came(came) => {
-            let cleared = came == Came::Landed && held.reason.take().is_some();
-            inner.table.after(at, came, now, waits);
-            cleared.then_some((
-                Some(Write {
-                    state: State::Syncing,
-                    reason: None,
-                }),
-                generation,
-                false,
-            ))
+            s.reason = None;
+            came
+        }
+        Outcome::Passing(kind) => {
+            s.reason = Some(kind);
+            Came::Idle
         }
         Outcome::Copy { may_create } => {
-            inner.table.copying(at.0, shard);
+            inner.table.copying(&follow.follower, shard);
             // ALLOC: one entry a shard waiting for a copy, bounded by the shards held.
             inner
                 .waiting
-                .push_back((follow.follower.clone(), shard, may_create));
-            None
-        }
-        Outcome::Passing(kind) => {
-            let changed = held.reason != Some(kind);
-            held.reason = Some(kind);
-            inner.table.after(at, Came::Idle, now, waits);
-            changed.then_some((
-                Some(Write {
-                    state: State::Syncing,
-                    // ALLOC: one reason a change of kind.
-                    reason: Some(kind.to_owned()),
-                }),
-                generation,
-                false,
-            ))
+                .push_back((Arc::clone(follow), shard, may_create));
+            return Then::Nothing;
         }
         Outcome::Ended => {
             drop_same(inner, follow);
-            Some((None, generation, true))
+            return Then::Ended;
         }
         Outcome::Failed(why) => {
             drop_same(inner, follow);
-            Some((
-                Some(Write {
-                    state: State::Failed,
-                    reason: Some(why),
-                }),
-                generation,
-                true,
-            ))
+            return Then::Failed(generation, why);
         }
-    }
+    };
+    let reason = held.reason();
+    let then = if reason == held.written.as_deref() {
+        Then::Nothing
+    } else {
+        // ALLOC: one reason a change of the reason's kind.
+        held.written = reason.map(str::to_owned);
+        Then::Reason(generation, held.written.clone())
+    };
+    let waits = (tuning.poll, tuning.idle_max);
+    inner
+        .table
+        .after((&follow.follower, shard), came, now, waits);
+    then
 }
 
 /// Whether `a` and `b` are the same follow: one start into one follower.
@@ -237,3 +287,7 @@ pub(super) fn drop_same(inner: &mut Inner, follow: &Follow) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+#[path = "settle_tests.rs"]
+mod tests;
