@@ -31,3 +31,13 @@ src/deciders/replica_after_primary.rs	port	server/src/main/java/org/opensearch/c
 src/deciders/max_retry.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/MaxRetryAllocationDecider.java@3.10.0	allocation retry limit
 src/deciders/tests.rs	new		unit tests of the deciders' paths no recording reaches
 tests/it/deciders.rs	new		differential test against deciders.txt
+src/deciders/composite.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/AllocationDeciders.java@3.10.0	asks each decider in order and combines the answers
+src/deciders/setting.rs	new		int and enum settings with Java's parse messages
+src/deciders/resize.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ResizeAllocationDecider.java@3.10.0	with IndexMetadata.selectSplitShard and getRoutingFactor
+src/deciders/rebalance_only_when_active.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RebalanceOnlyWhenActiveAllocationDecider.java@3.10.0	rebalance once every copy is active
+src/deciders/concurrent_recoveries.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ConcurrentRecoveriesAllocationDecider.java@3.10.0	cluster-wide relocation cap
+src/deciders/enable.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/EnableAllocationDecider.java@3.10.0	allocation and rebalance switches
+src/deciders/node_version.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/NodeVersionAllocationDecider.java@3.10.0	recover only onto nodes as new as the source
+src/deciders/snapshot_in_progress.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SnapshotInProgressAllocationDecider.java@3.10.0	primaries being snapshotted stay put
+src/deciders/restore_in_progress.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RestoreInProgressAllocationDecider.java@3.10.0	snapshot restores whose restore ended
+src/deciders/search_replica.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SearchReplicaAllocationDecider.java@3.10.0	search replicas on search nodes only

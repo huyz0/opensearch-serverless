@@ -8,6 +8,7 @@
 //! a migration to a remote store is not here: rounds refuse a migrating
 //! cluster.
 
+use oss_stock_cluster_state::metadata::index::IndexMetadata;
 use oss_stock_cluster_state::routing::recovery::RecoverySource;
 use oss_transport::node::DiscoveryNode;
 
@@ -64,18 +65,62 @@ impl Decider for Filter {
             None => Ok(Decision::Always),
         }
     }
+
+    fn can_allocate_index_on(
+        &self,
+        index: &IndexMetadata,
+        node: &RoutingNode,
+        round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        Ok(node.node.as_ref().map_or(Decision::Always, |found| {
+            index_filtered(index, found, round)
+        }))
+    }
+
+    fn should_auto_expand_to_node(
+        &self,
+        index: &IndexMetadata,
+        node: &DiscoveryNode,
+        round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        Ok(index_filtered(index, node, round))
+    }
+
+    fn can_allocate_any_shard_to_node(
+        &self,
+        node: &RoutingNode,
+        round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        let no = node
+            .node
+            .as_ref()
+            .and_then(|found| cluster_filter(found, round));
+        Ok(match no {
+            Some(no) if no.is_bare_no() => no,
+            _ => Decision::Always,
+        })
+    }
 }
 
 fn should_filter(copy: &Copy, node: &DiscoveryNode, round: &RoutingAllocation<'_>) -> Answer {
     if let Some(no) = cluster_filter(node, round) {
         return Ok(no);
     }
-    if let Some(no) = index_filter(copy, node, round)? {
-        return Ok(no);
+    Ok(index_filtered(round.index(&copy.shard)?, node, round))
+}
+
+/// `shouldFilter(indexMetadata, node, allocation)`.
+fn index_filtered(
+    index: &IndexMetadata,
+    node: &DiscoveryNode,
+    round: &RoutingAllocation<'_>,
+) -> Decision {
+    if let Some(no) = cluster_filter(node, round).or_else(|| index_filter(index, node, round)) {
+        return no;
     }
-    Ok(round.decision(Kind::Yes, NAME, || {
+    round.decision(Kind::Yes, NAME, || {
         "node passes include/exclude/require filters".to_owned()
-    }))
+    })
 }
 
 fn cluster_filter(node: &DiscoveryNode, round: &RoutingAllocation<'_>) -> Option<Decision> {
@@ -102,28 +147,28 @@ fn cluster_filter(node: &DiscoveryNode, round: &RoutingAllocation<'_>) -> Option
 }
 
 fn index_filter(
-    copy: &Copy,
+    index: &IndexMetadata,
     node: &DiscoveryNode,
     round: &RoutingAllocation<'_>,
-) -> Result<Option<Decision>, crate::error::AllocationError> {
-    let settings = &round.index(&copy.shard)?.settings;
+) -> Option<Decision> {
+    let settings = &index.settings;
     let group =
         |kind: &str, op| NodeFilters::from_settings(settings, &format!("{INDEX}.{kind}."), op);
     if let Some(f) = group("require", Op::And).filter(|f| !f.matches(node)) {
-        return Ok(Some(round.decision(Kind::No, NAME, || {
+        return Some(round.decision(Kind::No, NAME, || {
             format!("node does not match index setting [{INDEX}.require] filters [{f}]")
-        })));
+        }));
     }
     if let Some(f) = group("include", Op::Or).filter(|f| !f.matches(node)) {
-        return Ok(Some(round.decision(Kind::No, NAME, || {
+        return Some(round.decision(Kind::No, NAME, || {
             format!("node does not match index setting [{INDEX}.include] filters [{f}]")
-        })));
+        }));
     }
     if let Some(f) = group("exclude", Op::Or).filter(|f| f.matches(node)) {
         // Java prints the group setting's key, with its trailing dot.
-        return Ok(Some(round.decision(Kind::No, NAME, || {
+        return Some(round.decision(Kind::No, NAME, || {
             format!("node matches index setting [{INDEX}.exclude.] filters [{f}]")
-        })));
+        }));
     }
-    Ok(None)
+    None
 }

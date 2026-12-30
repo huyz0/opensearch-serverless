@@ -363,6 +363,21 @@ impl RoutingNodes {
         )
     }
 
+    /// `activePrimary`: the shard's active primary.
+    pub fn active_primary(&self, shard: &ShardId) -> Option<&Copy> {
+        self.assigned_copies(shard)
+            .into_iter()
+            .find(|c| c.primary() && c.active())
+    }
+
+    /// `allReplicasActive`: at least `replicas` + 1 assigned copies, all
+    /// active.
+    pub fn all_replicas_active(&self, shard: &ShardId, replicas: i32) -> bool {
+        let copies = self.assigned_copies(shard);
+        let wanted = usize::try_from(replicas).unwrap_or(0).saturating_add(1);
+        !copies.is_empty() && copies.len() >= wanted && copies.iter().all(|c| c.active())
+    }
+
     /// The recovery counts per node.
     pub fn recoveries(&self) -> &Recoveries {
         &self.recoveries

@@ -9,13 +9,27 @@
 //! mode.
 
 pub mod awareness;
+mod composite;
+pub mod concurrent_recoveries;
+pub mod enable;
 pub mod filter;
 pub mod max_retry;
 pub mod node_filters;
+pub mod node_version;
+pub mod rebalance_only_when_active;
 pub mod replica_after_primary;
+pub mod resize;
+pub mod restore_in_progress;
 pub mod same_shard;
+pub mod search_replica;
+mod setting;
+pub mod snapshot_in_progress;
 
-use crate::allocation::{DebugMode, RoutingAllocation};
+use oss_stock_cluster_state::metadata::index::IndexMetadata;
+use oss_transport::node::DiscoveryNode;
+
+pub use self::composite::Deciders;
+use crate::allocation::RoutingAllocation;
 use crate::copy::Copy;
 use crate::decision::{Decision, Kind};
 use crate::error::AllocationError;
@@ -50,97 +64,97 @@ pub trait Decider: Send + Sync {
     fn can_allocate(&self, _copy: &Copy, _round: &RoutingAllocation<'_>) -> Answer {
         Ok(Decision::Always)
     }
-}
 
-/// `AllocationDeciders`: the deciders in order.
-pub struct Deciders {
-    deciders: Vec<Box<dyn Decider>>,
-}
-
-impl Deciders {
-    /// The given deciders, asked in this order.
-    pub fn new(deciders: Vec<Box<dyn Decider>>) -> Self {
-        Self { deciders }
+    /// `canRebalance(shard, allocation)`.
+    fn can_rebalance_copy(&self, _copy: &Copy, _round: &RoutingAllocation<'_>) -> Answer {
+        Ok(Decision::Always)
     }
 
-    /// The deciders ported so far, in `ClusterModule`'s order; each reads
-    /// its settings from the round.
-    pub fn stock() -> Self {
-        Self::new(vec![
-            Box::new(max_retry::MaxRetry),
-            Box::new(replica_after_primary::ReplicaAfterPrimaryActive),
-            Box::new(filter::Filter),
-            Box::new(same_shard::SameShard),
-            Box::new(awareness::Awareness),
-        ])
+    /// `canRebalance(allocation)`: may the round rebalance at all.
+    fn can_rebalance(&self, _round: &RoutingAllocation<'_>) -> Answer {
+        Ok(Decision::Always)
     }
 
-    /// `canAllocate(shard, node, allocation)`.
-    ///
-    /// # Errors
-    ///
-    /// A decider's error, such as an index missing from the metadata.
-    pub fn can_allocate_on(
+    /// `canAllocate(indexMetadata, node, allocation)`.
+    fn can_allocate_index_on(
+        &self,
+        _index: &IndexMetadata,
+        _node: &RoutingNode,
+        _round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        Ok(Decision::Always)
+    }
+
+    /// `shouldAutoExpandToNode(indexMetadata, node, allocation)`.
+    fn should_auto_expand_to_node(
+        &self,
+        _index: &IndexMetadata,
+        _node: &DiscoveryNode,
+        _round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        Ok(Decision::Always)
+    }
+
+    /// `canForceAllocatePrimary`: by default the decider's own
+    /// `canAllocate`, with a no turned into a yes.
+    fn can_force_allocate_primary(
         &self,
         copy: &Copy,
         node: &RoutingNode,
         round: &RoutingAllocation<'_>,
     ) -> Answer {
-        if round.ignores(&copy.shard, &node.id) {
-            return Ok(Decision::NO);
+        let decision = self.can_allocate_on(copy, node, round)?;
+        if decision.kind() != Kind::No {
+            return Ok(decision);
         }
-        self.combine(round, |d| d.can_allocate_on(copy, node, round))
+        Ok(
+            round.decision_maybe_labelled(Kind::Yes, decision.label(), || {
+                format!(
+                    "primary shard [{}] allowed to force allocate on node [{}]",
+                    copy.shard, node.id
+                )
+            }),
+        )
     }
 
-    /// `canRemain(shard, node, allocation)`.
-    ///
-    /// # Errors
-    ///
-    /// A decider's error.
-    pub fn can_remain(
+    /// `canMoveAway(shard, allocation)`.
+    fn can_move_away(&self, _copy: &Copy, _round: &RoutingAllocation<'_>) -> Answer {
+        Ok(Decision::Always)
+    }
+
+    /// `canMoveAnyShard(allocation)`.
+    fn can_move_any_shard(&self, _round: &RoutingAllocation<'_>) -> Answer {
+        Ok(Decision::Always)
+    }
+
+    /// `canAllocateAnyShardToNode(node, allocation)`.
+    fn can_allocate_any_shard_to_node(
         &self,
-        copy: &Copy,
-        node: &RoutingNode,
-        round: &RoutingAllocation<'_>,
+        _node: &RoutingNode,
+        _round: &RoutingAllocation<'_>,
     ) -> Answer {
-        if round.ignores(&copy.shard, &node.id) {
-            return Ok(Decision::NO);
-        }
-        self.combine(round, |d| d.can_remain(copy, node, round))
+        Ok(Decision::Always)
     }
+}
 
-    /// `canAllocate(shard, allocation)`.
-    ///
-    /// # Errors
-    ///
-    /// A decider's error.
-    pub fn can_allocate(&self, copy: &Copy, round: &RoutingAllocation<'_>) -> Answer {
-        self.combine(round, |d| d.can_allocate(copy, round))
-    }
-
-    fn combine(
-        &self,
-        round: &RoutingAllocation<'_>,
-        ask: impl Fn(&dyn Decider) -> Answer,
-    ) -> Answer {
-        let mut kept = Vec::new();
-        for decider in &self.deciders {
-            let decision = ask(decider.as_ref())?;
-            if decision.is_bare_no() {
-                if !round.debugging() {
-                    return Ok(decision);
-                }
-                // ALLOC: one entry per decider, debugging only.
-                kept.push(decision);
-            } else if decision != Decision::Always
-                && (round.debug() == DebugMode::On || decision.kind() != Kind::Yes)
-            {
-                // ALLOC: one entry per decider that did not say yes.
-                kept.push(decision);
-            }
-        }
-        Ok(Decision::Multi(kept))
-    }
+/// The deciders ported so far, in `ClusterModule`'s order; each reads its
+/// settings from the round.
+pub(crate) fn stock() -> Vec<Box<dyn Decider>> {
+    vec![
+        Box::new(max_retry::MaxRetry),
+        Box::new(resize::Resize),
+        Box::new(replica_after_primary::ReplicaAfterPrimaryActive),
+        Box::new(rebalance_only_when_active::RebalanceOnlyWhenActive),
+        Box::new(concurrent_recoveries::ConcurrentRecoveries),
+        Box::new(enable::Enable),
+        Box::new(node_version::NodeVersion),
+        Box::new(snapshot_in_progress::SnapshotInProgress),
+        Box::new(restore_in_progress::RestoreInProgress),
+        Box::new(filter::Filter),
+        Box::new(search_replica::SearchReplica),
+        Box::new(same_shard::SameShard),
+        Box::new(awareness::Awareness),
+    ]
 }
 
 #[cfg(test)]

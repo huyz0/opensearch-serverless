@@ -11,7 +11,7 @@ use super::{Answer, Decider};
 use crate::AllocationError;
 use crate::allocation::RoutingAllocation;
 use crate::copy::Copy;
-use crate::decision::Kind;
+use crate::decision::{Decision, Kind};
 use crate::nodes::RoutingNode;
 use crate::summary::copy_summary;
 
@@ -22,32 +22,29 @@ const SAME_HOST: &str = "cluster.routing.allocation.same_shard.host";
 pub struct SameShard;
 
 impl Decider for SameShard {
+    fn can_force_allocate_primary(
+        &self,
+        copy: &Copy,
+        node: &RoutingNode,
+        round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        Ok(same_node(copy, node, round).unwrap_or_else(|| {
+            round.decision(Kind::Yes, NAME, || {
+                "this node does not hold a copy of this shard".to_owned()
+            })
+        }))
+    }
+
     fn can_allocate_on(
         &self,
         copy: &Copy,
         node: &RoutingNode,
         round: &RoutingAllocation<'_>,
     ) -> Answer {
-        let assigned = round.routing_nodes().assigned_copies(&copy.shard);
-        for other in &assigned {
-            if other.node() == Some(node.id.as_str()) {
-                return Ok(if other.same_allocation(copy) {
-                    round.decision(Kind::No, NAME, || {
-                        format!(
-                            "this shard is already allocated to this node [{}]",
-                            copy_summary(copy)
-                        )
-                    })
-                } else {
-                    round.decision(Kind::No, NAME, || {
-                        format!(
-                            "a copy of this shard is already allocated to this node [{}]",
-                            copy_summary(other)
-                        )
-                    })
-                });
-            }
+        if let Some(no) = same_node(copy, node, round) {
+            return Ok(no);
         }
+        let assigned = round.routing_nodes().assigned_copies(&copy.shard);
         let same_host = match round.settings().get(SAME_HOST) {
             None | Some("false") => false,
             Some("true") => true,
@@ -103,6 +100,31 @@ fn same_host_as<'t>(check: &DiscoveryNode, target: &'t DiscoveryNode) -> Option<
     }
     if !check.host_name.is_empty() && !target.host_name.is_empty() {
         return (check.host_name == target.host_name).then_some((false, target.host_name.as_str()));
+    }
+    None
+}
+
+/// `decideSameNode`'s no: the node already holds a copy of the shard.
+fn same_node(copy: &Copy, node: &RoutingNode, round: &RoutingAllocation<'_>) -> Option<Decision> {
+    let assigned = round.routing_nodes().assigned_copies(&copy.shard);
+    for other in &assigned {
+        if other.node() == Some(node.id.as_str()) {
+            return Some(if other.same_allocation(copy) {
+                round.decision(Kind::No, NAME, || {
+                    format!(
+                        "this shard is already allocated to this node [{}]",
+                        copy_summary(copy)
+                    )
+                })
+            } else {
+                round.decision(Kind::No, NAME, || {
+                    format!(
+                        "a copy of this shard is already allocated to this node [{}]",
+                        copy_summary(other)
+                    )
+                })
+            });
+        }
     }
     None
 }

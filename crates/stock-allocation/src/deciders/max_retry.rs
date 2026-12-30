@@ -29,6 +29,15 @@ impl Decider for MaxRetry {
         self.can_allocate(copy, round)
     }
 
+    fn can_force_allocate_primary(
+        &self,
+        copy: &Copy,
+        node: &RoutingNode,
+        round: &RoutingAllocation<'_>,
+    ) -> Answer {
+        self.can_allocate_on(copy, node, round)
+    }
+
     fn can_allocate(&self, copy: &Copy, round: &RoutingAllocation<'_>) -> Answer {
         let Some(info) = copy.unassigned_info().filter(|i| i.failed_allocations > 0) else {
             return Ok(round.decision(Kind::Yes, NAME, || {

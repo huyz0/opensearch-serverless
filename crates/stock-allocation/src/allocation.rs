@@ -41,6 +41,7 @@ pub struct RoutingAllocation<'a> {
     settings: Settings,
     nanos: i64,
     debug: DebugMode,
+    ignore_disable: bool,
     ignored: HashMap<ShardId, HashSet<String>>,
     awareness: RefCell<HashMap<(String, bool), HashSet<String>>>,
 }
@@ -60,6 +61,7 @@ impl<'a> RoutingAllocation<'a> {
             settings: cluster_settings(node_settings, &state.metadata),
             nanos,
             debug: DebugMode::Off,
+            ignore_disable: false,
             ignored: HashMap::new(),
             awareness: RefCell::new(HashMap::new()),
         }
@@ -118,6 +120,17 @@ impl<'a> RoutingAllocation<'a> {
             .insert(node.to_owned());
     }
 
+    /// `ignoreDisable(true)`: a round of reroute commands, which the
+    /// enable decider lets through.
+    pub fn set_ignore_disable(&mut self, ignore: bool) {
+        self.ignore_disable = ignore;
+    }
+
+    /// `ignoreDisable()`.
+    pub fn ignore_disable(&self) -> bool {
+        self.ignore_disable
+    }
+
     /// `shouldIgnoreShardForNode`.
     pub fn ignores(&self, shard: &ShardId, node: &str) -> bool {
         self.ignored.get(shard).is_some_and(|n| n.contains(node))
@@ -131,10 +144,20 @@ impl<'a> RoutingAllocation<'a> {
         label: &'static str,
         explain: impl FnOnce() -> String,
     ) -> Decision {
+        self.decision_maybe_labelled(kind, Some(label), explain)
+    }
+
+    /// `decision` with a label that may be missing, as Java's may be null.
+    pub fn decision_maybe_labelled(
+        &self,
+        kind: Kind,
+        label: Option<&'static str>,
+        explain: impl FnOnce() -> String,
+    ) -> Decision {
         if self.debugging() {
             return Decision::Single {
                 kind,
-                label: Some(label),
+                label,
                 explanation: Some(explain()),
             };
         }
