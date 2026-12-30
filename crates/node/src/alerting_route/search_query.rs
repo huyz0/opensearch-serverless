@@ -236,3 +236,7 @@ pub(super) fn compare(a: Option<&Value>, b: Option<&Value>) -> std::cmp::Orderin
         (None, None) => std::cmp::Ordering::Equal,
     }
 }
+
+#[cfg(test)]
+#[path = "search_query_tests.rs"]
+mod tests;

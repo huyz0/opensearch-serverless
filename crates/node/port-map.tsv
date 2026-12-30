@@ -186,6 +186,7 @@ src/boot/follow.rs	new		the node follows the cluster register's refresh visibili
 src/writer/tombstone_pass.rs	new		which node runs the tombstone sweep, on a wait, from the live members; the shell's reconciler sweeps from every node on its schedule
 src/writer/hibernate.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/ShardHibernation.java	idle writers close their engines and keep their head, woken at the same term; the head give-back after a longer idle is not ported yet
 src/writer/routes.rs	new		the writer's seam to the cluster (index lookup, owner, forward), split out of the writer module to keep it under the size limit
+src/writer/routes_tests.rs	new		tests of the defaults a route with no transport answers; compiled only under cfg(test)
 src/writer/limit.rs	new		the write limiter admits a group before anything is applied and is told how the log append went, split out of the writer module to keep it under the size limit
 src/boot/config/write_limit.rs	new		the OSS_WRITE_* variables of the write limiter, split out of the boot config to keep it under the size limit
 src/search_template.rs	port	modules/lang-mustache/src/main/java/org/opensearch/script/mustache/RestSearchTemplateAction.java	_render/template and _search/template: render an inline template, then search the rendered body
@@ -578,6 +579,7 @@ src/boot/config/plugin_policy.rs	new		the OSS_PLUGINS variable
 src/plugins/events.rs	new		delivering lifecycle events to subscribed plugins from bounded queues
 src/alerting_route/search.rs	new		the monitor search route over a tenant's monitors (ADR 0075)
 src/alerting_route/search_query.rs	new		the query clauses a monitor search evaluates over one monitor
+src/alerting_route/search_query_tests.rs	new		tests of the query clauses a monitor search evaluates; compiled only under cfg(test)
 src/alerting_route/misc.rs	new		the destinations, email searches, findings and stats routes that answer none yet
 src/alerting_route/execute.rs	new		one run of a query-level monitor, its trigger conditions in the Rust Painless runtime
 src/alerting_route/alert.rs	new		the alert documents and the moves a run and an acknowledge make

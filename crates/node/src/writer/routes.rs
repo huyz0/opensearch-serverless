@@ -233,3 +233,7 @@ pub enum PrepareOutcome {
     /// The call failed, and how: the shard does not move this pass.
     Failed(String),
 }
+
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod tests;
