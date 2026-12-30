@@ -2,10 +2,8 @@
 //! segment blob of an `ebs` index, a zone lost under writes loses no
 //! acknowledged document, writes resume on the survivors, the lost zone's
 //! shards are copied up to the zones left, and the zone returning with
-//! its disks settles with nothing waiting. The test prints the times it
-//! saw (provisional: one sandbox, six nodes in one process); the recorded
-//! numbers are in docs/specs/ebs-accept/RESULTS.md.
-//!
+//! its disks settles with nothing waiting. Its times (provisional) are in
+//! docs/specs/ebs-accept/RESULTS.md.
 //! Six nodes, two in each of three zones, one shard of two copies in two
 //! zones, written through a node outside the zone that is lost: once the
 //! zone of the shard's writer (a takeover from holders) and once a zone
@@ -302,9 +300,13 @@ fn lose_zone(writer_zone: bool, zone_count: usize, degraded: bool) {
             "a lease says degraded: {}",
             f.all_stats()
         );
-        let health = support::request(addr, "GET", "/_cluster/health", None).text();
+        // Health reads this node's last lease read, a period behind the store.
+        let mut health = String::new();
         assert!(
-            health.contains("\"status\":\"yellow\""),
+            until(30, || {
+                health = support::request(addr, "GET", "/_cluster/health", None).text();
+                health.contains("\"status\":\"yellow\"")
+            }),
             "yellow while degraded: {health}"
         );
     }
