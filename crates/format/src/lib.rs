@@ -226,9 +226,9 @@ pub use segment_blob::{
 };
 pub use shard_head::{MAX_SHARD_HEAD_BYTES, MAX_WRITERS, ShardHead};
 pub use slot_map::{
-    ClusterValues, MAX_CLUSTER_ID_BYTES, MAX_CLUSTERS, MAX_RANGES, MAX_SEPARATOR_BYTES,
-    ORIGINS_KEY, Origins, Placement, SELF_KEY, SLOTS, SLOTS_KEY, SlotMap, check_cluster_id,
-    judge as judge_cluster_values, slot_of, tenant_key,
+    ClusterValues, Gate as SlotGate, MAX_CLUSTER_ID_BYTES, MAX_CLUSTERS, MAX_RANGES,
+    MAX_SEPARATOR_BYTES, ORIGINS_KEY, Origins, Placement, SELF_KEY, SLOTS, SLOTS_KEY, SlotMap,
+    check_cluster_id, judge as judge_cluster_values, slot_of, tenant_key,
 };
 pub use smile::{Limits as SmileLimits, from_json as smile_from_json, to_json as smile_to_json};
 pub use snapshot_aliases::{AliasCapture, MAX_ALIAS_NAME_BYTES, MAX_ALIASES};

@@ -17,7 +17,9 @@ pub struct ClusterValues<'a> {
 /// Whether `after` may replace `before` in one register: `self` is set
 /// once; a map is never removed, its separator never changes, and a changed
 /// map raises the epoch and gives each slot only to its old owner or its
-/// old target, a move ending before another starts; the map names only
+/// old target, a move ending before another starts; a slot changing owner
+/// says when, no earlier than any gained time the old map holds, and one
+/// keeping its owner keeps its gained time or drops it; the map names only
 /// clusters with an origin, and is set only beside a `self` that has one. A first map may give any slot to any
 /// cluster it names, and so may a map replacing a held one that no longer
 /// reads, keeping what still reads of its epoch and separator.
@@ -91,6 +93,7 @@ pub fn judge(before: ClusterValues<'_>, after: ClusterValues<'_>) -> Result<(), 
 /// The rules a changed map keeps against `old`.
 fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
     ordered(Some(old.epoch()), Some(old.separator()), new)?;
+    let latest = old.latest_gained().unwrap_or(0);
     for slot in 0..SLOTS {
         let (Some(was), Some(now)) = (old.place(slot), new.place(slot)) else {
             continue;
@@ -101,6 +104,20 @@ fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
             return Err(format!(
                 "[{SLOTS_KEY}]: slot {slot} goes from [{}] to [{}] without moving there first",
                 was.owner, now.owner
+            ));
+        }
+        if now.owner != was.owner && now.gained_ms.is_none_or(|g| g < latest) {
+            // ALLOC: error path; the refusal's words.
+            return Err(format!(
+                "[{SLOTS_KEY}]: slot {slot} goes to [{}] and must say when, @<millis> no earlier than {latest}",
+                now.owner
+            ));
+        }
+        if now.owner == was.owner && now.gained_ms.is_some() && now.gained_ms != was.gained_ms {
+            // ALLOC: error path; the refusal's words.
+            return Err(format!(
+                "[{SLOTS_KEY}]: slot {slot} stays with [{}] and keeps its gained time or drops it",
+                now.owner
             ));
         }
         if now.owner == was.owner

@@ -1,0 +1,93 @@
+//! Tests of the create check against the slot map a node follows.
+
+use super::*;
+use oss_meta::MetaError;
+fn source<'a>(pairs: &'a [(&'a str, &'a str)]) -> &'a [(&'a str, &'a str)] {
+    pairs
+}
+
+fn status(result: Result<(), MetaError>) -> Option<u16> {
+    match result {
+        Ok(()) => None,
+        Err(MetaError::Refused { status, .. }) => Some(status),
+        Err(other) => panic!("{other}"),
+    }
+}
+
+// acme -> 7695, globex -> 12846, initech -> 11329, tenant-42 -> 3554.
+const MAP: &str = "3;_;0-5000=a;5001-8000=a>b;8001-12000=b@1000000;12001-16383=c";
+
+#[test]
+fn without_a_map_every_name_is_created() {
+    let live = LiveClusters::default();
+    assert_eq!(status(live.may_create("acme_x", 0)), None);
+    live.apply(&source(&[(SELF_KEY, "a")]));
+    assert_eq!(status(live.may_create("acme_x", 0)), None);
+}
+
+#[test]
+fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
+    let live = LiveClusters::default();
+    live.apply(&source(&[(SLOTS_KEY, MAP), (SELF_KEY, "b")]));
+    // Another cluster's slot: refused for good.
+    assert_eq!(status(live.may_create("tenant-42_x", 2_000_000)), Some(400));
+    // A moving slot, on either side: refused until the move ends.
+    assert_eq!(status(live.may_create("acme_x", 2_000_000)), Some(503));
+    // A gained slot, within the pause and its skew margin, then after.
+    let pause = pause_ms(GAIN_PAUSE.default());
+    let until = 1_000_000 + pause + SKEW_MS;
+    assert_eq!(status(live.may_create("initech_x", until - 1)), Some(503));
+    assert_eq!(status(live.may_create("initech_x", until)), None);
+    // A data stream's backing index follows its stream; system names stay.
+    assert_eq!(
+        status(live.may_create(".ds-tenant-42_s-000001", until)),
+        Some(400)
+    );
+    assert_eq!(status(live.may_create(".plugins-ml-config", until)), None);
+    // A user's dot name is placed like any other.
+    let placed = match SlotMap::parse(MAP)
+        .unwrap()
+        .gate(".kibana_1", "b", until, 0)
+    {
+        SlotGate::Here => None,
+        SlotGate::Elsewhere(_) => Some(400),
+        _ => Some(503),
+    };
+    assert_eq!(status(live.may_create(".kibana_1", until)), placed);
+}
+
+#[test]
+fn the_pause_follows_its_setting() {
+    let live = LiveClusters::default();
+    live.apply(&source(&[
+        (SLOTS_KEY, MAP),
+        (SELF_KEY, "b"),
+        (GAIN_PAUSE.key(), "3600"),
+    ]));
+    let until = 1_000_000 + 3_600_000 + SKEW_MS;
+    assert_eq!(status(live.may_create("initech_x", until - 1)), Some(503));
+    assert_eq!(status(live.may_create("initech_x", until)), None);
+}
+
+#[test]
+fn a_map_that_does_not_read_refuses_every_create_for_now() {
+    let live = LiveClusters::default();
+    live.apply(&source(&[(SLOTS_KEY, "garbage"), (SELF_KEY, "a")]));
+    assert_eq!(status(live.may_create("tenant-42_x", 0)), Some(503));
+    live.apply(&source(&[(SLOTS_KEY, MAP)]));
+    assert_eq!(status(live.may_create("tenant-42_x", 0)), Some(503));
+    // Mended, it is followed again; a cleared map is one cluster.
+    live.apply(&source(&[(SLOTS_KEY, MAP), (SELF_KEY, "a")]));
+    assert_eq!(status(live.may_create("tenant-42_x", 0)), None);
+    live.apply(&source(&[]));
+    assert_eq!(status(live.may_create("globex_x", 0)), None);
+}
+
+#[test]
+fn the_catalog_check_asks_the_live_map() {
+    let live = Arc::new(LiveClusters::default());
+    live.apply(&source(&[(SLOTS_KEY, MAP), (SELF_KEY, "c")]));
+    let check = SlotCheck::new(Arc::clone(&live));
+    assert_eq!(status(check.check("globex_x")), None);
+    assert_eq!(status(check.check("tenant-42_x")), Some(400));
+}

@@ -29,6 +29,19 @@ use oss_writer::takeover::HeadWriters;
 
 use crate::index_cache::{IndexCache, StripeWatch};
 
+/// Two create checks, asked in order: the first refusal refuses.
+struct Both(
+    Arc<dyn oss_meta::CreateCheck>,
+    Arc<dyn oss_meta::CreateCheck>,
+);
+
+impl oss_meta::CreateCheck for Both {
+    fn check(&self, name: &str) -> Result<(), MetaError> {
+        self.0.check(name)?;
+        self.1.check(name)
+    }
+}
+
 /// The register stores a node's metadata lives in, one home a family: the
 /// object store's own registers by default, or one store every node of the
 /// deployment shares. The catalog (names, descriptors, change stripes), the
@@ -184,30 +197,36 @@ impl MetaRegisters {
     }
 
     /// These registers, with every catalog they make asking `check` before
-    /// it creates an index or alias.
+    /// it creates an index or alias, after any check already given.
     #[must_use]
     pub fn checking_creates(mut self, check: Arc<dyn oss_meta::CreateCheck>) -> Self {
-        self.creates = Some(check);
+        self.creates = Some(match self.creates.take() {
+            // ALLOC: once a node, at assembly.
+            Some(first) => Arc::new(Both(first, check)),
+            None => check,
+        });
         self
     }
 
-    /// These registers, with every catalog they make refusing a name the
-    /// stock cluster holds while `live` names one (a route node, ADR 0218
-    /// section 9). A node without every role routes nothing.
+    /// These registers, with every catalog they make refusing a name whose
+    /// slot this cluster may not create in (`serverless.clusters.*`), then
+    /// a name the stock cluster holds while `live` names one (a route node,
+    /// ADR 0218 section 9). A node without every role asks no stock cluster.
     #[must_use]
     #[cfg(all(feature = "reader", feature = "writer"))]
     pub(crate) fn routing_creates(self, live: &crate::plugin_gates::PluginGates) -> Self {
+        // ALLOC: once a node, at assembly.
+        let this = self.checking_creates(Arc::new(crate::settings::clusters_live::SlotCheck::new(
+            Arc::clone(&live.clusters),
+        )));
         #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
-        return self.checking_creates(Arc::new(
+        return this.checking_creates(Arc::new(
             crate::plugin_proxy::divert::creates::NotHeldThere::new(Arc::clone(
                 &live.stock_upstream,
             )),
         ));
         #[cfg(not(all(feature = "reader", feature = "writer", feature = "coordinator")))]
-        {
-            let _ = live;
-            self
-        }
+        this
     }
 
     /// The change stripes under `base`.

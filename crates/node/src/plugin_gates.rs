@@ -71,6 +71,9 @@ pub struct PluginGates {
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
+    /// `serverless.clusters.*`: the slot map every create here is checked against.
+    #[cfg(feature = "writer")]
+    pub(crate) clusters: Arc<crate::settings::clusters_live::LiveClusters>,
 }
 
 /// A route node's check of the stock cluster, as health and node stats show
@@ -178,6 +181,8 @@ impl PluginGates {
         }
         #[cfg(feature = "writer")]
         self.split.apply(held);
+        #[cfg(feature = "writer")]
+        self.clusters.apply(held);
         #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
         self.stock_upstream.apply(held);
     }

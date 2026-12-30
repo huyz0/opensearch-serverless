@@ -23,7 +23,9 @@ Decided by two reviews and a tie-break on the third question (`/mnt/project-file
 Built in slices:
 
 1. **Settings and the slot function** (this slice, AC-1 to AC-6). The settings, their checks, and the pure function from name to owner. Nothing routes by them yet.
-2. **Forward to the owner** (AC-7 onward, later). The hop marker carries the epoch and a fingerprint of (slot count, separator). A non-owner answers 409 moved, and the sender answers 503 with a retry. Only the owner asks Java. Creates in a moving range, or in a range gained within a pause, answer 503.
+2. **Forward to the owner.** Decided by two reviews and a tie-break on the pause (`/mnt/project-files/stock-mode/slot-forward-options.md`, "Decision"). Two parts:
+   - **2a, creates** (AC-7 to AC-9, this part): every catalog a node makes refuses to create a name, index or alias, in a slot its cluster does not own, that moves, or that it gained within a pause. The check sits at the catalog's create, so every path that creates a name is covered, whatever named it: a path, a body, a bulk item, a resize, reindex or restore target. A range whose owner changed carries the time it was gained, so every node, a booted one too, follows the same pause.
+   - **2b, forwards** (later): a slot divert, ahead of the stock divert, forwards a request naming only another cluster's names to its owner with a hop marker carrying the epoch and a fingerprint of (slot count, separator). The owner answers 409 with a moved header when the slot is not its own, and the sender answers 503 with a retry. Only the owner asks Java.
 3. **Refusals** (later). Refused when they span clusters:
    - patterns, `_all` and lists;
    - `_msearch`, `_mget` and `_bulk` items;
@@ -56,12 +58,18 @@ Not changed: with `serverless.clusters.slots` unset (the default), nothing reads
 - AC-5: A key's slot is FNV-1a 64 of its UTF-8 bytes modulo 16,384. The test pins five keys' slots, so a change to the function fails it. The owner and target of any slot are found in the map without allocating.
 - AC-6: The settings are dynamic and registered on every node that serves the cluster settings update route, so `GET _cluster/settings?include_defaults=true` shows them. No new environment variable is read.
 
+- AC-7: A range may end `@<millis>`, the time its owner gained it: a whole number up to 2^53, refused 400 otherwise. A write that changes a slot's owner gives it a gained time no earlier than the latest the replaced map holds. A slot keeping its owner keeps its gained time or drops it. Otherwise the write is refused 400 naming `serverless.clusters.slots`.
+- AC-8: Under a map, a node creates an index or alias only when its slot is owned by `serverless.clusters.self`, does not move, and was not gained within `serverless.clusters.gain_pause_seconds` plus 10 s for clocks. A name another cluster owns is refused 400 naming that cluster. One in a moving slot, on either side, or within the pause, is refused 503, to be retried. While the map set does not read with this cluster's id, every create is refused 503. A backing index follows its stream. The names `.plugins-*`, `.opendistro*`, `.opensearch*`, `.tasks*` and `.ql-*` are each cluster's own and are never refused. Other dot names are placed like any name.
+- AC-9: `serverless.clusters.gain_pause_seconds` is a dynamic cluster setting, 330 by default, at least 330 (a forwarded write's 300 s deadline, a register poll and a margin) and at most 86,400. No map, no check: one cluster creates as before.
+
 ## Test plan
 
 - AC-1, AC-2: a table of good and refused values through the setting's check.
 - AC-3: the judge over pairs of register values. Each refusal is seen failing with its rule removed. A server test writes a map, then a map whose epoch did not rise, and is answered 400.
 - AC-4, AC-5: pure-function tests with pinned slots, and a counting-allocator test of the lookup.
 - AC-6: a booted node shows the settings among the defaults, and its update route judges a written map.
+- AC-7: the judge over maps with and without gained times. Each rule is seen failing with it removed.
+- AC-8, AC-9: the create check over a held map: owner, move, pause and its setting, an unreadable map, backing and system names. A booted node refuses a create and an auto-create of another cluster's name, and a create while a slot moves and once it is gained. The server test is seen failing with the check removed.
 
 ## S3 request budget
 
@@ -74,6 +82,8 @@ None. The map does nothing until slice 2 routes by it, and it does nothing while
 ## Risks
 
 - A tenant is the smallest unit that can move. At about 10M tenants, a slot holds about 610 tenants, and one hot tenant cannot be split.
+- The gained time comes from the clock of whoever wrote the map. The judge can only order it, not check it against a clock. A time far in the future pauses creates in the slot until it passes. A time far in the past gives no pause. Every cluster must use the same register poll interval, or the pause must cover the largest one.
+- A release from a stock cluster creates through its own check, which does not ask the slot map. A release runs on the owner of the name.
 - Clusters whose maps differ briefly during a rollout disagree. The epoch, and slice 2's 409 moved, resolve this. A tool writes the new owner first, then the old owner, then the rest.
 - A cluster whose map fell behind cannot jump to the others' epoch in one write when a slot moved through it: the judge compares only with the cluster's own last map. The tool writes every intermediate map to every cluster, in order.
 - System and dot-prefixed indices (`.kibana`, `.plugins-*`, `.opendistro-*`) get a slot like any other name. Slice 2 must decide whether they stay local.
