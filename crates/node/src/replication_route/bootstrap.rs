@@ -27,6 +27,9 @@ const TRIES: u32 = 3;
 const RECHECK_MILLIS: u64 = 5_000;
 /// How often a copy held back by its node's lease looks at it again.
 const LEASE_WAIT_MILLIS: u64 = 5_000;
+/// How long such a copy waits for its lease before it ends, left to a
+/// takeover: four lease lifetimes of the default.
+const LEASE_GIVE_UP_MILLIS: u64 = 240_000;
 /// The waits before each try at writing a first copy's end.
 const MOVE_WAITS_MILLIS: [u64; 5] = [0, 1_000, 5_000, 30_000, 120_000];
 
@@ -122,7 +125,11 @@ impl ReplicationService {
         let mut outcome = self.copy_all(job);
         // A copy held back while this node's lease did not stand goes on
         // once it stands again, while the record is still this copy's.
-        while matches!(outcome, Err(None)) && !self.role.lease_standing() {
+        let waited = Instant::now();
+        while matches!(outcome, Err(None))
+            && !self.role.lease_standing()
+            && waited.elapsed() < Duration::from_millis(LEASE_GIVE_UP_MILLIS)
+        {
             std::thread::sleep(Duration::from_millis(LEASE_WAIT_MILLIS));
             if !self.role.lease_standing() {
                 continue;
@@ -262,8 +269,6 @@ impl ReplicationService {
         Ok(())
     }
 
-    /// Moves `job`'s record to `state` while it is still this follow and
-    /// active: `false` when it no longer is.
     /// [`Self::move_record`], tried again with a backoff while the store
     /// fails: a first copy whose end is never written stays `bootstrapping`
     /// under a live process, which no server takes over.
@@ -284,6 +289,8 @@ impl ReplicationService {
         Err(last)
     }
 
+    /// Moves `job`'s record to `state` while it is still this follow and
+    /// active: `false` when it no longer is.
     fn move_record(&self, job: &Job, state: State, reason: Option<String>) -> Result<bool, String> {
         Ok(self
             .rewrite(&job.record, job.generation, state, reason)?
@@ -325,12 +332,16 @@ impl ReplicationService {
 
 /// Whether `held` is the follow `record` is and, in its first copy, run by
 /// the same process: a first copy a bucket server took over names that
-/// server. A syncing follow is the same whoever copied it first.
+/// server and when it claimed it, which fences every earlier run, one in
+/// the same process too. A syncing follow is the same whoever copied it
+/// first.
 pub(super) fn same_run(held: &Follow, record: &Follow) -> bool {
     held.follower_uuid == record.follower_uuid
         && held.started_millis == record.started_millis
         && (record.state != State::Bootstrapping
-            || (held.node == record.node && held.ephemeral == record.ephemeral))
+            || (held.node == record.node
+                && held.ephemeral == record.ephemeral
+                && held.claimed_millis == record.claimed_millis))
 }
 
 /// Whether `held`, read after a conflict, may be rewritten from `record`:
@@ -382,6 +393,11 @@ mod tests {
             ..starter.clone()
         };
         assert!(!same_run(&restarted, &starter));
+        let reclaimed = Follow {
+            claimed_millis: Some(9),
+            ..starter.clone()
+        };
+        assert!(!same_run(&reclaimed, &starter));
         // Syncing, the follow is the same whoever copied it first.
         let syncing = Follow {
             state: State::Syncing,

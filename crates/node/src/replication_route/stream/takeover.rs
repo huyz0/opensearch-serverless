@@ -125,8 +125,14 @@ impl ReplicationService {
                 self.stream.lock().first_copies.remove(&record.follower);
                 return;
             }
-            // Its copy here ended without writing its end: run it again.
-            now
+            // Its copy here ended without writing its end: run it again,
+            // after a pause, so a copy that always ends so is not rerun
+            // in a loop.
+            oss_obs::warn!(
+                "replication first copy of this process is not running",
+                index = record.follower.as_str()
+            );
+            now.saturating_add(BUCKET_RETRY_MILLIS)
         } else {
             let live = self.fleet.as_ref().map(|f| f.get()).unwrap_or_default();
             look_again(&live, record, now).unwrap_or(now)
@@ -242,7 +248,8 @@ impl ReplicationService {
                     reason = e.as_str()
                 );
                 // Its swap may have landed: looked at again, as this
-                // process's copy that does not run.
+                // process's copy that does not run (no starter: its time
+                // is already set, so a member change does not move it).
                 let waiting = Waiting {
                     bucket: b,
                     at: crate::clock::now_millis().saturating_add(BUCKET_RETRY_MILLIS),

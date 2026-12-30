@@ -144,6 +144,7 @@ impl ReplicationService {
         let mut inner = self.stream.lock();
         inner.served.remove(&b);
         inner.retry.remove(&b);
+        inner.first_copies.retain(|_, w| w.bucket != b);
         let mut ended = Vec::new();
         for name in inner.table.of_bucket(b) {
             let Some(held) = inner.table.get_mut(&name) else {
