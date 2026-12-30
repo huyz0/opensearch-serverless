@@ -23,11 +23,7 @@ pub(crate) const RUSTFS_SECRET: &str = "stocksecret";
 pub(crate) fn start(bucket: &str) -> Option<(RustFs, String)> {
     use oss_blob::s3::sigv4::{self, Credentials, Scope, UNSIGNED_PAYLOAD};
     let bin = std::env::var_os("RUSTFS_BIN")?;
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = oss_testkit::ports::spare_port();
     let dir = std::env::temp_dir().join(format!("oss-stock-rustfs-{port}"));
     std::fs::create_dir_all(&dir).unwrap();
     let host = format!("127.0.0.1:{port}");

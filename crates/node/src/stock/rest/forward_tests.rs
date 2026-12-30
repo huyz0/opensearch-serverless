@@ -354,9 +354,7 @@ fn bytes_read_first_go_first_and_a_refusing_node_is_passed_over() {
         super::Forward::forward_after(relay, req, resp, read)
     }
     let (base, count, handle) = java(ok);
-    let refusing = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let closed = format!("http://{}", refusing.local_addr().expect("addr"));
-    drop(refusing);
+    let closed = format!("http://127.0.0.1:{}", oss_testkit::ports::spare_port());
     let upstreams = Arc::new(Upstreams::default());
     upstreams.set(known(vec![closed.clone(), base.clone()], 100 << 20));
     let server = serve_with(Relay::new(upstreams, 1), after);

@@ -36,6 +36,7 @@ check-register-swaps.py
 check-plugin-registers.py
 check-dev-notes.py
 check-notifications-no-proxy.py
+check-released-ports.py
 check-structured-logs.py
 check-port-map.py
 check-invariants.py

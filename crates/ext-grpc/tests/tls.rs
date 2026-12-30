@@ -88,9 +88,7 @@ fn a_node_whose_certificate_the_plugin_does_not_trust_is_refused() {
 #[test]
 fn nothing_listening_on_the_address_is_unreachable() {
     let pki = Pki::new();
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let addr = free.local_addr().expect("addr");
-    drop(free);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()));
     let client = GrpcClient::tcp(addr, pki.client("plugin.test"), DEADLINE);
     assert_eq!(
         client.call("rest", b"", 8).unwrap_err().kind(),

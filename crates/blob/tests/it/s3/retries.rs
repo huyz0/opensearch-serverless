@@ -1,7 +1,5 @@
 //! Retries, refusals and argument checks over HTTP.
 
-use std::net::TcpListener;
-
 use crate::s3::{BUCKET, REGION, assert_counts, config, fixture, get_all, put};
 use oss_blob::*;
 
@@ -88,12 +86,8 @@ fn injected_store_faults_are_retried_and_each_attempt_counted() {
 // AC-8
 #[test]
 fn a_connection_that_never_opens_is_retried_and_counted() {
-    // A port that was free a moment ago and has no listener now.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A port reserved for this test that nothing listens on.
+    let port = oss_testkit::ports::spare_port();
     let client = S3Store::new(config(
         &format!("http://127.0.0.1:{port}"),
         crate::s3::credentials(),

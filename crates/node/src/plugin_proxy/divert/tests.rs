@@ -417,11 +417,7 @@ fn a_name_the_catalog_cannot_be_read_for_is_refused_not_guessed() {
 #[test]
 fn a_stock_cluster_that_takes_no_connection_is_a_named_503() {
     let node = node();
-    let port = TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
-        .port();
+    let port = oss_testkit::ports::spare_port();
     set_upstream(&node, &format!("http://127.0.0.1:{port}"));
     let answer = send(&node, SEARCH);
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");

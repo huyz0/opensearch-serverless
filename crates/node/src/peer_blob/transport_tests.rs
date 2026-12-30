@@ -91,9 +91,7 @@ fn a_peer_that_never_answers_costs_at_most_the_deadline() {
 
 #[test]
 fn a_peer_with_nothing_listening_or_no_lease_is_unavailable() {
-    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = gone.local_addr().unwrap().to_string();
-    drop(gone);
+    let address = format!("127.0.0.1:{}", oss_testkit::ports::spare_port());
     assert_eq!(
         read_from(&peer(&address, Duration::from_millis(300))),
         Err(BlobError::Unavailable)

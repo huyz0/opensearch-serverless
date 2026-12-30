@@ -339,9 +339,8 @@ fn lose(cluster: &mut Cluster, loss: Loss) -> Option<std::net::TcpListener> {
         Loss::LeaseGone => cluster.addresses.lock().unwrap()[0] = None,
         Loss::Refused => {
             // A port nothing listens on.
-            let closed = std::net::TcpListener::bind("127.0.0.1:0")
-                .and_then(|l| l.local_addr())
-                .expect("a port");
+            let closed =
+                std::net::SocketAddr::from(([127, 0, 0, 1], oss_testkit::ports::spare_port()));
             cluster.addresses.lock().unwrap()[0] = Some(closed);
         }
         Loss::Stalled => {}
