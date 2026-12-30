@@ -68,13 +68,12 @@ impl ReplicationService {
         self.step_member(job, commit, buf, tuning);
         for (follow, seen) in mates {
             let commit = member(read.as_ref(), &follow);
-            // Only a member whose commit moved reads its follower manifest.
-            let free = !matches!(&commit, Ok(Some((c, _))) if !seen.unchanged(c));
-            if !free {
+            let budget = || {
                 let now = crate::clock::now_millis();
-                if !self.stream.lock().budget.may_poll(now, tuning.rate) {
-                    continue;
-                }
+                self.stream.lock().budget.may_poll(now, tuning.rate)
+            };
+            if !may_step(&commit, &seen, budget) {
+                continue;
             }
             let mate = Job {
                 follow,
@@ -103,6 +102,18 @@ impl ReplicationService {
     }
 }
 
+/// Whether a mate with `commit`, whose last step saw `seen`, steps now: one
+/// that reads nothing more always does; one whose member moved, and so
+/// reads its follower manifest, only while `budget` allows.
+fn may_step(
+    commit: &Result<Option<(Vec<u8>, u64)>, RestoreError>,
+    seen: &Seen,
+    budget: impl FnOnce() -> bool,
+) -> bool {
+    let moved = matches!(commit, Ok(Some((c, _))) if !seen.unchanged(c));
+    !moved || budget()
+}
+
 /// `follow`'s leader's commit in `read`, none when the bucket has published
 /// nothing.
 fn member(
@@ -114,4 +125,25 @@ fn member(
     };
     let name = follow.leader_bucket.as_deref().unwrap_or_default();
     bucket.commit_of(name, &follow.leader_uuid)
+}
+
+#[cfg(test)]
+mod tests {
+    use oss_meta::{RestoreError, Seen};
+
+    use super::may_step;
+
+    #[test]
+    fn only_a_mate_whose_member_moved_waits_for_the_budget() {
+        let never = || -> bool { panic!("asked the budget") };
+        let fresh = Seen::default();
+        // Nothing to read past the bucket: no commit, or an error.
+        assert!(may_step(&Ok(None), &fresh, never));
+        let refused = Err(RestoreError::Unsupported("not a member"));
+        assert!(may_step(&refused, &fresh, never));
+        // A commit this follow has not seen reads its follower manifest.
+        let moved = Ok(Some((b"commit".to_vec(), 1)));
+        assert!(may_step(&moved, &fresh, || true));
+        assert!(!may_step(&moved, &fresh, || false));
+    }
 }

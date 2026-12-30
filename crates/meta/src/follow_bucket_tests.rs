@@ -110,7 +110,12 @@ fn a_bucket_read_refuses_a_member_it_does_not_name_or_another_bucket() {
     publish(&leader, 3, &[("_0.cfs", b"compound")]);
     into_bucket(&leader, BUCKET, true, true);
     let bucket = read(&bucket_copier(&leader, &follower)).unwrap();
-    assert!(bucket.generation() > 0);
+    let key = bucket_manifest_key(LEADER_BASE, BUCKET).unwrap();
+    let at = leader
+        .read_register(&key, &mut vec![0u8; 1 << 16])
+        .unwrap()
+        .unwrap();
+    assert_eq!(bucket.generation(), at.generation);
     let gone = bucket.commit_of(BUCKET, "Xu9").expect_err("not named");
     assert!(gone.to_string().contains("not a member"), "{gone}");
     let other = bucket.commit_of("b8", LEADER.1).expect_err("other bucket");
@@ -203,4 +208,36 @@ fn a_seen_step_says_which_commit_would_cost_nothing_more() {
         ..seen
     };
     assert!(!leader_only.unchanged(&bytes));
+}
+
+#[test]
+fn what_a_read_keeps_is_the_register_or_its_body_decompressed() {
+    let (leader, _) = stores();
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    into_bucket(&leader, BUCKET, true, true);
+    let key = bucket_manifest_key(LEADER_BASE, BUCKET).unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let at = leader.read_register(&key, &mut buf).unwrap().unwrap();
+    let json = buf[..at.len].to_vec();
+    assert_eq!(LeaderBucket::kept_length(&json), json.len());
+    let manifest = BucketManifest::parse(&json).unwrap();
+    let packed = manifest
+        .encode_compact(oss_format::ManifestCodec::Zstd)
+        .unwrap();
+    let plain = manifest
+        .encode_compact(oss_format::ManifestCodec::None)
+        .unwrap();
+    assert_eq!(
+        LeaderBucket::kept_length(&packed),
+        plain.len().max(packed.len())
+    );
+    let kept = LeaderBucket::of(&packed, 7).unwrap();
+    assert_eq!(kept.generation(), 7);
+    assert_eq!(
+        kept.commit_of(BUCKET, LEADER.1).unwrap(),
+        LeaderBucket::of(&plain, 7)
+            .unwrap()
+            .commit_of(BUCKET, LEADER.1)
+            .unwrap()
+    );
 }
