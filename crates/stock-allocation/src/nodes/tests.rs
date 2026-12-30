@@ -122,3 +122,29 @@ fn nodes_outside_the_cluster_still_hold_their_copies() {
     assert_eq!(nodes.slots_on("n1").len(), 1);
     assert!(nodes.slot_on("n1", &s).is_some() && nodes.slot_on("n9", &s).is_none());
 }
+
+#[test]
+fn the_unassigned_list_sorts_stably_and_takes_copies_back_at_its_end() {
+    let state = crate::testkit::decided("max_retry");
+    let mut nodes = RoutingNodes::new(&state, &DelayClock::new(), 0).unwrap();
+    let key = |c: &Copy| (c.shard.index.name.clone(), c.shard.id, !c.primary());
+    let before: Vec<_> = nodes.unassigned().iter().map(key).collect();
+    nodes.sort_unassigned_by(|a, b| key(b).cmp(&key(a)));
+    let mut sorted = before.clone();
+    sorted.sort_by(|a, b| b.cmp(a));
+    assert_ne!(before, sorted, "the fixture must start out of order");
+    assert_eq!(
+        nodes.unassigned().iter().map(key).collect::<Vec<_>>(),
+        sorted
+    );
+    let drained = nodes.drain_unassigned();
+    assert!(nodes.unassigned().is_empty());
+    for copy in drained.into_iter().rev() {
+        nodes.push_unassigned(copy);
+    }
+    sorted.reverse();
+    assert_eq!(
+        nodes.unassigned().iter().map(key).collect::<Vec<_>>(),
+        sorted
+    );
+}

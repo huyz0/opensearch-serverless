@@ -52,7 +52,13 @@ impl Decider for ClusterRebalance {
         };
         match kind {
             "indices_primaries_active" => {
-                if nodes.unassigned().iter().any(|c| c.primary()) {
+                // `hasUnassignedPrimaries` counts the ignored ones too.
+                if nodes
+                    .unassigned()
+                    .iter()
+                    .chain(nodes.ignored())
+                    .any(|c| c.primary())
+                {
                     return no("unassigned primary");
                 }
                 if inactive_primaries > 0 {
@@ -63,7 +69,7 @@ impl Decider for ClusterRebalance {
                 }));
             }
             "indices_all_active" => {
-                if !nodes.unassigned().is_empty() {
+                if !nodes.unassigned().is_empty() || !nodes.ignored().is_empty() {
                     return no("unassigned");
                 }
                 if inactive_shards > 0 {

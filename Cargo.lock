@@ -2427,6 +2427,7 @@ dependencies = [
 name = "oss-stock-allocation"
 version = "0.1.0"
 dependencies = [
+ "lucene-util",
  "oss-stock-cluster-state",
  "oss-transport",
 ]

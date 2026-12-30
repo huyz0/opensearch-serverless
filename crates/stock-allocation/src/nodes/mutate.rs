@@ -228,21 +228,7 @@ impl RoutingNodes {
             )));
         }
         let unassigned = self.unassigned.remove(position);
-        let new_id = if existing.is_some() {
-            String::new()
-        } else {
-            ids.next_id()
-        };
-        let initialized = unassigned.initialize(node, existing, new_id, size);
-        let slot = self.place(initialized.clone())?;
-        self.inactive_shards = self.inactive_shards.saturating_add(1);
-        if initialized.primary() {
-            self.inactive_primaries = self.inactive_primaries.saturating_add(1);
-        }
-        self.recovery(&initialized, true)?;
-        self.assigned_add(&initialized.shard, slot);
-        changes.shard_initialized(&initialized);
-        Ok(slot)
+        self.initialize_shard(&unassigned, node, existing, size, changes, ids)
     }
 
     /// `relocateShard`: the started copy in `slot` starts moving to `to`.

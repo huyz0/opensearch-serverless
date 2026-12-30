@@ -9,6 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+lucene-util = { workspace = true }
 oss-stock-cluster-state = { workspace = true }
 oss-transport = { workspace = true }
 

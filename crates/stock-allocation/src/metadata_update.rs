@@ -132,6 +132,16 @@ fn put_all(metadata: &Metadata, updated: HashMap<String, IndexMetadata>) -> Opti
         index.version = index.version.saturating_add(1);
         next.indices.insert(name, std::sync::Arc::new(index));
     }
+    // `Metadata.Builder(metadata)` copies the indices into a new map,
+    // sized for them, which may iterate in another order.
+    let order = JavaHashSet::copied(metadata.indices.iter().map(|(n, _)| n.as_str()));
+    let mut indices = oss_stock_cluster_state::map::Map::new();
+    for name in order.ordered() {
+        if let Some(index) = next.indices.get(name) {
+            indices.insert(name.to_owned(), index.clone());
+        }
+    }
+    next.indices = indices;
     Some(next)
 }
 

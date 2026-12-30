@@ -1,19 +1,12 @@
-//! The routing core of `AllocationService`: start shards, fail shards and
-//! drop dead nodes' copies, then build the next state.
+//! `AllocationService`: start shards, fail shards and drop dead nodes'
+//! copies, then build the next state; a failed-shard round and a reroute
+//! end with the allocators (`reroute.rs`).
 //!
 //! Ported from `server/src/main/java/org/opensearch/cluster/routing/allocation/AllocationService.java`
 //! at 3.10.0 (`applyStartedShards`, `applyFailedShards`,
 //! `disassociateDeadNodes`, `removeDelayMarkers`, `buildResult`) with
-//! `RoutingTable.Builder.updateNodes`. The allocators that place
-//! unassigned copies come later: a failed-shard round here ends with the
-//! delay markers alone, as Java's would with allocators that place
-//! nothing.
-//!
-//! One deviation: Java shuffles the unassigned copies at the start of
-//! each of these rounds; here they keep the table's order. Nothing in
-//! these rounds reads that order, and the routing table Java writes
-//! groups copies by shard, so only two unassigned copies of one shard
-//! could come out swapped.
+//! `RoutingTable.Builder.updateNodes`. Each round shuffles the unassigned
+//! copies first, as Java's does, with the host's draws.
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::map::Map;
@@ -23,6 +16,7 @@ use oss_stock_cluster_state::routing::{IndexRoutingTable, IndexShardRoutingTable
 use oss_stock_cluster_state::wire::settings::Settings;
 
 use crate::Clock;
+use crate::allocation::RoutingAllocation;
 use crate::changes::Changes;
 use crate::copy::{Copy, ShardId};
 use crate::delay::DelayClock;
@@ -31,6 +25,7 @@ use crate::ids::AllocationIds;
 use crate::java_hash::JavaHashSet;
 use crate::metadata_update::{StaleShard, apply_changes, index_safe, remove_stale_ids};
 use crate::nodes::RoutingNodes;
+use crate::random::Randomness;
 use crate::settings::{cluster_settings, migrating_to_remote_store};
 use crate::unassigned::{failed_shard, node_left_timeout_nanos, plain, reason, remaining_delay};
 
@@ -54,6 +49,23 @@ pub struct FailedShard {
     pub failure: Option<RawException>,
     /// Whether its id leaves the in-sync set.
     pub mark_as_stale: bool,
+    /// The node the request names the copy on (the routing entry's
+    /// current node), which the round's allocators then leave out for the
+    /// shard, even when an earlier entry already failed the copy.
+    pub node: String,
+}
+
+/// What the host lends a round: the times it kept from the last round,
+/// the clock, new allocation ids, and the draws it shuffles with.
+pub struct Host<'h> {
+    /// The unassigned copies' monotonic times from the last round.
+    pub delays: &'h DelayClock,
+    /// The clock.
+    pub clock: &'h Clock,
+    /// New allocation ids.
+    pub ids: &'h mut dyn AllocationIds,
+    /// The draws shuffles take.
+    pub random: &'h mut dyn Randomness,
 }
 
 /// What a round made.
@@ -67,18 +79,57 @@ pub struct Outcome {
     pub delays: DelayClock,
 }
 
-/// The routing core of `AllocationService`, sans-IO: the host supplies the
-/// clock, new allocation ids and the times it kept from the last round.
-#[derive(Debug, Clone, Default)]
+/// `AllocationService`, sans-IO: the host lends each round a [`Host`].
+#[derive(Debug, Clone)]
 pub struct AllocationService {
-    node_settings: Settings,
+    pub(crate) node_settings: Settings,
+    /// Whether rounds end with the balanced allocator.
+    pub(crate) allocators: bool,
+    /// Whether the balancer takes the copies Java's gateway allocators
+    /// would place (else such a round is refused).
+    pub(crate) no_gateway: bool,
+}
+
+impl Default for AllocationService {
+    fn default() -> Self {
+        Self::new(Settings::default())
+    }
 }
 
 impl AllocationService {
     /// A service whose rounds read `node_settings` under the cluster's
-    /// (`RoutingAllocation.clusterSettings`).
+    /// (`RoutingAllocation.clusterSettings`), with the stock deciders and
+    /// the balanced allocator. The gateway allocators are not ported: a
+    /// round with an unassigned copy they would place (a primary recovering
+    /// from its store or a snapshot, a replica not new with its index) is
+    /// refused.
     pub fn new(node_settings: Settings) -> Self {
-        Self { node_settings }
+        Self {
+            node_settings,
+            allocators: true,
+            no_gateway: false,
+        }
+    }
+
+    /// As [`AllocationService::new`], but the balancer places every
+    /// unassigned copy, as Java's does with a gateway that places nothing
+    /// (`NoopGatewayAllocator`).
+    pub fn without_gateway(node_settings: Settings) -> Self {
+        Self {
+            node_settings,
+            allocators: true,
+            no_gateway: true,
+        }
+    }
+
+    /// A service whose allocators place and move nothing: each round is
+    /// its routing core alone.
+    pub fn routing_only(node_settings: Settings) -> Self {
+        Self {
+            node_settings,
+            allocators: false,
+            no_gateway: true,
+        }
     }
 
     /// `applyStartedShards`: each initializing copy starts, replicas
@@ -94,15 +145,14 @@ impl AllocationService {
         &self,
         state: &ClusterState,
         started: &[CopyRef],
-        delays: &DelayClock,
-        clock: &Clock,
-        ids: &mut dyn AllocationIds,
+        host: &mut Host<'_>,
     ) -> Result<Outcome, AllocationError> {
         if started.is_empty() {
-            return Ok(unchanged(delays));
+            return Ok(unchanged(host.delays));
         }
         guard(state)?;
-        let mut nodes = RoutingNodes::new(state, delays, clock.nanos)?;
+        let mut nodes = RoutingNodes::new(state, host.delays, host.clock.nanos)?;
+        nodes.shuffle_unassigned(host.random);
         let mut changes = Changes::default();
         let mut ordered: Vec<&CopyRef> = started.iter().collect();
         // Starting a primary relocation target can reinitialize replicas.
@@ -121,60 +171,77 @@ impl AllocationService {
                     shard: entry.shard.to_string(),
                     allocation_id: entry.allocation_id.clone(),
                 })?;
-            nodes.start_shard(slot, &mut changes, ids)?;
+            nodes.start_shard(slot, &mut changes, host.ids)?;
         }
         build_result(state, &state.metadata, &nodes, &changes)
     }
 
     /// `applyFailedShards`: stale ids leave their in-sync sets, then each
     /// failed copy still in the table fails (one already gone is skipped),
-    /// then the delay markers whose time is up are cleared.
+    /// then the round reroutes.
     ///
     /// # Errors
     ///
     /// [`AllocationError::IndexNotFound`] for an unknown index;
-    /// [`AllocationError::Setting`] for a delay timeout that does not
-    /// parse; [`AllocationError::Unsupported`] while the cluster migrates
-    /// to a remote store.
+    /// [`AllocationError::Setting`] for a setting that does not parse;
+    /// [`AllocationError::Unsupported`] while the cluster migrates to a
+    /// remote store; a decider's error.
     pub fn apply_failed_shards(
         &self,
         state: &ClusterState,
         failed: &[FailedShard],
         stale: &[StaleShard],
-        delays: &DelayClock,
-        clock: &Clock,
+        host: &mut Host<'_>,
     ) -> Result<Outcome, AllocationError> {
         if failed.is_empty() && stale.is_empty() {
-            return Ok(unchanged(delays));
+            return Ok(unchanged(host.delays));
         }
         guard(state)?;
-        let pruned = remove_stale_ids(&state.metadata, stale)?;
-        let metadata = pruned.as_ref().unwrap_or(&state.metadata);
-        let mut nodes = RoutingNodes::new(state, delays, clock.nanos)?;
+        let pruned = remove_stale_ids(&state.metadata, stale)?.map(|metadata| {
+            let mut tmp = state.clone();
+            tmp.metadata = metadata;
+            tmp
+        });
+        let tmp = pruned.as_ref().unwrap_or(state);
+        let mut nodes = RoutingNodes::new(tmp, host.delays, host.clock.nanos)?;
+        nodes.shuffle_unassigned(host.random);
+        let mut round =
+            RoutingAllocation::owning(nodes, tmp, &self.node_settings, host.clock.nanos);
         let mut changes = Changes::default();
         for entry in failed {
-            index_safe(metadata, &entry.copy.shard)?;
-            let Some(slot) = slot_of(&nodes, &entry.copy) else {
+            index_safe(&tmp.metadata, &entry.copy.shard)?;
+            let slot = slot_of(round.routing_nodes(), &entry.copy);
+            let current = slot.and_then(|s| round.routing_nodes().at(s)).cloned();
+            round.ignore_shard_for_node(&entry.copy.shard, &entry.node);
+            let (Some(slot), Some(copy)) = (slot, current) else {
                 // Failed in an earlier step of this round, or long gone.
                 continue;
             };
-            let copy = nodes
-                .at(slot)
-                .cloned()
-                .ok_or_else(|| AllocationError::inconsistent("a slot emptied while read"))?;
-            let info = failed_shard(&copy, &entry.message, entry.failure.clone(), clock.millis);
+            let info = failed_shard(
+                &copy,
+                &entry.message,
+                entry.failure.clone(),
+                host.clock.millis,
+            );
             if entry.mark_as_stale {
                 changes.remove_allocation_id(&copy);
             }
-            nodes.fail_shard(slot, &info, clock.nanos, &mut changes)?;
+            round
+                .routing_nodes_mut()
+                .fail_shard(slot, &info, host.clock.nanos, &mut changes)?;
         }
-        self.remove_delay_markers(metadata, &mut nodes, &mut changes, clock)?;
-        build_result(state, metadata, &nodes, &changes)
+        self.reroute_round(&mut round, &mut changes, host)?;
+        let nodes = round.into_routing_nodes();
+        build_result(state, &tmp.metadata, &nodes, &changes)
     }
 
     /// `disassociateDeadNodes` without the reroute: every copy on a node
     /// that is no longer a data node of the cluster fails as `NODE_LEFT`,
-    /// delayed when its index's node-left timeout is above zero.
+    /// delayed when its index's node-left timeout is above zero. Java's
+    /// `disassociateDeadNodes(state, true, ..)` then reroutes: call
+    /// [`Self::reroute`] on the result (the state given when nothing
+    /// changed) with the returned delays, which draws its own shuffle as
+    /// Java's does.
     ///
     /// # Errors
     ///
@@ -182,11 +249,12 @@ impl AllocationService {
     pub fn disassociate_dead_nodes(
         &self,
         state: &ClusterState,
-        delays: &DelayClock,
-        clock: &Clock,
+        host: &mut Host<'_>,
     ) -> Result<Outcome, AllocationError> {
         guard(state)?;
+        let (delays, clock) = (host.delays, host.clock);
         let mut nodes = RoutingNodes::new(state, delays, clock.nanos)?;
+        nodes.shuffle_unassigned(host.random);
         let mut changes = Changes::default();
         let settings = cluster_settings(&self.node_settings, &state.metadata);
         for node_id in nodes.node_ids_in_java_order() {
@@ -222,7 +290,7 @@ impl AllocationService {
 
     /// `removeDelayMarkers`: a delayed copy whose node-left timeout has
     /// passed is no longer delayed.
-    fn remove_delay_markers(
+    pub(crate) fn remove_delay_markers(
         &self,
         metadata: &Metadata,
         nodes: &mut RoutingNodes,
@@ -245,7 +313,7 @@ impl AllocationService {
     }
 }
 
-fn guard(state: &ClusterState) -> Result<(), AllocationError> {
+pub(crate) fn guard(state: &ClusterState) -> Result<(), AllocationError> {
     if migrating_to_remote_store(&state.metadata) {
         return Err(AllocationError::unsupported(
             "allocation while migrating to a remote store",
@@ -267,7 +335,7 @@ fn slot_of(nodes: &RoutingNodes, entry: &CopyRef) -> Option<crate::nodes::Slot> 
     nodes.by_allocation_id(&entry.shard, &entry.allocation_id)
 }
 
-fn unchanged(delays: &DelayClock) -> Outcome {
+pub(crate) fn unchanged(delays: &DelayClock) -> Outcome {
     Outcome {
         state: None,
         delays: delays.clone(),
@@ -276,7 +344,7 @@ fn unchanged(delays: &DelayClock) -> Outcome {
 
 /// `buildResult`: the routing table from the nodes, at the old table's
 /// version, and the metadata the changes imply.
-fn build_result(
+pub(crate) fn build_result(
     state: &ClusterState,
     metadata: &Metadata,
     nodes: &RoutingNodes,

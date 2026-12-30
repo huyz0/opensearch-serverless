@@ -3,19 +3,23 @@
 //! here, up to the allocation ids a round draws and the wall clock.
 
 use oss_stock_allocation::{
-    AllocationService, Clock, CopyRef, DelayClock, FailedShard, SequenceIds, StaleShard,
+    AllocationService, Clock, CopyRef, DelayClock, FailedShard, StaleShard,
 };
 
-use crate::support::{Case, cases, known_ids, normalized, shard};
+use crate::support::{Case, cases, host, known_ids, node_of, normalized, shard};
 
 fn run(case: &Case) -> oss_stock_cluster_state::ClusterState {
-    let service = AllocationService::default();
+    run_with(&AllocationService::routing_only(Default::default()), case)
+}
+
+/// The state `service` makes of the case's call.
+pub fn run_with(service: &AllocationService, case: &Case) -> oss_stock_cluster_state::ClusterState {
     let clock = Clock {
         nanos: 1_000_000_000_000,
         millis: case.millis.0,
     };
     let delays = DelayClock::new();
-    let mut ids = SequenceIds::new("rust-new-");
+    let mut host = host(&delays, &clock);
     let state = &case.before;
     let outcome = match case.op.as_str() {
         "started" => {
@@ -27,7 +31,7 @@ fn run(case: &Case) -> oss_stock_cluster_state::ClusterState {
                     allocation_id: a[3].clone(),
                 })
                 .collect();
-            service.apply_started_shards(state, &started, &delays, &clock, &mut ids)
+            service.apply_started_shards(state, &started, &mut host)
         }
         "failed" => {
             let mut failed = Vec::new();
@@ -48,12 +52,15 @@ fn run(case: &Case) -> oss_stock_cluster_state::ClusterState {
                         message: a[5].clone(),
                         failure: None,
                         mark_as_stale: a[4] == "1",
+                        // The recorder's copy no longer in the table is on n4.
+                        node: node_of(state, &a[3]).unwrap_or_else(|| "n4".into()),
                     });
                 }
             }
-            service.apply_failed_shards(state, &failed, &stale, &delays, &clock)
+            service.apply_failed_shards(state, &failed, &stale, &mut host)
         }
-        "dead" => service.disassociate_dead_nodes(state, &delays, &clock),
+        "dead" => service.disassociate_dead_nodes(state, &mut host),
+        "reroute" => service.reroute(state, &mut host),
         other => panic!("{}: op {other}", case.name),
     };
     let outcome = outcome.unwrap_or_else(|e| panic!("{}: {e}", case.name));
@@ -64,8 +71,23 @@ fn run(case: &Case) -> oss_stock_cluster_state::ClusterState {
 fn every_recorded_round_makes_javas_next_state() {
     let cases = cases();
     assert!(cases.len() >= 37, "fixtures missing");
+    let failures = differences(&cases, run);
+    assert!(
+        failures.is_empty(),
+        "{} of {} differ:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
+/// Each case whose state `run` makes differs from Java's, with how.
+pub fn differences(
+    cases: &[Case],
+    run: impl Fn(&Case) -> oss_stock_cluster_state::ClusterState,
+) -> Vec<String> {
     let mut failures = Vec::new();
-    for case in &cases {
+    for case in cases {
         let known = known_ids(&case.before);
         let ours = normalized(&run(case), &known, case.millis);
         let java = normalized(&case.after, &known, case.millis);
@@ -97,15 +119,16 @@ fn every_recorded_round_makes_javas_next_state() {
             ));
         } else if ours != java {
             failures.push(format!("{}: elsewhere in the state", case.name));
+        } else if wire_order(&ours) != wire_order(&java) {
+            failures.push(format!(
+                "{}: wire order\n ours {:#?}\n java {:#?}",
+                case.name,
+                wire_order(&ours),
+                wire_order(&java)
+            ));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} of {} differ:\n{}",
-        failures.len(),
-        cases.len(),
-        failures.join("\n")
-    );
+    failures
 }
 
 /// What equality leaves out but the wire carries: each shard's copies and
