@@ -4,6 +4,7 @@
 mod gcp_sync;
 mod handoff;
 mod lease_state;
+mod lease_sync;
 mod lost;
 mod on_disk;
 mod peers;
@@ -111,6 +112,8 @@ pub(crate) fn add_with_shard_actions(
     add_handlers(handlers, stock);
 }
 
+#[cfg(test)]
+mod lease_sync_tests;
 #[cfg(test)]
 mod lease_tests;
 #[cfg(test)]

@@ -1834,6 +1834,8 @@ src/stock/stock_shards/shard_state_tests.rs	new		tests of the shard state file a
 src/stock/stock_shards/state_file.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	the frame and generations of a stock copy's _state files
 src/stock/stock_shards/lease_state.rs	port	server/src/main/java/org/opensearch/index/seqno/RetentionLeases.java@b9f09249	a stock copy's retention lease file and the leases a replica holds
 src/stock/stock_shards/lease_state_tests.rs	new		tests of the retention lease file against one stock 3.10.0 wrote
+src/stock/stock_shards/lease_sync.rs	port	server/src/main/java/org/opensearch/index/seqno/RetentionLeaseSyncAction.java@b9f09249	a stock primary's periodic lease renewal, expiry, persistence and sync (IndexShard.syncRetentionLeases)
+src/stock/stock_shards/lease_sync_tests.rs	new		tests of a stock primary's lease syncs
 src/stock/stock_shards/lease_tests.rs	new		tests of the leases a stock replica takes, persists, lists and carries into its promotion
 src/stock/stock_shards/lost.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy that fails while open let go and recorded for the data plane to report (failShard)
 src/stock/stock_shards/lost_tests.rs	new		tests of a stock copy lost while open

@@ -40,7 +40,7 @@ pub(crate) struct Group {
 }
 
 /// The milliseconds since the epoch, for the tracker's leases.
-fn now_millis() -> i64 {
+pub(super) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -211,8 +211,7 @@ impl Group {
         self.tracker.retention_leases()
     }
 
-    /// The tracker, for a test to change what it holds.
-    #[cfg(test)]
+    /// The tracker, for the lease syncs to change its leases.
     pub(super) fn tracker_mut(&mut self) -> &mut ReplicationTracker {
         &mut self.tracker
     }
@@ -228,6 +227,8 @@ impl Group {
             return;
         }
         self.followed = state.version;
+        self.tracker
+            .update_settings(super::lease_sync::tracker_settings(state, shard));
         let routed = routing_of(state, shard).filter(|(_, r)| {
             r.copies
                 .iter()
