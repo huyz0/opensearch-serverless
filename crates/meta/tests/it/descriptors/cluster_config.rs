@@ -185,6 +185,34 @@ fn a_checked_update_judges_the_merged_result_and_writes_nothing_it_refuses() {
     }
 }
 
+// docs/specs/serverless-clusters AC-3
+#[test]
+fn a_judged_update_sees_the_value_it_replaces() {
+    for b in all() {
+        let c = config(&b);
+        let mut buf = [0u8; 1024];
+        // Set once: a judge comparing before and after.
+        let once = |before: &ClusterSettings, after: &ClusterSettings| match before.get("id") {
+            Some(was) if after.get("id") != Some(was) => Err("id is set once".to_owned()),
+            _ => Ok(()),
+        };
+        c.update_judged(&[("id", Some("x"))], &mut buf, &once)
+            .unwrap();
+        c.update_judged(&[("id", Some("x"))], &mut buf, &once)
+            .unwrap();
+        let held = c.read(&mut buf).unwrap();
+        let (got, sent) = counted(b.meter(), || {
+            c.update_judged(&[("id", Some("y"))], &mut buf, &once)
+        });
+        assert!(
+            matches!(&got, Err(MetaError::SettingsRefused(SettingsRefused::Invalid { reason })) if reason == "id is set once"),
+            "{got:?}"
+        );
+        assert_eq!(sent, [(Get, 1)], "{:?}", b.kind);
+        assert_eq!(c.read(&mut buf).unwrap(), held);
+    }
+}
+
 #[test]
 fn a_value_too_long_for_the_buffer_is_refused() {
     for b in all() {

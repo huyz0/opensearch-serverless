@@ -104,3 +104,7 @@ src/manifest_holders.rs	new		the holders a commit's copy gate confirmed, written
 src/directory.rs	new		the root register of a sharded directory set and the shard function (ADR 0190)
 src/field_bounds.rs	new		keyword term bounds and absent fields beside the numeric digest; the Java skips the key
 src/geo_bounds.rs	new		geo_point boxes of a commit as encoded ints, the geo key of field_bounds
+src/slot_map.rs	new		slot map of several serverless clusters behind one endpoint: tenant key, slot hash, placement lookup
+src/slot_map/origins.rs	new		each cluster id's origin, as the cluster setting holds it
+src/slot_map/judge.rs	new		the rules a change of the slot map, origins and self keeps against the value it replaces
+src/slot_map/tests.rs	new		pinned slots, tenant keys, refused maps and the judge's rules

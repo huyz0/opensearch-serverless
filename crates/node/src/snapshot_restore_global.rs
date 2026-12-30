@@ -253,6 +253,11 @@ fn restorable(key: &str) -> bool {
     if crate::settings::formed::reserved(key) {
         return false;
     }
+    // Which clusters hold which tenants, and this cluster's id: a snapshot's
+    // are another time's or another cluster's, never this register's.
+    if key.starts_with(crate::security_runtime::CLUSTERS_PREFIX) {
+        return false;
+    }
     if crate::security_runtime::admin_only_setting(key) {
         oss_obs::warn!(
             "snapshot restore leaves a setting as it is: only the security administrator sets it",
@@ -362,6 +367,10 @@ mod tests {
         assert!(restorable("serverless.snapshots.stock.enabled"));
         assert!(restorable("plugins.security.restapi.roles_enabled"));
         assert!(restorable("serverless.sql.enabled"));
+        // docs/specs/serverless-clusters AC-3: never another cluster's or time's map.
+        assert!(!restorable("serverless.clusters.slots"));
+        assert!(!restorable("serverless.clusters.self"));
+        assert!(!restorable("serverless.clusters.origins"));
     }
 
     // docs/specs/metadata-on-state AC-25

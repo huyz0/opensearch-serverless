@@ -121,6 +121,7 @@ mod boot_security_saml;
 mod boot_security_tenants;
 mod boot_security_token_lists;
 mod boot_seeds;
+mod boot_serverless_clusters;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
 mod boot_stock_creates;

@@ -379,24 +379,36 @@ impl ClusterService {
             .admin_check
             .get()
             .filter(|_| changes.iter().any(|(key, _)| admin_only_key(key)));
-        let written = self
-            .config
-            .update_checked(&changes, &mut buf, &|merged| {
-                if let Some(check) = admin_check {
-                    check(merged)?;
-                }
-                if names_switch {
-                    oss_writer::publish::staging::check_switches(merged)?;
-                }
-                if names_mark {
-                    crate::disk_class::check(merged)?;
-                }
-                if names_shape {
-                    check_ebs_shape(merged)?;
-                }
-                Ok(())
-            })
-            .map_err(|e| failed(&e))?;
+        let names_clusters = changes
+            .iter()
+            .any(|(key, _)| crate::settings::clusters::names(key));
+        let check = |merged: &oss_format::ClusterSettings| -> Result<(), String> {
+            if let Some(check) = admin_check {
+                check(merged)?;
+            }
+            if names_switch {
+                oss_writer::publish::staging::check_switches(merged)?;
+            }
+            if names_mark {
+                crate::disk_class::check(merged)?;
+            }
+            if names_shape {
+                check_ebs_shape(merged)?;
+            }
+            Ok(())
+        };
+        // An update naming the cluster map is judged against the value it
+        // replaces, read in the same attempt.
+        let written = if names_clusters {
+            self.config
+                .update_judged(&changes, &mut buf, &|before, after| {
+                    crate::settings::clusters::judge(before, after)?;
+                    check(after)
+                })
+        } else {
+            self.config.update_checked(&changes, &mut buf, &check)
+        }
+        .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {
             gates.apply(&written);
         }

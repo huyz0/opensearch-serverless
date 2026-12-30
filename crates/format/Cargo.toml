@@ -30,6 +30,9 @@ name = "skip_copies_nothing"
 [[test]]
 name = "node_log_alloc"
 
+[[test]]
+name = "slot_map_alloc"
+
 # Wall-clock bench of the write path's byte work; no external harness.
 [[bench]]
 name = "write_path"
