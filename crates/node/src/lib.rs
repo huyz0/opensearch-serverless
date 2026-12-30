@@ -38,6 +38,7 @@ pub mod bulk_route;
 mod bulk_sink;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod by_query;
+pub(crate) mod byte_size;
 #[cfg(feature = "reader")]
 mod cat_help;
 #[cfg(feature = "writer")]

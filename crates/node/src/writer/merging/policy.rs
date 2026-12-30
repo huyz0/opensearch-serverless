@@ -3,7 +3,7 @@
 //! descriptor into an index's [`IndexMergePolicy`]. Three are read; three
 //! more are accepted, stored and not read.
 
-mod byte_size;
+use crate::byte_size;
 
 use oss_rest::RestError;
 use oss_writer::bulk::IndexMergePolicy;

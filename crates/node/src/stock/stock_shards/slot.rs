@@ -69,6 +69,8 @@ pub(crate) struct Slot {
     pub(super) view: Option<super::search::View>,
     /// When a search last refreshed the copy.
     pub(super) refreshed: super::search::Refreshed,
+    /// What the copy's upkeep last saw of it.
+    pub(super) upkeep: super::upkeep::Upkeep,
 }
 
 /// How a copy is opened.
@@ -150,6 +152,7 @@ impl Slot {
             permits: Arc::default(),
             view: None,
             refreshed: None,
+            upkeep: super::upkeep::Upkeep::default(),
         })
     }
 
@@ -168,6 +171,7 @@ impl Slot {
             permits: Arc::default(),
             view: None,
             refreshed: None,
+            upkeep: super::upkeep::Upkeep::default(),
         }
     }
 
@@ -192,6 +196,7 @@ impl Slot {
         self.group = None;
         self.view = None;
         self.refreshed = None;
+        self.upkeep = super::upkeep::Upkeep::default();
         let (index, translog) = paths(&self.dir);
         for path in [&index, &translog] {
             std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;

@@ -1447,7 +1447,7 @@ src/cluster_owner/not_sent.rs	new		docs/specs/host-loss-writes: a forward that s
 src/boot/renew_view.rs	new		how the lease thread refreshes the fleet's leases (peer view or store) at the digest pace, split from renew.rs for size
 src/writer/merging/policy.rs	new		stock per-index merge policy keys: checks and the policy read from the descriptor
 src/writer/merging/policy/tests.rs	new		tests of the per-index merge policy keys
-src/writer/merging/policy/byte_size.rs	port	libs/core/src/main/java/org/opensearch/core/common/unit/ByteSizeValue.java@3.10.0	a setting's byte size as stock parses it
+src/byte_size.rs	port	libs/core/src/main/java/org/opensearch/core/common/unit/ByteSizeValue.java@3.10.0	a setting's byte size as stock parses it
 tests/roles/index_info.rs	new		the index the role tests write to, split out of writer_role.rs for size
 src/state_role/backup.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
 src/state_role/restore.rs	new		no Java counterpart (the Java shell keeps registers in the object store)
@@ -1833,3 +1833,6 @@ src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/g
 src/stock/stock_shards/shard_state_tests.rs	new		tests of the shard state file against one stock 3.10.0 wrote
 src/stock/stock_shards/lost.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy that fails while open let go and recorded for the data plane to report (failShard)
 src/stock/stock_shards/lost_tests.rs	new		tests of a stock copy lost while open
+src/stock/stock_shards/upkeep.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy kept between requests: periodic and idle flush, translog roll, background refresh, maybeSyncGlobalCheckpoint (with IndexingMemoryController, IndexService tasks)
+src/stock/stock_shards/upkeep_tests.rs	new		tests of a stock copy kept between requests
+src/stock/stock_shards/gcp_sync.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	a stock primary sending a global checkpoint sync to its copies
