@@ -168,7 +168,14 @@ fn a_promoted_replica_fills_its_gaps_and_resyncs_its_copies() {
     let network = Network::new(Replica::Takes(handlers), false);
     let (stock, committed) = holding(&root, &network);
     let (state, copy) = promoted_state(&committed);
+    let written = |stock: &StockShards| {
+        super::shard_state::read(&stock.dir(&copy.shard))
+            .unwrap()
+            .map(|s| s.primary)
+    };
+    assert_eq!(written(&stock), Some(false), "a replica's state");
     stock.promote(&state, &copy).unwrap();
+    assert_eq!(written(&stock), Some(true), "the promotion is persisted");
 
     // One operation a batch in tests: three batches, the first trimming.
     let sent = resyncs(&network);
@@ -310,6 +317,12 @@ fn the_members_engine_resyncs_on_a_thread_of_its_own() {
         stock: Arc::clone(&stock),
     };
     split.promote(&state, &copy).unwrap();
+    let written = super::shard_state::read(&stock.dir(&copy.shard)).unwrap();
+    assert_eq!(
+        written.map(|s| s.primary),
+        Some(true),
+        "persisted through the split"
+    );
     let by = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while resyncs(&network).len() < 3 && std::time::Instant::now() < by {
         std::thread::sleep(std::time::Duration::from_millis(10));

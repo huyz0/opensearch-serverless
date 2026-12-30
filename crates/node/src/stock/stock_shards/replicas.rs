@@ -41,6 +41,10 @@ impl StockShards {
     /// Starts the recovery of the replica `assigned`.
     pub(super) fn recover(&self, assigned: &Assigned) -> Prepared {
         let shard = &assigned.shard;
+        let copy = &assigned.copy;
+        if let Err(why) = self.persist(shard, (&copy.allocation_id, copy.primary)) {
+            return Prepared::Failed(why);
+        }
         // ALLOC: one slot a replica recovered.
         let slot = Arc::new(Mutex::new(Slot::recovering(
             &self.dir(shard),

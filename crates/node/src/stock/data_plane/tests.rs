@@ -465,7 +465,7 @@ fn peer_recovery_is_refused_by_name() {
         &mut handlers,
         (&local, &placement),
         &Arc::default(),
-        &engine,
+        (&engine, None),
     );
     let handler = handlers.get(super::engine::START_RECOVERY).unwrap();
     let variable = oss_transport::frame::VariableHeader::default();

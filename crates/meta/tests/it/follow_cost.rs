@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, Emulator, S3Op, SliceSource};
-use oss_format::{FileLocation, ManifestEntry, ShardRef, encode_manifest_with_docs};
+use oss_format::{
+    BucketManifest, BucketMember, FileLocation, ManifestEntry, ShardRef, bucket_manifest_key,
+    encode_manifest_with_docs,
+};
 use oss_meta::{CopyBuffers, FollowCopy, Followed};
 
 const LEADER_BASE: &str = "leader/";
@@ -95,24 +98,54 @@ fn counts(stores: &[&Emulator]) -> [u64; 4] {
     out
 }
 
-#[test]
-fn a_step_that_copies_one_new_file_costs_its_rows_and_lists_nothing() {
+/// Moves the leader shard's published commit into the manifest of bucket
+/// `b7` as its member's entry, as a bucketed leader holds it.
+fn into_bucket(leader: &Emulator) {
+    let key = LEADER.manifest_key(LEADER_BASE).unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let read = leader.read_register(&key, &mut buf).unwrap().unwrap();
+    let commit = buf[..read.len].to_vec();
+    assert!(leader.delete_register(&key, read.generation).unwrap());
+    let member = BucketMember::first(LEADER.index, Some(commit)).unwrap();
+    let value = BucketManifest::empty("b7")
+        .unwrap()
+        .with_member(LEADER.uuid, member)
+        .unwrap()
+        .encode()
+        .unwrap();
+    let key = bucket_manifest_key(LEADER_BASE, "b7").unwrap();
+    match leader.read_register(&key, &mut buf).unwrap() {
+        Some(read) => {
+            leader.swap_register(&key, read.generation, &value).unwrap();
+        }
+        None => {
+            leader.create_register(&key, &value).unwrap();
+        }
+    }
+}
+
+/// A second step's requests, reads, writes, lists and deletes, from a
+/// leader with shard registers or, `bucketed`, a member of a bucket.
+fn second_step(bucketed: bool) -> [u64; 4] {
     let leader = Arc::new(Emulator::new(1 << 22, 1));
     let follower = Arc::new(Emulator::new(1 << 22, 1));
-    publish(&leader, 3, &[("_0.cfs", b"compound"), ("_0.si", b"info")]);
+    let publish_as = |term, files: &[(&str, &[u8])]| {
+        publish(&leader, term, files);
+        if bucketed {
+            into_bucket(&leader);
+        }
+    };
+    publish_as(3, &[("_0.cfs", b"compound"), ("_0.si", b"info")]);
     let copy = FollowCopy::new(
         Arc::clone(&leader) as Arc<dyn BlobStore>,
         LEADER_BASE,
         Arc::clone(&follower) as Arc<dyn BlobStore>,
         BASE,
-    );
+    )
+    .with_leader_bucket(bucketed.then_some("b7"));
     assert!(matches!(step(&copy), Followed::Landed { files: 2, .. }));
     // A merge: `_0.si` dropped, `_1.cfs` added.
-    publish(
-        &leader,
-        4,
-        &[("_0.cfs", b"compound"), ("_1.cfs", b"merged")],
-    );
+    publish_as(4, &[("_0.cfs", b"compound"), ("_1.cfs", b"merged")]);
     let before = counts(&[&leader, &follower]);
     assert!(matches!(
         step(&copy),
@@ -123,12 +156,21 @@ fn a_step_that_copies_one_new_file_costs_its_rows_and_lists_nothing() {
         }
     ));
     let after = counts(&[&leader, &follower]);
-    let detail = "a follow step after a leader commit that added one file";
-    oss_testkit::budget::check("replication.step.gets", after[0] - before[0], detail);
-    oss_testkit::budget::check("replication.step.puts", after[1] - before[1], detail);
-    oss_testkit::budget::check("replication.step.lists", after[2] - before[2], detail);
-    assert_eq!(
-        after[3], before[3],
-        "a step deletes nothing; the janitor does"
-    );
+    std::array::from_fn(|i| after[i].saturating_sub(before[i]))
+}
+
+#[test]
+fn a_step_that_copies_one_new_file_costs_its_rows_and_lists_nothing() {
+    for bucketed in [false, true] {
+        let spent = second_step(bucketed);
+        let detail = if bucketed {
+            "a follow step of a bucket member after a leader commit that added one file"
+        } else {
+            "a follow step after a leader commit that added one file"
+        };
+        oss_testkit::budget::check("replication.step.gets", spent[0], detail);
+        oss_testkit::budget::check("replication.step.puts", spent[1], detail);
+        oss_testkit::budget::check("replication.step.lists", spent[2], detail);
+        assert_eq!(spent[3], 0, "a step deletes nothing; the janitor does");
+    }
 }

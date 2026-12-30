@@ -199,7 +199,15 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
         shard_actions::Member::over(&committed, &client, &settled),
         stock.as_ref(),
     );
-    data_plane::add_handlers(&mut handlers, (&me, &config.placement), &committed, &engine);
+    let disk = stock
+        .as_ref()
+        .map(|s| Arc::clone(s) as Arc<dyn data_plane::OnDisk>);
+    data_plane::add_handlers(
+        &mut handlers,
+        (&me, &config.placement),
+        &committed,
+        (&engine, disk.as_ref()),
+    );
     let mut server_config =
         ServerConfig::new(me, &config.cluster, MAX_MEMBERS).counting_in(client.traffic());
     server_config.max_frame_bytes = QUEUED_BYTES;

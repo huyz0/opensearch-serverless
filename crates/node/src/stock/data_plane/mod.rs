@@ -24,6 +24,7 @@ mod engine;
 mod fence;
 mod gate;
 mod gateway;
+pub(crate) use gateway::OnDisk;
 mod log_upkeep;
 mod opens;
 mod own_quorum;
@@ -82,16 +83,16 @@ use plan::{Failure, OPEN_FAILED, Step, UPDATE_FAILED};
 const RETRY: Duration = Duration::from_secs(1);
 
 /// Adds the gateway allocator's actions, answered for `local` serving the
-/// modes `placement` names, from the state `committed` holds and what
-/// `engine` writes, and the actions the data plane refuses by name
-/// unless a handler answers them already.
+/// modes `placement` names, from the state `committed` holds, what
+/// `engine` writes and the stock copies on `disk`, and the actions the
+/// data plane refuses by name unless a handler answers them already.
 pub(crate) fn add_handlers(
     handlers: &mut Handlers,
     member: (&DiscoveryNode, &Placement),
     committed: &Arc<Committed>,
-    engine: &Arc<dyn Engine>,
+    (engine, disk): (&Arc<dyn Engine>, Option<&Arc<dyn OnDisk>>),
 ) {
-    gateway::add(handlers, member, committed, engine);
+    gateway::add(handlers, member, committed, (engine, disk));
     // A member holding stock primaries answers it from them already.
     if handlers.get(engine::START_RECOVERY).is_none() {
         handlers.insert(
