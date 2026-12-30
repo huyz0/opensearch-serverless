@@ -18,6 +18,7 @@ use oss_stock_cluster_state::wire::settings::Settings;
 use crate::Clock;
 use crate::allocation::RoutingAllocation;
 use crate::changes::Changes;
+use crate::cluster_info::ClusterInfo;
 use crate::copy::{Copy, ShardId};
 use crate::delay::DelayClock;
 use crate::error::AllocationError;
@@ -69,6 +70,9 @@ pub struct Host<'h> {
     pub random: &'h mut dyn Randomness,
     /// The gateway allocators' batches and the data nodes' answers.
     pub gateway: &'h mut GatewayCache,
+    /// Disk usages and shard sizes from the nodes' stats
+    /// ([`ClusterInfo::empty`] when there are none).
+    pub cluster_info: &'h ClusterInfo,
 }
 
 /// What a round made.
@@ -214,7 +218,8 @@ impl AllocationService {
         let mut nodes = RoutingNodes::new(tmp, host.delays, host.clock.nanos)?;
         nodes.shuffle_unassigned(host.random);
         let mut round =
-            RoutingAllocation::owning(nodes, tmp, &self.node_settings, host.clock.nanos);
+            RoutingAllocation::owning(nodes, tmp, &self.node_settings, host.clock.nanos)
+                .with_cluster_info(host.cluster_info);
         let mut changes = Changes::default();
         for entry in failed {
             index_safe(&tmp.metadata, &entry.copy.shard)?;

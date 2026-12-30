@@ -16,7 +16,9 @@ fn run(case: &Case) -> oss_stock_cluster_state::ClusterState {
 pub fn run_with(service: &AllocationService, case: &Case) -> oss_stock_cluster_state::ClusterState {
     let clock = clock_of(case);
     let delays = DelayClock::new();
-    let outcome = outcome_of(service, case, &mut host(&delays, &clock));
+    let mut host = host(&delays, &clock);
+    host.cluster_info = &case.info;
+    let outcome = outcome_of(service, case, &mut host);
     outcome.state.unwrap_or_else(|| case.before.clone())
 }
 

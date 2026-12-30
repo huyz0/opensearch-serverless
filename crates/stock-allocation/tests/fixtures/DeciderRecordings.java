@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.HashMap;
 import org.opensearch.Version;
 import org.opensearch.cluster.ClusterName;
 import org.opensearch.cluster.ClusterState;
@@ -28,6 +29,9 @@ import org.opensearch.cluster.routing.allocation.decider.AllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.AllocationDeciders;
 import org.opensearch.cluster.routing.allocation.decider.AwarenessAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.Decision;
+import org.opensearch.cluster.routing.allocation.decider.DiskThresholdDecider;
+import org.opensearch.cluster.routing.allocation.DiskThresholdSettings;
+import org.opensearch.cluster.DiskUsage;
 import org.opensearch.cluster.routing.allocation.decider.FilterAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.MaxRetryAllocationDecider;
 import org.opensearch.cluster.routing.allocation.decider.ReplicaAfterPrimaryActiveAllocationDecider;
@@ -246,12 +250,23 @@ public final class DeciderRecordings {
             NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_ALLOW_UNASSIGNED_PRIMARIES_SETTING,
             NodeLoadAwareAllocationDecider.CLUSTER_ROUTING_ALLOCATION_LOAD_AWARENESS_FLAT_SKEW_SETTING,
             AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_ATTRIBUTE_SETTING,
-            AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_FORCE_GROUP_SETTING));
+            AwarenessAllocationDecider.CLUSTER_ROUTING_ALLOCATION_AWARENESS_FORCE_GROUP_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_DISK_THRESHOLD_ENABLED_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_WARM_DISK_THRESHOLD_ENABLED_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_LOW_DISK_WATERMARK_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_HIGH_DISK_WATERMARK_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_DISK_FLOOD_STAGE_WATERMARK_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_INCLUDE_RELOCATIONS_SETTING,
+            DiskThresholdSettings.CLUSTER_ROUTING_ALLOCATION_REROUTE_INTERVAL_SETTING,
+            DiskThresholdSettings.CLUSTER_CREATE_INDEX_BLOCK_AUTO_RELEASE,
+            DiskThresholdSettings.INDEX_READ_BLOCK_AUTO_RELEASE,
+            DiskThresholdSettings.INDEX_READ_BLOCK_AUTO_RELEASE_EXCLUDE_PATTERNS));
         List<AllocationDecider> list = stock(merged, cs);
         AllocationDeciders deciders = new AllocationDeciders(list);
         ignoringDisable = name.endsWith("_ignoring_disable");
         out.println("case " + name);
         out.println("before " + AllocationRecordings.hex(AllocationRecordings.bytes(state)));
+        for (String line : pendingInfo) out.println("info " + line);
         List<String> dataNodes = new ArrayList<>(state.nodes().getDataNodes().keySet());
         Collections.sort(dataNodes);
         for (IndexRoutingTable irt : state.routingTable()) {
@@ -303,7 +318,7 @@ public final class DeciderRecordings {
         out.println("end");
     }
 
-    /** ClusterModule's deciders but the disk thresholds, in its order. */
+    /** ClusterModule's deciders but the warm disk threshold (remote-capable indices are refused), in its order. */
     static List<AllocationDecider> stock(Settings merged, ClusterSettings cs) {
         return List.of(
             new MaxRetryAllocationDecider(),
@@ -320,6 +335,7 @@ public final class DeciderRecordings {
             new FilterAllocationDecider(merged, cs),
             new SearchReplicaAllocationDecider(),
             new SameShardAllocationDecider(merged, cs),
+            new DiskThresholdDecider(merged, cs),
             new ThrottlingAllocationDecider(merged, cs),
             new ShardsLimitAllocationDecider(merged, cs),
             new AwarenessAllocationDecider(merged, cs),
@@ -329,11 +345,100 @@ public final class DeciderRecordings {
             new RemoteStoreMigrationAllocationDecider(merged, cs));
     }
 
+    /** The cluster info the next recorded case's rounds see. */
+    static ClusterInfo info = ClusterInfo.EMPTY;
+
+    /**
+     * Disk usages and shard sizes for one case, written as `info` lines the replay reads: `least`/`most node path total
+     * free`, `size key bytes`, `path index shard allocation-id path`, `reserved node path index shard bytes`.
+     */
+    static final class Info {
+        final Map<String, DiskUsage> least = new HashMap<>(), most = new HashMap<>();
+        final Map<String, Long> sizes = new HashMap<>();
+        final List<String[]> paths = new ArrayList<>();
+        final List<String[]> reserved = new ArrayList<>();
+        final List<String> lines = new ArrayList<>();
+
+        Info usage(String node, String leastPath, long leastFree, String mostPath, long mostFree, long total) {
+            least.put(node, new DiskUsage(node, node, leastPath, total, leastFree));
+            most.put(node, new DiskUsage(node, node, mostPath, total, mostFree));
+            lines.add("least " + node + " " + leastPath + " " + total + " " + leastFree);
+            lines.add("most " + node + " " + mostPath + " " + total + " " + mostFree);
+            return this;
+        }
+
+        Info size(String key, long bytes) {
+            sizes.put(key, bytes);
+            lines.add("size " + key + " " + bytes);
+            return this;
+        }
+
+        Info path(String index, int shard, String allocationId, String path) {
+            paths.add(new String[] {index, Integer.toString(shard), allocationId, path});
+            lines.add("path " + index + " " + shard + " " + allocationId + " " + path);
+            return this;
+        }
+
+        /** The path of a relocating copy as its cancelled relocation leaves it (what stats name after a cancel). */
+        Info pathCancelled(String index, int shard, String allocationId, String path) {
+            paths.add(new String[] {index, Integer.toString(shard), allocationId, path, "c"});
+            lines.add("pathc " + index + " " + shard + " " + allocationId + " " + path);
+            return this;
+        }
+
+        /** The path of a relocating copy's target. */
+        Info pathTarget(String index, int shard, String allocationId, String path) {
+            paths.add(new String[] {index, Integer.toString(shard), allocationId, path, "t"});
+            lines.add("patht " + index + " " + shard + " " + allocationId + " " + path);
+            return this;
+        }
+
+        Info reserve(String node, String path, String index, int shard, long bytes) {
+            reserved.add(new String[] {node, path, index, Integer.toString(shard), Long.toString(bytes)});
+            lines.add("reserved " + node + " " + path + " " + index + " " + shard + " " + bytes);
+            return this;
+        }
+
+        ClusterInfo build(ClusterState state) {
+            Map<ShardRouting, String> routingToPath = new HashMap<>();
+            for (String[] p : paths) {
+                if (state.routingTable().index(p[0]) == null) continue;
+                for (ShardRouting r : state.routingTable().index(p[0]).shard(Integer.parseInt(p[1])).shards()) {
+                    if (r.allocationId() == null || r.allocationId().getId().equals(p[2]) == false) continue;
+                    ShardRouting keyed = p.length < 5 ? r : p[4].equals("c") ? r.cancelRelocation() : r.getTargetRelocatingShard();
+                    routingToPath.put(keyed, p[3]);
+                }
+            }
+            Map<ClusterInfo.NodeAndPath, ClusterInfo.ReservedSpace.Builder> builders = new HashMap<>();
+            for (String[] r : reserved) {
+                Index index = state.metadata().index(r[2]).getIndex();
+                builders.computeIfAbsent(new ClusterInfo.NodeAndPath(r[0], r[1]), k -> new ClusterInfo.ReservedSpace.Builder())
+                    .add(new ShardId(index, Integer.parseInt(r[3])), Long.parseLong(r[4]));
+            }
+            Map<ClusterInfo.NodeAndPath, ClusterInfo.ReservedSpace> reservedSpace = new HashMap<>();
+            builders.forEach((k, v) -> reservedSpace.put(k, v.build()));
+            return new ClusterInfo(least, most, sizes, routingToPath, reservedSpace, Map.of());
+        }
+    }
+
+    void record(String name, ClusterState state, Info disk) throws Exception {
+        info = disk.build(state);
+        pendingInfo = disk.lines;
+        try {
+            record(name, state);
+        } finally {
+            info = ClusterInfo.EMPTY;
+            pendingInfo = List.of();
+        }
+    }
+
+    static List<String> pendingInfo = List.of();
+
     /** Rounds of cases named `*_ignoring_disable` are reroute-command rounds. */
     static boolean ignoringDisable;
 
     static RoutingAllocation allocation(AllocationDeciders deciders, ClusterState state, boolean debug) {
-        RoutingAllocation a = new RoutingAllocation(deciders, new RoutingNodes(state, false), state, ClusterInfo.EMPTY,
+        RoutingAllocation a = new RoutingAllocation(deciders, new RoutingNodes(state, false), state, info,
             SnapshotShardSizeInfo.EMPTY, 1_000_000_000_000L);
         a.setDebugMode(debug ? RoutingAllocation.DebugMode.ON : RoutingAllocation.DebugMode.OFF);
         a.ignoreDisable(ignoringDisable);
@@ -499,6 +604,79 @@ public final class DeciderRecordings {
         searchable.copies.add(searchCopy(searchable, 0, "s1", "sr0"));
         searchable.copies.add(searchCopy(searchable, 0, null, null));
         record("search_replicas", state(Settings.EMPTY, searching, searchable));
+
+        // Disk thresholds. n1 has room, n2 sits between the low and high watermarks (its fullest path past the high one),
+        // n3 is past the high watermark, n4 has no usage (the average stands in). A fresh empty primary may go past low.
+        AllocationRecordings.Idx fresh = new AllocationRecordings.Idx("f", 1, 0).c(0, null, true, 'U', null);
+        Info disks = new Info().usage("n1", "/a", 300, "/b", 500, 1000).usage("n2", "/x", 80, "/y", 120, 1000)
+            .usage("n3", "/c", 50, "/c", 50, 1000).size("[i][0][r]", 200).size("[i][0][p]", 20)
+            .path("i", 0, "p0", "/a").path("i", 0, "r0", "/x");
+        record("disk_percent", state(Settings.EMPTY, zoned, three, fresh), disks);
+        record("disk_bytes", state(cluster("cluster.routing.allocation.disk.watermark.low", "300b",
+            "cluster.routing.allocation.disk.watermark.high", "200b",
+            "cluster.routing.allocation.disk.watermark.flood_stage", "100b"), zoned, three, fresh), disks);
+        record("disk_bytes_fresh_fits", state(cluster("cluster.routing.allocation.disk.watermark.low", "130b",
+            "cluster.routing.allocation.disk.watermark.high", "100b",
+            "cluster.routing.allocation.disk.watermark.flood_stage", "50b"), zoned, three, fresh), disks);
+        record("disk_disabled", state(cluster("cluster.routing.allocation.disk.threshold_enabled", "false"), zoned, three, fresh),
+            disks);
+        record("disk_single_node", state(Settings.EMPTY, List.of(zoned.get(0)), fresh), disks);
+        record("disk_single_node_enabled", state(cluster("cluster.routing.allocation.disk.watermark.enable_for_single_data_node",
+            "true"), List.of(zoned.get(0)), fresh), new Info().usage("n1", "/a", 10, "/a", 10, 1000));
+        // Relocations: r moves from n1 to n3; n3's reservation covers another shard; n2's reservation is past its free space.
+        AllocationRecordings.Idx moving = new AllocationRecordings.Idx("r", 1, 0).r(0, "n1", true, "m0", "n3", "x0")
+            .sync(0, "m0").term(0, 1);
+        Info relocating = new Info().usage("n1", "/a", 150, "/b", 600, 1000).usage("n2", "/x", 400, "/x", 400, 1000)
+            .usage("n3", "/c", 300, "/c", 300, 1000).usage("n4", "/d", 900, "/d", 900, 1000)
+            .size("[r][0][p]", 100).size("[i][0][r]", 50).path("r", 0, "m0", "/a").path("i", 0, "p0", "/a")
+            .path("i", 0, "r0", "/x")
+            .reserve("n3", "/c", "i", 0, 60).reserve("n2", "/x", "i", 0, 5000);
+        record("disk_relocating", state(Settings.EMPTY, zoned, three, moving), relocating);
+        record("disk_relocating_ignored", state(cluster("cluster.routing.allocation.disk.include_relocations", "false"), zoned,
+            three, moving), relocating);
+        // Paths known only for the cancelled form of the leaving copy and for the target elsewhere on its node; the
+        // target's own reservation covers it.
+        Info paths = new Info().usage("n1", "/a", 150, "/b", 600, 1000).usage("n2", "/x", 400, "/x", 400, 1000)
+            .usage("n3", "/c", 300, "/c", 300, 1000).usage("n4", "/d", 900, "/d", 900, 1000)
+            .size("[r][0][p]", 100).pathCancelled("r", 0, "m0", "/a").pathTarget("r", 0, "m0", "/elsewhere");
+        record("disk_relocating_paths", state(Settings.EMPTY, zoned, three, moving), paths);
+        Info reserving = new Info().usage("n1", "/a", 150, "/b", 600, 1000).usage("n2", "/x", 400, "/x", 400, 1000)
+            .usage("n3", "/c", 300, "/c", 300, 1000).usage("n4", "/d", 900, "/d", 900, 1000)
+            .size("[r][0][p]", 100).reserve("n3", "/c", "r", 0, 40);
+        record("disk_relocating_reserved", state(Settings.EMPTY, zoned, three, moving), reserving);
+        // Every usage on a watermark exactly: n1 at the low one with room for the replica down to the high one, n2 at
+        // the high one, n3 full. An existing primary is no fresh one.
+        AllocationRecordings.Idx existing = new AllocationRecordings.Idx("e", 1, 0).cx(0, null, true, 'U', null)
+            .sync(0, "e0").term(0, 1);
+        AllocationRecordings.Idx full = new AllocationRecordings.Idx("g", 1, 0).c(0, "n3", true, 'S', "g0")
+            .sync(0, "g0").term(0, 1);
+        Info edges = new Info().usage("n1", "/a", 150, "/a", 150, 1000).usage("n2", "/x", 100, "/x", 100, 1000)
+            .usage("n3", "/c", 0, "/c", 0, 1000).usage("n4", "/d", 900, "/d", 900, 1000)
+            .size("[i][0][r]", 50).size("[i][0][p]", 50).path("i", 0, "p0", "/a").path("i", 0, "r0", "/x")
+            .path("g", 0, "g0", "/c");
+        record("disk_edges", state(Settings.EMPTY, zoned, three, fresh, existing, full), edges);
+        record("disk_edges_bytes", state(cluster("cluster.routing.allocation.disk.watermark.low", "150b",
+            "cluster.routing.allocation.disk.watermark.high", "100b",
+            "cluster.routing.allocation.disk.watermark.flood_stage", "50b"), zoned, three, fresh, existing, full), edges);
+        // A split target is as big as the source primary it reads.
+        Info splitting = new Info().usage("n1", "/a", 650, "/a", 650, 1000).usage("n2", "/b", 650, "/b", 650, 1000)
+            .usage("n3", "/c", 650, "/c", 650, 1000).usage("n4", "/d", 650, "/d", 650, 1000)
+            .size("[src][0][p]", 600).size("[src][1][p]", 100);
+        record("disk_resize", state(Settings.EMPTY, zoned, wide, wider), splitting);
+        // A shrunk target is the sum of its source primaries; a clone, its one source primary.
+        AllocationRecordings.Idx big = new AllocationRecordings.Idx("big", 4, 0);
+        for (int k = 0; k < 4; k++) big.c(k, "n1", true, 'S', "b" + k).sync(k, "b" + k).term(k, 1);
+        AllocationRecordings.Idx halved = new AllocationRecordings.Idx("w", 2, 0)
+            .set("index.resize.source.name", "big").set("index.resize.source.uuid", "big-uuid");
+        halved.copies.add(shrunkCopy(halved, 0));
+        halved.copies.add(shrunkCopy(halved, 1));
+        AllocationRecordings.Idx copied = new AllocationRecordings.Idx("v4", 4, 0)
+            .set("index.resize.source.name", "big").set("index.resize.source.uuid", "big-uuid");
+        for (int k = 0; k < 4; k++) copied.copies.add(shrunkCopy(copied, k));
+        Info shrinking = new Info().usage("n1", "/a", 700, "/a", 700, 1000).usage("n2", "/b", 700, "/b", 700, 1000)
+            .usage("n3", "/c", 700, "/c", 700, 1000).usage("n4", "/d", 700, "/d", 700, 1000)
+            .size("[big][0][p]", 300).size("[big][1][p]", 320).size("[big][2][p]", 10).size("[big][3][p]", 20);
+        record("disk_shrink", state(Settings.EMPTY, zoned, big, halved, copied), shrinking);
 
         AllocationRecordings.Idx busyA = new AllocationRecordings.Idx("a", 1, 0).c(0, "n1", true, 'I', "a0");
         AllocationRecordings.Idx busyB = new AllocationRecordings.Idx("b", 1, 2).c(0, "n2", true, 'S', "b0")

@@ -3,7 +3,8 @@
 //! with and without debugging, is the same here.
 
 use oss_stock_allocation::{
-    Copy, DebugMode, Deciders, Decision, DelayClock, RoutingAllocation, RoutingNodes, ShardId,
+    ClusterInfo, Copy, DebugMode, Deciders, Decision, DelayClock, RoutingAllocation, RoutingNodes,
+    ShardId,
 };
 use oss_stock_cluster_state::customs::registry;
 use oss_stock_cluster_state::wire::settings::Settings;
@@ -24,22 +25,26 @@ struct Ask {
     parts: Vec<String>,
 }
 
-fn cases() -> Vec<(String, ClusterState, Vec<Ask>)> {
+fn cases() -> Vec<(String, ClusterState, ClusterInfo, Vec<Ask>)> {
     let registry: CustomRegistry = registry();
     let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
     let mut cases = Vec::new();
-    let mut current: Option<(String, Option<ClusterState>, Vec<Ask>)> = None;
+    let mut current: Option<(String, Option<ClusterState>, ClusterInfo, Vec<Ask>)> = None;
     for line in include_str!("../fixtures/deciders.txt").lines() {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         match key {
-            "case" => current = Some((rest.to_owned(), None, Vec::new())),
+            "case" => current = Some((rest.to_owned(), None, ClusterInfo::default(), Vec::new())),
             "before" => {
                 current.as_mut().unwrap().1 =
                     Some(ClusterState::from_bytes(&hex(rest), &ctx).unwrap());
             }
+            "info" => {
+                let case = current.as_mut().unwrap();
+                crate::support::read_info(rest, case.1.as_ref().unwrap(), &mut case.2);
+            }
             "a" => {
                 let f: Vec<&str> = rest.split(' ').collect();
-                current.as_mut().unwrap().2.push(Ask {
+                current.as_mut().unwrap().3.push(Ask {
                     op: f[0].to_owned(),
                     index: f[1].to_owned(),
                     shard: f[2].parse().unwrap(),
@@ -53,14 +58,14 @@ fn cases() -> Vec<(String, ClusterState, Vec<Ask>)> {
             "d" => current
                 .as_mut()
                 .unwrap()
-                .2
+                .3
                 .last_mut()
                 .unwrap()
                 .parts
                 .push(rest.to_owned()),
             "end" => {
-                let (name, state, asks) = current.take().unwrap();
-                cases.push((name, state.unwrap(), asks));
+                let (name, state, info, asks) = current.take().unwrap();
+                cases.push((name, state.unwrap(), info, asks));
             }
             other => panic!("unknown line {other}"),
         }
@@ -70,13 +75,14 @@ fn cases() -> Vec<(String, ClusterState, Vec<Ask>)> {
 
 fn answer(
     ask: &Ask,
-    state: &ClusterState,
+    (state, info): (&ClusterState, &ClusterInfo),
     nodes: &RoutingNodes,
     deciders: &Deciders,
     debug: DebugMode,
     ignore_disable: bool,
 ) -> oss_stock_allocation::Decision {
-    let mut round = RoutingAllocation::new(nodes, state, &Settings::default(), 0);
+    let mut round =
+        RoutingAllocation::new(nodes, state, &Settings::default(), 0).with_cluster_info(info);
     round.set_debug(debug);
     round.set_ignore_disable(ignore_disable);
     let node = || nodes.node(&ask.node).unwrap();
@@ -118,13 +124,27 @@ fn every_recorded_decision_is_javas() {
     let deciders = Deciders::stock();
     let mut failures = Vec::new();
     let mut asked = 0;
-    for (name, state, asks) in &cases {
+    for (name, state, info, asks) in &cases {
         let nodes = RoutingNodes::new(state, &DelayClock::new(), 0).unwrap();
         for ask in asks {
             asked += 1;
             let ignoring = name.ends_with("_ignoring_disable");
-            let off = answer(ask, state, &nodes, &deciders, DebugMode::Off, ignoring);
-            let on = answer(ask, state, &nodes, &deciders, DebugMode::On, ignoring);
+            let off = answer(
+                ask,
+                (state, info),
+                &nodes,
+                &deciders,
+                DebugMode::Off,
+                ignoring,
+            );
+            let on = answer(
+                ask,
+                (state, info),
+                &nodes,
+                &deciders,
+                DebugMode::On,
+                ignoring,
+            );
             let parts: Vec<String> = on
                 .parts()
                 .iter()

@@ -58,6 +58,7 @@ fn steps() -> Vec<Step> {
                 before: placeholder.clone().unwrap_or_else(read_first),
                 after: placeholder.unwrap_or_else(read_first),
                 millis: (0, 0),
+                info: Default::default(),
             },
             batches: Vec::new(),
             fetches: Vec::new(),
@@ -209,6 +210,7 @@ fn replay(steps: &[Step]) -> Vec<String> {
             ids: &mut SequenceIds::new("rust-new-"),
             random: &mut Lcg::new(DRAW_SEED),
             gateway: &mut cache,
+            cluster_info: oss_stock_allocation::ClusterInfo::empty(),
         };
         let outcome = outcome_of(&service, case, &mut host);
         if !ids.0.lock().unwrap().is_empty() {
@@ -252,6 +254,7 @@ fn replay(steps: &[Step]) -> Vec<String> {
             before: case.before.clone(),
             after: case.after.clone(),
             millis: case.millis,
+            info: Default::default(),
         };
         failures.extend(differences(&[after], |_| state.clone()));
     }

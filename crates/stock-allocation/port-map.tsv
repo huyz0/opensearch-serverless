@@ -1,10 +1,12 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root: module list, re-exports and the round's Clock
 src/copy.rs	port	server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java@3.10.0	the state changes of a copy (moveToUnassigned, initialize, relocate, cancelRelocation, removeRelocationSource, reinitializeReplicaShard, moveToStarted, moveActiveReplicaToPrimary, moveUnassignedFromPrimary, getTargetRelocatingShard) with AllocationId.java; the copy carries its shard and unassigned nanos
+src/cluster_info.rs	port	server/src/main/java/org/opensearch/cluster/ClusterInfo.java@3.10.0	disk usages, shard sizes, data paths, reserved space and averages, with DiskUsage.java and DiskThresholdDecider.getExpectedShardSize (selectRecoverFromShards)
 src/unassigned.rs	port	server/src/main/java/org/opensearch/cluster/routing/UnassignedInfo.java@3.10.0	reasons, statuses, failedShard, getNodeLeftDelayedTimeout, getRemainingDelay
 src/delay.rs	port	server/src/main/java/org/opensearch/cluster/routing/UnassignedInfo.java@3.10.0	findNextDelayedAllocation, getNumberOfDelayedUnassigned; the DelayClock keeps unassignedTimeNanos between rounds
 src/settings.rs	port	libs/common/src/main/java/org/opensearch/common/unit/TimeValue.java@3.10.0	parseTimeValue; RoutingAllocation.clusterSettings and RemoteStoreNodeService.isMigratingToRemoteStore
 src/java_hash.rs	new		Java HashSet<String> iteration order (String.hashCode, HashMap spread, resize at 0.75) where outcomes depend on it
+src/java_text.rs	new		Java's Double.toString, Strings.format1Decimals and ByteSizeValue.toString for explanations
 src/ids.rs	new		the host's source of new allocation ids (UUIDs.randomBase64UUID)
 src/error.rs	new		refusals, each a Java exception or assertion
 src/changes.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/IndexMetadataUpdater.java@3.10.0	the recording half (shardInitialized, shardStarted, shardFailed, relocationCompleted, removeAllocationId) with RoutingNodesChangedObserver.java
@@ -50,6 +52,8 @@ src/deciders/shards_limit.rs	port	server/src/main/java/org/opensearch/cluster/ro
 src/deciders/node_load.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/NodeLoadAwareAllocationDecider.java@3.10.0	load awareness over provisioned capacity
 src/deciders/target_pool.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/TargetPoolAllocationDecider.java@3.10.0	warm and local pools
 src/deciders/deployment.rs	port	server/src/main/java/org/opensearch/cluster/deployment/DeploymentAllocationDecider.java@3.10.0	no primaries on drained deployments, with DeploymentStateService.getNodeDeploymentState
+src/deciders/disk_settings.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/DiskThresholdSettings.java@3.10.0	watermarks and switches with their validators, RatioValue.parseRatioValue and ByteSizeValue.parseBytesSizeValue
+src/deciders/disk_threshold.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/DiskThresholdDecider.java@3.10.0	canAllocate, canRemain, earlyTerminate, getDiskUsage, sizeOfRelocatingShards, DiskUsageWithRelocations
 src/deciders/remote_store_migration.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RemoteStoreMigrationAllocationDecider.java@3.10.0	remote-store compatibility and migration
 src/balancer/mod.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/allocator/BalancedShardsAllocator.java@3.10.0	allocate, failAllocationOfNewPrimaries, LocalShardsBalancer constructor, averages and buildModelFromAssigned; remote-capable indices refused
 src/balancer/settings.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/allocator/BalancedShardsAllocator.java@3.10.0	balance, threshold, primary constraint, movement strategy settings and validators, with ShardMovementStrategy.parse
