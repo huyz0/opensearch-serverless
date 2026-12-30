@@ -50,6 +50,8 @@ pub(crate) struct Local {
     host: Host,
     /// Where the member serves HTTP, once its listener is up.
     http: std::sync::OnceLock<HttpInfo>,
+    /// Wakes the security mirror's writer on the plugin's reload broadcast.
+    pub(crate) mirror: super::security_mirror::Nudge,
 }
 
 impl Local {
@@ -65,6 +67,7 @@ impl Local {
             settings,
             host: Host::new(traffic),
             http: std::sync::OnceLock::new(),
+            mirror: super::security_mirror::Nudge::default(),
         }
     }
 
@@ -261,6 +264,7 @@ impl Handler for NodesHandler {
                     "the stock cluster's security configuration changed",
                     types = asked.config_types.join(",").as_str()
                 );
+                local.mirror.nudge();
                 ConfigUpdateNodeResponse {
                     node: local.node.clone(),
                     updated: asked.config_types,

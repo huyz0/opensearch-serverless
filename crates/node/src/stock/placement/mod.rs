@@ -201,6 +201,13 @@ impl Placement {
             node.attributes
                 .push((SENTINEL.to_owned(), "true".to_owned()));
         }
+        if self.serves() {
+            // ALLOC: as above. Only a member with a bucket writes the mirror.
+            node.attributes.push((
+                super::security_mirror::MIRROR_ATTRIBUTE.to_owned(),
+                "true".to_owned(),
+            ));
+        }
     }
 
     /// Refuses to join a cluster that could place a stock shard here. The
