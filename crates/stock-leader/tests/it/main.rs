@@ -11,6 +11,8 @@ mod followers;
 mod intake;
 /// Joins: validation, adding nodes, voting exclusions.
 mod joins;
+/// The lag detector: applied versions, checks, the bound.
+mod lag;
 /// A publication round: forms, commit, completion, failures.
 mod publication;
 /// Nodes, a fake coordination state and helpers for publication rounds.
