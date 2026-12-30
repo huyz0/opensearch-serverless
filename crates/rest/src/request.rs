@@ -142,6 +142,34 @@ impl<'a> Request<'a> {
         place.send_on(self, resp, tag, body)
     }
 
+    /// The other serverless clusters a listing of every continuation asks
+    /// ([`crate::ItemPlace::others`]).
+    pub fn other_clusters(&self) -> Vec<String> {
+        self.item_place
+            .as_ref()
+            .map_or_else(Vec::new, |p| p.others(self))
+    }
+
+    /// Asks the serverless cluster `tag` names a question on this request's
+    /// behalf ([`crate::ItemPlace::ask`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::ItemPlace::ask`]; a router that places nothing asks
+    /// nothing (`400`).
+    pub fn ask_cluster(
+        &mut self,
+        tag: &str,
+        question: (crate::method::Method, &str, &[u8]),
+    ) -> Result<crate::namespace::Asked, crate::error::RestError> {
+        let Some(place) = self.item_place.clone() else {
+            return Err(crate::error::RestError::illegal_argument(
+                "this node sends no request to another serverless cluster",
+            ));
+        };
+        place.ask(self, tag, question)
+    }
+
     /// The item placement set on this request, to carry into a reader that
     /// holds the body.
     pub fn item_place(&self) -> Option<crate::namespace::Placer> {

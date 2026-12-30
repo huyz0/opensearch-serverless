@@ -5,6 +5,7 @@
 //! [`PointInTimeStore::capture`].
 
 mod params;
+mod remote;
 
 use std::io::Write;
 use std::sync::Arc;
@@ -45,11 +46,54 @@ fn failed(e: &MetaError) -> RestError {
 
 /// Whether each of `ids` names a view this cluster holds, asked for every id
 /// before any is released.
+#[cfg(feature = "reader")]
 fn placed_here(req: &Request<'_>, ids: &[String]) -> Result<Vec<bool>, RestError> {
+    Ok(placed(req, ids)?
+        .into_iter()
+        .map(|at| at == Continued::Here)
+        .collect())
+}
+
+/// Where each of `ids` is served, asked for every id before any is
+/// released.
+fn placed(req: &Request<'_>, ids: &[String]) -> Result<Vec<Continued>, RestError> {
     ids.iter()
-        // ALLOC: one flag an id, at most MAX_IDS or the views live here.
-        .map(|id| Ok(req.continued(split_view_tag(id).1)? == Continued::Here))
+        // ALLOC: one placement an id, at most MAX_IDS or the views live here.
+        .map(|id| req.continued(split_view_tag(id).1))
         .collect()
+}
+
+/// What each id another cluster holds came to there: each such cluster is
+/// asked once, for all of its ids.
+fn released_elsewhere(
+    req: &mut Request<'_>,
+    ids: &[String],
+    at: &[Continued],
+) -> Result<Vec<Option<bool>>, RestError> {
+    // ALLOC: one group a cluster, its ids at most MAX_IDS in all.
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for (id, at) in ids.iter().zip(at) {
+        let Some(tag) = split_view_tag(id).1.filter(|_| *at == Continued::Elsewhere) else {
+            continue;
+        };
+        match groups.iter_mut().find(|(seen, _)| *seen == tag) {
+            Some((_, named)) => named.push(id.clone()),
+            None => groups.push((tag, vec![id.clone()])),
+        }
+    }
+    // ALLOC: one answer an id another cluster holds.
+    let mut came: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for (tag, named) in groups {
+        let released = remote::released_there(req, tag, &named)?;
+        came.extend(named.into_iter().zip(released));
+    }
+    Ok(ids
+        .iter()
+        .zip(at)
+        .map(|(id, at)| {
+            (*at == Continued::Elsewhere).then(|| came.get(id).copied().unwrap_or(false))
+        })
+        .collect())
 }
 
 /// Serves the point-in-time routes over the stores.
@@ -211,6 +255,13 @@ impl PitService {
     ) -> Result<(), RestError> {
         let mut buf = self.buffer(req)?;
         let all = ids.iter().any(|id| id == "_all");
+        // Every other cluster releases its own first: one that fails fails
+        // the answer before any view here is released.
+        let others = if all {
+            remote::all_there(req, Method::Delete)?
+        } else {
+            Vec::new()
+        };
         let targets = if all {
             let tag = req.continuation_tag();
             self.finished(&mut buf)?
@@ -221,25 +272,37 @@ impl PitService {
             ids
         };
         // Every id is placed before any is released, so a map that stops
-        // reading part way releases nothing.
-        let here = placed_here(req, &targets)?;
+        // reading part way releases nothing; another cluster's ids are
+        // released there, one question a cluster.
+        let at = placed(req, &targets)?;
+        let there = released_elsewhere(req, &targets, &at)?;
         let mut released: Vec<(String, bool)> = Vec::with_capacity(targets.len().min(MAX_IDS));
-        for (id, here) in targets.into_iter().zip(here) {
+        for ((id, at), there) in targets.into_iter().zip(at).zip(there) {
             // One entry an id, as the Java's map has: a repeat is not
             // released twice.
             if released.iter().any(|(seen, _)| *seen == id) {
                 continue;
             }
+            if let Some(existed) = there {
+                released.push((id, existed));
+                continue;
+            }
             // An id that is no id was never a view, so it is not found, not
-            // a failure of the store; nor is one another cluster holds.
+            // a failure of the store; nor is one no cluster holds.
             let (own, _) = split_view_tag(&id);
-            let existed = here
+            let existed = at == Continued::Here
                 && looks_like_an_id(own)
                 && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?;
             if existed && let Some(hook) = self.on_release.get() {
                 hook(own);
             }
             released.push((id, existed));
+        }
+        for entry in others {
+            if let Some(id) = entry["pit_id"].as_str() {
+                // ALLOC: one id another cluster released.
+                released.push((id.to_owned(), entry["successful"] == true));
+            }
         }
         if !all && released.iter().all(|(_, existed)| !existed) {
             let named: Vec<&str> = released.iter().map(|(id, _)| id.as_str()).collect();
@@ -271,6 +334,8 @@ impl PitService {
         let views = self.finished(&mut buf)?;
         let tag = req.continuation_tag();
         let now = (self.clock)();
+        // Every other cluster's own views, asked before the answer starts.
+        let there = remote::all_there(req, Method::Get)?;
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
         out.write_all(b"{\"pits\":[")?;
         for (i, view) in views.iter().enumerate() {
@@ -286,6 +351,12 @@ impl PitService {
             )?;
             write_json_str(&mut out, &view.index)?;
             out.write_all(b"}")?;
+        }
+        for (i, entry) in there.iter().enumerate() {
+            if i > 0 || !views.is_empty() {
+                out.write_all(b",")?;
+            }
+            serde_json::to_writer(&mut out, entry).map_err(std::io::Error::other)?;
         }
         out.write_all(b"]}")?;
         out.flush()?;

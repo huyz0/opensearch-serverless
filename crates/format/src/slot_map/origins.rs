@@ -43,6 +43,11 @@ impl Origins {
         Ok(Self { pairs })
     }
 
+    /// The clusters given an origin, in the order the value names them.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.pairs.iter().map(|(id, _)| id.as_str())
+    }
+
     /// The origin of cluster `id`.
     pub fn get(&self, id: &str) -> Option<&str> {
         self.pairs

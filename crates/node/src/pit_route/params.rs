@@ -118,24 +118,5 @@ pub(super) fn ids_of(body: &mut Body<'_>) -> Result<Vec<String>, RestError> {
 ///
 /// The reservation is refused.
 pub(super) fn ids_body(reserve: &mut Body<'_>, ids: &[String]) -> Result<Vec<u8>, RestError> {
-    // An escaped character takes at most six bytes.
-    let bytes = ids
-        .iter()
-        .map(|id| id.len().saturating_mul(6).saturating_add(3))
-        .sum::<usize>()
-        .saturating_add(12);
-    reserve.reserve(bytes)?;
-    // ALLOC: the ids named, at most MAX_IDS of MAX_ID_BYTES, escaped,
-    // reserved above.
-    let mut body = Vec::with_capacity(bytes);
-    body.extend_from_slice(b"{\"pit_id\":[");
-    for (i, id) in ids.iter().enumerate() {
-        if i > 0 {
-            body.push(b',');
-        }
-        // Writing to a Vec does not fail.
-        let _ = oss_rest::write_json_str(&mut body, id);
-    }
-    body.extend_from_slice(b"]}");
-    Ok(body)
+    crate::route_util::continuation::ids_body(reserve, "pit_id", ids)
 }

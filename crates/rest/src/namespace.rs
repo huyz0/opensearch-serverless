@@ -69,7 +69,36 @@ pub trait ItemPlace: Send + Sync + std::fmt::Debug {
             "this node sends no request to another serverless cluster",
         ))
     }
+
+    /// The other serverless clusters a request listing every continuation
+    /// (`_all`) asks too; none for a request another cluster sent here, or
+    /// without a map.
+    fn others(&self, _req: &Request<'_>) -> Vec<String> {
+        // ALLOC: empty; no allocation.
+        Vec::new()
+    }
+
+    /// Asks the serverless cluster `tag` names `method path` with `body`, on
+    /// `req`'s behalf (its credentials), and reads its answer whole.
+    ///
+    /// # Errors
+    ///
+    /// The question could not be sent, or its answer not read.
+    fn ask(
+        &self,
+        _req: &mut Request<'_>,
+        _tag: &str,
+        _question: (Method, &str, &[u8]),
+    ) -> Result<Asked, RestError> {
+        Err(RestError::illegal_argument(
+            "this node sends no request to another serverless cluster",
+        ))
+    }
 }
+
+/// What another serverless cluster answered a question: its status and
+/// its body, read whole.
+pub type Asked = (u16, Vec<u8>);
 
 /// Where a tagged continuation id is served ([`ItemPlace::continued`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

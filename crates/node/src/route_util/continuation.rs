@@ -3,7 +3,7 @@
 //! its view.
 
 use oss_format::split_view_tag;
-use oss_rest::{Continued, Request, RestError};
+use oss_rest::{Body, Continued, Request, RestError};
 
 /// The cluster every one of `ids` is tagged for, when that is one other
 /// serverless cluster that serves them.
@@ -11,6 +11,7 @@ use oss_rest::{Continued, Request, RestError};
 /// # Errors
 ///
 /// As [`Request::continued`].
+#[cfg(feature = "writer")]
 pub(crate) fn one_elsewhere<S: AsRef<str>>(
     req: &Request<'_>,
     ids: &[S],
@@ -69,4 +70,93 @@ pub(crate) fn place_or_send<'a>(
         }
         _ => Ok(Placed::Missing),
     }
+}
+
+/// A body `{"<field>":[ids]}`, its bytes reserved first.
+///
+/// # Errors
+///
+/// The reservation refused.
+pub(crate) fn ids_body<S: AsRef<str>>(
+    reserve: &mut Body<'_>,
+    field: &str,
+    ids: &[S],
+) -> Result<Vec<u8>, RestError> {
+    // An escaped character takes at most six bytes.
+    let bytes = ids
+        .iter()
+        .map(|id| id.as_ref().len().saturating_mul(6).saturating_add(3))
+        .sum::<usize>()
+        .saturating_add(field.len().saturating_add(8));
+    reserve.reserve(bytes)?;
+    // ALLOC: the ids named, escaped, reserved above.
+    let mut body = Vec::with_capacity(bytes);
+    body.extend_from_slice(b"{\"");
+    body.extend_from_slice(field.as_bytes());
+    body.extend_from_slice(b"\":[");
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            body.push(b',');
+        }
+        // Writing to a Vec does not fail.
+        let _ = oss_rest::write_json_str(&mut body, id.as_ref());
+    }
+    body.extend_from_slice(b"]}");
+    Ok(body)
+}
+
+/// Clears each scroll of `ids` whose view (`views`, one for each) another
+/// serverless cluster holds there, one question a cluster: how many were
+/// freed, and whether every cluster asked answered.
+///
+/// # Errors
+///
+/// As [`Request::continued`], and the reservation of a question's body.
+#[cfg(feature = "reader")]
+pub(crate) fn freed_elsewhere(
+    req: &mut Request<'_>,
+    ids: &[String],
+    views: &[String],
+) -> Result<(usize, bool), RestError> {
+    // ALLOC: one group a cluster, its ids at most the ids named.
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for (id, view) in ids.iter().zip(views) {
+        let Some(tag) = split_view_tag(view).1 else {
+            continue;
+        };
+        if req.continued(Some(tag))? != Continued::Elsewhere {
+            continue;
+        }
+        match groups.iter_mut().find(|(seen, _)| seen == tag) {
+            Some((_, named)) => named.push(id),
+            // ALLOC: one cluster id.
+            None => groups.push((tag.to_owned(), vec![id])),
+        }
+    }
+    let (mut freed, mut answered) = (0usize, true);
+    for (tag, named) in groups {
+        let body = ids_body(req.body(), "scroll_id", &named)?;
+        match req.ask_cluster(&tag, (oss_rest::Method::Delete, "/_search/scroll", &body)) {
+            Ok((200 | 404, read)) => freed = freed.saturating_add(num_freed(&read)),
+            _ => answered = false,
+        }
+    }
+    Ok((freed, answered))
+}
+
+/// The `num_freed` of a clear's answer, none when it does not read.
+#[cfg(feature = "reader")]
+fn num_freed(read: &[u8]) -> usize {
+    let text = std::str::from_utf8(read).unwrap_or("");
+    text.split_once("\"num_freed\":")
+        .map(|(_, rest)| {
+            rest.trim_start()
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .fold(0usize, |n, d| {
+                    n.saturating_mul(10)
+                        .saturating_add(usize::from(d.saturating_sub(b'0')))
+                })
+        })
+        .unwrap_or(0)
 }

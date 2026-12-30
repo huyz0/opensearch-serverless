@@ -1,9 +1,10 @@
 //! The relay of an upstream's answer back to the client, whole or after
-//! the caller has looked at its first bytes.
+//! the caller has looked at its first bytes; and a question whose answer
+//! the caller reads.
 
 use std::io::{Read, Write};
 
-use oss_rest::{Length, Response, RestError};
+use oss_rest::{Length, Request, Response, RestError};
 use ureq::http;
 
 use super::HOP_BY_HOP;
@@ -149,4 +150,33 @@ fn relay_after(
         out.write_all(&chunk[..n]).map_err(RestError::from)?;
     }
     out.finish()
+}
+
+/// Asks `base` `method path` with `body`, carrying `req`'s headers (its
+/// credentials) and the hop marker `marker`, for an answer the caller reads
+/// as plain JSON.
+///
+/// # Errors
+///
+/// As [`super::send_bytes`].
+#[allow(
+    dead_code,
+    reason = "its one caller, a route node's slot divert, is built only on a full node"
+)]
+pub(crate) fn ask_marked(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &Request<'_>,
+    (method, path, body): (&str, &str, &[u8]),
+    marker: &str,
+) -> Result<http::Response<ureq::Body>, super::Failed> {
+    let request = super::head(base, req, Some(""))?
+        .method(method)
+        .uri(super::target(base, path, "")?)
+        .header(super::HOP_HEADER, marker)
+        .header("accept", "application/json")
+        .header("content-length", body.len())
+        .body(body)
+        .map_err(|e| super::Failed::Other(e.to_string()))?;
+    agent.run(request).map_err(|e| super::classify(&e))
 }

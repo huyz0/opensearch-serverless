@@ -70,6 +70,19 @@ impl ItemPlace for SlotItems {
         continued_under(self.live.routing(), req.header(HOP_HEADER).is_some(), tag)
     }
 
+    fn others(&self, req: &Request<'_>) -> Vec<String> {
+        others_under(self.live.routing(), req.header(HOP_HEADER).is_some())
+    }
+
+    fn ask(
+        &self,
+        req: &mut Request<'_>,
+        tag: &str,
+        question: (oss_rest::Method, &str, &[u8]),
+    ) -> Result<oss_rest::Asked, RestError> {
+        self.forward.ask(tag, req, question)
+    }
+
     fn send_on(
         &self,
         req: &mut Request<'_>,
@@ -81,8 +94,22 @@ impl ItemPlace for SlotItems {
     }
 }
 
-/// Where a continuation tagged `tag`, on a request `marked` as sent by
-/// another cluster, is served under `routing` (`None` without a map).
+/// The other clusters with an origin, over `routing`, the map as read: none
+/// for a request `marked` as a hop, which asks no other, or without a map
+/// that reads.
+pub(super) fn others_under(
+    routing: Option<Result<Arc<Mapped>, String>>,
+    marked: bool,
+) -> Vec<String> {
+    match routing {
+        // ALLOC: one id a cluster, at most MAX_CLUSTERS.
+        Some(Ok(mapped)) if !marked => mapped.others().map(str::to_owned).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Where a continuation tagged `tag` is served, over `routing`, the map as
+/// read, for a request `marked` as a hop or not.
 ///
 /// # Errors
 ///

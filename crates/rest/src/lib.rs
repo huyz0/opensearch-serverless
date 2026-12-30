@@ -59,8 +59,8 @@ pub use json_out::write_str as write_json_str;
 pub use local::{Local, Reply};
 pub use method::{Method, MethodSet};
 pub use namespace::{
-    BodyTap, Continued, Held as SharedIndexMap, IndexMap, ItemPlace, Placer as SharedItemPlace,
-    RequestHook, RequestObserver, ResponseHook,
+    Asked, BodyTap, Continued, Held as SharedIndexMap, IndexMap, ItemPlace,
+    Placer as SharedItemPlace, RequestHook, RequestObserver, ResponseHook,
 };
 pub use params::unrecognized_names;
 pub use parked::QueueStats;

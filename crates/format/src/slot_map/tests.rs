@@ -142,6 +142,7 @@ fn origins() {
     assert_eq!(o.get("c"), Some("http://[::1]:9200"));
     assert_eq!(o.get("b"), Some("http://10.0.0.2:9200"));
     assert_eq!(o.get("d"), None);
+    assert_eq!(o.ids().collect::<Vec<_>>(), ["a", "b", "c"]);
     for bad in [
         "",
         "a",

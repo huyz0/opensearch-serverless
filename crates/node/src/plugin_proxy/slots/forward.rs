@@ -14,6 +14,8 @@ use crate::settings::clusters_live::{LiveClusters, Mapped};
 /// How long a forwarded request's body may take to send: the gain pause's
 /// floor covers it.
 pub(super) const SEND_BY: Duration = Duration::from_secs(300);
+/// The longest answer read from another cluster asked a question.
+pub(super) const MAX_ASKED: usize = 8 << 20;
 /// The bytes of a `409` read to tell a moved slot from any other conflict.
 const PEEK: usize = 1 << 10;
 
@@ -72,6 +74,76 @@ impl Forward {
         self.send(&mapped, to, req, resp, Some(body))
     }
 
+    /// Asks cluster `to` a question on `req`'s behalf, marked as a hop, and
+    /// reads its answer whole, at most [`MAX_ASKED`] bytes reserved first.
+    pub(super) fn ask(
+        &self,
+        to: &str,
+        req: &mut Request<'_>,
+        (method, path, body): (oss_rest::Method, &str, &[u8]),
+    ) -> Result<oss_rest::Asked, RestError> {
+        if req.header(super::HOP_HEADER).is_some() {
+            return Err(RestError::exception(
+                400,
+                Exception::new(
+                    "illegal_argument_exception",
+                    "a request sent here by another serverless cluster asks no other",
+                ),
+            ));
+        }
+        let mapped = self.mapped()?;
+        let Some(origin) = mapped.origin(to) else {
+            return Err(retry("the slot map names a cluster with no origin; retry"));
+        };
+        let _held = self.take()?;
+        req.body().reserve(MAX_ASKED.saturating_add(1))?;
+        let marker = hop::marker(&mapped);
+        let answer = relay::ask_marked(
+            &self.agent,
+            origin,
+            req,
+            (method.as_str(), path, body),
+            &marker,
+        )
+        .map_err(failed)?;
+        let status = answer.status().as_u16();
+        let peeked = relay::peek(answer, MAX_ASKED)?;
+        if !peeked.whole {
+            return Err(RestError::exception(
+                502,
+                Exception::new(
+                    "serverless_forward_failed_exception",
+                    "another serverless cluster's answer was too long to read",
+                ),
+            ));
+        }
+        Ok((status, peeked.read))
+    }
+
+    /// One forward in flight, or `429` past the cap.
+    fn take(&self) -> Result<Held<'_>, RestError> {
+        let max = self.live.max_forwards();
+        if self
+            .in_flight
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < max).then(|| n.saturating_add(1))
+            })
+            .is_err()
+        {
+            // ALLOC: error path; one message.
+            return Err(RestError::exception(
+                429,
+                Exception::new(
+                    "rejected_execution_exception",
+                    format!(
+                        "more than [{max}] requests are being sent to other serverless clusters"
+                    ),
+                ),
+            ));
+        }
+        Ok(Held(&self.in_flight))
+    }
+
     fn mapped(&self) -> Result<Arc<Mapped>, RestError> {
         match self.live.routing() {
             Some(Ok(mapped)) => Ok(mapped),
@@ -94,26 +166,7 @@ impl Forward {
         let Some(origin) = mapped.origin(to) else {
             return Err(retry("the slot map names a cluster with no origin; retry"));
         };
-        let max = self.live.max_forwards();
-        if self
-            .in_flight
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < max).then(|| n.saturating_add(1))
-            })
-            .is_err()
-        {
-            // ALLOC: error path; one message.
-            return Err(RestError::exception(
-                429,
-                Exception::new(
-                    "rejected_execution_exception",
-                    format!(
-                        "more than [{max}] requests are being sent to other serverless clusters"
-                    ),
-                ),
-            ));
-        }
-        let _held = Held(&self.in_flight);
+        let _held = self.take()?;
         let declared = req.body().declared_length();
         if read.is_none() && declared.is_some_and(|n| n > self.max_body) {
             return Err(RestError::too_large());

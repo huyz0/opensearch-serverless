@@ -193,6 +193,12 @@ fn a_continuation_is_served_by_the_cluster_its_tag_names() {
     );
     assert_eq!(items::continued_at("a", true, true, "b"), Continued::Gone);
     assert_eq!(items::continued_at("a", false, false, "z"), Continued::Gone);
+    // Every other cluster is asked by a request from a client, none by one
+    // another cluster sent, nor without a map that reads.
+    assert_eq!(items::others_under(live("a").routing(), false), ["b"]);
+    assert!(items::others_under(live("a").routing(), true).is_empty());
+    assert!(items::others_under(None, false).is_empty());
+    assert!(items::others_under(unread.routing(), false).is_empty());
     // Over the live map: a tag while the map does not read answers 503.
     let at_a = live("a");
     assert_eq!(
