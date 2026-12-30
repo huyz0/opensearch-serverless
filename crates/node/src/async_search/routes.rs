@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
 use super::{Reply, Service, Submit};
 use crate::jobs::Who;
@@ -72,8 +72,10 @@ fn read_body(req: &mut Request<'_>) -> Result<Vec<u8>, RestError> {
     Ok(out)
 }
 
-fn send(resp: &mut Response<'_>, reply: &Reply) -> Result<(), RestError> {
-    resp.send(reply.status, JSON, &reply.body)
+/// Sends `reply`, its id carrying this cluster's tag when ids carry one.
+fn send(req: &Request<'_>, resp: &mut Response<'_>, reply: Reply) -> Result<(), RestError> {
+    let tag = req.continuation_tag();
+    super::tagged::send_tagged(resp, reply.status, &reply.body, tag.as_deref())
 }
 
 fn path_of(req: &Request<'_>) -> String {
@@ -97,14 +99,17 @@ fn submit(
         body: &body,
         who: &who,
     })?;
-    send(resp, &reply)
+    send(req, resp, reply)
 }
 
 fn get(service: &Service, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
     let id = req.path_param("id").unwrap_or_default().into_owned();
+    let Some(id) = super::tagged::placed(req, resp, &id)? else {
+        return Ok(());
+    };
     let who = who_of(req);
     let reply = service.get(&who, &id, &path_of(req), &query_of(req))?;
-    send(resp, &reply)
+    send(req, resp, reply)
 }
 
 fn delete(
@@ -113,16 +118,19 @@ fn delete(
     resp: &mut Response<'_>,
 ) -> Result<(), RestError> {
     let id = req.path_param("id").unwrap_or_default().into_owned();
+    let Some(id) = super::tagged::placed(req, resp, &id)? else {
+        return Ok(());
+    };
     let reply = service.delete(&who_of(req), &id)?;
-    send(resp, &reply)
+    send(req, resp, reply)
 }
 
 fn stats(
     service: &Service,
-    _req: &mut Request<'_>,
+    req: &mut Request<'_>,
     resp: &mut Response<'_>,
 ) -> Result<(), RestError> {
-    send(resp, &service.stats())
+    send(req, resp, service.stats())
 }
 
 type Handler = fn(&Service, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
