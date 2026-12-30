@@ -31,12 +31,21 @@ fn link(r: &Rig) -> Arc<dyn LogPeer> {
 }
 
 fn force(r: &Rig, epoch: u64, lost: &[&str]) -> Result<Closed, CloseError> {
+    force_within(r, epoch, lost, QUICK)
+}
+
+fn force_within(
+    r: &Rig,
+    epoch: u64,
+    lost: &[&str],
+    config: CloseConfig,
+) -> Result<Closed, CloseError> {
     let lost = lost.iter().map(|n| (*n).to_owned()).collect();
     force_close_epoch(
         &register(r),
         &link(r),
         ("w", epoch),
-        QUICK,
+        config,
         &Force { lost, own: None },
     )
 }
@@ -184,13 +193,18 @@ fn a_slow_replica_answering_within_the_seal_timeout_counts_and_one_past_it_is_si
     let dir = TempDir::new("force-close-slow");
     let _again = on_a_new_disk(&r, &dir);
     // Within the timeout: it answers, a seal quorum forms, nothing forced.
+    // The timeout is far past the 50 ms delay, so a loaded runner's slower
+    // answers from every replica still land inside it.
     let r2 = rig(config());
     let (epoch2, peers2) = written(&r2);
     let dir2 = TempDir::new("force-close-slow-2");
     let _again2 = on_a_new_disk(&r2, &dir2);
     r2.link
         .set(&peers2[0], Mode::Slow(Duration::from_millis(50)));
-    let closed = force(&r2, epoch2, &[]).expect("closes");
+    let patient = CloseConfig {
+        seal_timeout: Duration::from_secs(5),
+    };
+    let closed = force_within(&r2, epoch2, &[], patient).expect("closes");
     assert!(!closed.forced, "the slow answer made the quorum");
     // Past the timeout: silence, refused unless named.
     r.link
