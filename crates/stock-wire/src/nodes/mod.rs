@@ -10,6 +10,7 @@
 //! truthfully and leaves the rest absent, as stock leaves out a metric it
 //! was not asked for.
 
+pub mod config_update;
 pub mod indices;
 pub mod info;
 pub mod peer;

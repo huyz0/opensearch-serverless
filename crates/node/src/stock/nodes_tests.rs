@@ -213,3 +213,49 @@ fn the_http_listener_is_reported_once_it_is_up_and_only_when_asked() {
     assert_eq!(http.publish.ip, IpAddr::V4(Ipv4Addr::new(127, 0, 0, 3)));
     assert_eq!(http.publish.host, "127.0.0.3");
 }
+
+#[test]
+fn the_security_reload_broadcast_is_answered_as_reloaded() {
+    use oss_stock_wire::nodes::config_update::{
+        ACTION, ConfigUpdateNodeRequest, ConfigUpdateNodeResponse,
+    };
+    use oss_transport::frame::VariableHeader;
+    use oss_transport::server::{Handlers, Request};
+    use oss_transport::stream::Output;
+
+    let mut handlers = Handlers::default();
+    super::add_handlers(&mut handlers, &Arc::new(local()));
+    let handler = handlers.get(ACTION).expect("the broadcast is answered");
+    let asked = ConfigUpdateNodeRequest {
+        config_types: vec!["internalusers".to_owned()],
+        entity_names: Some(vec!["u-1".to_owned()]),
+        ..ConfigUpdateNodeRequest::default()
+    };
+    let mut message = Vec::new();
+    asked
+        .write(&mut Output::new(&mut message, 1 << 10), WireVersion::SHELL)
+        .expect("written");
+    let variable = VariableHeader::default();
+    let request = Request {
+        action: ACTION,
+        variable: &variable,
+        message: &message,
+        version: WireVersion::SHELL,
+    };
+    let mut answer = Vec::new();
+    handler
+        .handle(&request, &mut Output::new(&mut answer, 1 << 12))
+        .expect("answered");
+    let read = ConfigUpdateNodeResponse::read(&mut Input::new(&answer)).expect("read");
+    assert_eq!(read.node.name, "rust-1");
+    assert_eq!(read.updated, ["internalusers"]);
+    assert_eq!(read.message, None);
+    let refused = handler.handle(
+        &Request {
+            message: &message[..message.len() - 1],
+            ..request
+        },
+        &mut Output::new(&mut Vec::new(), 1 << 12),
+    );
+    assert!(refused.is_err(), "a request cut short is refused");
+}
