@@ -99,8 +99,7 @@ impl Forward {
         };
         let _held = self.take()?;
         // The read and, while it grows, its old half beside it.
-        let limit = MAX_ASKED.saturating_add(1);
-        let limit = limit.saturating_add(limit / 2);
+        let limit = MAX_ASKED.saturating_add(MAX_ASKED / 2);
         req.body().reserve(limit)?;
         let marker = hop::marker(&mapped);
         let asked = relay::ask_marked(

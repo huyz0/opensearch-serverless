@@ -190,10 +190,10 @@ pub(crate) fn ask_marked(
 }
 
 /// Reads an answer whole when it is at most `most` bytes: its bytes, and
-/// whether that is all of it (else `most` and one byte more). The buffer
-/// doubles as bytes arrive, never past `most` and one byte more; while it
-/// grows the old half is held beside it, so the caller reserves half as
-/// much again.
+/// whether that is all of it (else the first `most`, and the rest unread
+/// but for one chunk). The buffer doubles as bytes arrive, never past
+/// `most`, and is cut to its length at the end; while it grows the old half
+/// is held beside it, so the caller reserves half as much again.
 ///
 /// # Errors
 ///
@@ -207,31 +207,32 @@ pub(crate) fn read_capped(
     most: usize,
 ) -> Result<(Vec<u8>, bool), RestError> {
     const STEP: usize = 16 << 10;
-    let limit = most.saturating_add(1);
     let mut rest = answer.into_body().into_reader();
     let mut chunk = [0u8; STEP];
-    // ALLOC: doubles to at most `limit`, reserved by the caller.
+    // ALLOC: doubles to at most `most`, reserved by the caller.
     let mut read: Vec<u8> = Vec::new();
-    while read.len() < limit {
+    loop {
         let n = rest.read(&mut chunk).map_err(RestError::from)?;
         if n == 0 {
             break;
         }
-        let take = n.min(limit.saturating_sub(read.len()));
-        let need = read.len().saturating_add(take);
+        let need = read.len().saturating_add(n);
+        if need > most {
+            return Ok((read, false));
+        }
         if need > read.capacity() {
             let want = read
                 .capacity()
                 .saturating_mul(2)
                 .max(need)
                 .max(STEP)
-                .min(limit);
+                .min(most);
             read.reserve_exact(want.saturating_sub(read.len()));
         }
-        read.extend_from_slice(&chunk[..take]);
+        read.extend_from_slice(&chunk[..n]);
     }
-    let whole = read.len() <= most;
-    Ok((read, whole))
+    read.shrink_to_fit();
+    Ok((read, true))
 }
 
 #[cfg(test)]
@@ -249,13 +250,20 @@ mod tests {
             let (read, whole) = read_capped(answer(len), most).unwrap();
             assert!(whole, "{len}");
             assert_eq!(read.len(), len);
-            assert!(read.capacity() <= most + 1, "{len}: {}", read.capacity());
+            assert_eq!(read.capacity(), len);
         }
         for len in [most + 1, 3 * most] {
             let (read, whole) = read_capped(answer(len), most).unwrap();
             assert!(!whole, "{len}");
-            assert_eq!(read.len(), most + 1);
-            assert!(read.capacity() <= most + 1, "{len}: {}", read.capacity());
+            assert!(read.capacity() <= most, "{len}: {}", read.capacity());
+        }
+        // At a power-of-two bound the last step grows to the bound, not past
+        // it, and a whole answer holds exactly its bytes.
+        let most = 1 << 20;
+        for len in [most, most / 2 + 1, most - 1] {
+            let (read, whole) = read_capped(answer(len), most).unwrap();
+            assert!(whole, "{len}");
+            assert_eq!(read.capacity(), len);
         }
         // A small answer holds a small buffer, not the bound.
         let (read, _) = read_capped(answer(10), most).unwrap();

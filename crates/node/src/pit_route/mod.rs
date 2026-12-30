@@ -6,6 +6,8 @@
 
 mod params;
 mod remote;
+#[cfg(all(test, feature = "reader"))]
+mod remote_tests;
 
 use std::io::Write;
 use std::sync::Arc;
@@ -304,7 +306,12 @@ impl PitService {
             }
             released.push((id, existed));
         }
-        released.extend(others.into_iter().map(|e| (e.pit_id, e.successful)));
+        released.extend(
+            others
+                .into_iter()
+                .flatten()
+                .map(|e| (e.pit_id, e.successful)),
+        );
         // Not found only when every cluster asked answered: one that could
         // not be asked leaves its ids answered not released.
         if !all && answered && released.iter().all(|(_, existed)| !existed) {
@@ -347,6 +354,7 @@ impl PitService {
         });
         let others = there
             .iter()
+            .flatten()
             .map(|e| (e.pit_id.clone(), e.keep_alive, &e.index));
         for (i, (id, keep_alive, index)) in here.chain(others).enumerate() {
             if i > 0 {

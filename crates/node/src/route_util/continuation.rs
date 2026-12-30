@@ -156,10 +156,15 @@ fn freed_elsewhere(
     let (mut freed, mut answered) = (0usize, true);
     for (tag, named) in groups {
         let body = ids_body(req.body(), "scroll_id", &named)?;
-        let read = match req.ask_cluster(&tag, (oss_rest::Method::Delete, "/_search/scroll", &body))
-        {
+        let asked = req.ask_cluster(&tag, (oss_rest::Method::Delete, "/_search/scroll", &body));
+        req.body().release(body.capacity());
+        drop(body);
+        let read = match asked {
             Ok((200 | 404, read)) => {
-                freed = freed.saturating_add(num_freed(&read));
+                match num_freed(&read) {
+                    Some(n) => freed = freed.saturating_add(n),
+                    None => answered = false,
+                }
                 read.len()
             }
             Ok((_, read)) => {
@@ -180,11 +185,15 @@ fn freed_elsewhere(
     Ok((freed, answered))
 }
 
-/// The `num_freed` of a clear's answer, none when it does not read.
+/// The `num_freed` of a clear's answer, `None` when it does not read. A
+/// clear's answer is a few bytes: a longer one is not read.
 #[cfg(feature = "reader")]
-fn num_freed(read: &[u8]) -> usize {
-    serde_json::from_slice::<serde_json::Value>(read)
-        .ok()
-        .and_then(|answer| answer["num_freed"].as_u64())
-        .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+fn num_freed(read: &[u8]) -> Option<usize> {
+    if read.len() > 1 << 10 {
+        return None;
+    }
+    // ALLOC: an answer of at most 1 KiB.
+    let answer = serde_json::from_slice::<serde_json::Value>(read).ok()?;
+    let n = answer.get("num_freed")?.as_u64()?;
+    Some(usize::try_from(n).unwrap_or(usize::MAX))
 }

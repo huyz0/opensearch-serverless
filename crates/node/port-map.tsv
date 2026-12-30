@@ -70,6 +70,7 @@ src/writer/get.rs	new		the role's get of a shard it holds and its index lookup
 src/pit_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PointInTimeHandler.java@429b4cbc	routes, refusals and answer shapes for create, delete and list; the node actions and the closing of frozen readers are not here
 src/pit_route/params.rs	port	server/src/main/java/org/opensearch/action/search/DeletePitRequest.java@3.10.0	fromXContent for the pit_id body
 src/pit_route/remote.rs	new		releasing and listing points in time another serverless cluster holds, by asking it
+src/pit_route/remote_tests.rs	new		what asking another serverless cluster keeps reserved on the request
 src/assemble.rs	new		the composition root: services, routes and the publish timer over one shared store; the Java assembles in ServerlessNode through plugin wiring
 src/assemble_error.rs	new		why a node was not assembled; the Java reports these as startup exceptions
 src/writer/janitor_pass.rs	new		the janitor's sweep over the held shards that published or are being watched, on one snapshot of the points in time; the shell's reconciler sweeps every shard each pass

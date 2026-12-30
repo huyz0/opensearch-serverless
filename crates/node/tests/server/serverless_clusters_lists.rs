@@ -164,10 +164,6 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
     let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
     assert_eq!(status, 200, "{text}");
     assert_eq!(json(&text)["num_freed"], 2, "{text}");
-    // A clear of one other cluster's scroll is that cluster's answer.
-    let body = serde_json::json!({ "scroll_id": [sb] }).to_string();
-    let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
-    assert_eq!(status, 404, "{text}");
     let held_by_c = scroll(&a, &of_c_index);
 
     // With c gone, a listing fails rather than leave c's views out, and a
@@ -191,6 +187,11 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
     let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
     assert_eq!(status, 200, "{text}");
     assert_eq!(json(&text)["num_freed"], 1, "{text}");
+    // A clear of the stopped cluster's scroll alone is sent there whole and
+    // answers as its forward does; split, it would answer 404.
+    let body = serde_json::json!({ "scroll_id": [held_by_c] }).to_string();
+    let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
+    assert_eq!(status, 503, "{text}");
     // One naming the stopped cluster's scroll beside b's says not every
     // cluster answered.
     let sb = scroll(&a, "globex_x");
