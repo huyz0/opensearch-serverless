@@ -10,6 +10,9 @@ repository.workspace = true
 
 [dependencies]
 oss-stock-cluster-state = { workspace = true }
+oss-stock-coordination = { workspace = true }
+oss-stock-manager = { workspace = true }
+oss-transport = { workspace = true }
 
 [lints]
 workspace = true

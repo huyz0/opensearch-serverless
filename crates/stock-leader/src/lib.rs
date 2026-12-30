@@ -8,12 +8,20 @@
 //! batching key; [`ManagerService`] runs one batch at a time over the
 //! current state and hands the state it made to publication.
 //!
-//! Not built yet: publication with diffs, joins, the followers checker,
+//! [`Publication`] runs one publication round: the state or a diff to
+//! each node, the commit on a publish quorum, the end once every node
+//! applied it or dropped out.
+//!
+//! Not built yet: writing the published bytes, joins, the followers checker,
 //! the lag detector, the reconfigurator, cluster bootstrap.
 
+pub mod publication;
 pub mod service;
 pub mod tasks;
 
+pub use publication::{
+    Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
+};
 pub use service::{
     BatchResult, ManagerService, NextState, Outcome, Published, Step, TaskExecutors, TaskFailure,
 };

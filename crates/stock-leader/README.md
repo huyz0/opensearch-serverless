@@ -4,14 +4,14 @@ The work of an elected stock cluster manager, so a Rust node can stay the manage
 
 ## Owns
 
-The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`).
+The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`), and one publication round: a diff or the whole state to each node, the commit on a publish quorum, acks, the end (`publication`).
 
-Not built yet: publication with diffs, joins and their validation, the followers checker, the lag detector, the reconfigurator, cluster bootstrap.
+Not built yet: writing the published bytes, joins and their validation, the followers checker, the lag detector, the reconfigurator, cluster bootstrap.
 
 ## Depends on
 
-`oss-stock-cluster-state` for the `ClusterState` model. Nothing depends on it yet; `oss-node` will, only under its `stock` feature.
+`oss-stock-cluster-state` for the `ClusterState` model; `oss-stock-coordination` for the publication wire types; `oss-stock-manager` for `CoordinationState` and vote counting; `oss-transport` for `DiscoveryNode`. Nothing depends on it yet; `oss-node` will, only under its `stock` feature.
 
 ## Entry points
 
-`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).
+`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`, `Publication`, `Coordination`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down), `publication.rs` with `rounds.rs` (publication rounds). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).

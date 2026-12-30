@@ -1,8 +1,12 @@
-//! The crate's integration tests, one binary: the task queue and the
-//! service that runs its batches.
+//! The crate's integration tests, one binary: the task queue, the
+//! service that runs its batches, and the publication round.
 // ARITH: test versions, times and counters stay far below their types' bounds.
 #![allow(clippy::arithmetic_side_effects)]
 
+/// A publication round: forms, commit, completion, failures.
+mod publication;
+/// Nodes, a fake coordination state and helpers for publication rounds.
+mod rounds;
 /// The service: batches, version patching, publication outcomes, stepping down.
 mod service;
 /// A state to run tasks over.
