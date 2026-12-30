@@ -114,15 +114,19 @@ impl IndexService {
         }
     }
 
-    /// Asks the store's create check, unless the create is a release, whose
-    /// own check is asked just before its register is created.
+    /// Asks the store's create check, or for a release, whose own check is
+    /// asked just before its register is created, only the store's place
+    /// check: a dry release is refused what its create would be.
     pub(super) fn check_unless_released(
         &self,
         index: &str,
         released: Option<&Released<'_>>,
     ) -> Result<(), RestError> {
         match released {
-            Some(_) => Ok(()),
+            Some(_) => self
+                .descriptors
+                .check_place(index)
+                .map_err(|e| super::create_failure(index, "", &e)),
             None => self.check_create(index),
         }
     }

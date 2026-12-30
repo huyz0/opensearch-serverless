@@ -192,7 +192,7 @@ impl MetaRegisters {
     }
 
     /// These registers, with every catalog they make asking `check` before
-    /// it creates an index or alias.
+    /// it creates an index or alias, in place of any check given before.
     #[must_use]
     pub fn checking_creates(mut self, check: Arc<dyn oss_meta::CreateCheck>) -> Self {
         self.creates = Some(check);

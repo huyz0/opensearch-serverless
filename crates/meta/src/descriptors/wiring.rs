@@ -196,6 +196,16 @@ impl DescriptorStore {
         Ok(generation)
     }
 
+    /// Whether the place check alone would let `name` be created now, for
+    /// a create that gives its own check in the store's check's place.
+    ///
+    /// # Errors
+    ///
+    /// The place check's refusal.
+    pub fn check_place(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.placed(name)
+    }
+
     /// The place check's answer for `name`; none set lets it be created.
     fn placed(&self, name: &str) -> Result<(), crate::MetaError> {
         match &self.place_check {

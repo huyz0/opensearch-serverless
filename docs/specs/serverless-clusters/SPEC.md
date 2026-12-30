@@ -88,5 +88,5 @@ None. The map does nothing until slice 2 routes by it, and it does nothing while
 - Until a node's first good register read, it follows no map and creates as one cluster. A node whose first read fails creates outside its slots until a read succeeds.
 - Clusters whose maps differ briefly during a rollout disagree. The epoch, and slice 2's 409 moved, resolve this. A tool writes the new owner first, then the old owner, then the rest.
 - A cluster whose map fell behind cannot jump to the others' epoch in one write when a slot moved through it: the judge compares only with the cluster's own last map. The tool writes every intermediate map to every cluster, in order.
-- System and dot-prefixed indices (`.kibana`, `.plugins-*`, `.opendistro-*`) get a slot like any other name. Slice 2 must decide whether they stay local.
+- Each cluster keeps its own system indices (AC-8), so a user's Dashboards indices (`.kibana*`, placed like any name) live on the cluster that owns their slot, and a tenant that moves leaves its saved objects behind until slice 4 moves them.
 - The Java serverless shell reads the same register. It ignores `serverless.*` keys as it does `serverless.stock.*` today, which is to be confirmed when the shell runs beside it.
