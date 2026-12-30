@@ -21,14 +21,19 @@
 //! joining node and submitted while leading, held while a candidate,
 //! refused while following; [`ValidationBody`] is the state it validates.
 //!
-//! Not built yet: the followers checker,
+//! [`FollowersChecker`] checks every other node of the cluster and
+//! reports the ones that fail.
+//!
+//! Not built yet:
 //! the lag detector, the reconfigurator, cluster bootstrap.
 
+pub mod followers;
 pub mod joins;
 pub mod publication;
 pub mod service;
 pub mod tasks;
 
+pub use followers::{CheckAnswer, CheckId, CheckStep, FollowersChecker};
 pub use joins::{
     ELECT_LEADER, JOIN_EXISTING_LEADER, JoinIntake, JoinRefusal, JoinStep, JoinTask, Role, Votes,
     execute_joins, validate_join,

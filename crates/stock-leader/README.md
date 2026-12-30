@@ -4,9 +4,9 @@ The work of an elected stock cluster manager, so a Rust node can stay the manage
 
 ## Owns
 
-The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`), and one publication round: a diff or the whole state to each node, the commit on a publish quorum, acks, the end, and the bytes it sends, each form written once (`publication`); joins, validated by the built-in join validators and added to the state, and join requests as they arrive: validated by the joining node and submitted while leading, held while a candidate, refused while following (`joins`).
+The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`), and one publication round: a diff or the whole state to each node, the commit on a publish quorum, acks, the end, and the bytes it sends, each form written once (`publication`); joins, validated by the built-in join validators and added to the state, and join requests as they arrive: validated by the joining node and submitted while leading, held while a candidate, refused while following (`joins`); the checks of every other node and the failures they find (`followers`).
 
-Not built yet: the followers checker, the lag detector, the reconfigurator, cluster bootstrap.
+Not built yet: the lag detector, the reconfigurator, cluster bootstrap.
 
 ## Depends on
 
@@ -14,4 +14,4 @@ Not built yet: the followers checker, the lag detector, the reconfigurator, clus
 
 ## Entry points
 
-`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`, `Publication`, `Coordination`, `Bodies`, `ValidationBody`, `execute_joins`, `validate_join`, `JoinIntake`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down), `publication.rs` with `rounds.rs` (publication rounds), `bodies.rs` (what a round sends), `joins.rs` (joins), `intake.rs` (join requests). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).
+`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`, `Publication`, `Coordination`, `Bodies`, `ValidationBody`, `execute_joins`, `validate_join`, `JoinIntake`, `FollowersChecker`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down), `publication.rs` with `rounds.rs` (publication rounds), `bodies.rs` (what a round sends), `joins.rs` (joins), `intake.rs` (join requests), `followers.rs` (the followers checker). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).

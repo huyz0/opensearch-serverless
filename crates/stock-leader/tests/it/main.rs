@@ -5,6 +5,8 @@
 
 /// What a round sends: each form written once.
 mod bodies;
+/// The followers checker: checks, failures, settings.
+mod followers;
 /// Join requests: validation by the joiner, holding, refusals.
 mod intake;
 /// Joins: validation, adding nodes, voting exclusions.

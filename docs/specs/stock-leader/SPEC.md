@@ -1,4 +1,4 @@
-# Stock cluster leader: the task queue, the service that runs it, the publication round, joins and join requests
+# Stock cluster leader: the task queue, the service that runs it, the publication round, joins, join requests and the followers checker
 
 ## Serves
 
@@ -35,7 +35,13 @@ Join requests add `JoinIntake` (`Coordinator.handleJoinRequest`, `processJoinReq
 - Processing tells the host's coordination the request's term (the larger of its minimum and its vote's), then counts its vote; a refused vote refuses the request. The request goes to the accumulator of the host's role after that, as counting a higher-term vote makes a leader or a follower stand again. Leading, the node becomes a join task (`join existing leader`); a candidate keeps the latest request of each node (by ephemeral id; the earlier one refused with "received a newer join from"), at most a bound of them, refusing one past it before its vote is counted, and on winning hands them all over as the electing batch's tasks (`elect leader`) in the order of each node's latest request, or on following refuses them ("became follower"); a follower refuses ("join target is a follower"). These refusals are `CoordinationStateRejectedException`. A request whose vote wins the election is held first and then reported won, so it is in the electing batch.
 - The validation body is the state alone, deflated, after an empty parent task, made once per state version and UUID.
 
-Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the host's join wiring (sending the validation, the task listener answering the joiner, single-node discovery's refusal), checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
+The followers checker adds `FollowersChecker` (`FollowersChecker`, its sending half; the answering half is the follower's in `oss-stock-coordination`):
+
+- Each node of the applied state but this one gets a checker, cluster-manager-eligible nodes first, nodes matched by ephemeral id; its first check goes out at once and each next one an interval after the answer. Checks of a stopped checker are ignored by id.
+- A node fails `disconnected` when unreachable or when its connection drops, `health check failed` when it answers unhealthy, and `followers check retry count exceeded` after the retry count of other failures in a row (an answer resets the count). A failed node keeps no checker and gets none until it leaves the applied state; the host removes it (`node-left`, through `oss-stock-allocation`).
+- The interval and the time-out are dynamic (`cluster.fault_detection.follower_check.*`, persisted settings the host reads); the retry count is read once. Stopping to lead clears every checker.
+
+Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the host's join wiring (sending the validation, the task listener answering the joiner, single-node discovery's refusal), the node-left task, the lag detector, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
 
 ## Acceptance criteria
 
@@ -55,6 +61,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-15: a joining cluster-manager-eligible node fills in the id of the exclusion naming it, the last of the name winning, and the metadata is reported changed; a data node of that name changes nothing.
 - AC-16: elected, a request meets the built-in validators, recovered or not, and is sent to the joiner to validate before its term or vote is counted; once validated it becomes a `join existing leader` task with the request's term seen and its vote counted; a failed validation refuses it; a refused vote refuses it; a request validated after the role changed goes to the new role's accumulator.
 - AC-17: a candidate holds the latest request of each node, refusing the earlier one, and up to its bound, refusing past it without counting the vote; the request whose vote wins is held then reported won, and on winning every held request comes out as `elect leader` tasks in order; on following it refuses them, and as a follower refuses new ones; a higher-term vote makes a leader or a follower hold the request; the request's term is the larger of its minimum and its vote's; the validation body reads back as the state alone, is made once per state and anew for another version or UUID, and is refused past the limit.
+- AC-18: every other node is checked at once, managers first, once each; the next check goes out an interval after the answer and a stale answer is ignored; the interval and time-out change and the retry count does not; a node fails after the retry count of failures in a row, an answer resetting the count; unreachable and unhealthy nodes and dropped connections fail at once with their reasons; a failed node is not checked again until it leaves the state, and a new process with the same id is another node; clearing stops every checker.
 - AC-7: the crate depends only on stock and core crates at lower layers (`scripts/check-layering.py`), and its line coverage is at least 95%.
 
 ## Test plan
@@ -65,6 +72,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-12: `crates/stock-leader/tests/it/bodies.rs`.
 - AC-13 to AC-15: `crates/stock-leader/tests/it/joins.rs`.
 - AC-16, AC-17: `crates/stock-leader/tests/it/intake.rs`, the validation body in `bodies.rs`.
+- AC-18: `crates/stock-leader/tests/it/followers.rs`.
 - AC-7: `scripts/tree-checks.sh`, `scripts/coverage.sh`.
 
 ## S3 request budget
