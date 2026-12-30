@@ -262,7 +262,7 @@ impl Primary {
                 operations: batch
                     .operations
                     .into_iter()
-                    .map(super::primary_source::wire)
+                    .map(super::translog_wire::wire)
                     .collect(),
                 total_translog_ops: batch.total_operations,
                 max_seen_auto_id_timestamp: batch.max_seen_auto_id_timestamp,

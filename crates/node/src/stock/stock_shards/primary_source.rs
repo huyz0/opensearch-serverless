@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use oss_stock_engine::recovery::{
     OpsBatch, RecoverySource, SourceLimits, SourceResult, TargetLease, TargetStart,
 };
-use oss_stock_engine::translog::Operation as LocalOp;
 use oss_stock_wire::recovery::actions::{
     CLEAN_FILES, FILE_CHUNK, FILES_INFO, FINALIZE, HANDOFF_PRIMARY_CONTEXT, PREPARE_TRANSLOG,
     START_RECOVERY, TRANSLOG_OPS,
@@ -21,7 +20,6 @@ use oss_stock_wire::recovery::{
     PrepareForTranslogRequest, RecoveryHeader, RecoveryResponse, StartRecoveryRequest,
     TranslogOperationsRequest, TranslogOperationsResponse,
 };
-use oss_stock_wire::replication::{DeleteOp, IndexOp, NoOp, Operation};
 use oss_stock_wire::shard::ShardId;
 use oss_transport::exception::{ExceptionKind, RemoteException};
 use oss_transport::server::{Handler, Handlers, Request};
@@ -33,6 +31,11 @@ use super::super::shard_actions::refuse;
 use super::lease_state;
 use super::shards::{StockShards, lock};
 use super::slot::Slot;
+use super::translog_wire::wire;
+use leases::target_lease;
+
+#[path = "source_leases.rs"]
+mod leases;
 
 /// `indices.recovery.internal_action_timeout`'s default: a step's answer.
 const STEP_DEADLINE: Duration = Duration::from_secs(15 * 60);
@@ -51,33 +54,6 @@ const MAX_STEP: usize = oss_transport::server::DEFAULT_MAX_FRAME_BYTES;
 /// `DelayRecoveryException`'s registry id: the target asks again once
 /// the source's state lists the copy.
 const DELAY_RECOVERY: i32 = 92;
-
-/// An operation of the primary's translog as the wire carries it.
-pub(super) fn wire(op: LocalOp) -> Operation {
-    match op {
-        LocalOp::Index(i) => Operation::Index(IndexOp {
-            id: i.id,
-            source: i.source,
-            routing: i.routing,
-            version: i.version,
-            auto_generated_id_timestamp: i.auto_generated_id_timestamp,
-            seq_no: i.seq_no,
-            primary_term: i.primary_term,
-        }),
-        LocalOp::Delete(d) => Operation::Delete(DeleteOp {
-            id: d.id,
-            version: d.version,
-            seq_no: d.seq_no,
-            primary_term: d.primary_term,
-            routing: d.routing,
-        }),
-        LocalOp::NoOp(n) => Operation::NoOp(NoOp {
-            seq_no: n.seq_no,
-            primary_term: n.primary_term,
-            reason: n.reason,
-        }),
-    }
-}
 
 fn delayed(message: &str) -> RemoteException {
     RemoteException {
@@ -104,6 +80,8 @@ struct Sending<'a> {
     slot: Arc<Mutex<Slot>>,
     seq: i64,
     term: i64,
+    /// The target's lease when the recovery began.
+    lease: TargetLease,
 }
 
 impl Sending<'_> {
@@ -224,6 +202,7 @@ impl Sending<'_> {
             self.send(FILE_CHUNK, |o| request.write(o), STEP_DEADLINE)?;
             source.file_chunk_done();
         }
+        self.create_lease(source.starting_seq_no())?;
         let global_checkpoint = self.at(|_, engine, _| engine.seq_no_stats().global_checkpoint)?;
         let snapshot = source
             .source_metadata()
@@ -374,9 +353,10 @@ impl StockShards {
             slot,
             seq: 0,
             term: 0,
+            lease: TargetLease::Missing,
         };
         let target = start.target_allocation_id.as_str();
-        let (mut source, term) = sending
+        let (mut source, term, lease) = sending
             .at(|dir, engine, group| {
                 if let Some(state) = state.as_deref() {
                     group.follow(state, shard);
@@ -395,6 +375,7 @@ impl StockShards {
                         "recovery with same target already registered, waiting for previous recovery attempt to be cancelled or completed",
                     ));
                 }
+                let lease = target_lease(group, &start.target_node.id);
                 let begun = RecoverySource::start(
                     engine,
                     dir,
@@ -402,11 +383,11 @@ impl StockShards {
                         metadata: &start.metadata,
                         starting_seq_no: start.starting_seq_no,
                     },
-                    TargetLease::NotUsed,
+                    lease,
                     SourceLimits::default(),
                 );
                 match begun {
-                    Ok(begun) => Ok((begun, engine.shard().primary_term())),
+                    Ok(begun) => Ok((begun, engine.shard().primary_term(), lease)),
                     Err(e) => {
                         group.end_source(target);
                         Err(failed(e))
@@ -414,7 +395,7 @@ impl StockShards {
                 }
             })
             .unwrap_or_else(Err)?;
-        sending.term = term;
+        (sending.term, sending.lease) = (term, lease);
         let sent = sending.send_all(&mut source);
         let answer = match sent {
             Ok(files) => sending
@@ -439,6 +420,7 @@ impl Sending<'_> {
         source: &mut RecoverySource,
     ) -> Result<(Duration, Duration), RemoteException> {
         let began = Instant::now();
+        self.lease_before((source.is_seq_no_based(), source.starting_seq_no()))?;
         self.files(source)?;
         let files = began.elapsed();
         self.operations(source)?;
