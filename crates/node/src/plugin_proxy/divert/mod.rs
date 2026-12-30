@@ -18,6 +18,7 @@ mod bulk_scan;
 pub(crate) mod creates;
 mod forward;
 pub(crate) mod holds;
+pub(crate) mod identity;
 pub(crate) mod misses;
 pub(crate) mod names;
 pub mod release;
@@ -32,7 +33,6 @@ use std::time::Duration;
 use oss_meta::{ChangeStripes, DescriptorStore, Snapshot, Target};
 use oss_rest::{Diverting, Exception, Request, Response, RestError, Router};
 
-use super::relay;
 use ask::{ASK_TIMEOUT, SettingsOfName};
 use forward::Forward;
 use holds::{Holds, Place};
@@ -220,9 +220,11 @@ pub(crate) fn mount(
         descriptors,
         stripes,
     };
+    let identity = upstream.identity();
     let ask = SettingsOfName {
         upstream: Arc::clone(upstream),
-        agent: relay::agent(CONNECT, ASK_TIMEOUT),
+        agent: identity.agent(CONNECT, ASK_TIMEOUT),
+        own: identity.own(CONNECT, ASK_TIMEOUT),
     };
     let unheld = Unheld {
         upstream: Arc::clone(upstream),
@@ -240,7 +242,7 @@ pub(crate) fn mount(
     };
     let forward = Forward {
         upstream: Arc::clone(upstream),
-        agent: relay::agent(CONNECT, TIMEOUT),
+        agent: identity.agent(CONNECT, TIMEOUT),
         in_flight: AtomicUsize::new(0),
         max_body,
     };
@@ -279,6 +281,7 @@ pub(crate) fn assembled(
         .stripes(Arc::clone(store), &config.base)
         .map_err(store_error)?;
     let upstream = &config.live.stock_upstream;
+    identity::install(upstream, &config.stock_identity)?;
     let look = watch::CatalogLook {
         catalog: Registers {
             descriptors: config
@@ -299,7 +302,7 @@ pub(crate) fn assembled(
         upstream,
         (store, &config.base, &config.node_id),
         Box::new(look),
-        relay::agent(CONNECT, TIMEOUT),
+        upstream.identity().own(CONNECT, TIMEOUT),
         budget.clone(),
     )));
     let router = mount(

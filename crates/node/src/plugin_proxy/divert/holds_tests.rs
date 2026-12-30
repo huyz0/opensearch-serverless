@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Ask, Holds, MAX_KEPT, Place, Says};
+use super::{Ask, Asker, Holds, MAX_KEPT, Place, Says};
 
 const WINDOW: Duration = Duration::from_secs(5);
 
@@ -24,12 +24,13 @@ impl Fake {
 }
 
 impl Ask for Arc<Fake> {
-    fn ask(&self, name: &str, authorization: Option<&str>) -> Says {
+    fn ask(&self, name: &str, asker: Asker<'_>) -> Says {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        self.auth
-            .lock()
-            .unwrap()
-            .push(authorization.map(str::to_owned));
+        let auth = match asker {
+            Asker::Client(authorization) => authorization.map(str::to_owned),
+            Asker::Route => Some("route".to_owned()),
+        };
+        self.auth.lock().unwrap().push(auth);
         self.says
             .lock()
             .unwrap()
@@ -198,7 +199,7 @@ fn an_unanswered_look_is_kept_a_window_and_one_look_runs_at_a_time() {
 }
 
 #[test]
-fn a_create_takes_only_an_answer_asked_with_no_credentials_within_a_second() {
+fn a_create_takes_only_an_answer_the_route_node_asked_within_a_second() {
     let (h, fake, clock) = holds();
     assert_eq!(place(&h, "logs", Some("Basic dTpw")), Place::Here);
     assert_eq!(h.place_fresh("logs", 1, 8), Place::Here);
@@ -207,20 +208,27 @@ fn a_create_takes_only_an_answer_asked_with_no_credentials_within_a_second() {
         2,
         "an answer given to a client's credentials is not taken"
     );
+    assert_eq!(place(&h, "anon", None), Place::Here);
+    assert_eq!(h.place_fresh("anon", 1, 8), Place::Here);
+    assert_eq!(
+        fake.asked.load(Ordering::SeqCst),
+        4,
+        "nor one given to a client with no credentials"
+    );
     assert_eq!(h.place_fresh("logs", 1, 8), Place::Here);
     assert_eq!(
         fake.asked.load(Ordering::SeqCst),
-        2,
+        4,
         "the second check of one create takes the first's answer"
     );
     clock.advance(super::FRESH);
     fake.set("logs", Says::Holds);
     assert_eq!(h.place_fresh("logs", 1, 8), Place::There, "asked again");
-    assert_eq!(fake.asked.load(Ordering::SeqCst), 3);
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 5);
     assert_eq!(
         fake.auth.lock().unwrap().last(),
-        Some(&None),
-        "a create asks with no credentials"
+        Some(&Some("route".to_owned())),
+        "a create asks as the route node"
     );
 }
 
@@ -231,4 +239,18 @@ fn more_indices_than_are_read_is_kept_as_held() {
     assert_eq!(place(&h, "wide", None), Place::TooMany);
     assert_eq!(place(&h, "wide", None), Place::TooMany);
     assert_eq!(fake.asked.load(Ordering::SeqCst), 1, "kept a window");
+}
+
+#[test]
+fn a_write_never_takes_an_answer_the_route_node_asked_as_itself() {
+    let (h, fake, _) = holds();
+    fake.set("logs", Says::Holds);
+    assert_eq!(h.place_fresh("logs", 1, 8), Place::There);
+    fake.set("logs", Says::Denied(403));
+    assert_eq!(
+        place(&h, "logs", Some("Basic dTpw")),
+        Place::Denied(403),
+        "the client is asked with its own credentials"
+    );
+    assert_eq!(fake.asked.load(Ordering::SeqCst), 2);
 }

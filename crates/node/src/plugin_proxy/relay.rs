@@ -21,6 +21,8 @@ pub(crate) use agent::agent;
     reason = "its one caller, the stock member's REST forward, is built only with that mode"
 )]
 pub(crate) use agent::agent_over;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub(crate) use agent::agent_with;
 pub(crate) use answer::relay;
 #[allow(
     unused_imports,

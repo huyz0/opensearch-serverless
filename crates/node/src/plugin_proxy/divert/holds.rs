@@ -19,8 +19,10 @@
 //! changed upstream is asked afresh. A create asks afresh
 //! ([`Holds::place_fresh`]): a kept answer may have been given to one
 //! client's credentials, and a create must not rest on it. Only an answer
-//! asked with no credentials less than [`FRESH`] ago is taken, so the two
-//! checks of one create ask once. Questions in flight are bounded.
+//! the route node asked as itself less than [`FRESH`] ago is taken, so the
+//! two checks of one create ask once; a client's write never takes an
+//! answer the route node asked as itself, which its identity may have seen
+//! more of than the client may. Questions in flight are bounded.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -72,13 +74,22 @@ pub(crate) enum Place {
     Busy,
 }
 
+/// Who asks the stock cluster a question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asker<'a> {
+    /// A client, with its `authorization` header, if any.
+    Client(Option<&'a str>),
+    /// The route node itself, as its own identity.
+    Route,
+}
+
 /// One question to the stock cluster: whether it holds a name.
 pub(crate) trait Ask: Send + Sync {
-    /// Java's answer for `name`, asked with `authorization`.
-    fn ask(&self, name: &str, authorization: Option<&str>) -> Says;
+    /// Java's answer for `name`, asked by `asker`.
+    fn ask(&self, name: &str, asker: Asker<'_>) -> Says;
 
     /// Whether the stock cluster runs the security plugin, or `None` when
-    /// it did not say.
+    /// it did not say; asked as the route node.
     fn secured(&self) -> Option<bool>;
 }
 
@@ -88,7 +99,7 @@ pub(crate) struct Holds {
     window: Duration,
     now: Box<dyn Fn() -> Instant + Send + Sync>,
     /// Each name's answer, when it was given, the origin generation it
-    /// came from, and whether it was asked with credentials.
+    /// came from, and whether the route node asked it as itself.
     kept: Mutex<HashMap<String, (Place, Instant, u64, bool)>>,
     asking: AtomicUsize,
     /// The last look at Java's plugins: whether it runs the security
@@ -159,7 +170,7 @@ impl Holds {
 
     /// Where a write to `name` goes, asked of the origin numbered `origin`
     /// with `authorization`, at most `max_asking` questions in flight; an
-    /// answer kept a window is taken.
+    /// answer a client's question was given, kept a window, is taken.
     pub(crate) fn place(
         &self,
         name: &str,
@@ -170,39 +181,39 @@ impl Holds {
         let now = (self.now)();
         {
             let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((place, at, from, _)) = kept.get(name)
+            if let Some((place, at, from, false)) = kept.get(name)
                 && *from == origin
                 && now.saturating_duration_since(*at) < self.window
             {
                 return place.clone();
             }
         }
-        self.ask(name, authorization, origin, max_asking, now)
+        self.ask(name, Asker::Client(authorization), origin, max_asking, now)
     }
 
-    /// As [`Holds::place`], asked with no credentials, taking a kept
-    /// answer only when it too was asked with none less than [`FRESH`]
-    /// ago: one may have been given to another client's credentials, and
+    /// As [`Holds::place`], asked as the route node itself, taking a kept
+    /// answer only when it too was asked so less than [`FRESH`]
+    /// ago: one may have been given to a client's credentials, and
     /// an older one widens the window in which the stock cluster may
     /// create the name unseen. The answer is kept for writes as any other.
     pub(crate) fn place_fresh(&self, name: &str, origin: u64, max_asking: usize) -> Place {
         let now = (self.now)();
         {
             let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((place, at, from, false)) = kept.get(name)
+            if let Some((place, at, from, true)) = kept.get(name)
                 && *from == origin
                 && now.saturating_duration_since(*at) < FRESH
             {
                 return place.clone();
             }
         }
-        self.ask(name, None, origin, max_asking, now)
+        self.ask(name, Asker::Route, origin, max_asking, now)
     }
 
     fn ask(
         &self,
         name: &str,
-        authorization: Option<&str>,
+        asker: Asker<'_>,
         origin: u64,
         max_asking: usize,
         now: Instant,
@@ -215,7 +226,7 @@ impl Holds {
         if asking.is_err() {
             return Place::Busy;
         }
-        let says = self.ask.ask(name, authorization);
+        let says = self.ask.ask(name, asker);
         self.asking.fetch_sub(1, Ordering::AcqRel);
         let place = match says {
             Says::Holds => Place::There,
@@ -239,7 +250,7 @@ impl Holds {
         // ALLOC: one answer a name asked, at most MAX_KEPT.
         kept.insert(
             name.to_owned(),
-            (place.clone(), now, origin, authorization.is_some()),
+            (place.clone(), now, origin, asker == Asker::Route),
         );
         place
     }

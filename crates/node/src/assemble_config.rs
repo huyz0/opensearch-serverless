@@ -229,6 +229,9 @@ pub struct Config {
     /// How long a cached index is trusted before it is confirmed: a split
     /// here re-plans the retired unit's writes for this and a margin.
     pub index_confirm_millis: u64,
+    /// The node-local files a route node's connections to a stock cluster
+    /// use.
+    pub stock_identity: StockIdentityFiles,
     /// Where the deployment's registers live: the object store's own by
     /// default; every metadata store is built over it.
     pub registers: crate::meta_registers::MetaRegisters,
@@ -357,6 +360,7 @@ impl Config {
                 max_inflight_bytes: 0,
             },
             index_confirm_millis: 5_000,
+            stock_identity: StockIdentityFiles::default(),
         }
     }
 }
@@ -372,4 +376,53 @@ pub struct FileLimits {
     pub demand_paging: bool,
     /// The most bytes of ranged requests in flight at once; 0 is the engine's default.
     pub max_inflight_bytes: u64,
+}
+
+/// The node-local files a route node's connections to a stock cluster use
+/// (`serverless.node.stock_*`), read when the node assembles.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StockIdentityFiles {
+    /// `OSS_STOCK_CA_FILE`: PEM certificates trusted for an `https` origin,
+    /// on every connection; unset, the bundled web roots.
+    pub ca: Option<std::path::PathBuf>,
+    /// `OSS_STOCK_SERVICE_CERT_FILE` and `OSS_STOCK_SERVICE_KEY_FILE`: the
+    /// route node's client certificate chain and key (PEM), presented only
+    /// on its own questions.
+    pub cert_and_key: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// `OSS_STOCK_SERVICE_BASIC_FILE`: a file whose one line is
+    /// `user:password`, sent as basic auth only with its own questions.
+    pub basic: Option<std::path::PathBuf>,
+}
+
+impl StockIdentityFiles {
+    /// The files `get` names.
+    ///
+    /// # Errors
+    ///
+    /// Only one of the certificate and its key set.
+    pub fn read(get: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let path = |key: &str| {
+            get(key)
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from)
+        };
+        let cert_and_key = match (
+            path("OSS_STOCK_SERVICE_CERT_FILE"),
+            path("OSS_STOCK_SERVICE_KEY_FILE"),
+        ) {
+            (Some(cert), Some(key)) => Some((cert, key)),
+            (None, None) => None,
+            _ => {
+                return Err(
+                    "OSS_STOCK_SERVICE_CERT_FILE and OSS_STOCK_SERVICE_KEY_FILE are set together"
+                        .to_owned(),
+                );
+            }
+        };
+        Ok(Self {
+            ca: path("OSS_STOCK_CA_FILE"),
+            cert_and_key,
+            basic: path("OSS_STOCK_SERVICE_BASIC_FILE"),
+        })
+    }
 }

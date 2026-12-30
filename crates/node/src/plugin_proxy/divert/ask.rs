@@ -1,14 +1,15 @@
 //! The questions a route node asks the stock cluster over HTTP: whether it
 //! holds a name and whether an index of it has a default pipeline
 //! (`GET /<name>/_settings/index.default_pipeline`, with the client's
-//! credentials), and whether it runs the security plugin
-//! (`GET /_nodes/_local/plugins`, without any).
+//! credentials, or as the route node for a create), and whether it runs the
+//! security plugin (`GET /_nodes/_local/plugins`, as the route node).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::Upstream;
-use super::holds::{Ask, Says};
+use super::holds::{Ask, Asker, Says};
+use super::identity::Own;
 
 /// The wait for Java's answer to whether it holds a name.
 pub(super) const ASK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -21,14 +22,17 @@ pub(super) const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 const NAME_ANSWER_BYTES: u64 = 128 << 10;
 
 /// `GET /<name>/_settings/index.default_pipeline` to the stock cluster,
-/// with the client's credentials.
+/// with the client's credentials or as the route node.
 pub(super) struct SettingsOfName {
     pub(super) upstream: Arc<Upstream>,
+    /// The agent for a client's questions: no identity of the route node's.
     pub(super) agent: ureq::Agent,
+    /// The route node's own questions.
+    pub(super) own: Own,
 }
 
 impl Ask for SettingsOfName {
-    fn ask(&self, name: &str, authorization: Option<&str>) -> Says {
+    fn ask(&self, name: &str, asker: Asker<'_>) -> Says {
         let Some(origin) = self.upstream.origin() else {
             return Says::Unsure;
         };
@@ -38,10 +42,11 @@ impl Ask for SettingsOfName {
         url.push_str(
             "/_settings/index.default_pipeline?flat_settings=true&expand_wildcards=all&include_defaults=true",
         );
-        let mut get = self.agent.get(&url);
-        if let Some(value) = authorization {
-            get = get.header("authorization", value);
-        }
+        let get = match asker {
+            Asker::Client(Some(value)) => self.agent.get(&url).header("authorization", value),
+            Asker::Client(None) => self.agent.get(&url),
+            Asker::Route => self.own.get(&url),
+        };
         let Ok(mut answer) = get.call() else {
             return Says::Unsure;
         };
@@ -69,7 +74,7 @@ impl Ask for SettingsOfName {
         let origin = self.upstream.origin()?;
         // ALLOC: one URL a look, at most once a check period.
         let url = format!("{origin}/_nodes/_local/plugins?filter_path=nodes.*.plugins.name");
-        let mut answer = self.agent.get(&url).call().ok()?;
+        let mut answer = self.own.get(&url).call().ok()?;
         match answer.status().as_u16() {
             // Java asked for credentials: only the security plugin does.
             401 | 403 => Some(true),

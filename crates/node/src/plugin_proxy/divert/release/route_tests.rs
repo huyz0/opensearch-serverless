@@ -37,6 +37,11 @@ struct Node {
 }
 
 fn node() -> Node {
+    node_as(crate::plugin_proxy::divert::identity::Identity::none())
+}
+
+/// A route node asking the stock cluster as `identity`.
+fn node_as(identity: crate::plugin_proxy::divert::identity::Identity) -> Node {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 24, 3));
     let config = ClusterConfig::new(Arc::clone(&store), "stock/").expect("base");
     let mut buf = vec![0_u8; 1 << 20];
@@ -62,6 +67,8 @@ fn node() -> Node {
             .expect("pool"),
     );
     let upstream = Arc::new(Upstream::default());
+    let own = identity.own(CONNECT, TIMEOUT);
+    upstream.identity.set(Arc::new(identity)).expect("unset");
     let router = crate::plugin_proxy::divert::mount(
         Router::new(),
         &upstream,
@@ -84,7 +91,7 @@ fn node() -> Node {
         window: Duration::from_secs(5),
         sleep: |_| {},
         budget: budget.clone(),
-        agent: relay::agent(CONNECT, TIMEOUT),
+        agent: own,
         running: Mutex::default(),
         ended: Mutex::default(),
     });
@@ -342,7 +349,7 @@ fn a_release_another_runner_holds_is_refused_until_its_claim_runs_out() {
         window: Duration::from_secs(5),
         sleep: |_| {},
         budget: node.service.budget.clone(),
-        agent: relay::agent(CONNECT, TIMEOUT),
+        agent: crate::plugin_proxy::divert::identity::Identity::none().own(CONNECT, TIMEOUT),
         running: Mutex::default(),
         ended: Mutex::default(),
     };
@@ -430,4 +437,36 @@ fn a_copy_finding_a_manifest_here_reclaims_it_and_copies_again() {
         .copy("elsewhere/", ("logs", "Uu1", 0), &|| false)
         .expect_err("another base");
     assert!(other.contains("serverless.stock.base"), "{other}");
+}
+
+#[test]
+fn a_release_asks_java_as_the_route_node_on_every_call() {
+    let basic = std::env::temp_dir().join(format!("oss-release-basic-{}", std::process::id()));
+    std::fs::write(&basic, "route:s3cret").expect("basic");
+    let identity = crate::plugin_proxy::divert::identity::Identity::load(
+        &crate::assemble::StockIdentityFiles {
+            basic: Some(basic.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("identity");
+    let _ = std::fs::remove_file(&basic);
+    let node = node_as(identity);
+    let java = java(STARTED_EMPTY);
+    set(&node, &java.origin, "stock/");
+    java.refuse_fence.store(true, Ordering::SeqCst);
+    let (status, body) = send(
+        &node,
+        "POST",
+        "/logs/_serverless/release?wait_for_completion=true",
+    );
+    assert_eq!(status, 503, "{body}");
+    let seen = java.seen.lock().unwrap().clone();
+    let asked = seen.iter().filter(|l| *l != "credentials").count();
+    let carried = seen.iter().filter(|l| *l == "credentials").count();
+    assert!(asked > 5, "{seen:?}");
+    assert_eq!(
+        carried, asked,
+        "every call carries the route node's: {seen:?}"
+    );
 }
