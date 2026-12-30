@@ -116,6 +116,21 @@ impl AuthGuard {
 
 impl Guard for AuthGuard {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
+        // Under the stock cluster's mirror only its internal users and the static
+        // administrator sign in: this node's own domains are not the stock cluster's.
+        if self.0.mirrored() {
+            return match self.0.admit_internal(req.authorization()) {
+                Ok(identity) => {
+                    self.audit(req, Category::Authenticated, Some(&identity), None, None);
+                    self.with_tenant(req, identity)
+                }
+                Err(refusal) => {
+                    let denial = refused(&self.0, refusal);
+                    self.audit(req, Category::FailedLogin, None, Some(denial.status), None);
+                    Verdict::Deny(denial)
+                }
+            };
+        }
         // The SAML exchange is open: its caller has no credentials yet (docs/adr/0146).
         if req.authorization().is_none()
             && crate::security_saml::exchange::is_exchange(req.method(), req.path())

@@ -173,7 +173,10 @@ impl SecurityService {
             return Ok(access_denied());
         };
         self.buffer_for_write(|marker| {
-            self.after_write_set(set.put(CONFIG_DOC, text.as_bytes(), false, marker))
+            self.after_write_set(
+                self.not_mirrored()
+                    .and_then(|()| set.put(CONFIG_DOC, text.as_bytes(), false, marker)),
+            )
         })?;
         Ok(saved())
     }

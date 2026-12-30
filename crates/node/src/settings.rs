@@ -83,6 +83,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::page_cache_setting::SETTINGS,
         crate::security_setting::SETTINGS,
         crate::security_setting::knobs::SETTINGS,
+        crate::security_setting::mirror::SETTINGS,
         crate::ad_setting::SETTINGS,
         crate::ism_setting::SETTINGS,
         crate::async_search_setting::SETTINGS,

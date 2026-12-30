@@ -392,6 +392,25 @@ impl Authenticator {
         self.authenticate(&user, &password).map(Identity::stored)
     }
 
+    /// Whether the configuration is the stock cluster's mirror, under which
+    /// only [`Self::admit_internal`] admits.
+    pub(crate) fn mirrored(&self) -> bool {
+        self.state.mirrored()
+    }
+
+    /// Admits `header`'s basic user against the internal users and the
+    /// static administrator only: no directory, token or other domain.
+    pub(crate) fn admit_internal(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
+        let (user, password) = header.and_then(basic).ok_or(Refusal::Unauthorized)?;
+        let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
+        if !config.is_admin(user.as_str())
+            && !config.stored().allows(DomainKind::Basic, Some(&user))
+        {
+            return Err(Refusal::Unauthorized);
+        }
+        self.authenticate(&user, &password).map(Identity::stored)
+    }
+
     /// Admits `user` if the directory vouches for the password. An empty
     /// password never reaches the directory, a pass is remembered for a
     /// minute by name and keyed hash, and a failure counts toward the throttle.

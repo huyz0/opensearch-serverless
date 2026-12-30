@@ -2,7 +2,7 @@
 //! tenants read from the five document sets, and which roles a user has.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oss_doc::mapping::json::Json;
 
@@ -115,6 +115,8 @@ pub struct Config {
     admin_roles: Option<Vec<String>>,
     source: Source,
     pub(super) tenant_source: Source,
+    /// Roles whose holder gets no role: a fail-closed stand-in for what is not evaluated here.
+    refused_roles: BTreeSet<String>,
 }
 
 fn strings(doc: &Json, key: &str) -> Vec<String> {
@@ -333,7 +335,16 @@ impl Config {
         }
         roles.sort();
         roles.dedup();
+        if roles.iter().any(|r| self.refused_roles.contains(r)) {
+            roles.clear();
+        }
         roles
+    }
+    /// Gives a holder of any of `roles` no role at all, whatever else maps to them.
+    #[must_use]
+    pub fn with_refused_roles(mut self, roles: BTreeSet<String>) -> Self {
+        self.refused_roles = roles;
+        self
     }
 
     /// Whether `who` holds what `all_access` holds.

@@ -59,6 +59,7 @@ impl SecurityService {
         let Some(set) = &self.stored else {
             return Ok(access_denied());
         };
+        self.not_mirrored().map_err(|e| failure(&e))?;
         // ALLOC: one marker buffer a request, buffer_bytes, reserved by the caller.
         let mut marker = vec![0u8; self.buffer_bytes];
         // The change is on record before it can take effect.

@@ -55,6 +55,7 @@ pub static SETTINGS: &[&Setting] = &[
 ];
 
 pub mod knobs;
+pub mod mirror;
 
 /// The static administrator from its two variables: both or neither.
 ///
