@@ -98,7 +98,7 @@ impl StockShards {
                 .map_err(|e| refuse::malformed(&e))?;
             bodies.push(body);
         }
-        let answers = self.send_all((action, COPY_DEADLINE), &plan.targets, &bodies);
+        let answers = self.send_all((shard, action, COPY_DEADLINE), &plan.targets, &bodies);
         drop(bodies);
         self.settle((shard, &plan), answers, None).map(Some)
     }

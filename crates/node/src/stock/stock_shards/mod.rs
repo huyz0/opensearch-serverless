@@ -16,6 +16,7 @@ mod recovery;
 mod recovery_after;
 mod relocation_source;
 mod replica_permit;
+mod replica_retry;
 mod replica_syncs;
 mod replica_writes;
 mod replicas;
@@ -126,6 +127,8 @@ mod relocation_source_tests;
 mod relocation_tests;
 #[cfg(test)]
 mod replica_follow_tests;
+#[cfg(test)]
+mod replica_retry_tests;
 #[cfg(test)]
 mod replica_support;
 #[cfg(test)]

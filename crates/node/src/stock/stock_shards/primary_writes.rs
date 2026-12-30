@@ -23,9 +23,8 @@ use oss_stock_wire::bulk::{
 use oss_stock_wire::cluster_shard::{FailedShardEntry, actions};
 use oss_stock_wire::exception::WireException;
 use oss_stock_wire::shard::ShardId;
-use oss_transport::client::CallError;
 use oss_transport::exception::RemoteException;
-use oss_transport::stream::{Input, Output, TaskId};
+use oss_transport::stream::{Output, TaskId};
 
 use super::super::shard_actions::refuse;
 use super::super::shard_actions::replicate::{Broadcast, Replicate};
@@ -85,15 +84,6 @@ const WRITE_REPORT: Report = Report {
     action: BULK_SHARD_REPLICA,
     mark_as_stale: true,
 };
-
-/// A failed call, as the exception the primary records.
-fn exception(e: CallError) -> RemoteException {
-    match e {
-        CallError::Remote(e) => e,
-        // ALLOC: one message a copy whose node did not answer.
-        other => refuse::illegal_state(format!("the replica's node did not answer: {other:?}")),
-    }
-}
 
 /// `request`, its items carrying `response`'s results, as every copy's
 /// replica phase but for the target's id.
@@ -175,27 +165,6 @@ impl StockShards {
         });
     }
 
-    /// Sends the replica phase `body` of `action` to `target`.
-    fn send(
-        &self,
-        action: &'static str,
-        target: &Target,
-        body: &[u8],
-        deadline: Instant,
-    ) -> Result<ReplicaResponse, RemoteException> {
-        let state = self.recoveries.committed.get();
-        let node = state
-            .as_ref()
-            .and_then(|s| s.nodes.nodes.get(&target.node_id))
-            .ok_or_else(|| exception(CallError::Unreached))?;
-        let answer = self
-            .recoveries
-            .peers
-            .call(node, action, body, deadline)
-            .map_err(exception)?;
-        ReplicaResponse::read(&mut Input::new(&answer)).map_err(|e| refuse::malformed(&e))
-    }
-
     /// Asks the manager to fail a copy, as `report` says, until it takes
     /// the report or the report's deadline passes. A copy with no node is
     /// an in-sync copy no longer assigned, when marked stale, or the
@@ -272,7 +241,7 @@ impl StockShards {
     /// sent at once, each waited for at most `wait`.
     pub(super) fn send_all(
         &self,
-        (action, wait): (&'static str, Duration),
+        (shard, action, wait): (&ShardId, &'static str, Duration),
         targets: &[Target],
         bodies: &[Vec<u8>],
     ) -> Vec<Result<ReplicaResponse, RemoteException>> {
@@ -280,7 +249,7 @@ impl StockShards {
         let deadline = now.checked_add(wait).unwrap_or(now);
         if let ([target], [body]) = (targets, bodies) {
             // ALLOC: one answer, the only copy of the group.
-            return vec![self.send(action, target, body, deadline)];
+            return vec![self.send((shard, action), target, body, deadline)];
         }
         // ALLOC: one answer a copy of the group, sent from a thread each.
         std::thread::scope(|scope| {
@@ -290,7 +259,9 @@ impl StockShards {
                 .map(|(target, body)| {
                     std::thread::Builder::new()
                         .name("stock-replicate".to_owned())
-                        .spawn_scoped(scope, move || self.send(action, target, body, deadline))
+                        .spawn_scoped(scope, move || {
+                            self.send((shard, action), target, body, deadline)
+                        })
                         .map_err(|_| (target, body))
                 })
                 .collect();
@@ -301,7 +272,7 @@ impl StockShards {
                         Err(refuse::illegal_state("a replica send panicked".to_owned()))
                     }),
                     // No thread to spare: sent from this one.
-                    Err((target, body)) => self.send(action, target, body, deadline),
+                    Err((target, body)) => self.send((shard, action), target, body, deadline),
                 })
                 .collect()
         })
@@ -323,6 +294,14 @@ impl StockShards {
             successful: 1,
             failures: Vec::new(),
         };
+        // A primary that closed while a phase was tried again fails the
+        // whole operation, retried on the new primary, and fails no copy.
+        if let Some(Err(closed)) = answers
+            .iter()
+            .find(|a| matches!(a, Err(e) if refuse::is_retry_on_primary(e)))
+        {
+            return Err(closed.clone());
+        }
         let mut unreported = None;
         for (target, answer) in plan.targets.iter().zip(answers) {
             let cause = match answer {
@@ -397,7 +376,7 @@ impl Replicate for StockShards {
         }
         drop(phase);
         let answers = self.send_all(
-            (BULK_SHARD_REPLICA, REPLICA_DEADLINE),
+            (shard, BULK_SHARD_REPLICA, REPLICA_DEADLINE),
             &plan.targets,
             &bodies,
         );
