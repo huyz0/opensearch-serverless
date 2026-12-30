@@ -151,6 +151,12 @@ impl ByQueryService {
         if params.script.is_some() && !oss_coordinator::docs::update_script::enabled() {
             return Err(script_off());
         }
+        // The body names both indices, so the router's placement asks them
+        // here: a reindex reads and writes this cluster's names only.
+        for name in [&target.source, &target.dest] {
+            req.place_item(name)
+                .map_err(|(status, e)| RestError::exception(status, e))?;
+        }
         if target.source == target.dest {
             return Err(RestError::illegal_argument(
                 "reindex cannot write into an index its reading from",

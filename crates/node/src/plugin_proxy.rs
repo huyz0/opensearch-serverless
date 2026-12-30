@@ -19,6 +19,16 @@ pub(crate) mod relay;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 pub(crate) mod slots;
 
+/// Whether the slot divert classifies route `pattern`: every root route
+/// naming indices past its first segment must be placed by them, or listed
+/// as naming none, so a new route cannot serve another serverless
+/// cluster's names here unnoticed.
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+#[doc(hidden)]
+pub fn slot_route_classified(pattern: &str) -> bool {
+    slots::route_classified(pattern)
+}
+
 /// The prefixes of the plugins whose endpoints live only in the Java shell.
 pub const PLUGIN_PREFIXES: [&str; 4] = [
     "/_plugins/_alerting",

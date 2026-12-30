@@ -78,6 +78,13 @@ fn sends(
     }
 }
 
+/// Whether the slot divert classifies route `pattern`: a root route naming
+/// indices past its first segment is placed by them or listed as naming
+/// none.
+pub(crate) fn route_classified(pattern: &str) -> bool {
+    names::classified(pattern)
+}
+
 /// The cluster that owns every one of `names`, when it is not this one.
 ///
 /// # Errors
