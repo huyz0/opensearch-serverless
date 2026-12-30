@@ -105,6 +105,8 @@ pub struct DescriptorStore {
     /// While set, a create is recorded in its stripe too.
     create_bumps: Option<Arc<std::sync::atomic::AtomicBool>>,
     create_check: Option<Arc<dyn CreateCheck>>,
+    /// Asked before every create, whichever check the create asks.
+    place_check: Option<Arc<dyn CreateCheck>>,
     on_changed: Option<Listener>,
 }
 
@@ -139,6 +141,7 @@ impl DescriptorStore {
             stripes: None,
             create_bumps: None,
             create_check: None,
+            place_check: None,
             on_changed: None,
         })
     }

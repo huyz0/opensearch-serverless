@@ -136,3 +136,44 @@ fn a_checked_create_asks_its_own_check_in_place_of_the_stores_and_bumps_the_stri
         assert!(matches!(taken, Err(MetaError::AlreadyExists)), "{taken:?}");
     }
 }
+
+#[test]
+fn the_place_check_is_asked_before_every_create_whatever_check_it_asks() {
+    use std::sync::atomic::AtomicUsize;
+    for b in all() {
+        // The place check refuses `java-` names; the release check passes
+        // `java-logs`, as a release given in the store's check's place would.
+        let d = b
+            .descriptors(DeleteMode::Tombstone)
+            .place_creates_with(Arc::new(HeldElsewhere));
+        let mut buf = vec![0u8; 4096];
+        let release = ReleaseOnly(AtomicUsize::new(0));
+        let (refused, sent) = counted(b.meter(), || {
+            d.create_checked(
+                &IndexRecord::new("java-logs", "u", 1),
+                &release,
+                NOW,
+                &mut buf,
+            )
+        });
+        assert!(
+            matches!(refused, Err(MetaError::Refused { status: 400, .. })),
+            "{refused:?}"
+        );
+        assert!(sent.iter().all(|(_, n)| *n == 0), "{:?}: {sent:?}", b.kind);
+        let plain = d.create(&IndexRecord::new("java-x", "u", 1), NOW, &mut buf);
+        assert!(matches!(plain, Err(MetaError::Refused { .. })), "{plain:?}");
+        let alias = d.create_alias(
+            &oss_format::AliasRecord::new("java-alias", &["x"]),
+            NOW,
+            &mut buf,
+        );
+        assert!(matches!(alias, Err(MetaError::Refused { .. })), "{alias:?}");
+        assert!(matches!(
+            d.check_create("java-y"),
+            Err(MetaError::Refused { .. })
+        ));
+        d.create(&IndexRecord::new("own-logs", "u", 1), NOW, &mut buf)
+            .unwrap();
+    }
+}

@@ -1,5 +1,6 @@
 //! Slot map tests; compiled only under `#[cfg(test)]`.
 
+use super::Gate as SlotGate;
 use super::*;
 
 const ORIGINS: &str = "a=https://a.example:9200,b=http://10.0.0.2:9200,c=http://[::1]:9200";
@@ -63,7 +64,8 @@ fn a_map_places_every_slot() {
         at(100),
         Placement {
             owner: "b",
-            target: Some("c")
+            target: Some("c"),
+            gained_ms: None
         }
     );
     assert_eq!(at(8000).owner, "b");
@@ -71,7 +73,8 @@ fn a_map_places_every_slot() {
         at(8001),
         Placement {
             owner: "c",
-            target: None
+            target: None,
+            gained_ms: None
         }
     );
     assert_eq!(at(16_383).owner, "c");
@@ -251,7 +254,7 @@ fn a_changed_map_keeps_the_moves() {
     assert_eq!(
         judge(
             moving,
-            values("a", Some("6;_;0-99=c;100-8000=a;8001-16383=b"))
+            values("a", Some("6;_;0-99=c@1000;100-8000=a;8001-16383=b"))
         ),
         Ok(())
     );
@@ -313,4 +316,68 @@ fn a_changed_map_keeps_the_moves() {
             .unwrap_err()
             .starts_with("[serverless.clusters.slots]")
     );
+}
+
+#[test]
+fn a_slot_changing_owner_says_when() {
+    let old = values("a", Some("4;_;0-99=a>c;100-8000=a@500;8001-16383=b"));
+    let judged = |slots| judge(old, values("a", Some(slots)));
+    // Finishing the move needs a gained time no earlier than the latest held.
+    assert!(
+        judged("5;_;0-99=c;100-8000=a@500;8001-16383=b")
+            .unwrap_err()
+            .contains("must say when")
+    );
+    assert!(
+        judged("5;_;0-99=c@499;100-8000=a@500;8001-16383=b")
+            .unwrap_err()
+            .contains("no earlier than 500")
+    );
+    assert_eq!(judged("5;_;0-99=c@500;100-8000=a@500;8001-16383=b"), Ok(()));
+    // A slot keeping its owner keeps its time or drops it, never moves it.
+    assert_eq!(judged("5;_;0-99=a>c;100-8000=a;8001-16383=b"), Ok(()));
+    assert!(
+        judged("5;_;0-99=a>c;100-8000=a@600;8001-16383=b")
+            .unwrap_err()
+            .contains("keeps its gained time")
+    );
+    // Going back to the owner is a change of owner only when it changed.
+    assert_eq!(judged("5;_;0-8000=a@500;8001-16383=b"), Err(
+        "[serverless.clusters.slots]: slot 0 stays with [a] and keeps its gained time or drops it".into()
+    ));
+    assert_eq!(judged("5;_;0-99=a;100-8000=a@500;8001-16383=b"), Ok(()));
+    // Bad times are refused at parse.
+    assert!(
+        SlotMap::parse("1;;0-16383=a@x")
+            .unwrap_err()
+            .contains("gained time")
+    );
+    assert!(
+        SlotMap::parse("1;;0-16383=a@9007199254740993")
+            .unwrap_err()
+            .contains("gained time")
+    );
+    assert_eq!(
+        SlotMap::parse("1;;0-16383=a>b@7")
+            .unwrap()
+            .place(0)
+            .unwrap()
+            .gained_ms,
+        Some(7)
+    );
+}
+
+#[test]
+fn creates_wait_for_the_owner_the_move_and_the_pause() {
+    // acme -> 7695, globex -> 12846, initech -> 11329, tenant-42 -> 3554.
+    let map = SlotMap::parse("3;_;0-5000=a;5001-8000=a>b;8001-12000=b@1000;12001-16383=c").unwrap();
+    let gate = |name, this| map.gate(name, this, 1_500, 1_000);
+    assert_eq!(gate("tenant-42_x", "a"), SlotGate::Here);
+    assert_eq!(gate("tenant-42_x", "b"), SlotGate::Elsewhere("a"));
+    assert_eq!(gate("acme_x", "a"), SlotGate::Moving);
+    assert_eq!(gate("acme_x", "b"), SlotGate::Moving);
+    assert_eq!(gate("acme_x", "c"), SlotGate::Elsewhere("a"));
+    assert_eq!(gate("initech_x", "b"), SlotGate::Paused { until_ms: 2_000 });
+    assert_eq!(map.gate("initech_x", "b", 2_000, 1_000), SlotGate::Here);
+    assert_eq!(gate("globex_x", "c"), SlotGate::Here);
 }

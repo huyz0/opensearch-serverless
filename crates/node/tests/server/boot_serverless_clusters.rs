@@ -107,3 +107,74 @@ fn settings(node: &Node) -> Value {
     );
     serde_json::from_str(&r.text()).expect("json")
 }
+
+fn create(node: &Node, method: &str, path: &str) -> (u16, String) {
+    let r = support::request(node.addr(), method, path, Some(b"{}"));
+    (r.status, r.text())
+}
+
+/// `path`'s answer once it is `want`: the settings route applies the map it
+/// writes, so the first answer is the one wanted; a later poll is a margin.
+fn answered(node: &Node, method: &str, path: &str, want: u16) -> (u16, String) {
+    let start = std::time::Instant::now();
+    loop {
+        let (status, text) = create(node, method, path);
+        if status == want || start.elapsed() > std::time::Duration::from_secs(30) {
+            return (status, text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+// AC-7, AC-8
+#[test]
+fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
+    let dir = TempDir::new("serverless-clusters-create");
+    let node = boot(dir.path());
+    // tenant-42 -> 3554 (a), globex -> 12846 (b), initech -> 11329 (b, then a).
+    let (status, text) = put(
+        &node,
+        r#""serverless.clusters.origins":"a=http://10.0.0.1:9200,b=http://10.0.0.2:9200","serverless.clusters.self":"a","serverless.clusters.slots":"1;_;0-8000=a;8001-16383=b""#,
+    );
+    assert_eq!(status, 200, "{text}");
+
+    let (status, text) = answered(&node, "PUT", "/globex_x", 400);
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("serverless cluster [b]"), "{text}");
+    // A write that would create the name is refused alike.
+    let (status, text) = create(&node, "PUT", "/globex_y/_doc/1");
+    assert_eq!(status, 400, "{text}");
+    let (status, text) = create(&node, "PUT", "/tenant-42_x");
+    assert_eq!(status, 200, "{text}");
+
+    // initech's slot moves to this cluster: no create while it moves...
+    let (status, text) = put(
+        &node,
+        r#""serverless.clusters.slots":"2;_;0-8000=a;8001-12000=b>a;12001-16383=b""#,
+    );
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = answered(&node, "PUT", "/initech_x", 503);
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("moves"), "{text}");
+
+    // ...nor within the pause once gained.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let (status, text) = put(
+        &node,
+        &format!(r#""serverless.clusters.slots":"3;_;0-8000=a;8001-12000=a@{now};12001-16383=b""#),
+    );
+    assert_eq!(status, 200, "{text}");
+    let (status, text) = answered(&node, "PUT", "/initech_x", 503);
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("gained"), "{text}");
+    // A gained time never moves.
+    let (status, text) = put(
+        &node,
+        r#""serverless.clusters.slots":"4;_;0-8000=a;8001-12000=a@1000;12001-16383=b""#,
+    );
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("keeps its gained time"), "{text}");
+}

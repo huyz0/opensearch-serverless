@@ -45,6 +45,9 @@ pub struct MetaRegisters {
     shards: Option<Arc<dyn StateStore>>,
     /// Asked by every catalog these registers make before it creates a name.
     creates: Option<Arc<dyn oss_meta::CreateCheck>>,
+    /// Asked by every catalog these registers make before every create,
+    /// whichever check the create asks.
+    places: Option<Arc<dyn oss_meta::CreateCheck>>,
 }
 
 impl fmt::Debug for MetaRegisters {
@@ -76,6 +79,7 @@ impl MetaRegisters {
             members: Some(Arc::clone(&state)),
             shards: Some(state),
             creates: None,
+            places: None,
         }
     }
 
@@ -176,6 +180,10 @@ impl MetaRegisters {
             Some(check) => made.check_creates_with(Arc::clone(check)),
             None => made,
         };
+        let made = match &self.places {
+            Some(check) => made.place_creates_with(Arc::clone(check)),
+            None => made,
+        };
         // The shards' registers it names live in their own home.
         Ok(match &self.shards {
             Some(held) => made.with_shard_registers(Arc::clone(held)),
@@ -184,30 +192,34 @@ impl MetaRegisters {
     }
 
     /// These registers, with every catalog they make asking `check` before
-    /// it creates an index or alias.
+    /// it creates an index or alias, in place of any check given before.
     #[must_use]
     pub fn checking_creates(mut self, check: Arc<dyn oss_meta::CreateCheck>) -> Self {
         self.creates = Some(check);
         self
     }
 
-    /// These registers, with every catalog they make refusing a name the
-    /// stock cluster holds while `live` names one (a route node, ADR 0218
-    /// section 9). A node without every role routes nothing.
+    /// These registers, with every catalog they make refusing, before any
+    /// create, a name whose slot this cluster may not create in
+    /// (`serverless.clusters.*`), and a name the stock cluster holds while
+    /// `live` names one (a route node, ADR 0218 section 9). A node without
+    /// every role asks no stock cluster.
     #[must_use]
     #[cfg(all(feature = "reader", feature = "writer"))]
-    pub(crate) fn routing_creates(self, live: &crate::plugin_gates::PluginGates) -> Self {
+    pub(crate) fn routing_creates(mut self, live: &crate::plugin_gates::PluginGates) -> Self {
+        // ALLOC: once a node, at assembly.
+        self.places = Some(Arc::new(crate::settings::clusters_live::SlotCheck::new(
+            Arc::clone(&live.clusters),
+        )));
+        let this = self;
         #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
-        return self.checking_creates(Arc::new(
+        return this.checking_creates(Arc::new(
             crate::plugin_proxy::divert::creates::NotHeldThere::new(Arc::clone(
                 &live.stock_upstream,
             )),
         ));
         #[cfg(not(all(feature = "reader", feature = "writer", feature = "coordinator")))]
-        {
-            let _ = live;
-            self
-        }
+        this
     }
 
     /// The change stripes under `base`.

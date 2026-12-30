@@ -253,3 +253,31 @@ fn an_ebs_only_node_releases_nothing() {
     assert_eq!(refused.status(), 400, "{refused:?}");
     assert_eq!(check.0.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn a_release_is_refused_where_the_place_check_refuses_even_dry() {
+    let store = Arc::new(Emulator::new(1 << 24, 5));
+    let clock: PitClock = Arc::new(|| 7);
+    // The place check refuses every name, as another cluster's slot would.
+    let service = IndexService::new(
+        descriptors(&store).place_creates_with(Arc::new(HeldByJava)),
+        clock,
+        BUF,
+    );
+    let check = ReleaseOf(AtomicUsize::new(0));
+    for dry in [true, false] {
+        let released = Released {
+            uuid: "java-uuid-1",
+            check: &check,
+            dry,
+            following: None,
+        };
+        let refused = service.create_released(&mut scratch(), "logs", asked(&[]), &released);
+        assert_eq!(refused.unwrap_err().status(), 400, "dry {dry}");
+    }
+    assert_eq!(
+        check.0.load(Ordering::Relaxed),
+        0,
+        "refused before its own check"
+    );
+}

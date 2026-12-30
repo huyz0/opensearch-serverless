@@ -103,6 +103,16 @@ impl DescriptorStore {
         self
     }
 
+    /// Asks `check` before every index and alias create, ahead of the
+    /// store's own check and of a check a create gives in its place
+    /// ([`DescriptorStore::create_checked`]): a rule no create bypasses, such
+    /// as which of several clusters may hold a name. Unset, nothing is asked.
+    #[must_use]
+    pub fn place_creates_with(mut self, check: Arc<dyn CreateCheck>) -> Self {
+        self.place_check = Some(check);
+        self
+    }
+
     /// Tells `listener` the name of each record this store creates, updates
     /// or deletes, once the change applied, as the Java's `onChanged`: a
     /// node's routing cache forgets the name, so its next request reads
@@ -122,6 +132,7 @@ impl DescriptorStore {
     ///
     /// The check's refusal.
     pub fn check_create(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.placed(name)?;
         match &self.create_check {
             Some(check) => check.check(name),
             None => Ok(()),
@@ -132,6 +143,7 @@ impl DescriptorStore {
     /// failure refuses the create: a route node keeping the name absent
     /// would otherwise not see it. A name no stripe holds is not recorded.
     pub(super) fn about_to_create(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.placed(name)?;
         if let Some(check) = &self.create_check {
             check.check(name)?;
         }
@@ -147,8 +159,9 @@ impl DescriptorStore {
     ///
     /// # Errors
     ///
-    /// As [`DescriptorStore::create`], and `check`'s refusal, before
-    /// anything is written.
+    /// As [`DescriptorStore::create`], and `check`'s refusal or the place
+    /// check's ([`DescriptorStore::place_creates_with`]), before anything is
+    /// written.
     pub fn create_checked(
         &self,
         record: &IndexRecord<'_>,
@@ -172,6 +185,7 @@ impl DescriptorStore {
         let len = record.write(buf)?;
         match check {
             Some(check) => {
+                self.placed(&record.name)?;
                 check.check(&record.name)?;
                 self.bump_create(&record.name)?;
             }
@@ -180,6 +194,24 @@ impl DescriptorStore {
         let generation = self.create_value(&key, prefix(buf, len), now_millis)?;
         self.applied(&record.name);
         Ok(generation)
+    }
+
+    /// Whether the place check alone would let `name` be created now, for
+    /// a create that gives its own check in the store's check's place.
+    ///
+    /// # Errors
+    ///
+    /// The place check's refusal.
+    pub fn check_place(&self, name: &str) -> Result<(), crate::MetaError> {
+        self.placed(name)
+    }
+
+    /// The place check's answer for `name`; none set lets it be created.
+    fn placed(&self, name: &str) -> Result<(), crate::MetaError> {
+        match &self.place_check {
+            Some(check) => check.check(name),
+            None => Ok(()),
+        }
     }
 
     /// Bumps `name`'s change stripe for a create about to be applied, while

@@ -9,6 +9,11 @@
 //! cluster id the origin its route nodes answer at; [`SELF_KEY`] names the
 //! cluster a register belongs to.
 //!
+//! A range whose owner changed carries the time it was gained
+//! (`@<millis>`), so every node, a booted one too, withholds creates there
+//! for a pause ([`SlotMap::gate`]): a create already sent to the old owner
+//! cannot land after the new owner created the same name.
+//!
 //! Pure parsing and lookup: no I/O, and a lookup allocates nothing.
 
 mod judge;
@@ -50,6 +55,26 @@ pub struct Placement<'a> {
     pub owner: &'a str,
     /// The cluster the slot moves to, while it moves.
     pub target: Option<&'a str>,
+    /// When the owner gained the slot, in milliseconds since the epoch,
+    /// while the map still says.
+    pub gained_ms: Option<u64>,
+}
+
+/// Whether a name may be created by the cluster asking, by [`SlotMap::gate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate<'a> {
+    /// The asking cluster owns the name's slot and may create it.
+    Here,
+    /// Another cluster owns the slot.
+    Elsewhere(&'a str),
+    /// The slot moves: no cluster creates in it until the move ends.
+    Moving,
+    /// The asking cluster gained the slot within the pause: creates wait
+    /// until `until_ms`.
+    Paused {
+        /// Milliseconds since the epoch when creates may start.
+        until_ms: u64,
+    },
 }
 
 /// One run of slots with one placement; `owner` and `target` index
@@ -60,11 +85,12 @@ struct Range {
     hi: u16,
     owner: u8,
     target: Option<u8>,
+    gained: Option<u64>,
 }
 
 /// A parsed slot map: `<epoch>;<separator>;<range>;<range>...`, each range
-/// `<lo>-<hi>=<owner>` or `<lo>-<hi>=<owner>><target>`, covering every slot
-/// in order exactly once.
+/// `<lo>-<hi>=<owner>` or `<lo>-<hi>=<owner>><target>`, either followed by
+/// `@<gained millis>`, covering every slot in order exactly once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotMap {
     epoch: u64,
@@ -142,7 +168,34 @@ impl SlotMap {
         Some(Placement {
             owner: self.cluster(range.owner),
             target: range.target.map(|t| self.cluster(t)),
+            gained_ms: range.gained,
         })
+    }
+
+    /// Whether cluster `this` may create index `name` at `now_ms`: only in
+    /// a slot it owns, that does not move, and that it did not gain within
+    /// `pause_ms`.
+    pub fn gate(&self, name: &str, this: &str, now_ms: u64, pause_ms: u64) -> Gate<'_> {
+        let at = self.place_name(name);
+        if at.owner != this {
+            return if at.target == Some(this) {
+                Gate::Moving
+            } else {
+                Gate::Elsewhere(at.owner)
+            };
+        }
+        if at.target.is_some() {
+            return Gate::Moving;
+        }
+        match at.gained_ms.map(|g| g.saturating_add(pause_ms)) {
+            Some(until_ms) if now_ms < until_ms => Gate::Paused { until_ms },
+            _ => Gate::Here,
+        }
+    }
+
+    /// The latest gained time the map holds.
+    pub(crate) fn latest_gained(&self) -> Option<u64> {
+        self.ranges.iter().filter_map(|r| r.gained).max()
     }
 
     /// Where the tenant of index `name` lives: a map covers every slot.
@@ -151,6 +204,7 @@ impl SlotMap {
             .unwrap_or(Placement {
                 owner: self.cluster(0),
                 target: None,
+                gained_ms: None,
             })
     }
 
@@ -237,8 +291,12 @@ pub(crate) fn check_separator(text: &str) -> Result<(), String> {
 fn parse_range(text: &str, clusters: &mut Vec<String>) -> Result<Range, String> {
     let shape =
         // ALLOC: error path; the refusal's words.
-        || format!("range [{text}] must read <lo>-<hi>=<owner> or <lo>-<hi>=<owner>><target>");
+        || format!("range [{text}] must read <lo>-<hi>=<owner> or <lo>-<hi>=<owner>><target>, either with @<gained millis>");
     let (span, place) = text.split_once('=').ok_or_else(shape)?;
+    let (place, gained) = match place.split_once('@') {
+        Some((place, millis)) => (place, Some(parse_millis(millis, text)?)),
+        None => (place, None),
+    };
     let (lo, hi) = span.split_once('-').ok_or_else(shape)?;
     let slot = |s: &str| {
         s.bytes()
@@ -271,7 +329,23 @@ fn parse_range(text: &str, clusters: &mut Vec<String>) -> Result<Range, String> 
         hi,
         owner,
         target,
+        gained,
     })
+}
+
+/// A gained time: a whole number of milliseconds up to [`MAX_EPOCH`].
+fn parse_millis(text: &str, range: &str) -> Result<u64, String> {
+    text.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| text.parse::<u64>().ok())
+        .flatten()
+        .filter(|m| *m <= MAX_EPOCH)
+        // ALLOC: error path; the refusal's words.
+        .ok_or_else(|| {
+            format!(
+                "range [{range}]: gained time [{text}] must be whole milliseconds up to {MAX_EPOCH}"
+            )
+        })
 }
 
 fn intern(id: &str, clusters: &mut Vec<String>) -> Result<u8, String> {
