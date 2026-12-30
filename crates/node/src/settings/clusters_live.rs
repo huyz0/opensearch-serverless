@@ -245,6 +245,18 @@ impl LiveClusters {
 pub(crate) const ELSEWHERE: &str =
     "the request names indices that another serverless cluster holds";
 
+/// Whether `name` names one index or alias.
+pub(crate) fn concrete(name: &str) -> bool {
+    !name.is_empty()
+        && name != "_all"
+        && !name.starts_with(['-', '_', '<'])
+        && !name.contains(['*', '?', ':'])
+}
+
+/// The error type a request answers when it names a name whose slot the
+/// cluster it was sent to does not own; the sender answers it as a retry.
+pub(crate) const MOVED: &str = "serverless_slot_moved_exception";
+
 /// The refusal of `names`, which another serverless cluster holds.
 pub(crate) fn elsewhere(names: &str) -> String {
     // ALLOC: error path; one message.

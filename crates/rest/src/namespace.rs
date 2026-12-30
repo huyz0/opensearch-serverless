@@ -36,6 +36,12 @@ pub trait ItemPlace: Send + Sync + std::fmt::Debug {
     /// The item's refusal, with the status it is answered with.
     fn place(&self, name: &str) -> Result<(), (u16, crate::error::Exception)>;
 
+    /// The serverless cluster that holds `name` when another one does;
+    /// `None` when it is served here, as [`ItemPlace::place`] would allow.
+    fn holder(&self, _name: &str) -> Option<String> {
+        None
+    }
+
     /// The tag a continuation id made here (a point in time's, and through
     /// it a scroll's) carries after its own characters, naming the
     /// serverless cluster that holds its view; `None` while ids carry none.

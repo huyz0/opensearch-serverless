@@ -53,6 +53,18 @@ impl ItemPlace for SlotItems {
         ))
     }
 
+    fn holder(&self, name: &str) -> Option<String> {
+        if is_local(name) {
+            return None;
+        }
+        let Some(Ok(mapped)) = self.live.routing() else {
+            return None;
+        };
+        let owner = mapped.map().place_name(name).owner;
+        // ALLOC: one cluster id, on a name another cluster holds.
+        (owner != mapped.this()).then(|| owner.to_owned())
+    }
+
     /// This cluster's id while a map reads: ids made without one carry no
     /// tag and are served wherever they are sent.
     fn tag(&self) -> Option<String> {

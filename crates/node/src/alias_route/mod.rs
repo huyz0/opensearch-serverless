@@ -16,6 +16,7 @@ use oss_meta::{AliasClock, AliasMutations, DescriptorStore, MetaError, PitClock,
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use crate::route_util::read_body;
+use crate::route_util::served::{Served, served};
 
 mod cat;
 mod change;
@@ -166,6 +167,14 @@ impl AliasService {
         let change = parse_put(req, &body)?;
         parse::ack_timeout(req)?;
         parse::manager_timeout(req)?;
+        // The body's index may differ from the path's, which the router
+        // placed here: both are placed, so such a pair spans clusters.
+        // ALLOC: one index name, bounded by the request line.
+        let path = req.path_param("index").map(|i| i.into_owned());
+        let names = [change.index.as_str(), change.alias.as_str()];
+        if let Served::Elsewhere(holder) = served(req, path.as_deref().into_iter().chain(names))? {
+            return req.send_on(resp, &holder, body);
+        }
         self.mutate(req, |m| {
             self.unblocked(&[change.index.as_str()])?;
             apply(m, &change)
@@ -197,6 +206,18 @@ impl AliasService {
         parse::ack_timeout(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
         let changes = parse_actions(&body)?;
+        // Every name is placed before any is changed: names one other
+        // serverless cluster holds are changed there, as one request. A
+        // removal places only its index: it changes no alias elsewhere, and
+        // takes this cluster's index out of an alias the map now places
+        // elsewhere.
+        let names = changes.iter().flat_map(|c| {
+            let alias = c.add.then_some(c.alias.as_str());
+            std::iter::once(c.index.as_str()).chain(alias)
+        });
+        if let Served::Elsewhere(holder) = served(req, names)? {
+            return req.send_on(resp, &holder, body);
+        }
         let named: Vec<&str> = changes.iter().map(|c| c.index.as_str()).collect();
         self.mutate(req, |m| {
             self.unblocked(&named)?;
