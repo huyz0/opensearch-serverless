@@ -172,6 +172,8 @@ mod serverless_clusters_forward;
 mod serverless_clusters_lists;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod serverless_clusters_refs;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_restore;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_alias_targets;

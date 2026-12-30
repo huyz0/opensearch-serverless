@@ -209,6 +209,7 @@ impl SnapshotRestoreService {
         // ALLOC: one name an index, at most the take's bound.
         let captured: Vec<String> = summary.indices.iter().map(|i| i.name.clone()).collect();
         let targets = plan(&asked, &captured).map_err(refused)?;
+        placed_here(req, targets.iter().map(|t| t.target.as_str()))?;
         let sources = self.check(record, &targets, &asked.settings)?;
         if !asked.partial
             && let Some(source) = sources.iter().find(|s| !s.failed_shards.is_empty())
@@ -235,6 +236,7 @@ impl SnapshotRestoreService {
         let recorded: Vec<&[oss_format::AliasCapture]> =
             sources.iter().map(|s| s.aliases.as_slice()).collect();
         let aliases = plan_aliases(&asked, &targets, &recorded).map_err(refused)?;
+        placed_here(req, aliases.iter().map(|a| a.name.as_str()))?;
         if !aliases.is_empty() {
             req.body().reserve(self.alias_buffer_bytes)?;
             self.check_aliases(&aliases)?;
@@ -385,6 +387,37 @@ impl SnapshotRestoreService {
         }
         Ok(sources)
     }
+}
+
+/// Refuses a restore or clone that would make `names` (indices or aliases)
+/// where another serverless cluster holds them: repositories are a
+/// cluster's own, so it is not sent there. A name that is not valid is left
+/// to the target checks, which refuse it as such.
+pub(crate) fn placed_here<'a>(
+    req: &Request<'_>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Result<(), RestError> {
+    use crate::settings::clusters_live::ELSEWHERE;
+    for name in names
+        .into_iter()
+        .filter(|n| validate_index_or_alias(n).is_ok())
+    {
+        req.place_item(name).map_err(|(status, e)| {
+            if status == 400 {
+                refuse(
+                    400,
+                    "illegal_argument_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "{ELSEWHERE}: [{name}]; a snapshot is restored only into this cluster's names"
+                    ),
+                )
+            } else {
+                RestError::exception(status, e)
+            }
+        })?;
+    }
+    Ok(())
 }
 
 fn read_failed(e: &SnapshotReadError) -> RestError {

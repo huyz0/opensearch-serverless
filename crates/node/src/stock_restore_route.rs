@@ -6,6 +6,7 @@
 //! holds no snapshot of that name and the repository is registered
 //! `format: "stock"`; ADR 0060.
 
+use crate::snapshot_restore_route::placed_here;
 use oss_blob::{ReadOnlyStore, SourceRoots};
 use oss_coordinator::snapshot_admin::snapshot_missing;
 use oss_coordinator::snapshot_restore_admin::{
@@ -139,6 +140,7 @@ impl SnapshotRestoreService {
         // ALLOC: one name an index, at most the repository's entry bound.
         let captured: Vec<String> = data.indices_of(snap).map(|i| i.name.clone()).collect();
         let targets = plan(asked, &captured).map_err(refused)?;
+        placed_here(req, targets.iter().map(|t| t.target.as_str()))?;
         let mut check = vec![0u8; CHECK_BYTES]; // ALLOC: one buffer a request, CHECK_BYTES, reserved above.
         for target in &targets {
             self.check_target(target, &mut check)?;

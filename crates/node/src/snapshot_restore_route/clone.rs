@@ -50,6 +50,8 @@ impl SnapshotRestoreService {
                 "expected ordinary concrete index names",
             ));
         }
+        // The router places the path's source; the target is placed here.
+        super::placed_here(req, [target.target.as_str()])?;
         let chunk = self.chunk_bytes.clamp(1 << 20, 4 << 20);
         req.body().reserve(
             (16usize << 20)
