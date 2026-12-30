@@ -29,10 +29,7 @@ const THREADS: [&str; 7] = [
 
 /// A port nothing listens on: bound, then let go.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a port")
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 /// The names of `pid`'s threads.

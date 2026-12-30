@@ -11,7 +11,7 @@
 
 use crate::hedge_bench;
 
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -37,11 +37,7 @@ impl Drop for RustFs {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 /// Creates the bucket with one signed request, as a provisioning step

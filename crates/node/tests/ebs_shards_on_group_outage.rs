@@ -116,7 +116,7 @@ impl Fleet {
         Self {
             _dir: dir,
             root,
-            transport: [(); 3].map(|()| support::ports::spare_port()),
+            transport: [(); 3].map(|()| oss_testkit::ports::spare_port()),
         }
     }
 
@@ -130,7 +130,7 @@ impl Fleet {
             .enumerate()
             .map(|(k, p)| format!("{}=n{}@127.0.0.1:{p}", k + 1, k + 1))
             .collect();
-        let http: SocketAddr = format!("127.0.0.1:{}", support::ports::spare_port())
+        let http: SocketAddr = format!("127.0.0.1:{}", oss_testkit::ports::spare_port())
             .parse()
             .unwrap();
         let log = std::fs::OpenOptions::new()

@@ -46,7 +46,6 @@ pub fn store() -> Arc<PooledStore<Emulator>> {
     loaded(Emulator::new(64 << 20, 1))
 }
 
-pub mod ports;
 #[cfg(feature = "writer")]
 pub mod wildcard;
 

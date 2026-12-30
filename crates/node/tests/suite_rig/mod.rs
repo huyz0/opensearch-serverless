@@ -22,7 +22,7 @@ pub use freeze::Freezer;
 #[allow(unused_imports)]
 pub use listening::spawn_listening;
 
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -90,11 +90,7 @@ fn profile(emulator: &Emulator, divisor: u32) {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 /// Creates the bucket, retrying while the store answers 503: RustFS accepts

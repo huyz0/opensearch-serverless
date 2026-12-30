@@ -51,11 +51,7 @@ pub fn send(addr: SocketAddr, method: &str, target: &str, body: &str) -> (u16, S
 }
 
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("binds")
-        .local_addr()
-        .expect("addr")
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 pub fn percentile(sorted: &[f64], p: f64) -> f64 {

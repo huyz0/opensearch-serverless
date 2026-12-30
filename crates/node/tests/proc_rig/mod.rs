@@ -53,7 +53,7 @@ impl Drop for Proc {
 
 /// A free port outside the ephemeral range for a child to bind later.
 pub fn free_port() -> u16 {
-    suite_rig::support::ports::spare_port()
+    oss_testkit::ports::spare_port()
 }
 
 /// Starts node `id` in `zone` over `cluster`'s store; waits until it answers.

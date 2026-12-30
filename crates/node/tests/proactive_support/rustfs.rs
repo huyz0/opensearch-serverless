@@ -1,7 +1,7 @@
 //! A RustFS process the proactive rig can run over: the evidence tests
 //! name it with `RUSTFS_BIN`, and skip when it is not set.
 
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -37,11 +37,7 @@ impl Drop for RustFs {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
+    oss_testkit::ports::spare_port()
 }
 
 impl RustFs {

@@ -158,10 +158,7 @@ fn group_lookup(id: &str, ports: &[u16], state: &Path) -> impl Fn(&str) -> Optio
 
 /// A free local port.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .map(|a| a.port())
-        .expect("a port")
+    oss_testkit::ports::spare_port()
 }
 
 /// Whether `check` holds within `secs` seconds, asked every 200 ms.
