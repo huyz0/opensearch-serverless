@@ -27,6 +27,7 @@ mod intern;
 mod join;
 pub mod json;
 mod knn;
+pub(crate) use knn::KnnMethod;
 mod knn_admission;
 mod knn_binary;
 mod knn_encoder;

@@ -13,6 +13,7 @@
 use lucene_codecs::field_infos::VectorSimilarityFunction;
 
 use super::fields::VectorSpec;
+use crate::mapping::KnnMethod;
 use crate::mapping::json::{Json, write_str};
 use crate::mapping::{Leaf, Value};
 
@@ -40,13 +41,7 @@ pub(super) fn ef_search(leaf: &Leaf) -> Option<i32> {
         // No method: the plugin's default, faiss HNSW in the field's space.
         None | Some(Value::Null) => (text("space_type").unwrap_or("l2"), DEFAULT_EF_SEARCH),
         Some(Value::Method(method)) => {
-            let faiss = method.engine.as_deref().is_none_or(|e| e == "faiss");
-            let flat = method
-                .params
-                .as_ref()
-                .and_then(|p| p.iter().find(|(k, _)| k == "encoder"))
-                .is_none_or(|(_, encoder)| flat_encoder(encoder));
-            if !faiss || method.name != "hnsw" || !flat {
+            if !faiss_hnsw_flat(method) {
                 return None;
             }
             (
@@ -61,6 +56,18 @@ pub(super) fn ef_search(leaf: &Leaf) -> Option<i32> {
         Some(_) => return None,
     };
     matches!(space, "l2" | "cosinesimil" | "innerproduct").then_some(ef_search)
+}
+
+/// Whether a method is faiss HNSW (the engine named or left to the default)
+/// with no encoder or the flat one.
+fn faiss_hnsw_flat(method: &KnnMethod) -> bool {
+    let faiss = method.engine.as_deref().is_none_or(|e| e == "faiss");
+    let flat = method
+        .params
+        .as_ref()
+        .and_then(|p| p.iter().find(|(k, _)| k == "encoder"))
+        .is_none_or(|(_, encoder)| flat_encoder(encoder));
+    faiss && method.name == "hnsw" && flat
 }
 
 /// An `encoder` that changes nothing: `flat` with no parameters.
@@ -203,5 +210,77 @@ mod tests {
             Some(Json::Str("x".to_owned()))
         )));
         assert!(!super::flat_encoder(&encoder("sq", None)));
+    }
+
+    #[test]
+    fn only_faiss_hnsw_with_a_flat_encoder_writes_the_plugin_s_files() {
+        use crate::mapping::KnnMethod;
+        use crate::mapping::json::Json;
+        let method = |engine: Option<&str>, name: &str, encoder: Option<&str>| KnnMethod {
+            engine: engine.map(str::to_owned),
+            space: None,
+            name: name.to_owned(),
+            params: encoder.map(|e| {
+                vec![(
+                    "encoder".to_owned(),
+                    Json::Obj(vec![("name".to_owned(), Json::Str(e.to_owned()))]),
+                )]
+            }),
+        };
+        assert!(super::faiss_hnsw_flat(&method(None, "hnsw", None)));
+        assert!(super::faiss_hnsw_flat(&method(
+            Some("faiss"),
+            "hnsw",
+            Some("flat")
+        )));
+        assert!(!super::faiss_hnsw_flat(&method(
+            Some("lucene"),
+            "hnsw",
+            None
+        )));
+        assert!(!super::faiss_hnsw_flat(&method(Some("faiss"), "ivf", None)));
+        assert!(!super::faiss_hnsw_flat(&method(
+            Some("faiss"),
+            "hnsw",
+            Some("sq")
+        )));
+    }
+
+    #[test]
+    fn the_attributes_are_java_s_for_each_space() {
+        use lucene_codecs::field_infos::VectorSimilarityFunction as Sim;
+        let spec = |similarity| super::super::fields::VectorSpec {
+            dimension: 3,
+            similarity,
+            m: 16,
+            beam_width: 100,
+            native: None,
+            model: None,
+            byte: false,
+            quantizer: 0,
+        };
+        let parameters = |space: &str| {
+            format!(
+                r#"{{"index_description":"HNSW16,Flat","spaceType":"{space}","name":"hnsw","data_type":"float","parameters":{{"ef_search":7,"ef_construction":100,"m":16,"encoder":{{"name":"flat","parameters":{{}}}}}}}}"#
+            )
+        };
+        for (similarity, space, library) in [
+            (Sim::Euclidean, "l2", "l2"),
+            (Sim::Cosine, "cosinesimil", "innerproduct"),
+            (Sim::MaximumInnerProduct, "innerproduct", "innerproduct"),
+        ] {
+            let want: Vec<(String, String)> = [
+                ("data_type", "float".to_owned()),
+                ("dimension", "3".to_owned()),
+                ("engine", "faiss".to_owned()),
+                ("knn_field", "true".to_owned()),
+                ("parameters", parameters(library)),
+                ("spaceType", space.to_owned()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect();
+            assert_eq!(super::attributes(&spec(similarity), 7), want, "{space}");
+        }
     }
 }
