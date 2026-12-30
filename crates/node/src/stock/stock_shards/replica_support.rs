@@ -340,7 +340,7 @@ pub(super) fn primary_bulk_body(to: To<'_>, ids: &[&str]) -> Vec<u8> {
     encode(|o| BulkShardRequest::write_concrete(&c, o))
 }
 
-fn shard_bulk(ids: &[&str]) -> BulkShardRequest {
+pub(super) fn shard_bulk(ids: &[&str]) -> BulkShardRequest {
     BulkShardRequest {
         header: full(),
         refresh: RefreshPolicy::None,

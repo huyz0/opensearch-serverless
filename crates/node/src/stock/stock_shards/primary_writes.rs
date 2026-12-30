@@ -358,8 +358,11 @@ impl Replicate for StockShards {
         response: &mut BulkShardResponse,
     ) -> Result<(), RemoteException> {
         let state = self.recoveries.committed.get();
+        // Called only for a primary whose permit was taken, so one gone now
+        // closed under the write: it fails, retried on the next primary,
+        // never answered as if its copies had it.
         let Some(plan) = self.plan(shard, state.as_deref()) else {
-            return Ok(());
+            return Err(refuse::primary_closed(shard));
         };
         for stale in &plan.stale {
             self.fail_copy((shard, plan.term), (stale, None, None), WRITE_REPORT)?;

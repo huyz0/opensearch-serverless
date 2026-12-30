@@ -17,15 +17,14 @@ use super::write::apply;
 pub(crate) trait Replicate: Send + Sync {
     /// Sends `request`, as the primary answered it in `response`, to every
     /// other copy of `shard` held as the primary's replication group, and
-    /// sets `response`'s shard info to the copies it reached. A primary
-    /// held elsewhere than this implementation holds it leaves `response`
-    /// as it is.
+    /// sets `response`'s shard info to the copies it reached. Called only
+    /// for a primary whose [`Replicate::permit`] was taken.
     ///
     /// # Errors
     ///
-    /// The primary no longer able to answer: its copy gone, or the
-    /// manager refusing to fail a replica because the primary was
-    /// replaced.
+    /// The primary no longer able to answer: its copy closed since the
+    /// permit was taken, or the manager refusing to fail a replica
+    /// because the primary was replaced.
     fn replicate(
         &self,
         shard: &ShardId,
@@ -88,10 +87,12 @@ pub(super) fn applied(
     request: &BulkShardRequest,
     until: Instant,
 ) -> Result<BulkShardResponse, RemoteException> {
-    let _permit = replicate.map(|r| r.permit(shard)).transpose()?;
+    let permit = replicate.map(|r| r.permit(shard)).transpose()?.flatten();
     let mut response = apply((shards, grow), shard, request, until)?;
-    if let Some(replicate) = replicate {
+    // Only a primary held here when the write began has copies to reach.
+    if let (Some(replicate), Some(_)) = (replicate, &permit) {
         replicate.replicate(shard, request, &mut response)?;
     }
+    drop(permit);
     Ok(response)
 }
