@@ -67,3 +67,47 @@ fn equal_keys_list_later_made_first_when_descending() {
     assert_eq!(order(&first, &second, &desc), Ordering::Greater);
     assert_eq!(order(&first, &second, &asc), Ordering::Less);
 }
+
+#[test]
+fn a_terms_pin_of_a_non_list_or_a_non_text_id_pins_nothing() {
+    assert_eq!(pinned(&json!({"terms": {"entity_id": "a.b"}})), None);
+    assert_eq!(pinned(&json!({"terms": {"entity_id": ["a.b", 1]}})), None);
+    assert_eq!(pinned(&json!({"prefix": {"entity_id": "a"}})), None);
+}
+
+#[test]
+fn a_sort_names_fields_with_an_order_and_skips_the_score() {
+    let fields = |body: Value| sort_fields(&body).map_err(|e| e.status());
+    assert_eq!(fields(json!({})), Ok(Vec::new()));
+    assert_eq!(
+        fields(json!({"sort": "created_time"})),
+        Ok(vec![("created_time".to_owned(), false)])
+    );
+    assert_eq!(
+        fields(json!({"sort": ["_score", {"created_time": "desc"}, {"user": {"order": "asc"}}]})),
+        Ok(vec![
+            ("created_time".to_owned(), true),
+            ("user".to_owned(), false)
+        ])
+    );
+    for refused in [
+        json!({"sort": 1}),
+        json!({"sort": [{"a": "asc", "b": "desc"}]}),
+        json!({"sort": {"a": "sideways"}}),
+    ] {
+        assert_eq!(fields(refused.clone()), Err(400), "{refused}");
+    }
+}
+
+#[test]
+fn from_and_size_are_non_negative_integers() {
+    assert_eq!(count(&json!({}), "size", 10).ok(), Some(10));
+    assert_eq!(count(&json!({"size": 3}), "size", 10).ok(), Some(3));
+    for bad in [
+        json!({"size": -1}),
+        json!({"size": "3"}),
+        json!({"size": 1.5}),
+    ] {
+        assert!(count(&bad, "size", 10).is_err(), "{bad}");
+    }
+}

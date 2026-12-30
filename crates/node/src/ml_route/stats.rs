@@ -242,3 +242,7 @@ impl MlService {
         resp.send(200, JSON, Value::Object(out).to_string().as_bytes())
     }
 }
+
+#[cfg(test)]
+#[path = "stats_tests.rs"]
+mod tests;
