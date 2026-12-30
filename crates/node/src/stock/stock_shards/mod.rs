@@ -2,6 +2,7 @@
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
 mod handoff;
+mod on_disk;
 mod peers;
 mod permits;
 mod primary_broadcast;
@@ -18,6 +19,7 @@ mod replica_writes;
 mod replicas;
 mod schema;
 mod search;
+mod shard_state;
 mod shards;
 pub(crate) mod slot;
 mod split;

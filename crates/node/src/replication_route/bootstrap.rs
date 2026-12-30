@@ -121,7 +121,8 @@ impl ReplicationService {
             Arc::clone(&self.store),
             &self.base,
         )
-        .with_state(Arc::clone(&self.shards));
+        .with_state(Arc::clone(&self.shards))
+        .with_leader_bucket(record.leader_bucket.as_deref());
         // A record that stays unread fails the follow rather than ending it
         // unseen; a step it refused is then not a stop.
         let unread: Cell<Option<String>> = Cell::new(None);

@@ -86,6 +86,16 @@ fn handlers(state: Option<ClusterState>, writes: Option<bool>) -> Handlers {
 
 /// As [`handlers`], for a member serving `modes`.
 fn serving(modes: &str, state: Option<ClusterState>, writes: Option<bool>) -> Handlers {
+    with_disk(modes, state, writes, None)
+}
+
+/// As [`serving`], with the stock copies on `disk`.
+pub(crate) fn with_disk(
+    modes: &str,
+    state: Option<ClusterState>,
+    writes: Option<bool>,
+    disk: Option<Arc<dyn super::OnDisk>>,
+) -> Handlers {
     let committed = Arc::new(Committed::default());
     if let Some(state) = state {
         committed.applied(Arc::new(state));
@@ -99,7 +109,7 @@ fn serving(modes: &str, state: Option<ClusterState>, writes: Option<bool>) -> Ha
         &mut handlers,
         (&local("rust-1"), &placement),
         &committed,
-        &engine,
+        (&engine, disk.as_ref()),
     );
     handlers
 }
@@ -352,5 +362,92 @@ fn a_request_that_does_not_decode_is_refused() {
         actions::SHARD_STORE_BATCH,
     ] {
         assert!(ask(&handlers, action, &[0xff, 0xff]).is_err(), "{action}");
+    }
+}
+
+/// Stock copies on a disk: `logs` shard 0 held as `d0`, primary.
+struct Disk;
+
+impl super::OnDisk for Disk {
+    fn started(&self, shard: &ShardId) -> Option<GatewayStartedShard> {
+        (shard.id == 0).then(|| holds("d0", true))
+    }
+
+    fn listing(&self, shard: &ShardId) -> Option<oss_stock_wire::gateway::StoreFilesMetadata> {
+        (shard.id == 0).then(|| oss_stock_wire::gateway::StoreFilesMetadata {
+            shard: shard.clone(),
+            snapshot: oss_stock_wire::gateway::MetadataSnapshot {
+                files: Vec::new(),
+                commit_user_data: vec![("history_uuid".to_owned(), "h".to_owned())],
+                num_docs: 3,
+            },
+            leases: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn a_stock_copy_on_the_members_disk_is_answered_from_it() {
+    let marked_state = marked(&["a0"]);
+    let mut stock = marked_state.clone();
+    let mut index = stock.metadata.indices.remove(INDEX).unwrap();
+    index.settings.0.remove(Storage::Hybrid.marker());
+    stock.metadata.indices.insert(INDEX.to_owned(), index);
+    let (s0, s1) = (shard(&stock, 0), shard(&stock, 1));
+    let disk: Arc<dyn super::OnDisk> = Arc::new(Disk);
+    let handlers = with_disk("hybrid", Some(stock.clone()), None, Some(Arc::clone(&disk)));
+    let answer = started(&handlers, &[s0.clone(), s1.clone()]);
+    assert_eq!(
+        answer.shards,
+        vec![
+            (s0.clone(), Some(holds("d0", true))),
+            (s1.clone(), Some(GatewayStartedShard::default()))
+        ]
+    );
+    let bytes = ask(&handlers, actions::SHARD_STORE, &one(&s0)).unwrap();
+    let listing = NodeStoreFilesMetadata::read(&mut Input::new(&bytes)).unwrap();
+    assert_eq!(listing.store.snapshot.num_docs, 3);
+    let bytes = ask(
+        &handlers,
+        actions::SHARD_STORE_BATCH,
+        &batch(&[s0.clone(), s1]),
+    )
+    .unwrap();
+    let listing = NodeStoreFilesMetadataBatch::read(&mut Input::new(&bytes)).unwrap();
+    let docs: Vec<_> = listing
+        .shards
+        .iter()
+        .map(|(_, e)| e.as_ref().unwrap().store.snapshot.num_docs)
+        .collect();
+    assert_eq!(docs, vec![3, 0]);
+
+    // A marked index is answered by its engine, never the disk.
+    let marked_handlers = with_disk(
+        "hybrid",
+        Some(marked_state.clone()),
+        Some(true),
+        Some(Arc::clone(&disk)),
+    );
+    assert_eq!(
+        started(&marked_handlers, std::slice::from_ref(&s0)).shards,
+        vec![(s0.clone(), Some(holds("a0", true)))]
+    );
+
+    // A marked index, an index of another uuid, an unknown index or no
+    // state: the disk is not asked for a listing.
+    let mut other = s0.clone();
+    other.index.uuid = "another-uuid".to_owned();
+    let mut without = stock.clone();
+    without.metadata.indices.remove(INDEX);
+    for (state, asked) in [
+        (Some(marked_state), s0.clone()),
+        (Some(stock), other),
+        (Some(without), s0.clone()),
+        (None, s0),
+    ] {
+        let handlers = with_disk("hybrid", state, Some(true), Some(Arc::clone(&disk)));
+        let bytes = ask(&handlers, actions::SHARD_STORE, &one(&asked)).unwrap();
+        let listing = NodeStoreFilesMetadata::read(&mut Input::new(&bytes)).unwrap();
+        assert_eq!(listing.store.snapshot.num_docs, 0);
     }
 }

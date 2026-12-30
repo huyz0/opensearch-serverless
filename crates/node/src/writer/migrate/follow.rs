@@ -66,6 +66,10 @@ pub struct Follow {
     /// The leader index's uuid at `_start`: a leader recreated under the
     /// name is another index.
     pub leader_uuid: String,
+    /// The shared bucket the leader index is a member of, read from its
+    /// descriptor at `_start`: its commit is its entry in that bucket's
+    /// manifest.
+    pub leader_bucket: Option<String>,
     /// The shard count of both.
     pub shards: u32,
     /// Where the follow is.
@@ -92,6 +96,10 @@ impl Follow {
             write_str(&mut out, key);
             out.push(':');
             write_str(&mut out, value);
+        }
+        if let Some(bucket) = &self.leader_bucket {
+            out.push_str(",\"leader_bucket\":");
+            write_str(&mut out, bucket);
         }
         out.push_str(",\"shards\":");
         out.push_str(&self.shards.to_string());
@@ -133,6 +141,7 @@ impl Follow {
             leader_alias: need("leader_alias")?,
             leader_index: need("leader_index")?,
             leader_uuid: need("leader_uuid")?,
+            leader_bucket: text_of("leader_bucket"),
             shards: number("shards")
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or("a follow record has no [shards]")?,
@@ -234,6 +243,7 @@ mod tests {
             leader_alias: "east".into(),
             leader_index: "logs".into(),
             leader_uuid: "Lu1".into(),
+            leader_bucket: None,
             shards: 3,
             state: State::Bootstrapping,
             reason: Some("a \"quoted\" reason".into()),
@@ -251,6 +261,15 @@ mod tests {
             ..follow()
         };
         assert_eq!(Follow::parse(plain.to_json().as_bytes()).unwrap(), plain);
+        let bucketed = Follow {
+            leader_bucket: Some("b7".into()),
+            shards: 1,
+            ..follow()
+        };
+        assert_eq!(
+            Follow::parse(bucketed.to_json().as_bytes()).unwrap(),
+            bucketed
+        );
     }
 
     #[test]
