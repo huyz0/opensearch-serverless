@@ -28,7 +28,7 @@ python3 scripts/stock-rig/bench/datanode.py --rust none        # the Java side a
 python3 scripts/stock-rig/bench/datanode.py --rounds 6 --check  # both sides; exit 1 unless the Rust side holds
 ```
 
-The placement installer's awareness attribute keeps stock shards off a Rust node until it opts in with `serverless.node.stock_shards`; the member gets that value once the node's `names.tsv` names it, and before that the Rust side is skipped with that reason.
+The placement installer's awareness attribute keeps stock shards off a Rust node unless it holds them (`serverless.node.stock_shards`, on by default for a member naming a copy directory and serving no storage mode); the bench sets it explicitly.
 
 ## Files
 

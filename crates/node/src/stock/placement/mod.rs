@@ -68,14 +68,41 @@ impl Placement {
             &settings.get("OSS_NODE_STOCK_STORAGE").unwrap_or_default(),
             &settings.get("OSS_NODE_ATTRIBUTES").unwrap_or_default(),
         )?;
-        placement.stock_shards =
-            parse_stock_shards(settings.get("OSS_NODE_STOCK_SHARDS").as_deref())?;
-        if placement.stock_shards && placement.serves_mode("ebs") {
+        let copy_dir = settings
+            .get("OSS_LOCAL_COPY_DIR")
+            .filter(|d| !d.trim().is_empty());
+        let set = parse_stock_shards(settings.get("OSS_NODE_STOCK_SHARDS").as_deref())?;
+        let (on, why) = resolve_stock_shards(set, placement.serves(), copy_dir.is_some());
+        if !on && let Some(dir) = copy_dir.as_deref() {
+            // Off with copies left would strand them, a shard's only copy
+            // among them when it has no replica.
+            let root = stock_root(dir);
+            let left = holds_copies(&root).map_err(|e| {
+                format!(
+                    "the stock copies' directory [{}] does not read: {e}",
+                    root.display()
+                )
+            })?;
+            if left {
+                let fix = if placement.serves() {
+                    "move the copies off this node and delete that directory first"
+                } else {
+                    "set it true, or move the copies off this node and delete that directory first"
+                };
+                return Err(format!(
+                    "[{}] holds stock copies, but [serverless.node.stock_shards] is off ({why}): {fix}",
+                    root.display()
+                ));
+            }
+        }
+        if on && placement.serves_mode("ebs") {
             // An ebs index counts its zones on nodes without the sentinel.
             return Err(
                 "[serverless.node.stock_shards] and the ebs mode of [serverless.node.stock_storage] are not served together yet: an ebs index counts its copies' zones on nodes without the stock sentinel".to_owned(),
             );
         }
+        oss_obs::info!("stock shards on this member", on = on, why = why);
+        placement.stock_shards = on;
         Ok(placement)
     }
 
@@ -351,17 +378,68 @@ pub(crate) mod guard;
 #[cfg(test)]
 mod tests;
 
-/// `serverless.node.stock_shards`: `true` or `false`, absent is `false`.
+/// `serverless.node.stock_shards`: `true` or `false`, absent or empty is
+/// unset ([`resolve_stock_shards`] decides).
 ///
 /// # Errors
 ///
 /// Any other value.
-pub(crate) fn parse_stock_shards(value: Option<&str>) -> Result<bool, String> {
+pub(crate) fn parse_stock_shards(value: Option<&str>) -> Result<Option<bool>, String> {
     match value.map(str::trim) {
-        None | Some("" | "false") => Ok(false),
-        Some("true") => Ok(true),
+        None | Some("") => Ok(None),
+        Some("false") => Ok(Some(false)),
+        Some("true") => Ok(Some(true)),
         Some(other) => Err(format!(
             "[serverless.node.stock_shards] is [{other}]: it is true or false"
         )),
     }
+}
+
+/// Whether a member holds stock shards, and why: as set, else on where it
+/// can be, a member serving no storage mode that names a copy directory.
+pub(crate) fn resolve_stock_shards(
+    set: Option<bool>,
+    serves_a_mode: bool,
+    copy_dir: bool,
+) -> (bool, &'static str) {
+    match set {
+        Some(true) => (true, "set true"),
+        Some(false) => (false, "set false"),
+        None if serves_a_mode => (false, "unset, and the member serves a storage mode"),
+        None if copy_dir => (true, "unset, and the member names a copy directory"),
+        None => (false, "unset, and the member names no copy directory"),
+    }
+}
+
+/// Where a member keeps its stock copies under its copy directory `dir`.
+pub(crate) fn stock_root(dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(dir.trim()).join("stock")
+}
+
+/// Whether the stock copies' directory `root` holds a copy: a non-empty
+/// `<index uuid>/<shard>` directory. A missing `root` holds none; the
+/// empty index directories a copy moved off leaves do not count.
+///
+/// # Errors
+///
+/// `root` or an index directory under it not reading.
+fn holds_copies(root: &std::path::Path) -> std::io::Result<bool> {
+    let indices = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    for index in indices {
+        let index = index?.path();
+        if !index.is_dir() {
+            continue;
+        }
+        for shard in std::fs::read_dir(&index)? {
+            let shard = shard?.path();
+            if shard.is_dir() && std::fs::read_dir(&shard)?.next().is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }

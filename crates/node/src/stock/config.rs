@@ -113,7 +113,7 @@ impl MemberConfig {
             let dir = get("OSS_LOCAL_COPY_DIR").filter(|d| !d.trim().is_empty()).ok_or(
                 "a member holding stock shards ([serverless.node.stock_shards]) keeps them under [serverless.node.local_copy_dir]: name one",
             )?;
-            Some(std::path::Path::new(dir.trim()).join("stock"))
+            Some(super::placement::stock_root(&dir))
         } else {
             None
         };
