@@ -3,7 +3,7 @@
 //! requests come, the body only when the pointer names another, and a
 //! configuration built from it that fails closed on age, on another stock
 //! cluster, and on every construct this evaluator does not hold to the stock
-//! cluster's semantics ([`translate`]).
+//! cluster's semantics ([`translate()`]).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
