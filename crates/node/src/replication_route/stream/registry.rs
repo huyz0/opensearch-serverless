@@ -144,6 +144,7 @@ impl ReplicationService {
         let mut inner = self.stream.lock();
         inner.served.remove(&b);
         inner.retry.remove(&b);
+        inner.first_copies.retain(|_, w| w.bucket != b);
         let mut ended = Vec::new();
         for name in inner.table.of_bucket(b) {
             let Some(held) = inner.table.get_mut(&name) else {
@@ -316,15 +317,21 @@ impl ReplicationService {
     /// entry with no record past [`ORPHAN_GRACE_MILLIS`] is removed: no read
     /// serves either again.
     fn consider(&self, follower: &str, b: u32, entry: Option<u64>, tuning: &Tuning) {
-        match follow::read(&*self.store, &self.base, follower) {
+        let read = follow::read(&*self.store, &self.base, follower);
+        if !matches!(&read, Ok(Some((r, _))) if r.state == State::Bootstrapping) {
+            self.stream.lock().first_copies.remove(follower);
+        }
+        match read {
             Ok(Some((record, generation))) if record.state == State::Syncing => {
                 self.hold(record, generation, b, tuning);
             }
-            // Still in its first copy: the node copying it nudges when done.
+            // Still in its first copy: the node copying it nudges when done,
+            // and one that is gone has it taken over.
             Ok(Some((record, _))) if record.state == State::Bootstrapping => {
                 if !self.holds_same(&record) {
                     self.drop_named(follower);
                 }
+                self.watch_first_copy(&record, b);
             }
             Ok(Some((record, _))) => {
                 self.drop_named(follower);

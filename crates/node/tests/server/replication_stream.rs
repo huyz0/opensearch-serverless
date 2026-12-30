@@ -217,7 +217,15 @@ fn a_follow_whose_first_copy_fails_ends_its_registry_entry() {
     assert_eq!(r.status, 200, "{}", r.text());
     let failed = wait_until(&node, "copy", |s| s["status"] == "FAILED");
     assert!(failed["reason"].is_string(), "{failed}");
-    assert!(!active(follower_root.path(), "copy").contains(&"copy".to_owned()));
+    // The record says failed first; its entry is marked final right after.
+    let started = Instant::now();
+    while active(follower_root.path(), "copy").contains(&"copy".to_owned()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "copy still active"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Every file under `p`.
@@ -232,4 +240,49 @@ fn walk(p: &std::path::Path) -> Vec<std::path::PathBuf> {
         }
     }
     out
+}
+
+#[test]
+fn a_first_copy_left_by_a_process_that_is_gone_is_taken_over_and_reaches_syncing() {
+    use oss_node::writer::migrate::follow::{self, State};
+    let (leader_root, follower_root) =
+        (TempDir::new("stream-take-l"), TempDir::new("stream-take-f"));
+    let (leader, node) = pair(
+        leader_root.path(),
+        follower_root.path(),
+        r#","serverless.replication.registry_read_millis":10000"#,
+    );
+    let r = start_follow(&node, "copy", "east", "logs");
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_status(&node, "copy", "SYNCING");
+    wait_count(&node, "copy", 20, Duration::from_secs(30));
+    let store = oss_blob::FsStore::new(follower_root.path()).expect("opens");
+    let (mine, at) = follow::read(&store, "", "copy")
+        .expect("reads")
+        .expect("a record");
+    assert!(mine.node.is_some() && mine.ephemeral.is_some(), "{mine:?}");
+    // The record as a process that died in its first copy left it, long ago;
+    // the leader moved on since.
+    let mut left = mine.clone();
+    left.state = State::Bootstrapping;
+    left.ephemeral = Some("a-process-gone".into());
+    left.started_millis = 1;
+    assert!(
+        follow::swap(&store, "", at, &left)
+            .expect("writes")
+            .is_some()
+    );
+    index_docs(&leader, 20, 25);
+    wait_status(&node, "copy", "SYNCING");
+    let (taken, _) = follow::read(&store, "", "copy")
+        .expect("reads")
+        .expect("a record");
+    assert_eq!(
+        (&taken.node, &taken.ephemeral),
+        (&mine.node, &mine.ephemeral)
+    );
+    assert_eq!(taken.started_millis, 1);
+    // Only a takeover writes the time it claimed the copy.
+    assert!(taken.claimed_millis.is_some(), "{taken:?}");
+    wait_count(&node, "copy", 25, Duration::from_secs(60));
 }

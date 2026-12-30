@@ -78,6 +78,14 @@ pub struct Follow {
     pub reason: Option<String>,
     /// When `_start` was asked.
     pub started_millis: u64,
+    /// The node copying the follow's first copy: its starter, or the
+    /// bucket server that took it over. None in a record an older build
+    /// wrote.
+    pub node: Option<String>,
+    /// That node's process (its lease's ephemeral id).
+    pub ephemeral: Option<String>,
+    /// When a bucket server took the first copy over, if one did.
+    pub claimed_millis: Option<u64>,
 }
 
 impl Follow {
@@ -111,6 +119,18 @@ impl Follow {
         }
         out.push_str(",\"started_millis\":");
         out.push_str(&self.started_millis.to_string());
+        if let Some(claimed) = self.claimed_millis {
+            out.push_str(",\"claimed_millis\":");
+            out.push_str(&claimed.to_string());
+        }
+        for (key, value) in [("node", &self.node), ("ephemeral", &self.ephemeral)] {
+            if let Some(value) = value {
+                out.push(',');
+                write_str(&mut out, key);
+                out.push(':');
+                write_str(&mut out, value);
+            }
+        }
         out.push('}');
         out
     }
@@ -150,6 +170,9 @@ impl Follow {
                 .ok_or_else(|| format!("a follow record has an unknown state [{state}]"))?,
             reason: text_of("reason"),
             started_millis: number("started_millis").unwrap_or(0),
+            node: text_of("node"),
+            ephemeral: text_of("ephemeral"),
+            claimed_millis: number("claimed_millis"),
         })
     }
 }
@@ -248,6 +271,9 @@ mod tests {
             state: State::Bootstrapping,
             reason: Some("a \"quoted\" reason".into()),
             started_millis: 17,
+            node: Some("n1".into()),
+            ephemeral: Some("e1".into()),
+            claimed_millis: Some(23),
         }
     }
 
@@ -258,6 +284,9 @@ mod tests {
         let plain = Follow {
             reason: None,
             state: State::Stopped,
+            node: None,
+            ephemeral: None,
+            claimed_millis: None,
             ..follow()
         };
         assert_eq!(Follow::parse(plain.to_json().as_bytes()).unwrap(), plain);

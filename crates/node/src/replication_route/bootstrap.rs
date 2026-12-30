@@ -25,6 +25,13 @@ const MANIFEST_BYTES: usize = 4 << 20;
 const TRIES: u32 = 3;
 /// How often a copy in progress reads its record, to stop with a stop.
 const RECHECK_MILLIS: u64 = 5_000;
+/// How often a copy held back by its node's lease looks at it again.
+const LEASE_WAIT_MILLIS: u64 = 5_000;
+/// How long such a copy waits for its lease before it ends, left to a
+/// takeover: four lease lifetimes of the default.
+const LEASE_GIVE_UP_MILLIS: u64 = 240_000;
+/// The waits before each try at writing a first copy's end.
+const MOVE_WAITS_MILLIS: [u64; 5] = [0, 1_000, 5_000, 30_000, 120_000];
 
 /// A started follow and where its leader is read.
 pub(super) struct Job {
@@ -42,20 +49,59 @@ impl ReplicationService {
         let me = Arc::clone(self);
         let shared = Arc::new(job);
         let handed = Arc::clone(&shared);
+        self.first_running(&shared.record.follower, true);
         let spawned = std::thread::Builder::new()
             .name("replication-bootstrap".to_owned())
-            .spawn(move || me.bootstrap(&handed));
+            .spawn(move || {
+                // Noted as running until the copy returns, or panics.
+                let _running = Running(&me, &handed.record.follower);
+                me.bootstrap(&handed);
+            });
         if spawned.is_ok() {
             return Ok(());
         }
+        self.first_running(&shared.record.follower, false);
         let why = "this node cannot start a thread for the replication";
         // ALLOC: error path; one reason.
         let _ = self.move_record(&shared, State::Failed, Some(why.to_owned()));
         Err(refuse(503, "node_unavailable", why))
     }
 
+    /// Notes the first copy into `follower` as running in this process, or
+    /// no longer.
+    fn first_running(&self, follower: &str, running: bool) {
+        let mut set = self
+            .first_copies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if running {
+            // ALLOC: one name a first copy running here, at most one a
+            // follow this node started or took over.
+            set.insert(follower.to_owned());
+        } else {
+            set.remove(follower);
+        }
+    }
+
+    /// Whether the first copy into `follower` runs in this process now.
+    pub(super) fn first_copy_runs(&self, follower: &str) -> bool {
+        self.first_copies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(follower)
+    }
+
+    /// How many first copies run in this process now.
+    pub(super) fn first_copies_running(&self) -> usize {
+        self.first_copies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
     /// Whether `record`'s follow is still the one running: active, into
-    /// the same follower, started at the same time. One GET, tried again
+    /// the same follower, started at the same time, and in its first copy
+    /// by the same process. One GET, tried again
     /// after a short wait when the store fails; a record that stays
     /// unread is an error, never taken as an end.
     pub(super) fn still_following(&self, record: &Follow) -> Result<bool, String> {
@@ -66,9 +112,7 @@ impl ReplicationService {
                 Ok(held) => {
                     return Ok(matches!(
                         held,
-                        Some((held, _)) if held.state.is_active()
-                            && held.follower_uuid == record.follower_uuid
-                            && held.started_millis == record.started_millis
+                        Some((held, _)) if held.state.is_active() && same_run(&held, record)
                     ));
                 }
                 Err(e) => last = e,
@@ -78,7 +122,23 @@ impl ReplicationService {
     }
 
     fn bootstrap(&self, job: &Job) {
-        let outcome = self.copy_all(job);
+        let mut outcome = self.copy_all(job);
+        // A copy held back while this node's lease did not stand goes on
+        // once it stands again, while the record is still this copy's.
+        let waited = Instant::now();
+        while matches!(outcome, Err(None))
+            && !self.role.lease_standing()
+            && waited.elapsed() < Duration::from_millis(LEASE_GIVE_UP_MILLIS)
+        {
+            std::thread::sleep(Duration::from_millis(LEASE_WAIT_MILLIS));
+            if !self.role.lease_standing() {
+                continue;
+            }
+            if !matches!(self.still_following(&job.record), Ok(true)) {
+                break;
+            }
+            outcome = self.copy_all(job);
+        }
         let (state, reason) = match outcome {
             Ok(()) => (State::Syncing, None),
             // Stopped, or another follow replaced this one: nothing to write.
@@ -88,7 +148,7 @@ impl ReplicationService {
             }
             Err(Some(why)) => (State::Failed, Some(why)),
         };
-        match self.move_record(job, state, reason) {
+        match self.move_record_retried(job, state, reason) {
             // The bucket's server takes a syncing follow on from here; a
             // failed one's entry is marked final, so no server reads it.
             Ok(true) if state == State::Syncing => self.nudge_server(&job.record.follower),
@@ -129,9 +189,16 @@ impl ReplicationService {
         // A record that stays unread fails the follow rather than ending it
         // unseen; a step it refused is then not a stop.
         let unread: Cell<Option<String>> = Cell::new(None);
-        let ask = || match self.still_following(record) {
-            Ok(following) => following,
-            Err(e) => {
+        // Nothing lands while this node's lease does not stand: a node
+        // the members no longer count may have had its copy taken over.
+        let ask = || match self
+            .role
+            .lease_standing()
+            .then(|| self.still_following(record))
+        {
+            None => false,
+            Some(Ok(following)) => following,
+            Some(Err(e)) => {
                 unread.set(Some(e));
                 false
             }
@@ -202,6 +269,26 @@ impl ReplicationService {
         Ok(())
     }
 
+    /// [`Self::move_record`], tried again with a backoff while the store
+    /// fails: a first copy whose end is never written stays `bootstrapping`
+    /// under a live process, which no server takes over.
+    fn move_record_retried(
+        &self,
+        job: &Job,
+        state: State,
+        reason: Option<String>,
+    ) -> Result<bool, String> {
+        let mut last = String::new();
+        for wait in MOVE_WAITS_MILLIS {
+            std::thread::sleep(Duration::from_millis(wait));
+            match self.move_record(job, state, reason.clone()) {
+                Ok(moved) => return Ok(moved),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
     /// Moves `job`'s record to `state` while it is still this follow and
     /// active: `false` when it no longer is.
     fn move_record(&self, job: &Job, state: State, reason: Option<String>) -> Result<bool, String> {
@@ -211,7 +298,9 @@ impl ReplicationService {
     }
 
     /// Writes `record`, last read or written at `generation`, with `state`
-    /// and `reason` while it is still this follow and active: one swap, and
+    /// and `reason` while it is still this follow, in the state it was read
+    /// in and run by the same process (a first copy another node took over
+    /// is no longer this one's to move): one swap, and
     /// a GET and a swap more a conflict. The generation written, or `None`
     /// when the follow is no longer this one or active.
     pub(super) fn rewrite(
@@ -232,14 +321,125 @@ impl ReplicationService {
             let Some((held, at)) = follow::read(&*self.store, &self.base, &next.follower)? else {
                 return Ok(None);
             };
-            if !held.state.is_active()
-                || held.follower_uuid != next.follower_uuid
-                || held.started_millis != next.started_millis
-            {
+            if !rewritable(&held, record) {
                 return Ok(None);
             }
             generation = at;
         }
         Err("the record kept changing".to_owned())
+    }
+}
+
+/// Whether `held` is the follow `record` is and, in its first copy, run by
+/// the same process: a first copy a bucket server took over names that
+/// server and when it claimed it, which fences every earlier run, one in
+/// the same process too. A syncing follow is the same whoever copied it
+/// first.
+pub(super) fn same_run(held: &Follow, record: &Follow) -> bool {
+    held.follower_uuid == record.follower_uuid
+        && held.started_millis == record.started_millis
+        && (record.state != State::Bootstrapping
+            || (held.node == record.node
+                && held.ephemeral == record.ephemeral
+                && held.claimed_millis == record.claimed_millis))
+}
+
+/// Whether `held`, read after a conflict, may be rewritten from `record`:
+/// the same run, active, and still in the state `record` was read in, so a
+/// first copy moves its record from `bootstrapping` only.
+fn rewritable(held: &Follow, record: &Follow) -> bool {
+    held.state.is_active() && held.state == record.state && same_run(held, record)
+}
+
+/// Notes a first copy as running in its process while it lives.
+struct Running<'a>(&'a ReplicationService, &'a str);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.first_running(self.1, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rewritable, same_run};
+    use crate::writer::migrate::follow::{Follow, State};
+
+    #[test]
+    fn a_first_copy_taken_over_is_no_longer_its_starter_s_run() {
+        let starter = Follow {
+            follower: "copy".into(),
+            follower_uuid: "Fu".into(),
+            leader_alias: "east".into(),
+            leader_index: "logs".into(),
+            leader_uuid: "Lu".into(),
+            leader_bucket: None,
+            shards: 1,
+            state: State::Bootstrapping,
+            reason: None,
+            started_millis: 1,
+            node: Some("n1".into()),
+            ephemeral: Some("e1".into()),
+            claimed_millis: None,
+        };
+        assert!(same_run(&starter, &starter));
+        let taken = Follow {
+            ephemeral: Some("e2".into()),
+            ..starter.clone()
+        };
+        assert!(!same_run(&taken, &starter));
+        let restarted = Follow {
+            started_millis: 2,
+            ..starter.clone()
+        };
+        assert!(!same_run(&restarted, &starter));
+        let reclaimed = Follow {
+            claimed_millis: Some(9),
+            ..starter.clone()
+        };
+        assert!(!same_run(&reclaimed, &starter));
+        // Syncing, the follow is the same whoever copied it first.
+        let syncing = Follow {
+            state: State::Syncing,
+            ..starter.clone()
+        };
+        let rewritten = Follow {
+            node: None,
+            ephemeral: None,
+            ..syncing.clone()
+        };
+        assert!(same_run(&rewritten, &syncing));
+    }
+
+    #[test]
+    fn a_first_copy_rewrites_its_record_from_bootstrapping_only() {
+        let starter = Follow {
+            follower: "copy".into(),
+            follower_uuid: "Fu".into(),
+            leader_alias: "east".into(),
+            leader_index: "logs".into(),
+            leader_uuid: "Lu".into(),
+            leader_bucket: None,
+            shards: 1,
+            state: State::Bootstrapping,
+            reason: None,
+            started_millis: 1,
+            node: Some("n1".into()),
+            ephemeral: Some("e1".into()),
+            claimed_millis: None,
+        };
+        assert!(rewritable(&starter, &starter));
+        for state in [State::Syncing, State::Stopped, State::Failed] {
+            let moved = Follow {
+                state,
+                ..starter.clone()
+            };
+            assert!(!rewritable(&moved, &starter), "{state:?}");
+        }
+        let taken = Follow {
+            ephemeral: Some("e2".into()),
+            ..starter.clone()
+        };
+        assert!(!rewritable(&taken, &starter));
     }
 }

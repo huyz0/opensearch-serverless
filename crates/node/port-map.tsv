@@ -1840,6 +1840,8 @@ src/replication_route/stream/mod.rs	new		the replication stream worker: its thre
 src/replication_route/stream/registry.rs	new		which registry buckets a node serves, their reads and the follow nudges
 src/replication_route/stream/settle.rs	new		what a follow step's outcome does to the schedule, the copies and the record
 src/replication_route/stream/step.rs	new		one poll or copy step of a followed shard
+src/replication_route/stream/takeover.rs	new		a first copy left by a node that is gone, taken over by its registry bucket's server
+src/replication_route/stream/takeover_tests.rs	new		tests of takeover.rs
 src/replication_route/stream/settle_tests.rs	new		tests of settle.rs
 src/settings_route/follow_guard.rs	new		the refusal to lift a write block an active follow holds (ADR 0085 as amended)
 src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart
