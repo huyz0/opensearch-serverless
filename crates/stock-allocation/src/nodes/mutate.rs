@@ -10,7 +10,7 @@ use oss_stock_cluster_state::routing::shard::UnassignedInfo;
 
 use super::{RoutingNodes, Slot};
 use crate::changes::Changes;
-use crate::copy::Copy;
+use crate::copy::{Copy, UNAVAILABLE_SIZE};
 use crate::error::AllocationError;
 use crate::ids::AllocationIds;
 use crate::unassigned::{plain, reason};
@@ -68,7 +68,10 @@ impl RoutingNodes {
                 // reaches the metadata, so the reason goes nowhere.
                 changes.shard_failed(&replica);
                 let to = source.relocating_node().unwrap_or_default().to_owned();
-                let size = source.routing.expected_shard_size.unwrap_or(-1);
+                let size = source
+                    .routing
+                    .expected_shard_size
+                    .unwrap_or(UNAVAILABLE_SIZE);
                 self.relocate_shard(restarted, &to, size, changes, ids)?;
             } else {
                 self.reinit_replica(replica_slot, ids)?;
