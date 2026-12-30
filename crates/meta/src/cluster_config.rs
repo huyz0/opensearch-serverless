@@ -38,6 +38,10 @@ pub struct ConfigValue {
     pub settings: ClusterSettings,
 }
 
+/// A check of an update's result, given the settings it replaced when kept.
+type BeforeAfter<'a> =
+    dyn Fn(Option<&ClusterSettings>, &ClusterSettings) -> Result<(), String> + 'a;
+
 impl ClusterConfig {
     /// The register under `base` (empty, or ending in `/`) of `store`.
     ///
@@ -119,13 +123,44 @@ impl ClusterConfig {
         buf: &mut [u8],
         check: &dyn Fn(&ClusterSettings) -> Result<(), String>,
     ) -> Result<ClusterSettings, MetaError> {
+        self.update_inner(changes, buf, false, &|_, after| check(after))
+    }
+
+    /// As [`Self::update_checked`], and `judge` also sees the settings the
+    /// attempt read, before the changes: for a rule on how a value may
+    /// change, such as one set only once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update_checked`].
+    pub fn update_judged(
+        &self,
+        changes: &[(&str, Option<&str>)],
+        buf: &mut [u8],
+        judge: &dyn Fn(&ClusterSettings, &ClusterSettings) -> Result<(), String>,
+    ) -> Result<ClusterSettings, MetaError> {
+        self.update_inner(changes, buf, true, &|before, after| {
+            judge(before.unwrap_or(&ClusterSettings::default()), after)
+        })
+    }
+
+    fn update_inner(
+        &self,
+        changes: &[(&str, Option<&str>)],
+        buf: &mut [u8],
+        keep_before: bool,
+        check: &BeforeAfter<'_>,
+    ) -> Result<ClusterSettings, MetaError> {
         for _ in 0..ATTEMPTS {
             let ConfigValue {
                 generation,
                 mut settings,
             } = self.read(buf)?;
+            // ALLOC: one copy of the settings read, at most
+            // MAX_CLUSTER_SETTINGS_BYTES, only for an update judged against them.
+            let before = keep_before.then(|| settings.clone());
             settings.apply(changes)?;
-            check(&settings).map_err(|reason| {
+            check(before.as_ref(), &settings).map_err(|reason| {
                 MetaError::SettingsRefused(oss_format::SettingsRefused::Invalid { reason })
             })?;
             let len = settings.write(buf)?;

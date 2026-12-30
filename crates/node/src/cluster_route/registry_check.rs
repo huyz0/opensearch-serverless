@@ -50,7 +50,8 @@ pub(super) fn registry_check(
             Some(setting) => value
                 .as_deref()
                 .and_then(|v| setting.check(v).err())
-                .map(|e| e.message),
+                .map(|e| e.message)
+                .or_else(|| crate::settings::clusters::refusal(key, value.as_deref())),
             None if key.starts_with(oss_types::settings::INDEX_PREFIX) => registry
                 .check_update(key, value.as_deref())
                 .err()

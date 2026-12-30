@@ -4,6 +4,7 @@
 use oss_types::settings::{Registry, RegistryError, Setting};
 
 #[cfg(feature = "writer")]
+pub(crate) mod clusters;
 pub(crate) mod formed;
 pub(crate) mod index_cache;
 pub(crate) mod lifecycle;
@@ -101,6 +102,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         index_cache::SETTINGS,
         snapshots::SETTINGS,
         tenant::SETTINGS,
+        clusters::SETTINGS,
         membership::SETTINGS,
         warm::SETTINGS,
         write_pipeline::SETTINGS,
