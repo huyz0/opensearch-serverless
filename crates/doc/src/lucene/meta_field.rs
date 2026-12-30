@@ -79,3 +79,23 @@ impl MetaField {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::MetaField;
+
+    #[test]
+    fn the_numeric_meta_fields_have_doc_values_of_no_update() {
+        for field in [
+            MetaField::SeqNo,
+            MetaField::PrimaryTerm,
+            MetaField::Version,
+            MetaField::Tombstone,
+            MetaField::SoftDeletes,
+        ] {
+            let info = field.field_info(3);
+            assert_eq!(info.doc_values_gen, -1, "{}", field.name());
+            assert_eq!(info.number, 3);
+        }
+    }
+}
