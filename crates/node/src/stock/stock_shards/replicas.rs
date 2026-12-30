@@ -29,12 +29,14 @@ impl StockShards {
 
     /// Forgets `shard`'s copy if it is still `slot`.
     pub(super) fn forget_if(&self, shard: &ShardId, slot: &Arc<Mutex<Slot>>) {
-        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        if slots
-            .get(&key(shard))
-            .is_some_and(|held| Arc::ptr_eq(held, slot))
-        {
-            slots.remove(&key(shard));
+        let same = {
+            let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            slots
+                .get(&key(shard))
+                .is_some_and(|held| Arc::ptr_eq(held, slot))
+        };
+        if same {
+            drop(self.forget(shard));
         }
     }
 

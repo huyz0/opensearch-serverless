@@ -31,7 +31,7 @@ use oss_transport::exception::RemoteException;
 pub(super) use oss_writer::index::GrowthGate as ShardGate;
 use oss_writer::index::{Expect, Outcome, Refused, VersionType};
 
-use super::super::data_plane::{Assigned, Engine, Prepared};
+use super::super::data_plane::{Assigned, Engine, Lost, Prepared};
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::primary_group::Group;
 use super::recovery::Recoveries;
@@ -78,6 +78,9 @@ pub(crate) struct StockShards {
     pub(super) recoveries: Arc<Recoveries>,
     /// The query pool a search's hits are held in.
     pub(super) budget: std::sync::RwLock<MemoryBudget>,
+    /// The copies let go because they failed while open, one entry a copy,
+    /// since the data plane last took them.
+    pub(super) lost: Mutex<Vec<Lost>>,
 }
 
 pub(super) fn lock(slot: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
@@ -101,6 +104,7 @@ impl StockShards {
             names: Mutex::default(),
             recoveries,
             budget: std::sync::RwLock::new(super::search::query_budget(super::search::QUERY_BYTES)),
+            lost: Mutex::default(),
         }
     }
 
@@ -170,7 +174,7 @@ impl StockShards {
     pub(super) fn run<T>(
         &self,
         shard: &ShardId,
-        slot: &Mutex<Slot>,
+        slot: &Arc<Mutex<Slot>>,
         f: impl FnOnce(&mut LocalShard<'_>, Option<&mut Group>) -> Result<T, EngineError>,
     ) -> Result<T, RemoteException> {
         let mut held = lock(slot);
@@ -178,16 +182,8 @@ impl StockShards {
             return Err(refuse::not_held(shard));
         };
         answer.map_err(|e| {
-            if held.with(|s| s.failure().is_some()).unwrap_or(true) {
-                drop(held.shut(false));
-                drop(held);
-                drop(self.forget(shard));
-                oss_obs::error!(
-                    "a stock copy's engine failed",
-                    index = shard.index.name.as_str(),
-                    shard = shard.id,
-                    why = e.to_string().as_str()
-                );
+            if held.with(|s| s.failure().is_some()).unwrap_or(false) {
+                self.lose((shard, slot), held, &e.to_string());
             }
             // ALLOC: the reason, once a failed request.
             refuse::unavailable(shard, &e.to_string())
@@ -376,6 +372,10 @@ impl Engine for StockShards {
 
     fn tidy(&self) {
         self.tidy_recoveries();
+    }
+
+    fn lost(&self) -> Vec<Lost> {
+        self.take_lost()
     }
 
     fn bulk(&self, request: BulkRequest<'_>) -> Result<BulkResponse, RemoteException> {

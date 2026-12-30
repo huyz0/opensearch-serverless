@@ -381,6 +381,10 @@ impl Engine for Guarded {
         self.inner.tidy();
     }
 
+    fn lost(&self) -> Vec<super::super::data_plane::Lost> {
+        self.inner.lost()
+    }
+
     fn closes_at_once(&self) -> usize {
         self.inner.closes_at_once()
     }

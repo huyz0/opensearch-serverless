@@ -1828,3 +1828,5 @@ src/stock/stock_shards/on_disk.rs	port	server/src/main/java/org/opensearch/gatew
 src/stock/stock_shards/on_disk_tests.rs	new		tests of the gateway answers from the stock copies on disk
 src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	a stock copy's shard state file (ShardStateMetadata) in Java's format
 src/stock/stock_shards/shard_state_tests.rs	new		tests of the shard state file against one stock 3.10.0 wrote
+src/stock/stock_shards/lost.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy that fails while open let go and recorded for the data plane to report (failShard)
+src/stock/stock_shards/lost_tests.rs	new		tests of a stock copy lost while open

@@ -2,6 +2,7 @@
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
 mod handoff;
+mod lost;
 mod on_disk;
 mod peers;
 mod permits;

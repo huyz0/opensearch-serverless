@@ -1,11 +1,9 @@
-//! A stock primary held here as the source of a replica's peer recovery,
-//! as Java's `PeerRecoverySourceService` and `RecoverySourceHandler` are:
-//! `start_recovery` is answered once the copy holds the primary's files
-//! and operations and is in sync. The primary's lock is held for each step
-//! of `oss-stock-engine`'s recovery source, never across a call to the
-//! target, so writes go on while files and operations are sent; the copy
-//! is tracked before the operations are, so every write after them is
-//! sent to it as a replica phase.
+//! A stock primary as the source of a replica's peer recovery (Java's
+//! `RecoverySourceHandler`): `start_recovery` is answered once the copy
+//! holds the files and operations and is in sync. The primary's lock is
+//! held for each step, never across a call to the target, so writes go on;
+//! the copy is tracked before the operations, so every later write is sent
+//! to it as a replica phase.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -159,8 +157,12 @@ impl Sending<'_> {
             return Err(failed("the primary's copy was closed"));
         }
         let mut held = lock(&self.slot);
-        held.with_source(f)
-            .ok_or_else(|| delayed("source shard is not an active primary"))
+        let answer = held.with_source(f);
+        // A primary whose engine failed under a step is let go, reported.
+        if let Some(why) = held.with(|s| s.failure().map(str::to_owned)).flatten() {
+            self.shards.lose((shard, &self.slot), held, &why);
+        }
+        answer.ok_or_else(|| delayed("source shard is not an active primary"))
     }
 
     /// Stops unless the copy still recovers into the primary's group, on
