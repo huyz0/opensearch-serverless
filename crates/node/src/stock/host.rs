@@ -23,7 +23,8 @@ const REFRESH_MILLIS: i64 = 1000;
 pub(crate) struct Host {
     sampler: Sampler,
     traffic: Arc<Traffic>,
-    /// The directory the member runs from, reported as its one path.
+    /// The directory reported as the member's one path: where it runs
+    /// from, or where it keeps stock copies.
     dir: PathBuf,
     /// When the member started, in epoch milliseconds.
     pub(crate) started: i64,
@@ -61,6 +62,11 @@ impl Host {
             started: now_millis(),
             os: read_os_info(),
         }
+    }
+
+    /// Reports the volume under `dir` in place of the working directory's.
+    pub(crate) fn set_dir(&mut self, dir: PathBuf) {
+        self.dir = dir;
     }
 
     /// The build this node reports: the stock version it speaks, and this
@@ -120,7 +126,8 @@ impl Host {
         (os, process)
     }
 
-    /// `FsInfo` of the directory the member runs from.
+    /// `FsInfo` of the directory reported: where the member runs from, or
+    /// where it keeps stock copies.
     pub(crate) fn fs(&self) -> FsInfo {
         // ALLOC: the mount table and one volume, a few KiB.
         let reading = fs::read(std::slice::from_ref(&self.dir));

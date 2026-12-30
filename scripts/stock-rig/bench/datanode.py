@@ -342,8 +342,7 @@ def start_rust_side(args, coordinator, nodes, stops, pids):
         # Local copies run only on a member with no storage mode (or ebs,
         # which stock shards refuse), so this member serves none.
         extra["OSS_NODE_STOCK_STORAGE"] = None
-        # A member holding stock shards joins only a cluster that does not
-        # rebalance (it cannot move copies by peer recovery yet).
+        # No rebalance while the bench runs, so no copy moves under it.
         set_rebalance(coordinator, "none")
         stops.append(lambda: set_rebalance(coordinator, None))
     start_args = types.SimpleNamespace(binary=args.binary, members=1)

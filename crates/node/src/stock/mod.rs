@@ -5,8 +5,8 @@
 //! actions, runs the Zen2 follower of `oss-stock-coordination` on one
 //! thread, and applies each published state with `oss-stock-cluster-state`.
 //! The data plane acts on each applied state for the `hybrid` and `ebs`
-//! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`).
-//! Stock copies are held only with `serverless.node.stock_shards` on.
+//! copies the manager assigns here (spec `docs/specs/stock-shard-lifecycle`),
+//! and stock copies when `serverless.node.stock_shards` resolves on.
 
 mod applier;
 mod calls;
@@ -47,8 +47,7 @@ use crate::profile::Profile;
 
 pub(crate) use config::MemberConfig;
 
-/// The memory a member holds for transport frames: a published cluster
-/// state is one frame, inflated once.
+/// Memory for transport frames: a published state is one frame, inflated once.
 const TRANSPORT_BYTES: usize = 768 * 1024 * 1024;
 /// The largest cluster state accepted, once inflated.
 const STATE_LIMIT: usize = 256 * 1024 * 1024;
@@ -162,7 +161,7 @@ impl Running {
 ///
 /// # Errors
 ///
-/// The memory split, the transport bind or the follower thread failing.
+/// The memory split, the stock directory, the bind or the follower failing.
 pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     let budget = BudgetConfig::new(TRANSPORT_BYTES)
         .with_pool(Pool::Transport, TRANSPORT_BYTES)
@@ -177,11 +176,13 @@ pub(crate) fn start(config: &MemberConfig) -> Result<Running, String> {
     // The bind names its port, so the node describes itself before binding.
     let me = config.local(config.bind);
     let mut handlers = handlers::handlers(&events, QUEUED_BYTES, config.manager.is_some());
-    let local = Arc::new(nodes::Local::new(
+    let (traffic, dir) = (Arc::clone(client.traffic()), config.stock_dir.as_deref());
+    let local = Arc::new(nodes::Local::of_member(
         me.clone(),
         &config.cluster,
-        Arc::clone(client.traffic()),
-    ));
+        traffic,
+        dir,
+    )?);
     nodes::add_handlers(&mut handlers, &local);
     let ledger = Arc::new(std::sync::Mutex::new(data_plane::Ledger::default()));
     let later = Arc::new(data_plane::Later::default());

@@ -259,3 +259,17 @@ fn the_security_reload_broadcast_is_answered_as_reloaded() {
     );
     assert!(refused.is_err(), "a request cut short is refused");
 }
+
+#[test]
+fn a_member_holding_stock_copies_reports_their_directory_as_its_data_path() {
+    let root = oss_testkit::TempDir::new("stock-nodes-data-path");
+    // Not there yet: made at start.
+    let dir = root.path().join("stock");
+    let node = local().node.clone();
+    let traffic = Arc::new(Traffic::default());
+    let local = Local::of_member(node, "oss-stock-rig", traffic, Some(&dir)).unwrap();
+    let fs = local.host.fs();
+    let paths: Vec<&str> = fs.paths.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(paths, [dir.to_str().unwrap()], "{fs:?}");
+    assert!(fs.paths[0].total > 0);
+}

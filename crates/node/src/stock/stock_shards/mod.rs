@@ -105,8 +105,16 @@ pub(crate) fn add_with_shard_actions(
     member: Member,
     stock: Option<&Arc<StockShards>>,
 ) {
+    let data_path = stock.map(|s| {
+        let s = Arc::clone(s);
+        Arc::new(move |shard: &oss_stock_wire::shard::ShardId| {
+            // ALLOC: the directory's name, once a copy's statistics.
+            s.slot(shard).map(|_| s.root.display().to_string())
+        }) as super::shard_actions::DataPath
+    });
     let member = Member {
         replicate: stock.map(|s| Arc::clone(s) as Arc<dyn Replicate>),
+        data_path,
         ..member
     };
     super::shard_actions::add(handlers, shards, member);

@@ -67,8 +67,9 @@ def call(method, path, body=None, ndjson=False):
         raise RuntimeError(f"{method} {path}: {e.code} {e.read()[:2000]!r}") from None
 
 
-def member(binary, root):
-    """The Rust member process: stock coordination, stock shards on local disk."""
+def member(binary, root, unset=()):
+    """The Rust member process: stock coordination, stock shards on local
+    disk; the variables named in `unset` left out."""
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "OSS_NODE_COORDINATION": "stock",
@@ -83,6 +84,8 @@ def member(binary, root):
         "OSS_STORE": "fs",
         "OSS_FS_ROOT": str(root / "bucket"),
     }
+    for key in unset:
+        env.pop(key, None)
     proc = subprocess.Popen([str(binary)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     lines = []
 

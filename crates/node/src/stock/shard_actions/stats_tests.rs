@@ -319,3 +319,39 @@ fn engines_without_statistics_fail_the_node_request() {
     .unwrap_err();
     assert_eq!(kind(&refused), Some(ILLEGAL_ARGUMENT), "trailing bytes");
 }
+
+#[test]
+fn a_copy_kept_on_local_disk_names_its_data_path_as_the_node_reports_it() {
+    let set = live();
+    let request = set
+        .frames(STATS_NODE, Kind::Request)
+        .next()
+        .expect("a request");
+    let bytes = message(&set, request);
+    let (flags, copies, _) = asked(&bytes);
+    let path: super::DataPath = Arc::new(|_: &ShardId| Some("/copies/stock".to_owned()));
+    let mut handlers = oss_transport::server::Handlers::new();
+    handlers.insert(
+        STATS_NODE.to_owned(),
+        Arc::new(super::stats::Stats::new(
+            Arc::new(HoldsAll::every(&copies, 42, false)),
+            Some(path),
+        )),
+    );
+    let ours = call(&handlers, STATS_NODE, &bytes).expect("answered");
+    let (shard, routing) = &copies[0];
+    let mut expected = result_head(shard, routing);
+    let mut stats = CommonStats::for_flags(&flags);
+    if let Some(docs) = stats.docs.as_mut() {
+        docs.count = 42;
+    }
+    let mut out = Output::new(&mut expected, 1 << 20);
+    stats.write(&mut out).unwrap();
+    out.bool(false).unwrap();
+    out.string("/copies/stock").unwrap();
+    out.string("/copies/stock").unwrap();
+    let found = ours
+        .windows(expected.len())
+        .any(|w| w == expected.as_slice());
+    assert!(found, "the first copy's state and data paths");
+}

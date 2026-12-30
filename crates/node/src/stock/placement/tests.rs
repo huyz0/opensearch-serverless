@@ -304,13 +304,7 @@ fn a_member_holding_stock_shards_announces_the_sentinel_and_the_data_role() {
             .contains(&("zone".to_owned(), "a".to_owned()))
     );
     // No awareness list is asked for: stock copies may reach it.
-    let mut state = recorded();
-    put(
-        &mut state.metadata.persistent_settings,
-        super::REBALANCE,
-        string("none"),
-    );
-    assert_eq!(on.check_join(&state), Ok(()));
+    assert_eq!(on.check_join(&recorded()), Ok(()));
     let off = placement("", "").unwrap();
     let mut quiet = node();
     off.announce(&mut quiet);
@@ -331,18 +325,13 @@ fn stock_shards_is_true_or_false() {
 }
 
 #[test]
-fn a_member_holding_stock_shards_joins_only_a_cluster_that_does_not_rebalance() {
+fn a_member_holding_stock_shards_joins_a_cluster_that_rebalances() {
     let on = placement("", "").unwrap().with_stock_shards(true);
-    let refused = on.check_join(&recorded()).unwrap_err();
-    assert!(
-        refused.contains("cluster.routing.rebalance.enable"),
-        "{refused}"
-    );
     let mut state = recorded();
     put(
         &mut state.metadata.persistent_settings,
-        super::REBALANCE,
-        string("none"),
+        "cluster.routing.rebalance.enable",
+        string("all"),
     );
     assert_eq!(on.check_join(&state), Ok(()));
 }
