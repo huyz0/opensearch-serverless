@@ -27,12 +27,16 @@
 //! [`LagDetector`] reports the nodes that have not applied a published
 //! state a time-out after its publication completed.
 //!
-//! Not built yet: the reconfigurator, cluster bootstrap.
+//! [`improve_configuration`] moves the voting configuration as eligible
+//! nodes join and leave ([`reconfigure`]).
+//!
+//! Not built yet: cluster bootstrap.
 
 pub mod followers;
 pub mod joins;
 pub mod lag;
 pub mod publication;
+pub mod reconfigure;
 pub mod service;
 pub mod tasks;
 
@@ -46,6 +50,7 @@ pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
     ValidationBody,
 };
+pub use reconfigure::{improve_configuration, reconfigure};
 pub use service::{
     BatchResult, ManagerService, NextState, Outcome, Published, Step, TaskExecutors, TaskFailure,
 };

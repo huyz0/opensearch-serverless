@@ -1,4 +1,4 @@
-# Stock cluster leader: the task queue, the service that runs it, the publication round, joins, join requests, the followers checker and the lag detector
+# Stock cluster leader: the task queue, the service that runs it, the publication round, joins, join requests, the followers checker, the lag detector and the reconfigurator
 
 ## Serves
 
@@ -46,7 +46,12 @@ The lag detector adds `LagDetector` (`LagDetector`):
 - The nodes of each publication but this one are tracked, by ephemeral id, with the highest version each reported applied (it never goes down). A node that leaves the tracked set drops its checks; back, it starts at version 0.
 - When a publication completes, every tracked node behind its version gets a check due `cluster.follower_lag.timeout` later (90 s, dynamic, a persisted setting the host reads); a node still behind when it is due is reported lagging, and the host removes it (`node-left`, reason `lagging`). Each node keeps at most a bound of checks (at least two); past it the newest check takes the place of the last one, so a node behind always has a check for the newest version it missed while the earlier checks keep their times. The host tracks each publication's nodes, reports each successful publish ack from another node, and starts the detector when a publication completes committed while it leads; a node is reported once per check due.
 
-Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the host's join wiring (sending the validation, the task listener answering the joiner, single-node discovery's refusal), the node-left task, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
+The reconfigurator adds `reconfigure` (`Reconfigurator.reconfigure`) and `improve_configuration` (`Coordinator.improveConfiguration`):
+
+- The candidates are the live cluster-manager-eligible nodes and the nodes of the accepted configuration, retired ones left out, ordered this manager first, then live, then already in the configuration, then by id; the configuration takes as many as the largest odd number of live candidates, at least three while it held three or more and one otherwise with `cluster.auto_shrink_voting_configuration` (true, dynamic, a persisted setting the host reads), else at least as many as it held. It is taken only if the live eligible nodes are a quorum of it.
+- Live nodes are the state's eligible nodes that voted for this manager (the host's `containsJoinVoteFor`) and are not `zen1`; retired ids are the voting exclusions and the nodes no longer eligible still in the accepted configuration. The state comes back with its accepted configuration changed, or none when it stays; the host runs it as the `reconfigure` task at `URGENT` once no publication is in flight.
+
+Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the host's join wiring (sending the validation, the task listener answering the joiner, single-node discovery's refusal), the node-left task, the reconfigure task, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
 
 ## Acceptance criteria
 
@@ -68,6 +73,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-17: a candidate holds the latest request of each node, refusing the earlier one, and up to its bound, refusing past it without counting the vote; the request whose vote wins is held then reported won, and on winning every held request comes out as `elect leader` tasks in order; on following it refuses them, and as a follower refuses new ones; a higher-term vote makes a leader or a follower hold the request; the request's term is the larger of its minimum and its vote's; the validation body reads back as the state alone, is made once per state and anew for another version or UUID, and is refused past the limit.
 - AC-18: every other node is checked at once, managers first, once each; the next check goes out an interval after the answer and a stale answer is ignored; the interval and time-out change and the retry count does not; a node fails after the retry count of failures in a row, an answer resetting the count; unreachable and unhealthy nodes and dropped connections fail at once with their reasons; a failed node is not checked again until it leaves the state, and a new process with the same id is another node; clearing stops every checker.
 - AC-19: a tracked node behind a completed publication's version a time-out later is reported with its applied version, and one that caught up is not; applied versions only grow and untracked reports are ignored; this node is not tracked; a node that leaves drops its checks and starts at version 0 when back, a node tracked again keeps its version; past the bound the newest check replaces the last, so a node that caught up to the replaced version but not the newest is reported; the time-out change applies to checks started after it, and a zero time-out or a bound under two is raised; a new process with the same id is another node.
+- AC-20: the Java's reconfiguration examples (`ReconfiguratorTests.testReconfigurationExamples`, with and without auto-shrink and with retired nodes) give the Java's configurations; a better configuration without a live quorum is not taken; ineligible live nodes neither join nor count toward a quorum and a node listed twice counts once; `testDynamicSetting`'s examples hold with each live node as the manager; for every live subset, initial configuration and live manager of seven nodes (`testAutoShrinking`, `testManualShrinking`) every live subset of the Java's quorum size is a quorum of the result, and the live nodes are none when fewer than that size; the configuration follows the nodes that voted, a `zen1` node does not count and another attribute set to true does not make one, and voting exclusions and nodes no longer eligible are retired.
 - AC-7: the crate depends only on stock and core crates at lower layers (`scripts/check-layering.py`), and its line coverage is at least 95%.
 
 ## Test plan
@@ -80,6 +86,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-16, AC-17: `crates/stock-leader/tests/it/intake.rs`, the validation body in `bodies.rs`.
 - AC-18: `crates/stock-leader/tests/it/followers.rs`.
 - AC-19: `crates/stock-leader/tests/it/lag.rs`.
+- AC-20: `crates/stock-leader/tests/it/reconfigure.rs`.
 - AC-7: `scripts/tree-checks.sh`, `scripts/coverage.sh`.
 
 ## S3 request budget
