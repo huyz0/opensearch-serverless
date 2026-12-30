@@ -71,6 +71,38 @@ impl Local {
         }
     }
 
+    /// [`Self::new`], reporting the stock copies' directory `stock_dir` of
+    /// a member holding them as its data path, made at start so the
+    /// node's fs statistics report its disk before the first copy lands.
+    ///
+    /// # Errors
+    ///
+    /// The directory not made.
+    pub(crate) fn of_member(
+        node: DiscoveryNode,
+        cluster: &str,
+        traffic: Arc<Traffic>,
+        stock_dir: Option<&std::path::Path>,
+    ) -> Result<Self, String> {
+        let local = Self::new(node, cluster, traffic);
+        let Some(dir) = stock_dir else {
+            return Ok(local);
+        };
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("the stock copies' directory [{}]: {e}", dir.display()))?;
+        // ALLOC: the path, once a start.
+        Ok(local.with_data_path(dir.to_path_buf()))
+    }
+
+    /// This member reporting the volume under `dir` as its one data path:
+    /// the stock copies' directory of a member holding them, which Java's
+    /// disk threshold decider reads to keep copies off a full disk.
+    #[must_use]
+    pub(crate) fn with_data_path(mut self, dir: std::path::PathBuf) -> Self {
+        self.host.set_dir(dir);
+        self
+    }
+
     /// Reports the HTTP listener bound at `bound`, taking bodies up to
     /// `max_content_length` bytes. A listener on every address publishes the
     /// member's transport address with the listener's port. Set once; a later

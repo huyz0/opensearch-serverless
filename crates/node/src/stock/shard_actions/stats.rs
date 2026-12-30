@@ -6,8 +6,10 @@
 //! The statistics are the engines' ([`Shards::stats`]); the rest of a
 //! `ShardStats` is what this node can say honestly: the routing the
 //! coordinator sent, no commit, sequence number, retention lease or polling
-//! ingest statistics (each optional on the wire), and no data path, as a
-//! copy here keeps its data in the bucket.
+//! ingest statistics (each optional on the wire), and the data path: a
+//! stock copy's is the stock copies' directory, the path the node's fs
+//! statistics report, so Java's disk threshold decider counts the copy
+//! against that disk; a copy kept in the bucket has none.
 //!
 //! A copy named that this node does not hold, under the allocation id
 //! named, is left out of the results: a Java node answers it with a
@@ -80,11 +82,12 @@ fn read(message: &[u8]) -> Result<Asked, RemoteException> {
 /// The handler.
 pub(super) struct Stats {
     shards: Arc<dyn Shards>,
+    data_path: Option<super::DataPath>,
 }
 
 impl Stats {
-    pub(super) fn new(shards: Arc<dyn Shards>) -> Self {
-        Self { shards }
+    pub(super) fn new(shards: Arc<dyn Shards>, data_path: Option<super::DataPath>) -> Self {
+        Self { shards, data_path }
     }
 }
 
@@ -137,10 +140,12 @@ impl Handler for Stats {
             shard.write(out).map_err(written)?;
             routing.write(out).map_err(|e| state_error(&e))?;
             stats.write(out).map_err(written)?;
-            // No commit stats; empty state and data paths, not custom.
+            // No commit stats; state and data paths, not custom.
+            let path = self.data_path.as_ref().and_then(|p| p(shard));
+            let path = path.as_deref().unwrap_or("");
             out.bool(false).map_err(|e| written(e.into()))?;
-            out.string("").map_err(|e| written(e.into()))?;
-            out.string("").map_err(|e| written(e.into()))?;
+            out.string(path).map_err(|e| written(e.into()))?;
+            out.string(path).map_err(|e| written(e.into()))?;
             out.bool(false).map_err(|e| written(e.into()))?;
             // No sequence number, retention lease or polling ingest stats;
             // the last is on the wire from 3.0, and this member speaks

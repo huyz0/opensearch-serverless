@@ -333,7 +333,14 @@ pub(crate) struct Member {
     /// What sends a primary's bulk, refresh or flush to the shard's other
     /// copies, on a member holding stock shards.
     pub(crate) replicate: Option<Arc<dyn replicate::Replicate>>,
+    /// The data path a copy held here is kept under, as its index
+    /// statistics name it: the stock copies' directory for a stock copy,
+    /// none for a copy kept in the bucket.
+    pub(crate) data_path: Option<DataPath>,
 }
+
+/// The data path a copy is kept under, if a local one.
+pub(crate) type DataPath = Arc<dyn Fn(&ShardId) -> Option<String> + Send + Sync>;
 
 impl Member {
     /// A member's, over its committed state, its transport client and the
@@ -352,6 +359,7 @@ impl Member {
                 Arc::new(move || closed.is_closed()),
             ))),
             replicate: None,
+            data_path: None,
         }
     }
 }
@@ -391,7 +399,10 @@ pub(crate) fn add(handlers: &mut Handlers, shards: Arc<dyn Shards>, member: Memb
     );
     handlers.insert(
         stats::STATS_NODE.to_owned(),
-        Arc::new(stats::Stats::new(Arc::clone(&shards))),
+        Arc::new(stats::Stats::new(
+            Arc::clone(&shards),
+            member.data_path.clone(),
+        )),
     );
     handlers.insert(BULK_SHARD_REPLICA.to_owned(), Arc::new(write::Replica));
     handlers.insert(

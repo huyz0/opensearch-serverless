@@ -14,9 +14,8 @@
 //!
 //! A member holding stock shards (`serverless.node.stock_shards`) announces
 //! the sentinel itself, so the manager places stock copies here as on a
-//! Java node. It holds primaries only so far, so it joins only a cluster
-//! that does not rebalance (`cluster.routing.rebalance.enable: none`): a
-//! rebalance would move copies here by peer recovery, which fails.
+//! Java node, and moves them on and off it by peer recovery and relocation
+//! as the balancer asks.
 
 use oss_stock_cluster_state::{ClusterState, SettingValue, Settings};
 use oss_transport::node::{DiscoveryNode, NodeRole};
@@ -28,9 +27,6 @@ pub(crate) const SENTINEL: &str = "shard_indexing_pressure_enabled";
 
 /// The cluster setting listing the awareness attributes.
 pub(crate) const AWARENESS: &str = "cluster.routing.allocation.awareness.attributes";
-
-/// The cluster setting that turns rebalancing on or off.
-pub(crate) const REBALANCE: &str = "cluster.routing.rebalance.enable";
 
 /// The index setting that makes awareness ignore an index.
 const AUTO_EXPAND: &str = "index.auto_expand_replicas";
@@ -232,11 +228,6 @@ impl Placement {
             None => value(&metadata.persistent_settings, key).unwrap_or_default(),
         };
         let listed = cluster(AWARENESS);
-        if self.stock_shards && !cluster(REBALANCE).iter().any(|v| v == "none") {
-            return Err(format!(
-                "a member holding stock shards holds primaries only so far, and a rebalance would move copies onto it by peer recovery, which it cannot do yet: set [{REBALANCE}: none] first"
-            ));
-        }
         // A member holding stock shards announces the sentinel: the stock
         // copies the manager places reach it as a Java node.
         if !self.stock_shards && !listed.iter().any(|a| a == SENTINEL) {
