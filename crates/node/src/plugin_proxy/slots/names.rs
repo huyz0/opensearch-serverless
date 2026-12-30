@@ -78,6 +78,7 @@ const NOT_NAMES: &[&str] = &[
     "/_serverless/migrations/{id}/_signal/{name}",
     "/_settings/{name}",
     "/_snapshot/{repository}/{name}",
+    "/_snapshot/{repository}/{snapshot}/{index}/_status",
     "/_snapshot/{repo}/{name}",
     "/_snapshot/{repo}/{name}/_clone/{target}",
     "/_snapshot/{repo}/{name}/_restore",
@@ -88,11 +89,17 @@ const NOT_NAMES: &[&str] = &[
 /// to rank's stores, feature sets, features and models.
 const NOT_NAMES_UNDER: &[&str] = &["/_ltr/", "/_plugins/_ltr/", "/_opendistro/_ltr/"];
 
-/// Whether route `pattern` is placed as it should be: a root route with an
-/// `{index}`, `{indices}` or `{name}` segment is in [`ROOT`] or
-/// [`NOT_NAMES`]; any other route places by its first segment or not at all.
+/// Whether route `pattern` is placed as it should be: a root route with a
+/// segment that may name indices (`{index}`, `{indices}`, `{name}`,
+/// `{alias}`, `{target}`, `{data_stream}`, `{stream}`) is in [`ROOT`] or
+/// [`NOT_NAMES`], or under a prefix of [`NOT_NAMES_UNDER`]; any other
+/// route places by its first segment or not at all.
 pub(super) fn classified(pattern: &str) -> bool {
-    let root_names = pattern.starts_with("/_") && pattern.split('/').skip(2).any(names_param);
+    let root_names = pattern.starts_with("/_")
+        && pattern.split('/').skip(2).any(|param| {
+            names_param(param)
+                || matches!(param, "{alias}" | "{target}" | "{data_stream}" | "{stream}")
+        });
     !root_names
         || ROOT.contains(&pattern)
         || NOT_NAMES.contains(&pattern)
@@ -107,6 +114,8 @@ fn names_param(param: &str) -> bool {
 /// The segment of `rest` (a path without its leading `/`) that a [`ROOT`]
 /// route names indices in.
 fn root_segment(rest: &str) -> Option<&str> {
+    // The router drops a trailing `/`, so a route matches without it.
+    let rest = rest.trim_end_matches('/');
     ROOT.iter().find_map(|route| {
         let mut at = None;
         let mut path = rest.split('/');
@@ -175,6 +184,14 @@ mod tests {
         );
         assert_eq!(
             named("/_cat/indices/acme_x"),
+            Some(vec!["acme_x".to_owned()])
+        );
+        assert_eq!(
+            named("/_cat/indices/acme_x/"),
+            Some(vec!["acme_x".to_owned()])
+        );
+        assert_eq!(
+            named("/_plugins/_ism/add/acme_x//"),
             Some(vec!["acme_x".to_owned()])
         );
         assert_eq!(

@@ -24,6 +24,7 @@ pub(crate) mod slots;
 /// as naming none, so a new route cannot serve another serverless
 /// cluster's names here unnoticed.
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+#[doc(hidden)]
 pub fn slot_route_classified(pattern: &str) -> bool {
     slots::route_classified(pattern)
 }

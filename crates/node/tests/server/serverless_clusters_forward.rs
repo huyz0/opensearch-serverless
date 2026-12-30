@@ -81,7 +81,9 @@ fn a_request_naming_another_clusters_names_is_served_by_that_cluster() {
     assert_eq!(status, 200, "{text}");
     assert!(text.contains("tenant-42_x"), "{text}");
 
-    // Two clusters' names in one request are refused.
+    // Two clusters' names in one request are refused, on a root route too.
+    let (status, text) = send(&a, "GET", "/_cat/indices/globex_x,tenant-42_x", None);
+    assert_eq!(status, 400, "{text}");
     let (status, text) = send(&a, "GET", "/globex_x,tenant-42_x/_search", None);
     assert_eq!(status, 400, "{text}");
     // The refusal lists only the names this cluster does not hold.
@@ -119,7 +121,25 @@ fn a_request_naming_another_clusters_names_is_served_by_that_cluster() {
 // AC-15
 #[test]
 fn every_root_route_naming_indices_is_placed_by_them() {
-    let (node, _, _) = crate::assemble::assembled_with(&crate::assemble::config(), 256 << 20);
+    // Every optional surface on, so its routes are registered too.
+    let config = oss_node::assemble::Config {
+        index_templates: true,
+        ingest_pipelines: true,
+        geo: true,
+        snapshots: true,
+        snapshots_take: true,
+        snapshots_restore: true,
+        security: true,
+        security_admin: Some((
+            "admin".into(),
+            bcrypt::hash("Adm1n!Password", 4).expect("hash"),
+        )),
+        security_bcrypt_cost: 4,
+        plugin_upstreams: vec!["http://127.0.0.1:1".into()],
+        ..crate::assemble::config()
+    };
+    oss_node::plugin_gates::PluginGates::set(&config.live.knn, true);
+    let (node, _, _) = crate::assemble::assembled_with(&config, 256 << 20);
     let routes = node.router().routes();
     assert!(routes.len() > 100, "{}", routes.len());
     let missing: Vec<&str> = routes

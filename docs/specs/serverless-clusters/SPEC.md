@@ -28,8 +28,8 @@ Built in slices:
    - **2b, forwards** (AC-10 to AC-13, this part): a slot divert, asked ahead of the stock divert, forwards a request naming only another cluster's names to its owner, with a hop marker carrying the epoch and a fingerprint of (slot count, separator). The owner answers 409 `serverless_slot_moved_exception` when the slot is not its own, and the sender answers 503 to retry. Only the owner asks Java. The moved answer is told by its exception type, not a header, because a divert's refusal carries no headers; an owner answer that is compressed is relayed as sent.
 3. **Refusals.** Decided by two reviews and a tie-break on the error shape (`/mnt/project-files/stock-mode/slot-refusals-options.md`, "Decision"). Three parts:
    - **3a, items** (AC-14, this part): an item of `_bulk`, `_mget`, `_msearch` or `_mtermvectors` naming another cluster's name is refused on its own, and the rest are served. Writes to an index this node still holds are refused too when the map places its name elsewhere. Every refusal of another cluster's name, path, item or create, has one reason prefix and names no cluster.
-   - **3b, patterns** (dropped): this server refuses wildcard and `_all` index expressions in a path outright ("use an alias"), so no pattern gives a partial answer.
-   - **3c, other routes** (AC-15, this part): index names past a root route's first segment (`_cat/indices/<n>`, `_cluster/health/<n>`, `_alias/<n>`, ISM's `add/<n>` and the rest) are placed as a first segment is, and `_reindex` asks both its indices. Next: scroll and point-in-time ids that carry their cluster, and documents a query refers to.
+   - **3b, patterns** (dropped): this server refuses wildcard and `_all` index expressions in an index path outright ("use an alias"). Root listings that take patterns (`_cat/indices/a*`, `_resolve/index/*`) stay here and list this cluster's names only (see Risks).
+   - **3c, other routes** (AC-15, this part): index names past a root route's first segment (`_cat/indices/<n>`, `_cluster/health/<n>`, `_alias/<n>`, ISM's `add/<n>` and the rest) are placed as a first segment is, and `_reindex` asks both its indices. Next: scroll and point-in-time ids that carry their cluster, documents a query refers to, and bodies naming indices (`POST /_aliases` actions, snapshot restore).
 4. **Slot moves** (later). These run on the release copy machinery. A health scan of the catalog runs when a map loses slots, and the epoch and digest are exposed.
 
 Not changed: with `serverless.clusters.slots` unset (the default), nothing reads these settings, and a route node is today's node.
@@ -107,6 +107,10 @@ None. The map does nothing until slice 2 routes by it, and it does nothing while
 - An alias is placed by its own name, as a path is, not by the indices behind it: an alias of this cluster's that points at an index placed elsewhere still takes writes.
 - A `_mtermvectors` item naming an index other than its path's is placed, and read, by the name as sent: no namespace maps it.
 - An `_msearch` header naming an exclusion, date math or a remote name is placed by that text as if it were a name, until slice 3b places patterns.
+- A forwarded root route answers as the owner does: `_cluster/health/<n>` and `_cluster/state/.../<n>` carry the owner's cluster name, uuid and node counts.
+- ISM policies, index templates and other root-route objects are per cluster: `_plugins/_ism/add/<n>` reaches the owner, which resolves the policy in its own store. `_index_template/_simulate_index/<n>` stays here and answers from this cluster's templates.
+- A list on a root route naming two clusters' names (`_cat/indices/a,b`) is refused 400; before, it listed this cluster's.
+- Root listings taking patterns (`_cat/indices/a*`, `_list/shards/a*`, `_resolve/index/*`) stay here and list only this cluster's names.
 - `POST /_aliases` adding an index to an existing alias asks no placement, so an alias may come to name indices of two clusters; reads through it here see only this cluster's.
 - A divert's refusals are answered before the guard: an unauthenticated client learns that two names belong to two clusters, or that a slot moved, but no cluster id or origin.
 - If an origin names the shared endpoint instead of one cluster's route nodes, a forward may land on any cluster and be answered moved at random. Origins name one cluster each.
