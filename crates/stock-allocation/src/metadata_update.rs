@@ -113,7 +113,8 @@ pub fn remove_stale_ids(
     Ok(put_all(metadata, updated))
 }
 
-fn in_sync(index: &IndexMetadata, shard: i32) -> Vec<String> {
+/// The in-sync allocation ids of `shard`.
+pub(crate) fn in_sync(index: &IndexMetadata, shard: i32) -> Vec<String> {
     index
         .in_sync_allocation_ids
         .get(&shard)

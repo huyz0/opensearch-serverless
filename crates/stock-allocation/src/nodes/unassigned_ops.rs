@@ -36,6 +36,11 @@ impl RoutingNodes {
         self.unassigned.push(copy);
     }
 
+    /// `UnassignedIterator.remove`: the copy at `at` leaves the list.
+    pub(crate) fn take_unassigned(&mut self, at: usize) -> Copy {
+        self.unassigned.remove(at)
+    }
+
     /// `ignoreShard`: the copy waits for a later round. A primary records
     /// `status` as its last allocation status.
     pub(crate) fn ignore_shard(&mut self, copy: Copy, status: u8, changes: &mut Changes) {

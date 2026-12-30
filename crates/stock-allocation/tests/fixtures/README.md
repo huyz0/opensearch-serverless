@@ -31,3 +31,14 @@ java -ea -cp "$CP:out" org.opensearch.cluster.routing.BalancerRecordings crates/
 ```
 
 `crates/stock-allocation/tests/it/balancer.rs` checks every round.
+
+## Gateway recordings
+
+`gateway.txt` holds scenarios of 3.10.0's `ShardsBatchGatewayAllocator` in batch mode beside the stock deciders and `BalancedShardsAllocator`, one allocator living through each scenario. Each step is a block in the balancer's format, named `scenario/step`, with ops `reroute`, `started` and `answer`, and three more kinds of line: `batch` (each batch id Java drew during the step, in the order drawn, kept or not), `fetch` (each transport `list` call: kind, batch, the call's number in the scenario, the nodes asked, then each shard as `index/uuid/id=data-path`) and `reroutes` (how many reroutes the step asked for). An `answer` step has no states: its `arg call N` names the call answered, then one `arg node HEX` per answering node (its `NodeGatewayStartedShardsBatch` at wire 3.10.0) or `arg failed NODE RETRYABLE(0|1)`. `GatewayRecordings.java` makes it: the transport actions are subclasses created without their constructors whose `list` records the call, and an answer step hands the recorded listener canned answers (a timeout for a retryable failure). Batch ids are time-based, so their order of drawing comes from the sequence number inside them.
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-allocation/tests/fixtures/{RandomizedContext,AllocationRecordings,DeciderRecordings,BalancerRecordings,GatewayRecordings}.java
+java -ea -cp "$CP:out" org.opensearch.cluster.routing.GatewayRecordings crates/stock-allocation/tests/fixtures
+```
+
+`crates/stock-allocation/tests/it/gateway_recorded.rs` replays every scenario through one `GatewayCache`, with Java's batch ids.

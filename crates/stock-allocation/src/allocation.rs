@@ -44,6 +44,7 @@ pub struct RoutingAllocation<'a> {
     debug: DebugMode,
     ignore_disable: bool,
     ignored: HashMap<ShardId, HashSet<String>>,
+    pending_fetch: bool,
     awareness: RefCell<HashMap<(String, bool), HashSet<String>>>,
 }
 
@@ -84,6 +85,7 @@ impl<'a> RoutingAllocation<'a> {
             debug: DebugMode::Off,
             ignore_disable: false,
             ignored: HashMap::new(),
+            pending_fetch: false,
             awareness: RefCell::new(HashMap::new()),
         }
     }
@@ -160,6 +162,24 @@ impl<'a> RoutingAllocation<'a> {
     /// `ignoreDisable()`.
     pub fn ignore_disable(&self) -> bool {
         self.ignore_disable
+    }
+
+    /// The nodes the round keeps `shard` off (`getIgnoreNodes`).
+    pub(crate) fn ignored_nodes(&self, shard: &ShardId) -> Vec<String> {
+        self.ignored
+            .get(shard)
+            .map(|n| n.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// `setHasPendingAsyncFetch`: a copy waits for data nodes' answers.
+    pub(crate) fn set_pending_fetch(&mut self) {
+        self.pending_fetch = true;
+    }
+
+    /// `hasPendingAsyncFetch`: rebalancing waits for the answers too.
+    pub(crate) fn pending_fetch(&self) -> bool {
+        self.pending_fetch
     }
 
     /// `shouldIgnoreShardForNode`.

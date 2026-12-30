@@ -11,7 +11,6 @@
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::metadata::index::IndexMetadata;
-use oss_stock_cluster_state::routing::recovery::RecoverySource;
 
 use crate::allocation::{RoutingAllocation, is_search_node};
 use crate::balancer::{self, Tools, java_cmp, priorities, priority_cmp};
@@ -19,26 +18,18 @@ use crate::changes::Changes;
 use crate::deciders::Deciders;
 use crate::decision::Kind;
 use crate::error::AllocationError;
+use crate::gateway;
 use crate::metadata_update::NUMBER_OF_REPLICAS;
 use crate::nodes::RoutingNodes;
-use crate::service::{AllocationService, Host, Outcome, build_result, guard, unchanged};
-use crate::unassigned::reason;
+use crate::service::{AllocationService, Host, Outcome, build_result, finish, guard, unchanged};
 
 const AUTO_EXPAND: &str = "index.auto_expand_replicas";
 const AUTO_EXPAND_SEARCH: &str = "index.auto_expand_search_replicas";
 const NUMBER_OF_SEARCH_REPLICAS: &str = "index.number_of_search_replicas";
 
 impl AllocationService {
-    /// `reroute(state, reason)`: `None` as the next state when nothing
-    /// moved.
-    ///
-    /// # Errors
-    ///
-    /// A decider's error, a setting that does not parse, or
-    /// [`AllocationError::Unsupported`] for what is not ported yet (an
-    /// auto-expand change, a restore, a migration to a remote store,
-    /// remote-capable indices).
-    pub fn reroute(
+    /// The round of [`Self::reroute`].
+    fn reroute_once(
         &self,
         state: &ClusterState,
         host: &mut Host<'_>,
@@ -58,6 +49,24 @@ impl AllocationService {
         }
         let nodes = round.into_routing_nodes();
         build_result(state, &state.metadata, &nodes, &changes)
+    }
+
+    /// `reroute(state, reason)`: `None` as the next state when nothing
+    /// moved.
+    ///
+    /// # Errors
+    ///
+    /// A decider's error, a setting that does not parse, or
+    /// [`AllocationError::Unsupported`] for what is not ported yet (an
+    /// auto-expand change, a restore, a migration to a remote store,
+    /// remote-capable indices).
+    pub fn reroute(
+        &self,
+        state: &ClusterState,
+        host: &mut Host<'_>,
+    ) -> Result<Outcome, AllocationError> {
+        let outcome = self.reroute_once(state, host);
+        finish(outcome, host.gateway)
     }
 
     /// `reroute(allocation)`.
@@ -97,46 +106,18 @@ impl AllocationService {
             .routing_nodes_mut()
             .sort_unassigned_by(|a, b| priority_cmp(a, b, &keys));
         if self.allocators {
-            if !self.no_gateway {
-                refuse_gateway_copies(round.routing_nodes())?;
-            }
             let deciders = Deciders::stock();
             let mut tools = Tools {
                 changes,
                 ids: host.ids,
                 random: host.random,
             };
+            if !self.no_gateway {
+                gateway::allocate_existing(round, &deciders, &mut tools, host.gateway)?;
+            }
             balancer::allocate(round, &deciders, &mut tools)?;
         }
         Ok(())
-    }
-}
-
-/// The copies `PrimaryShardAllocator` and `ReplicaShardAllocator` would
-/// take (`isResponsibleFor`), refused while they are not ported.
-fn refuse_gateway_copies(nodes: &RoutingNodes) -> Result<(), AllocationError> {
-    let held = nodes.unassigned().iter().find(|copy| {
-        if copy.primary() {
-            matches!(
-                copy.routing.recovery_source,
-                Some(RecoverySource::ExistingStore { .. } | RecoverySource::Snapshot(_))
-            )
-        } else {
-            copy.unassigned_info()
-                .is_some_and(|info| info.reason != reason::INDEX_CREATED)
-        }
-    });
-    match held {
-        Some(copy) => Err(AllocationError::unsupported(
-            "gateway allocation",
-            format!(
-                "[{}][{}] {} needs the gateway allocators",
-                copy.shard.index.name,
-                copy.shard.id,
-                if copy.primary() { "primary" } else { "replica" }
-            ),
-        )),
-        None => Ok(()),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use oss_stock_allocation::{Clock, DelayClock, Host, Lcg, SequenceIds, ShardId};
+use oss_stock_allocation::{Clock, DelayClock, GatewayCache, Host, Lcg, SequenceIds, ShardId};
 use oss_stock_cluster_state::customs::registry;
 use oss_stock_cluster_state::routing::Index;
 use oss_stock_cluster_state::{ClusterState, CustomRegistry, WireCtx};
@@ -179,6 +179,10 @@ pub fn host<'h>(delays: &'h DelayClock, clock: &'h Clock) -> Host<'h> {
         clock,
         ids: Box::leak(Box::new(SequenceIds::new("rust-new-"))),
         random: Box::leak(Box::new(Lcg::new(DRAW_SEED))),
+        gateway: Box::leak(Box::new(GatewayCache::new(
+            64 << 20,
+            Box::new(SequenceIds::new("batch-")),
+        ))),
     }
 }
 
