@@ -193,4 +193,20 @@ fn a_continuation_is_served_by_the_cluster_its_tag_names() {
     );
     assert_eq!(items::continued_at("a", true, true, "b"), Continued::Gone);
     assert_eq!(items::continued_at("a", false, false, "z"), Continued::Gone);
+    // Over the live map: a tag while the map does not read answers 503.
+    let at_a = live("a");
+    assert_eq!(
+        items::continued_under(at_a.routing(), false, "b").unwrap(),
+        Continued::Elsewhere
+    );
+    assert_eq!(
+        items::continued_under(at_a.routing(), false, "z").unwrap(),
+        Continued::Gone
+    );
+    assert_eq!(
+        items::continued_under(None, true, "b").unwrap(),
+        Continued::Here
+    );
+    let e = items::continued_under(unread.routing(), false, "b").unwrap_err();
+    assert_eq!(e.status(), 503);
 }

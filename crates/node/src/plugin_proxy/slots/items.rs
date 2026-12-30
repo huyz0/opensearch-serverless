@@ -12,7 +12,7 @@ use oss_rest::{Continued, Exception, ItemPlace, Request, Response, RestError};
 use super::forward::Forward;
 use super::unread;
 use crate::plugin_proxy::relay::HOP_HEADER;
-use crate::settings::clusters_live::{LiveClusters, elsewhere, is_local};
+use crate::settings::clusters_live::{LiveClusters, Mapped, elsewhere, is_local};
 
 /// The slot map's placement of item names and of continuation ids.
 pub(super) struct SlotItems {
@@ -67,17 +67,7 @@ impl ItemPlace for SlotItems {
     /// view); a marked request is never sent on, so its tag must be this
     /// cluster's.
     fn continued(&self, req: &Request<'_>, tag: &str) -> Result<Continued, RestError> {
-        let mapped = match self.live.routing() {
-            None => return Ok(Continued::Here),
-            Some(Err(_)) => return Err(unread()),
-            Some(Ok(mapped)) => mapped,
-        };
-        Ok(continued_at(
-            mapped.this(),
-            mapped.origin(tag).is_some(),
-            req.header(HOP_HEADER).is_some(),
-            tag,
-        ))
+        continued_under(self.live.routing(), req.header(HOP_HEADER).is_some(), tag)
     }
 
     fn send_on(
@@ -88,6 +78,29 @@ impl ItemPlace for SlotItems {
         body: Vec<u8>,
     ) -> Result<(), RestError> {
         self.forward.send_read(tag, req, resp, body)
+    }
+}
+
+/// Where a continuation tagged `tag`, on a request `marked` as sent by
+/// another cluster, is served under `routing` (`None` without a map).
+///
+/// # Errors
+///
+/// The map does not read: `503`.
+pub(super) fn continued_under(
+    routing: Option<Result<Arc<Mapped>, String>>,
+    marked: bool,
+    tag: &str,
+) -> Result<Continued, RestError> {
+    match routing {
+        None => Ok(Continued::Here),
+        Some(Err(_)) => Err(unread()),
+        Some(Ok(mapped)) => Ok(continued_at(
+            mapped.this(),
+            mapped.origin(tag).is_some(),
+            marked,
+            tag,
+        )),
     }
 }
 

@@ -9,6 +9,18 @@ use oss_testkit::TempDir;
 use crate::serverless_clusters_forward::{boot, map, send};
 use crate::support;
 
+/// The store requests a node has made, of every kind, from its metrics.
+fn store_requests(node: &oss_node::boot::Node) -> f64 {
+    let reply = support::request(node.addr(), "GET", "/_prometheus/metrics", None);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    reply
+        .text()
+        .lines()
+        .filter(|l| l.starts_with("oss_s3_requests_total{"))
+        .filter_map(|l| l.rsplit(' ').next()?.trim().parse::<f64>().ok())
+        .sum()
+}
+
 fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
@@ -52,6 +64,16 @@ fn a_continuation_is_served_by_the_cluster_that_holds_its_view() {
     // And through b itself.
     let (status, text) = send(&b, "POST", "/_search", Some(&body));
     assert_eq!(status, 200, "{text}");
+    // A terms lookup is read by the owner, never by the sender.
+    let lookup = format!(
+        r#"{{"pit":{{"id":"{pit}"}},"query":{{"terms":{{"n":{{"index":"globex_x","id":"2","path":"n"}}}}}}}}"#
+    );
+    let (status, text) = send(&a, "POST", "/_search", Some(&lookup));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(
+        json(&text)["hits"]["hits"].as_array().map(Vec::len),
+        Some(1)
+    );
 
     // A tag naming no cluster finds no view; nor does one a cluster was
     // sent by another (a hop is never sent on).
@@ -92,22 +114,41 @@ fn a_continuation_is_served_by_the_cluster_that_holds_its_view() {
         Some(1),
         "{text}"
     );
+    // Sending a continuation on makes no store request on the sender. Each
+    // window is retried: a node's own polls may land in one, never in all.
+    let quiet = (0..3).any(|_| {
+        let before = store_requests(&a);
+        for (path, body) in [
+            ("/_search", body.as_str()),
+            ("/_search", lookup.as_str()),
+            ("/_search", stray.as_str()),
+            ("/_search/scroll", next.as_str()),
+        ] {
+            let (status, _) = send(&a, "POST", path, Some(body));
+            assert!(status == 200 || status == 404, "{status}");
+        }
+        store_requests(&a) - before == 0.0
+    });
+    assert!(quiet, "the sender read the store");
+    // The meter counts: the owner read its store for the same searches.
+    assert!(store_requests(&b) > 0.0);
+
     // Cleared through a, in b.
     let clear = format!(r#"{{"scroll_id":"{scroll}"}}"#);
     let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&clear));
     assert_eq!(status, 200, "{text}");
     assert!(text.contains(r#""num_freed":1"#), "{text}");
 
-    // Released through a, by its path and by a body.
-    let (status, text) = send(&a, "DELETE", &format!("/_search/point_in_time/{pit}"), None);
-    assert_eq!(status, 200, "{text}");
-    assert!(text.contains(r#""successful":true"#), "{text}");
+    // Released through a by a body, and then not found by its path.
     let (status, text) = send(
         &a,
         "DELETE",
         "/_search/point_in_time",
         Some(&format!(r#"{{"pit_id":["{pit}"]}}"#)),
     );
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""successful":true"#), "{text}");
+    let (status, text) = send(&a, "DELETE", &format!("/_search/point_in_time/{pit}"), None);
     assert_eq!(status, 404, "{text}");
     let (status, text) = send(&b, "POST", "/_search", Some(&body));
     assert_eq!(status, 404, "{text}");
@@ -168,6 +209,40 @@ fn without_a_map_ids_carry_no_tag() {
     );
     assert_eq!(status, 200, "{text}");
     assert_eq!(json(&text)["pit_id"], format!("{pit}.b").as_str());
+
+    // A view of several shards echoes a tag the client chose, escaped.
+    let (status, text) = send(
+        &node,
+        "PUT",
+        "/wide",
+        Some(r#"{"settings":{"number_of_shards":2}}"#),
+    );
+    assert_eq!(status, 200, "{text}");
+    for n in 1..=4 {
+        let (status, text) = send(
+            &node,
+            "PUT",
+            &format!("/wide/_doc/{n}?refresh=true"),
+            Some(r#"{"n":1}"#),
+        );
+        assert!(status == 200 || status == 201, "{status} {text}");
+    }
+    let (status, text) = send(
+        &node,
+        "POST",
+        "/wide/_search/point_in_time?keep_alive=1m",
+        None,
+    );
+    assert_eq!(status, 200, "{text}");
+    let wide = json(&text)["pit_id"].as_str().expect("id").to_owned();
+    let (status, text) = send(
+        &node,
+        "POST",
+        "/_search",
+        Some(&format!(r#"{{"pit":{{"id":"{wide}.x\"y"}}}}"#)),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["pit_id"], format!("{wide}.x\"y").as_str());
 }
 
 // AC-16

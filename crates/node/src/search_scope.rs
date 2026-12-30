@@ -363,12 +363,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
     pub(super) fn read_pit_source(
         &self,
         req: &mut Request<'_>,
-        kept: Option<&mut Vec<u8>>,
+        recorded: Option<oss_reader::dsl::Recorder>,
     ) -> Result<(oss_reader::dsl::SearchSource, Option<ReadView>), Answer> {
         super::uri_query::read_search_source_deciding(
             req,
             self.lookup_docs(),
-            kept,
+            recorded,
             |req, probe| {
                 let items = self
                     .item_scope(req)
@@ -381,11 +381,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         "no permissions for [indices:data/read/search] on a search that names no index or point in time",
                     )));
                 };
-                // A view another cluster holds is not read here: the search is
-                // placed by its tag once its body is read.
+                // A view another cluster holds is never read, nor its caller
+                // let through unscoped: the search was placed before its body
+                // was parsed, and a map that changed since is retried.
                 let (own, tag) = oss_format::split_view_tag(&pit.id);
                 if req.continued(tag).map_err(Answer::Rest)? != oss_rest::Continued::Here {
-                    return Ok(None);
+                    return Err(Answer::Rest(super::frozen::placed_since()));
                 }
                 let held = self.read_view(req, own, None, false)?;
                 items

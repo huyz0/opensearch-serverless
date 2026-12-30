@@ -53,6 +53,16 @@ impl Forward {
         resp: &mut Response<'_>,
         body: Vec<u8>,
     ) -> Result<(), RestError> {
+        // A request another cluster sent here is never sent on.
+        if req.header(super::HOP_HEADER).is_some() {
+            return Err(RestError::exception(
+                400,
+                Exception::new(
+                    "illegal_argument_exception",
+                    "a request sent here by another serverless cluster is not sent on",
+                ),
+            ));
+        }
         let mapped = self.mapped()?;
         if to == mapped.this() {
             return Err(retry(

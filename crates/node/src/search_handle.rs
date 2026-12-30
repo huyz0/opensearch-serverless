@@ -69,17 +69,24 @@ impl<S: BlobStore + 'static> SearchService<S> {
     ) -> Result<(), RestError> {
         let started = Instant::now();
         // A search naming no index may name a view another serverless
-        // cluster holds: its body is kept to send there as it came.
-        let mut raw = Vec::new();
-        let keep = req.path_param("index").is_none() && req.continuation_tag().is_some();
-        let kept = keep.then_some(&mut raw);
+        // cluster holds: placed before anything is read, and sent there.
+        let recorded = if req.path_param("index").is_none() && req.continuation_tag().is_some() {
+            match self.place_view_search(req, resp) {
+                Ok(Some(rec)) => Some(rec),
+                Ok(None) => return Ok(()),
+                Err(Answer::Rest(e)) => return Err(e),
+                Err(Answer::Search(e)) => return send(resp, &e),
+            }
+        } else {
+            None
+        };
         let read = if req.path_param("index").is_none() && self.scope.get().is_some() {
             // A search of a point in time names no index: the view's index is
             // the one the caller is held to.
-            self.read_pit_source(req, kept)
+            self.read_pit_source(req, recorded)
         } else {
             self.security_view(req).and_then(|view| {
-                uri_query::read_search_source(req, view.as_ref(), self.lookup_docs(), kept)
+                uri_query::read_search_source(req, view.as_ref(), self.lookup_docs(), recorded)
                     .map(|source| (source, view))
             })
         };
@@ -88,32 +95,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        if let Some(pit) = source.pit.as_ref() {
-            let (_, tag) = oss_format::split_view_tag(&pit.id);
-            match req.continued(tag)? {
-                oss_rest::Continued::Here => {}
-                oss_rest::Continued::Gone => {
-                    return match super::frozen::missing(&pit.id) {
-                        Answer::Search(e) => send(resp, &e),
-                        Answer::Rest(e) => Err(e),
-                    };
-                }
-                // The map was set while the body was read: nothing was kept.
-                oss_rest::Continued::Elsewhere if !keep => {
-                    return Err(RestError::exception(
-                        503,
-                        oss_rest::Exception::new(
-                            "serverless_slot_unavailable_exception",
-                            "the slot map changed while the search was read; retry",
-                        ),
-                    ));
-                }
-                oss_rest::Continued::Elsewhere => {
-                    return req.send_on(resp, tag.unwrap_or_default(), raw);
-                }
-            }
-        }
-        drop(raw);
         if let (Some(ms), Some(control)) = (source.timeout_millis, super::stop::current()) {
             control.set_timeout(ms);
         }

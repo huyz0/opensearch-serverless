@@ -99,7 +99,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         // The store knows the id without the tag naming its cluster; the
         // search was placed by the tag before its body was read.
-        let (own, _) = split_view_tag(&pit.id);
+        let (own, tag) = split_view_tag(&pit.id);
+        if req.continued(tag).map_err(Answer::Rest)? != oss_rest::Continued::Here {
+            return Err(Answer::Rest(placed_since()));
+        }
         if !looks_like_an_id(own) {
             return Err(missing(&pit.id));
         }
@@ -271,6 +274,18 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
 /// `SearchContextMissingException`: the view does not exist, was released
 /// or expired.
+/// What a search answers when the view it names was placed elsewhere since
+/// the search was placed: nothing was read, so it is retried.
+pub(super) fn placed_since() -> RestError {
+    RestError::exception(
+        503,
+        oss_rest::Exception::new(
+            "serverless_slot_unavailable_exception",
+            "the slot map changed while the search was read; retry",
+        ),
+    )
+}
+
 pub(super) fn missing(id: &str) -> Answer {
     // ALLOC: error path; one box and one message.
     Answer::Search(Box::new(SearchError::request(

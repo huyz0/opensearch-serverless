@@ -43,6 +43,15 @@ fn failed(e: &MetaError) -> RestError {
     refuse(500, "point_in_time_failure", e.to_string())
 }
 
+/// Whether each of `ids` names a view this cluster holds, asked for every id
+/// before any is released.
+fn placed_here(req: &Request<'_>, ids: &[String]) -> Result<Vec<bool>, RestError> {
+    ids.iter()
+        // ALLOC: one flag an id, at most MAX_IDS or the views live here.
+        .map(|id| Ok(req.continued(split_view_tag(id).1)? == Continued::Here))
+        .collect()
+}
+
 /// Serves the point-in-time routes over the stores.
 pub struct PitService {
     pits: PointInTimeStore,
@@ -173,8 +182,11 @@ impl PitService {
         };
         if let Some(tag) = crate::route_util::continuation::one_elsewhere(req, &ids)? {
             let body = if in_body {
-                params::ids_body(&ids)
+                params::ids_body(req.body(), &ids)?
             } else {
+                // A body beside a path id is read and dropped: the id is
+                // sent alone.
+                while req.body().next_chunk()?.is_some() {}
                 Vec::new()
             };
             return req.send_on(resp, &tag, body);
@@ -208,8 +220,11 @@ impl PitService {
         } else {
             ids
         };
+        // Every id is placed before any is released, so a map that stops
+        // reading part way releases nothing.
+        let here = placed_here(req, &targets)?;
         let mut released: Vec<(String, bool)> = Vec::with_capacity(targets.len().min(MAX_IDS));
-        for id in targets {
+        for (id, here) in targets.into_iter().zip(here) {
             // One entry an id, as the Java's map has: a repeat is not
             // released twice.
             if released.iter().any(|(seen, _)| *seen == id) {
@@ -217,8 +232,8 @@ impl PitService {
             }
             // An id that is no id was never a view, so it is not found, not
             // a failure of the store; nor is one another cluster holds.
-            let (own, tag) = split_view_tag(&id);
-            let existed = req.continued(tag)? == Continued::Here
+            let (own, _) = split_view_tag(&id);
+            let existed = here
                 && looks_like_an_id(own)
                 && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?;
             if existed && let Some(hook) = self.on_release.get() {
@@ -305,9 +320,10 @@ impl crate::search::ScrollViews for PitService {
     fn release(&self, req: &mut Request<'_>, ids: &[String]) -> Result<usize, RestError> {
         let mut buf = self.buffer(req)?;
         let mut freed: usize = 0;
-        for id in ids {
-            let (own, tag) = split_view_tag(id);
-            if req.continued(tag)? == Continued::Here
+        let here = placed_here(req, ids)?;
+        for (id, here) in ids.iter().zip(here) {
+            let (own, _) = split_view_tag(id);
+            if here
                 && looks_like_an_id(own)
                 && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?
             {

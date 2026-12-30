@@ -13,6 +13,10 @@ use oss_rest::{Body, Request, RestError};
 use super::scope::ReadView;
 use super::{Answer, bad_request};
 
+/// The longest body kept to send on to another serverless cluster: the
+/// recording's own bound.
+const MAX_KEPT_BYTES: usize = MAX_RECORDED_BYTES;
+
 /// The body streamed through the recorder, its growth reserved first.
 pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
     record_body_kept(req, None)
@@ -57,8 +61,13 @@ pub(super) fn record_body_kept(
         tokenizer.feed(read, &mut rec).map_err(bad_request)?;
         let n = read.len();
         if let Some(kept) = kept.as_deref_mut() {
-            // ALLOC: a copy of the body, bounded as the recording is,
-            // reserved above.
+            if copied.saturating_add(n) > MAX_KEPT_BYTES {
+                return Err(Answer::Rest(RestError::too_large()));
+            }
+            // ALLOC: a copy of the body, at most MAX_KEPT_BYTES, its exact
+            // growth reserved above.
+            kept.try_reserve_exact(n)
+                .map_err(|_| Answer::Rest(RestError::too_large()))?;
             kept.extend_from_slice(read);
             body.release(chunk.saturating_sub(n));
             copied = copied.saturating_add(n);
@@ -282,5 +291,37 @@ impl ParseHost for SearchHost<'_, '_> {
     fn refuse(&mut self, status: u16, failure: Failure) -> DslError {
         self.status = Some(status);
         DslError::Failure(failure)
+    }
+}
+
+impl<S: BlobStore + 'static> super::SearchService<S> {
+    /// Places a search that names no index by the view its body names,
+    /// before any document or view is read: the body is recorded with a copy
+    /// and parsed for its syntax alone. A view another serverless cluster
+    /// holds is searched there, the body sent as it came, and `None` is
+    /// returned; one served here gives back the recording.
+    pub(super) fn place_view_search(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut oss_rest::Response<'_>,
+    ) -> Result<Option<Recorder>, Answer> {
+        use crate::route_util::continuation::{Placed, place_or_send};
+        // ALLOC: the body's copy, grown and reserved as it is read.
+        let mut raw = Vec::new();
+        let rec = record_body_kept(req, Some(&mut raw))?;
+        let copied = raw.len();
+        let probe = parse_recorded_source(req, &rec, None, Docs::SyntaxOnly)?;
+        let placed = match probe.pit.as_ref() {
+            Some(pit) => place_or_send(req, resp, &pit.id, raw).map_err(Answer::Rest)?,
+            None => Placed::Here(""),
+        };
+        req.body().release(copied);
+        match placed {
+            Placed::Here(_) => Ok(Some(rec)),
+            Placed::Sent => Ok(None),
+            Placed::Missing => Err(super::frozen::missing(
+                probe.pit.as_ref().map_or("", |pit| pit.id.as_str()),
+            )),
+        }
     }
 }
