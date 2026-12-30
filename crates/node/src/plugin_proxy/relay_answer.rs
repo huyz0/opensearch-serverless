@@ -170,7 +170,15 @@ pub(crate) fn ask_marked(
     (method, path, body): (&str, &str, &[u8]),
     marker: &str,
 ) -> Result<http::Response<ureq::Body>, super::Failed> {
-    let request = super::head(base, req, Some(""))?
+    let mut head = super::head(base, req, Some(""))?;
+    // The body is this node's JSON, whatever the client's was.
+    if let Some(headers) = head.headers_mut() {
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json"),
+        );
+    }
+    let request = head
         .method(method)
         .uri(super::target(base, path, "")?)
         .header(super::HOP_HEADER, marker)
@@ -179,4 +187,78 @@ pub(crate) fn ask_marked(
         .body(body)
         .map_err(|e| super::Failed::Other(e.to_string()))?;
     agent.run(request).map_err(|e| super::classify(&e))
+}
+
+/// Reads an answer whole when it is at most `most` bytes: its bytes, and
+/// whether that is all of it (else `most` and one byte more). The buffer
+/// doubles as bytes arrive, never past `most` and one byte more; while it
+/// grows the old half is held beside it, so the caller reserves half as
+/// much again.
+///
+/// # Errors
+///
+/// The answer failing mid-body.
+#[allow(
+    dead_code,
+    reason = "its one caller, the slot forward, is built only with every role"
+)]
+pub(crate) fn read_capped(
+    answer: http::Response<ureq::Body>,
+    most: usize,
+) -> Result<(Vec<u8>, bool), RestError> {
+    const STEP: usize = 16 << 10;
+    let limit = most.saturating_add(1);
+    let mut rest = answer.into_body().into_reader();
+    let mut chunk = [0u8; STEP];
+    // ALLOC: doubles to at most `limit`, reserved by the caller.
+    let mut read: Vec<u8> = Vec::new();
+    while read.len() < limit {
+        let n = rest.read(&mut chunk).map_err(RestError::from)?;
+        if n == 0 {
+            break;
+        }
+        let take = n.min(limit.saturating_sub(read.len()));
+        let need = read.len().saturating_add(take);
+        if need > read.capacity() {
+            let want = read
+                .capacity()
+                .saturating_mul(2)
+                .max(need)
+                .max(STEP)
+                .min(limit);
+            read.reserve_exact(want.saturating_sub(read.len()));
+        }
+        read.extend_from_slice(&chunk[..take]);
+    }
+    let whole = read.len() <= most;
+    Ok((read, whole))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_capped;
+
+    fn answer(len: usize) -> http::Response<ureq::Body> {
+        http::Response::new(ureq::Body::builder().data(vec![7u8; len]))
+    }
+
+    #[test]
+    fn an_answer_is_read_whole_up_to_its_bound_and_never_held_past_it() {
+        let most = 100_000;
+        for len in [0, 1, 20_000, most] {
+            let (read, whole) = read_capped(answer(len), most).unwrap();
+            assert!(whole, "{len}");
+            assert_eq!(read.len(), len);
+            assert!(read.capacity() <= most + 1, "{len}: {}", read.capacity());
+        }
+        for len in [most + 1, 3 * most] {
+            let (read, whole) = read_capped(answer(len), most).unwrap();
+            assert!(!whole, "{len}");
+            assert_eq!(read.len(), most + 1);
+            assert!(read.capacity() <= most + 1, "{len}: {}", read.capacity());
+        }
+        // A small answer holds a small buffer, not the bound.
+        let (read, _) = read_capped(answer(10), most).unwrap();
+        assert!(read.capacity() <= 16 << 10, "{}", read.capacity());
+    }
 }

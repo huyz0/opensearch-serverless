@@ -144,10 +144,15 @@ impl<'a> Request<'a> {
 
     /// The other serverless clusters a listing of every continuation asks
     /// ([`crate::ItemPlace::others`]).
-    pub fn other_clusters(&self) -> Vec<String> {
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::ItemPlace::others`].
+    pub fn other_clusters(&self) -> Result<Vec<String>, crate::error::RestError> {
         self.item_place
             .as_ref()
-            .map_or_else(Vec::new, |p| p.others(self))
+            // ALLOC: empty without a placement; no allocation.
+            .map_or_else(|| Ok(Vec::new()), |p| p.others(self))
     }
 
     /// Asks the serverless cluster `tag` names a question on this request's

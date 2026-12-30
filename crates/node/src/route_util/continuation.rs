@@ -11,7 +11,6 @@ use oss_rest::{Body, Continued, Request, RestError};
 /// # Errors
 ///
 /// As [`Request::continued`].
-#[cfg(feature = "writer")]
 pub(crate) fn one_elsewhere<S: AsRef<str>>(
     req: &Request<'_>,
     ids: &[S],
@@ -105,6 +104,27 @@ pub(crate) fn ids_body<S: AsRef<str>>(
     Ok(body)
 }
 
+/// Clears the scrolls `ids` name, each with its view in `views`: other
+/// clusters' there, one question a cluster, then this cluster's views by
+/// `release`. How many were freed, and whether every cluster asked
+/// answered.
+///
+/// # Errors
+///
+/// As [`freed_elsewhere`] and `release`.
+#[cfg(feature = "reader")]
+pub(crate) fn cleared(
+    req: &mut Request<'_>,
+    (ids, mut views): (&[String], Vec<String>),
+    release: impl FnOnce(&mut Request<'_>, &[String]) -> Result<usize, RestError>,
+) -> Result<(usize, bool), RestError> {
+    let (there, asked) = freed_elsewhere(req, ids, &views)?;
+    views.sort_unstable();
+    views.dedup();
+    let here = release(req, &views)?;
+    Ok((here.saturating_add(there), asked))
+}
+
 /// Clears each scroll of `ids` whose view (`views`, one for each) another
 /// serverless cluster holds there, one question a cluster: how many were
 /// freed, and whether every cluster asked answered.
@@ -113,7 +133,7 @@ pub(crate) fn ids_body<S: AsRef<str>>(
 ///
 /// As [`Request::continued`], and the reservation of a question's body.
 #[cfg(feature = "reader")]
-pub(crate) fn freed_elsewhere(
+fn freed_elsewhere(
     req: &mut Request<'_>,
     ids: &[String],
     views: &[String],
@@ -136,10 +156,26 @@ pub(crate) fn freed_elsewhere(
     let (mut freed, mut answered) = (0usize, true);
     for (tag, named) in groups {
         let body = ids_body(req.body(), "scroll_id", &named)?;
-        match req.ask_cluster(&tag, (oss_rest::Method::Delete, "/_search/scroll", &body)) {
-            Ok((200 | 404, read)) => freed = freed.saturating_add(num_freed(&read)),
-            _ => answered = false,
-        }
+        let read = match req.ask_cluster(&tag, (oss_rest::Method::Delete, "/_search/scroll", &body))
+        {
+            Ok((200 | 404, read)) => {
+                freed = freed.saturating_add(num_freed(&read));
+                read.len()
+            }
+            Ok((_, read)) => {
+                answered = false;
+                read.len()
+            }
+            // A cluster that could not be asked; a refusal made here is
+            // passed on.
+            Err(e) if e.status() == 502 => {
+                answered = false;
+                0
+            }
+            Err(e) => return Err(e),
+        };
+        // Only the count is kept: the answer's reservation is given back.
+        req.body().release(read);
     }
     Ok((freed, answered))
 }
@@ -147,16 +183,8 @@ pub(crate) fn freed_elsewhere(
 /// The `num_freed` of a clear's answer, none when it does not read.
 #[cfg(feature = "reader")]
 fn num_freed(read: &[u8]) -> usize {
-    let text = std::str::from_utf8(read).unwrap_or("");
-    text.split_once("\"num_freed\":")
-        .map(|(_, rest)| {
-            rest.trim_start()
-                .bytes()
-                .take_while(u8::is_ascii_digit)
-                .fold(0usize, |n, d| {
-                    n.saturating_mul(10)
-                        .saturating_add(usize::from(d.saturating_sub(b'0')))
-                })
-        })
-        .unwrap_or(0)
+    serde_json::from_slice::<serde_json::Value>(read)
+        .ok()
+        .and_then(|answer| answer["num_freed"].as_u64())
+        .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
 }

@@ -73,9 +73,13 @@ pub trait ItemPlace: Send + Sync + std::fmt::Debug {
     /// The other serverless clusters a request listing every continuation
     /// (`_all`) asks too; none for a request another cluster sent here, or
     /// without a map.
-    fn others(&self, _req: &Request<'_>) -> Vec<String> {
+    ///
+    /// # Errors
+    ///
+    /// The map does not read, so who to ask is not known.
+    fn others(&self, _req: &Request<'_>) -> Result<Vec<String>, RestError> {
         // ALLOC: empty; no allocation.
-        Vec::new()
+        Ok(Vec::new())
     }
 
     /// Asks the serverless cluster `tag` names `method path` with `body`, on

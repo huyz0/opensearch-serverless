@@ -70,7 +70,7 @@ impl ItemPlace for SlotItems {
         continued_under(self.live.routing(), req.header(HOP_HEADER).is_some(), tag)
     }
 
-    fn others(&self, req: &Request<'_>) -> Vec<String> {
+    fn others(&self, req: &Request<'_>) -> Result<Vec<String>, RestError> {
         others_under(self.live.routing(), req.header(HOP_HEADER).is_some())
     }
 
@@ -95,16 +95,22 @@ impl ItemPlace for SlotItems {
 }
 
 /// The other clusters with an origin, over `routing`, the map as read: none
-/// for a request `marked` as a hop, which asks no other, or without a map
-/// that reads.
+/// for a request `marked` as a hop, which asks no other, or without a map.
+///
+/// # Errors
+///
+/// The map does not read, on a request not marked: `503`, rather than a
+/// listing that leaves other clusters out.
 pub(super) fn others_under(
     routing: Option<Result<Arc<Mapped>, String>>,
     marked: bool,
-) -> Vec<String> {
+) -> Result<Vec<String>, RestError> {
     match routing {
+        _ if marked => Ok(Vec::new()),
         // ALLOC: one id a cluster, at most MAX_CLUSTERS.
-        Some(Ok(mapped)) if !marked => mapped.others().map(str::to_owned).collect(),
-        _ => Vec::new(),
+        Some(Ok(mapped)) => Ok(mapped.others().map(str::to_owned).collect()),
+        Some(Err(_)) => Err(unread()),
+        None => Ok(Vec::new()),
     }
 }
 

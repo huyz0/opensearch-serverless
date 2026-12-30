@@ -8,6 +8,26 @@ use oss_testkit::TempDir;
 
 use crate::serverless_clusters_forward::{boot, map, send};
 
+/// The store requests a node has made, of every kind, from its metrics.
+fn store_requests(node: &oss_node::boot::Node) -> f64 {
+    let reply = crate::support::request(node.addr(), "GET", "/_prometheus/metrics", None);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    reply
+        .text()
+        .lines()
+        .filter(|l| l.starts_with("oss_s3_requests_total{"))
+        .filter_map(|l| l.rsplit(' ').next()?.trim().parse::<f64>().ok())
+        .sum()
+}
+
+/// A tenant whose slot is at or past `from`.
+fn tenant_at(from: u16) -> String {
+    (0..10_000)
+        .map(|i| format!("t{i}"))
+        .find(|t| oss_format::slot_of(t) >= from)
+        .expect("a tenant")
+}
+
 fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
@@ -77,7 +97,8 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
         map(node, this, &origins, slots);
     }
     let docs = "{\"index\":{\"_id\":\"1\"}}\n{\"n\":1}\n{\"index\":{\"_id\":\"2\"}}\n{\"n\":2}\n";
-    for index in ["tenant-42_x", "globex_x"] {
+    let of_c_index = format!("{}_x", tenant_at(16000));
+    for index in ["tenant-42_x", "globex_x", of_c_index.as_str()] {
         let path = format!("/{index}/_bulk?refresh=true");
         let (status, text) = send(&a, "POST", &path, Some(docs));
         assert_eq!(status, 200, "{text}");
@@ -85,6 +106,9 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
 
     // A listing through any cluster names every cluster's views.
     let (pa, pb) = (take(&a, "tenant-42_x"), take(&a, "globex_x"));
+    let pc = take(&a, &of_c_index);
+    let (status, text) = send(&a, "DELETE", &format!("/_search/point_in_time/{pc}"), None);
+    assert_eq!(status, 200, "{text}");
     assert!(pa.ends_with(".a") && pb.ends_with(".b"), "{pa} {pb}");
     let mut both = vec![pa.clone(), pb.clone()];
     both.sort();
@@ -97,8 +121,19 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
     let (own_b, _) = oss_format::split_view_tag(&pb);
     let stray = format!("{own_b}.z");
     let body = serde_json::json!({ "pit_id": [pa, pb, stray, pb] }).to_string();
+    // The sender reads no store for ids it does not hold. Each window is
+    // retried: a node's own polls may land in one, never in all.
+    let before = store_requests(&c);
     let (status, text) = send(&c, "DELETE", "/_search/point_in_time", Some(&body));
     assert_eq!(status, 200, "{text}");
+    let quiet = store_requests(&c) - before == 0.0
+        || (0..2).any(|_| {
+            let before = store_requests(&c);
+            let (status, _) = send(&c, "DELETE", "/_search/point_in_time", Some(&body));
+            assert_eq!(status, 404);
+            store_requests(&c) - before == 0.0
+        });
+    assert!(quiet, "the sender read the store");
     let mut want = vec![(pa.clone(), true), (pb.clone(), true), (stray, false)];
     want.sort();
     assert_eq!(released(&text), want, "{text}");
@@ -123,11 +158,22 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
     let (status, text) = send(&c, "DELETE", "/_search/scroll", Some(&body));
     assert_eq!(status, 404, "{text}");
     assert_eq!(json(&text)["num_freed"], 0, "{text}");
+    // Through a, its own scroll freed here and b's there, counted once each.
+    let (sa, sb) = (scroll(&a, "tenant-42_x"), scroll(&a, "globex_x"));
+    let body = serde_json::json!({ "scroll_id": [sa, sb, sa] }).to_string();
+    let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["num_freed"], 2, "{text}");
+    // A clear of one other cluster's scroll is that cluster's answer.
+    let body = serde_json::json!({ "scroll_id": [sb] }).to_string();
+    let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
+    assert_eq!(status, 404, "{text}");
+    let held_by_c = scroll(&a, &of_c_index);
 
     // With c gone, a listing fails rather than leave c's views out, and a
     // release of c's ids says they were not released.
     let pa = take(&a, "tenant-42_x");
-    let (own_a, _) = oss_format::split_view_tag(&pa);
+    let own_a = oss_format::split_view_tag(&pa).0.to_owned();
     let of_c = format!("{own_a}.c");
     drop(c);
     let (status, text) = send(&a, "GET", "/_search/point_in_time/_all", None);
@@ -145,4 +191,23 @@ fn a_list_of_continuations_is_split_by_the_cluster_holding_each() {
     let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
     assert_eq!(status, 200, "{text}");
     assert_eq!(json(&text)["num_freed"], 1, "{text}");
+    // One naming the stopped cluster's scroll beside b's says not every
+    // cluster answered.
+    let sb = scroll(&a, "globex_x");
+    let body = serde_json::json!({ "scroll_id": [sb, held_by_c] }).to_string();
+    let (status, text) = send(&a, "DELETE", "/_search/scroll", Some(&body));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(json(&text)["num_freed"], 1, "{text}");
+    assert_eq!(json(&text)["succeeded"], false, "{text}");
+    // A delete whose ids none released, one cluster not asked, answers them
+    // not released, never "not found"; one naming only that cluster is its
+    // forward's answer.
+    let (of_b, of_c) = (format!("{own_a}.b"), format!("{own_a}.c"));
+    let body = serde_json::json!({ "pit_id": [of_b, of_c] }).to_string();
+    let (status, text) = send(&a, "DELETE", "/_search/point_in_time", Some(&body));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(released(&text), [(of_b, false), (of_c.clone(), false)]);
+    let path = format!("/_search/point_in_time/{of_c}");
+    let (status, text) = send(&a, "DELETE", &path, None);
+    assert_eq!(status, 503, "{text}");
 }

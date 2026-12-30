@@ -28,7 +28,7 @@ pub(crate) use answer::relay;
     unused_imports,
     reason = "their one caller, the stock member's REST forward, is built only with that mode"
 )]
-pub(crate) use answer::{Peeked, ask_marked, peek, relay_peeked};
+pub(crate) use answer::{Peeked, ask_marked, peek, read_capped, relay_peeked};
 use body::BodyReader;
 pub(crate) use body::Gate;
 

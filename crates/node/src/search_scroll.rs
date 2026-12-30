@@ -26,7 +26,7 @@ use super::scroll_id::{MAX_BODY_BYTES, ScrollState};
 use super::scroll_request::{asks_dfs, cannot_parse, flag, page_source, read_body, scroll_request};
 use super::uri_query::route::preferred;
 use super::{Answer, SearchService, frozen, send};
-use crate::route_util::continuation::{Placed, freed_elsewhere, place_or_send};
+use crate::route_util::continuation::{Placed, cleared, one_elsewhere, place_or_send};
 use crate::time_value::{MAX_KEEP_ALIVE_MILLIS, time_millis};
 
 #[path = "search_scroll_page.rs"]
@@ -368,7 +368,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     fn clear(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), Answer> {
-        let (ids, _, _) = scroll_request(req)?;
+        let (ids, _, body) = scroll_request(req)?;
         if ids.iter().any(|id| id == "_all") {
             return Err(Answer::Rest(RestError::exception(
                 501,
@@ -384,20 +384,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "a clear names at most {MAX_CLEARED} scroll ids"
             )));
         }
-        // ALLOC: one view id a scroll id, at most MAX_CLEARED.
-        let mut views: Vec<String> = Vec::with_capacity(ids.len());
-        for id in &ids {
-            views.push(ScrollState::decode(id).ok_or_else(cannot_parse)?.view);
-        }
-        // Another cluster's scrolls are cleared there, one question a cluster.
-        let (there, asked) = freed_elsewhere(req, &ids, &views).map_err(Answer::Rest)?;
         let Some(scroll) = self.scroll.get() else {
             return Err(illegal("scroll is not supported by this node"));
         };
-        views.sort_unstable();
-        views.dedup();
-        let freed = scroll.release(req, &views).map_err(Answer::Rest)?;
-        let freed = freed.saturating_add(there);
+        // ALLOC: one view id a scroll id, at most MAX_CLEARED.
+        let views = (ids.iter().map(|id| ScrollState::decode(id).map(|s| s.view)))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(cannot_parse)?;
+        // One other cluster's scrolls are sent there, its answer relayed;
+        // several clusters' are cleared each there, one question a cluster.
+        if let Some(tag) = one_elsewhere(req, &views).map_err(Answer::Rest)? {
+            return req.send_on(resp, &tag, body).map_err(Answer::Rest);
+        }
+        let (freed, asked) = cleared(req, (&ids, views), |req, views| scroll.release(req, views))
+            .map_err(Answer::Rest)?;
         let status = if freed == 0 { 404 } else { 200 };
         let mut out = resp
             .start(status, Some(JSON), Length::Chunked, &[])

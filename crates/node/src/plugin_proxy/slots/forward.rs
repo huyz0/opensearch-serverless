@@ -75,7 +75,9 @@ impl Forward {
     }
 
     /// Asks cluster `to` a question on `req`'s behalf, marked as a hop, and
-    /// reads its answer whole, at most [`MAX_ASKED`] bytes reserved first.
+    /// reads its answer whole, at most [`MAX_ASKED`] bytes reserved first:
+    /// the answer's bytes stay reserved on `req`'s body, the rest is given
+    /// back.
     pub(super) fn ask(
         &self,
         to: &str,
@@ -96,28 +98,35 @@ impl Forward {
             return Err(retry("the slot map names a cluster with no origin; retry"));
         };
         let _held = self.take()?;
-        req.body().reserve(MAX_ASKED.saturating_add(1))?;
+        // The read and, while it grows, its old half beside it.
+        let limit = MAX_ASKED.saturating_add(1);
+        let limit = limit.saturating_add(limit / 2);
+        req.body().reserve(limit)?;
         let marker = hop::marker(&mapped);
-        let answer = relay::ask_marked(
+        let asked = relay::ask_marked(
             &self.agent,
             origin,
             req,
             (method.as_str(), path, body),
             &marker,
         )
-        .map_err(failed)?;
-        let status = answer.status().as_u16();
-        let peeked = relay::peek(answer, MAX_ASKED)?;
-        if !peeked.whole {
-            return Err(RestError::exception(
-                502,
-                Exception::new(
-                    "serverless_forward_failed_exception",
-                    "another serverless cluster's answer was too long to read",
-                ),
-            ));
-        }
-        Ok((status, peeked.read))
+        .map_err(|e| unasked(&format!("{e:?}")))
+        .and_then(|answer| {
+            let status = answer.status().as_u16();
+            let (read, whole) =
+                relay::read_capped(answer, MAX_ASKED).map_err(|e| unasked(&format!("{e:?}")))?;
+            if whole {
+                Ok((status, read))
+            } else {
+                Err(unasked("its answer was too long to read"))
+            }
+        });
+        // What was not kept is given back; the caller holds the rest while
+        // it keeps the answer.
+        let kept = asked.as_ref().map_or(0, |(_, read)| read.len());
+        req.body().release(limit.saturating_sub(kept));
+        let (status, read) = asked?;
+        Ok((status, read))
     }
 
     /// One forward in flight, or `429` past the cap.
@@ -226,6 +235,22 @@ pub(super) fn moved_for_tests(body: &[u8]) -> bool {
 #[cfg(test)]
 pub(super) fn failed_for_tests(e: Failed) -> RestError {
     failed(e)
+}
+
+/// What a question another cluster could not be asked, or whose answer
+/// could not be read, answers: `502`.
+fn unasked(why: &str) -> RestError {
+    oss_obs::warn!(
+        "a question to another serverless cluster failed",
+        reason = why
+    );
+    RestError::exception(
+        502,
+        Exception::new(
+            "serverless_forward_failed_exception",
+            "another serverless cluster could not be asked",
+        ),
+    )
 }
 
 /// What a forward that failed answers: `503` only when nothing was sent.
