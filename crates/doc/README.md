@@ -26,7 +26,8 @@ New fields selecting Faiss HNSW, including an omitted method engine, are
 refused because the writer has no native Faiss graph implementation. Select
 `engine: lucene` explicitly for new HNSW fields. Methodless mappings retain
 their existing behavior. Stored descriptors keep their historical labels and
-Lucene graph format; updates may echo existing fields without gaining permission
+Lucene graph format (a stock index's copy, `Mapping::from_stock`, writes the
+k-NN plugin's faiss files instead: `docs/specs/stock-faiss-files`); updates may echo existing fields without gaining permission
 to add another Faiss field. Legacy dynamic templates retain their existing
 priority when kept, while new non-Faiss templates may follow them. Replacing
 the list with a nonempty non-Faiss list needs no compatibility exception;

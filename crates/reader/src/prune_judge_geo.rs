@@ -63,7 +63,7 @@ fn range_excludes(range: &PointRangeQuery, digest: &PruningDigest) -> bool {
 
 /// The distance query's own filter box, as its weight computes it.
 fn distance_excludes(query: &LatLonPointDistanceQuery, digest: &PruningDigest) -> bool {
-    let Some(held) = digest.bounds().geo_bound(&query.field) else {
+    let Some(held) = digest.bounds().geo_bound(query.field()) else {
         return false;
     };
     let Some((lat, lons)) = distance_box(query) else {
@@ -77,7 +77,7 @@ type Span = (i32, i32);
 
 /// Encoded latitude range and the two longitude ranges of the query's box.
 fn distance_box(q: &LatLonPointDistanceQuery) -> Option<(Span, [Span; 2])> {
-    let b = Rectangle::from_point_distance(q.latitude, q.longitude, q.radius_meters).ok()?;
+    let b = Rectangle::from_point_distance(q.latitude(), q.longitude(), q.radius_meters()).ok()?;
     let lat = (
         GeoEncodingUtils::encode_latitude(b.min_lat).ok()?,
         GeoEncodingUtils::encode_latitude(b.max_lat).ok()?,

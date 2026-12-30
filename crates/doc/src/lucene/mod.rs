@@ -18,11 +18,13 @@ mod encode;
 pub(crate) mod exact_kind;
 pub(crate) mod fields;
 pub(crate) mod invert;
+mod meta_field;
 mod metered;
 mod model;
 mod noop;
 mod numbers;
 mod parts;
+mod stock_faiss;
 pub mod term_vectors;
 mod uid_decode;
 
@@ -42,7 +44,8 @@ use crate::mapping::{Mapping, MappingError, Num, Value};
 
 use builder::Builder;
 use encode::{encode_id, int_point, long_point};
-pub(crate) use fields::{MetaField, Shape, Spec};
+pub(crate) use fields::{Shape, Spec};
+pub(crate) use meta_field::MetaField;
 use metered::Metered;
 pub use model::ModelLookup;
 pub use numbers::FieldNumbers;
