@@ -153,7 +153,9 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     }
 
     // Quiet: one read of the bucket a round for the three follows, a round
-    // a second, where a read each would be three.
+    // a second, where a read each would be three. (A follower manifest is
+    // read through the node's shard state, not counted here: that an
+    // unchanged member reads none is the meta tests'.)
     std::thread::sleep(Duration::from_secs(3));
     let (before, at) = (bucket_reads(&store), Instant::now());
     std::thread::sleep(Duration::from_secs(10));
@@ -164,11 +166,46 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
         reads,
         &format!("three follows of one leader bucket over {rounds} one-second rounds"),
     );
+    assert!(reads >= 5, "the worker still polls: {reads} reads");
 
-    // One member publishes: its follower copies it from the shared read,
-    // and the others stay as they were.
+    // One member publishes: its follower copies it from the shared read.
     index_docs(&leader, "two", 5, 9);
     wait_count(&node, "two-copy", 9);
-    wait_count(&node, "one-copy", 5);
-    wait_count(&node, "three-copy", 5);
+
+    // A member the bucket no longer names fails its own follow only.
+    drop(leader);
+    let key = oss_format::bucket_manifest_key("lead/", &shared).expect("key");
+    let mut buf = vec![0u8; 1 << 20];
+    let read = oss_blob::BlobStore::read_register(&*store, &key, &mut buf)
+        .expect("reads")
+        .expect("a manifest");
+    let three = uuid_of(&store, "three");
+    let manifest = oss_format::BucketManifest::parse(&buf[..read.len]).expect("parses");
+    let value = manifest.without_member(&three).encode().expect("encodes");
+    oss_blob::BlobStore::swap_register(&*store, &key, read.generation, &value).expect("swaps");
+    let failed = wait_status(&node, "three-copy", "FAILED");
+    assert!(failed.to_string().contains("not a member"), "{failed}");
+    for index in ["one", "two"] {
+        assert_eq!(
+            crate::replication_follow::status(&node, &format!("{index}-copy"))["status"],
+            "SYNCING"
+        );
+    }
+}
+
+/// The uuid of leader index `index`, from its descriptor in `store`.
+fn uuid_of(store: &Emulator, index: &str) -> String {
+    use oss_blob::BlobStore;
+    let key = oss_format::descriptor_key("lead/", index).expect("key");
+    let mut buf = vec![0u8; 1 << 16];
+    let read = store
+        .read_register(&key, &mut buf)
+        .expect("reads")
+        .expect("exists");
+    let oss_format::DescriptorRecord::Index(record) =
+        oss_format::DescriptorRecord::parse(&buf[..read.len]).expect("descriptor")
+    else {
+        panic!("an index");
+    };
+    record.uuid.to_string()
 }

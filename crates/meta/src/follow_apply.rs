@@ -48,7 +48,7 @@ use oss_blob::state::{BlobState, StateStore};
 use oss_blob::{BlobStore, CreateOutcome, ReadOnlyStore, SwapOutcome};
 use oss_format::{
     CommitManifest, FileLocation, ManifestEntry, ShardRef, StockFileCheck, bucket_manifest_key,
-    encode_manifest_with_docs, parse_bucket_member,
+    encode_manifest_with_docs,
 };
 
 use crate::copy_checked::{Checked, Files, files_of};
@@ -102,10 +102,14 @@ pub struct Seen {
     pub follower: Option<(u64, u64)>,
 }
 
-/// Why a step from a bucket member stops: the bucket's manifest no longer
-/// names the leader as its member.
-pub(crate) const NOT_A_MEMBER: &str =
-    "the leader index is not a member of the bucket it was followed in";
+impl Seen {
+    /// Whether a step from leader commit `commit` would read nothing more:
+    /// the follower was seen and the commit is the one it names.
+    #[must_use]
+    pub fn unchanged(&self, commit: &[u8]) -> bool {
+        self.follower.is_some() && self.leader == Some(crate::follow_bucket::digest(commit))
+    }
+}
 
 /// Copies leader shards from another deployment's store into this one.
 pub struct FollowCopy {
@@ -171,25 +175,18 @@ impl FollowCopy {
                 buf,
             );
         };
-        // A member is one shard, shard 0, as the reader reads it.
-        if from.shard != 0 {
-            return Err(RestoreError::Unsupported(
-                "a member of a shared bucket has one shard",
-            ));
-        }
+        crate::follow_bucket::one_shard(from.shard)?;
         let key = bucket_manifest_key(&self.leader_base, bucket)?;
         // No manifest yet: the bucket has published nothing, as a
         // member's commit bytes read it.
         let Some(read) = self.leader_state.read(&key, buf)? else {
             return Ok(None);
         };
-        let entry = parse_bucket_member(buf.get(..read.len).unwrap_or_default(), from.uuid)?;
-        match entry.member {
-            Some(member) if entry.bucket == *bucket => {
-                Ok(member.commit.map(|commit| (commit, read.generation)))
-            }
-            _ => Err(RestoreError::Unsupported(NOT_A_MEMBER)),
-        }
+        crate::follow_bucket::member_commit(
+            buf.get(..read.len).unwrap_or_default(),
+            (bucket, from.uuid),
+            read.generation,
+        )
     }
 
     /// The leader's base, as its keys are under.

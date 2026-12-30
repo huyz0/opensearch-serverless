@@ -32,6 +32,10 @@ pub(super) struct Shard {
     pub(super) copying: bool,
     /// The kind of the failure that may pass its last step met.
     pub(super) reason: Option<&'static str>,
+    /// The due time of its one live queue entry, if it has one: a step
+    /// that moves its due later leaves that entry to be put back at the
+    /// new time when it comes up, so a shard has one live entry.
+    pub(super) queued: Option<u64>,
 }
 
 /// One follow a node serves.
@@ -112,7 +116,8 @@ impl Table {
     /// The followers held of `follower`'s leader bucket other than it whose
     /// shard is not copying, with what their last step saw. Each is given
     /// `follower`'s copy of the leader: one remote and bucket, one copy.
-    pub(super) fn bucket_mates(&mut self, follower: &str) -> Vec<(Arc<Follow>, Seen)> {
+    /// A follow backing off a failure that may pass keeps its own time.
+    pub(super) fn bucket_mates(&mut self, follower: &str, now: u64) -> Vec<(Arc<Follow>, Seen)> {
         let Some(held) = self.follows.get(follower) else {
             return Vec::new();
         };
@@ -125,7 +130,11 @@ impl Table {
             let Some(held) = self.follows.get_mut(name) else {
                 continue;
             };
-            let Some(shard) = held.shards.first().filter(|s| !s.copying) else {
+            let Some(shard) = held
+                .shards
+                .first()
+                .filter(|s| !s.copying && (s.reason.is_none() || s.due <= now))
+            else {
                 continue;
             };
             // ALLOC: one entry a held follow of the bucket, at most the held cap.
@@ -148,6 +157,20 @@ impl Table {
         });
         if same {
             if let Some(held) = self.follows.get_mut(&follow.follower) {
+                let (was, now_key) = (leader_key(&held.follow), leader_key(&follow));
+                if was != now_key {
+                    if let Some(names) = was.and_then(|k| self.leaders.get_mut(&k)) {
+                        names.remove(&follow.follower);
+                    }
+                    self.leaders.retain(|_, names| !names.is_empty());
+                    if let Some(key) = now_key {
+                        // ALLOC: one name a held follow of a leader bucket.
+                        self.leaders
+                            .entry(key)
+                            .or_default()
+                            .insert(follow.follower.clone());
+                    }
+                }
                 // ALLOC: one reason a record read that holds one.
                 held.written = follow.reason.clone();
                 held.follow = follow;
@@ -162,6 +185,7 @@ impl Table {
         let shards = vec![
             Shard {
                 due: now,
+                queued: Some(now),
                 ..Shard::default()
             };
             count
@@ -232,23 +256,59 @@ impl Table {
         if *due > now {
             return None;
         }
-        self.queue
-            .pop()
-            .map(|Reverse((_, follower, shard))| (follower, shard))
+        let Reverse((_, follower, shard)) = self.queue.pop()?;
+        if let Some(s) = self.shard_mut(&follower, shard) {
+            s.queued = None;
+        }
+        Some((follower, shard))
     }
 
+    fn shard_mut(&mut self, follower: &str, shard: u32) -> Option<&mut Shard> {
+        self.follows
+            .get_mut(follower)?
+            .shards
+            .get_mut(usize::try_from(shard).ok()?)
+    }
+
+    /// Drops stale entries off the queue's head, and puts an entry whose
+    /// shard's due moved later back at that time, until the head is live.
     fn skip_stale(&mut self) {
         while let Some(Reverse((due, follower, shard))) = self.queue.peek() {
-            let live = self
+            let (due, shard) = (*due, *shard);
+            let Some(s) = self
                 .follows
-                .get(follower)
-                .and_then(|h| h.shards.get(usize::try_from(*shard).ok()?))
-                .is_some_and(|s| s.due == *due && !s.copying);
-            if live {
-                return;
+                .get_mut(follower)
+                .and_then(|h| h.shards.get_mut(usize::try_from(shard).ok()?))
+            else {
+                self.queue.pop();
+                continue;
+            };
+            if s.queued != Some(due) {
+                self.queue.pop();
+                continue;
             }
-            self.queue.pop();
+            if s.copying {
+                s.queued = None;
+                self.queue.pop();
+                continue;
+            }
+            if s.due > due {
+                s.queued = Some(s.due);
+                let later = s.due;
+                if let Some(Reverse((_, follower, _))) = self.queue.pop() {
+                    // ALLOC: the entry popped, put back once.
+                    self.queue.push(Reverse((later, follower, shard)));
+                }
+                continue;
+            }
+            return;
         }
+    }
+
+    /// The entries in the queue, stale ones included.
+    #[cfg(test)]
+    pub(super) fn queue_len(&self) -> usize {
+        self.queue.len()
     }
 
     /// Schedules `shard` of `follower` after a step that `came` to this,
@@ -276,6 +336,12 @@ impl Table {
         };
         s.due = now.saturating_add(s.wait);
         s.copying = false;
+        // A live entry due no later stays, and is put back at the new due
+        // when it comes up: one live entry a shard.
+        if s.queued.is_some_and(|q| q <= s.due) {
+            return;
+        }
+        s.queued = Some(s.due);
         self.queue
             // ALLOC: one queue entry a step, replacing the one popped.
             .push(Reverse((s.due, follower.to_owned(), shard)));

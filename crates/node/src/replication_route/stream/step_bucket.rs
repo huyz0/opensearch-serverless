@@ -17,7 +17,9 @@ use crate::writer::migrate::follow::Follow;
 impl ReplicationService {
     /// Reads `job`'s leader bucket once and steps `job` and every other
     /// follow held of that bucket from it, charging the budget one request
-    /// for the read and one for each follower manifest a step read.
+    /// for the read and one for each follower manifest a step read. A mate
+    /// whose member moved steps only while the budget allows; the rest
+    /// cost nothing and are stepped whatever it holds.
     pub(super) fn poll_bucket(self: &Arc<Self>, job: &Job, buf: &mut [u8], tuning: &Tuning) {
         let Some(bucket) = job.follow.leader_bucket.as_deref() else {
             return;
@@ -26,49 +28,61 @@ impl ReplicationService {
         self.stream.lock().budget.spend(1, tuning.rate);
         let read = match read {
             Ok(read) => read,
+            // Only this follow backs off: each mate reads for itself when
+            // it comes due, as it would with no mates.
             Err(e) => {
                 let outcome = step::failed(e);
                 self.settle(&job.follow, job.shard, outcome, Seen::default(), tuning);
                 return;
             }
         };
-        // The parsed manifest is about the register's size: held while the
-        // steps run.
-        let mut parsed = Detached::new(self.budget.clone());
-        if parsed
-            .reserve(read.as_ref().map_or(0, LeaderBucket::bytes))
-            .is_err()
-        {
+        // The register's bytes are kept for every step, while each step
+        // reads its follower manifest into `buf`: reserved before the copy.
+        let mut kept = Detached::new(self.budget.clone());
+        if kept.reserve(read.map_or(0, |(len, _)| len)).is_err() {
             let outcome = Outcome::Passing(step::kind::MEMORY);
             self.settle(&job.follow, job.shard, outcome, job.seen, tuning);
             return;
         }
-        let mates = self.stream.lock().table.bucket_mates(&job.follow.follower);
-        self.step_member(job, read.as_ref(), buf, tuning);
+        let read = read.map(|(len, generation)| {
+            // ALLOC: one register's bytes, reserved above.
+            LeaderBucket::new(buf.get(..len).unwrap_or_default().to_vec(), generation)
+        });
+        let now = crate::clock::now_millis();
+        let mates = self
+            .stream
+            .lock()
+            .table
+            .bucket_mates(&job.follow.follower, now);
+        let commit = member(read.as_ref(), &job.follow);
+        self.step_member(job, commit, buf, tuning);
         for (follow, seen) in mates {
+            let commit = member(read.as_ref(), &follow);
+            let free = matches!(&commit, Ok(Some((c, _))) if seen.unchanged(c));
+            if !free {
+                let now = crate::clock::now_millis();
+                if !self.stream.lock().budget.may_poll(now, tuning.rate) {
+                    continue;
+                }
+            }
             let mate = Job {
                 follow,
                 copy: Arc::clone(&job.copy),
                 shard: 0,
                 seen,
             };
-            self.step_member(&mate, read.as_ref(), buf, tuning);
+            self.step_member(&mate, commit, buf, tuning);
         }
     }
 
-    /// Steps `job` from its member's commit in `read`, none when the bucket
-    /// has published nothing.
+    /// Steps `job` from its member's `commit`.
     fn step_member(
         self: &Arc<Self>,
         job: &Job,
-        read: Option<&LeaderBucket>,
+        commit: Result<Option<(Vec<u8>, u64)>, RestoreError>,
         buf: &mut [u8],
         tuning: &Tuning,
     ) {
-        let commit = match read.map(|bucket| commit_of(bucket, &job.follow)) {
-            None => Ok(None),
-            Some(commit) => commit,
-        };
         let (outcome, seen, requests) = match commit {
             Ok(commit) => self.poll_from(job, Some(commit), buf),
             Err(e) => (step::failed(e), Seen::default(), 0),
@@ -78,11 +92,15 @@ impl ReplicationService {
     }
 }
 
-/// `follow`'s leader's commit in `bucket`.
-fn commit_of(
-    bucket: &LeaderBucket,
+/// `follow`'s leader's commit in `read`, none when the bucket has published
+/// nothing.
+fn member(
+    read: Option<&LeaderBucket>,
     follow: &Follow,
 ) -> Result<Option<(Vec<u8>, u64)>, RestoreError> {
+    let Some(bucket) = read else {
+        return Ok(None);
+    };
     let name = follow.leader_bucket.as_deref().unwrap_or_default();
     bucket.commit_of(name, &follow.leader_uuid)
 }

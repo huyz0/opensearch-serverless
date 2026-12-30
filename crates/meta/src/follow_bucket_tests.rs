@@ -13,8 +13,9 @@ fn served(store: &Emulator) -> u64 {
 
 /// Reads the bucket once.
 fn read(copy: &FollowCopy) -> Option<LeaderBucket> {
-    copy.read_leader_bucket(BUCKET, &mut vec![0u8; 1 << 16])
-        .unwrap()
+    let mut buf = vec![0u8; 1 << 16];
+    let (len, generation) = copy.read_leader_bucket(BUCKET, &mut buf).unwrap()?;
+    Some(LeaderBucket::new(buf[..len].to_vec(), generation))
 }
 
 /// A step of the follower from `commit`, remembering in `seen`.
@@ -110,7 +111,6 @@ fn a_bucket_read_refuses_a_member_it_does_not_name_or_another_bucket() {
     into_bucket(&leader, BUCKET, true, true);
     let bucket = read(&bucket_copier(&leader, &follower)).unwrap();
     assert!(bucket.generation() > 0);
-    assert!(bucket.bytes() > 0);
     let gone = bucket.commit_of(BUCKET, "Xu9").expect_err("not named");
     assert!(gone.to_string().contains("not a member"), "{gone}");
     let other = bucket.commit_of("b8", LEADER.1).expect_err("other bucket");
@@ -128,4 +128,79 @@ fn a_bucket_that_published_nothing_reads_none_and_a_member_without_a_commit_has_
     assert!(commit.is_none());
     let mut seen = Seen::default();
     assert_eq!(given(&copy, commit, &mut seen).unwrap(), Followed::NoCommit);
+}
+
+#[test]
+fn a_member_another_member_s_bad_commit_does_not_fail() {
+    let (leader, follower) = stores();
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    into_bucket(&leader, BUCKET, true, true);
+    let copy = bucket_copier(&leader, &follower);
+    let bucket = read(&copy).unwrap();
+    // The same register with a member whose commit is not a manifest: a
+    // reader that decodes only its own member still reads its commit.
+    let key = bucket_manifest_key(LEADER_BASE, BUCKET).unwrap();
+    let mut buf = vec![0u8; 1 << 16];
+    let at = leader.read_register(&key, &mut buf).unwrap().unwrap();
+    let text = String::from_utf8(buf[..at.len].to_vec()).unwrap();
+    assert!(text.starts_with('{'), "a JSON manifest: {text}");
+    let mine = bucket.commit_of(BUCKET, LEADER.1).unwrap().unwrap().0;
+    let doctored = text.replacen(
+        "\"members\":{",
+        "\"members\":{\"Bad1\":{\"index_name\":\"bad\",\"version\":1,\"commit\":\"not a commit\"},",
+        1,
+    );
+    assert_ne!(doctored, text, "a member was added");
+    let doctored = LeaderBucket::new(doctored.into_bytes(), at.generation);
+    assert_eq!(
+        doctored.commit_of(BUCKET, LEADER.1).unwrap().unwrap().0,
+        mine
+    );
+}
+
+#[test]
+fn a_given_commit_for_a_shard_past_the_first_is_refused() {
+    let (leader, follower) = stores();
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    into_bucket(&leader, BUCKET, true, true);
+    let copy = bucket_copier(&leader, &follower);
+    let commit = read(&copy).unwrap().commit_of(BUCKET, LEADER.1).unwrap();
+    let (mut r, mut w) = (vec![0u8; 16], vec![0u8; 16]);
+    let mut seen = Seen::default();
+    let refused = copy
+        .follow_shard_given(
+            ((LEADER.0, LEADER.1, 1), (FOLLOWER.0, FOLLOWER.1, 1)),
+            commit,
+            &mut vec![0u8; 1 << 16],
+            &mut CopyBuffers {
+                read: &mut r,
+                write: &mut w,
+            },
+            (&|| false, &|| true),
+            &mut seen,
+            true,
+        )
+        .expect_err("one shard");
+    assert!(refused.to_string().contains("one shard"), "{refused}");
+    assert!(manifest(&follower).is_none());
+}
+
+#[test]
+fn a_seen_step_says_which_commit_would_cost_nothing_more() {
+    let (leader, follower) = stores();
+    publish(&leader, 3, &[("_0.cfs", b"compound")]);
+    into_bucket(&leader, BUCKET, true, true);
+    let copy = bucket_copier(&leader, &follower);
+    let commit = read(&copy).unwrap().commit_of(BUCKET, LEADER.1).unwrap();
+    let bytes = commit.clone().unwrap().0;
+    let mut seen = Seen::default();
+    assert!(!seen.unchanged(&bytes));
+    given(&copy, commit, &mut seen).unwrap();
+    assert!(seen.unchanged(&bytes));
+    assert!(!seen.unchanged(b"another"));
+    let leader_only = Seen {
+        follower: None,
+        ..seen
+    };
+    assert!(!leader_only.unchanged(&bytes));
 }

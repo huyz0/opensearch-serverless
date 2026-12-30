@@ -104,9 +104,8 @@ Parts: 1 is AC-17 to AC-20; 2 is AC-21 (bootstrap takeover); 3a is AC-22 (one re
 
 ## Risks
 
-- A leader bucket's manifest holds up to 1024 members' commits inline and may reach a few MiB; S3 has no conditional GET that skips an unchanged register, so a node following any member of a busy bucket reads the whole manifest each round (AC-22), and once a cluster (AC-23). The poll buffer is 4 MiB and the parsed manifest is reserved against the node's memory budget.
+- A leader bucket's manifest holds up to 1024 members' commits inline and may reach a few MiB; S3 has no conditional GET that skips an unchanged register, so a node following any member of a busy bucket reads the whole manifest each round (AC-22), and once a cluster (AC-23). The poll buffer is 4 MiB; the register's bytes are kept once a read, reserved against the node's memory budget before the copy, and each follow decodes only its own member from them, as a decode of a compressed manifest did before.
 - A leader index moved out of its bucket (a bucket split or a move to its own shards) fails its follows as "not a member"; following it to its new place is slice 6e's to decide.
-
 - A follower's GET reads the commit the node's search side holds open, which learns of a landed step from the stream worker's push, as a search does, so a GET trails the leader by its checkpoint age and a poll. Right after `_stop`, a node whose index cache still says the index follows answers a GET from the published commit until its cache refreshes, so a realtime GET there can miss a write acknowledged through another node in that window.
 - The allow-list check is a security boundary: a remote must not let a request make the node read an arbitrary bucket. The stock validators are the tested code to reuse; extracting them must not weaken them, so their existing tests run unchanged and the planted-violation rule applies to the new check.
 - A leader written by a different build may carry a manifest this reader does not know: `shard_manifest` returns the format error typed, and slice 2 decides what to do with it.
