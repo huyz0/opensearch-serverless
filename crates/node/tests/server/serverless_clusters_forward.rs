@@ -81,6 +81,8 @@ fn a_request_naming_another_clusters_names_is_served_by_that_cluster() {
     // Two clusters' names in one request are refused.
     let (status, text) = send(&a, "GET", "/globex_x,tenant-42_x/_search", None);
     assert_eq!(status, 400, "{text}");
+    // The refusal lists only the names this cluster does not hold.
+    assert!(text.contains("[globex_x]"), "{text}");
 
     // b does not own initech's slot by its map: it answers moved, and a
     // answers the client 503 to retry, never a second hop.

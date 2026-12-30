@@ -250,13 +250,26 @@ fn an_item_naming_another_clusters_name_is_refused_alone() {
     assert_eq!(answer["docs"][1]["found"], true, "{answer}");
 
     let body = "{\"index\":\"globex_x\"}\n{}\n{\"index\":\"tenant-42_x\"}\n{}\n\
-                {\"index\":\"tenant-42_x, globex_x\"}\n{}\n";
+                {\"index\":\"tenant-42_x,globex_x\"}\n{}\n\
+                {\"index\":\"tenant-42_x,\"}\n{}\n";
     let answer = ask(&node, "POST", "/_msearch", body);
     let responses = answer["responses"].as_array().expect("responses");
     refused(&responses[0]);
     assert_eq!(responses[0]["status"], 400, "{answer}");
     assert_eq!(responses[1]["hits"]["total"]["value"], 3, "{answer}");
     refused(&responses[2]);
+    // An empty name in a list is no name: it is not placed (its slot is b's).
+    assert_eq!(responses[3]["hits"]["total"]["value"], 3, "{answer}");
+
+    // A GeoJSON upload names its index in the body.
+    let r = support::request(
+        node.addr(),
+        "POST",
+        "/_plugins/_geospatial/geojson/_upload",
+        Some(br#"{"index":"globex_x","field":"loc","type":"geo_point","data":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}]}}"#),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains(HELD_ELSEWHERE), "{}", r.text());
 
     let body = r#"{"docs":[{"_index":"globex_x","_id":"1"},{"_index":"tenant-42_x","_id":"1"}]}"#;
     let answer = ask(&node, "POST", "/_mtermvectors", body);
