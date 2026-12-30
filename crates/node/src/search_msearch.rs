@@ -223,6 +223,8 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             && let Some(Err((status, e))) = header
                 .index
                 .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
                 .map(|name| place.place(name))
                 .find(Result::is_err)
         {

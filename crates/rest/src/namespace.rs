@@ -24,8 +24,10 @@ pub trait IndexMap: Send + Sync + std::fmt::Debug {
 }
 
 /// Says whether a request served here may name an index or alias that one
-/// of its items (a bulk action, a multi get doc, a multi search header)
-/// names: a name another serverless cluster holds is refused item by item.
+/// of its items (a bulk action, a multi get doc, a multi search header, a
+/// multi term vectors doc) names: a name another serverless cluster holds
+/// is refused item by item. Only requests a client sent are placed: a
+/// [`crate::Local`] call runs no hook and carries none.
 pub trait ItemPlace: Send + Sync + std::fmt::Debug {
     /// `Ok` when `name` may be served here.
     ///

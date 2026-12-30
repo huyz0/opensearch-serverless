@@ -52,6 +52,8 @@ impl Target for RoleTarget<'_> {
     }
 
     fn resolve(&mut self, name: &str) -> Result<Option<IndexInfo>, Exception> {
+        // A bulk item's status follows its exception (`lookup_status`): a
+        // placement refusal is a 400, as every one is today.
         if let Some(place) = self.place {
             place.place(name).map_err(|(_status, e)| e)?;
         }

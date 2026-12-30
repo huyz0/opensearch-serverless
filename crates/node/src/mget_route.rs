@@ -235,17 +235,25 @@ fn handle(
     let mut refreshed = HashSet::new();
     // ALLOC: one entry a distinct index name the items give, bounded by the items.
     let mut resolved: HashMap<&str, Result<IndexInfo, RestError>> = HashMap::new();
+    // The names placed in another serverless cluster: their refusal names
+    // only what the client sent, so it needs no authorization of its own.
+    // ALLOC: one entry a refused name, bounded by the items.
+    let mut elsewhere: HashSet<&str> = HashSet::new();
     for name in &names {
-        let found = req
-            .place_item(name)
-            .map_err(|(status, e)| RestError::exception(status, e))
-            .and_then(|()| service.resolve(name));
+        let found = match req.place_item(name) {
+            Ok(()) => service.resolve(name),
+            Err((status, e)) => {
+                elsewhere.insert(*name);
+                Err(RestError::exception(status, e))
+            }
+        };
         resolved.insert(*name, found);
     }
-    if resolved.values().any(|index| {
-        index
-            .as_ref()
-            .is_err_and(|error| error.status() != 404 && error.status() != 503)
+    if resolved.iter().any(|(name, index)| {
+        !elsewhere.contains(name)
+            && index
+                .as_ref()
+                .is_err_and(|error| error.status() != 404 && error.status() != 503)
     }) {
         // Resolution errors can contain ungranted alias member names. The
         // 404 from GetService::resolve, and its 503 for a store that did not

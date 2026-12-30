@@ -219,12 +219,26 @@ fn an_item_naming_another_clusters_name_is_refused_alone() {
     let refused = |item: &Value| {
         let text = item.to_string();
         assert!(text.contains(HELD_ELSEWHERE), "{text}");
+        assert!(text.contains("illegal_argument_exception"), "{text}");
         assert!(!text.contains("[b]"), "{text}");
     };
 
     let body = "{\"index\":{\"_index\":\"globex_x\",\"_id\":\"2\"}}\n{\"n\":2}\n\
+                {\"create\":{\"_index\":\"globex_x\",\"_id\":\"3\"}}\n{\"n\":3}\n\
+                {\"update\":{\"_index\":\"globex_x\",\"_id\":\"1\"}}\n{\"doc\":{\"n\":4}}\n\
+                {\"delete\":{\"_index\":\"globex_x\",\"_id\":\"1\"}}\n\
                 {\"index\":{\"_index\":\"tenant-42_x\",\"_id\":\"2\"}}\n{\"n\":2}\n";
     let answer = ask(&node, "POST", "/_bulk?refresh=true", body);
+    let items = answer["items"].as_array().expect("items");
+    for (item, action) in items.iter().zip(["index", "create", "update", "delete"]) {
+        assert_eq!(item[action]["status"], 400, "{answer}");
+        refused(item);
+    }
+    assert_eq!(items[4]["index"]["status"], 201, "{answer}");
+
+    // A path naming this cluster's index places its items too.
+    let body = "{\"index\":{\"_index\":\"globex_x\"}}\n{\"n\":5}\n{\"index\":{}}\n{\"n\":5}\n";
+    let answer = ask(&node, "POST", "/tenant-42_x/_bulk", body);
     let items = answer["items"].as_array().expect("items");
     assert_eq!(items[0]["index"]["status"], 400, "{answer}");
     refused(&items[0]);
@@ -235,11 +249,14 @@ fn an_item_naming_another_clusters_name_is_refused_alone() {
     refused(&answer["docs"][0]);
     assert_eq!(answer["docs"][1]["found"], true, "{answer}");
 
-    let body = "{\"index\":\"globex_x\"}\n{}\n{\"index\":\"tenant-42_x\"}\n{}\n";
+    let body = "{\"index\":\"globex_x\"}\n{}\n{\"index\":\"tenant-42_x\"}\n{}\n\
+                {\"index\":\"tenant-42_x, globex_x\"}\n{}\n";
     let answer = ask(&node, "POST", "/_msearch", body);
     let responses = answer["responses"].as_array().expect("responses");
     refused(&responses[0]);
-    assert_eq!(responses[1]["hits"]["total"]["value"], 2, "{answer}");
+    assert_eq!(responses[0]["status"], 400, "{answer}");
+    assert_eq!(responses[1]["hits"]["total"]["value"], 3, "{answer}");
+    refused(&responses[2]);
 
     let body = r#"{"docs":[{"_index":"globex_x","_id":"1"},{"_index":"tenant-42_x","_id":"1"}]}"#;
     let answer = ask(&node, "POST", "/_mtermvectors", body);
