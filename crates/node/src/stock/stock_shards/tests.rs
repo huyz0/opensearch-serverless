@@ -337,3 +337,58 @@ fn a_new_field_waits_for_the_cluster_mapping() {
     // The group's later write waits behind it.
     assert_eq!(answers[1].2.as_deref(), Some(DEFERRED_MARK));
 }
+
+#[test]
+fn the_split_leaves_every_call_for_a_copy_it_does_not_hold_to_the_serverless_engines() {
+    use super::super::data_plane::echo::{ALL, Echo, assert_forwards, state_and_copy};
+    let root = TempDir::new("stock-shards-split-forward");
+    let echo = Arc::new(Echo::default());
+    let split = Split {
+        marked: Arc::clone(&echo) as Arc<dyn Engine>,
+        stock: Arc::new(shards(&root)),
+    };
+    let (mut state, assigned) = state_and_copy();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
+    metadata.settings.0.insert(
+        "index.routing.allocation.require.oss_storage_ebs".to_owned(),
+        oss_stock_cluster_state::SettingValue::String("true".to_owned()),
+    );
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
+    assert_forwards(&split, &echo, (&state, &assigned), &ALL);
+    assert!(split.stock.slot(&assigned.shard).is_none());
+}
+
+#[test]
+fn an_externally_versioned_write_needs_a_higher_version_or_an_equal_one_with_gte() {
+    use oss_transport::actions::write::Versioned;
+    let root = TempDir::new("stock-shards-external");
+    let engine = shards(&root);
+    let copy = assigned(true, "new shard recovery", "a0");
+    engine.open(&state(), &copy).unwrap();
+    let versioned = |n: i32, version: Versioned| BulkOperation {
+        version: Some(version),
+        ..index("1", n)
+    };
+    let first = answered(&engine, vec![versioned(1, Versioned::External(5))]);
+    assert_eq!(first[0], (0, true, false, None));
+    let lower = answered(&engine, vec![versioned(2, Versioned::External(4))]);
+    assert!(
+        lower[0]
+            .3
+            .as_deref()
+            .is_some_and(|f| f.contains("version conflict")),
+        "{lower:?}"
+    );
+    let equal = answered(&engine, vec![versioned(3, Versioned::External(5))]);
+    assert!(
+        equal[0].3.is_some(),
+        "external needs a higher one: {equal:?}"
+    );
+    let gte = answered(&engine, vec![versioned(4, Versioned::ExternalGte(5))]);
+    assert_eq!(gte[0].3, None, "external_gte takes an equal one");
+    assert_eq!(found(&engine, "1").as_deref(), Some(r#"{"n":4}"#));
+}
