@@ -18,9 +18,9 @@ Slice 2 adds `Publication` (`Publication`, and what `Coordinator.CoordinatorPubl
 - Before the commit, once the nodes still in the round cannot make a publish quorum, every one of them fails ("non-failed nodes do not form a quorum"); a refused acceptance, a faulty node from the followers checker, or a failed send drops one node first. A cancel (the publish time-out) before the commit fails every node still in the round; after it, it ends the round without waiting.
 - Each node other than the local one is acked once, with its failure if any (`onNodeAck`). The round finishes once it is complete and the local node acked (`localNodeAckEvent`): successful only when committed and applied by the local node, with the kept votes. Nodes still in the round may answer after the end and still get the commit; the host reads the nodes that applied once it applied the state itself.
 
-The bytes sent (the diff and the whole state, written once per round) come in the next slice, which needs the diff writer.
+`Bodies` writes what a round sends (`serializeFullClusterState`, `serializeDiffClusterState`): the `publish_state` request body for each form, no parent task and the deflated payload led by the whole-state flag, made on first use and shared by every node that gets that form; the diff is `ClusterStateDiff::between` the previous state and the new one. A body past the limit, plain or deflated, is refused.
 
-Not changed: anything outside the new crate, the workspace member list and the docs. Not built: writing the published bytes, joins, checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
+Not changed: anything outside the new crate, the workspace member list and the docs. Not built: joins, checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
 
 ## Acceptance criteria
 
@@ -34,6 +34,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-9: the first acceptance that makes a publish quorum commits: the commit is reported with the time since the start and sent to every node that accepted, a later acceptance gets it at once, a repeated answer is ignored; votes with acceptances come back with a successful end and a later one at once, an acceptance without one is reported; each other node is acked once; the round finishes successfully once every node applied, listing them.
 - AC-10: a refused acceptance, a failed send or a faulty node fails that node; once the rest cannot make a publish quorum every node fails and the round finishes failed; the coordination state's own rules decide acceptances and quorums (a node not elected refuses every acceptance).
 - AC-11: a cancel before the commit fails every node still in the round with the reason and finishes failed, and later answers are ignored; a cancel after the commit ends the round, which finishes when the local node applies, and a node accepting after it still gets the commit; a failed round hands back no votes; a local node that fails to apply fails the round; the local node must be in the published state; target states have the Java's names.
+- AC-12: the whole-state body reads back as a full publication of the state; the diff body reads back as a diff that makes the state of the previous one; each is written once per round and shared; a body past the limit is refused.
 - AC-7: the crate depends only on stock and core crates at lower layers (`scripts/check-layering.py`), and its line coverage is at least 95%.
 
 ## Test plan
@@ -41,6 +42,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-1 to AC-4: `crates/stock-leader/tests/it/tasks.rs`.
 - AC-5, AC-6: `crates/stock-leader/tests/it/service.rs`.
 - AC-8 to AC-11: `crates/stock-leader/tests/it/publication.rs`.
+- AC-12: `crates/stock-leader/tests/it/bodies.rs`.
 - AC-7: `scripts/tree-checks.sh`, `scripts/coverage.sh`.
 
 ## S3 request budget
