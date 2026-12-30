@@ -337,7 +337,11 @@ impl Resync {
             bodies.push(body);
         }
         drop(phase);
-        let answers = stock.send_all((RESYNC_REPLICA, BATCH_DEADLINE), &plan.targets, &bodies);
+        let answers = stock.send_all(
+            (&self.shard, RESYNC_REPLICA, BATCH_DEADLINE),
+            &plan.targets,
+            &bodies,
+        );
         drop(bodies);
         stock
             .settle((&self.shard, &plan), answers, Some(RESYNC_REPORT))

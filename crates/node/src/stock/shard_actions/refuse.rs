@@ -12,6 +12,8 @@ const SHARD_NOT_FOUND: i32 = 11;
 const VERSION_CONFLICT: i32 = 52;
 /// `ReplicationOperation.RetryOnPrimaryException`'s registry id.
 const RETRY_ON_PRIMARY: i32 = 117;
+/// `IndexShardClosedException`'s registry id.
+const INDEX_SHARD_CLOSED: i32 = 41;
 /// The stream's key for `IllegalArgumentException`.
 const ILLEGAL_ARGUMENT: i32 = 6;
 /// The stream's key for `IllegalStateException`.
@@ -117,6 +119,42 @@ pub(crate) fn not_primary(shard: &ShardId) -> RemoteException {
                 "actual shard is not a primary [{}][{}]",
                 shard.index.name, shard.id
             ),
+        ),
+        shard,
+    )
+}
+
+/// `RetryOnPrimaryException` for a replication whose primary closed while
+/// a replica phase was tried again (`PrimaryShardClosedException`, which
+/// Java's `ReplicationOperation` answers as this): the whole operation is
+/// retried on the new primary, and no copy is failed for it.
+pub(crate) fn primary_closed(shard: &ShardId) -> RemoteException {
+    on(
+        exception(
+            ExceptionKind::OpenSearch(RETRY_ON_PRIMARY),
+            // ALLOC: one message per cut-short replication.
+            format!(
+                "primary shard [{}][{}] is closed",
+                shard.index.name, shard.id
+            ),
+        ),
+        shard,
+    )
+}
+
+/// Whether `e` is [`primary_closed`]'s kind.
+pub(crate) fn is_retry_on_primary(e: &RemoteException) -> bool {
+    e.root().kind == Some(ExceptionKind::OpenSearch(RETRY_ON_PRIMARY))
+}
+
+/// `IndexShardClosedException("Replica left ReplicationGroup")`: a copy
+/// whose tries were cut short as it left the primary's group, a shard not
+/// available that no shard info counts.
+pub(crate) fn left_group(shard: &ShardId) -> RemoteException {
+    on(
+        exception(
+            ExceptionKind::OpenSearch(INDEX_SHARD_CLOSED),
+            "Replica left ReplicationGroup".to_owned(),
         ),
         shard,
     )

@@ -379,6 +379,9 @@ pub(super) enum Replica {
     Takes(Handlers),
     /// It fails with this.
     Fails(RemoteException),
+    /// It fails with this as many times as the count says, then the
+    /// replica member's handlers take it.
+    FailsThen(Mutex<usize>, RemoteException, Handlers),
 }
 
 /// The primary's network: replica phases to the replica, shard failures to
@@ -427,6 +430,16 @@ impl PeerCall for Network {
             _ => match &self.replica {
                 Replica::Takes(handlers) => call(handlers, action, body).map_err(CallError::Remote),
                 Replica::Fails(e) => Err(CallError::Remote(e.clone())),
+                Replica::FailsThen(left, e, handlers) => {
+                    let mut left = left.lock().unwrap();
+                    if *left == 0 {
+                        drop(left);
+                        call(handlers, action, body).map_err(CallError::Remote)
+                    } else {
+                        *left = left.saturating_sub(1);
+                        Err(CallError::Remote(e.clone()))
+                    }
+                }
             },
         }
     }
