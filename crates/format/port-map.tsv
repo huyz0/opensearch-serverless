@@ -66,6 +66,8 @@ src/stock/repository_data.rs	new		the index-N blob (RepositoryData) of a stock r
 src/stock/shard_snapshot.rs	new		the shard snapshot blob (snap-<uuid>.dat) of a stock repository, read bounded; the Java has BlobStoreIndexShardSnapshot and its FileInfo
 src/stock/snapshot_info.rs	new		a snapshot's own blob (snap-<uuid>.dat) of a stock repository, read bounded to its state, shard counts, failures, global-state and shallow flags and indices; the Java has SnapshotInfo.fromXContentInternal
 src/stock/landing.rs	new		the landing record beside a hybrid shard's manifest naming the stock snapshot it was landed from; no Java counterpart
+src/stock/security_mirror.rs	new		the security config mirror's pointer register and body keys, and the order that keeps its swaps monotonic; no Java counterpart
+src/stock/security_mirror_tests.rs	new		tests of the security config mirror's pointer and its order
 src/stock/index_metadata.rs	new		the index metadata blob (meta-<id>.dat) of a stock repository, read bounded to the settings, mapping and aliases a restore uses; the Java has IndexMetadata.fromXContent
 src/stock/file_check.rs	new		the length and Lucene footer CRC of a stock file, checked as it streams; the Java has CodecUtil.checksumEntireFile
 src/stock/native_index.rs	new		the stock index as the native restore's inputs (shard count, mapping, kept settings); no Java counterpart, the shell restores a stock index through IndexMetadata

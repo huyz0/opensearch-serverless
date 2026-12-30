@@ -14,6 +14,7 @@ mod metadata_write;
 mod native_index;
 mod repository_data;
 mod repository_write;
+mod security_mirror;
 mod shard_snapshot;
 mod shard_write;
 mod snapshot_info;
@@ -33,6 +34,10 @@ pub use metadata_write::{
 pub use native_index::{StockNative, StockRefusal};
 pub use repository_data::{RepositoryData, StockIndex, StockSnapshot, is_blob_name};
 pub use repository_write::{NewIndex, NewSnapshot};
+pub use security_mirror::{
+    DocOrder, MAX_POINTER_BYTES, MAX_RETIRED, MIRROR_TYPES, MirrorOrder, MirrorPointer,
+    mirror_body_key, mirror_body_matches,
+};
 pub use shard_snapshot::{MAX_CHUNKS, MAX_FILES, StockFile, StockShardSnapshot};
 pub use shard_write::{NewFile, ShardGeneration, checksum_string, shard_snapshot_json};
 pub use snapshot_info::{MAX_INDICES, StockSnapshotInfo};

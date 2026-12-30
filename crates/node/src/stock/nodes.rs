@@ -1,6 +1,9 @@
 //! The nodes-level actions a Java node fans out to every member: node
 //! info, node stats, node usage and hot threads, answered on the transport
-//! worker from what the member is and reads of its host.
+//! worker from what the member is and reads of its host, and the security
+//! plugin's reload broadcast, which a member answers as reloaded: it holds
+//! no security configuration, and an unanswered broadcast fails the change
+//! that sent it.
 //!
 //! A member reports the metrics it can say truthfully and leaves the rest
 //! absent, as stock leaves out a metric it was not asked for. A Java
@@ -17,6 +20,9 @@
 use std::sync::Arc;
 
 use oss_stock_wire::Error as WireError;
+use oss_stock_wire::nodes::config_update::{
+    self, ConfigUpdateNodeRequest, ConfigUpdateNodeResponse,
+};
 use oss_stock_wire::nodes::{
     HotThreadsRequest, HttpInfo, NodeHotThreads, NodeIndicesStats, NodeInfo, NodeStats, NodeUsage,
     NodesInfoRequest, NodesStatsRequest, NodesUsageRequest, ScriptStats, TransportInfo, actions,
@@ -44,6 +50,8 @@ pub(crate) struct Local {
     host: Host,
     /// Where the member serves HTTP, once its listener is up.
     http: std::sync::OnceLock<HttpInfo>,
+    /// Wakes the security mirror's writer on the plugin's reload broadcast.
+    pub(crate) mirror: super::security_mirror::Nudge,
 }
 
 impl Local {
@@ -59,6 +67,7 @@ impl Local {
             settings,
             host: Host::new(traffic),
             http: std::sync::OnceLock::new(),
+            mirror: super::security_mirror::Nudge::default(),
         }
     }
 
@@ -217,6 +226,9 @@ enum Action {
     Stats,
     Usage,
     HotThreads,
+    /// The security plugin's reload broadcast after a change to its
+    /// configuration: answered at once, as the member holds none of it.
+    SecurityConfigUpdate,
 }
 
 struct NodesHandler {
@@ -245,6 +257,21 @@ impl Handler for NodesHandler {
                 let asked = HotThreadsRequest::read(input).map_err(malformed)?;
                 local.hot_threads(&asked).write(out)
             }
+            Action::SecurityConfigUpdate => {
+                let asked =
+                    ConfigUpdateNodeRequest::read(input, request.version).map_err(malformed)?;
+                oss_obs::info!(
+                    "the stock cluster's security configuration changed",
+                    types = asked.config_types.join(",").as_str()
+                );
+                local.mirror.nudge();
+                ConfigUpdateNodeResponse {
+                    node: local.node.clone(),
+                    updated: asked.config_types,
+                    message: None,
+                }
+                .write(out)
+            }
         };
         written.map_err(malformed)
     }
@@ -257,6 +284,7 @@ pub(crate) fn add_handlers(handlers: &mut Handlers, local: &Arc<Local>) {
         (actions::STATS, Action::Stats),
         (actions::USAGE, Action::Usage),
         (actions::HOT_THREADS, Action::HotThreads),
+        (config_update::ACTION, Action::SecurityConfigUpdate),
     ] {
         handlers.insert(
             name.to_owned(),

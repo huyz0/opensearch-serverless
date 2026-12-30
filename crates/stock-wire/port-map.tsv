@@ -44,6 +44,8 @@ src/aggs/top_hits.rs	port	server/src/main/java/org/opensearch/search/aggregation
 src/aggs/composite.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/composite/InternalComposite.java@3.10.0	with CompositeKey and bucket/missing/MissingOrder
 src/aggs/tests.rs	new		unit tests of the aggregation refusals and bounds
 src/nodes/mod.rs	new		the nodes-level family: action names, module list, and writeShort/writeDouble for its sections
+src/nodes/config_update.rs	port	opensearch-security-3.10.0.0.jar:org/opensearch/security/action/configupdate/ConfigUpdateNodeResponse.class	with ConfigUpdateRequest and TransportConfigUpdateAction.NodeConfigUpdateRequest, read from the bundle's jar: read and writeTo
+src/nodes/config_update_tests.rs	new		round trips and refusals of the security plugin's config update request and answer
 src/nodes/request.rs	port	server/src/main/java/org/opensearch/action/support/nodes/BaseNodesRequest.java@3.10.0	with NodesInfoRequest, NodesStatsRequest, NodesUsageRequest, NodesHotThreadsRequest and their Transport*Action per-node request wrappers: read and writeTo
 src/nodes/info.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/node/info/NodeInfo.java@3.10.0	writeTo, with OsInfo, ProcessInfo, TransportInfo, BoundTransportAddress, writeBuild and writeSettingsToStream; JVM, HTTP, ingest, aggregation and search pipeline info written absent
 src/nodes/peer.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/node/info/NodeInfo.java@3.10.0	the StreamInput constructor for an answer to the http and plugins metrics, with HttpInfo, BoundTransportAddress, PluginsAndModules, PluginInfo and readBuild; any other section present is refused by name
