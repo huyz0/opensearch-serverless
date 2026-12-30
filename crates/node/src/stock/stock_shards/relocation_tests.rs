@@ -124,16 +124,20 @@ fn a_relocating_primary_hands_its_context_to_the_target_here() {
     stock.open(&state, &copy).unwrap();
 
     let slot = stock.slot(&copy.shard).unwrap();
-    let (own, stats, targets) = lock(&slot)
+    let (own, stats, targets, leases) = lock(&slot)
         .with_primary(|engine, group| {
             (
                 group.own().to_owned(),
                 engine.seq_no_stats(),
                 group.targets().0,
+                super::lease_state::set_to_wire(group.leases()),
             )
         })
         .expect("leads its group");
     assert_eq!(own, "t0");
+    // The leases its recovery's operations carried: the tracker the
+    // context activates is the replica's, as Java's.
+    assert_eq!(leases, super::lease_tests::recovery_leases());
     assert_eq!(stats.local_checkpoint, 3);
     let to: Vec<&str> = targets.iter().map(|t| t.allocation_id.as_str()).collect();
     assert_eq!(

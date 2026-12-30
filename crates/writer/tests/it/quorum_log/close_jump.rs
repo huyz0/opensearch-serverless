@@ -87,6 +87,9 @@ fn spread(r: &Rig) -> (u64, String, String) {
         let appended = r.log.append(epoch, n, 6, &frame(n));
         assert!(matches!(appended, Appended::Unknown { .. }), "{appended:?}");
     }
+    // A run to `b` or `c` still waiting for its thread would otherwise land
+    // 6 and 7 once the test brings that peer back.
+    settle(|| r.log.stats());
     r.link.set("w", Mode::Down);
     (epoch, b, c)
 }

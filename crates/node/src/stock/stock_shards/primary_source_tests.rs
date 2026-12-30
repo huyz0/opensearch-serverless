@@ -426,6 +426,30 @@ fn writes_during_a_recovery_reach_the_copy() {
     assert_eq!(in_sync(&pair), Some(true));
 }
 
+// The leases the operations carried are the primary's, kept and persisted
+// by the copy.
+#[test]
+fn a_recovered_copy_holds_its_primarys_leases() {
+    let root = TempDir::new("stock-primary-source-leases");
+    let pair = pair(&root, &cluster(2, true));
+    write(&pair, &["a"]);
+    let slot = pair.primary.slot(&shard()).unwrap();
+    let leases = lock(&slot)
+        .with_primary(|_, group| {
+            group
+                .tracker_mut()
+                .add_retention_lease("a-follower", 0, "ccr", 1)
+                .unwrap()
+                .1
+        })
+        .unwrap();
+    recover(&pair);
+    let replica = pair.replica.slot(&shard()).unwrap();
+    assert_eq!(lock(&replica).leases.current(), &leases);
+    let persisted = super::lease_state::read(&pair.replica.dir(&shard())).unwrap();
+    assert_eq!(persisted.as_ref(), Some(&leases));
+}
+
 // AC-6
 #[test]
 fn a_recovery_failing_part_way_gives_back_its_copy_and_may_run_again() {

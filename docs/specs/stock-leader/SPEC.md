@@ -1,4 +1,4 @@
-# Stock cluster leader: the task queue, the service that runs it, the publication round
+# Stock cluster leader: the task queue, the service that runs it, the publication round, joins, join requests, the followers checker and the lag detector
 
 ## Serves
 
@@ -20,7 +20,33 @@ Slice 2 adds `Publication` (`Publication`, and what `Coordinator.CoordinatorPubl
 
 `Bodies` writes what a round sends (`serializeFullClusterState`, `serializeDiffClusterState`): the `publish_state` request body for each form, no parent task and the deflated payload led by the whole-state flag, made on first use and shared by every node that gets that form; the diff is `ClusterStateDiff::between` the previous state and the new one. A body past the limit, plain or deflated, is refused.
 
-Not changed: anything outside the new crate, the workspace member list and the docs. Not built: joins, checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
+Joins add `execute_joins` and `validate_join` (`JoinTaskExecutor.execute` for a manager already elected, and `addBuiltInJoinValidators`):
+
+- Not the elected manager in the state, every join fails `NotClusterManager`.
+- A node already in the state as the same process with the same roles succeeds unvalidated. Any other is checked (the major version barrier once the state is recovered, then the validators) and added, unless a node of another id has its address or a node of its id is another process (`validateAdd`), each refusal in the Java's words and with the Java exception's name (`IllegalStateException`, `IllegalArgumentException`, `NodeDecommissionedException`, which a joiner acts on). Leading, every batch yields a state to publish, changed or not, as the Java forces a publication so a joining node finishes its join and follows this manager.
+- The validators: the node's version must be compatible with the cluster's highest and lowest, which for a cluster this node leads means 3.10.0, the one version the transport accepts; every index must have been created at a version the node reads (not after its own, not before 2.0.0; `index.version.created` holds the masked id, as `Version.id` writes it, and an index without a readable one refuses the join); a node with the decommissioned attribute value may not join while the decommission is draining, in progress or successful. Remote-store nodes (a state and a segment repository attribute) and remote-publication nodes (a state and a routing-table repository attribute) are refused, and so is every join to a state that holds one, as this manager publishes over the transport only and keeps no repository metadata for them. The cluster's lowest and highest versions are taken before the batch: with one accepted version they cannot widen.
+- A cluster-manager-eligible node that joins gives its id to a voting exclusion that named it before it had one (`_absent_`), the last of that name when several join, which changes the metadata.
+
+Electing this node (`becomeClusterManagerAndTrimConflictingNodes`) stays the caretaker's elected state. Auto-expanding replicas and the post-join reroute are the host's, through `oss-stock-allocation`, on the state returned.
+
+Join requests add `JoinIntake` (`Coordinator.handleJoinRequest`, `processJoinRequest` and `JoinHelper`'s join accumulators) and `ValidationBody` (`sendValidateJoinRequest` with its `SerializedClusterStateCache`):
+
+- Elected in the state the manager service runs on, a request meets the built-in join validators, recovered or not, then the joining node is asked to validate that state; a failed validation refuses the join with `IllegalStateException` ("failure when sending a validation request to node", the cause added to the message where the Java carries it as the exception's cause). The barrier and decommission checks the Java repeats once recovered refuse nothing the validators accept here (one accepted version; the validators check decommissioning). Not elected there, a request is processed at once.
+- Processing tells the host's coordination the request's term (the larger of its minimum and its vote's), then counts its vote; a refused vote refuses the request. The request goes to the accumulator of the host's role after that, as counting a higher-term vote makes a leader or a follower stand again. Leading, the node becomes a join task (`join existing leader`); a candidate keeps the latest request of each node (by ephemeral id; the earlier one refused with "received a newer join from"), at most a bound of them, refusing one past it before its vote is counted, and on winning hands them all over as the electing batch's tasks (`elect leader`) in the order of each node's latest request, or on following refuses them ("became follower"); a follower refuses ("join target is a follower"). These refusals are `CoordinationStateRejectedException`. A request whose vote wins the election is held first and then reported won, so it is in the electing batch.
+- The validation body is the state alone, deflated, after an empty parent task, made once per state version and UUID.
+
+The followers checker adds `FollowersChecker` (`FollowersChecker`, its sending half; the answering half is the follower's in `oss-stock-coordination`):
+
+- Each node of the applied state but this one gets a checker, cluster-manager-eligible nodes first, nodes matched by ephemeral id; its first check goes out at once and each next one an interval after the answer. Checks of a stopped checker are ignored by id.
+- A node fails `disconnected` when unreachable or when its connection drops, `health check failed` when it answers unhealthy, and `followers check retry count exceeded` after the retry count of other failures in a row (an answer resets the count). A failed node keeps no checker and gets none until it leaves the applied state; the host removes it (`node-left`, through `oss-stock-allocation`).
+- The interval and the time-out are dynamic (`cluster.fault_detection.follower_check.*`, persisted settings the host reads); the retry count is read once. Stopping to lead clears every checker.
+
+The lag detector adds `LagDetector` (`LagDetector`):
+
+- The nodes of each publication but this one are tracked, by ephemeral id, with the highest version each reported applied (it never goes down). A node that leaves the tracked set drops its checks; back, it starts at version 0.
+- When a publication completes, every tracked node behind its version gets a check due `cluster.follower_lag.timeout` later (90 s, dynamic, a persisted setting the host reads); a node still behind when it is due is reported lagging, and the host removes it (`node-left`, reason `lagging`). Each node keeps at most a bound of checks (at least two); past it the newest check takes the place of the last one, so a node behind always has a check for the newest version it missed while the earlier checks keep their times. The host tracks each publication's nodes, reports each successful publish ack from another node, and starts the detector when a publication completes committed while it leads; a node is reported once per check due.
+
+Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the host's join wiring (sending the validation, the task listener answering the joiner, single-node discovery's refusal), the node-left task, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
 
 ## Acceptance criteria
 
@@ -35,6 +61,13 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-10: a refused acceptance, a failed send or a faulty node fails that node; once the rest cannot make a publish quorum every node fails and the round finishes failed; the coordination state's own rules decide acceptances and quorums (a node not elected refuses every acceptance).
 - AC-11: a cancel before the commit fails every node still in the round with the reason and finishes failed, and later answers are ignored; a cancel after the commit ends the round, which finishes when the local node applies, and a node accepting after it still gets the commit; a failed round hands back no votes; a local node that fails to apply fails the round; the local node must be in the published state; target states have the Java's names.
 - AC-12: the whole-state body reads back as a full publication of the state; the diff body reads back as a diff that makes the state of the previous one; each is written once per round and shared; a body past the limit is refused.
+- AC-13: a node not leading fails every join `NotClusterManager`; new nodes are added in order, a node joining twice in a batch is added once, a known node succeeds unvalidated and a known node with new roles is replaced; a batch that adds nothing, even one whose joins were all refused, still yields the unchanged state to publish.
+- AC-14: a node at another version is refused in the Java's words for the major barrier once recovered and for the highest and lowest versions otherwise; an index created after the node's version or before 2.0.0 refuses it, one at 2.0.0 or with no version does not; a node with the decommissioned attribute value is refused while draining, in progress or successful and accepted otherwise; an index without a readable created version refuses it; remote-store and remote-publication nodes are refused, a node with one repository attribute alone is not, and a cluster holding a remote node takes no join; a node clashing by address or by id with a node of the state or one added earlier in the batch is refused with `IllegalArgumentException`, the decommission refusal is `NodeDecommissionedException`.
+- AC-15: a joining cluster-manager-eligible node fills in the id of the exclusion naming it, the last of the name winning, and the metadata is reported changed; a data node of that name changes nothing.
+- AC-16: elected, a request meets the built-in validators, recovered or not, and is sent to the joiner to validate before its term or vote is counted; once validated it becomes a `join existing leader` task with the request's term seen and its vote counted; a failed validation refuses it; a refused vote refuses it; a request validated after the role changed goes to the new role's accumulator.
+- AC-17: a candidate holds the latest request of each node, refusing the earlier one, and up to its bound, refusing past it without counting the vote; the request whose vote wins is held then reported won, and on winning every held request comes out as `elect leader` tasks in order; on following it refuses them, and as a follower refuses new ones; a higher-term vote makes a leader or a follower hold the request; the request's term is the larger of its minimum and its vote's; the validation body reads back as the state alone, is made once per state and anew for another version or UUID, and is refused past the limit.
+- AC-18: every other node is checked at once, managers first, once each; the next check goes out an interval after the answer and a stale answer is ignored; the interval and time-out change and the retry count does not; a node fails after the retry count of failures in a row, an answer resetting the count; unreachable and unhealthy nodes and dropped connections fail at once with their reasons; a failed node is not checked again until it leaves the state, and a new process with the same id is another node; clearing stops every checker.
+- AC-19: a tracked node behind a completed publication's version a time-out later is reported with its applied version, and one that caught up is not; applied versions only grow and untracked reports are ignored; this node is not tracked; a node that leaves drops its checks and starts at version 0 when back, a node tracked again keeps its version; past the bound the newest check replaces the last, so a node that caught up to the replaced version but not the newest is reported; the time-out change applies to checks started after it, and a zero time-out or a bound under two is raised; a new process with the same id is another node.
 - AC-7: the crate depends only on stock and core crates at lower layers (`scripts/check-layering.py`), and its line coverage is at least 95%.
 
 ## Test plan
@@ -43,6 +76,10 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-5, AC-6: `crates/stock-leader/tests/it/service.rs`.
 - AC-8 to AC-11: `crates/stock-leader/tests/it/publication.rs`.
 - AC-12: `crates/stock-leader/tests/it/bodies.rs`.
+- AC-13 to AC-15: `crates/stock-leader/tests/it/joins.rs`.
+- AC-16, AC-17: `crates/stock-leader/tests/it/intake.rs`, the validation body in `bodies.rs`.
+- AC-18: `crates/stock-leader/tests/it/followers.rs`.
+- AC-19: `crates/stock-leader/tests/it/lag.rs`.
 - AC-7: `scripts/tree-checks.sh`, `scripts/coverage.sh`.
 
 ## S3 request budget

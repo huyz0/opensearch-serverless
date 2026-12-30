@@ -5,7 +5,8 @@ use oss_stock_wire::shard::ShardId;
 use oss_testkit::TempDir;
 
 use super::super::super::data_plane::{Engine, OnDisk, Prepared};
-use super::super::shard_state::{self, STATE_DIR, ShardState};
+use super::super::shard_state::{self, ShardState};
+use super::super::state_file::STATE_DIR;
 use super::super::tests::{assigned, bulk, index, shards, state};
 
 fn other_uuid(shard: &ShardId) -> ShardId {
@@ -117,7 +118,7 @@ fn a_replica_writes_its_state_when_its_recovery_starts() {
 }
 
 #[test]
-fn a_state_that_cannot_be_written_fails_the_open() {
+fn a_state_directory_in_the_way_fails_the_open_and_the_recovery() {
     let root = TempDir::new("stock-on-disk-unwritable");
     let engine = shards(&root);
     let copy = assigned(true, "new shard recovery", "a0");
@@ -131,10 +132,86 @@ fn a_state_that_cannot_be_written_fails_the_open() {
     let why = again
         .open(&state(), &assigned(true, "existing store recovery", "a0"))
         .unwrap_err();
-    assert!(why.contains("shard state"), "{why}");
+    // The leases persisted under it are read first, as Java's engine
+    // opens.
+    assert!(why.contains("retention leases"), "{why}");
     assert!(again.slot(&copy.shard).is_none());
     let replica = assigned(false, "peer recovery", "r1");
     assert!(
         matches!(again.prepare(&state(), &replica), Prepared::Failed(w) if w.contains("shard state"))
     );
+}
+
+#[test]
+fn a_primary_reopened_here_starts_from_the_leases_it_persisted_and_lists_them() {
+    use oss_stock_engine::seqno::{RetentionLease, RetentionLeases};
+
+    let root = TempDir::new("stock-on-disk-leases");
+    let engine = shards(&root);
+    let copy = assigned(true, "new shard recovery", "a0");
+    let shard = &copy.shard;
+    engine.open(&state(), &copy).unwrap();
+    engine.close(shard);
+    let lease = |id: &str, source: &str| RetentionLease::new(id, 4, 7, source).unwrap();
+    let persisted = RetentionLeases::new(
+        3,
+        9,
+        vec![
+            lease("peer_recovery/elsewhere", "peer recovery"),
+            lease("a-user", "ccr"),
+        ],
+    )
+    .unwrap();
+    super::super::lease_state::write(&engine.dir(shard), &persisted).unwrap();
+    assert!(
+        shards(&root).listing(shard).unwrap().leases.is_empty(),
+        "a copy only on disk lists none"
+    );
+
+    let again = shards(&root);
+    again
+        .open(&state(), &assigned(true, "existing store recovery", "a0"))
+        .unwrap();
+    let listed = again.listing(shard).expect("listed").leases;
+    assert!(
+        listed.iter().any(|l| l.id == "peer_recovery/elsewhere"
+            && l.retaining_sequence_number == 4
+            && l.source == "peer recovery"),
+        "{listed:?}"
+    );
+    assert!(
+        listed.iter().all(|l| l.source == "peer recovery"),
+        "only peer-recovery leases are listed: {listed:?}"
+    );
+    // A primary's leases are its tracker's.
+    let slot = again.slot(shard).unwrap();
+    super::super::shards::lock(&slot)
+        .with_primary(|_, group| {
+            group
+                .tracker_mut()
+                .add_retention_lease("peer_recovery/added", 5, "peer recovery", 1)
+                .unwrap();
+        })
+        .unwrap();
+    let listed = again.listing(shard).expect("listed").leases;
+    assert!(
+        listed.iter().any(|l| l.id == "peer_recovery/added"),
+        "{listed:?}"
+    );
+}
+
+#[test]
+fn a_copy_whose_lease_file_does_not_read_does_not_open() {
+    let root = TempDir::new("stock-on-disk-bad-leases");
+    let engine = shards(&root);
+    let copy = assigned(true, "new shard recovery", "a0");
+    let shard = &copy.shard;
+    engine.open(&state(), &copy).unwrap();
+    engine.close(shard);
+    let states = engine.dir(shard).join(STATE_DIR);
+    std::fs::write(states.join("retention-leases-3.st"), b"not leases").unwrap();
+    let why = shards(&root)
+        .open(&state(), &assigned(true, "existing store recovery", "a0"))
+        .unwrap_err();
+    assert!(why.contains("retention leases"), "{why}");
 }

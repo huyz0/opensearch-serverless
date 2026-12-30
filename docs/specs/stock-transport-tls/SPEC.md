@@ -36,6 +36,7 @@ Not changed: a serverless node's transport, handshake, action table and requests
 - AC-6: a member whose certificate is not in the Java nodes' `nodes_dn` does not join, and its log names the refusal the manager sent.
 - AC-7: a serverless node's transport is unchanged: the transport suite and `crates/node/tests/it/serverless_no_stock_actions.rs` pass with no assertion edited, the no-stock test run passes, `cargo tree -p oss-node --features reader,writer,coordinator` reaches no `oss-stock-tls`, and a serverless node given `plugins.security.ssl.*` keys starts as before.
 - AC-8: each setting refused by name above is refused at start naming it, as is a missing certificate file.
+- AC-9: a member answers the security plugin's reload broadcast `cluster:admin/opendistro_security/config/update[n]` (sent to every node after each change to the plugin's configuration index) at once, as reloaded, naming the types it was sent, and logs them; it holds no security configuration to reload. Without it a change through `_plugins/_security/api` or `securityadmin` is written but answers 500 "Failed node [<member>]" while a member is joined (seen on the rig before the fix).
 
 ## Test plan
 
@@ -44,6 +45,7 @@ Not changed: a serverless node's transport, handshake, action table and requests
 - AC-5, AC-6: the rig, run in the slice's evidence.
 - AC-7: the existing suites and a `cargo tree` check.
 - AC-8: config unit tests.
+- AC-9: the wire's round trips (ported from the plugin's 3.10.0.0 classes, read from the bundle's jar with `javap`), a handler test, and `rig_security_reload.py` on the security rig, seen failing (500) with a member built before the handler.
 
 ## S3 request budget
 

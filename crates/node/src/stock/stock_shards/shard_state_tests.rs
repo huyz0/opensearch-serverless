@@ -1,6 +1,10 @@
 //! The shard state file against one stock 3.10.0 wrote
 //! (`fixtures/java-state-0.st`, see `fixtures/README.md`).
 
+use std::fs;
+
+use oss_format::smile_from_json;
+
 use super::*;
 
 const JAVA: &[u8] = include_bytes!("fixtures/java-state-0.st");

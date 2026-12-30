@@ -101,7 +101,8 @@ fn modes_announce_the_data_role_and_the_attributes() {
         [
             ("zone", "a"),
             ("oss_storage_hybrid", "true"),
-            ("oss_storage_ebs", "true")
+            ("oss_storage_ebs", "true"),
+            ("oss_security_mirror", "true")
         ]
     );
 }

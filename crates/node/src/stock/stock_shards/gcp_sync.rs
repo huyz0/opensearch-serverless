@@ -90,7 +90,7 @@ impl StockShards {
             bodies.push(body);
         }
         let answers = self.send_all(
-            (GLOBAL_CHECKPOINT_SYNC_REPLICA, COPY_DEADLINE),
+            (shard, GLOBAL_CHECKPOINT_SYNC_REPLICA, COPY_DEADLINE),
             &plan.targets,
             &bodies,
         );

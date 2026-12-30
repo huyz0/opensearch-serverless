@@ -1829,8 +1829,12 @@ src/plugin_proxy/divert/write_tests.rs	new		tests of writes to a stock-held name
 src/plugin_proxy/divert/watch/pipelines_tests.rs	new		tests of stock indices with a default pipeline in the health report
 src/stock/stock_shards/on_disk.rs	port	server/src/main/java/org/opensearch/gateway/TransportNodesListGatewayStartedShards.java@b9f09249	the stock copies on this member's disk as the gateway allocator asks after them, and the shard state each copy writes (also TransportNodesListShardStoreMetadata, IndexShard.persistMetadata)
 src/stock/stock_shards/on_disk_tests.rs	new		tests of the gateway answers from the stock copies on disk
-src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	a stock copy's shard state file (ShardStateMetadata) in Java's format
+src/stock/stock_shards/shard_state.rs	port	server/src/main/java/org/opensearch/index/shard/ShardStateMetadata.java@b9f09249	a stock copy's shard state document (ShardStateMetadata), in state_file's frame
 src/stock/stock_shards/shard_state_tests.rs	new		tests of the shard state file against one stock 3.10.0 wrote
+src/stock/stock_shards/state_file.rs	port	server/src/main/java/org/opensearch/gateway/MetadataStateFormat.java@b9f09249	the frame and generations of a stock copy's _state files
+src/stock/stock_shards/lease_state.rs	port	server/src/main/java/org/opensearch/index/seqno/RetentionLeases.java@b9f09249	a stock copy's retention lease file and the leases a replica holds
+src/stock/stock_shards/lease_state_tests.rs	new		tests of the retention lease file against one stock 3.10.0 wrote
+src/stock/stock_shards/lease_tests.rs	new		tests of the leases a stock replica takes, persists, lists and carries into its promotion
 src/stock/stock_shards/lost.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy that fails while open let go and recorded for the data plane to report (failShard)
 src/stock/stock_shards/lost_tests.rs	new		tests of a stock copy lost while open
 src/stock/stock_shards/upkeep.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy kept between requests: periodic and idle flush, translog roll, background refresh, maybeSyncGlobalCheckpoint (with IndexingMemoryController, IndexService tasks)
@@ -1838,3 +1842,15 @@ src/stock/stock_shards/upkeep_tests.rs	new		tests of a stock copy kept between r
 src/stock/stock_shards/gcp_sync.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	a stock primary sending a global checkpoint sync to its copies
 src/get_published.rs	new		a follower's get read from its published commit; stock's follower answers a get from its own engine, which here no writer may open while it follows
 src/search_published_get.rs	new		the search side's open shard lookup behind a follower's get; no Java counterpart
+src/stock/stock_shards/replica_retry.rs	port	server/src/main/java/org/opensearch/action/support/replication/ReplicationOperation.java@b9f09249	a replica phase tried again on load and connect failures (performOnReplica RetryableAction, shouldRetry, PendingReplicationActions)
+src/stock/stock_shards/replica_retry_tests.rs	new		tests of replica phases tried again
+src/stock/open_bucket.rs	new		opening a member's bucket: writers, reclaim, upkeep and the lease
+src/stock/security_mirror/mod.rs	new		the security config mirror's writer on a member
+src/stock/security_mirror/allow.rs	new		the mirror's allow-list over the security plugin's stored documents
+src/stock/security_mirror/allow_tests.rs	new		tests of the mirror's allow-list
+src/stock/security_mirror/read.rs	new		the designated member's read of the security documents until two agree
+src/stock/security_mirror/read_tests.rs	new		tests of the mirror's read
+src/stock/security_mirror/publish.rs	new		publishing the mirror: body by conditional create, pointer by conditional swap
+src/stock/security_mirror/publish_tests.rs	new		tests of publishing the mirror over the S3 emulator
+src/stock/security_mirror/run.rs	new		the designated member's mirror loop, its nudge and its transport reads
+src/stock/security_mirror/run_tests.rs	new		tests of the designation and the mirror passes

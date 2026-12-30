@@ -5,6 +5,14 @@
 
 /// What a round sends: each form written once.
 mod bodies;
+/// The followers checker: checks, failures, settings.
+mod followers;
+/// Join requests: validation by the joiner, holding, refusals.
+mod intake;
+/// Joins: validation, adding nodes, voting exclusions.
+mod joins;
+/// The lag detector: applied versions, checks, the bound.
+mod lag;
 /// A publication round: forms, commit, completion, failures.
 mod publication;
 /// Nodes, a fake coordination state and helpers for publication rounds.

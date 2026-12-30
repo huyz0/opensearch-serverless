@@ -237,10 +237,12 @@ pub use snapshot_restore::{RestoreIndex, RestoreShard};
 pub use snapshot_state::SnapshotState;
 pub use snapshot_write::{IndexCapture, ShardCapture, SnapshotDraft};
 pub use stock::{
-    EnvelopeLimits as StockEnvelopeLimits, LandingRecord as StockLandingRecord,
-    LandingState as StockLandingState, MAX_ALIASES as STOCK_MAX_ALIASES,
-    MAX_CHUNKS as STOCK_MAX_CHUNKS, MAX_FILES as STOCK_MAX_FILES, MAX_INDICES as STOCK_MAX_INDICES,
-    MAX_LANDING_BYTES as STOCK_MAX_LANDING_BYTES, MAX_SETTINGS as STOCK_MAX_SETTINGS,
+    DocOrder as MirrorDocOrder, EnvelopeLimits as StockEnvelopeLimits,
+    LandingRecord as StockLandingRecord, LandingState as StockLandingState,
+    MAX_ALIASES as STOCK_MAX_ALIASES, MAX_CHUNKS as STOCK_MAX_CHUNKS, MAX_FILES as STOCK_MAX_FILES,
+    MAX_INDICES as STOCK_MAX_INDICES, MAX_LANDING_BYTES as STOCK_MAX_LANDING_BYTES,
+    MAX_POINTER_BYTES as MIRROR_MAX_POINTER_BYTES, MAX_RETIRED as MIRROR_MAX_RETIRED,
+    MAX_SETTINGS as STOCK_MAX_SETTINGS, MIRROR_TYPES, MirrorOrder, MirrorPointer,
     NewFile as StockNewFile, NewIndex as StockNewIndex, NewIndexMetadata as StockNewIndexMetadata,
     NewSnapshot as StockNewSnapshot, NewSnapshotInfo as StockNewSnapshotInfo,
     RepositoryData as StockRepositoryData, ShardGeneration as StockShardGeneration, StockFile,
@@ -250,7 +252,7 @@ pub use stock::{
     default_routing_shards as stock_default_routing_shards, from_json as stock_blob_from_json,
     global_metadata_json as stock_global_metadata_json,
     index_metadata_json as stock_index_metadata_json, is_blob_name, lucene_version_of,
-    shard_snapshot_json as stock_shard_snapshot_json,
+    mirror_body_key, mirror_body_matches, shard_snapshot_json as stock_shard_snapshot_json,
     snapshot_info_json as stock_snapshot_info_json, to_json as stock_blob_to_json,
     verified_body as stock_verified_body,
 };

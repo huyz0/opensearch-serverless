@@ -14,15 +14,37 @@
 //!
 //! [`Bodies`] writes what a round sends, each form once.
 //!
-//! Not built yet: joins, the followers checker,
-//! the lag detector, the reconfigurator, cluster bootstrap.
+//! [`execute_joins`] adds joining nodes to the state after the built-in
+//! join validators ([`validate_join`]).
+//!
+//! [`JoinIntake`] takes join requests as they arrive: validated by the
+//! joining node and submitted while leading, held while a candidate,
+//! refused while following; [`ValidationBody`] is the state it validates.
+//!
+//! [`FollowersChecker`] checks every other node of the cluster and
+//! reports the ones that fail.
+//!
+//! [`LagDetector`] reports the nodes that have not applied a published
+//! state a time-out after its publication completed.
+//!
+//! Not built yet: the reconfigurator, cluster bootstrap.
 
+pub mod followers;
+pub mod joins;
+pub mod lag;
 pub mod publication;
 pub mod service;
 pub mod tasks;
 
+pub use followers::{CheckAnswer, CheckId, CheckStep, FollowersChecker};
+pub use joins::{
+    ELECT_LEADER, JOIN_EXISTING_LEADER, JoinIntake, JoinRefusal, JoinStep, JoinTask, Role, Votes,
+    execute_joins, validate_join,
+};
+pub use lag::{LagDetector, Lagging};
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
+    ValidationBody,
 };
 pub use service::{
     BatchResult, ManagerService, NextState, Outcome, Published, Step, TaskExecutors, TaskFailure,

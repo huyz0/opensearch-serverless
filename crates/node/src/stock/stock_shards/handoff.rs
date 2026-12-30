@@ -107,8 +107,10 @@ impl Handler for Handoff {
             routing: table_routing(&asked.context.routing),
         };
         let own = held.allocation_id.clone();
+        // ALLOC: the copy's leases, once a relocation handed off.
+        let leases = held.leases.current().clone();
         let group = held
-            .with_replica(|engine| Group::handed(&own, engine, (&state, shard), context))
+            .with_replica(|engine| Group::handed((&own, leases), engine, (&state, shard), context))
             .ok_or_else(|| refuse::not_held(shard))?
             .map_err(|why| refuse::on(refuse::illegal_state(why), shard))?;
         held.group = Some(group);

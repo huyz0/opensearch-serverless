@@ -7,8 +7,9 @@
 //!
 //! Sans-IO. The host sends each [`Effect`] and feeds back the answers:
 //! [`Publication::publish_response`], [`Publication::publish_failed`],
-//! [`Publication::commit_response`]; [`Publication::faulty`] when the
-//! followers checker drops a node; [`Publication::cancel`] when
+//! [`Publication::commit_response`]; [`Publication::faulty`] for a node
+//! found faulty mid-round (the Java passes the followers checker's faulty
+//! nodes only to `start`, which this does too); [`Publication::cancel`] when
 //! `cluster.publish.timeout` fires. The local node is a target like any
 //! other: the host hands it the publication and the commit in process and
 //! applies the state only once the round [`Effect::Finished`].
@@ -21,7 +22,7 @@ mod bodies;
 mod effects;
 mod target;
 
-pub use bodies::Bodies;
+pub use bodies::{Bodies, ValidationBody};
 pub use effects::{Coordination, Effect, Finished, Form, SendFailure};
 pub use target::TargetState;
 

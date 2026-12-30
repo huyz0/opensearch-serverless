@@ -3,7 +3,7 @@ use std::sync::Arc;
 use oss_stock_cluster_state::custom::CustomRegistry;
 use oss_stock_cluster_state::{ClusterState, ClusterStateDiff, WireCtx};
 use oss_stock_coordination::wire::{Publication as Payload, read_state_payload};
-use oss_stock_leader::{Bodies, Form};
+use oss_stock_leader::{Bodies, Form, ValidationBody};
 use oss_transport::stream::TaskId;
 use oss_transport::version::WireVersion;
 
@@ -64,4 +64,26 @@ fn a_body_past_the_limit_is_refused() {
     let mut bodies = Bodies::new(16);
     assert!(bodies.body(Form::Full, &state, &previous, &ctx).is_err());
     assert!(bodies.body(Form::Diff, &state, &previous, &ctx).is_err());
+}
+
+#[test]
+fn the_validation_body_is_the_state_alone_once_per_state() {
+    let registry = CustomRegistry::empty();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let (previous, state) = states();
+    let mut validation = ValidationBody::new(LIMIT);
+    let body = validation.body(&state, &ctx).unwrap();
+    let (parent, plain) = read_state_payload(&body, LIMIT).unwrap();
+    assert_eq!(parent, TaskId::EMPTY);
+    // No whole-state flag: the state's bytes from the first one.
+    assert_eq!(ClusterState::from_bytes(&plain, &ctx).unwrap(), state);
+    assert!(Arc::ptr_eq(&body, &validation.body(&state, &ctx).unwrap()));
+    // Another state, or the same version with another UUID, is made anew.
+    let other = validation.body(&previous, &ctx).unwrap();
+    assert!(!Arc::ptr_eq(&body, &other));
+    let mut renamed = previous.clone();
+    renamed.state_uuid = "uuid-other".to_owned();
+    let again = validation.body(&renamed, &ctx).unwrap();
+    assert!(!Arc::ptr_eq(&other, &again));
+    assert!(ValidationBody::new(16).body(&state, &ctx).is_err());
 }

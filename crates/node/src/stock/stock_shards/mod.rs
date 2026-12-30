@@ -3,6 +3,7 @@
 
 mod gcp_sync;
 mod handoff;
+mod lease_state;
 mod lost;
 mod on_disk;
 mod peers;
@@ -16,6 +17,7 @@ mod recovery;
 mod recovery_after;
 mod relocation_source;
 mod replica_permit;
+mod replica_retry;
 mod replica_syncs;
 mod replica_writes;
 mod replicas;
@@ -25,6 +27,7 @@ mod shard_state;
 mod shards;
 pub(crate) mod slot;
 mod split;
+mod state_file;
 mod target_actions;
 mod upkeep;
 
@@ -109,6 +112,8 @@ pub(crate) fn add_with_shard_actions(
 }
 
 #[cfg(test)]
+mod lease_tests;
+#[cfg(test)]
 mod primary_broadcast_tests;
 #[cfg(test)]
 mod primary_source_tests;
@@ -126,6 +131,8 @@ mod relocation_source_tests;
 mod relocation_tests;
 #[cfg(test)]
 mod replica_follow_tests;
+#[cfg(test)]
+mod replica_retry_tests;
 #[cfg(test)]
 mod replica_support;
 #[cfg(test)]

@@ -8,11 +8,7 @@ use oss_stock_wire::bulk::{
 };
 use oss_stock_wire::common::TimeValue;
 use oss_stock_wire::exception::WireException;
-use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
-use oss_stock_wire::replication::{
-    GlobalCheckpointSyncRequest, ResyncReplicationRequest, RetentionLeaseBackgroundSyncRequest,
-    RetentionLeases,
-};
+use oss_stock_wire::replication::{ResyncReplicationRequest, RetentionLeases};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -52,14 +48,14 @@ fn header(target: Target) -> ReplicationHeader {
     }
 }
 
-fn full() -> ReplicationHeader {
+pub(super) fn full() -> ReplicationHeader {
     header(Target::Full {
         shard: Some(shard()),
         index: INDEX.into(),
     })
 }
 
-fn concrete<R>(to: To<'_>, request: R) -> Concrete<R> {
+pub(super) fn concrete<R>(to: To<'_>, request: R) -> Concrete<R> {
     Concrete {
         target_allocation_id: to.allocation_id.into(),
         primary_term: to.primary_term,
@@ -78,28 +74,16 @@ pub(super) fn sync_body(
     primary_term: i64,
     global_checkpoint: i64,
 ) -> Vec<u8> {
-    let to = To {
-        allocation_id,
-        primary_term,
-        global_checkpoint,
+    let leases = RetentionLeases {
+        primary_term: 1,
+        version: 1,
+        leases: Vec::new(),
     };
-    if action == GLOBAL_CHECKPOINT_SYNC_REPLICA {
-        let c = concrete(to, GlobalCheckpointSyncRequest { header: full() });
-        encode(|o| c.write(o, |r, o| r.write(o)))
-    } else {
-        let c = concrete(
-            to,
-            RetentionLeaseBackgroundSyncRequest {
-                header: full(),
-                leases: RetentionLeases {
-                    primary_term: 1,
-                    version: 1,
-                    leases: Vec::new(),
-                },
-            },
-        );
-        encode(|o| c.write(o, |r, o| r.write(o)))
-    }
+    super::lease_tests::lease_sync_body(
+        action,
+        (allocation_id, primary_term, global_checkpoint),
+        leases,
+    )
 }
 
 /// One item of a replicated bulk, with what its primary did.
@@ -379,6 +363,9 @@ pub(super) enum Replica {
     Takes(Handlers),
     /// It fails with this.
     Fails(RemoteException),
+    /// It fails with this as many times as the count says, then the
+    /// replica member's handlers take it.
+    FailsThen(Mutex<usize>, RemoteException, Handlers),
 }
 
 /// The primary's network: replica phases to the replica, shard failures to
@@ -427,6 +414,16 @@ impl PeerCall for Network {
             _ => match &self.replica {
                 Replica::Takes(handlers) => call(handlers, action, body).map_err(CallError::Remote),
                 Replica::Fails(e) => Err(CallError::Remote(e.clone())),
+                Replica::FailsThen(left, e, handlers) => {
+                    let mut left = left.lock().unwrap();
+                    if *left == 0 {
+                        drop(left);
+                        call(handlers, action, body).map_err(CallError::Remote)
+                    } else {
+                        *left = left.saturating_sub(1);
+                        Err(CallError::Remote(e.clone()))
+                    }
+                }
             },
         }
     }
