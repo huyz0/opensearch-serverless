@@ -17,6 +17,8 @@ mod support;
 
 mod ebs_rig;
 
+use std::sync::atomic::Ordering;
+
 use ebs_rig::{Fleet, count, ebs_fleet, recorded, stats, until};
 
 /// Every disk past high, none at flood, and the shortest shed window.
@@ -24,6 +26,11 @@ const PAST_HIGH: &str = r#"{"persistent":{"cluster.routing.allocation.disk.thres
 
 #[test]
 fn past_high_an_ebs_holder_lets_its_copy_go_only_after_another_node_keeps_it() {
+    // A 3 s lease leaves about 0.9 s for a renewal that a busy disk's
+    // fsync can take whole: all three leases once lapsed together, the
+    // writer's shard was released, and the old writer later shed its copy
+    // as a holder. Nothing here waits on a lease running out.
+    ebs_rig::LEASE_TTL_MILLIS.store(10_000, Ordering::Relaxed);
     let fleet = ebs_fleet(3);
     let (writer, holder) = (fleet.writer, fleet.holder);
     let other = (0..3)
