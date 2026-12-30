@@ -20,6 +20,8 @@ fn follow(started: u64, reason: Option<&str>) -> Arc<Follow> {
         state: State::Syncing,
         reason: reason.map(str::to_owned),
         started_millis: started,
+        node: None,
+        ephemeral: None,
     })
 }
 

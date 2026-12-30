@@ -169,7 +169,7 @@ impl ReplicationService {
             target: follower.clone(),
             state: bucket::State::Active,
             started_millis,
-            runner: None,
+            runner: Some((self.node.clone(), self.ephemeral.clone())),
         };
         let count = self.bucket_count().map_err(unavailable)?;
         bucket::put(
@@ -190,6 +190,8 @@ impl ReplicationService {
             state: State::Bootstrapping,
             reason: None,
             started_millis,
+            node: Some(self.node.clone()),
+            ephemeral: Some(self.ephemeral.clone()),
         };
         let generation = self.write_record(&record)?;
         // ALLOC: one name a start, for the nudge.

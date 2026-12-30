@@ -57,6 +57,8 @@ pub(crate) struct ReplicationService {
     buckets: OnceLock<u32>,
     /// This node's id, as the live members name it.
     node: String,
+    /// This node's process, its lease's ephemeral id.
+    ephemeral: String,
     /// The live members, which choose each registry bucket's server.
     fleet: Option<Arc<crate::writer::LiveLeases>>,
     /// The follows this node serves and their schedule.
@@ -199,6 +201,7 @@ pub(crate) fn mount(
         role: Arc::clone(role),
         buckets: OnceLock::new(),
         node: config.node_id.clone(),
+        ephemeral: config.ephemeral_id.clone(),
         fleet: config.fleet.clone(),
         stream: Arc::default(),
     });

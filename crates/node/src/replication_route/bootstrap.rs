@@ -55,7 +55,7 @@ impl ReplicationService {
     }
 
     /// Whether `record`'s follow is still the one running: active, into
-    /// the same follower, started at the same time. One GET, tried again
+    /// the same follower, started at the same time, by the same process. One GET, tried again
     /// after a short wait when the store fails; a record that stays
     /// unread is an error, never taken as an end.
     pub(super) fn still_following(&self, record: &Follow) -> Result<bool, String> {
@@ -66,9 +66,7 @@ impl ReplicationService {
                 Ok(held) => {
                     return Ok(matches!(
                         held,
-                        Some((held, _)) if held.state.is_active()
-                            && held.follower_uuid == record.follower_uuid
-                            && held.started_millis == record.started_millis
+                        Some((held, _)) if held.state.is_active() && same_run(&held, record)
                     ));
                 }
                 Err(e) => last = e,
@@ -211,7 +209,9 @@ impl ReplicationService {
     }
 
     /// Writes `record`, last read or written at `generation`, with `state`
-    /// and `reason` while it is still this follow and active: one swap, and
+    /// and `reason` while it is still this follow, in the state it was read
+    /// in and run by the same process (a first copy another node took over
+    /// is no longer this one's to move): one swap, and
     /// a GET and a swap more a conflict. The generation written, or `None`
     /// when the follow is no longer this one or active.
     pub(super) fn rewrite(
@@ -232,14 +232,55 @@ impl ReplicationService {
             let Some((held, at)) = follow::read(&*self.store, &self.base, &next.follower)? else {
                 return Ok(None);
             };
-            if !held.state.is_active()
-                || held.follower_uuid != next.follower_uuid
-                || held.started_millis != next.started_millis
-            {
+            if !(held.state.is_active() && held.state == record.state && same_run(&held, record)) {
                 return Ok(None);
             }
             generation = at;
         }
         Err("the record kept changing".to_owned())
+    }
+}
+
+/// Whether `held` is the follow `record` is, run by the same process: a
+/// first copy a bucket server took over names that server.
+pub(super) fn same_run(held: &Follow, record: &Follow) -> bool {
+    held.follower_uuid == record.follower_uuid
+        && held.started_millis == record.started_millis
+        && held.node == record.node
+        && held.ephemeral == record.ephemeral
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_run;
+    use crate::writer::migrate::follow::{Follow, State};
+
+    #[test]
+    fn a_first_copy_taken_over_is_no_longer_its_starter_s_run() {
+        let starter = Follow {
+            follower: "copy".into(),
+            follower_uuid: "Fu".into(),
+            leader_alias: "east".into(),
+            leader_index: "logs".into(),
+            leader_uuid: "Lu".into(),
+            leader_bucket: None,
+            shards: 1,
+            state: State::Bootstrapping,
+            reason: None,
+            started_millis: 1,
+            node: Some("n1".into()),
+            ephemeral: Some("e1".into()),
+        };
+        assert!(same_run(&starter, &starter));
+        let taken = Follow {
+            ephemeral: Some("e2".into()),
+            ..starter.clone()
+        };
+        assert!(!same_run(&taken, &starter));
+        let restarted = Follow {
+            started_millis: 2,
+            ..starter.clone()
+        };
+        assert!(!same_run(&restarted, &starter));
     }
 }

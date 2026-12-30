@@ -320,11 +320,13 @@ impl ReplicationService {
             Ok(Some((record, generation))) if record.state == State::Syncing => {
                 self.hold(record, generation, b, tuning);
             }
-            // Still in its first copy: the node copying it nudges when done.
+            // Still in its first copy: the node copying it nudges when done,
+            // and one that is gone has it taken over.
             Ok(Some((record, _))) if record.state == State::Bootstrapping => {
                 if !self.holds_same(&record) {
                     self.drop_named(follower);
                 }
+                self.watch_first_copy(&record, b);
             }
             Ok(Some((record, _))) => {
                 self.drop_named(follower);

@@ -15,6 +15,8 @@ fn follow(name: &str, shards: u32) -> Arc<Follow> {
         state: State::Syncing,
         reason: None,
         started_millis: 7,
+        node: None,
+        ephemeral: None,
     })
 }
 

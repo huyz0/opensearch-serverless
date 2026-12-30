@@ -126,6 +126,8 @@ mod tests {
             state: State::Bootstrapping,
             reason: None,
             started_millis: 1,
+            node: None,
+            ephemeral: None,
         };
         for (state, holds) in [
             (State::Bootstrapping, true),
