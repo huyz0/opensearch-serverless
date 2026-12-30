@@ -107,6 +107,16 @@ fn a_run_that_sealed_itself_is_refused_a_resume_every_time() {
         seal::close(&store, ("", &target), generation, None),
         Ok(true)
     );
+    // The run writes its record `cancelled` and then leaves the node's
+    // running set: a resume in between is refused as overlapping it.
+    let started = std::time::Instant::now();
+    while call(&node, "POST", "/_serverless/migrations/m/_resume", None)
+        .text()
+        .contains("already reads or writes")
+    {
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     for attempt in 0..2 {
         let r = call(&node, "POST", "/_serverless/migrations/m/_resume", None);
         assert_eq!(r.status, 409, "try {attempt}: {}", r.text());
