@@ -130,6 +130,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         "under security, a multi term vectors item names its path's index",
                     ),
                 )))
+            } else if let Err((status, e)) = req.place_item(index) {
+                Err(Answer::Rest(RestError::exception(status, e)))
             } else {
                 self.vectors_of(view.as_ref(), index, item.id.as_deref(), &item.ask)
             };

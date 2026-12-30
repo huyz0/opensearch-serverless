@@ -23,6 +23,23 @@ pub trait IndexMap: Send + Sync + std::fmt::Debug {
     fn map<'n>(&self, name: &'n str) -> Result<Cow<'n, str>, RestError>;
 }
 
+/// Says whether a request served here may name an index or alias that one
+/// of its items (a bulk action, a multi get doc, a multi search header, a
+/// multi term vectors doc) names: a name another serverless cluster holds
+/// is refused item by item. Only requests a client sent are placed: a
+/// [`crate::Local`] call runs no hook and carries none.
+pub trait ItemPlace: Send + Sync + std::fmt::Debug {
+    /// `Ok` when `name` may be served here.
+    ///
+    /// # Errors
+    ///
+    /// The item's refusal, with the status it is answered with.
+    fn place(&self, name: &str) -> Result<(), (u16, crate::error::Exception)>;
+}
+
+/// A shared item placement, as a request holds it.
+pub type Placer = Arc<dyn ItemPlace>;
+
 /// Runs once per routed, authorized request just before its handler.
 pub trait RequestHook: Send + Sync {
     /// May set a namespace on `req` ([`Request::set_index_map`]) or refuse it.
@@ -81,6 +98,7 @@ pub(crate) struct Hooks {
     before: Option<Arc<dyn RequestHook>>,
     after: Option<Arc<dyn ResponseHook>>,
     observer: Option<Arc<dyn RequestObserver>>,
+    place: Option<Placer>,
 }
 
 /// A shared index map, as a request holds it.
@@ -98,6 +116,14 @@ impl crate::router::Router {
     #[must_use]
     pub fn with_response_hook(mut self, hook: Arc<dyn ResponseHook>) -> Self {
         self.hook.after = Some(hook);
+        self
+    }
+
+    /// Places every item name a routed request's handler reads through
+    /// `place` ([`Request::place_item`]).
+    #[must_use]
+    pub fn with_item_place(mut self, place: Placer) -> Self {
+        self.hook.place = Some(place);
         self
     }
 
@@ -147,6 +173,7 @@ impl crate::router::Router {
 
     /// Runs the request hook, if one is set.
     pub(crate) fn run_hook(&self, req: &mut Request<'_>) -> Result<(), RestError> {
+        req.item_place.clone_from(&self.hook.place);
         self.hook
             .before
             .as_deref()

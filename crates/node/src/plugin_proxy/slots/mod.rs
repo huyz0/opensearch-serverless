@@ -15,6 +15,7 @@
 
 mod forward;
 mod hop;
+mod items;
 mod names;
 
 use std::sync::Arc;
@@ -87,19 +88,30 @@ fn owner<'a>(mapped: &'a Mapped, names: &[String]) -> Result<Option<&'a str>, Re
     for name in names {
         let at = mapped.map().place_name(name).owner;
         match owner {
-            Some(seen) if seen != at => {
-                return Err(RestError::exception(
-                    400,
-                    Exception::new(
-                        "illegal_argument_exception",
-                        "the request names indices held by two serverless clusters; send one request to each",
-                    ),
-                ));
-            }
+            Some(seen) if seen != at => return Err(spans(mapped, names)),
             _ => owner = Some(at),
         }
     }
     Ok(owner.filter(|o| *o != mapped.this()))
+}
+
+/// The refusal of a path naming two clusters' names: it lists the names
+/// this cluster does not hold, or every name when it holds none of them.
+fn spans(mapped: &Mapped, names: &[String]) -> RestError {
+    let foreign = names
+        .iter()
+        .filter(|name| mapped.map().place_name(name).owner != mapped.this())
+        .map(String::as_str)
+        // ALLOC: error path; the names, bounded by the path.
+        .collect::<Vec<_>>()
+        .join(",");
+    RestError::exception(
+        400,
+        Exception::new(
+            "illegal_argument_exception",
+            crate::settings::clusters_live::elsewhere(&foreign),
+        ),
+    )
 }
 
 /// What a request answers while the map a node holds does not read.
@@ -131,13 +143,15 @@ pub(crate) fn mount(router: Router, live: &Arc<LiveClusters>, max_body: u64) -> 
         in_flight: AtomicUsize::new(0),
         max_body,
     };
-    router.with_divert(
-        // ALLOC: once a node.
-        Arc::new(Slots {
-            live: Arc::clone(live),
-        }),
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| forward.handle(req, resp),
-    )
+    router
+        .with_item_place(Arc::new(items::SlotItems::new(Arc::clone(live))))
+        .with_divert(
+            // ALLOC: once a node.
+            Arc::new(Slots {
+                live: Arc::clone(live),
+            }),
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| forward.handle(req, resp),
+        )
 }
 
 #[cfg(test)]

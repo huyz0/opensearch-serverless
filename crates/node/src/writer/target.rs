@@ -11,6 +11,8 @@ use super::{Failure, WriterRole, fanout};
 pub struct RoleTarget<'r> {
     role: &'r WriterRole,
     auto: Option<&'r crate::doc_route::auto_create::RequestCreate>,
+    /// Where the names the items give are served; none places nothing.
+    place: Option<&'r dyn oss_rest::ItemPlace>,
     /// What every slice of the request shares while groups are held.
     bulk: super::hold::BulkHold,
 }
@@ -21,6 +23,7 @@ impl<'r> RoleTarget<'r> {
         Self {
             role,
             auto: None,
+            place: None,
             bulk: super::hold::BulkHold::start(),
         }
     }
@@ -34,6 +37,13 @@ impl<'r> RoleTarget<'r> {
         self.auto = auto;
         self
     }
+
+    /// The same, refusing an item whose name `place` refuses.
+    #[must_use]
+    pub fn with_place(mut self, place: Option<&'r dyn oss_rest::ItemPlace>) -> Self {
+        self.place = place;
+        self
+    }
 }
 
 impl Target for RoleTarget<'_> {
@@ -42,6 +52,11 @@ impl Target for RoleTarget<'_> {
     }
 
     fn resolve(&mut self, name: &str) -> Result<Option<IndexInfo>, Exception> {
+        // A bulk item's status follows its exception (`lookup_status`): a
+        // placement refusal is a 400, as every one is today.
+        if let Some(place) = self.place {
+            place.place(name).map_err(|(_status, e)| e)?;
+        }
         self.role.routes.resolve(name, Purpose::Write)
     }
 

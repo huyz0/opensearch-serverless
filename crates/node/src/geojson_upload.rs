@@ -57,6 +57,9 @@ impl GeoUpload {
             Refused::Invalid(reason) => refuse(400, "illegal_argument_exception", reason),
             Refused::TooMany => too_big(format!("an upload takes at most {MAX_FEATURES} features")),
         })?;
+        // The body names the index, so the router's placement asks it here.
+        req.place_item(&plan.index)
+            .map_err(|(status, e)| RestError::exception(status, e))?;
         let created = self
             .indices
             .ensure_geo_point(req, &plan.index, &plan.field)?;

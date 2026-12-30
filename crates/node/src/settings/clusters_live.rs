@@ -217,12 +217,10 @@ impl LiveClusters {
         match map.gate(name, this, now_ms, pause) {
             SlotGate::Here => Ok(()),
             // ALLOC: error path; one message.
-            SlotGate::Elsewhere(owner) => Err(MetaError::Refused {
+            SlotGate::Elsewhere(_owner) => Err(MetaError::Refused {
                 status: 400,
                 kind: "illegal_argument_exception",
-                reason: format!(
-                    "[{name}] belongs to serverless cluster [{owner}]; it is not created here"
-                ),
+                reason: elsewhere(name),
             }),
             // ALLOC: error path; one message.
             SlotGate::Moving => Err(retry(format!(
@@ -234,6 +232,18 @@ impl LiveClusters {
             ))),
         }
     }
+}
+
+/// The fixed start of every refusal of a name another serverless cluster
+/// holds, whether a path, an item or a create names it. A reason names only
+/// what the request named, never a cluster.
+pub(crate) const ELSEWHERE: &str =
+    "the request names indices that another serverless cluster holds";
+
+/// The refusal of `names`, which another serverless cluster holds.
+pub(crate) fn elsewhere(names: &str) -> String {
+    // ALLOC: error path; one message.
+    format!("{ELSEWHERE}: [{names}]; send them in a request of their own")
 }
 
 fn retry(reason: String) -> MetaError {

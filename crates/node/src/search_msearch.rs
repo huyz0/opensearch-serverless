@@ -117,6 +117,8 @@ struct Items<'s, 'r, 'a, S: BlobStore + 'static> {
     target: Result<Header, Vec<u8>>,
     /// What each item may read; none when no security scope is installed.
     scope: Option<Box<dyn ItemScope>>,
+    /// Where each item's names are served; none when the router places none.
+    place: Option<oss_rest::SharedItemPlace>,
 }
 
 impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
@@ -149,6 +151,7 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             body_fail: None,
             target: Err(Vec::new()),
             scope: None,
+            place: None,
         }
     }
 
@@ -216,6 +219,16 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
     /// anything is resolved, so a refusal tells nothing of what exists, then
     /// run under its own view.
     fn item(&self, header: &Header) -> Vec<u8> {
+        if let Some(place) = &self.place
+            && let Some(Err((status, e))) = header
+                .index
+                .split(',')
+                .filter(|name| !name.is_empty())
+                .map(|name| place.place(name))
+                .find(Result::is_err)
+        {
+            return rest_item(&RestError::exception(status, e));
+        }
         let item = match &self.scope {
             Some(scope) => {
                 let names: Vec<&str> = std::iter::once(header.index.as_str()).collect();
@@ -426,6 +439,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             resp,
         );
         items.scope = scope;
+        items.place = req.item_place();
         let mut splitter = Splitter::new();
         let body = req.body();
         loop {

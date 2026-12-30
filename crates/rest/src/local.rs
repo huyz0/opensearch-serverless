@@ -186,6 +186,7 @@ impl Local {
             ),
             renamed: None,
             index_map: None,
+            item_place: None,
             remote: None,
         };
         // ALLOC: the reply, at most MAX_REPLY_BYTES (the writer refuses past it).

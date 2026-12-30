@@ -379,3 +379,36 @@ fn warm_multi_get_batches_add_no_policy_requests_or_bytes() {
         "one and 100 warm cached documents",
     );
 }
+
+// docs/specs/serverless-clusters AC-14
+#[test]
+fn a_secured_multi_get_refuses_another_clusters_name_on_its_own() {
+    // docs: slot 7538 (a); globex: 12846 (b).
+    let (node, _) = node(
+        r#"{"index_permissions":[{"index_patterns":["docs","globex_x"],"allowed_actions":["indices:data/read/mget"]}]}"#,
+    );
+    put(
+        &node,
+        "/_cluster/settings",
+        &json!({"persistent":{
+            "serverless.clusters.origins":"a=http://10.0.0.1:9200,b=http://10.0.0.2:9200",
+            "serverless.clusters.self":"a",
+            "serverless.clusters.slots":"1;_;0-8000=a;8001-16383=b"
+        }}),
+    );
+    let reply = send(
+        &node,
+        USER,
+        "POST",
+        "/_mget",
+        &json!({"docs":[{"_index":"globex_x","_id":"1"},{"_index":"docs","_id":"1"}]}),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let answer: Value = serde_json::from_str(&reply.text()).expect("json");
+    let refused = answer["docs"][0].to_string();
+    assert!(
+        refused.contains("another serverless cluster holds"),
+        "{answer}"
+    );
+    assert_eq!(answer["docs"][1]["found"], true, "{answer}");
+}

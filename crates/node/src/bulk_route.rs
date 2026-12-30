@@ -259,7 +259,10 @@ impl BulkService {
         // ALLOC: one read buffer a bulk, the body's largest chunk.
         let mut buffer = vec![0u8; chunk];
         let auto = self.auto_create.as_ref().and_then(|a| a.for_request(req));
-        let mut target = RoleTarget::new(&self.role).with_auto_create(auto.as_ref());
+        let place = req.item_place();
+        let mut target = RoleTarget::new(&self.role)
+            .with_auto_create(auto.as_ref())
+            .with_place(place.as_deref());
         // Its own generator: no lock is held while the request waits for
         // its log commit.
         let mut ids = self.ids.generator();

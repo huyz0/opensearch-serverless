@@ -439,6 +439,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         body,
         renamed: None,
         index_map: None,
+        item_place: None,
         remote: facts.map(|f| f.addr),
     };
     let began = shared.router.observe_start(&req);
