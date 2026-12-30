@@ -16,6 +16,7 @@ fn trust() -> MirrorTrust {
         cluster_uuid: "c1".to_owned(),
         max_age_millis: 5 * MINUTE,
         max_body: 1 << 20,
+        admin_roles: None,
     }
 }
 
@@ -316,5 +317,75 @@ fn no_base_or_no_pointer_refuses() {
     assert_eq!(
         source.config(&trust(), &local(), (1, 0)).unwrap_err(),
         Refusal::NoPointer
+    );
+}
+
+#[test]
+fn a_wall_clock_going_back_never_moves_the_deadline_later() {
+    // AC-36
+    let (store, source) = source();
+    let wall = 100 * MINUTE;
+    publish(&store, &body(), "c1", wall, ABSENT_GENERATION);
+    assert!(source.config(&trust(), &local(), (wall, 0)).is_ok());
+    // This node's wall clock steps back four minutes while time goes on.
+    let end = 5 * MINUTE + SKEW_MILLIS;
+    assert_eq!(
+        source
+            .config(&trust(), &local(), (wall + end - 4 * MINUTE, end))
+            .unwrap_err(),
+        Refusal::Expired
+    );
+}
+
+#[test]
+fn serving_reads_one_pointer_a_read_interval_and_idle_reads_nothing() {
+    // AC-36
+    let (store, source) = source();
+    let wall = 100 * MINUTE;
+    publish(&store, &body(), "c1", wall, ABSENT_GENERATION);
+    let gets = || store.meter().count(S3Op::Get) + store.meter().count(S3Op::GetRange);
+    let before = gets();
+    for i in 0..100 {
+        assert!(
+            source
+                .config(&trust(), &local(), (wall + i * 100, i * 100))
+                .is_ok()
+        );
+    }
+    // 10 s of requests: the first read (pointer and body), then one pointer.
+    let used = gets() - before;
+    assert!(used <= 3, "{used}");
+    // Idle: no request, no read.
+    let idle = gets();
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    assert_eq!(gets(), idle);
+}
+
+#[test]
+fn a_changed_admin_role_list_is_built_in_at_once() {
+    // AC-36
+    let (store, source) = source();
+    let wall = 100 * MINUTE;
+    publish(&store, &body(), "c1", wall, ABSENT_GENERATION);
+    let roles = vec!["reader".to_owned()];
+    let with = MirrorTrust {
+        admin_roles: Some(roles.clone()),
+        ..trust()
+    };
+    let local_with = Local {
+        admin: local().admin,
+        admin_roles: Some(&roles),
+    };
+    assert!(
+        source
+            .config(&with, &local_with, (wall, 0))
+            .unwrap()
+            .grants_admin(&roles)
+    );
+    assert!(
+        !source
+            .config(&trust(), &local(), (wall, 1))
+            .unwrap()
+            .grants_admin(&roles)
     );
 }

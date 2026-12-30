@@ -300,7 +300,7 @@ impl SecurityState {
         if let Some(runtime) = &self.runtime {
             let held = runtime.current();
             if let Some(trust) = &held.mirror {
-                return self.mirror_config(&held, trust, now);
+                return self.mirror_config(trust, now);
             }
         }
         let generation = self.generation.load(Ordering::SeqCst);
@@ -377,7 +377,6 @@ impl SecurityState {
     /// known, so the settings that name the mirror can still be fixed.
     fn mirror_config(
         &self,
-        held: &crate::security_runtime::Held,
         trust: &crate::security_runtime::MirrorTrust,
         now: u64,
     ) -> Result<Arc<Config>, Unavailable> {
@@ -386,7 +385,7 @@ impl SecurityState {
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let local = mirror::Local {
             admin: (&self.admin.0, &self.admin.1),
-            admin_roles: held.roles_enabled.as_deref(),
+            admin_roles: trust.admin_roles.as_deref(),
         };
         Ok(self
             .mirror

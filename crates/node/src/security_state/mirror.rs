@@ -26,7 +26,7 @@ pub(crate) const READ_MILLIS: u64 = 10_000;
 
 /// How many times a body's length is reserved while its configuration is held:
 /// the parsed tree and the configuration built from it.
-const HELD_FACTOR: usize = 4;
+const HELD_FACTOR: usize = 8;
 
 /// Why the mirror serves nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,9 +169,7 @@ impl MirrorSource {
     ) -> Option<Result<Arc<Config>, Refusal>> {
         self.seen()
             .as_ref()
-            .filter(|s| {
-                s.trust == *trust && mono.checked_sub(s.read_at).is_some_and(|a| a < within)
-            })
+            .filter(|s| s.trust == *trust && mono.saturating_sub(s.read_at) < within)
             .map(|s| s.answer(mono))
     }
 
@@ -197,8 +195,10 @@ impl MirrorSource {
             Ok(g) => g,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => {
-                if let Some(Ok(config)) = self.held(trust, mono, u64::MAX) {
-                    return Ok(config);
+                // Another request reads: whatever was last read answers, a
+                // refusal too, so no request waits on the store behind it.
+                if let Some(answer) = self.held(trust, mono, u64::MAX) {
+                    return answer;
                 }
                 self.reading.lock().unwrap_or_else(PoisonError::into_inner)
             }
@@ -234,12 +234,22 @@ impl MirrorSource {
             }
         }
         let after = next.refused.as_ref().map(|(r, _)| r);
-        if after.is_some() && after != before.as_ref() {
-            let reason = after.map(ToString::to_string).unwrap_or_default();
-            oss_obs::warn!(
-                "the security config mirror is refused",
-                reason = reason.as_str()
-            );
+        let kind = |r: Option<&Refusal>| r.map(std::mem::discriminant);
+        if let Some(refused) = after
+            && kind(after) != kind(before.as_ref())
+        {
+            let reason = refused.to_string();
+            if next.served.is_some() {
+                oss_obs::warn!(
+                    "the security config mirror cannot be read; the last read serves until it expires",
+                    reason = reason.as_str()
+                );
+            } else {
+                oss_obs::warn!(
+                    "the security config mirror is refused",
+                    reason = reason.as_str()
+                );
+            }
         }
         let answer = next.answer(mono);
         *seen = Some(next);
@@ -306,10 +316,7 @@ impl MirrorSource {
                 return Err((refused.clone(), Some(pointer.body)));
             }
             if let Some(held) = s.served.take_if(|h| h.body_key == pointer.body) {
-                return Ok(Served {
-                    expires,
-                    ..held
-                });
+                return Ok(Served { expires, ..held });
             }
         }
         drop(seen);
@@ -377,8 +384,10 @@ impl MirrorSource {
         if !mirror_body_matches(&pointer.body, &body) {
             return Err(Refusal::Corrupt(format!("{key} does not match its hash")));
         }
-        let body: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|e| Refusal::Corrupt(e.to_string()))?;
+        drop(buf);
+        let parsed = serde_json::from_slice(&body).map_err(|e| Refusal::Corrupt(e.to_string()));
+        drop(body);
+        let body: serde_json::Value = parsed?;
         Ok((translate(&body, local)?, reserved))
     }
 }

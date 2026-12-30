@@ -174,6 +174,8 @@ pub struct MirrorTrust {
     pub max_age_millis: u64,
     /// The largest body read.
     pub max_body: usize,
+    /// `plugins.security.restapi.roles_enabled`, built into the configuration.
+    pub admin_roles: Option<Vec<String>>,
 }
 
 /// Called with the settings each time they change.
@@ -221,6 +223,7 @@ fn mirror_trust(held: &dyn oss_types::settings::Source) -> Option<MirrorTrust> {
             .unwrap_or(0)
             .saturating_mul(1000),
         max_body: usize::try_from(int(&MIRROR_MAX_BODY)).unwrap_or(0),
+        admin_roles: None,
     })
 }
 
@@ -346,7 +349,10 @@ impl SecurityRuntime {
             .value(crate::security_setting::knobs::AUDIT_QUEUE.key())
             .and_then(|v| crate::security_setting::knobs::AUDIT_QUEUE.parse(v).ok())
             .and_then(|n| usize::try_from(n).ok());
-        next.mirror = mirror_trust(held);
+        next.mirror = mirror_trust(held).map(|mut trust| {
+            trust.admin_roles = next.roles_enabled.clone();
+            trust
+        });
         next.password_message = held.value(PASSWORD_MESSAGE).map(str::to_owned);
         next.audit_index = held
             .value(AUDIT_TYPE)
