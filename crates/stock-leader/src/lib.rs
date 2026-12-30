@@ -24,11 +24,14 @@
 //! [`FollowersChecker`] checks every other node of the cluster and
 //! reports the ones that fail.
 //!
-//! Not built yet:
-//! the lag detector, the reconfigurator, cluster bootstrap.
+//! [`LagDetector`] reports the nodes that have not applied a published
+//! state a time-out after its publication completed.
+//!
+//! Not built yet: the reconfigurator, cluster bootstrap.
 
 pub mod followers;
 pub mod joins;
+pub mod lag;
 pub mod publication;
 pub mod service;
 pub mod tasks;
@@ -38,6 +41,7 @@ pub use joins::{
     ELECT_LEADER, JOIN_EXISTING_LEADER, JoinIntake, JoinRefusal, JoinStep, JoinTask, Role, Votes,
     execute_joins, validate_join,
 };
+pub use lag::{LagDetector, Lagging};
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
     ValidationBody,
