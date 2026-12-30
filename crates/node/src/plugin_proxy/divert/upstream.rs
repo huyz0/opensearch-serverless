@@ -52,6 +52,9 @@ pub struct Upstream {
     /// Whether this node takes its security configuration from the stock
     /// cluster's mirror (`serverless.security.source: stock`).
     pub(super) mirrored: AtomicBool,
+    /// The stock cluster the mirror is pinned to
+    /// (`serverless.security.stock_cluster_uuid`), when set.
+    pub(super) pinned: RwLock<Option<Arc<str>>>,
 }
 
 impl crate::plugin_gates::StockWatch for Upstream {
@@ -100,6 +103,7 @@ impl Default for Upstream {
             identity: OnceLock::new(),
             guarded: AtomicBool::new(false),
             mirrored: AtomicBool::new(false),
+            pinned: RwLock::new(None),
         }
     }
 }
@@ -151,6 +155,12 @@ impl Upstream {
             held.value(source.key()).map(|v| source.parse(v)) == Some(Ok("stock")),
             Ordering::Relaxed,
         );
+        let pin = held
+            .value(crate::security_setting::mirror::STOCK_CLUSTER_UUID.key())
+            .filter(|v| !v.is_empty())
+            // ALLOC: one uuid a settings change.
+            .map(Arc::from);
+        *self.pinned.write().unwrap_or_else(PoisonError::into_inner) = pin;
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
@@ -219,37 +229,67 @@ impl Upstream {
     }
 
     /// What keeps this node from serving beside a stock cluster running the
-    /// security plugin, if anything: it must check every request against the
-    /// stock cluster's own configuration (its guard on, reading the mirror),
-    /// and ask the stock cluster as itself, so a create's check and a
-    /// release's calls are authorized there (ADR 0218 section 10).
-    pub(crate) fn secured_unserved(&self) -> Option<&'static str> {
+    /// security plugin, at origin generation `origin`, if anything (ADR 0218
+    /// section 10): it must check every request (its guard on), against the
+    /// stock cluster's own configuration (reading the mirror), of the
+    /// cluster it sends to (the `cluster_uuid` the route node read at the
+    /// last look is the mirror's pin), and ask that cluster as itself, so a
+    /// create's check and a release's calls are authorized there.
+    pub(crate) fn secured_unserved(&self, origin: u64) -> Option<&'static str> {
         if !self.guarded.load(Ordering::Relaxed) {
-            return Some("this node does not check requests (no security administrator is set)");
+            return Some("this node's security is off");
         }
         if !self.mirrored.load(Ordering::Relaxed) {
             return Some("serverless.security.source is not stock");
         }
-        let origin = self
+        let url = self
             .origin
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let speaks = origin.is_some_and(|o| self.identity().speaks_to(&o));
-        (!speaks).then_some(
-            "the route node has no identity of its own toward the stock cluster (serverless.node.stock_service_cert_file or stock_service_basic_file)",
-        )
+        if !url.is_some_and(|o| self.identity().speaks_to(&o)) {
+            return Some("the route node has no identity of its own toward the stock cluster");
+        }
+        let pinned = self
+            .pinned
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let read = self.holds.get().and_then(|h| h.cluster_uuid(origin));
+        match (pinned, read) {
+            (Some(pin), Some(read)) if pin == read => None,
+            _ => {
+                Some("the upstream is not the cluster serverless.security.stock_cluster_uuid pins")
+            }
+        }
     }
 
     /// Whether a release is refused for the stock cluster's security plugin:
     /// it runs it ([`Self::secured`]) and this node cannot serve beside it
-    /// ([`Self::secured_unserved`]).
+    /// ([`Self::secured_unserved`]), which is logged.
     ///
     /// # Errors
     ///
     /// As [`Self::secured`].
     pub(crate) fn secured_refused(&self) -> Result<bool, String> {
-        Ok(self.secured()? && self.secured_unserved().is_some())
+        let origin = self.generation.load(Ordering::Acquire);
+        if !self.secured()? {
+            return Ok(false);
+        }
+        Ok(self.unserved_logged(origin))
+    }
+
+    /// Whether [`Self::secured_unserved`] has a reason, logging it: a
+    /// client is told only that the node is not set up for it.
+    pub(crate) fn unserved_logged(&self, origin: u64) -> bool {
+        let Some(missing) = self.secured_unserved(origin) else {
+            return false;
+        };
+        oss_obs::warn!(
+            "refused beside the stock cluster's security plugin",
+            missing = missing
+        );
+        true
     }
 
     /// Whether the stock cluster runs the security plugin, as the divert

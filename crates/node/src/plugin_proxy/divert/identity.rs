@@ -119,7 +119,8 @@ impl Identity {
 }
 
 /// Loads the identity `files` name into `upstream`, before any agent is
-/// made from it. A second assembly of the node keeps the first's.
+/// made from it, and whether the node checks every request (`guarded`). A
+/// second assembly of the node keeps the first's identity.
 ///
 /// # Errors
 ///
@@ -127,7 +128,11 @@ impl Identity {
 pub(crate) fn install(
     upstream: &super::Upstream,
     files: &StockIdentityFiles,
+    guarded: bool,
 ) -> Result<(), crate::assemble::AssembleError> {
+    upstream
+        .guarded
+        .store(guarded, std::sync::atomic::Ordering::Relaxed);
     let identity = Identity::load(files).map_err(crate::assemble::AssembleError::Settings)?;
     if upstream.identity.set(Arc::new(identity)).is_err() {
         oss_obs::info!("the stock identity was already loaded; changed files take a restart");

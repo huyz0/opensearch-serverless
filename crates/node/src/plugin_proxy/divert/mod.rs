@@ -281,10 +281,7 @@ pub(crate) fn assembled(
         .stripes(Arc::clone(store), &config.base)
         .map_err(store_error)?;
     let upstream = &config.live.stock_upstream;
-    identity::install(upstream, &config.stock_identity)?;
-    upstream
-        .guarded
-        .store(config.security, std::sync::atomic::Ordering::Relaxed);
+    identity::install(upstream, &config.stock_identity, config.security)?;
     let look = watch::CatalogLook {
         catalog: Registers {
             descriptors: config

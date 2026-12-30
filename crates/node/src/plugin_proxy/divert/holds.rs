@@ -91,6 +91,13 @@ pub(crate) trait Ask: Send + Sync {
     /// Whether the stock cluster runs the security plugin, or `None` when
     /// it did not say; asked as the route node.
     fn secured(&self) -> Option<bool>;
+
+    /// The stock cluster's `cluster_uuid`, asked as the route node
+    /// (`GET /`); `None` when it did not say. Asked only of a cluster that
+    /// runs the security plugin.
+    fn cluster_uuid(&self) -> Option<Arc<str>> {
+        None
+    }
 }
 
 /// Java's answers, kept for a window.
@@ -106,6 +113,9 @@ pub(crate) struct Holds {
     /// plugin (`None`: it did not say), when, and the origin generation
     /// asked.
     secured: Mutex<Option<(Option<bool>, Instant, u64)>>,
+    /// The `cluster_uuid` the last look read as the route node, with the
+    /// origin generation asked: read only when Java runs the security plugin.
+    uuid: Mutex<Option<(Arc<str>, u64)>>,
     /// Whether a look is in flight: one at a time a node.
     looking: std::sync::atomic::AtomicBool,
 }
@@ -132,6 +142,7 @@ impl Holds {
             kept: Mutex::default(),
             asking: AtomicUsize::new(0),
             secured: Mutex::new(None),
+            uuid: Mutex::new(None),
             looking: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -163,9 +174,26 @@ impl Holds {
             return None;
         }
         let secured = self.ask.secured();
+        let uuid = if secured == Some(true) {
+            self.ask.cluster_uuid().map(|u| (u, origin))
+        } else {
+            None
+        };
+        *self.uuid.lock().unwrap_or_else(PoisonError::into_inner) = uuid;
         *self.secured.lock().unwrap_or_else(PoisonError::into_inner) = Some((secured, now, origin));
         self.looking.store(false, Ordering::Release);
         secured
+    }
+
+    /// The `cluster_uuid` the last look at origin generation `origin` read,
+    /// if it read one.
+    pub(crate) fn cluster_uuid(&self, origin: u64) -> Option<Arc<str>> {
+        self.uuid
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(_, from)| *from == origin)
+            .map(|(uuid, _)| Arc::clone(uuid))
     }
 
     /// Where a write to `name` goes, asked of the origin numbered `origin`

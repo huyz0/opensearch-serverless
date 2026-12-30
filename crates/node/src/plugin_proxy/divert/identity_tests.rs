@@ -316,10 +316,14 @@ fn assembly_installs_the_identity_or_stops_on_a_bad_file() {
         basic: Some(dir.join("missing")),
         ..StockIdentityFiles::default()
     };
-    let refused = super::install(&upstream, &bad).expect_err("a bad file");
+    let refused = super::install(&upstream, &bad, false).expect_err("a bad file");
     assert!(refused.to_string().contains("cannot be read"), "{refused}");
     assert!(upstream.identity.get().is_none(), "nothing installed");
-    super::install(&upstream, &files).expect("installed");
+    super::install(&upstream, &files, true).expect("installed");
+    assert!(
+        upstream.guarded.load(std::sync::atomic::Ordering::Relaxed),
+        "a node checking requests is guarded"
+    );
     assert_eq!(
         upstream
             .identity()
@@ -327,4 +331,31 @@ fn assembly_installs_the_identity_or_stops_on_a_bad_file() {
             .authorization("https://java:9200/"),
         Some("Basic cm91dGU6czNjcmV0")
     );
+}
+
+// docs/specs/unlisted-indices AC-38
+#[test]
+fn an_identity_speaks_where_it_is_sent() {
+    let dir = scratch();
+    let (files, _) = pki(&dir);
+    let cert_only = Identity::load(&StockIdentityFiles {
+        basic: None,
+        ..files.clone()
+    })
+    .unwrap();
+    assert!(cert_only.speaks_to("https://java:9200"));
+    assert!(
+        !cert_only.speaks_to("http://java:9200"),
+        "a certificate needs tls"
+    );
+    assert!(!cert_only.speaks_to("http://127.0.0.1:9200"));
+    let basic_only = Identity::load(&StockIdentityFiles {
+        basic: files.basic.clone(),
+        ..StockIdentityFiles::default()
+    })
+    .unwrap();
+    assert!(basic_only.speaks_to("https://java:9200"));
+    assert!(basic_only.speaks_to("http://127.0.0.1:9200"));
+    assert!(!basic_only.speaks_to("http://java:9200"));
+    assert!(!Identity::none().speaks_to("https://java:9200"));
 }
