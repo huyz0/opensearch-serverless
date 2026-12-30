@@ -11,3 +11,12 @@ java -ea -cp "$CP:out" org.opensearch.cluster.routing.AllocationRecordings crate
 ```
 
 `crates/stock-allocation/tests/it/recorded.rs` checks every case.
+
+## Decider recordings
+
+`deciders.txt` holds what 3.10.0's `max_retry`, `replica_after_primary_active`, `filter`, `same_shard` and `awareness` deciders (in `ClusterModule`'s order, built from the state's cluster settings) answer for every copy of each recorded state: `case` and its name, the state `before` in hex, then one `a` line per question (`alone`, `allocate` or `remain`; index, shard, the copy's place in its shard's list, the node or `-`; the type without debugging, then with) followed by one `d` line per answer kept while debugging (label, type, explanation), and `end`. `DeciderRecordings.java` makes it, compiled with `AllocationRecordings.java`; `ClusterSettings` also needs `lucene-join` 10.6.0, `opensearch-cli`, `opensearch-geo`, `opensearch-compress` 3.10.0 and `zstd-jni` 1.5.7-6 on the class path.
+
+```bash
+javac -proc:none -nowarn -cp "$CP" -d out crates/stock-allocation/tests/fixtures/AllocationRecordings.java crates/stock-allocation/tests/fixtures/DeciderRecordings.java
+java -ea -cp "$CP:out" org.opensearch.cluster.routing.DeciderRecordings crates/stock-allocation/tests/fixtures
+```

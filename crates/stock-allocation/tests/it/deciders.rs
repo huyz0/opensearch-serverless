@@ -1,0 +1,150 @@
+//! Differential tests: every decision Java 3.10.0's deciders made over
+//! the recorded states (`tests/fixtures/deciders.txt`, see its README),
+//! with and without debugging, is the same here.
+
+use oss_stock_allocation::{
+    Copy, DebugMode, Deciders, DelayClock, RoutingAllocation, RoutingNodes, ShardId,
+};
+use oss_stock_cluster_state::customs::registry;
+use oss_stock_cluster_state::wire::settings::Settings;
+use oss_stock_cluster_state::{ClusterState, CustomRegistry, WireCtx};
+use oss_transport::version::WireVersion;
+
+use crate::support::hex;
+
+/// One recorded question and Java's answers.
+struct Ask {
+    op: String,
+    index: String,
+    shard: i32,
+    pos: usize,
+    node: String,
+    off: String,
+    on: String,
+    parts: Vec<String>,
+}
+
+fn cases() -> Vec<(String, ClusterState, Vec<Ask>)> {
+    let registry: CustomRegistry = registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let mut cases = Vec::new();
+    let mut current: Option<(String, Option<ClusterState>, Vec<Ask>)> = None;
+    for line in include_str!("../fixtures/deciders.txt").lines() {
+        let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match key {
+            "case" => current = Some((rest.to_owned(), None, Vec::new())),
+            "before" => {
+                current.as_mut().unwrap().1 =
+                    Some(ClusterState::from_bytes(&hex(rest), &ctx).unwrap());
+            }
+            "a" => {
+                let f: Vec<&str> = rest.split(' ').collect();
+                current.as_mut().unwrap().2.push(Ask {
+                    op: f[0].to_owned(),
+                    index: f[1].to_owned(),
+                    shard: f[2].parse().unwrap(),
+                    pos: f[3].parse().unwrap(),
+                    node: f[4].to_owned(),
+                    off: f[5].to_owned(),
+                    on: f[6].to_owned(),
+                    parts: Vec::new(),
+                });
+            }
+            "d" => current
+                .as_mut()
+                .unwrap()
+                .2
+                .last_mut()
+                .unwrap()
+                .parts
+                .push(rest.to_owned()),
+            "end" => {
+                let (name, state, asks) = current.take().unwrap();
+                cases.push((name, state.unwrap(), asks));
+            }
+            other => panic!("unknown line {other}"),
+        }
+    }
+    cases
+}
+
+fn answer(
+    ask: &Ask,
+    state: &ClusterState,
+    nodes: &RoutingNodes,
+    deciders: &Deciders,
+    debug: DebugMode,
+) -> oss_stock_allocation::Decision {
+    let table = state.routing_table.indices.get(&ask.index).unwrap();
+    let routing = table.shards.get(&ask.shard).unwrap().shards[ask.pos].clone();
+    let copy = Copy {
+        shard: ShardId::new(&table.index, ask.shard),
+        routing,
+        unassigned_nanos: 0,
+    };
+    let mut round = RoutingAllocation::new(nodes, state, &Settings::default(), 0);
+    round.set_debug(debug);
+    let result = match ask.op.as_str() {
+        "alone" => deciders.can_allocate(&copy, &round),
+        "allocate" => deciders.can_allocate_on(&copy, nodes.node(&ask.node).unwrap(), &round),
+        "remain" => deciders.can_remain(&copy, nodes.node(&ask.node).unwrap(), &round),
+        other => panic!("op {other}"),
+    };
+    result.unwrap()
+}
+
+#[test]
+fn every_recorded_decision_is_javas() {
+    let cases = cases();
+    assert!(cases.len() >= 16, "fixtures missing");
+    let deciders = Deciders::stock();
+    let mut failures = Vec::new();
+    let mut asked = 0;
+    for (name, state, asks) in &cases {
+        let nodes = RoutingNodes::new(state, &DelayClock::new(), 0).unwrap();
+        for ask in asks {
+            asked += 1;
+            let off = answer(ask, state, &nodes, &deciders, DebugMode::Off);
+            let on = answer(ask, state, &nodes, &deciders, DebugMode::On);
+            let parts: Vec<String> = on
+                .parts()
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{} {} {}",
+                        d.label().unwrap_or("-"),
+                        d.kind().name(),
+                        d.explanation().unwrap_or("")
+                    )
+                })
+                .collect();
+            if off.kind().name() != ask.off || on.kind().name() != ask.on || parts != ask.parts {
+                failures.push(format!(
+                    "{name}: {} {}[{}] #{} on {}\n ours {} {} {parts:#?}\n java {} {} {:#?}",
+                    ask.op,
+                    ask.index,
+                    ask.shard,
+                    ask.pos,
+                    ask.node,
+                    off.kind().name(),
+                    on.kind().name(),
+                    ask.off,
+                    ask.on,
+                    ask.parts
+                ));
+            }
+        }
+    }
+    assert!(asked > 250, "only {asked} decisions read");
+    assert!(
+        failures.is_empty(),
+        "{} of {asked} differ:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}

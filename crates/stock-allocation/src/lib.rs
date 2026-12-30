@@ -10,8 +10,11 @@
 //! each round the clock, new allocation ids and the delay times it kept
 //! from the round before.
 
+pub mod allocation;
 mod changes;
 mod copy;
+pub mod deciders;
+pub mod decision;
 mod delay;
 mod error;
 mod ids;
@@ -20,17 +23,21 @@ mod metadata_update;
 mod nodes;
 mod service;
 mod settings;
+mod summary;
 pub mod unassigned;
 
 #[cfg(test)]
 mod testkit;
 
+pub use allocation::{DebugMode, RoutingAllocation};
 pub use copy::{Copy, ShardId};
+pub use deciders::Deciders;
+pub use decision::{Decision, Kind};
 pub use delay::{DelayClock, delayed_unassigned_count, next_delayed_allocation};
 pub use error::AllocationError;
 pub use ids::{AllocationIds, SequenceIds};
 pub use metadata_update::StaleShard;
-pub use nodes::RoutingNodes;
+pub use nodes::{RoutingNode, RoutingNodes};
 pub use service::{AllocationService, CopyRef, FailedShard, Outcome};
 
 /// The time of a round: the monotonic clock for delays, the wall clock
