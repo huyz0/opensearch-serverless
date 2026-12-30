@@ -195,3 +195,41 @@ fn a_follow_past_the_cap_says_why_a_stop_ends_its_entry_and_an_orphan_entry_goes
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[test]
+fn a_follow_whose_first_copy_fails_ends_its_registry_entry() {
+    let (leader_root, follower_root) =
+        (TempDir::new("stream-fail-l"), TempDir::new("stream-fail-f"));
+    super::replication_follow::leader(leader_root.path());
+    // The leader's packed segment files are gone: its manifests still read,
+    // the first copy cannot.
+    let packs = leader_root.path().join("packs");
+    for file in walk(&packs) {
+        if file
+            .parent()
+            .is_some_and(|d| d.to_string_lossy().contains("e="))
+        {
+            std::fs::remove_file(&file).expect("removes");
+        }
+    }
+    let node = follower(follower_root.path(), leader_root.path(), &[]);
+    let r = start_follow(&node, "copy", "east", "logs");
+    assert_eq!(r.status, 200, "{}", r.text());
+    let failed = wait_until(&node, "copy", |s| s["status"] == "FAILED");
+    assert!(failed["reason"].is_string(), "{failed}");
+    assert!(!active(follower_root.path(), "copy").contains(&"copy".to_owned()));
+}
+
+/// Every file under `p`.
+fn walk(p: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(p).expect("dir").flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
