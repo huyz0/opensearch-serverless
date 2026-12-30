@@ -227,3 +227,57 @@ fn without_a_divert_the_same_requests_are_routed_as_before() {
     ));
     assert_eq!(r.status, 400);
 }
+
+/// Claims every path under `/stock-first`.
+struct First;
+
+impl Divert for First {
+    fn diverts(&self, req: &Diverting<'_>) -> Result<bool, RestError> {
+        Ok(req.path().starts_with("/stock-first"))
+    }
+}
+
+fn first(_: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    resp.send(200, JSON, br#"{"first":true}"#)
+}
+
+#[test]
+fn diverts_are_asked_in_the_order_they_were_added() {
+    let server = start(
+        small(),
+        routes()
+            .with_divert(Arc::new(First), first)
+            .with_divert(Arc::new(Stock), echo),
+    );
+    let mut c = Client::connect(server.local_addr());
+    // Both claim it: the first added takes it.
+    let r = c.request(&request("GET", "/stock-first/_search", JSON, b"", ""));
+    assert_eq!(r.json()["first"], true);
+    // Only the second claims it.
+    let r = c.request(&request("GET", "/stock-b/_search", JSON, b"", ""));
+    assert_eq!(r.json()["diverted"], "/stock-b/_search");
+    // The second's refusal answers when the first does not claim.
+    let r = c.request(&request("GET", "/busy/_search", JSON, b"", ""));
+    assert_eq!(r.status, 429);
+    // Neither claims it: routed.
+    let r = c.request(&request("GET", "/other/_search", JSON, b"", ""));
+    assert_eq!(r.json()["local"], true);
+}
+
+#[test]
+fn a_diverted_request_reads_no_parameter_a_routed_one_left_behind() {
+    // One worker serves both requests, so the routed one's bound index
+    // parameter, longer than the diverted path, is the worker's last.
+    let config = oss_rest::ServerConfig {
+        workers: 1,
+        ..small()
+    };
+    let server = start(config, routes().with_divert(Arc::new(Stock), echo));
+    let mut c = Client::connect(server.local_addr());
+    let long = format!("/{}/_search", "a".repeat(64));
+    let r = c.request(&request("GET", &long, JSON, b"", ""));
+    assert_eq!(r.json()["local"], true);
+    let r = c.request(&request("GET", "/stock", JSON, b"", ""));
+    assert_eq!(r.status, 200, "{:?}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["diverted"], "/stock");
+}

@@ -305,6 +305,13 @@ pub(crate) fn assembled(
         upstream.identity().own(CONNECT, TIMEOUT),
         budget.clone(),
     )));
+    // The slot divert first: a name another serverless cluster owns is
+    // never looked up here, nor asked of the stock cluster.
+    let router = crate::plugin_proxy::slots::mount(
+        router,
+        &config.live.clusters,
+        oss_rest::ServerConfig::default().max_content_length,
+    );
     let router = mount(
         router,
         upstream,

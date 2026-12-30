@@ -32,6 +32,10 @@ pub(crate) use answer::{Peeked, peek, relay_peeked};
 use body::BodyReader;
 pub(crate) use body::Gate;
 
+/// The header a route node marks a request with when it sends it to the
+/// serverless cluster that owns its names.
+pub(crate) const HOP_HEADER: &str = "x-serverless-hop";
+
 /// The bytes copied from an upstream's answer at a time.
 pub(crate) const CHUNK: usize = 16 << 10;
 /// Headers never forwarded, in either direction.
@@ -76,6 +80,9 @@ fn forgeable(lower: &str) -> bool {
         // hop forwards it, so a client cannot name a certificate it lacks.
         || lower.starts_with("x-oss-client-")
         || lower == "x-client-cert"
+        // A hop between serverless clusters is marked by the node that
+        // sends it, never by a client.
+        || lower == HOP_HEADER
         || ADDRESS_HEADERS.contains(&lower)
 }
 
@@ -111,7 +118,14 @@ pub(crate) fn send_after(
     read: (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
 ) -> Result<Answer, Failed> {
-    send_through(agent, base, req, read, max_request_bytes, (None, None))
+    send_through(
+        agent,
+        base,
+        req,
+        read,
+        max_request_bytes,
+        (None, None, None),
+    )
 }
 
 /// As [`send`], no byte of the body, nor its end, handed to the transport
@@ -142,7 +156,35 @@ pub(crate) fn send_by(
         req,
         (Vec::new(), declared),
         max_request_bytes,
-        (None, Some(by)),
+        (None, Some(by), None),
+    )
+}
+
+/// As [`send_by`], marked with [`HOP_HEADER`] `marker`: a hop to the
+/// serverless cluster that owns the request's names.
+///
+/// # Errors
+///
+/// As [`send`].
+#[allow(
+    dead_code,
+    reason = "its one caller, a route node's slot divert, is built only on a full node"
+)]
+pub(crate) fn send_marked_by(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
+    (declared, max_request_bytes): (Option<u64>, u64),
+    by: Instant,
+    marker: &str,
+) -> Result<Answer, Failed> {
+    send_through(
+        agent,
+        base,
+        req,
+        (Vec::new(), declared),
+        max_request_bytes,
+        (None, Some(by), Some(marker)),
     )
 }
 
@@ -175,7 +217,7 @@ pub(crate) fn send_gated(
         req,
         (Vec::new(), declared),
         max_request_bytes,
-        (Some(gate), Some(by)),
+        (Some(gate), Some(by), None),
     )
 }
 
@@ -185,7 +227,7 @@ fn send_through(
     req: &mut Request<'_>,
     (read, declared): (Vec<u8>, Option<u64>),
     max_request_bytes: u64,
-    (gate, by): (Option<&mut dyn Gate>, Option<Instant>),
+    (gate, by, marker): (Option<&mut dyn Gate>, Option<Instant>, Option<&str>),
 ) -> Result<Answer, Failed> {
     let left = match by {
         Some(by) => match by.checked_duration_since(Instant::now()) {
@@ -195,6 +237,9 @@ fn send_through(
         None => None,
     };
     let mut builder = head(base, req, None)?;
+    if let Some(marker) = marker {
+        builder = builder.header(HOP_HEADER, marker);
+    }
     if let Some(n) = declared {
         builder = builder.header("content-length", n);
     }
@@ -389,7 +434,14 @@ fn target(base: &str, path: &str, query: &str) -> Result<http::Uri, Failed> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failed, target};
+    use super::{Failed, HOP_HEADER, forgeable, target};
+
+    #[test]
+    fn a_clients_hop_marker_is_never_passed_on() {
+        assert!(forgeable(HOP_HEADER));
+        assert!(forgeable("x-forwarded-for"));
+        assert!(!forgeable("authorization"));
+    }
 
     #[test]
     fn the_authority_is_always_the_upstreams() {

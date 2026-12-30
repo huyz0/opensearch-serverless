@@ -6,11 +6,11 @@
 //! an auto-create by a write or a bulk item, an alias create and every
 //! derived target, whatever path named the name.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use oss_format::{SELF_KEY, SLOTS_KEY, SlotGate, SlotMap};
+use oss_format::{ORIGINS_KEY, Origins, SELF_KEY, SLOTS_KEY, SlotGate, SlotMap};
 use oss_meta::{CreateCheck, MetaError};
 use oss_types::settings::{IntSetting, Scope, Setting, Source};
 
@@ -28,8 +28,20 @@ pub(crate) const GAIN_PAUSE: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.clusters.max_forwards`: the requests a node sends to other
+/// serverless clusters at once; past it a request is answered 429.
+pub(crate) const MAX_FORWARDS: IntSetting = IntSetting::new(
+    "serverless.clusters.max_forwards",
+    64,
+    1,
+    4_096,
+    Scope::Node,
+    "Requests a node sends at once to the serverless clusters that own the names they name; past it a request is answered 429.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[GAIN_PAUSE.setting()];
+pub static SETTINGS: &[&Setting] = &[GAIN_PAUSE.setting(), MAX_FORWARDS.setting()];
 
 /// Added to the pause for clocks that differ between the node that wrote
 /// the map and the node reading it.
@@ -44,17 +56,48 @@ const LOCAL_PREFIXES: [&str; 5] = [".plugins-", ".opendistro", ".opensearch", ".
 enum Held {
     /// No map: one cluster, every name is its own.
     None,
-    /// A map and this cluster's id.
-    Map { map: SlotMap, this: String },
+    /// A map, this cluster's id and each cluster's origin.
+    Map(Arc<Mapped>),
     /// A map is set but does not read with this cluster's id.
     Unread(String),
 }
 
-/// What a node read, with the values (slots, self) it was read from.
+/// What a node read, with the values (slots, self, origins) it was read
+/// from.
 #[derive(Debug)]
 struct Seen {
     held: Held,
-    text: (String, String),
+    text: [String; 3],
+}
+
+/// A map a node follows, with this cluster's id and each cluster's origin.
+#[derive(Debug)]
+pub(crate) struct Mapped {
+    map: SlotMap,
+    this: String,
+    origins: Origins,
+}
+
+impl Mapped {
+    /// The map.
+    pub(crate) fn map(&self) -> &SlotMap {
+        &self.map
+    }
+
+    /// This cluster's id.
+    pub(crate) fn this(&self) -> &str {
+        &self.this
+    }
+
+    /// Where cluster `id`'s route nodes answer.
+    pub(crate) fn origin(&self, id: &str) -> Option<&str> {
+        self.origins.get(id)
+    }
+}
+
+/// Whether `name` is one every cluster keeps for itself.
+pub(crate) fn is_local(name: &str) -> bool {
+    name.starts_with('.') && LOCAL_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 /// The slot map and pause a node follows, set from each register read.
@@ -62,6 +105,7 @@ struct Seen {
 pub(crate) struct LiveClusters {
     seen: RwLock<Arc<Seen>>,
     pause_ms: AtomicU64,
+    max_forwards: AtomicUsize,
 }
 
 impl Default for LiveClusters {
@@ -69,9 +113,10 @@ impl Default for LiveClusters {
         Self {
             seen: RwLock::new(Arc::new(Seen {
                 held: Held::None,
-                text: (String::new(), String::new()),
+                text: [String::new(), String::new(), String::new()],
             })),
             pause_ms: AtomicU64::new(pause_ms(GAIN_PAUSE.default())),
+            max_forwards: AtomicUsize::new(usize::try_from(MAX_FORWARDS.default()).unwrap_or(1)),
         }
     }
 }
@@ -86,33 +131,57 @@ impl LiveClusters {
         if let Ok(seconds) = GAIN_PAUSE.get(held) {
             self.pause_ms.store(pause_ms(seconds), Ordering::Relaxed);
         }
+        if let Ok(most) = MAX_FORWARDS.get(held) {
+            self.max_forwards
+                .store(usize::try_from(most).unwrap_or(1), Ordering::Relaxed);
+        }
         let slots = held.value(SLOTS_KEY).unwrap_or_default();
         let this = held.value(SELF_KEY).unwrap_or_default();
+        let origins = held.value(ORIGINS_KEY).unwrap_or_default();
         let seen = self.current();
-        if seen.text.0 == slots && seen.text.1 == this {
+        if seen.text[0] == slots && seen.text[1] == this && seen.text[2] == origins {
             return;
         }
         let next = if slots.is_empty() {
             Held::None
         } else {
-            match SlotMap::parse(slots) {
-                Ok(map) if !this.is_empty() => Held::Map {
+            match (SlotMap::parse(slots), Origins::parse(origins)) {
+                // ALLOC: one, and a copy of the id, at a register read that changed them.
+                (Ok(map), Ok(origins)) if !this.is_empty() => Held::Map(Arc::new(Mapped {
                     map,
-                    // ALLOC: one copy of the id, at a register read that changed it.
                     this: this.to_owned(),
-                },
+                    origins,
+                })),
                 // ALLOC: one message, at a register read that changed the map.
-                Ok(_) => Held::Unread(format!("[{SELF_KEY}] is not set")),
+                (Ok(_), Ok(_)) => Held::Unread(format!("[{SELF_KEY}] is not set")),
                 // ALLOC: one message, at a register read that changed the map.
-                Err(why) => Held::Unread(format!("[{SLOTS_KEY}]: {why}")),
+                (Ok(_), Err(why)) => Held::Unread(format!("[{ORIGINS_KEY}]: {why}")),
+                // ALLOC: one message, at a register read that changed the map.
+                (Err(why), _) => Held::Unread(format!("[{SLOTS_KEY}]: {why}")),
             }
         };
         // ALLOC: one, and a copy of each value, at a register read that changed them.
         let next = Arc::new(Seen {
             held: next,
-            text: (slots.to_owned(), this.to_owned()),
+            text: [slots.to_owned(), this.to_owned(), origins.to_owned()],
         });
         *self.seen.write().unwrap_or_else(PoisonError::into_inner) = next;
+    }
+
+    /// The map requests are routed by: `None` without one, the reason a set
+    /// map does not read otherwise.
+    pub(crate) fn routing(&self) -> Option<Result<Arc<Mapped>, String>> {
+        match &self.current().held {
+            Held::None => None,
+            // ALLOC: error path; one copy of the reason.
+            Held::Unread(why) => Some(Err(why.clone())),
+            Held::Map(mapped) => Some(Ok(Arc::clone(mapped))),
+        }
+    }
+
+    /// The requests a node sends to other clusters at once.
+    pub(crate) fn max_forwards(&self) -> usize {
+        self.max_forwards.load(Ordering::Relaxed).max(1)
     }
 
     fn current(&self) -> Arc<Seen> {
@@ -127,7 +196,7 @@ impl LiveClusters {
     /// moves, was gained within the pause, or under a map that does not
     /// read, `503`, to be retried.
     pub(crate) fn may_create(&self, name: &str, now_ms: u64) -> Result<(), MetaError> {
-        if name.starts_with('.') && LOCAL_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        if is_local(name) {
             return Ok(());
         }
         let seen = self.current();
@@ -139,7 +208,7 @@ impl LiveClusters {
                     "the slot map this node read does not read ({why}), so [{name}] is not created; retry"
                 )));
             }
-            Held::Map { map, this, .. } => (map, this),
+            Held::Map(mapped) => (&mapped.map, &mapped.this),
         };
         let pause = self
             .pause_ms

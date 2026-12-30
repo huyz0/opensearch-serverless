@@ -16,6 +16,8 @@ use oss_rest::{Exception, Request, Response, RestError, Router};
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 pub mod divert;
 pub(crate) mod relay;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub(crate) mod slots;
 
 /// The prefixes of the plugins whose endpoints live only in the Java shell.
 pub const PLUGIN_PREFIXES: [&str; 4] = [
