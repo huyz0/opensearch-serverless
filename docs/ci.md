@@ -110,9 +110,16 @@ A pull request is checked on its branch, again in the queue, and once more on
   of the parent, every affected crate runs, as before.
 - **Main push.** The queue pushes the commit it checked, so a `main` push whose
   commit passed a queue run builds the workspace's test binaries (main alone
-  writes the caches) and runs no check. A commit that reached `main` any other
+  writes the caches), runs fmt, clippy and rustdoc (builds the caches keep too)
+  and runs no test. A commit that reached `main` any other
   way runs everything. Tests across the whole workspace still run nightly
   under coverage.
+
+Both rest on the queue's ruleset as `merge-queue-setup.sh` writes it: one pull
+request per queue entry, `ALLGREEN` grouping (every entry's run must pass, so
+the parent a queue run leans on was itself checked), squash merges. Switching
+to `HEADGREEN` or to entries holding several pull requests needs this logic
+revisited first.
 
 ## Enforced by
 

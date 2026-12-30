@@ -35,6 +35,8 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'text' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Annotations (ci-tested.py) are read without `checks: read` because the
+# repository is public.
 permissions:
   actions: read
   contents: read
@@ -239,8 +241,10 @@ jobs:
             cargo check --locked -p oss-node --no-default-features --features "$features"
           done
 
+      # Kept on a commit the queue passed: clippy and rustdoc builds fill the
+      # caches PR runs read.
       - name: fmt, clippy, docs
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false' && steps.changes.outputs.verified == 'false'
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.text_only == 'false'
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -253,7 +257,7 @@ jobs:
           tool: cargo-nextest
 
       # The queue passed this very commit: build what the tests would, so main
-      # still writes every library to the caches, and run nothing.
+      # still writes every library to the caches, and run no test.
       - name: build only, for the caches (the merge queue checked this commit)
         if: steps.changes.outputs.verified == 'true'
         run: cargo test --locked --all-features --workspace --no-run

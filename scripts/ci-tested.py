@@ -32,7 +32,7 @@ NOTICE = re.compile(r"parent=([0-9a-f]{40}) head=([0-9a-f]{40})")
 
 
 def gh(path):
-    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=True, timeout=60).stdout
     return json.loads(out)
 
 
@@ -45,7 +45,7 @@ def checked_jobs(jobs):
 def tested_parent(annotations, head):
     """The merge parent a run recorded for `head`, or None."""
     for a in annotations:
-        if a.get("title") == TITLE and (m := NOTICE.search(a.get("message", ""))) and m.group(2) == head:
+        if a.get("title") == TITLE and (m := NOTICE.search(a.get("message") or "")) and m.group(2) == head:
             return m.group(1)
     return None
 
@@ -74,7 +74,7 @@ def parent(repo, ref):
     # Newest first: the latest run was merged with the latest `main`.
     for run in sorted(runs(repo, f"head_sha={head}&event=pull_request"), key=lambda r: r["created_at"], reverse=True):
         for job in checked_jobs(gh(f"repos/{repo}/actions/runs/{run['id']}/jobs")["jobs"]):
-            if found := tested_parent(gh(f"repos/{repo}/check-runs/{job}/annotations"), head):
+            if found := tested_parent(gh(f"repos/{repo}/check-runs/{job}/annotations?per_page=100"), head):
                 return found
     return None
 
@@ -96,6 +96,7 @@ def self_test():
         ([note("sccache 90%", "sccache stats"), note(f"parent={p} head={h}")], p),
         ([note(f"parent={p} head={h}", "something else")], None),
         ([note("parent=short head=short")], None),
+        ([{"title": TITLE, "message": None}], None),
         ([], None),
     ]
     bad += [f"tested_parent({notes}) -> {got}, expected {want}" for notes, want in cases
@@ -122,7 +123,9 @@ def main():
         else:
             print(f"unknown mode {mode}", file=sys.stderr)
             return 2
-    except (subprocess.CalledProcessError, KeyError, ValueError) as e:
+    # Anything unexpected (gh missing, a timeout, an odd payload) runs every
+    # check rather than failing the job.
+    except Exception as e:  # noqa: BLE001
         print(f"::warning::could not read earlier runs ({e}); running every check", file=sys.stderr)
         print("verified=false" if mode == "merged" else "tested_parent=")
     return 0

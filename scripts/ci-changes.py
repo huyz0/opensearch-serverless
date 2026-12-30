@@ -25,8 +25,8 @@ with.
 Any path this script does not recognise answers "run everything", because a
 wrong skip costs more than a wasted run.
 
-Cannot catch: a crate that reads a non-Rust file outside its directory (none
-do today; such a file belongs in FULL below).
+Cannot catch: a crate that reads a non-Rust file outside its directory and is
+not listed in READS below (the crate's tests then miss that file's change).
 """
 import json
 import re
@@ -40,6 +40,9 @@ FULL = [r"^Cargo\.lock$", r"^Cargo\.toml$", r"^rust-toolchain\.toml$", r"^\.carg
 TREE_ONLY = [r"\.md$", r"^docs/", r"^\.agents/", r"^\.claude/", r"^scripts/", r"^\.githooks/",
              r"^\.github/pull_request_template\.md$", r"^LICENSE$", r"^\.git(ignore|attributes)$", r"^CLAUDE\.md$"]
 CRATE = re.compile(r"^crates/([^/]+)/")
+# Files outside crates/ that a crate's tests read: a change to one is a change
+# to that crate.
+READS = [(r"^docs/compatibility\.md$", "oss-node"), (r"^docs/plugin/", "oss-ext-grpc")]
 
 
 def workspace():
@@ -61,7 +64,9 @@ def affected(paths, by_dir, deps):
     """(full, the changed crates and every workspace crate depending on them)."""
     full, crates = False, set()
     for path in paths:
-        if any(re.search(p, path) for p in FULL):
+        if read_by := [c for p, c in READS if re.search(p, path)]:
+            crates.update(read_by)
+        elif any(re.search(p, path) for p in FULL):
             full = True
         elif (m := CRATE.match(path)) and m.group(1) in by_dir:
             if not path.endswith(".md"):
@@ -111,6 +116,7 @@ def self_test():
         (["docs/ci.md", "README.md"], {"full": "false", "rust": "false", "packages": ""}),
         (["scripts/check-links.py"], {"full": "false", "rust": "false", "packages": ""}),
         (["crates/blob/README.md"], {"full": "false", "rust": "false", "packages": ""}),
+        (["docs/compatibility.md"], {"full": "false", "rust": "true", "packages": "-p oss-node"}),
         (["crates/reader/src/lib.rs"], {"full": "false", "rust": "true", "packages": "-p oss-node -p oss-reader"}),
         (["crates/types/src/lib.rs"], {"full": "false", "rust": "true",
                                        "packages": "-p oss-blob -p oss-node -p oss-reader -p oss-types"}),
