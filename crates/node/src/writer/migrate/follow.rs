@@ -84,6 +84,8 @@ pub struct Follow {
     pub node: Option<String>,
     /// That node's process (its lease's ephemeral id).
     pub ephemeral: Option<String>,
+    /// When a bucket server took the first copy over, if one did.
+    pub claimed_millis: Option<u64>,
 }
 
 impl Follow {
@@ -117,6 +119,10 @@ impl Follow {
         }
         out.push_str(",\"started_millis\":");
         out.push_str(&self.started_millis.to_string());
+        if let Some(claimed) = self.claimed_millis {
+            out.push_str(",\"claimed_millis\":");
+            out.push_str(&claimed.to_string());
+        }
         for (key, value) in [("node", &self.node), ("ephemeral", &self.ephemeral)] {
             if let Some(value) = value {
                 out.push(',');
@@ -166,6 +172,7 @@ impl Follow {
             started_millis: number("started_millis").unwrap_or(0),
             node: text_of("node"),
             ephemeral: text_of("ephemeral"),
+            claimed_millis: number("claimed_millis"),
         })
     }
 }
@@ -266,6 +273,7 @@ mod tests {
             started_millis: 17,
             node: Some("n1".into()),
             ephemeral: Some("e1".into()),
+            claimed_millis: Some(23),
         }
     }
 
@@ -278,6 +286,7 @@ mod tests {
             state: State::Stopped,
             node: None,
             ephemeral: None,
+            claimed_millis: None,
             ..follow()
         };
         assert_eq!(Follow::parse(plain.to_json().as_bytes()).unwrap(), plain);

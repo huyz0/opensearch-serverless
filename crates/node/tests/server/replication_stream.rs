@@ -274,5 +274,7 @@ fn a_first_copy_left_by_a_process_that_is_gone_is_taken_over_and_reaches_syncing
         (&mine.node, &mine.ephemeral)
     );
     assert_eq!(taken.started_millis, 1);
+    // Only a takeover writes the time it claimed the copy.
+    assert!(taken.claimed_millis.is_some(), "{taken:?}");
     wait_count(&node, "copy", 25, Duration::from_secs(60));
 }

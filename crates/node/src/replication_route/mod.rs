@@ -63,6 +63,8 @@ pub(crate) struct ReplicationService {
     fleet: Option<Arc<crate::writer::LiveLeases>>,
     /// The follows this node serves and their schedule.
     stream: Arc<stream::Stream>,
+    /// The followers whose first copy runs in this process.
+    first_copies: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -204,6 +206,7 @@ pub(crate) fn mount(
         ephemeral: config.ephemeral_id.clone(),
         fleet: config.fleet.clone(),
         stream: Arc::default(),
+        first_copies: std::sync::Mutex::default(),
     });
     if service.enabled {
         stream::start(&service);

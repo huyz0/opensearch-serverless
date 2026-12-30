@@ -316,7 +316,11 @@ impl ReplicationService {
     /// entry with no record past [`ORPHAN_GRACE_MILLIS`] is removed: no read
     /// serves either again.
     fn consider(&self, follower: &str, b: u32, entry: Option<u64>, tuning: &Tuning) {
-        match follow::read(&*self.store, &self.base, follower) {
+        let read = follow::read(&*self.store, &self.base, follower);
+        if !matches!(&read, Ok(Some((r, _))) if r.state == State::Bootstrapping) {
+            self.stream.lock().first_copies.remove(follower);
+        }
+        match read {
             Ok(Some((record, generation))) if record.state == State::Syncing => {
                 self.hold(record, generation, b, tuning);
             }

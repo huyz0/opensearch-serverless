@@ -76,7 +76,7 @@ struct Inner {
     woken: bool,
     /// Follows in their first copy on another node, each with its bucket
     /// and when it is looked at again (`u64::MAX`: once the members change).
-    first_copies: BTreeMap<String, (u32, u64)>,
+    first_copies: BTreeMap<String, takeover::Waiting>,
 }
 
 /// The worker's state, shared by its thread, its copies and its nudges.
@@ -235,7 +235,7 @@ impl ReplicationService {
         if all || due {
             self.reread(tuning, now, all);
         }
-        self.first_copies(crate::clock::now_millis());
+        self.first_copies(tuning, crate::clock::now_millis());
         self.polls(tuning, buf);
     }
 
@@ -310,7 +310,7 @@ impl ReplicationService {
         if !inner.retry.is_empty() {
             at = at.min(inner.retry_at);
         }
-        if let Some(first) = inner.first_copies.values().map(|(_, at)| *at).min() {
+        if let Some(first) = inner.first_copies.values().map(|w| w.at).min() {
             at = at.min(first);
         }
         if let Some(own_at) = inner.own_at {

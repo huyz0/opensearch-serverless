@@ -17,6 +17,7 @@ fn follow(name: &str, shards: u32) -> Arc<Follow> {
         started_millis: 7,
         node: None,
         ephemeral: None,
+        claimed_millis: None,
     })
 }
 

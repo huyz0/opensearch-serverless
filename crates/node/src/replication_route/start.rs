@@ -192,6 +192,7 @@ impl ReplicationService {
             started_millis,
             node: Some(self.node.clone()),
             ephemeral: Some(self.ephemeral.clone()),
+            claimed_millis: None,
         };
         let generation = self.write_record(&record)?;
         // ALLOC: one name a start, for the nudge.

@@ -128,6 +128,7 @@ mod tests {
             started_millis: 1,
             node: None,
             ephemeral: None,
+            claimed_millis: None,
         };
         for (state, holds) in [
             (State::Bootstrapping, true),

@@ -22,6 +22,7 @@ fn follow(started: u64, reason: Option<&str>) -> Arc<Follow> {
         started_millis: started,
         node: None,
         ephemeral: None,
+        claimed_millis: None,
     })
 }
 
