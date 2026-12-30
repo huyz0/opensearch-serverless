@@ -400,9 +400,8 @@ impl super::OnDisk for Disk {
 fn a_stock_copy_on_the_members_disk_is_answered_from_it() {
     let marked_state = marked(&["a0"]);
     let mut stock = marked_state.clone();
-    let mut index = stock.metadata.indices.remove(INDEX).unwrap();
+    let index = stock.metadata.indices.make_mut(&INDEX.to_owned()).unwrap();
     index.settings.0.remove(Storage::Hybrid.marker());
-    stock.metadata.indices.insert(INDEX.to_owned(), index);
     let (s0, s1) = (shard(&stock, 0), shard(&stock, 1));
     let disk: Arc<dyn super::OnDisk> = Arc::new(Disk);
     let handlers = with_disk("hybrid", Some(stock.clone()), None, Some(Arc::clone(&disk)));
