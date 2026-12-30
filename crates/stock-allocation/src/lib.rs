@@ -11,6 +11,7 @@
 //! from the round before.
 
 pub mod allocation;
+mod auto_expand;
 mod balancer;
 mod changes;
 mod copy;

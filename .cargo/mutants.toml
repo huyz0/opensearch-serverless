@@ -363,8 +363,12 @@ exclude_re = [
     # above the nodes less one, so clamping at the minimum or maximum when
     # equal gives the same number, and below the minimum both forms fail
     # the closing range check.
-    "crates/stock-allocation/src/reroute.rs:.*replace < with (<=|==) in desired_replicas",
-    "crates/stock-allocation/src/reroute.rs:.*replace > with >= in desired_replicas",
+    "crates/stock-allocation/src/auto_expand.rs:.*replace < with (<=|==) in desired_replicas",
+    "crates/stock-allocation/src/auto_expand.rs:.*replace > with >= in desired_replicas",
+    # `RoutingTable.Builder.updateNumberOfReplicas`: with the routing's
+    # count equal to the one wanted, adding over the empty range and
+    # removing over it both change nothing.
+    "crates/stock-allocation/src/auto_expand.rs:.*replace < with <= in adapt",
     # The stock gateway allocators. A batch emptied by its ineligible
     # shards is left for the next round's refresh, which drops every empty
     # batch before it decides anything; it sends nothing meanwhile. Only
