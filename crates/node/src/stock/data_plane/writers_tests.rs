@@ -71,7 +71,7 @@ pub(super) fn member_as(store: &Arc<Emulator>, id: &str, ephemeral: &str) -> Mem
 /// write block lifted, listing the member `local`.
 pub(super) fn hybrid_on(local: &str) -> ClusterState {
     let mut state = test_state(20, local, &[]);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove("index.blocks.write");
     index.settings.0.insert(
         Storage::Hybrid.marker().to_owned(),
@@ -79,7 +79,7 @@ pub(super) fn hybrid_on(local: &str) -> ClusterState {
     );
     index.version += 1;
     index.settings_version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.indices.insert_shared(INDEX.into(), index);
     state.metadata.version += 1;
     state
 }
@@ -330,12 +330,12 @@ pub(super) fn searched(writers: &Writers, shard: &ShardId) -> (u64, Vec<String>)
 fn every_copy_sees_each_refresh_not_only_the_first() {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let mut state = hybrid();
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.insert(
         "index.refresh_interval".into(),
         SettingValue::String("1ms".into()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.indices.insert_shared(INDEX.into(), index);
     let one = member(&store, "member-1");
     let two = member(&store, "member-2");
     one.writers.open(&state, &copy(&state, true)).unwrap();
@@ -429,7 +429,7 @@ fn a_replica_searches_what_its_primary_published() {
 
 /// `state` with `logs`'s refresh interval set to `every`.
 fn refreshing(mut state: ClusterState, every: &str) -> ClusterState {
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove("index.refresh_interval");
     index.settings.0.insert(
         "index.refresh_interval".into(),
@@ -437,7 +437,7 @@ fn refreshing(mut state: ClusterState, every: &str) -> ClusterState {
     );
     index.version += 1;
     index.settings_version += 1;
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state.metadata.indices.insert_shared(INDEX.into(), index);
     state.metadata.version += 1;
     state
 }

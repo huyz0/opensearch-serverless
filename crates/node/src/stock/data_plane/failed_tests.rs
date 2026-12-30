@@ -13,10 +13,15 @@ use super::{calls, failed, plane, started as started_entry};
 /// uuid, as two restores of one snapshot place it.
 fn with_restore_of(mut state: ClusterState, name: &str) -> ClusterState {
     let restoring = test_state(0, "rust-1", &[(0, true, state::INITIALIZING, "a0")]);
-    let mut index = restoring.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index = std::sync::Arc::unwrap_or_clone(
+        restoring.routing_table.indices.get(INDEX).unwrap().clone(),
+    );
     index.index.name = name.to_owned();
     index.index.uuid = format!("{name}-uuid");
-    state.routing_table.indices.insert(name.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(name.to_owned(), index);
     state
 }
 

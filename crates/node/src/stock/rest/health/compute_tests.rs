@@ -99,14 +99,18 @@ fn copies_left_on_a_departed_node_are_delayed() {
 /// State 9 with `logs` search-only and its primaries gone.
 fn search_only_logs() -> oss_stock_cluster_state::ClusterState {
     let mut state = recorded(9);
-    let logs = state.metadata.indices.remove("logs").unwrap();
+    let logs = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove("logs").unwrap());
     let mut logs = logs;
     logs.settings.0.insert(
         SEARCH_ONLY.to_owned(),
         oss_stock_cluster_state::SettingValue::String("true".to_owned()),
     );
-    state.metadata.indices.insert("logs".to_owned(), logs);
-    let mut routing = state.routing_table.indices.remove("logs").unwrap();
+    state
+        .metadata
+        .indices
+        .insert_shared("logs".to_owned(), logs);
+    let mut routing =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.remove("logs").unwrap());
     let ids: Vec<i32> = routing.shards.keys().copied().collect();
     let mut tables = oss_stock_cluster_state::Map::new();
     for id in ids {
@@ -118,7 +122,7 @@ fn search_only_logs() -> oss_stock_cluster_state::ClusterState {
     state
         .routing_table
         .indices
-        .insert("logs".to_owned(), routing);
+        .insert_shared("logs".to_owned(), routing);
     state
 }
 
@@ -137,14 +141,15 @@ fn a_search_only_index_without_primaries_is_judged_by_its_replicas() {
 #[test]
 fn a_search_only_shard_without_a_primary_is_green_at_the_indices_level_only() {
     let mut state = search_only_logs();
-    let mut routing = state.routing_table.indices.remove("logs").unwrap();
+    let mut routing =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.remove("logs").unwrap());
     let mut table = routing.shards.remove(&0).unwrap();
     table.shards[0].state = oss_stock_cluster_state::routing::shard::state::INITIALIZING;
     routing.shards.insert(0, table);
     state
         .routing_table
         .indices
-        .insert("logs".to_owned(), routing);
+        .insert_shared("logs".to_owned(), routing);
     let status = |level| health(&state, &all(&state), level).status;
     // `ClusterStateHealth` judges search-only indices shard by shard at
     // the cluster level; `ClusterIndexHealth`'s indices-level path calls a

@@ -24,6 +24,7 @@ pub mod format;
 pub use files::{Files, MemFiles};
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use oss_stock_cluster_state::blocks::ClusterBlocks;
 use oss_stock_cluster_state::custom::CustomRegistry;
@@ -102,7 +103,7 @@ impl<F: Files> DiskPersistedState<F> {
                     message: format!("{} does not hold index {}", index.file, index.name),
                 });
             }
-            global.indices.insert(index.name.clone(), decoded);
+            global.indices.insert(index.name.clone(), Arc::new(decoded));
             // ALLOC: one name per index of the last accepted state.
             written.insert(index.file.clone());
         }

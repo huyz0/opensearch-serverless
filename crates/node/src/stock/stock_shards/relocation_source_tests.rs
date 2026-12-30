@@ -30,7 +30,8 @@ const NODE_CLOSED: i32 = 9;
 /// The primary `a0` on the first member relocating to the second as `t1`.
 fn relocating(version: i64) -> ClusterState {
     let mut state = cluster(version, false);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     let copy = &mut table.shards[0];
     copy.state = state::RELOCATING;
@@ -38,7 +39,10 @@ fn relocating(version: i64) -> ClusterState {
     copy.allocation_id.as_mut().unwrap().relocation_id = Some("t1".to_owned());
     copy.expected_shard_size = Some(0);
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -224,7 +228,8 @@ fn a_relocated_source_recovers_no_other_copy() {
 /// `state` with the primary `a0` relocating to `target` instead.
 fn retargeted(version: i64, target: &str) -> ClusterState {
     let mut state = relocating(version);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards[0]
         .allocation_id
@@ -232,7 +237,10 @@ fn retargeted(version: i64, target: &str) -> ClusterState {
         .unwrap()
         .relocation_id = Some(target.to_owned());
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 

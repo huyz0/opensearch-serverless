@@ -47,7 +47,7 @@ pub(crate) fn local(id: &str) -> DiscoveryNode {
 /// `in_sync` lists.
 fn marked(in_sync: &[&str]) -> ClusterState {
     let mut state = test_state(20, "rust-1", &[(0, true, state::STARTED, "a0")]);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.insert(
         Storage::Hybrid.marker().to_owned(),
         SettingValue::String("true".into()),
@@ -56,7 +56,10 @@ fn marked(in_sync: &[&str]) -> ClusterState {
         0,
         Set::from_vec(in_sync.iter().map(|id| (*id).to_owned()).collect()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -192,7 +195,8 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
     // After a full restart every copy is unassigned: the first in-sync id
     // is answered.
     let mut unassigned = marked(&["x9", "a0"]);
-    let mut table = unassigned.routing_table.indices.remove(INDEX).unwrap();
+    let mut table =
+        std::sync::Arc::unwrap_or_clone(unassigned.routing_table.indices.remove(INDEX).unwrap());
     let mut copies = table.shards.get(&0).unwrap().clone();
     for copy in &mut copies.shards {
         copy.current_node_id = None;
@@ -201,7 +205,7 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
     unassigned
         .routing_table
         .indices
-        .insert(INDEX.to_owned(), table);
+        .insert_shared(INDEX.to_owned(), table);
     let answer = started(
         &handlers(Some(unassigned), Some(false)),
         std::slice::from_ref(&s0),
@@ -222,13 +226,16 @@ fn a_member_answers_its_in_sync_copy_primary_where_its_writer_holds_it() {
 #[test]
 fn a_member_answers_each_mode_it_serves() {
     let mut state = marked(&["a0"]);
-    let mut index = state.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(state.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(Storage::Hybrid.marker());
     index.settings.0.insert(
         Storage::Ebs.marker().to_owned(),
         SettingValue::String("true".into()),
     );
-    state.metadata.indices.insert(INDEX.to_owned(), index);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let s0 = shard(&state, 0);
     for modes in ["ebs", "hybrid,ebs"] {
         let answer = started(
@@ -271,9 +278,12 @@ fn what_the_member_cannot_open_is_answered_as_held_nowhere() {
     assert_eq!(answer.shards, vec![(s7, nothing.clone())]);
     // An index the state does not mark is a stock index.
     let mut stock = state;
-    let mut index = stock.metadata.indices.remove(INDEX).unwrap();
+    let mut index = std::sync::Arc::unwrap_or_clone(stock.metadata.indices.remove(INDEX).unwrap());
     index.settings.0.remove(Storage::Hybrid.marker());
-    stock.metadata.indices.insert(INDEX.to_owned(), index);
+    stock
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let answer = started(
         &handlers(Some(stock), Some(true)),
         std::slice::from_ref(&s0),
@@ -390,9 +400,8 @@ impl super::OnDisk for Disk {
 fn a_stock_copy_on_the_members_disk_is_answered_from_it() {
     let marked_state = marked(&["a0"]);
     let mut stock = marked_state.clone();
-    let mut index = stock.metadata.indices.remove(INDEX).unwrap();
+    let index = stock.metadata.indices.make_mut(&INDEX.to_owned()).unwrap();
     index.settings.0.remove(Storage::Hybrid.marker());
-    stock.metadata.indices.insert(INDEX.to_owned(), index);
     let (s0, s1) = (shard(&stock, 0), shard(&stock, 1));
     let disk: Arc<dyn super::OnDisk> = Arc::new(Disk);
     let handlers = with_disk("hybrid", Some(stock.clone()), None, Some(Arc::clone(&disk)));

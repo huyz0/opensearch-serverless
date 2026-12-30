@@ -105,7 +105,8 @@ fn analysis_that_does_not_build_is_refused_named() {
 fn analysis_listed_as_java_stores_it_builds() {
     use oss_stock_cluster_state::SettingValue;
     let state = state(WHOLE, &[ANALYSIS[0]]);
-    let mut index = state.metadata.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     index.settings.0.insert(
         ANALYSIS[1].0.into(),
         SettingValue::List(vec!["lowercase".into(), "asciifolding".into()]),

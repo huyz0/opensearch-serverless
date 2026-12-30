@@ -64,7 +64,7 @@ pub(crate) fn with_indices(version: i64, indices: &[IndexMetadata]) -> ClusterSt
         accepted
             .metadata
             .indices
-            .insert(index.name.clone(), index.clone());
+            .insert_shared(index.name.clone(), index.clone());
     }
     accepted
 }

@@ -10,3 +10,4 @@ Skeleton and codec, 2026-12-24.
 - AC-6: `truncations_are_errors`, `single_byte_corruptions_decode_or_err` and `trailing_bytes_are_refused` on every run; `every_truncation_is_an_error` and `every_single_byte_corruption_decodes_or_errs` (masks 0xFF, 0x80 and 0x01 at every byte of every fixture) ignored as slow, run by hand on 2026-12-24: pass.
 - AC-7: `scripts/check-port-map.py` prints `check-port-map: ok`.
 - AC-8: `room_reserved_up_front_is_capped`, `nesting_at_the_limit_is_read_and_a_huge_count_reserves_little`, `keys_have_the_bytes_java_writes`.
+- AC-9: `a_diff_shares_the_indices_it_leaves_alone` over every applied diff of both recorded sets, run 2026-12-29: pass (some indices shared, some copied).

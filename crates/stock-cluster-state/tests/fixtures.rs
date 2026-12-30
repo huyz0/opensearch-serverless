@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::sync::Arc;
+
 use oss_stock_cluster_state::{ClusterState, ClusterStateDiff, StateError, WireCtx};
 use oss_transport::stream::Output;
 use oss_transport::version::WireVersion;
@@ -64,6 +66,66 @@ fn every_recorded_diff_writes_back_and_makes_the_next_state() {
         }
     }
     assert!(applied >= 60);
+}
+
+/// A diff shares every index it leaves alone with the state before, so a
+/// follower applying it and a leader building the next state copy only
+/// the indices that changed.
+#[test]
+fn a_diff_shares_the_indices_it_leaves_alone() {
+    let registry = support::registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let (mut shared, mut copied) = (0, 0);
+    let (mut routes_shared, mut routes_replaced) = (0, 0);
+    for set in support::SETS {
+        for (name, bytes) in support::recorded(set, "diff-") {
+            let diff = ClusterStateDiff::from_bytes(&bytes, &ctx).unwrap();
+            let mut parts = name.trim_start_matches("diff-").split('-');
+            let from: i64 = parts.next().unwrap().parse().unwrap();
+            if from == 0 {
+                continue;
+            }
+            let before = state_of(set, from, &ctx);
+            let after = diff.apply(&before, &ctx).unwrap();
+            let meta = &diff.metadata.indices;
+            for (key, index) in after.metadata.indices.iter() {
+                let touched = meta.diffs.iter().any(|(k, _)| k == key)
+                    || meta.upserts.iter().any(|(k, _)| k == key);
+                let same = before
+                    .metadata
+                    .indices
+                    .get(key)
+                    .is_some_and(|b| Arc::ptr_eq(b, index));
+                assert_eq!(same, !touched, "{set}/{name}: metadata of {key}");
+                if same {
+                    shared += 1;
+                } else {
+                    copied += 1;
+                }
+            }
+            let routing = &diff.routing_table.indices;
+            for (key, table) in after.routing_table.indices.iter() {
+                let replaced = routing.upserts.iter().any(|(k, _)| k == key)
+                    || routing.diffs.iter().any(|(k, d)| k == key && d.0.is_some());
+                let same = before
+                    .routing_table
+                    .indices
+                    .get(key)
+                    .is_some_and(|b| Arc::ptr_eq(b, table));
+                assert_eq!(same, !replaced, "{set}/{name}: routing of {key}");
+                if same {
+                    routes_shared += 1;
+                } else {
+                    routes_replaced += 1;
+                }
+            }
+        }
+    }
+    assert!(shared > 0 && copied > 0, "shared {shared}, copied {copied}");
+    assert!(
+        routes_shared > 0 && routes_replaced > 0,
+        "routing shared {routes_shared}, replaced {routes_replaced}"
+    );
 }
 
 #[test]

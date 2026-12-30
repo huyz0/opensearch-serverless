@@ -8,6 +8,8 @@
 pub mod recovery;
 pub mod shard;
 
+use std::sync::Arc;
+
 use oss_transport::stream::{Input, Output};
 
 use crate::diff::{CompleteDiff, CompleteMapCodec, MapDiff};
@@ -104,9 +106,9 @@ impl IndexRoutingTable {
     }
 }
 
-const INDICES: CompleteMapCodec<IndexRoutingTable> = CompleteMapCodec {
-    read: IndexRoutingTable::read,
-    write: IndexRoutingTable::write,
+const INDICES: CompleteMapCodec<Arc<IndexRoutingTable>> = CompleteMapCodec {
+    read: |input| IndexRoutingTable::read(input).map(Arc::new),
+    write: |table, out| table.write(out),
 };
 
 /// `RoutingTable`.
@@ -115,7 +117,7 @@ pub struct RoutingTable {
     /// The routing table's version.
     pub version: i64,
     /// Each index's routing, by name.
-    pub indices: Map<String, IndexRoutingTable>,
+    pub indices: Map<String, Arc<IndexRoutingTable>>,
 }
 
 impl RoutingTable {
@@ -130,7 +132,7 @@ impl RoutingTable {
         let mut indices = Map::new();
         for _ in 0..count {
             let table = IndexRoutingTable::read(input)?;
-            indices.insert(table.index.name.clone(), table);
+            indices.insert(table.index.name.clone(), Arc::new(table));
         }
         Ok(Self { version, indices })
     }
@@ -156,7 +158,7 @@ pub struct RoutingTableDiff {
     /// The version after.
     pub version: i64,
     /// Index routing changes.
-    pub indices: MapDiff<String, IndexRoutingTable, CompleteDiff<IndexRoutingTable>>,
+    pub indices: MapDiff<String, Arc<IndexRoutingTable>, CompleteDiff<Arc<IndexRoutingTable>>>,
 }
 
 impl RoutingTableDiff {

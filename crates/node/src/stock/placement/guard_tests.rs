@@ -30,7 +30,7 @@ fn recorded() -> ClusterState {
 fn with_first_index(settings: &[(&str, &str)]) -> (ClusterState, String, String) {
     let mut state = recorded();
     let name = state.metadata.indices.keys().next().unwrap().clone();
-    let mut index = state.metadata.indices.get(&name).unwrap().clone();
+    let mut index = Arc::unwrap_or_clone(state.metadata.indices.get(&name).unwrap().clone());
     for (key, value) in settings {
         index
             .settings
@@ -38,7 +38,7 @@ fn with_first_index(settings: &[(&str, &str)]) -> (ClusterState, String, String)
             .insert((*key).to_owned(), SettingValue::String((*value).to_owned()));
     }
     let uuid = index.settings.get("index.uuid").unwrap().to_owned();
-    state.metadata.indices.insert(name.clone(), index);
+    state.metadata.indices.insert_shared(name.clone(), index);
     (state, name, uuid)
 }
 
