@@ -16,7 +16,7 @@ fn cases() -> Vec<crate::support::Case> {
 #[test]
 fn every_recorded_balancer_round_makes_javas_next_state() {
     let cases = cases();
-    assert!(cases.len() >= 190, "fixtures missing");
+    assert!(cases.len() >= 265, "fixtures missing");
     let service = AllocationService::without_gateway(Settings::default());
     let failures = differences(&cases, |c| run_with(&service, c));
     assert!(
@@ -76,38 +76,54 @@ fn reroute(
     AllocationService::default().reroute(state, &mut host(&delays, &clock))
 }
 
+fn replicas_after(state: &oss_stock_cluster_state::ClusterState) -> (String, usize) {
+    let after = reroute(state).unwrap().state.unwrap();
+    let index = after.metadata.indices.get("i").unwrap();
+    let setting = index
+        .settings
+        .get("index.number_of_replicas")
+        .unwrap()
+        .to_owned();
+    let copies = after
+        .routing_table
+        .indices
+        .get("i")
+        .unwrap()
+        .shards
+        .get(&0)
+        .unwrap();
+    (setting, copies.shards.iter().filter(|c| !c.primary).count())
+}
+
 #[test]
-fn auto_expand_in_step_reroutes_and_out_of_step_is_refused() {
-    // Three data nodes, one replica: 0-1 and 1-1 agree, 0-all wants two.
-    // 3-4 cannot be met by three nodes, so it asks for nothing.
-    for agreeing in ["0-1", "1-1", "false", "3-4"] {
+fn auto_expand_sets_the_replica_count_its_range_calls_for() {
+    // Three data nodes, one replica: 0-1 and 1-1 agree, 0-all wants two,
+    // 0-0 none; 3-4 cannot be met by three nodes, so it asks for nothing.
+    for (range, replicas) in [
+        ("0-1", 1),
+        ("1-1", 1),
+        ("false", 1),
+        ("3-4", 1),
+        ("0-all", 2),
+        ("0-0", 0),
+    ] {
         let mut state = before("new_index_r0");
-        set_index(&mut state, "i", "index.auto_expand_replicas", agreeing);
-        assert!(reroute(&state).unwrap().state.is_some(), "{agreeing}");
+        set_index(&mut state, "i", "index.auto_expand_replicas", range);
+        assert_eq!(
+            replicas_after(&state),
+            (replicas.to_string(), replicas),
+            "{range}"
+        );
     }
+    // A closed index and a search-only index are left alone.
     let mut state = before("new_index_r0");
     set_index(&mut state, "i", "index.auto_expand_replicas", "0-all");
-    let err = reroute(&state).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("[i] would go from 1 to 2 replicas"),
-        "{err}"
-    );
-    let mut fewer = before("new_index_r0");
-    set_index(&mut fewer, "i", "index.auto_expand_replicas", "0-0");
-    let err = reroute(&fewer).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("[i] would go from 1 to 0 replicas"),
-        "{err}"
-    );
-    // A closed index and a search-only index are left alone.
     let mut closed = state.clone();
     closed.metadata.indices.make_mut("i").unwrap().state = 1;
-    assert!(reroute(&closed).is_ok());
+    assert_eq!(replicas_after(&closed), ("1".to_owned(), 1));
     let mut search_only = state.clone();
     set_index(&mut search_only, "i", "index.blocks.search_only", "true");
-    assert!(reroute(&search_only).is_ok());
+    assert_eq!(replicas_after(&search_only), ("1".to_owned(), 1));
     for bad in ["x", "a-2", "1-b"] {
         let mut state = before("new_index_r0");
         set_index(&mut state, "i", "index.auto_expand_replicas", bad);
@@ -120,6 +136,73 @@ fn auto_expand_in_step_reroutes_and_out_of_step_is_refused() {
     set_index(&mut dashless, "i", "index.auto_expand_replicas", "x");
     let err = reroute(&dashless).unwrap_err().to_string();
     assert!(err.contains("from value: [x] at index -1"), "{err}");
+}
+
+#[test]
+fn auto_expand_shrinks_shard_by_shard_until_one_has_no_replica() {
+    // Java takes shard 0's count and stops at the first shard without a
+    // replica, so shards after it keep theirs.
+    let mut state = before("new_index_r0");
+    set_index(&mut state, "i", "index.auto_expand_replicas", "0-0");
+    let table = state.routing_table.indices.make_mut("i").unwrap();
+    let mut shard = table.shards.get(&1).unwrap().clone();
+    shard.shards.retain(|c| c.primary);
+    table.shards.insert(1, shard);
+    let after = reroute(&state).unwrap().state.unwrap();
+    let copies = |id: i32| {
+        let table = after.routing_table.indices.get("i").unwrap();
+        table.shards.get(&id).unwrap().shards.len()
+    };
+    assert_eq!((copies(0), copies(1), copies(2)), (1, 1, 2));
+    let mut upside_down = before("new_index_r0");
+    set_index(&mut upside_down, "i", "index.auto_expand_replicas", "3-1");
+    let err = reroute(&upside_down).unwrap_err().to_string();
+    assert!(
+        err.contains("minReplicas must be =< maxReplicas but wasn't 3 > 1"),
+        "{err}"
+    );
+    let mut search = before("new_index_r0");
+    set_index(&mut search, "i", "index.auto_expand_search_replicas", "2-1");
+    let err = reroute(&search).unwrap_err().to_string();
+    assert!(
+        err.contains("minSearchReplicas must be =< maxSearchReplicas but wasn't 2 > 1"),
+        "{err}"
+    );
+}
+
+#[test]
+fn auto_expand_alone_adapts_without_a_round() {
+    let delays = DelayClock::new();
+    let clock = Clock {
+        nanos: 1_000_000_000_000,
+        millis: 1_700_000_000_000,
+    };
+    let service = AllocationService::default();
+    let mut state = before("new_index_r0");
+    let none = service.adapt_auto_expand_replicas(&state, &delays, &clock);
+    assert!(none.unwrap().is_none());
+    set_index(&mut state, "i", "index.auto_expand_replicas", "0-all");
+    let adapted = service.adapt_auto_expand_replicas(&state, &delays, &clock);
+    let adapted = adapted.unwrap().unwrap();
+    let index = adapted.metadata.indices.get("i").unwrap();
+    assert_eq!(index.settings.get("index.number_of_replicas"), Some("2"));
+    let shard = adapted
+        .routing_table
+        .indices
+        .get("i")
+        .unwrap()
+        .shards
+        .get(&0)
+        .unwrap();
+    // A new replica, unassigned and placed by no round yet.
+    assert_eq!(shard.shards.len(), 3);
+    assert!(
+        shard
+            .shards
+            .iter()
+            .filter(|c| !c.primary)
+            .all(|c| c.current_node_id.is_none())
+    );
 }
 
 #[test]

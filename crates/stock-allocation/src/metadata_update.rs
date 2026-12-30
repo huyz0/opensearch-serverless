@@ -124,7 +124,10 @@ pub(crate) fn in_sync(index: &IndexMetadata, shard: i32) -> Vec<String> {
 
 /// `Metadata.Builder.put(IndexMetadata.Builder)` for each updated index:
 /// its version goes up by one.
-fn put_all(metadata: &Metadata, updated: HashMap<String, IndexMetadata>) -> Option<Metadata> {
+pub(crate) fn put_all(
+    metadata: &Metadata,
+    updated: HashMap<String, IndexMetadata>,
+) -> Option<Metadata> {
     if updated.is_empty() {
         return None;
     }

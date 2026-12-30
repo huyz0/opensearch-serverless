@@ -1,5 +1,9 @@
 package org.opensearch.cluster.routing;
 
+import org.opensearch.cluster.node.DiscoveryNodeRole;
+
+import org.opensearch.Version;
+
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -398,6 +402,49 @@ public final class BalancerRecordings {
         ClusterState leftDelayed = dead("node_left_delayed", state(none, nodes(3),
             placed("d", 3, 1, "n1", "n2", "n3").set("index.unassigned.node_left.delayed_timeout", "1h")), "n3");
         chain("after_node_left_delayed", leftDelayed, 2);
+
+        // Replica counts auto-expanded before the round: grown, shrunk (an unassigned replica first, else the
+        // first replica), clamped to the range, and counted over the nodes the deciders let the index expand to.
+        String auto = "index.auto_expand_replicas";
+        chain("ae_grow", state(none, nodes(3), placed("i", 2, 1, "n1", "n2", "n3").set(auto, "0-all")), 3);
+        chain("ae_two_indices", state(none, nodes(4), placed("a", 2, 1, "n1", "n2", "n3", "n4").set(auto, "0-all"),
+            fresh("b", 3, 0).set(auto, "1-all"), fresh("c", 1, 0)), 4);
+        AllocationRecordings.Idx gone = new AllocationRecordings.Idx("i", 2, 2);
+        for (int s = 0; s < 2; s++) {
+            gone.c(s, "n1", true, 'S', "i-" + s + "-p").c(s, "n2", false, 'S', "i-" + s + "-r").c(s, null, false, 'U', null)
+                .sync(s, "i-" + s + "-p", "i-" + s + "-r").term(s, 1);
+        }
+        chain("ae_shrink_unassigned", state(none, nodes(2), gone.set(auto, "0-all")), 2);
+        chain("ae_shrink_assigned", state(none, nodes(3), placed("i", 2, 2, "n1", "n2", "n3").set(auto, "0-1")), 2);
+        chain("ae_to_zero", state(none, nodes(1), fresh("i", 2, 1).set(auto, "0-1")), 2);
+        chain("ae_bounded", state(none, nodes(5), placed("i", 1, 1, "n1", "n2").set(auto, "1-3")), 3);
+        chain("ae_filtered", state(none, nodes(4), placed("i", 1, 1, "n1", "n2")
+            .set(auto, "0-all").set("index.routing.allocation.exclude._name", "n4")), 3);
+        // A node left: its replica waits delayed, and the count shrinks by dropping that copy.
+        chain("ae_node_left", dead("ae_node_left_dead", state(none, nodes(3), placed("i", 2, 2, "n1", "n2", "n3")
+            .set(auto, "0-all")), "n3"), 2);
+        // Search nodes are not counted, and a search replica is never the one dropped.
+        List<DiscoveryNode> searching = List.of(
+            DeciderRecordings.versioned("n1", 11, Version.V_3_10_0, DiscoveryNodeRole.DATA_ROLE),
+            DeciderRecordings.versioned("n2", 12, Version.V_3_10_0, DiscoveryNodeRole.DATA_ROLE),
+            DeciderRecordings.versioned("n3", 13, Version.V_3_10_0, DiscoveryNodeRole.DATA_ROLE),
+            DeciderRecordings.versioned("s1", 21, Version.V_3_10_0, DiscoveryNodeRole.SEARCH_ROLE));
+        AllocationRecordings.Idx grows = new AllocationRecordings.Idx("i", 1, 1).c(0, "n1", true, 'S', "p0")
+            .c(0, "n2", false, 'S', "r0").sync(0, "p0", "r0").term(0, 1).set("index.number_of_search_replicas", "1").set(auto, "0-all");
+        grows.copies.add(DeciderRecordings.searchCopy(grows, 0, "s1", "sr0"));
+        chain("ae_search_nodes", state(none, searching, grows), 2);
+        AllocationRecordings.Idx keeps = new AllocationRecordings.Idx("i", 1, 1).c(0, "n1", true, 'S', "p0")
+            .c(0, "n2", false, 'S', "r0").sync(0, "p0", "r0").term(0, 1).set("index.number_of_search_replicas", "1").set(auto, "0-0");
+        keeps.copies.add(DeciderRecordings.searchCopy(keeps, 0, null, null));
+        chain("ae_search_kept", state(none, searching, keeps), 2);
+        // A closed index is adapted only when verified before closing.
+        chain("ae_closed", closed(closed(state(none, nodes(3), placed("a", 1, 1, "n1", "n2").set(auto, "0-all")
+            .set("index.verified_before_close", "true"), placed("b", 1, 1, "n1", "n2").set(auto, "0-all")), "a"), "b"), 2);
+    }
+
+    static ClusterState closed(ClusterState s, String name) throws Exception {
+        IndexMetadata im = IndexMetadata.builder(s.metadata().index(name)).state(IndexMetadata.State.CLOSE).build();
+        return fresh(ClusterState.builder(s).metadata(Metadata.builder(s.metadata()).put(im, false)).build());
     }
 
     public static void main(String[] args) throws Exception {

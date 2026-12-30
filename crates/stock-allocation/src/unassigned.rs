@@ -77,6 +77,14 @@ pub fn plain(reason: u8, message: String, millis: i64, delayed: bool) -> Unassig
     }
 }
 
+/// `new UnassignedInfo(reason, null)`: no message either.
+pub fn plain_without_message(reason: u8, millis: i64) -> UnassignedInfo {
+    UnassignedInfo {
+        message: None,
+        ..plain(reason, String::new(), millis, false)
+    }
+}
+
 /// `UnassignedInfo.failedShard`: one more failed allocation, on the copy's
 /// node. The failed nodes accumulate only once the copy already carried an
 /// unassigned info.
