@@ -151,6 +151,19 @@ fn a_primary_expires_leases_past_the_period() {
     assert!(synced.contains(&peer_recovery_retention_lease_id(&node("p"))));
 }
 
+#[test]
+fn a_shorter_period_set_later_expires_sooner() {
+    let mut t = lone_primary();
+    t.add_retention_lease("a", 1, "s", 0).unwrap();
+    assert_eq!(t.expire_retention_leases(10, commit()), None);
+    t.update_settings(TrackerSettings {
+        retention_lease_millis: 5,
+        ..TrackerSettings::default()
+    });
+    let synced = t.expire_retention_leases(10, commit()).unwrap();
+    assert!(!synced.contains("a"));
+}
+
 // testExpirationOnReplica, testReplicaIgnoresOlderRetentionLeasesVersion
 #[test]
 fn a_replica_applies_only_superseding_sets() {

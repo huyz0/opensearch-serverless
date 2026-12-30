@@ -7,7 +7,9 @@ leases: the member must persist them under the copy's `_state` as
 Java primary's copy is then cancelled, so the member's replica is promoted
 and the Java copy recovers from it: the operations it sends carry the
 leases the replica took, so the Java copy holds the Java primary's leases
-rather than an empty set.
+rather than an empty set. Then a primary on the member, its lease period
+set short, renews and syncs its leases every thirty seconds: the Java
+replica's set moves to newer versions with no write.
 
 Exits 1 on any failure.
 
@@ -26,13 +28,14 @@ sys.path.insert(0, str(HERE.parent / "stock-recovery-source"))
 import rig_replicas as rig  # noqa: E402
 
 INDEX = "rig-leases"
+RUST_INDEX = "rig-leases-rust"
 
 
-def leases_on(node):
+def leases_on(node, index=INDEX):
     """The retention leases the copy on `node` reports: (term, version, ids)."""
     nodes = rig.call("GET", "/_nodes")["nodes"]
     names = {k: v["name"] for k, v in nodes.items()}
-    stats = rig.call("GET", f"/{INDEX}/_stats?level=shards")["indices"][INDEX]["shards"]["0"]
+    stats = rig.call("GET", f"/{index}/_stats?level=shards")["indices"][index]["shards"]["0"]
     for s in stats:
         if names.get(s["routing"]["node"]) == node:
             held = s.get("retention_leases") or {}
@@ -84,6 +87,27 @@ def run(root):
             f"as {held['file']}; promoted, it handed them to the Java copy it recovered (term {term}, version {version})")
 
 
+def rust_primary():
+    """A Rust primary renews its copies' leases and syncs them: with a
+    short lease period every pass renews, so the Java replica's set moves
+    to newer versions with no write."""
+    rig.create(RUST_INDEX, rig.RUST)
+    rig.call("PUT", f"/{RUST_INDEX}/_settings", {"index.soft_deletes.retention_lease.period": "10s"})
+    rig.load(RUST_INDEX, 0, 300)
+    rig.add_replica(RUST_INDEX, rig.RUST, rig.JAVA_NODE)
+    rig.settled(RUST_INDEX, 300, False)
+    _, first, ids = leases_on(rig.JAVA_NODE, RUST_INDEX)
+    seen = {}
+
+    def renewed():
+        _, version, now = leases_on(rig.JAVA_NODE, RUST_INDEX)
+        seen.update(version=version, ids=now)
+        return version is not None and first is not None and version >= first + 2
+    rig.wait("the Java replica to take two renewals from the Rust primary", renewed, 120)
+    return (f"the Java replica of a Rust primary went from lease version {first} to {seen['version']} "
+            f"with no write, holding {seen['ids']}")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--binary", default=str(rig.REPO / "target" / "debug" / "oss-node"))
@@ -94,16 +118,18 @@ def main():
     failed = False
     try:
         rig.wait("the Rust member to join", lambda: rig.RUST in {n["name"] for n in rig.call("GET", "/_nodes")["nodes"].values()}, 120)
-        try:
-            print("PASS leases:", run(root), flush=True)
-        except (RuntimeError, AssertionError) as e:
-            failed = True
-            print("FAIL leases:", e, flush=True)
+        for name, case in (("leases", lambda: run(root)), ("rust-primary", rust_primary)):
+            try:
+                print(f"PASS {name}:", case(), flush=True)
+            except (RuntimeError, AssertionError) as e:
+                failed = True
+                print(f"FAIL {name}:", e, flush=True)
     finally:
-        try:
-            rig.call("DELETE", f"/{INDEX}")
-        except RuntimeError:
-            pass
+        for index in (INDEX, RUST_INDEX):
+            try:
+                rig.call("DELETE", f"/{index}")
+            except RuntimeError:
+                pass
         proc.send_signal(signal.SIGTERM)
         try:
             proc.wait(30)

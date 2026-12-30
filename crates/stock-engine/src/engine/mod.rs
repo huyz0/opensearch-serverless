@@ -91,6 +91,12 @@ impl<'d> LocalShard<'d> {
         self.tracker.stats(self.global_checkpoint)
     }
 
+    /// The local checkpoint of the safe commit: the newest commit whose
+    /// operations are all under the persisted global checkpoint.
+    pub fn safe_commit_local_checkpoint(&self) -> i64 {
+        self.policy.safe_local_checkpoint()
+    }
+
     /// The processed local checkpoint: every operation up to it is in
     /// Lucene (`getProcessedLocalCheckpoint`).
     pub fn processed_checkpoint(&self) -> i64 {

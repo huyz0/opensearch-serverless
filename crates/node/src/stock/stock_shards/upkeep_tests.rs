@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::wire::settings::SettingValue;
-use oss_stock_wire::replication::actions::GLOBAL_CHECKPOINT_SYNC_REPLICA;
+use oss_stock_wire::replication::actions::{
+    GLOBAL_CHECKPOINT_SYNC_REPLICA, RETENTION_LEASE_BACKGROUND_SYNC_REPLICA,
+};
 use oss_stock_wire::replication::{GlobalCheckpointSyncRequest, read_concrete};
+use oss_stock_wire::shard::ShardId;
 use oss_testkit::TempDir;
 use oss_transport::stream::Input;
 
@@ -19,9 +22,9 @@ use super::recovery_support::shard;
 use super::replica_support::{Network, Replica};
 use super::shards::lock;
 use super::tests::{assigned, bulk, index, shards, state};
-use super::upkeep::{Knobs, SHARD_INACTIVE, Tended, knobs, start};
+use super::upkeep::{Knobs, Owed, SHARD_INACTIVE, Tended, knobs, start};
 
-fn open_primary(root: &TempDir) -> (StockShards, oss_stock_wire::shard::ShardId) {
+pub(super) fn open_primary(root: &TempDir) -> (StockShards, oss_stock_wire::shard::ShardId) {
     let stock = shards(root);
     let copy = assigned(true, "new shard recovery", "a0");
     stock.open(&state(), &copy).unwrap();
@@ -45,7 +48,7 @@ fn uncommitted(stock: &StockShards, shard: &oss_stock_wire::shard::ShardId) -> b
         .unwrap()
 }
 
-fn with_settings(pairs: &[(&str, &str)]) -> ClusterState {
+pub(super) fn with_settings(pairs: &[(&str, &str)]) -> ClusterState {
     let mut state = state();
     let mut metadata = Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     for (key, value) in pairs {
@@ -257,12 +260,16 @@ fn a_primary_syncs_its_global_checkpoint_to_a_copy_that_lags_it() {
     let (primary, handlers) = leader(&root, with_replica(), &network);
     // A replica known at no checkpoint yet is owed one at once.
     let now = Instant::now();
-    assert_eq!(primary.upkeep(now), vec![shard()]);
+    // Its leases are owed a sync at once too, queued until run.
+    assert_eq!(
+        primary.upkeep(now),
+        vec![(shard(), Owed::Leases), (shard(), Owed::Checkpoint)]
+    );
     assert!(primary.sync_global_checkpoint(&shard()));
     shard_bulk(&handlers, &["d0", "d1"]).unwrap();
     // The replica answered knowing the checkpoint from before the bulk.
     let later = now + Duration::from_secs(30);
-    assert_eq!(primary.upkeep(later), vec![shard()]);
+    assert_eq!(primary.upkeep(later), vec![(shard(), Owed::Checkpoint)]);
     assert!(primary.upkeep(later).is_empty(), "checked once an interval");
     let queued = later + Duration::from_secs(30);
     assert!(primary.upkeep(queued).is_empty(), "queued once until sent");
@@ -283,6 +290,20 @@ fn a_primary_syncs_its_global_checkpoint_to_a_copy_that_lags_it() {
 }
 
 #[test]
+fn a_primarys_leases_are_owed_a_sync_again_an_interval_after_one_ran() {
+    let root = TempDir::new("stock-upkeep-leases");
+    let (_copy, replica_handlers) = replica(&root);
+    let network = Network::new(Replica::Takes(replica_handlers), false);
+    let (primary, _handlers) = leader(&root, with_replica(), &network);
+    let now = Instant::now();
+    let leases = |owed: Vec<(ShardId, Owed)>| owed.contains(&(shard(), Owed::Leases));
+    assert!(leases(primary.upkeep(now)));
+    assert!(primary.sync_retention_leases(&shard(), 1_000));
+    assert!(!leases(primary.upkeep(now + Duration::from_secs(29))));
+    assert!(leases(primary.upkeep(now + Duration::from_secs(30))));
+}
+
+#[test]
 fn a_primary_alone_owes_no_sync() {
     let root = TempDir::new("stock-upkeep-alone");
     let (stock, shard) = open_primary(&root);
@@ -300,7 +321,11 @@ fn the_threads_send_a_sync_owed_and_end_with_the_copies() {
     shard_bulk(&handlers, &["d0", "d1"]).unwrap();
     start(&primary);
     let until = Instant::now() + Duration::from_secs(10);
-    while network.sent(GLOBAL_CHECKPOINT_SYNC_REPLICA).is_empty() {
+    while network.sent(GLOBAL_CHECKPOINT_SYNC_REPLICA).is_empty()
+        || network
+            .sent(RETENTION_LEASE_BACKGROUND_SYNC_REPLICA)
+            .is_empty()
+    {
         assert!(Instant::now() < until, "no sync sent");
         std::thread::sleep(Duration::from_millis(20));
     }

@@ -14,7 +14,9 @@
 //! - on a primary, every thirty seconds (`index.global_checkpoint_sync.interval`), a global
 //!   checkpoint sync once every operation is under the global checkpoint
 //!   and a copy, or the primary's own translog, lags it
-//!   (`IndexShard.maybeSyncGlobalCheckpoint`).
+//!   (`IndexShard.maybeSyncGlobalCheckpoint`);
+//! - on a primary, every thirty seconds, its retention leases renewed,
+//!   expired, persisted and synced (`lease_sync`).
 //!
 //! One thread looks at every copy each second, under the copy's lock; a
 //! sync's replica phases go to another, so a copy slow to answer holds up
@@ -30,6 +32,7 @@ use oss_stock_wire::shard::ShardId;
 
 use super::super::data_plane::time_value;
 use super::super::placement::UUID;
+use super::lease_sync::SYNC_INTERVAL as LEASE_SYNC_INTERVAL;
 use super::search::{REFRESH_INTERVAL, refresh_every};
 use super::shards::{StockShards, lock};
 use super::slot::Slot;
@@ -66,6 +69,10 @@ pub(crate) struct Upkeep {
     sync_checked: Option<Instant>,
     /// A sync is queued and not yet sent: no other is queued meanwhile.
     pub(super) sync_queued: bool,
+    /// When a primary last queued its lease sync.
+    lease_checked: Option<Instant>,
+    /// A lease sync is queued and not yet run.
+    pub(super) lease_queued: bool,
     /// When a search last read the copy.
     pub(super) searched: Option<Instant>,
 }
@@ -133,6 +140,17 @@ pub(super) struct Tended {
     pub(super) refreshed: bool,
     /// A primary whose copies are owed a global checkpoint sync.
     pub(super) sync: bool,
+    /// A primary owed its lease sync.
+    pub(super) leases: bool,
+}
+
+/// A sync the sending thread runs for a primary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owed {
+    /// The global checkpoint sync.
+    Checkpoint,
+    /// The retention lease sync.
+    Leases,
 }
 
 /// Starts the upkeep of `shards` and the thread sending its syncs; both
@@ -145,7 +163,7 @@ pub(super) fn start(shards: &Arc<StockShards>) {
         .spawn(move || run(&tend, &to_sync))
         .and_then(|_| {
             std::thread::Builder::new()
-                .name("stock-gcp-sync".to_owned())
+                .name("stock-shard-sync".to_owned())
                 .spawn(move || send_syncs(&send, &syncs))
         });
     if let Err(e) = started {
@@ -156,7 +174,7 @@ pub(super) fn start(shards: &Arc<StockShards>) {
     }
 }
 
-fn run(shards: &Weak<StockShards>, to_sync: &SyncSender<ShardId>) {
+fn run(shards: &Weak<StockShards>, to_sync: &SyncSender<(ShardId, Owed)>) {
     loop {
         std::thread::sleep(TICK);
         let Some(shards) = shards.upgrade() else {
@@ -169,38 +187,62 @@ fn run(shards: &Weak<StockShards>, to_sync: &SyncSender<ShardId>) {
             oss_obs::error!("a stock shard upkeep pass panicked");
             continue;
         };
-        for shard in owed {
+        for owed in owed {
             // A full queue, or no sender, leaves the sync to a later pass:
             // the copy is unmarked so it is owed again.
-            if let Err(TrySendError::Full(shard) | TrySendError::Disconnected(shard)) =
-                to_sync.try_send(shard)
+            if let Err(
+                TrySendError::Full((shard, kind)) | TrySendError::Disconnected((shard, kind)),
+            ) = to_sync.try_send(owed)
                 && let Some(slot) = shards.slot(&shard)
             {
-                lock(&slot).upkeep.sync_queued = false;
+                let mut held = lock(&slot);
+                match kind {
+                    Owed::Checkpoint => held.upkeep.sync_queued = false,
+                    Owed::Leases => held.upkeep.lease_queued = false,
+                }
             }
         }
     }
 }
 
-fn send_syncs(shards: &Weak<StockShards>, syncs: &Receiver<ShardId>) {
-    while let Ok(shard) = syncs.recv() {
+fn send_syncs(shards: &Weak<StockShards>, syncs: &Receiver<(ShardId, Owed)>) {
+    while let Ok((shard, kind)) = syncs.recv() {
         let Some(shards) = shards.upgrade() else {
             return;
         };
-        shards.sync_global_checkpoint(&shard);
+        // A sync that panics is dropped, not the thread: every later sync
+        // still runs.
+        let sent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match kind {
+            Owed::Checkpoint => shards.sync_global_checkpoint(&shard),
+            Owed::Leases => {
+                shards.sync_retention_leases(&shard, super::primary_group::now_millis())
+            }
+        }));
+        if sent.is_err() {
+            oss_obs::error!(
+                "a stock shard sync panicked",
+                index = shard.index.name.as_str(),
+                shard = shard.id
+            );
+        }
     }
 }
 
 impl StockShards {
-    /// One pass over every copy held here at `now`: the primaries owed a
-    /// global checkpoint sync.
-    pub(super) fn upkeep(&self, now: Instant) -> Vec<ShardId> {
+    /// One pass over every copy held here at `now`: the syncs primaries
+    /// are owed.
+    pub(super) fn upkeep(&self, now: Instant) -> Vec<(ShardId, Owed)> {
         let state = self.recoveries.committed.get();
         let mut owed = Vec::new();
         for (shard, slot) in self.held() {
             let knobs = knobs(state.as_deref(), &shard);
-            if self.tend((&shard, &slot), knobs, now).sync {
-                owed.push(shard);
+            let tended = self.tend((&shard, &slot), knobs, now);
+            if tended.leases {
+                // ALLOC: one shard id a primary owed, at most once an interval.
+                owed.push((shard.clone(), Owed::Leases));
+            }
+            if tended.sync {
+                owed.push((shard, Owed::Checkpoint));
             }
         }
         owed
@@ -303,6 +345,21 @@ impl StockShards {
                 None => {}
             }
             held.upkeep.sync_checked = Some(now);
+        }
+        let leading = held
+            .group
+            .as_ref()
+            .is_some_and(|g| g.is_primary_mode() && !g.is_relocated() && !g.is_handing_off());
+        let leases_due = leading
+            && !held.upkeep.lease_queued
+            && held
+                .upkeep
+                .lease_checked
+                .is_none_or(|at| now.saturating_duration_since(at) >= LEASE_SYNC_INTERVAL);
+        if matches!(outcome, Some(Ok(()))) && leases_due {
+            done.leases = true;
+            held.upkeep.lease_queued = true;
+            held.upkeep.lease_checked = Some(now);
         }
         if let Some(Err(e)) = outcome {
             oss_obs::warn!(

@@ -2,7 +2,7 @@
 //! cloning, removing and expiring leases, and the peer-recovery leases a
 //! primary keeps for each copy.
 
-use super::{ReplicationTracker, TrackerError};
+use super::{ReplicationTracker, TrackerError, TrackerSettings};
 use crate::seqno::numbers::NO_OPS_PERFORMED;
 use crate::seqno::retention_lease::{RetentionLease, RetentionLeases};
 
@@ -35,6 +35,13 @@ pub enum MissingLeases {
 }
 
 impl ReplicationTracker {
+    /// Takes the index's settings as they change: the lease period and the
+    /// file-based recovery threshold are read as each is used, as Java's
+    /// `IndexSettings` are.
+    pub fn update_settings(&mut self, settings: TrackerSettings) {
+        self.settings = settings;
+    }
+
     /// `getRetentionLeases()`.
     pub fn retention_leases(&self) -> &RetentionLeases {
         &self.retention_leases
