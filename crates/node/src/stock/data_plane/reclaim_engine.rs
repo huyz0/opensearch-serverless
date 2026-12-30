@@ -61,6 +61,10 @@ impl Engine for Reclaiming {
         self.reclaim.tidy();
     }
 
+    fn lost(&self) -> Vec<super::engine::Lost> {
+        self.inner.lost()
+    }
+
     fn closes_at_once(&self) -> usize {
         self.inner.closes_at_once()
     }

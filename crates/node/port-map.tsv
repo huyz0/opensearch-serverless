@@ -1888,3 +1888,8 @@ src/plugin_proxy/slots/hop.rs	new		the hop marker between serverless clusters an
 src/plugin_proxy/slots/items.rs	new		the placement of the names a request's items give, refusing another serverless cluster's
 src/plugin_proxy/slots/forward.rs	new		the forward of a request to the serverless cluster that owns its names
 src/plugin_proxy/slots/tests.rs	new		tests of the slot divert's placement and hop marker
+src/stock/data_plane/echo.rs	new		a recording engine for tests of the engines that wrap another
+src/stock/data_plane/engine_tests.rs	new		tests of a member with no bucket yet and the shard actions' view of the engine
+src/stock/data_plane/forward_tests.rs	new		tests that the restore, close and placement wrappers forward every call
+src/stock/stock_shards/over_client_tests.rs	new		tests of a member's peer, recovery, report and mapping calls over its transport client
+src/stock/stock_shards/search_budget_tests.rs	new		tests of a stock search held to its query pool

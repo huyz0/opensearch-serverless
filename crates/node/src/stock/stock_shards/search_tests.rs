@@ -22,7 +22,8 @@ use super::super::recovery::Recoveries;
 use super::super::tests::NoStart;
 use super::meta_of;
 
-const MAPPING: &str = r#"{"_doc":{"properties":{"n":{"type":"long"},"tag":{"type":"keyword"}}}}"#;
+pub(crate) const MAPPING: &str =
+    r#"{"_doc":{"properties":{"n":{"type":"long"},"tag":{"type":"keyword"}}}}"#;
 
 /// `mapping` as the cluster state carries it: deflated behind stock's header.
 fn compressed(mapping: &str) -> MappingMetadata {
@@ -117,7 +118,7 @@ pub(in super::super) fn member(name: &str, state: ClusterState) -> Member {
     }
 }
 
-fn write(member: &Member, docs: &[(&str, i64, &str)]) {
+pub(in super::super) fn write(member: &Member, docs: &[(&str, i64, &str)]) {
     let operations = docs
         .iter()
         .map(|(id, n, tag)| BulkOperation {
@@ -140,7 +141,7 @@ fn write(member: &Member, docs: &[(&str, i64, &str)]) {
     assert!(answer.outcomes.iter().all(|o| o.failure.is_none()));
 }
 
-fn source(query: Option<Query>, size: i32) -> Source {
+pub(in super::super) fn source(query: Option<Query>, size: i32) -> Source {
     Source {
         query: query.map(|query| Node {
             query,
@@ -159,7 +160,7 @@ fn source(query: Option<Query>, size: i32) -> Source {
     }
 }
 
-fn run(member: &Member, source: &Source) -> Result<Arc<dyn Searched>, RemoteException> {
+pub(crate) fn run(member: &Member, source: &Source) -> Result<Arc<dyn Searched>, RemoteException> {
     Engine::search(
         member.stock.as_ref(),
         &SearchAsk {
