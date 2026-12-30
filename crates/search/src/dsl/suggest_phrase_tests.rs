@@ -213,3 +213,62 @@ fn what_is_not_served_is_refused_by_name() {
         "a direct generator's [post_filter] is not supported by this node yet"
     );
 }
+
+/// Refusals of a malformed generator, smoothing, highlight or option, with
+/// stock's texts (its doubled space in the array refusal included).
+#[test]
+fn a_malformed_generator_smoothing_or_option_is_refused() {
+    for (inner, want) in [
+        (r#""field":"f","confidence":"x""#, "For input string: \"x\""),
+        (
+            r#""field":"f","direct_generator":[{"field":"g","size":{}}]"#,
+            "[direct_generator] failed to parse field [size]",
+        ),
+        (
+            r#""field":"f","direct_generator":[{"size":2}]"#,
+            "[direct_generator] failed to parse field [field]: the required field option [field] is missing",
+        ),
+        (
+            r#""field":"f","direct_generator":[{"field":""}]"#,
+            "generator field name is empty",
+        ),
+        (
+            r#""field":"f","smoothing":{"linear_interpolation":{}}"#,
+            "the [linear_interpolation] smoothing is not supported by this node yet",
+        ),
+        (
+            r#""field":"f","smoothing":{"good_turing":{}}"#,
+            "suggester[phrase] doesn't support object field [good_turing]",
+        ),
+        (
+            r#""field":"f","smoothing":{"laplace":{"alpha":"y"}}"#,
+            "For input string: \"y\"",
+        ),
+        (
+            r#""field":"f","smoothing":{"laplace":1}"#,
+            "[smoothing] unknown token [VALUE_NUMBER] after [laplace]",
+        ),
+        (
+            r#""field":"f","highlight":{"bad":"x"}"#,
+            "suggester[phrase][highlight] doesn't support field [bad]",
+        ),
+        (
+            r#""field":"f","bogus":null"#,
+            "suggester[phrase] doesn't support field [bogus]",
+        ),
+        (
+            r#""field":"f","bogus":[1]"#,
+            "suggester[phrase]  doesn't support array field [bogus]",
+        ),
+        (
+            r#""field":"f","bogus":{}"#,
+            "suggester[phrase]  doesn't support array field [bogus]",
+        ),
+        (
+            r#""field":"f","collate":{}"#,
+            "a phrase suggestion's [collate] is not supported by this node yet",
+        ),
+    ] {
+        assert_eq!(phrase_reason(inner), want, "{inner}");
+    }
+}
