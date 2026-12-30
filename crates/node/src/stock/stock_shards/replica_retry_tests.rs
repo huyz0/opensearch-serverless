@@ -8,16 +8,18 @@ use std::time::{Duration, Instant};
 use oss_stock_cluster_state::ClusterState;
 use oss_stock_cluster_state::wire::settings::SettingValue;
 use oss_stock_wire::bulk::actions::BULK_SHARD_REPLICA;
+use oss_stock_wire::bulk::{BulkShardResponse, ShardInfo};
 use oss_testkit::TempDir;
 use oss_transport::client::CallError;
 use oss_transport::exception::{ExceptionKind, RemoteException};
 
 use super::super::data_plane::{Engine, INDEX};
+use super::super::shard_actions::replicate::Replicate;
 use super::primary_group::Target;
 use super::primary_writes_tests::{bulk, leader, replica, reported, with_replica};
 use super::recovery_support::{opensearch, remote, shard};
 use super::replica_retry::{Retry, Standing, delay, next_bound, retry_of, retryable};
-use super::replica_support::{Network, Replica};
+use super::replica_support::{Network, Replica, shard_bulk};
 
 fn rejected() -> RemoteException {
     remote(18, "rejected execution of replica phase")
@@ -230,8 +232,14 @@ fn a_primary_that_closes_mid_retry_fails_the_operation_and_no_copy() {
     let network = Network::new(Replica::Fails(rejected()), false);
     let (primary, handlers) = leader(&root, with_replica(), &network);
     let closing = Arc::clone(&primary);
+    let tried = Arc::clone(&network);
     let closer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(150));
+        // Closed once the replica phase was refused and tried again, so
+        // the close lands mid-retry however slowly the write got there.
+        let until = Instant::now() + Duration::from_secs(10);
+        while tried.sent(BULK_SHARD_REPLICA).len() < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Engine::close(closing.as_ref(), &shard());
     });
     let started = Instant::now();
@@ -261,4 +269,39 @@ fn a_delay_bound_doubles_up_to_its_cap() {
         Duration::from_millis(50),
         "never below the bound it starts from"
     );
+}
+
+#[test]
+fn a_primary_that_closes_before_its_replica_phase_fails_the_write() {
+    let root = TempDir::new("stock-retry-closed-early");
+    let network = Network::new(Replica::Fails(rejected()), false);
+    let (primary, _handlers) = leader(&root, with_replica(), &network);
+    // As a close landing while the write held the copy: the primary phase
+    // answered, the copy gone before the replica phase began.
+    Engine::close(primary.as_ref(), &shard());
+    let mut response = BulkShardResponse {
+        shard_info: ShardInfo {
+            total: 1,
+            successful: 1,
+            failures: Vec::new(),
+        },
+        shard: shard(),
+        items: Vec::new(),
+        service_time_ewma_nanos: 0,
+        node_queue_size: 0,
+    };
+    let refused = Replicate::replicate(
+        primary.as_ref(),
+        &shard(),
+        &shard_bulk(&["d0"]),
+        &mut response,
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.root().kind,
+        Some(ExceptionKind::OpenSearch(117)),
+        "{refused:?}"
+    );
+    assert!(network.sent(BULK_SHARD_REPLICA).is_empty());
+    assert!(reported(&network).is_empty(), "the replica is not failed");
 }

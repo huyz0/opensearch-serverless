@@ -16,7 +16,7 @@
 - AC-3: A delay is random between 1 ms and its bound.
 - AC-4: A replica that refuses a bulk for load twice takes it on the third try; no copy is reported failed.
 - AC-5: A replica that keeps refusing past the retry timeout is reported failed.
-- AC-6: A copy that leaves the group while its phase is tried again is cut short and not counted a failure; a primary that closes meanwhile fails the operation as `RetryOnPrimaryException` and fails no copy.
+- AC-6: A copy that leaves the group while its phase is tried again is cut short and not counted a failure; a primary that closes meanwhile, or after its primary phase and before its replica phase began, fails the operation as `RetryOnPrimaryException` and fails no copy.
 - AC-8: The delay bound doubles up to its cap.
 - AC-7: On the stock rig, with every connection from the member to the Java replica's transport port reset for 4 s under writes, the replica stays in sync under the same allocation id and both copies count every write (`rig_retry.py`). The build before this change fails it: the replica is failed and left unassigned.
 
