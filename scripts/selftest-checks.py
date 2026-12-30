@@ -59,6 +59,8 @@ CLEAN = {
     "added.txt": "",
     "docs/pack-reference-sources.tsv": "# a list\ncrates/reader/src/shard_files.rs\tsource\t\n",
     "crates/reader/src/shard_files.rs": "//! Files.\nuse oss_format::FileLocation;\n",
+    "cov.json": '{"data": [{"files": [{"filename": "/w/crates/types/src/lib.rs", "summary": {"lines": {"count": 1000, "covered": 960}}}]}]}',
+    "floors.tsv": "# crate\tfloor\ncrates/types\t96.0\n",
 }
 
 MSG = ["check-commit-msg.sh", "msg.txt"]
@@ -66,7 +68,13 @@ MSG_CI = ["check-commit-msg.sh", "--ci", "msg.txt"]
 PR = ["check-pr.py", "--title", "title.txt", "--body", "body.md", "--changed", "changed.txt", "--added", "added.txt"]
 
 # (check argv, description, files to overwrite or add; None deletes)
+FLOORS = ["coverage-floors.py", "cov.json", "--floors", "floors.tsv"]
+
 CASES = [
+    (FLOORS, "workspace line coverage under 95%",
+     {"cov.json": '{"data": [{"files": [{"filename": "/w/crates/types/src/lib.rs", "summary": {"lines": {"count": 1000, "covered": 949}}}]}]}', "floors.tsv": "# none\n"}),
+    (FLOORS, "a crate more than half a point under its floor",
+     {"cov.json": '{"data": [{"files": [{"filename": "/w/crates/types/src/lib.rs", "summary": {"lines": {"count": 1000, "covered": 954}}}]}]}'}),
     (["check-layering.py"], "reader depends on a same-layer crate",
      {"crates/reader/Cargo.toml": '[package]\nname = "oss-reader"\n\n[dependencies]\noss-writer = { workspace = true }\n\n[lints]\nworkspace = true\n',
       "crates/writer/Cargo.toml": '[package]\nname = "oss-writer"\n\n[lints]\nworkspace = true\n'}),
@@ -456,7 +464,7 @@ def main():
         tmp = pathlib.Path(d)
         build(tmp, {})
         for check in checks:
-            argv = {"check-pr.py": PR, "check-commit-msg.sh": MSG}.get(check, [check])
+            argv = {"check-pr.py": PR, "check-commit-msg.sh": MSG, "coverage-floors.py": FLOORS}.get(check, [check])
             if run(tmp, argv) != 0:
                 failures.append(f"{check}: fails on the clean tree")
     for argv, desc, overrides in CASES:
