@@ -252,7 +252,8 @@ fn guard(state: &ClusterState) -> Result<(), AllocationError> {
             "cluster.remote_store.compatibility_mode is mixed",
         ));
     }
-    if state.customs.contains_key("restore") {
+    if crate::deciders::restore_in_progress::restores(state)?.is_some_and(|r| !r.entries.is_empty())
+    {
         // RestoreInProgressUpdater is not ported.
         return Err(AllocationError::unsupported(
             "allocation during a snapshot restore",

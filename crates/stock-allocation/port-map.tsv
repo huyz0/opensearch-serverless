@@ -18,3 +18,36 @@ src/unassigned_tests.rs	new		unit tests of failed-shard infos and the node-left 
 src/metadata_update_tests.rs	new		unit tests of forced primaries, stale ids and refusals
 src/nodes/tests.rs	new		unit tests of initialize, relocate and start with the recovery tallies recounted
 src/testkit.rs	new		recorded states for the unit tests
+src/allocation.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/RoutingAllocation.java@3.10.0	the round's view for deciders, debug modes, ignored shards per node, with AwarenessAttributeValues.java
+src/decision.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/Decision.java@3.10.0	types, single and multi decisions; ALWAYS as its own variant
+src/summary.rs	port	server/src/main/java/org/opensearch/cluster/routing/ShardRouting.java@3.10.0	shortSummary with AllocationId, UnassignedInfo and RecoverySource toString, for explanations
+src/deciders/mod.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/AllocationDeciders.java@3.10.0	the decider trait (AllocationDecider.java) and the composite
+src/deciders/node_filters.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodeFilters.java@3.10.0	filters from settings, match, toString; Glob.globMatch
+src/deciders/node_filters_tests.rs	new		unit tests of node filters and the glob
+src/deciders/filter.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/FilterAllocationDecider.java@3.10.0	cluster and index filters, initial recovery of a shrunken index
+src/deciders/awareness.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/AwarenessAllocationDecider.java@3.10.0	awareness attributes, forced values
+src/deciders/same_shard.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SameShardAllocationDecider.java@3.10.0	same node and same host
+src/deciders/replica_after_primary.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ReplicaAfterPrimaryActiveAllocationDecider.java@3.10.0	replicas wait for an active primary
+src/deciders/max_retry.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/MaxRetryAllocationDecider.java@3.10.0	allocation retry limit
+src/deciders/tests.rs	new		unit tests of the deciders' paths no recording reaches
+tests/it/deciders.rs	new		differential test against deciders.txt
+src/deciders/composite.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/AllocationDeciders.java@3.10.0	asks each decider in order and combines the answers
+src/deciders/setting.rs	new		int and enum settings with Java's parse messages
+src/deciders/resize.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ResizeAllocationDecider.java@3.10.0	with IndexMetadata.selectSplitShard and getRoutingFactor
+src/deciders/rebalance_only_when_active.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RebalanceOnlyWhenActiveAllocationDecider.java@3.10.0	rebalance once every copy is active
+src/deciders/concurrent_recoveries.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ConcurrentRecoveriesAllocationDecider.java@3.10.0	cluster-wide relocation cap
+src/deciders/enable.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/EnableAllocationDecider.java@3.10.0	allocation and rebalance switches
+src/deciders/node_version.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/NodeVersionAllocationDecider.java@3.10.0	recover only onto nodes as new as the source
+src/deciders/snapshot_in_progress.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SnapshotInProgressAllocationDecider.java@3.10.0	primaries being snapshotted stay put
+src/deciders/restore_in_progress.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RestoreInProgressAllocationDecider.java@3.10.0	snapshot restores whose restore ended
+src/deciders/search_replica.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/SearchReplicaAllocationDecider.java@3.10.0	search replicas on search nodes only
+src/deciders/settings_tests.rs	new		unit tests of settings that do not parse and paths no recording reaches
+src/deciders/pool.rs	port	server/src/main/java/org/opensearch/cluster/routing/RoutingPool.java@3.10.0	local-only and remote-capable pools
+src/deciders/cluster_rebalance.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ClusterRebalanceAllocationDecider.java@3.10.0	allow_rebalance gate
+src/deciders/concurrent_rebalance.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ConcurrentRebalanceAllocationDecider.java@3.10.0	cap on concurrent rebalances
+src/deciders/throttling.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ThrottlingAllocationDecider.java@3.10.0	per-node recovery caps
+src/deciders/shards_limit.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/ShardsLimitAllocationDecider.java@3.10.0	shards per node, per index and cluster
+src/deciders/node_load.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/NodeLoadAwareAllocationDecider.java@3.10.0	load awareness over provisioned capacity
+src/deciders/target_pool.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/TargetPoolAllocationDecider.java@3.10.0	warm and local pools
+src/deciders/deployment.rs	port	server/src/main/java/org/opensearch/cluster/deployment/DeploymentAllocationDecider.java@3.10.0	no primaries on drained deployments, with DeploymentStateService.getNodeDeploymentState
+src/deciders/remote_store_migration.rs	port	server/src/main/java/org/opensearch/cluster/routing/allocation/decider/RemoteStoreMigrationAllocationDecider.java@3.10.0	remote-store compatibility and migration
