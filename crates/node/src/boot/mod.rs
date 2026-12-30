@@ -234,9 +234,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let opener = support::with_member_commits(opener, buckets.as_ref());
     let opener = support::with_extension_modules(opener, config, &store, &budget);
     let index_cache = homes::index_cache(config, &registers, &store)?;
-    if mount.origin.is_some() || mount.collector.is_some() {
-        let _ = names.live_cache.set(index_cache.clone());
-    }
+    // A local delete forgets the name's kept descriptor through this handle.
+    let _ = names.live_cache.set(index_cache.clone());
     let descriptor_routes = || -> Result<DescriptorRoutes, BootError> {
         let routes = DescriptorRoutes::new(catalog()?, READ_BUFFER);
         Ok(match &index_cache {

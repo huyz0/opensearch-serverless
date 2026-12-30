@@ -59,6 +59,7 @@ mod boot_custom_analyze;
 mod boot_custom_analyzers;
 mod boot_custom_explain;
 mod boot_date_pattern_reader;
+mod boot_delete_recreate;
 mod boot_doc_alias;
 mod boot_field_alias;
 mod boot_follow_search;

@@ -121,10 +121,7 @@ impl Fenced {
 impl super::WriterRole {
     // A local delete has stronger evidence than either confirmation window.
     pub(crate) fn deleted_index(&self, index: &str, uuid: &str, shards: u32) {
-        let Some(cache) = self.names.live_cache.get() else {
-            return;
-        };
-        if let Some(cache) = cache {
+        if let Some(Some(cache)) = self.names.live_cache.get() {
             cache.invalidate(index);
         }
         if let Some(fence) = &self.incarnation {

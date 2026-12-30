@@ -20,6 +20,7 @@ R7/R8 descriptor cache ([descriptor routes](../node-descriptor-routes/SPEC.md) n
 - AC-4: a delete is seen after the window; a recreate under the name is seen at once.
 - AC-5: an absent name is never kept.
 - AC-6: a change to an index of one stripe does not drop an index of another.
+- AC-7: a delete made on this node is seen on it at once: the name is no longer kept, so a re-create of it on the same node takes writes at once, and nothing of the deleted index is served.
 
 ## Test plan
 
