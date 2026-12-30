@@ -409,6 +409,8 @@ mod missing_tests;
 
 #[cfg(test)]
 mod resolve_geo_tests;
+#[cfg(test)]
+mod resolve_type_tests;
 
 #[cfg(test)]
 mod top_hits_tests;
