@@ -23,7 +23,12 @@ fn a_slow_peer_alone_still_makes_the_quorum_within_the_timeout() {
 
 #[test]
 fn a_peer_failure_shorter_than_the_timeout_is_retried_in_the_window() {
-    let r = rig(config());
+    // The window also waits for the writer's own sync, a real fsync here:
+    // a window far longer than the failure keeps a slow disk out of it.
+    let r = rig(QuorumConfig {
+        ack_timeout: Duration::from_secs(5),
+        ..config()
+    });
     let epoch = r.log.open_epoch().unwrap();
     let peers = peers_of(&r, epoch);
     r.link.set(&peers[1], Mode::Down);
