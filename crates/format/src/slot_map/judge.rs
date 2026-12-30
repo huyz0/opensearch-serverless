@@ -17,8 +17,8 @@ pub struct ClusterValues<'a> {
 /// Whether `after` may replace `before` in one register: `self` is set
 /// once; a map is never removed, its separator never changes, and a changed
 /// map raises the epoch and gives each slot only to its old owner or its
-/// old target, and a moving slot changes its target only by ending the move; the map names only clusters with an origin, and is set only
-/// beside a `self` that has one. A first map may give any slot to any
+/// old target, a move ending before another starts; the map names only
+/// clusters with an origin, and is set only beside a `self` that has one. A first map may give any slot to any
 /// cluster it names, and so may a map replacing a held one that no longer
 /// reads, keeping what still reads of its epoch and separator.
 ///
@@ -33,9 +33,15 @@ pub fn judge(before: ClusterValues<'_>, after: ClusterValues<'_>) -> Result<(), 
         return Err(format!("[{}] is set once: it is [{was}]", super::SELF_KEY));
     }
     if let Some(this) = after.this {
-        check_cluster_id(this)?;
+        // ALLOC: error path; the refusal's words.
+        check_cluster_id(this).map_err(|e| format!("[{}]: {e}", super::SELF_KEY))?;
     }
-    let origins = after.origins.map(Origins::parse).transpose()?;
+    let origins = after
+        .origins
+        .map(Origins::parse)
+        .transpose()
+        // ALLOC: error path; the refusal's words.
+        .map_err(|e| format!("[{}]: {e}", super::ORIGINS_KEY))?;
     let Some(text) = after.slots else {
         if before.slots.is_some() {
             // ALLOC: error path; the refusal's words.
@@ -89,7 +95,8 @@ fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
         let (Some(was), Some(now)) = (old.place(slot), new.place(slot)) else {
             continue;
         };
-        if now.owner != was.owner && Some(now.owner) != was.target {
+        let finished_and_restarted = Some(now.owner) == was.target && now.target.is_some();
+        if (now.owner != was.owner && Some(now.owner) != was.target) || finished_and_restarted {
             // ALLOC: error path; the refusal's words.
             return Err(format!(
                 "[{SLOTS_KEY}]: slot {slot} goes from [{}] to [{}] without moving there first",

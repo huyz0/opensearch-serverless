@@ -70,12 +70,7 @@ fn check_origin(text: &str) -> Result<(), String> {
     let host_ok = |h: &str| {
         let inner = h.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
         match inner {
-            Some(v6) => {
-                !v6.is_empty()
-                    && v6
-                        .chars()
-                        .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-            }
+            Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok(),
             None => !h.is_empty() && !h.contains([':', '[', ']']),
         }
     };

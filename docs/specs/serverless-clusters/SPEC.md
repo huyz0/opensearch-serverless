@@ -45,11 +45,11 @@ Not changed: with `serverless.clusters.slots` unset (the default), nothing reads
 - AC-3: An update that writes these settings is judged against the register's value in the same attempt that swaps it, and refused 400 with nothing written when any of these holds:
   - `self` changes once set;
   - the slots' epoch does not rise while the value changes, the separator changes once a map exists, or the map is removed once set;
-  - a moving slot changes its target without first ending the move at its target or back at its owner;
+  - a moving slot changes its target, or finishes at its target and starts another move, in one write: a move ends at its target or back at its owner before another starts;
   - a slot's new owner is neither its old owner nor its old target;
   - the map names a cluster that `origins` lacks, or is set while `self` is unset or missing from `origins`.
   - A first map may give any slot to any cluster it names. So may a map replacing a held value that no longer reads, so a broken register can be mended, though it still raises the epoch and keeps the separator where those still read.
-  - The epoch is at most 2^53.
+  - The epoch is at most 2^53. A map written at 2^53 can never change again, so a tool raises the epoch by one each change.
   - Every refusal names `serverless.clusters.slots` or the setting it concerns.
   - The three settings are admin-only under security, and a snapshot restore never writes them: a snapshot's map and id are another time's or another cluster's.
 - AC-4: A name's tenant key is the part before the first occurrence of the separator when that part is not empty, otherwise the whole name. A name starting `.ds-` is first cut to its stream: without the prefix and its last `-` part (OpenSearch's `.ds-<stream>-<generation>`), so a stream and its backing indices share a key.

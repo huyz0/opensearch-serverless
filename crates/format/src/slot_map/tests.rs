@@ -32,6 +32,8 @@ fn tenant_keys() {
     assert_eq!(tenant_key(".ds-acme_logs-000001", "_"), "acme");
     assert_eq!(tenant_key(".ds-logs-1-000001", ""), "logs-1");
     assert_eq!(tenant_key(".ds-x", "_"), ".ds-x");
+    // Only a numbered generation is cut: `.ds-acme-web` is an index of its own.
+    assert_eq!(tenant_key(".ds-acme-web", ""), ".ds-acme-web");
     assert_eq!(tenant_key(".ds--000001", ""), ".ds--000001");
     // A stream and its backing indices share a key, whatever the separator.
     for stream in ["logs", "acme-web", "acme_logs", "a.b~c", "logs-1"] {
@@ -153,6 +155,8 @@ fn origins() {
         "a=http://::1:9200",
         "a=http://[]:9200",
         "a=http://[x]:9200",
+        "a=http://[:]:9200",
+        "a=http://[1]:9200",
     ] {
         assert!(Origins::parse(bad).is_err(), "{bad} was read");
     }
@@ -262,6 +266,14 @@ fn a_changed_map_keeps_the_moves() {
         )
         .is_err()
     );
+    // Finishing a move and starting another in one write is refused.
+    assert!(
+        judge(
+            moving,
+            values("a", Some("6;_;0-99=c>b;100-8000=a;8001-16383=b"))
+        )
+        .is_err()
+    );
     // Retargeting a move without ending it is refused.
     assert!(
         judge(
@@ -287,6 +299,15 @@ fn a_changed_map_keeps_the_moves() {
             .contains("separator")
     );
     // Every refusal names the setting.
+    let bad_self = ClusterValues {
+        this: Some("B"),
+        ..ClusterValues::default()
+    };
+    assert!(
+        judge(ClusterValues::default(), bad_self)
+            .unwrap_err()
+            .starts_with("[serverless.clusters.self]")
+    );
     assert!(
         judged("4;_;0-8000=b;8001-16383=b")
             .unwrap_err()

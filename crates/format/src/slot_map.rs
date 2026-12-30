@@ -169,6 +169,9 @@ pub fn tenant_key<'a>(name: &'a str, separator: &str) -> &'a str {
     let name = name
         .strip_prefix(BACKING_PREFIX)
         .and_then(|rest| rest.rsplit_once('-'))
+        .filter(|(_, generation)| {
+            !generation.is_empty() && generation.bytes().all(|b| b.is_ascii_digit())
+        })
         .map(|(stream, _generation)| stream)
         .filter(|stream| !stream.is_empty())
         .unwrap_or(name);
