@@ -202,3 +202,21 @@ fn a_shard_stepped_early_again_and_again_keeps_one_live_queue_entry() {
     assert_eq!(t.pop_due(now + 79), None);
     assert_eq!(t.pop_due(now + 80), Some(("b".to_owned(), 0)));
 }
+
+#[test]
+fn a_follow_held_again_under_another_leader_bucket_moves_with_it() {
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    t.hold(member("c", "s02-0"), 1, 5, 0);
+    // The same follow (uuid and start) read again naming another bucket.
+    t.hold(member("b", "s02-0"), 2, 4, 0);
+    let names = |t: &mut Table, of: &str| -> Vec<String> {
+        t.bucket_mates(of, 0)
+            .into_iter()
+            .map(|(f, _)| f.follower.clone())
+            .collect()
+    };
+    assert!(names(&mut t, "a").is_empty());
+    assert_eq!(names(&mut t, "c"), ["b"]);
+}

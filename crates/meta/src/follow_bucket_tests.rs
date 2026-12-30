@@ -15,7 +15,7 @@ fn served(store: &Emulator) -> u64 {
 fn read(copy: &FollowCopy) -> Option<LeaderBucket> {
     let mut buf = vec![0u8; 1 << 16];
     let (len, generation) = copy.read_leader_bucket(BUCKET, &mut buf).unwrap()?;
-    Some(LeaderBucket::new(buf[..len].to_vec(), generation))
+    Some(LeaderBucket::of(&buf[..len], generation).unwrap())
 }
 
 /// A step of the follower from `commit`, remembering in `seen`.
@@ -151,7 +151,7 @@ fn a_member_another_member_s_bad_commit_does_not_fail() {
         1,
     );
     assert_ne!(doctored, text, "a member was added");
-    let doctored = LeaderBucket::new(doctored.into_bytes(), at.generation);
+    let doctored = LeaderBucket::of(doctored.as_bytes(), at.generation).unwrap();
     assert_eq!(
         doctored.commit_of(BUCKET, LEADER.1).unwrap().unwrap().0,
         mine

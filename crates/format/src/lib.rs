@@ -110,7 +110,8 @@ pub use alias_record::{ALIAS_DISCRIMINATOR, AliasMutation, AliasRecord};
 pub use bucket_manifest::{
     BUCKET_OPEN_PREFIX, BUCKETS_PREFIX, BucketEntry, BucketManifest, BucketMember,
     MAX_BUCKET_ID_LENGTH, MAX_BUCKET_MEMBERS, ManifestCodec, bucket_manifest_key, bucket_open_key,
-    encode_open, parse_member as parse_bucket_member, parse_open,
+    encode_open, parse_member as parse_bucket_member, parse_open, plain_bucket_manifest,
+    plain_bucket_manifest_length,
 };
 pub use change_stripe::{
     ChangeKind, ChangeStripe, KEPT, KEPT_PENDING, MAX_CHANGE_STRIPE_BYTES, MAX_ENTRY_NAME_BYTES,

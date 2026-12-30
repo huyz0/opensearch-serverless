@@ -36,18 +36,28 @@ impl ReplicationService {
                 return;
             }
         };
-        // The register's bytes are kept for every step, while each step
-        // reads its follower manifest into `buf`: reserved before the copy.
+        // The register's bytes, a compressed body decompressed once, are
+        // kept for every step while each step reads its follower manifest
+        // into `buf`: reserved before they are made.
+        let bytes = read.map(|(len, generation)| (buf.get(..len).unwrap_or_default(), generation));
         let mut kept = Detached::new(self.budget.clone());
-        if kept.reserve(read.map_or(0, |(len, _)| len)).is_err() {
+        let need = bytes.map_or(0, |(b, _)| LeaderBucket::kept_length(b));
+        if kept.reserve(need).is_err() {
             let outcome = Outcome::Passing(step::kind::MEMORY);
             self.settle(&job.follow, job.shard, outcome, job.seen, tuning);
             return;
         }
-        let read = read.map(|(len, generation)| {
-            // ALLOC: one register's bytes, reserved above.
-            LeaderBucket::new(buf.get(..len).unwrap_or_default().to_vec(), generation)
-        });
+        let read = match bytes
+            .map(|(b, generation)| LeaderBucket::of(b, generation))
+            .transpose()
+        {
+            Ok(read) => read,
+            Err(e) => {
+                let outcome = step::failed(e);
+                self.settle(&job.follow, job.shard, outcome, Seen::default(), tuning);
+                return;
+            }
+        };
         let now = crate::clock::now_millis();
         let mates = self
             .stream
@@ -58,7 +68,8 @@ impl ReplicationService {
         self.step_member(job, commit, buf, tuning);
         for (follow, seen) in mates {
             let commit = member(read.as_ref(), &follow);
-            let free = matches!(&commit, Ok(Some((c, _))) if seen.unchanged(c));
+            // Only a member whose commit moved reads its follower manifest.
+            let free = !matches!(&commit, Ok(Some((c, _))) if !seen.unchanged(c));
             if !free {
                 let now = crate::clock::now_millis();
                 if !self.stream.lock().budget.may_poll(now, tuning.rate) {

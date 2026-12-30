@@ -8,7 +8,7 @@ use crate::bucket_support;
 use bucket_support::{DEFLATE, File, LZ4, Len, Loc, Member, NONE, ZSTD, compact, sample_commit};
 use oss_format::{
     BucketManifest, BucketMember, FormatError, MAX_BUCKET_MEMBERS, ManifestCodec, ManifestEntry,
-    encode_manifest, parse_bucket_member,
+    encode_manifest, parse_bucket_member, plain_bucket_manifest, plain_bucket_manifest_length,
 };
 
 fn commit() -> bucket_support::Commit {
@@ -73,6 +73,39 @@ fn every_codec_round_trips_and_the_member_reader_agrees() {
             assert_eq!(single.member.as_ref(), Some(member));
         }
     }
+}
+
+#[test]
+fn a_manifest_made_plain_once_reads_each_member_as_the_stored_one_does() {
+    let manifest = BucketManifest::parse(&compact(NONE, "bk-1", 11, &members())).unwrap();
+    for id in [NONE, DEFLATE, ZSTD, LZ4] {
+        let bytes = compact(id, "bk-1", 11, &members());
+        let plain = plain_bucket_manifest(&bytes).unwrap();
+        // Plain bytes are borrowed; a compressed body is decompressed to the
+        // length its header said, header included.
+        assert_eq!(
+            matches!(plain, std::borrow::Cow::Borrowed(_)),
+            id == NONE,
+            "codec {id}"
+        );
+        let extra = plain_bucket_manifest_length(&bytes);
+        if id == NONE {
+            assert_eq!(extra, 0);
+        } else {
+            assert_eq!(extra, plain.len(), "codec {id}");
+        }
+        assert_eq!(BucketManifest::parse(&plain).unwrap(), manifest);
+        for (uuid, member) in manifest.members() {
+            let single = parse_bucket_member(&plain, uuid).unwrap();
+            assert_eq!(single.member.as_ref(), Some(member));
+        }
+    }
+    let json = manifest.encode().unwrap();
+    assert_eq!(plain_bucket_manifest_length(&json), 0);
+    assert!(matches!(
+        plain_bucket_manifest(&json).unwrap(),
+        std::borrow::Cow::Borrowed(_)
+    ));
 }
 
 #[test]

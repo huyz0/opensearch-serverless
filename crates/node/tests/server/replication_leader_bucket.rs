@@ -171,6 +171,8 @@ fn followers_of_one_leader_bucket_share_a_read_a_round() {
     // One member publishes: its follower copies it from the shared read.
     index_docs(&leader, "two", 5, 9);
     wait_count(&node, "two-copy", 9);
+    wait_count(&node, "one-copy", 5);
+    wait_count(&node, "three-copy", 5);
 
     // A member the bucket no longer names fails its own follow only.
     drop(leader);

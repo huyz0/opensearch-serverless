@@ -5,7 +5,7 @@
 
 use oss_format::bucket_manifest_key;
 
-use oss_format::parse_bucket_member;
+use oss_format::{parse_bucket_member, plain_bucket_manifest, plain_bucket_manifest_length};
 
 use crate::follow_apply::{FollowCopy, Followed, Seen, ShardAt};
 use crate::snapshot_restore::{CopyBuffers, RestoreError};
@@ -19,10 +19,24 @@ pub struct LeaderBucket {
 }
 
 impl LeaderBucket {
-    /// The register's `bytes`, as read at `generation`.
+    /// The bytes [`Self::of`] keeps of register `bytes`, to reserve before:
+    /// the register's, or its decompressed body's when it is compressed.
     #[must_use]
-    pub fn new(bytes: Vec<u8>, generation: u64) -> Self {
-        Self { bytes, generation }
+    pub fn kept_length(bytes: &[u8]) -> usize {
+        bytes.len().max(plain_bucket_manifest_length(bytes))
+    }
+
+    /// The register's `bytes`, as read at `generation`, kept with the body
+    /// decompressed once, so each follow's decode of its member walks it
+    /// without decompressing again.
+    ///
+    /// # Errors
+    ///
+    /// A header or compressed body that cannot be read.
+    pub fn of(bytes: &[u8], generation: u64) -> Result<Self, RestoreError> {
+        // ALLOC: one register's bytes, its body decompressed, reserved by the caller at kept_length.
+        let bytes = plain_bucket_manifest(bytes)?.into_owned();
+        Ok(Self { bytes, generation })
     }
 
     /// The register generation the read found, for diagnostics: a member's
