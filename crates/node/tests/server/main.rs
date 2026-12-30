@@ -164,6 +164,8 @@ mod ingest_run;
 mod ism_delete_action;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod ism_node_actions;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod serverless_clusters_forward;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_alias_targets;

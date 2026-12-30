@@ -28,8 +28,9 @@ pub const FALLBACK_PATTERN: &str = "/*";
 pub(crate) struct Fallbacks {
     /// The route for what no other route takes.
     pub(crate) last: Option<Route>,
-    /// What claims a request ahead of every route, and the route it takes.
-    divert: Option<(Arc<dyn Divert>, Route)>,
+    /// What claims a request ahead of every route, and the route it takes,
+    /// asked in the order they were added: the first to claim takes it.
+    diverts: Vec<(Arc<dyn Divert>, Route)>,
 }
 
 /// What a divert sees of a request: its line and headers, nothing of its
@@ -109,15 +110,17 @@ impl Router {
     /// Sends every request `divert` claims to `handler`, ahead of every
     /// route, the guard, the authorizer, the request gate and the cost
     /// scope, as the fallback passes it: any media type, its parameters and
-    /// `filter_path` left to the handler, its body unread.
+    /// `filter_path` left to the handler, its body unread. Diverts are asked
+    /// in the order they were added; the first to claim a request takes it,
+    /// and the first to refuse it answers.
     pub fn with_divert(mut self, divert: Arc<dyn Divert>, handler: impl Handler + 'static) -> Self {
         // ALLOC: startup only; one handler.
         let route = pass_through(&self, Arc::new(handler));
-        self.fallback.divert = Some((divert, route));
+        self.fallback.diverts.push((divert, route));
         self
     }
 
-    /// The divert's route when its divert claims the request.
+    /// The route of the first divert that claims the request.
     ///
     /// # Errors
     ///
@@ -129,9 +132,6 @@ impl Router {
         head: &Head,
         buf: &[u8],
     ) -> Result<Option<&Route>, RestError> {
-        let Some((divert, route)) = self.fallback.divert.as_ref() else {
-            return Ok(None);
-        };
         let Some(method) = method else {
             return Ok(None);
         };
@@ -142,10 +142,12 @@ impl Router {
             head,
             buf,
         };
-        if !route.live() {
-            return Ok(None);
+        for (divert, route) in &self.fallback.diverts {
+            if route.live() && divert.diverts(&seen)? {
+                return Ok(Some(route));
+            }
         }
-        Ok(divert.diverts(&seen)?.then_some(route))
+        Ok(None)
     }
 }
 

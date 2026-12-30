@@ -108,6 +108,14 @@ fn settings(node: &Node) -> Value {
     serde_json::from_str(&r.text()).expect("json")
 }
 
+/// The answer to a bulk of one document for `index`, sent on the root path.
+fn bulk(node: &Node, index: &str) -> String {
+    let body = format!("{{\"index\":{{\"_index\":\"{index}\"}}}}\n{{\"n\":1}}\n");
+    let r = support::request(node.addr(), "POST", "/_bulk", Some(body.as_bytes()));
+    assert_eq!(r.status, 200, "{}", r.text());
+    r.text()
+}
+
 fn create(node: &Node, method: &str, path: &str) -> (u16, String) {
     let r = support::request(node.addr(), method, path, Some(b"{}"));
     (r.status, r.text())
@@ -138,12 +146,11 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     );
     assert_eq!(status, 200, "{text}");
 
-    let (status, text) = answered(&node, "PUT", "/globex_x", 400);
-    assert_eq!(status, 400, "{text}");
+    // A path naming b's name is sent to b; a bulk item naming it is not,
+    // and its auto-create is refused here.
+    let text = bulk(&node, "globex_y");
     assert!(text.contains("serverless cluster [b]"), "{text}");
-    // A write that would create the name is refused alike.
-    let (status, text) = create(&node, "PUT", "/globex_y/_doc/1");
-    assert_eq!(status, 400, "{text}");
+    assert!(text.contains(r#""status":400"#), "{text}");
     let (status, text) = create(&node, "PUT", "/tenant-42_x");
     assert_eq!(status, 200, "{text}");
 
@@ -153,9 +160,9 @@ fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
         r#""serverless.clusters.slots":"2;_;0-8000=a;8001-12000=b>a;12001-16383=b""#,
     );
     assert_eq!(status, 200, "{text}");
-    let (status, text) = answered(&node, "PUT", "/initech_x", 503);
-    assert_eq!(status, 503, "{text}");
+    let text = bulk(&node, "initech_x");
     assert!(text.contains("moves"), "{text}");
+    assert!(text.contains(r#""status":503"#), "{text}");
 
     // ...nor within the pause once gained.
     let now = std::time::SystemTime::now()

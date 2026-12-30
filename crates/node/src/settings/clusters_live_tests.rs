@@ -15,6 +15,7 @@ fn status(result: Result<(), MetaError>) -> Option<u16> {
 }
 
 // acme -> 7695, globex -> 12846, initech -> 11329, tenant-42 -> 3554.
+const ORIGINS: &str = "a=http://10.0.0.1:9200,b=http://10.0.0.2:9200,c=http://10.0.0.3:9200";
 const MAP: &str = "3;_;0-5000=a;5001-8000=a>b;8001-12000=b@1000000;12001-16383=c";
 
 #[test]
@@ -28,7 +29,11 @@ fn without_a_map_every_name_is_created() {
 #[test]
 fn a_name_is_created_only_in_a_slot_this_cluster_may_create_in() {
     let live = LiveClusters::default();
-    live.apply(&source(&[(SLOTS_KEY, MAP), (SELF_KEY, "b")]));
+    live.apply(&source(&[
+        (SLOTS_KEY, MAP),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "b"),
+    ]));
     // Another cluster's slot: refused for good.
     assert_eq!(status(live.may_create("tenant-42_x", 2_000_000)), Some(400));
     // A moving slot, on either side: refused until the move ends.
@@ -62,6 +67,7 @@ fn the_pause_follows_its_setting() {
     let live = LiveClusters::default();
     live.apply(&source(&[
         (SLOTS_KEY, MAP),
+        (ORIGINS_KEY, ORIGINS),
         (SELF_KEY, "b"),
         (GAIN_PAUSE.key(), "3600"),
     ]));
@@ -78,7 +84,11 @@ fn a_map_that_does_not_read_refuses_every_create_for_now() {
     live.apply(&source(&[(SLOTS_KEY, MAP)]));
     assert_eq!(status(live.may_create("tenant-42_x", 0)), Some(503));
     // Mended, it is followed again; a cleared map is one cluster.
-    live.apply(&source(&[(SLOTS_KEY, MAP), (SELF_KEY, "a")]));
+    live.apply(&source(&[
+        (SLOTS_KEY, MAP),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "a"),
+    ]));
     assert_eq!(status(live.may_create("tenant-42_x", 0)), None);
     live.apply(&source(&[]));
     assert_eq!(status(live.may_create("globex_x", 0)), None);
@@ -87,7 +97,11 @@ fn a_map_that_does_not_read_refuses_every_create_for_now() {
 #[test]
 fn the_catalog_check_asks_the_live_map() {
     let live = Arc::new(LiveClusters::default());
-    live.apply(&source(&[(SLOTS_KEY, MAP), (SELF_KEY, "c")]));
+    live.apply(&source(&[
+        (SLOTS_KEY, MAP),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "c"),
+    ]));
     let check = SlotCheck::new(Arc::clone(&live));
     assert_eq!(status(check.check("globex_x")), None);
     assert_eq!(status(check.check("tenant-42_x")), Some(400));

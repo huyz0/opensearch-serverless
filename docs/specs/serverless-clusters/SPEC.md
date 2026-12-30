@@ -25,7 +25,7 @@ Built in slices:
 1. **Settings and the slot function** (this slice, AC-1 to AC-6). The settings, their checks, and the pure function from name to owner. Nothing routes by them yet.
 2. **Forward to the owner.** Decided by two reviews and a tie-break on the pause (`/mnt/project-files/stock-mode/slot-forward-options.md`, "Decision"). Two parts:
    - **2a, creates** (AC-7 to AC-9, this part): every catalog a node makes refuses to create a name, index or alias, in a slot its cluster does not own, that moves, or that it gained within a pause. The check sits at the catalog's create and is asked ahead of whichever check a create asks, a stock release's own included. So every path that creates a name is covered, whatever named it: a path, a body, a bulk item, a resize, reindex or restore target, a release. A range whose owner changed carries the time it was gained, so every node, a booted one too, follows the same pause.
-   - **2b, forwards** (later): a slot divert, ahead of the stock divert, forwards a request naming only another cluster's names to its owner with a hop marker carrying the epoch and a fingerprint of (slot count, separator). The owner answers 409 with a moved header when the slot is not its own, and the sender answers 503 with a retry. Only the owner asks Java.
+   - **2b, forwards** (AC-10 to AC-13, this part): a slot divert, asked ahead of the stock divert, forwards a request naming only another cluster's names to its owner, with a hop marker carrying the epoch and a fingerprint of (slot count, separator). The owner answers 409 `serverless_slot_moved_exception` when the slot is not its own, and the sender answers 503 to retry. Only the owner asks Java. The moved answer is told by its exception type, not a header, because a divert's refusal carries no headers; an owner answer that is compressed is relayed as sent.
 3. **Refusals** (later). Refused when they span clusters:
    - patterns, `_all` and lists;
    - `_msearch`, `_mget` and `_bulk` items;
@@ -62,6 +62,11 @@ Not changed: with `serverless.clusters.slots` unset (the default), nothing reads
 - AC-8: Under a map, a node creates an index or alias only when its slot is owned by `serverless.clusters.self`, does not move, and was not gained within `serverless.clusters.gain_pause_seconds` plus 10 s for clocks. A name another cluster owns is refused 400 naming that cluster, so a cluster that owns no slot creates nothing outside its own names. One in a moving slot, on either side, or within the pause, is refused 503, to be retried. While the map set does not read with this cluster's id, every create is refused 503. A backing index follows its stream. The names `.plugins-*`, `.opendistro*`, `.opensearch*`, `.tasks*` and `.ql-*` are each cluster's own and are never refused. Other dot names are placed like any name.
 - AC-9: `serverless.clusters.gain_pause_seconds` is a dynamic cluster setting, 330 by default, at least 330 (a forwarded write's 300 s deadline, a register poll and a margin) and at most 86,400. No map, no check: one cluster creates as before.
 
+- AC-10: Under a map, a request whose path's first segment lists only concrete names is placed by them before the catalog or the stock cluster is consulted. When every name's slot is owned by another single cluster, the request is sent to that cluster's origin, marked `x-serverless-hop: <self>;<epoch>;16384/<separator>`, with the client's headers but not its address or certificate headers, and the owner's answer comes back unchanged. When every name is this cluster's, the request stays here. A request naming two clusters' names is refused 400. A path naming none, a pattern, `_all`, an exclusion, a remote name or more than 64 names stays here (slice 3 refuses them). The names every cluster keeps for itself (AC-8) are dropped from the list. A moving slot is its owner's.
+- AC-11: A marked request is never forwarded again. A node with no map refuses it 400, as it does a marker that does not read or whose slot count or separator differs. A marker from a later map than the node's is answered 503 to retry. A marked request naming a name whose slot the node's cluster does not own is answered 409 `serverless_slot_moved_exception`. A marker a client sends gains it nothing: it only stops a forward. A relay to the stock cluster drops the marker.
+- AC-12: A sender answers an owner's 409 `serverless_slot_moved_exception` with 503 to retry, and relays any other answer, other 409s included. A forward that never connected answers 503 to retry. One whose body was not sent within 300 s answers 504, and one that failed after it was sent answers 502: neither is retried for the client, since the owner may have applied it. A map that changed between placing and sending answers 503.
+- AC-13: `serverless.clusters.max_forwards` (default 64, 1 to 4,096, dynamic) bounds a node's forwards in flight; past it a request is answered 429. A forward reserves one 16 KiB chunk from the request's memory budget and makes no S3 request.
+
 ## Test plan
 
 - AC-1, AC-2: a table of good and refused values through the setting's check.
@@ -69,11 +74,12 @@ Not changed: with `serverless.clusters.slots` unset (the default), nothing reads
 - AC-4, AC-5: pure-function tests with pinned slots, and a counting-allocator test of the lookup.
 - AC-6: a booted node shows the settings among the defaults, and its update route judges a written map.
 - AC-7: the judge over maps with and without gained times. Each rule is seen failing with it removed.
+- AC-10 to AC-13: unit tests of placement, the marker and the moved answer. Two clusters of one node each, each on its own root and following its own map, in one process: a create, a write and a read sent to the non-owner are served by the owner. An own name stays local. Two clusters' names are refused. A slot the two maps disagree on answers 503. A client's marker is refused 409. The server test is seen failing with the divert claiming nothing, and with the moved answer relayed as is.
 - AC-8, AC-9: the create check over a held map: owner, move, pause and its setting, an unreadable map, backing and system names. A booted node refuses a create and an auto-create of another cluster's name, and a create while a slot moves and once it is gained. The server test is seen failing with the check removed.
 
 ## S3 request budget
 
-Unchanged. The settings ride each node's existing cluster-register read. An update makes the same one GET and one conditional PUT as any settings update.
+Unchanged. A forward makes no S3 request on the sender: it reads the map held in memory and sends the request over HTTP. The owner serves it as it would serve the client. The settings ride each node's existing cluster-register read. An update makes the same one GET and one conditional PUT as any settings update.
 
 ## Switch
 
@@ -86,6 +92,12 @@ None. The map does nothing until slice 2 routes by it, and it does nothing while
 - The latest gained time the judge orders against is the replaced map's. A write that drops every time, then moves a slot, may give it an earlier time. Dropping a slot's time ends its pause, so a tool drops a time only once its pause has passed.
 - A node follows the map from its register reads and from its own settings writes. An older read applied after a newer write follows the older map until the next read, at most one poll. The gaining side's pause is longer than a poll.
 - Until a node's first good register read, it follows no map and creates as one cluster. A node whose first read fails creates outside its slots until a read succeeds.
+- A forward pays a new TCP (and TLS) connection, since the relay agent keeps no idle connections. This cost is not measured yet; pooled connections are a follow-up.
+- An owner sees the sender node's address, not the client's, and a client certificate does not cross the hop. IP rules, audit addresses and certificate authentication at the owner see the sender. Origins should be https while security is on, because the client's Authorization header crosses the hop.
+- A divert's refusals are answered before the guard: an unauthenticated client learns that two names belong to two clusters, or that a slot moved, but no cluster id or origin.
+- If an origin names the shared endpoint instead of one cluster's route nodes, a forward may land on any cluster and be answered moved at random. Origins name one cluster each.
+- Index templates are per cluster: a forwarded auto-create follows the owner's templates, so templates must match across clusters.
+- When the owner refuses early (for example 409 moved) while the sender is still streaming a large body, the sender may see a broken connection instead of the answer and answer 502.
 - Clusters whose maps differ briefly during a rollout disagree. The epoch, and slice 2's 409 moved, resolve this. A tool writes the new owner first, then the old owner, then the rest.
 - A cluster whose map fell behind cannot jump to the others' epoch in one write when a slot moved through it: the judge compares only with the cluster's own last map. The tool writes every intermediate map to every cluster, in order.
 - Each cluster keeps its own system indices (AC-8), so a user's Dashboards indices (`.kibana*`, placed like any name) live on the cluster that owns their slot, and a tenant that moves leaves its saved objects behind until slice 4 moves them.
