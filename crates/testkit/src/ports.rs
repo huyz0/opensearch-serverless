@@ -25,6 +25,9 @@ const LOW: u32 = 10_000;
 /// One past the last: Linux's ephemeral range starts at 32768.
 const HIGH: u32 = 32_000;
 
+/// How many ports the search walks.
+const SPAN: u32 = HIGH - LOW;
+
 /// The locks this process holds, one per port it was handed; they are let
 /// go when the process exits. At most one per call to [`spare_port`].
 static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
@@ -32,6 +35,12 @@ static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
 /// Where the per-port lock files live, shared by every test process.
 fn lock_dir() -> PathBuf {
     std::env::temp_dir().join("oss-test-ports")
+}
+
+/// Where process `pid` starts its search, below [`SPAN`]: processes started
+/// together begin far apart, so they rarely meet on the same lock.
+fn first_offset(pid: u32) -> u32 {
+    pid.wrapping_mul(7_919) % SPAN
 }
 
 /// Takes the machine-wide lock on `port`'s file, or `None` when another
@@ -57,18 +66,16 @@ fn reserve(port: u16) -> Option<File> {
 ///
 /// When the lock directory cannot be made or no port in the range is free.
 pub fn spare_port() -> u16 {
-    // Test processes started together begin their search far apart.
     static NEXT: AtomicU32 = AtomicU32::new(u32::MAX);
-    let span = HIGH - LOW;
     let _ = NEXT.compare_exchange(
         u32::MAX,
-        std::process::id().wrapping_mul(7_919) % span,
+        first_offset(std::process::id()),
         Ordering::Relaxed,
         Ordering::Relaxed,
     );
     std::fs::create_dir_all(lock_dir()).expect("the port lock directory");
-    for _ in 0..span {
-        let offset = NEXT.fetch_add(1, Ordering::Relaxed) % span;
+    for _ in 0..SPAN {
+        let offset = NEXT.fetch_add(1, Ordering::Relaxed) % SPAN;
         let port = u16::try_from(LOW.saturating_add(offset)).expect("below 32000");
         let Some(lock) = reserve(port) else { continue };
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
@@ -100,5 +107,23 @@ mod tests {
     fn a_held_port_is_not_reserved_again() {
         let port = spare_port();
         assert!(reserve(port).is_none(), "the lock on {port} is held");
+    }
+
+    #[test]
+    fn the_lock_lives_in_the_shared_temp_directory() {
+        let port = spare_port();
+        let file = std::env::temp_dir()
+            .join("oss-test-ports")
+            .join(format!("{port}.lock"));
+        assert!(file.is_file(), "{}", file.display());
+    }
+
+    #[test]
+    fn processes_start_apart_and_inside_the_range() {
+        for pid in [0, 1, 2, 4_000_000, u32::MAX] {
+            assert!(first_offset(pid) < SPAN, "{pid}: {}", first_offset(pid));
+        }
+        assert_eq!(first_offset(1), 7_919);
+        assert_ne!(first_offset(1), first_offset(2));
     }
 }
