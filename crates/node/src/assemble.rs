@@ -260,6 +260,7 @@ pub fn assemble(
     let router = doc_route::routes(router, docs).map_err(AssembleError::Route)?;
     let gets = Arc::new(GetService::new(Arc::clone(&role)));
     search.set_doc_source(Arc::clone(&gets) as _);
+    gets.set_published(Arc::clone(&search) as _);
     let router = get_route::routes(router, Arc::clone(&gets)).map_err(AssembleError::Route)?;
     let updates = UpdateService::assembled(&role, config, Arc::clone(&script_source) as _);
     let router = update_route::routes(router, updates).map_err(AssembleError::Route)?;

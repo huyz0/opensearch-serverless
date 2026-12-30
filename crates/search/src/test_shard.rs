@@ -75,9 +75,19 @@ pub(crate) fn open_with(spec: &Spec, mapping_json: &str, settings: &[(&str, &str
         out.write_bytes(&bytes);
         out.close().expect("closes");
     }
+    open_directory(&spec.name, directory, mapping_json, settings)
+}
+
+/// Shard 0 of the index a test wrote into `directory` itself, named `name`.
+pub(crate) fn open_directory(
+    name: &str,
+    directory: ByteBuffersDirectory,
+    mapping_json: &str,
+    settings: &[(&str, &str)],
+) -> TestShard {
     // ALLOC: test only; the uuid, the mapping and the settings of one test index.
     let meta = Plain {
-        uuid: format!("{}-uuid", spec.name),
+        uuid: format!("{name}-uuid"),
         mapping: Arc::new(SharedMapping::from_json(mapping_json).expect("mapping")),
         analysis: Defined::default(),
         settings: settings

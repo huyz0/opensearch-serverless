@@ -23,6 +23,8 @@ use crate::writer::WriterRole;
 #[path = "security_mget.rs"]
 pub(crate) mod security;
 
+#[path = "get_published.rs"]
+pub(crate) mod published;
 #[path = "get_version.rs"]
 mod version;
 pub(crate) use version::VersionAsk;
@@ -65,6 +67,8 @@ enum Api {
 /// Serves the document get APIs over a [`WriterRole`].
 pub struct GetService {
     role: Arc<WriterRole>,
+    #[cfg(feature = "reader")]
+    published: OnceLock<Arc<dyn published::PublishedGets>>,
     #[cfg(feature = "reader")]
     mget_authorizer: OnceLock<Arc<dyn MultiGetAuthorizer>>,
 }
@@ -264,6 +268,8 @@ impl GetService {
         Self {
             role,
             #[cfg(feature = "reader")]
+            published: OnceLock::new(),
+            #[cfg(feature = "reader")]
             mget_authorizer: OnceLock::new(),
         }
     }
@@ -361,6 +367,9 @@ impl GetService {
         refreshed: Option<&mut HashSet<(String, u32)>>,
     ) -> Result<(IndexInfo, Option<Fetched>), RestError> {
         let shard = shard_of(&index, id, routing)?;
+        if let Some(found) = self.follower_get(&index, id, routing)? {
+            return Ok((index, found));
+        }
         // ALLOC: one entry a shard refreshed, bounded by the gets of the request.
         if let Some(seen) = refreshed
             && seen.insert((index.name.clone(), shard))

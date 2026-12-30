@@ -117,9 +117,29 @@ fn no_writer_opens_on_a_follower_until_its_stop_lifts_the_mark() {
 
     // A realtime GET, an update and a refresh: none opens a writer, whose
     // publish at a landed step's term would drop the copied files.
+    // A GET reads the published commit (AC-16): found, with its source and
+    // sequence number, and a missing id is 404.
     let r = call(&node, "GET", "/copy/_doc/d7", None);
-    assert_eq!(r.status, 503, "{}", r.text());
-    assert!(r.text().contains("follows a leader index"), "{}", r.text());
+    assert_eq!(r.status, 200, "{}", r.text());
+    let doc = json(&r);
+    assert_eq!(doc["found"], true, "{}", r.text());
+    assert_eq!(doc["_source"]["n"], 7, "{}", r.text());
+    assert_eq!(doc["_seq_no"], 7, "{}", r.text());
+    assert_eq!(doc["_version"], 1, "{}", r.text());
+    assert!(doc["_primary_term"].as_i64() >= Some(1), "{}", r.text());
+    let r = call(&node, "GET", "/copy/_doc/none", None);
+    assert_eq!(r.status, 404, "{}", r.text());
+    let r = call(&node, "GET", "/copy/_source/d3", None);
+    assert_eq!(json(&r)["n"], 3, "{}", r.text());
+    let r = call(
+        &node,
+        "POST",
+        "/copy/_mget",
+        Some(r#"{"ids":["d1","none"]}"#),
+    );
+    let docs = &json(&r)["docs"];
+    assert_eq!(docs[0]["_source"]["n"], 1, "{}", r.text());
+    assert_eq!(docs[1]["found"], false, "{}", r.text());
     let r = call(
         &node,
         "POST",
@@ -130,7 +150,19 @@ fn no_writer_opens_on_a_follower_until_its_stop_lifts_the_mark() {
     let r = call(&node, "POST", "/copy/_refresh", None);
     assert_eq!(r.status, 200, "{}", r.text());
     let r = call(&node, "GET", "/copy/_doc/d7?refresh=true", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    // A reindex from the follower reads its source documents through a
+    // writer, which the follow refuses to open (a gap: stock reads them).
+    let r = call(&node, "PUT", "/elsewhere", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = call(
+        &node,
+        "POST",
+        "/_reindex",
+        Some(r#"{"source":{"index":"copy"},"dest":{"index":"elsewhere"}}"#),
+    );
     assert_eq!(r.status, 503, "{}", r.text());
+    assert!(r.text().contains("follows a leader index"), "{}", r.text());
     assert_eq!(head_owner(follower_root.path(), "copy", 0), None);
     // The mark is the follow's: a settings update neither sets nor removes it.
     for body in [
@@ -167,16 +199,24 @@ fn no_writer_opens_on_a_follower_until_its_stop_lifts_the_mark() {
         "{}",
         r.text()
     );
-    // The node's routing cache sees the lift within its refresh.
+    // The node's routing cache sees the lift within its refresh; a write
+    // then opens a writer, which owns the head.
     let started = Instant::now();
     let r = loop {
-        let r = call(&node, "GET", "/copy/_doc/d7", None);
-        if r.status != 503 || started.elapsed() > Duration::from_secs(30) {
+        let r = call(
+            &node,
+            "PUT",
+            "/copy/_doc/x?refresh=true",
+            Some(r#"{"n":99}"#),
+        );
+        if r.status != 403 || started.elapsed() > Duration::from_secs(30) {
             break r;
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.status, 201, "{}", r.text());
     assert!(head_owner(follower_root.path(), "copy", 0).is_some());
-    wait_count(&node, "copy", 12);
+    let r = call(&node, "GET", "/copy/_doc/d7", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    wait_count(&node, "copy", 13);
 }
