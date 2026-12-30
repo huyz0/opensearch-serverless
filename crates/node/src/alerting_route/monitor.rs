@@ -282,6 +282,29 @@ fn normalize_inputs(inputs: &mut [Value], serves_uri: bool) -> Result<(), Refuse
     Ok(())
 }
 
+/// Refuses a monitor whose inputs read an index another serverless cluster
+/// holds: its runs read only this cluster's indices, and would find nothing
+/// there. A pattern is not placed, as in a path.
+pub(super) fn placed_inputs(
+    req: &oss_rest::Request<'_>,
+    body: &Value,
+) -> Result<(), oss_rest::RestError> {
+    let inputs = body["inputs"].as_array().into_iter().flatten();
+    let names = inputs.flat_map(|input| {
+        let search = input["search"]["indices"].as_array().into_iter().flatten();
+        let docs = input["doc_level_input"]["indices"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        search.chain(docs).filter_map(Value::as_str)
+    });
+    for name in names.filter(|n| crate::settings::clusters_live::concrete(n) && !n.contains(',')) {
+        req.place_item(name)
+            .map_err(|(status, e)| oss_rest::RestError::exception(status, e))?;
+    }
+    Ok(())
+}
+
 /// The index names of the plugin's own indices, shown in every monitor.
 fn data_sources() -> Value {
     json!({

@@ -193,6 +193,12 @@ impl KnnTrainService {
             )
         })?;
         let request = parse(&body)?;
+        // The body names the index the model trains on: one another
+        // serverless cluster holds is refused, never sampled here.
+        if crate::settings::clusters_live::concrete(&request.training_index) {
+            req.place_item(&request.training_index)
+                .map_err(|(status, e)| RestError::exception(status, e))?;
+        }
         let shards = self.check(id.as_deref(), &request)?;
         let reserved = reserve(&self.budget, &request).map_err(from_job)?;
         let id = match id {

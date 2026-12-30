@@ -256,6 +256,7 @@ impl AlertingService {
         let bytes = read_body(req, MAX_MONITOR_BYTES, "a monitor is over its size bound")?;
         let body: Value =
             serde_json::from_slice(&bytes).map_err(|e| bad(format!("invalid body: {e}")))?;
+        monitor::placed_inputs(req, &body)?;
         Checked::from_put(&body, now_millis(), self.min_interval_secs, replacing).map_err(refused)
     }
 
