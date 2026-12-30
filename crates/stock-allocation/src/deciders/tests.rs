@@ -98,6 +98,13 @@ fn a_shrunken_index_starts_only_where_its_initial_recovery_filter_says() {
         .can_allocate_on(&shrunk, nodes.node("n4").unwrap(), &round)
         .unwrap();
     assert_eq!(yes.kind(), Kind::Yes);
+    // The filter binds only an unassigned copy recovering from local shards.
+    let fresh = copy(&state, 2);
+    assert!(fresh.unassigned());
+    let any = filter::Filter
+        .can_allocate_on(&fresh, nodes.node("n3").unwrap(), &round)
+        .unwrap();
+    assert_eq!(any.kind(), Kind::Yes);
 }
 
 #[test]
