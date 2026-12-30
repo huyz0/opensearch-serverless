@@ -47,6 +47,11 @@ pub struct Upstream {
     /// The trust and the route node's own identity toward the stock
     /// cluster, from node-local files, once the divert is assembled.
     pub(super) identity: OnceLock<Arc<super::identity::Identity>>,
+    /// Whether this node authenticates and authorizes every request.
+    pub(super) guarded: AtomicBool,
+    /// Whether this node takes its security configuration from the stock
+    /// cluster's mirror (`serverless.security.source: stock`).
+    pub(super) mirrored: AtomicBool,
 }
 
 impl crate::plugin_gates::StockWatch for Upstream {
@@ -93,6 +98,8 @@ impl Default for Upstream {
             ),
             forward_default_pipeline: AtomicBool::new(false),
             identity: OnceLock::new(),
+            guarded: AtomicBool::new(false),
+            mirrored: AtomicBool::new(false),
         }
     }
 }
@@ -139,6 +146,11 @@ impl Upstream {
             self.forward_default_pipeline
                 .store(word == "allow", Ordering::Relaxed);
         }
+        let source = crate::security_setting::mirror::SOURCE;
+        self.mirrored.store(
+            held.value(source.key()).map(|v| source.parse(v)) == Some(Ok("stock")),
+            Ordering::Relaxed,
+        );
         if let Ok(n) = setting::FORWARD_WRITE.get(held) {
             self.forward_write
                 .store(u64::try_from(n).unwrap_or(300), Ordering::Relaxed);
@@ -204,6 +216,40 @@ impl Upstream {
     /// (`serverless.stock.release_fence_hold_seconds`).
     pub(crate) fn release_fence_hold(&self) -> Duration {
         Duration::from_secs(self.fence_hold.load(Ordering::Relaxed))
+    }
+
+    /// What keeps this node from serving beside a stock cluster running the
+    /// security plugin, if anything: it must check every request against the
+    /// stock cluster's own configuration (its guard on, reading the mirror),
+    /// and ask the stock cluster as itself, so a create's check and a
+    /// release's calls are authorized there (ADR 0218 section 10).
+    pub(crate) fn secured_unserved(&self) -> Option<&'static str> {
+        if !self.guarded.load(Ordering::Relaxed) {
+            return Some("this node does not check requests (no security administrator is set)");
+        }
+        if !self.mirrored.load(Ordering::Relaxed) {
+            return Some("serverless.security.source is not stock");
+        }
+        let origin = self
+            .origin
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let speaks = origin.is_some_and(|o| self.identity().speaks_to(&o));
+        (!speaks).then_some(
+            "the route node has no identity of its own toward the stock cluster (serverless.node.stock_service_cert_file or stock_service_basic_file)",
+        )
+    }
+
+    /// Whether a release is refused for the stock cluster's security plugin:
+    /// it runs it ([`Self::secured`]) and this node cannot serve beside it
+    /// ([`Self::secured_unserved`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::secured`].
+    pub(crate) fn secured_refused(&self) -> Result<bool, String> {
+        Ok(self.secured()? && self.secured_unserved().is_some())
     }
 
     /// Whether the stock cluster runs the security plugin, as the divert

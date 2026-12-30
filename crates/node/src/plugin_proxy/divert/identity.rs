@@ -86,6 +86,14 @@ impl Identity {
         })
     }
 
+    /// Whether the route node's own questions to `origin` carry an identity:
+    /// a client certificate over `https`, or basic auth where
+    /// [`Own::authorization`] sends it.
+    pub(crate) fn speaks_to(&self, origin: &str) -> bool {
+        (self.client.is_some() && origin.starts_with("https://"))
+            || (self.basic.is_some() && private_line(origin))
+    }
+
     /// The agent for forwarded requests and questions asked with a client's
     /// credentials: the trust, and no identity of the route node's.
     pub(crate) fn agent(&self, connect: Duration, timeout: Duration) -> ureq::Agent {

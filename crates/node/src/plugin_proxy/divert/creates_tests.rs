@@ -184,3 +184,68 @@ fn the_stock_base_is_kept_only_when_it_ends_in_a_slash() {
         assert_eq!(upstream.stock_base().as_deref(), kept, "{given:?}");
     }
 }
+
+// docs/specs/unlisted-indices AC-38
+#[test]
+fn a_guarded_node_reading_the_mirror_and_asking_as_itself_creates_beside_security() {
+    let dir = oss_testkit::TempDir::new("lift-security");
+    let basic = dir.path().join("basic");
+    std::fs::write(&basic, "route:s3cret\n").unwrap();
+    let identity = super::super::identity::Identity::load(&crate::assemble::StockIdentityFiles {
+        basic: Some(basic),
+        ..crate::assemble::StockIdentityFiles::default()
+    })
+    .unwrap();
+    let identity = Arc::new(identity);
+    let serve = |guarded: bool, source: &str, speaks: bool, origin: &str| {
+        let (c, fake) = check(&[], origin);
+        *fake.secured.lock().unwrap() = Some(true);
+        c.upstream.guarded.store(guarded, Ordering::Relaxed);
+        c.upstream.apply(&Held(
+            [
+                ("serverless.stock.upstream", origin.to_owned()),
+                ("serverless.security.source", source.to_owned()),
+            ]
+            .into(),
+        ));
+        if speaks {
+            c.upstream.identity.set(Arc::clone(&identity)).unwrap();
+        }
+        let refused = c.upstream.secured_refused();
+        let got = match c.check("new-logs") {
+            Ok(()) => None,
+            Err(MetaError::Refused { status, reason, .. }) => Some((status, reason)),
+            Err(other) => panic!("{other}"),
+        };
+        (got, fake.asked.load(Ordering::SeqCst), refused)
+    };
+    let https = "https://stock:9200";
+    // Served: the name is asked of Java, and a release is not refused for it.
+    assert_eq!(serve(true, "stock", true, https), (None, 1, Ok(false)));
+    let refused = |r: (Option<(u16, String)>, usize, Result<bool, String>), names: &str| {
+        let (got, asked, release) = r;
+        let (status, reason) = got.expect("refused");
+        assert_eq!(status, 400);
+        assert!(reason.contains(names), "{reason}");
+        assert_eq!(asked, 0, "nothing is asked");
+        assert_eq!(release, Ok(true), "a release is refused too");
+    };
+    refused(
+        serve(false, "stock", true, https),
+        "does not check requests",
+    );
+    refused(
+        serve(true, "native", true, https),
+        "serverless.security.source",
+    );
+    refused(serve(true, "stock", false, https), "no identity");
+    // Basic auth is never sent in the clear off this host.
+    refused(
+        serve(true, "stock", true, "http://stock:9200"),
+        "no identity",
+    );
+    assert_eq!(
+        serve(true, "stock", true, "http://127.0.0.1:9200"),
+        (None, 1, Ok(false))
+    );
+}

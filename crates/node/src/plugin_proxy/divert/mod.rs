@@ -282,6 +282,9 @@ pub(crate) fn assembled(
         .map_err(store_error)?;
     let upstream = &config.live.stock_upstream;
     identity::install(upstream, &config.stock_identity)?;
+    upstream
+        .guarded
+        .store(config.security, std::sync::atomic::Ordering::Relaxed);
     let look = watch::CatalogLook {
         catalog: Registers {
             descriptors: config

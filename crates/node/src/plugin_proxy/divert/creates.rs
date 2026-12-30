@@ -54,13 +54,15 @@ impl CreateCheck for NotHeldThere {
             Some(false) => {}
             // ALLOC: error path; one message.
             Some(true) => {
-                return Err(MetaError::Refused {
-                    status: 400,
-                    kind: "illegal_argument_exception",
-                    reason: format!(
-                        "the stock cluster runs the security plugin, so no serverless index is created beside it yet; [{name}] is not created"
-                    ),
-                });
+                if let Some(missing) = self.upstream.secured_unserved() {
+                    return Err(MetaError::Refused {
+                        status: 400,
+                        kind: "illegal_argument_exception",
+                        reason: format!(
+                            "the stock cluster runs the security plugin and {missing}; [{name}] is not created"
+                        ),
+                    });
+                }
             }
             None => return Err(unavailable(name)),
         }

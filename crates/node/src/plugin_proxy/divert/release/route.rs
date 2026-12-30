@@ -187,7 +187,7 @@ impl Releases {
             name,
             authorization: self.agent.authorization(origin),
             budget: &self.budget,
-            secured: Box::new(move || upstream.secured()),
+            secured: Box::new(move || upstream.secured_refused()),
         };
         let here = Here {
             indices: &self.indices,
