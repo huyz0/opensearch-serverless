@@ -148,6 +148,14 @@ pub(crate) fn resolve_once(
     if_seq_no: i64,
     if_primary_term: i64,
 ) -> Result<Resolved, Failure> {
+    // The block refuses first, as stock's does: the read would open a
+    // writer, and none opens on a follower.
+    if let Some(error) = index
+        .write_block
+        .refusal(&oss_writer::bulk::Kind::Update, &index.name)
+    {
+        return Err(UpdateFailure { status: 403, error });
+    }
     let found = role
         .get_owned(index, shard, id, true)
         .map_err(|reason| fail(503, "no_shard_available_action_exception", reason))?;

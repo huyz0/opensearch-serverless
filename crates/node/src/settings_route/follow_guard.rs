@@ -1,8 +1,9 @@
 //! The write block a follow holds (`docs/specs/replication` AC-11): until
 //! the follow's record is stopped, an update that lifts its follower's
 //! `index.blocks.write` is refused, since a write there would be lost at
-//! the follow's next step. Only such an update pays for it: one GET of the
-//! record.
+//! the follow's next step. A follower still marked with its leader
+//! (AC-15) is refused from its descriptor alone; an unmarked one pays one
+//! GET of the record.
 
 use std::sync::Arc;
 
@@ -22,6 +23,15 @@ fn lifts_write_block(requested: &[Setting]) -> bool {
     requested
         .iter()
         .any(|(key, value)| key == "index.blocks.write" && value.as_deref() != Some("true"))
+}
+
+/// Whether the stored settings name a follower's leader.
+fn carries_mark(stored: &[u8]) -> bool {
+    oss_format::ClusterSettings::parse(stored).is_ok_and(|parsed| {
+        parsed
+            .get(oss_writer::bulk::FOLLOWER_KEY)
+            .is_some_and(|leader| !matches!(leader, oss_format::Setting::Value(v) if v.is_empty()))
+    })
 }
 
 /// Whether `record` holds the block of the index incarnation `uuid`: until
@@ -45,15 +55,29 @@ impl SettingsService {
     pub(super) fn refuse_lifting_a_follow(
         &self,
         index: &str,
-        uuid: &str,
+        (uuid, stored): (&str, &[u8]),
         requested: &[Setting],
     ) -> Result<(), RestError> {
-        let Some((store, base)) = &self.follows else {
-            return Ok(());
-        };
         if !lifts_write_block(requested) {
             return Ok(());
         }
+        // Only a stop lifts the block of a marked follower, with its mark in
+        // the same swap: a stop cut short after its record was written
+        // stopped has not raised the heads yet. Read from the descriptor in
+        // hand, so it costs no request.
+        if carries_mark(stored) {
+            return Err(refuse(
+                400,
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "[{index}] is a follower: stop the replication, whose _stop lifts index.blocks.write"
+                ),
+            ));
+        }
+        let Some((store, base)) = &self.follows else {
+            return Ok(());
+        };
         let held =
             follow::read(&**store, base, index).map_err(|e| refuse(503, "unavailable", e))?;
         match held {
@@ -75,7 +99,18 @@ impl SettingsService {
 
 #[cfg(test)]
 mod tests {
-    use super::{holds_block, lifts_write_block};
+    #[test]
+    fn a_mark_naming_a_leader_is_carried() {
+        assert!(carries_mark(
+            br#"{"index.blocks.write":"true","index.plugins.replication.follower.leader_index":"east:one"}"#
+        ));
+        assert!(!carries_mark(
+            br#"{"index.plugins.replication.follower.leader_index":""}"#
+        ));
+        assert!(!carries_mark(br#"{"index.blocks.write":"true"}"#));
+    }
+
+    use super::{carries_mark, holds_block, lifts_write_block};
     use crate::writer::migrate::follow::{Follow, State};
 
     #[test]
@@ -86,6 +121,7 @@ mod tests {
             leader_alias: "east".into(),
             leader_index: "logs".into(),
             leader_uuid: "l1".into(),
+            leader_bucket: None,
             shards: 1,
             state: State::Bootstrapping,
             reason: None,

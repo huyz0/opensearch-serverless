@@ -387,6 +387,29 @@ impl Translog {
         })
     }
 
+    /// `sizeInBytesByMinGen`: the bytes of every generation from
+    /// `min_generation` on, the open one's unsynced operations included.
+    pub fn size_in_bytes_by_min_gen(&self, min_generation: i64) -> u64 {
+        let closed = self
+            .readers
+            .iter()
+            .filter(|r| r.generation() >= min_generation)
+            .map(|r| u64::try_from(r.checkpoint.offset).unwrap_or(0))
+            .fold(0_u64, u64::saturating_add);
+        let open = if self.current.generation() >= min_generation {
+            self.current.size_in_bytes()
+        } else {
+            0
+        };
+        closed.saturating_add(open)
+    }
+
+    /// The open generation's bytes, its unsynced operations included
+    /// (`TranslogWriter.sizeInBytes`).
+    pub fn current_size_in_bytes(&self) -> u64 {
+        self.current.size_in_bytes()
+    }
+
     /// `minGenerationForSeqNo`: the oldest generation holding an operation
     /// at or above `seq_no`.
     pub fn min_generation_for_seq_no(&self, seq_no: i64) -> i64 {

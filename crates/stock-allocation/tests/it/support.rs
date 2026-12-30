@@ -113,7 +113,13 @@ pub fn normalized(
     let mut state = state.clone();
     let names: Vec<String> = state.routing_table.indices.keys().cloned().collect();
     for name in &names {
-        let mut table = state.routing_table.indices.get(name).unwrap().clone();
+        let mut table = state
+            .routing_table
+            .indices
+            .get(name)
+            .unwrap()
+            .as_ref()
+            .clone();
         let numbers: Vec<i32> = table.shards.keys().copied().collect();
         for number in numbers {
             let mut shard = table.shards.get(&number).unwrap().clone();
@@ -132,11 +138,14 @@ pub fn normalized(
             }
             table.shards.insert(number, shard);
         }
-        state.routing_table.indices.insert(name.clone(), table);
+        state
+            .routing_table
+            .indices
+            .insert(name.clone(), std::sync::Arc::new(table));
     }
     let names: Vec<String> = state.metadata.indices.keys().cloned().collect();
     for name in &names {
-        let mut index = state.metadata.indices.get(name).unwrap().clone();
+        let mut index = state.metadata.indices.get(name).unwrap().as_ref().clone();
         let numbers: Vec<i32> = index.in_sync_allocation_ids.keys().copied().collect();
         for number in numbers {
             let mut ids = index
@@ -150,7 +159,10 @@ pub fn normalized(
                 .in_sync_allocation_ids
                 .insert(number, oss_stock_cluster_state::Set::from_vec(ids));
         }
-        state.metadata.indices.insert(name.clone(), index);
+        state
+            .metadata
+            .indices
+            .insert(name.clone(), std::sync::Arc::new(index));
     }
     state
 }

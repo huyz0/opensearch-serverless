@@ -29,18 +29,24 @@ impl StockShards {
 
     /// Forgets `shard`'s copy if it is still `slot`.
     pub(super) fn forget_if(&self, shard: &ShardId, slot: &Arc<Mutex<Slot>>) {
-        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        if slots
-            .get(&key(shard))
-            .is_some_and(|held| Arc::ptr_eq(held, slot))
-        {
-            slots.remove(&key(shard));
+        let same = {
+            let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            slots
+                .get(&key(shard))
+                .is_some_and(|held| Arc::ptr_eq(held, slot))
+        };
+        if same {
+            drop(self.forget(shard));
         }
     }
 
     /// Starts the recovery of the replica `assigned`.
     pub(super) fn recover(&self, assigned: &Assigned) -> Prepared {
         let shard = &assigned.shard;
+        let copy = &assigned.copy;
+        if let Err(why) = self.persist(shard, (&copy.allocation_id, copy.primary)) {
+            return Prepared::Failed(why);
+        }
         // ALLOC: one slot a replica recovered.
         let slot = Arc::new(Mutex::new(Slot::recovering(
             &self.dir(shard),

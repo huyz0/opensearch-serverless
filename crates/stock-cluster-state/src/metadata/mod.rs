@@ -11,6 +11,8 @@ pub mod index_diff;
 pub mod parts;
 pub mod template;
 
+use std::sync::Arc;
+
 use oss_transport::stream::{Input, Output};
 
 use crate::ctx::WireCtx;
@@ -38,17 +40,25 @@ const TEMPLATES: CompleteMapCodec<IndexTemplateMetadata> = CompleteMapCodec {
 /// Indices: values that change by [`IndexMetadataDiff`].
 struct Indices;
 
-impl MapDiffCodec<String, IndexMetadata, IndexMetadataDiff> for Indices {
+impl MapDiffCodec<String, Arc<IndexMetadata>, IndexMetadataDiff> for Indices {
     fn read_key(&self, input: &mut Input<'_>) -> Result<String, StateError> {
         read_string_key(input)
     }
     fn write_key(&self, out: &mut Output<'_>, key: &String) -> Result<(), StateError> {
         write_string_key(out, key)
     }
-    fn read_value(&self, input: &mut Input<'_>, _: &String) -> Result<IndexMetadata, StateError> {
-        IndexMetadata::read(input)
+    fn read_value(
+        &self,
+        input: &mut Input<'_>,
+        _: &String,
+    ) -> Result<Arc<IndexMetadata>, StateError> {
+        IndexMetadata::read(input).map(Arc::new)
     }
-    fn write_value(&self, out: &mut Output<'_>, value: &IndexMetadata) -> Result<(), StateError> {
+    fn write_value(
+        &self,
+        out: &mut Output<'_>,
+        value: &Arc<IndexMetadata>,
+    ) -> Result<(), StateError> {
         value.write(out)
     }
     fn read_diff(
@@ -64,11 +74,11 @@ impl MapDiffCodec<String, IndexMetadata, IndexMetadataDiff> for Indices {
     fn apply(
         &self,
         diff: &IndexMetadataDiff,
-        before: Option<&IndexMetadata>,
-    ) -> Result<IndexMetadata, StateError> {
+        before: Option<&Arc<IndexMetadata>>,
+    ) -> Result<Arc<IndexMetadata>, StateError> {
         let before = before
             .ok_or_else(|| StateError::mismatch(WHAT, "an index diff for a missing index"))?;
-        diff.apply(before)
+        diff.apply(before).map(Arc::new)
     }
 }
 
@@ -90,7 +100,7 @@ pub struct Metadata {
     /// Hashes of consistent secure settings.
     pub hashes_of_consistent_settings: StringMap,
     /// Indices by name.
-    pub indices: Map<String, IndexMetadata>,
+    pub indices: Map<String, Arc<IndexMetadata>>,
     /// Legacy templates by name.
     pub templates: Map<String, IndexTemplateMetadata>,
     /// `Metadata.Custom`s by name.
@@ -116,7 +126,7 @@ impl Metadata {
         let mut indices = Map::new();
         for _ in 0..count {
             let index = IndexMetadata::read(input)?;
-            indices.insert(index.name.clone(), index);
+            indices.insert(index.name.clone(), Arc::new(index));
         }
         let count = input.count(8, WHAT)?;
         let mut templates = Map::new();
@@ -181,7 +191,7 @@ pub struct MetadataDiff {
     /// The change to the hashes of consistent settings.
     pub hashes_of_consistent_settings: StringMapDiff,
     /// Index changes.
-    pub indices: MapDiff<String, IndexMetadata, IndexMetadataDiff>,
+    pub indices: MapDiff<String, Arc<IndexMetadata>, IndexMetadataDiff>,
     /// Template changes.
     pub templates: MapDiff<String, IndexTemplateMetadata, CompleteDiff<IndexTemplateMetadata>>,
     /// Custom changes.

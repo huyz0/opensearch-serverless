@@ -2462,6 +2462,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-stock-leader"
+version = "0.1.0"
+dependencies = [
+ "oss-stock-cluster-state",
+ "oss-stock-coordination",
+ "oss-stock-manager",
+ "oss-transport",
+]
+
+[[package]]
 name = "oss-stock-manager"
 version = "0.1.0"
 dependencies = [

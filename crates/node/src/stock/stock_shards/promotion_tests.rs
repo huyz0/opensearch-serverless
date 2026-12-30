@@ -114,19 +114,27 @@ fn holding_with_handlers(
 fn promoted_state(committed: &Committed) -> (ClusterState, Assigned) {
     let mut state = test_state(2, LOCAL, &[(0, true, state::STARTED, "r1")]);
     add_node(&mut state, REPLICA_NODE);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table
         .shards
         .push(routing(REPLICA_NODE, false, state::STARTED, "r2"));
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
-    let mut metadata = state.metadata.indices.get(INDEX).unwrap().clone();
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(state.metadata.indices.get(INDEX).unwrap().clone());
     let ids = vec!["r1".to_owned(), "r2".to_owned()];
     metadata
         .in_sync_allocation_ids
         .insert(0, Set::from_vec(ids));
-    state.metadata.indices.insert(INDEX.to_owned(), metadata);
+    state
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     committed.applied(Arc::new(state.clone()));
     let copy = Assigned {
         copy: Copy {
@@ -160,7 +168,14 @@ fn a_promoted_replica_fills_its_gaps_and_resyncs_its_copies() {
     let network = Network::new(Replica::Takes(handlers), false);
     let (stock, committed) = holding(&root, &network);
     let (state, copy) = promoted_state(&committed);
+    let written = |stock: &StockShards| {
+        super::shard_state::read(&stock.dir(&copy.shard))
+            .unwrap()
+            .map(|s| s.primary)
+    };
+    assert_eq!(written(&stock), Some(false), "a replica's state");
     stock.promote(&state, &copy).unwrap();
+    assert_eq!(written(&stock), Some(true), "the promotion is persisted");
 
     // One operation a batch in tests: three batches, the first trimming.
     let sent = resyncs(&network);
@@ -302,6 +317,12 @@ fn the_members_engine_resyncs_on_a_thread_of_its_own() {
         stock: Arc::clone(&stock),
     };
     split.promote(&state, &copy).unwrap();
+    let written = super::shard_state::read(&stock.dir(&copy.shard)).unwrap();
+    assert_eq!(
+        written.map(|s| s.primary),
+        Some(true),
+        "persisted through the split"
+    );
     let by = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while resyncs(&network).len() < 3 && std::time::Instant::now() < by {
         std::thread::sleep(std::time::Duration::from_millis(10));

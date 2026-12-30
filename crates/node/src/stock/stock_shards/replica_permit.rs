@@ -118,16 +118,9 @@ pub(super) fn with_permit<T>(
     {
         // `failShard("exception during primary term transition")`: the
         // copy is let go, and the data plane reports it failed.
-        drop(held.shut(false));
-        drop(held);
-        drop(shards.forget(shard));
-        oss_obs::error!(
-            "a stock replica failed its primary term transition",
-            index = shard.index.name.as_str(),
-            shard = shard.id,
-            primary_term = asked.primary_term,
-            why = why.as_str()
-        );
+        // ALLOC: one message a failed term transition.
+        let reason = format!("exception during primary term transition: {why}");
+        shards.lose((shard, &slot), held, &reason);
         // ALLOC: one message a failed term transition.
         return Err(refuse::on(refuse::illegal_state(why), shard));
     }
@@ -138,7 +131,17 @@ pub(super) fn with_permit<T>(
             s.set_global_checkpoint(asked.global_checkpoint);
         }
     });
-    act(&mut held)
+    let acted = act(&mut held);
+    // An open engine that failed under the phase fails the copy here too,
+    // not only with the primary, which may not fail it (a refresh or
+    // flush). A copy still recovering is its recovery's to fail.
+    let failure = held.with(|s| s.failure().map(str::to_owned)).flatten();
+    if acted.is_err()
+        && let Some(reason) = failure
+    {
+        shards.lose((shard, &slot), held, &reason);
+    }
+    acted
 }
 
 /// The copy's answer to a replica phase: its persisted local checkpoint

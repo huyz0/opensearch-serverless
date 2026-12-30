@@ -24,6 +24,7 @@ mod engine;
 mod fence;
 mod gate;
 mod gateway;
+pub(crate) use gateway::OnDisk;
 mod log_upkeep;
 mod opens;
 mod own_quorum;
@@ -68,7 +69,7 @@ use oss_transport::node::DiscoveryNode;
 use oss_transport::server::Handlers;
 
 pub(crate) use deleted::deleted;
-pub(crate) use engine::{Engine, Held, Later, Prepared, recovery_refused};
+pub(crate) use engine::{Engine, Held, Later, Lost, Prepared, recovery_refused};
 #[cfg(test)]
 pub(crate) use engine::{NO_BUCKET, NoBucket};
 pub(crate) use plan::{Assigned, Ledger};
@@ -82,16 +83,16 @@ use plan::{Failure, OPEN_FAILED, Step, UPDATE_FAILED};
 const RETRY: Duration = Duration::from_secs(1);
 
 /// Adds the gateway allocator's actions, answered for `local` serving the
-/// modes `placement` names, from the state `committed` holds and what
-/// `engine` writes, and the actions the data plane refuses by name
-/// unless a handler answers them already.
+/// modes `placement` names, from the state `committed` holds, what
+/// `engine` writes and the stock copies on `disk`, and the actions the
+/// data plane refuses by name unless a handler answers them already.
 pub(crate) fn add_handlers(
     handlers: &mut Handlers,
     member: (&DiscoveryNode, &Placement),
     committed: &Arc<Committed>,
-    engine: &Arc<dyn Engine>,
+    (engine, disk): (&Arc<dyn Engine>, Option<&Arc<dyn OnDisk>>),
 ) {
-    gateway::add(handlers, member, committed, engine);
+    gateway::add(handlers, member, committed, (engine, disk));
     // A member holding stock primaries answers it from them already.
     if handlers.get(engine::START_RECOVERY).is_none() {
         handlers.insert(
@@ -192,6 +193,7 @@ impl Plane {
                 break;
             }
             self.engine.tidy();
+            owed |= self.record_lost();
             let changed = seen.changes != changes;
             changes = seen.changes;
             if !changed && !owed {
@@ -209,6 +211,33 @@ impl Plane {
             };
         }
         self.close_all();
+    }
+
+    /// Records failed each copy the engine lost while open, which the next
+    /// plan reports: whether there was any. A copy the ledger does not hold
+    /// under that allocation id was closed or replaced meanwhile.
+    pub(crate) fn record_lost(&self) -> bool {
+        let mut any = false;
+        for lost in self.engine.lost() {
+            let held = self
+                .ledger()
+                .held()
+                .find(|a| a.shard == lost.shard && a.copy.allocation_id == lost.allocation_id)
+                .cloned();
+            let Some(assigned) = held else {
+                continue;
+            };
+            oss_obs::warn!(
+                "stock shard copy failed while open",
+                index = lost.shard.index.name.as_str(),
+                shard = lost.shard.id,
+                why = lost.reason.as_str()
+            );
+            self.ledger()
+                .failed(assigned, Failure::while_open(lost.reason));
+            any = true;
+        }
+        any
     }
 
     /// Records `state` settled once its steps are done; a stop cuts them
@@ -358,7 +387,7 @@ impl Plane {
             "stock shard copy failed",
             index = assigned.shard.index.name.as_str(),
             shard = assigned.shard.id,
-            message = failure.message,
+            message = failure.message.as_ref(),
             why = failure.reason.as_deref().unwrap_or("")
         );
         let held = self.ledger().copy(&assigned.shard).is_some();

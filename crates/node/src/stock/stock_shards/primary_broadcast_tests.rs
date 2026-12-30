@@ -109,3 +109,24 @@ fn a_replica_failing_a_refresh_is_counted_and_not_reported() {
         "a shard not available is not listed"
     );
 }
+
+#[test]
+fn a_primary_whose_flush_fails_its_engine_is_let_go() {
+    let root = TempDir::new("stock-primary-flush-fails");
+    let (_copy, replica_handlers) = replica(&root);
+    let network = Network::new(Replica::Takes(replica_handlers), false);
+    let (primary, handlers) = leader(&root, with_replica(), &network);
+    bulk(&handlers, &["d0"]).unwrap();
+    // A file where the primary's translog directory is: it cannot roll.
+    let translog = primary.dir(&shard()).join("translog");
+    std::fs::remove_dir_all(&translog).unwrap();
+    std::fs::write(&translog, b"in the way").unwrap();
+    call(&handlers, FLUSH_SHARD, &shard_flush_body(true)).unwrap_err();
+    assert!(primary.slot(&shard()).is_none(), "let go");
+    let lost = primary.take_lost();
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(
+        network.sent(FLUSH_REPLICA).is_empty(),
+        "the copies were not asked"
+    );
+}

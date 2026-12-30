@@ -488,3 +488,6 @@ fn a_check_runs_apart_and_one_at_a_time() {
         "the second waited for none"
     );
 }
+
+#[path = "pipelines_tests.rs"]
+mod pipelines;

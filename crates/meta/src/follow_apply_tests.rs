@@ -471,3 +471,6 @@ fn a_leader_file_only_node_disks_hold_is_unsupported() {
 
 #[path = "follow_apply_stop_tests.rs"]
 mod stop;
+
+#[path = "follow_apply_bucket_tests.rs"]
+mod bucket;

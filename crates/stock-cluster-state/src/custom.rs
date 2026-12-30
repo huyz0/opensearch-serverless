@@ -128,6 +128,17 @@ pub trait CustomCodec: Send + Sync {
         input: &mut Input<'_>,
         ctx: &WireCtx<'_>,
     ) -> Result<Box<dyn CustomDiff>, StateError>;
+    /// The diff from `before` to `after`, two unequal customs of this
+    /// name, in the form its diffs take on the wire (`diff(previous)`).
+    ///
+    /// # Errors
+    ///
+    /// Either is not a custom of this codec's type.
+    fn diff(
+        &self,
+        before: &dyn Custom,
+        after: &dyn Custom,
+    ) -> Result<Box<dyn CustomDiff>, StateError>;
 }
 
 /// The codecs a node decodes customs with, by scope and name.

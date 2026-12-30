@@ -228,10 +228,36 @@ fn a_failed_reset_fails_the_copy_and_lets_it_go() {
         "{refused:?}"
     );
     assert!(stock.slot(&assigned("r0").shard).is_none(), "let go");
+    let lost = stock.take_lost();
+    assert_eq!(lost.len(), 1, "recorded for the data plane to report");
+    assert_eq!(lost[0].allocation_id, "r0");
+    assert!(lost[0].reason.contains("primary term transition"));
     let after = call(&handlers, REFRESH_REPLICA, &refresh_body(to(2))).unwrap_err();
     assert_eq!(
         after.root().kind,
         Some(oss_transport::exception::ExceptionKind::OpenSearch(11)),
         "{after:?}"
     );
+}
+
+#[test]
+fn a_replica_phase_that_fails_the_engine_lets_the_copy_go() {
+    let root = TempDir::new("stock-replica-phase-fails");
+    let (stock, handlers) = replica(&root);
+    let old = bulk_body(to(1), RefreshPolicy::None, &[Item::Index("c0", 4, 1)]);
+    call(&handlers, BULK_SHARD_REPLICA, &old).unwrap();
+    // A flush rolls the translog into a directory no longer there.
+    let translog = translog_dir(root.path()).expect("a translog");
+    std::fs::remove_dir_all(&translog).unwrap();
+    let flush = super::replica_support::flush_body(to(1), true);
+    call(
+        &handlers,
+        super::super::shard_actions::broadcast::FLUSH_REPLICA,
+        &flush,
+    )
+    .unwrap_err();
+    assert!(stock.slot(&assigned("r0").shard).is_none(), "let go");
+    let lost = stock.take_lost();
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert_eq!(lost[0].allocation_id, "r0");
 }

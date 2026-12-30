@@ -349,10 +349,10 @@ fn table_of(old: &RoutingTable, nodes: &RoutingNodes) -> RoutingTable {
         }
         indices.insert(
             name.to_owned(),
-            IndexRoutingTable {
+            std::sync::Arc::new(IndexRoutingTable {
                 index: table.index.clone(),
                 shards,
-            },
+            }),
         );
     }
     RoutingTable {

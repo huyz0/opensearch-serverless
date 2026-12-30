@@ -52,7 +52,7 @@ impl StartCall for NoStart {
     }
 }
 
-fn shards(root: &TempDir) -> StockShards {
+pub(super) fn shards(root: &TempDir) -> StockShards {
     StockShards::new(
         root.path().join("stock"),
         "rust-1".into(),
@@ -61,7 +61,7 @@ fn shards(root: &TempDir) -> StockShards {
     )
 }
 
-fn state() -> ClusterState {
+pub(super) fn state() -> ClusterState {
     test_state(1, "rust-1", &[])
 }
 
@@ -78,7 +78,7 @@ fn uuid() -> String {
         .to_owned()
 }
 
-fn assigned(primary: bool, recovery: &'static str, allocation_id: &str) -> Assigned {
+pub(super) fn assigned(primary: bool, recovery: &'static str, allocation_id: &str) -> Assigned {
     Assigned {
         shard: ShardId {
             index: Index {
@@ -99,7 +99,7 @@ fn assigned(primary: bool, recovery: &'static str, allocation_id: &str) -> Assig
     }
 }
 
-fn index(id: &str, n: i32) -> BulkOperation<'static> {
+pub(super) fn index(id: &str, n: i32) -> BulkOperation<'static> {
     BulkOperation {
         id: id.into(),
         source: format!(r#"{{"n":{n}}}"#).into(),
@@ -110,7 +110,7 @@ fn index(id: &str, n: i32) -> BulkOperation<'static> {
 
 type Answered = (i64, bool, Option<String>);
 
-fn bulk(engine: &dyn Engine, ops: Vec<BulkOperation<'static>>) -> Vec<Answered> {
+pub(super) fn bulk(engine: &dyn Engine, ops: Vec<BulkOperation<'static>>) -> Vec<Answered> {
     answered(engine, ops)
         .into_iter()
         .map(|(seq_no, created, _, failure)| (seq_no, created, failure))
@@ -282,12 +282,16 @@ fn the_split_sends_stock_copies_to_the_stock_engine_and_marked_ones_on() {
     assert!(split.stock.slot(&stock.shard).is_none());
     // The same index marked for a storage mode goes to the serverless engines.
     let mut marked = unmarked;
-    let mut metadata = marked.metadata.indices.get(INDEX).unwrap().clone();
+    let mut metadata =
+        std::sync::Arc::unwrap_or_clone(marked.metadata.indices.get(INDEX).unwrap().clone());
     metadata.settings.0.insert(
         "index.routing.allocation.require.oss_storage_hybrid".to_owned(),
         oss_stock_cluster_state::SettingValue::String("true".to_owned()),
     );
-    marked.metadata.indices.insert(INDEX.to_owned(), metadata);
+    marked
+        .metadata
+        .indices
+        .insert_shared(INDEX.to_owned(), metadata);
     let other = assigned(true, "new shard recovery", "a1");
     assert_eq!(
         split.open(&marked, &other),

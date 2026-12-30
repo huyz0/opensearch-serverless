@@ -48,6 +48,7 @@ fn index(name: &str, uuid: &str, created: i64) -> JavaIndex {
         created_millis: created,
         hybrid: false,
         mark: None,
+        default_pipeline: false,
     }
 }
 
@@ -193,4 +194,31 @@ fn a_failed_read_keeps_what_was_settled() {
     java.push(index("new", "un", NOW - 2 * HOUR));
     assert!(check(&java, &mut settled, &broken, (NOW, 24 * HOUR)).is_err());
     assert_eq!(settled.len(), 3);
+}
+
+#[test]
+fn stock_indices_with_a_default_pipeline_are_found_without_a_read() {
+    let here = Here::default();
+    let mut settled = Settled::default();
+    let mut java = many(2);
+    for index in &mut java {
+        index.default_pipeline = true;
+    }
+    java.push(JavaIndex {
+        default_pipeline: true,
+        ..index(".system", "us", NOW - 2 * HOUR)
+    });
+    java.push(JavaIndex {
+        default_pipeline: true,
+        ..index(".ds-app-000001", "ud", NOW - 2 * HOUR)
+    });
+    let first = check(&java, &mut settled, &here, (NOW, 24 * HOUR)).expect("checks");
+    assert_eq!(
+        first.pipelines,
+        ["idx-0", "idx-1", ".ds-app-000001"],
+        "a backing index takes its stream's writes; other dot names are never sent"
+    );
+    let again = check(&java, &mut settled, &here, (NOW + HOUR, 24 * HOUR)).expect("checks");
+    assert_eq!(again.reads, 0, "settled names cost no read");
+    assert_eq!(again.pipelines.len(), 3, "found on every check");
 }

@@ -17,8 +17,8 @@ use serde_json::Value;
 
 use crate::support;
 
-/// The stand-in holds every name with this prefix: `HEAD` answers 200 for
-/// them, 404 otherwise.
+/// The stand-in holds every name with this prefix: the question whether it
+/// holds a name answers 200 for them, 404 otherwise.
 const HELD: &str = "java-";
 
 fn boot(root: &std::path::Path) -> Node {
@@ -60,19 +60,38 @@ fn stock(plugins: u16) -> (String, Arc<Mutex<Vec<String>>>) {
             let Ok(mut socket) = socket else { return };
             let line = request_line(&mut socket);
             let status = match line.split(' ').collect::<Vec<_>>()[..] {
-                ["HEAD", path, _] if path.trim_start_matches('/').starts_with(HELD) => 200,
+                ["GET", path, _] if is_question(path) => {
+                    if path.trim_start_matches('/').starts_with(HELD) {
+                        200
+                    } else {
+                        404
+                    }
+                }
+                // A read the route node diverts, of a name it does not hold.
                 ["HEAD", ..] => 404,
                 ["GET", path, _] if path.starts_with("/_nodes/_local/plugins") => plugins,
                 _ => 201,
             };
+            let asked = is_question(&line);
             log.lock().expect("log").push(line);
+            let body = if status == 200 && asked {
+                r#"{"java-x":{"settings":{},"defaults":{"index.default_pipeline":"_none"}}}"#
+            } else {
+                "{}"
+            };
             let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-length: 2\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{{}}"
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{body}",
+                body.len()
             );
             let _ = socket.write_all(reply.as_bytes());
         }
     });
     (origin, seen)
+}
+
+/// Whether `path` asks whether the stock cluster holds a name.
+fn is_question(path: &str) -> bool {
+    path.contains("/_settings/index.default_pipeline")
 }
 
 /// The request line, after reading the head and any declared body.
@@ -188,8 +207,9 @@ fn a_route_node_creates_nothing_under_a_name_the_stock_cluster_holds() {
 
     let sent = seen.lock().expect("seen").clone();
     assert!(
-        sent.iter()
-            .all(|line| line.starts_with("HEAD ") || line.starts_with("GET /_nodes/_local/plugins")),
+        sent.iter().all(|line| is_question(line)
+            || line.starts_with("HEAD ")
+            || line.starts_with("GET /_nodes/_local/plugins")),
         "only questions reach the stock cluster: {sent:?}"
     );
 }

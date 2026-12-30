@@ -87,13 +87,22 @@ fn a_peer_recovery_needs_a_primary() {
 #[test]
 fn two_copies_of_a_shard_on_one_node_are_refused() {
     let mut state = before("start_replica");
-    let mut table = state.routing_table.indices.get("i").unwrap().clone();
+    let mut table = state
+        .routing_table
+        .indices
+        .get("i")
+        .unwrap()
+        .as_ref()
+        .clone();
     let mut copies = table.shards.get(&0).unwrap().clone();
     for copy in &mut copies.shards {
         copy.current_node_id = Some("n1".into());
     }
     table.shards.insert(0, copies);
-    state.routing_table.indices.insert("i".into(), table);
+    state
+        .routing_table
+        .indices
+        .insert("i".into(), std::sync::Arc::new(table));
     let refused = RoutingNodes::new(&state, &DelayClock::new(), 0);
     assert!(matches!(refused, Err(AllocationError::Inconsistent { .. })));
 }

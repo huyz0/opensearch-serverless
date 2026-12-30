@@ -128,6 +128,46 @@ impl CustomCodec for GraveyardCodec {
             removed: input.vint("removed tombstones")?,
         }))
     }
+
+    fn diff(
+        &self,
+        before: &dyn Custom,
+        after: &dyn Custom,
+    ) -> Result<Box<dyn CustomDiff>, StateError> {
+        let before = &downcast::<Graveyard>(before)?.tombstones;
+        let after = &downcast::<Graveyard>(after)?.tombstones;
+        Ok(Box::new(GraveyardDiff::between(before, after)))
+    }
+}
+
+impl GraveyardDiff {
+    /// `IndexGraveyardDiff(previous, current)`: the tombstones after the
+    /// last one before, and as removed every tombstone before the first
+    /// one after.
+    fn between(before: &[Tombstone], after: &[Tombstone]) -> Self {
+        let (added, removed) = match (before.last(), after.first()) {
+            (None, _) => (after.to_vec(), 0),
+            (Some(_), None) => (Vec::new(), before.len()),
+            (Some(last), Some(first)) => {
+                let added = match after.iter().rposition(|t| t == last) {
+                    Some(at) => after
+                        .get(at.saturating_add(1)..)
+                        .unwrap_or_default()
+                        .to_vec(),
+                    None => after.to_vec(),
+                };
+                let removed = before
+                    .iter()
+                    .position(|t| t == first)
+                    .unwrap_or(before.len());
+                (added, removed)
+            }
+        };
+        Self {
+            added,
+            removed: i32::try_from(removed).unwrap_or(i32::MAX),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +182,49 @@ mod tests {
                 uuid: format!("{name}-uuid"),
             },
             delete_date_millis: at,
+        }
+    }
+
+    #[test]
+    fn a_made_diff_is_the_javas_for_every_shape() {
+        let (a, b, c) = (tombstone("a", 1), tombstone("b", 2), tombstone("c", 3));
+        let cases = [
+            (vec![], vec![a.clone()], vec![a.clone()], 0),
+            (vec![a.clone()], vec![], vec![], 1),
+            (
+                vec![a.clone(), b.clone()],
+                vec![b.clone(), c.clone()],
+                vec![c.clone()],
+                1,
+            ),
+            (
+                vec![a.clone()],
+                vec![b.clone(), c.clone()],
+                vec![b.clone(), c.clone()],
+                1,
+            ),
+            (
+                vec![a.clone(), b.clone()],
+                vec![a.clone(), b.clone()],
+                vec![],
+                0,
+            ),
+        ];
+        for (before, after, added, removed) in cases {
+            let diff = GraveyardDiff::between(&before, &after);
+            assert_eq!((&diff.added, diff.removed), (&added, removed));
+            let made = GraveyardCodec
+                .diff(
+                    &Graveyard {
+                        tombstones: before.clone(),
+                    },
+                    &Graveyard {
+                        tombstones: after.clone(),
+                    },
+                )
+                .unwrap();
+            let applied = made.apply(&Graveyard { tombstones: before }).unwrap();
+            assert!(applied.eq_custom(&Graveyard { tombstones: after }));
         }
     }
 

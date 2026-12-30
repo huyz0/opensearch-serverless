@@ -62,6 +62,9 @@ impl CustomCodec for CounterCodec {
             self.read(i, c)
         })?))
     }
+    fn diff(&self, _: &dyn Custom, after: &dyn Custom) -> Result<Box<dyn CustomDiff>, StateError> {
+        Ok(Box::new(CompleteCustomDiff(Some(after.clone_custom()))))
+    }
 }
 
 fn registry() -> CustomRegistry {
@@ -248,4 +251,45 @@ fn a_customs_map_diff_writes_its_values_and_diffs_by_key() {
         name: "counter",
         value: 5
     }));
+}
+
+#[test]
+fn a_state_diff_with_a_custom_no_codec_reads_is_refused() {
+    use crate::metadata::coordination::CoordinationMetadata;
+    use crate::metadata::parts::StringMap;
+    use crate::metadata::{Metadata, MetadataDiff};
+    use crate::wire::generic::GenericValue;
+    use crate::wire::settings::Settings;
+    let registry = registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let metadata = |value: i32| {
+        let mut customs: Map<String, Box<dyn Custom>> = Map::new();
+        customs.insert(
+            "unknown".into(),
+            Box::new(Counter {
+                name: "unknown",
+                value,
+            }),
+        );
+        Metadata {
+            version: 1,
+            cluster_uuid: "c".into(),
+            cluster_uuid_committed: true,
+            coordination: CoordinationMetadata::default(),
+            transient_settings: Settings::default(),
+            persistent_settings: Settings::default(),
+            hashes_of_consistent_settings: StringMap(GenericValue::Map {
+                tag: 10,
+                entries: vec![],
+            }),
+            indices: Map::new(),
+            templates: Map::new(),
+            customs,
+        }
+    };
+    assert!(matches!(
+        MetadataDiff::between(&metadata(1), &metadata(2), &ctx),
+        Err(StateError::UnknownCustom { .. })
+    ));
+    assert!(MetadataDiff::between(&metadata(1), &metadata(1), &ctx).is_ok());
 }

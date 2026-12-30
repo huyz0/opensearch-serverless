@@ -17,6 +17,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 mod access;
 mod block;
+pub(crate) use block::drop_follower_mark;
 mod follow_guard;
 
 use crate::metadata_block;
@@ -409,7 +410,7 @@ impl SettingsService {
             let Target::Index(record) = held.target else {
                 return Err(crate::get_route::index_not_found(index));
             };
-            self.refuse_lifting_a_follow(index, &record.uuid, requested)?;
+            self.refuse_lifting_a_follow(index, (&record.uuid, record.settings), requested)?;
             let preserve = mode.check(index, record.settings, requested)?;
             let Some(text) = apply(record.settings, requested, preserve).map_err(|e| failed(&e))?
             else {

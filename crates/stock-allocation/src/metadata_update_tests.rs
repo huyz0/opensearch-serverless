@@ -110,12 +110,15 @@ fn stale_ids_never_empty_a_set_and_need_a_known_index() {
 #[test]
 fn an_index_without_a_replica_count_is_refused() {
     let mut state = before("start_replica");
-    let mut index = state.metadata.indices.get("i").unwrap().clone();
+    let mut index = state.metadata.indices.get("i").unwrap().as_ref().clone();
     index
         .settings
         .0
         .insert(NUMBER_OF_REPLICAS.into(), SettingValue::Null);
-    state.metadata.indices.insert("i".into(), index);
+    state
+        .metadata
+        .indices
+        .insert("i".into(), std::sync::Arc::new(index));
     let mut nodes = RoutingNodes::new(&state, &DelayClock::new(), 0).unwrap();
     let mut changes = Changes::default();
     let s = shard(&state, "i", 0);

@@ -283,6 +283,26 @@ impl CustomCodec for BlockedModelsCodec {
             removed: read_ids(input, "blocked k-NN models removed")?,
         }))
     }
+
+    fn diff(
+        &self,
+        before: &dyn Custom,
+        after: &dyn Custom,
+    ) -> Result<Box<dyn CustomDiff>, StateError> {
+        let before = &downcast::<BlockedModels>(before)?.model_ids;
+        let after = &downcast::<BlockedModels>(after)?.model_ids;
+        let added = after
+            .iter()
+            .filter(|id| !before.contains(id))
+            .cloned()
+            .collect();
+        let removed = before
+            .iter()
+            .filter(|id| !after.contains(id))
+            .cloned()
+            .collect();
+        Ok(Box::new(BlockedModelsDiff { added, removed }))
+    }
 }
 
 #[cfg(test)]

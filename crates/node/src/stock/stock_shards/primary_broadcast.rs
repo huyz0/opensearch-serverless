@@ -44,10 +44,14 @@ impl StockShards {
         };
         let mut flushed = false;
         if let Broadcast::Flush { force } = asked {
-            match lock(&slot).with_primary(|engine, _| engine.flush(force)) {
+            let mut held = lock(&slot);
+            match held.with_primary(|engine, _| engine.flush(force)) {
                 None => return Ok(None),
                 // ALLOC: one message a failed flush.
                 Some(Err(e)) => {
+                    if held.with(|s| s.failure().is_some()).unwrap_or(false) {
+                        self.lose((shard, &slot), held, &e.to_string());
+                    }
                     return Err(refuse::on(
                         refuse::illegal_state(format!("the primary failed its flush: {e}")),
                         shard,

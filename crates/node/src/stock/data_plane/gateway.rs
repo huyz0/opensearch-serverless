@@ -15,8 +15,16 @@
 //! member's state may be behind on is refused, for the whole request: no
 //! state applied, a state without the index, or another uuid of the name.
 //! The engine is set before the member joins, so it never answers held
-//! nowhere for want of its bucket. The store listing is always empty. No
-//! answer makes a request.
+//! nowhere for want of its bucket. The store listing of a marked index is
+//! always empty.
+//!
+//! A stock copy, of an index the state does not mark, lives on the
+//! member's own disk when it holds stock shards: the started answer is
+//! the copy's shard state file, and the store listing its last commit's
+//! files, as Java answers both from the shard's path
+//! (`TransportNodesListGatewayStartedShards`,
+//! `TransportNodesListShardStoreMetadata`). A member holding none answers
+//! such a shard held nowhere and lists nothing. No answer makes a request.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -49,6 +57,19 @@ enum Action {
     StoreBatch,
 }
 
+/// The stock copies a member keeps on its own disk, as the gateway
+/// allocator asks after them.
+pub(crate) trait OnDisk: Send + Sync {
+    /// What the disk holds of `shard`: its shard state's allocation id and
+    /// primary flag, with why its files do not open when they do not;
+    /// `None` for no copy of this incarnation of the index.
+    fn started(&self, shard: &ShardId) -> Option<GatewayStartedShard>;
+
+    /// The files of the last commit of `shard`'s copy and the copy's peer
+    /// recovery leases; `None` for no copy.
+    fn listing(&self, shard: &ShardId) -> Option<StoreFilesMetadata>;
+}
+
 /// Answers one gateway action for the member `local`.
 struct Gateway {
     action: Action,
@@ -56,16 +77,17 @@ struct Gateway {
     placement: Placement,
     committed: Arc<Committed>,
     engine: Arc<dyn Engine>,
+    disk: Option<Arc<dyn OnDisk>>,
 }
 
 /// Adds the four gateway actions, answered for `local`, serving the modes
-/// `placement` names, from the applied state `committed` holds and what
-/// `engine` writes.
+/// `placement` names, from the applied state `committed` holds, what
+/// `engine` writes and the stock copies on `disk`.
 pub(crate) fn add(
     handlers: &mut Handlers,
     (local, placement): (&DiscoveryNode, &Placement),
     committed: &Arc<Committed>,
-    engine: &Arc<dyn Engine>,
+    (engine, disk): (&Arc<dyn Engine>, Option<&Arc<dyn OnDisk>>),
 ) {
     for (name, action) in [
         (actions::STARTED_SHARDS, Action::Started),
@@ -81,6 +103,7 @@ pub(crate) fn add(
                 placement: placement.clone(),
                 committed: Arc::clone(committed),
                 engine: Arc::clone(engine),
+                disk: disk.cloned(),
             }),
         );
     }
@@ -111,14 +134,16 @@ impl Handler for Gateway {
             }
             Action::Store => {
                 let asked = ShardRequest::read(input).map_err(bad)?;
-                let store = empty(asked.shard);
+                let state = self.committed.get();
+                let store = self.listing(state.as_deref(), asked.shard);
                 NodeStoreFilesMetadata { node, store }.write(out)
             }
             Action::StoreBatch => {
                 let asked = BatchRequest::read(input).map_err(bad)?;
+                let state = self.committed.get();
                 let shards = unique(asked)
                     .map(|shard| {
-                        let store = empty(shard.clone());
+                        let store = self.listing(state.as_deref(), shard.clone());
                         let entry = StoreFilesEntry {
                             store,
                             exception: None,
@@ -159,7 +184,8 @@ impl Gateway {
             )));
         };
         let nothing = GatewayStartedShard::default();
-        let served = match marker::marked(&metadata.settings) {
+        let marked = marker::marked(&metadata.settings);
+        let served = match &marked {
             Ok(Some(storage)) => self.placement.serves_mode(storage.name()),
             _ => false,
         };
@@ -172,6 +198,10 @@ impl Gateway {
                 shard.index.uuid,
                 state.version
             )));
+        }
+        if matches!(marked, Ok(None)) {
+            let on_disk = self.disk.as_ref().and_then(|disk| disk.started(shard));
+            return Ok(on_disk.unwrap_or(nothing));
         }
         if !served {
             return Ok(nothing);
@@ -203,6 +233,24 @@ impl Gateway {
             store_exception: None,
             checkpoint: None,
         })
+    }
+}
+
+impl Gateway {
+    /// What the member lists of `shard` by `state`: a stock copy's last
+    /// commit, when the state knows the index unmarked under the shard's
+    /// uuid and the disk holds one; else nothing.
+    fn listing(&self, state: Option<&ClusterState>, shard: ShardId) -> StoreFilesMetadata {
+        let stock = state
+            .and_then(|s| s.metadata.indices.get(&shard.index.name))
+            .is_some_and(|m| {
+                m.settings.get(UUID_KEY) == Some(shard.index.uuid.as_str())
+                    && matches!(marker::marked(&m.settings), Ok(None))
+            });
+        let listed = stock
+            .then(|| self.disk.as_ref().and_then(|disk| disk.listing(&shard)))
+            .flatten();
+        listed.unwrap_or_else(|| empty(shard))
     }
 }
 

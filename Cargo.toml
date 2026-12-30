@@ -33,6 +33,7 @@ members = [
     "crates/stock-coordination",
     "crates/stock-manager",
     "crates/stock-allocation",
+    "crates/stock-leader",
     "crates/transport",
     "crates/stock-wire",
     "crates/coordinator",

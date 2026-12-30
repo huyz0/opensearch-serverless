@@ -20,7 +20,7 @@ The host gives every round its clock (nanos and millis) and new allocation ids; 
 
 Not changed: anything outside the new crate except its workspace member line and its row in the layer table (2 to 3). Not built (later slices): the gateway allocators (primary, replica, batch), the balanced allocator, the deciders (awareness and filter exactly; disk threshold later), reroute and its commands, auto-expand replicas, the restore updater.
 
-Known limits: a round while the cluster migrates to a remote store, or with a restore in progress, is refused; shard splits are not modelled; Java shuffles unassigned copies each round, here they keep their order (only two unassigned copies of one shard could differ); in-sync sets of indices a round does not touch keep their received order, where a Java manager would have re-sized them on read; Java's HashMap turning a crowded bucket into a tree is not modelled; the whole state is cloned for the next one until the cluster-state crate shares indices.
+Known limits: a round while the cluster migrates to a remote store, or with a restore in progress, is refused; shard splits are not modelled; Java shuffles unassigned copies each round, here they keep their order (only two unassigned copies of one shard could differ); in-sync sets of indices a round does not touch keep their received order, where a Java manager would have re-sized them on read; Java's HashMap turning a crowded bucket into a tree is not modelled.
 
 ## Acceptance criteria
 

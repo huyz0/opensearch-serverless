@@ -164,7 +164,7 @@ fn routing<'a>(
     let mut entries = Vec::with_capacity(resolved.indices.len());
     for name in &resolved.indices {
         if let Some(index) = state.routing_table.indices.get(name.as_str()) {
-            entries.push((index.index.name.as_str(), index));
+            entries.push((index.index.name.as_str(), &**index));
         }
     }
     Ok(render::indices(entries))

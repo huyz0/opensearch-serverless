@@ -45,6 +45,7 @@ pub fn index_safe<'a>(
     metadata
         .indices
         .get(&shard.index.name)
+        .map(|m| &**m)
         .filter(|m| m.settings.get("index.uuid") == Some(shard.index.uuid.as_str()))
         .ok_or_else(|| AllocationError::IndexNotFound {
             index: shard.index.name.clone(),
@@ -129,7 +130,7 @@ fn put_all(metadata: &Metadata, updated: HashMap<String, IndexMetadata>) -> Opti
     let mut next = metadata.clone();
     for (name, mut index) in updated {
         index.version = index.version.saturating_add(1);
-        next.indices.insert(name, index);
+        next.indices.insert(name, std::sync::Arc::new(index));
     }
     Some(next)
 }

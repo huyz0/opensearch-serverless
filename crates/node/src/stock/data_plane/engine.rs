@@ -57,6 +57,13 @@ pub(crate) trait Engine: Send + Sync {
     /// its shard held; called each time the data plane wakes.
     fn tidy(&self) {}
 
+    /// The copies this engine let go since it was last asked because they
+    /// failed while open, each once: the data plane reports them failed.
+    /// None by default; a wrapping engine forwards it.
+    fn lost(&self) -> Vec<Lost> {
+        Vec::new()
+    }
+
     /// How many copies may close at once when the member stops: one by
     /// default; a wrapping engine forwards it.
     fn closes_at_once(&self) -> usize {
@@ -133,6 +140,18 @@ pub(crate) trait Engine: Send + Sync {
         shard: &ShardId,
         flags: &CommonStatsFlags,
     ) -> Result<CommonStats, RemoteException>;
+}
+
+/// A copy an engine let go because it failed while open
+/// (`IndexShard.failShard`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Lost {
+    /// The shard.
+    pub(crate) shard: ShardId,
+    /// The copy's allocation id.
+    pub(crate) allocation_id: String,
+    /// Why it failed.
+    pub(crate) reason: String,
 }
 
 /// Whether a copy assigned here may open now.

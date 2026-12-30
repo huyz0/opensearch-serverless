@@ -84,7 +84,17 @@ impl Local for Here<'_> {
     ) -> Result<(), String> {
         let mut scratch = Detached::new(self.budget.clone());
         self.indices
-            .create_released(&mut scratch, name, request, &Released { uuid, check, dry })
+            .create_released(
+                &mut scratch,
+                name,
+                request,
+                &Released {
+                    uuid,
+                    check,
+                    dry,
+                    following: None,
+                },
+            )
             .map_err(|e| said(&e))
     }
 

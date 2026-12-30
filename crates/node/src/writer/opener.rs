@@ -248,6 +248,10 @@ impl HeadOpener {
                 // ALLOC: error path; one message.
                 format!("[{}] is no longer the index this write named", index.name)
             })?;
+        // A follower is refused on the descriptor just read too (AC-15).
+        if role::following_settings(record.settings) {
+            return Err(OpenRefused::from(role::following(&index.name)));
+        }
         // A unit a split retired is refused before any head is taken.
         let layout = super::split::fence(record.unit_layout, &index.name, shard)?;
         // The modules a pin names are read before the head is claimed: a node

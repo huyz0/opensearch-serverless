@@ -76,7 +76,8 @@ impl SettingsService {
         self.buffer_bytes.saturating_mul(2)
     }
 
-    /// Removes the write block a release created `index` with, while the
+    /// Removes the write block a release created `index` with, and the mark
+    /// of a follower's leader (`FOLLOWER_KEY`), while the
     /// name still holds the incarnation `uuid`: true once no block is
     /// stored, false when the name holds no index or another incarnation,
     /// which is left as it is. Each try is one read and one swap on that
@@ -87,8 +88,12 @@ impl SettingsService {
     ///
     /// The store failing, or the swap kept losing.
     pub fn lift_write_block_of(&self, index: &str, uuid: &str) -> Result<bool, String> {
-        let requested = parse(Some(br#"{"index.blocks.write":null}"#), &self.registry)
-            .map_err(|r| r.reason.to_string())?;
+        // The follower mark goes in the same swap: a follower's stop lifts
+        // both, and no writer opens before its block is lifted.
+        let requested: [super::Setting; 2] = [
+            ("index.blocks.write".to_owned(), None),
+            (oss_writer::bulk::FOLLOWER_KEY.to_owned(), None),
+        ];
         // ALLOC: two buffers of buffer_bytes for the one swap; the caller
         // reserves them.
         let mut read = vec![0u8; self.buffer_bytes];
@@ -123,7 +128,7 @@ impl SettingsService {
             }
         }
         Err(format!(
-            "the settings of [{index}] kept changing while the release's write block was lifted"
+            "the settings of [{index}] kept changing while its write block was lifted"
         ))
     }
 
@@ -150,5 +155,39 @@ impl SettingsService {
             &mut write,
         )
         .map_err(|_| format!("the settings of [{index}] could not be written"))
+    }
+}
+
+/// `settings` without a follower's mark (`FOLLOWER_KEY`), for an index a
+/// clone or a restore makes from one: only a follow's start marks an index,
+/// and a copy has no follow whose stop would remove it. Settings that carry
+/// no mark come back as they were, and so do settings that do not parse,
+/// which no route reads a mark from either; the copy's own checks refuse
+/// them.
+pub(crate) fn drop_follower_mark(settings: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let bytes = settings?;
+    let requested: [super::Setting; 1] = [(oss_writer::bulk::FOLLOWER_KEY.to_owned(), None)];
+    match super::apply(&bytes, &requested, false) {
+        Ok(Some(text)) => Some(text.into_bytes()),
+        Ok(None) | Err(_) => Some(bytes),
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::drop_follower_mark;
+
+    #[test]
+    fn a_copy_of_a_follower_drops_the_mark_and_keeps_the_rest() {
+        let follower = br#"{"index.blocks.write":"true","index.plugins.replication.follower.leader_index":"east:one"}"#;
+        let copied = drop_follower_mark(Some(follower.to_vec())).expect("settings");
+        let text = String::from_utf8(copied).unwrap();
+        assert!(!text.contains("follower.leader_index"), "{text}");
+        assert!(text.contains("index.blocks.write"), "{text}");
+        let plain = br#"{"index.refresh_interval":"5s"}"#.to_vec();
+        assert_eq!(drop_follower_mark(Some(plain.clone())), Some(plain));
+        assert_eq!(drop_follower_mark(None), None);
+        let damaged = br#"{"index.blocks.write""#.to_vec();
+        assert_eq!(drop_follower_mark(Some(damaged.clone())), Some(damaged));
     }
 }

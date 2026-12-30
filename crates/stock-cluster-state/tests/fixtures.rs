@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::sync::Arc;
+
 use oss_stock_cluster_state::{ClusterState, ClusterStateDiff, StateError, WireCtx};
 use oss_transport::stream::Output;
 use oss_transport::version::WireVersion;
@@ -64,6 +66,106 @@ fn every_recorded_diff_writes_back_and_makes_the_next_state() {
         }
     }
     assert!(applied >= 60);
+}
+
+/// A diff shares every index it leaves alone with the state before, so a
+/// follower applying it and a leader building the next state copy only
+/// the indices that changed.
+#[test]
+fn a_diff_shares_the_indices_it_leaves_alone() {
+    let registry = support::registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let (mut shared, mut copied) = (0, 0);
+    let (mut routes_shared, mut routes_replaced) = (0, 0);
+    for set in support::SETS {
+        for (name, bytes) in support::recorded(set, "diff-") {
+            let diff = ClusterStateDiff::from_bytes(&bytes, &ctx).unwrap();
+            let mut parts = name.trim_start_matches("diff-").split('-');
+            let from: i64 = parts.next().unwrap().parse().unwrap();
+            if from == 0 {
+                continue;
+            }
+            let before = state_of(set, from, &ctx);
+            let after = diff.apply(&before, &ctx).unwrap();
+            let meta = &diff.metadata.indices;
+            for (key, index) in after.metadata.indices.iter() {
+                let touched = meta.diffs.iter().any(|(k, _)| k == key)
+                    || meta.upserts.iter().any(|(k, _)| k == key);
+                let same = before
+                    .metadata
+                    .indices
+                    .get(key)
+                    .is_some_and(|b| Arc::ptr_eq(b, index));
+                assert_eq!(same, !touched, "{set}/{name}: metadata of {key}");
+                if same {
+                    shared += 1;
+                } else {
+                    copied += 1;
+                }
+            }
+            let routing = &diff.routing_table.indices;
+            for (key, table) in after.routing_table.indices.iter() {
+                let replaced = routing.upserts.iter().any(|(k, _)| k == key)
+                    || routing.diffs.iter().any(|(k, d)| k == key && d.0.is_some());
+                let same = before
+                    .routing_table
+                    .indices
+                    .get(key)
+                    .is_some_and(|b| Arc::ptr_eq(b, table));
+                assert_eq!(same, !replaced, "{set}/{name}: routing of {key}");
+                if same {
+                    routes_shared += 1;
+                } else {
+                    routes_replaced += 1;
+                }
+            }
+        }
+    }
+    assert!(shared > 0 && copied > 0, "shared {shared}, copied {copied}");
+    assert!(
+        routes_shared > 0 && routes_replaced > 0,
+        "routing shared {routes_shared}, replaced {routes_replaced}"
+    );
+}
+
+/// A diff made from two recorded states is, byte for byte, the diff the
+/// Java manager wrote between them. One allowance: Java compares cluster
+/// blocks by identity (`ClusterBlocks` has no `equals`), so it can send
+/// unchanged blocks whole; there the blocks are taken from Java's diff
+/// before comparing, and must equal the state's.
+#[test]
+fn a_diff_made_from_two_states_is_the_one_java_wrote() {
+    let registry = support::registry();
+    let ctx = WireCtx::new(WireVersion::SHELL, &registry).unwrap();
+    let mut made = 0;
+    let mut differ = Vec::new();
+    for set in support::SETS {
+        for (name, bytes) in support::recorded(set, "diff-") {
+            let mut parts = name.trim_start_matches("diff-").split('-');
+            let from: i64 = parts.next().unwrap().parse().unwrap();
+            let to: i64 = parts.next().unwrap().parse().unwrap();
+            if from == 0 {
+                continue;
+            }
+            let (before, after) = (state_of(set, from, &ctx), state_of(set, to, &ctx));
+            let mut diff = ClusterStateDiff::between(&before, &after, &ctx).unwrap();
+            let java = ClusterStateDiff::from_bytes(&bytes, &ctx).unwrap();
+            if diff.blocks.0.is_none() && java.blocks.0.is_some() {
+                assert_eq!(java.blocks.0.as_ref(), Some(&after.blocks), "{set}/{name}");
+                diff.blocks = java.blocks.clone();
+            }
+            let mut written = Vec::new();
+            diff.write(&mut Output::new(&mut written, 1 << 24), &ctx)
+                .unwrap();
+            if written != bytes {
+                differ.push(format!("{set}/{name}"));
+            }
+            assert_eq!(diff.apply(&before, &ctx).unwrap(), after, "{set}/{name}");
+            made += 1;
+        }
+    }
+    assert!(made >= 60);
+    assert!(differ.is_empty(), "differ from Java's bytes: {differ:?}");
 }
 
 #[test]

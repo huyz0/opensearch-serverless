@@ -1,0 +1,8 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root: module list and re-exports
+src/tasks.rs	port	server/src/main/java/org/opensearch/cluster/service/TaskBatcher.java@3.10.0	batching by key over the prioritized executor (PrioritizedOpenSearchThreadPoolExecutor), Priority.java, PendingClusterTask; a batch removes every run of its key (Java skips them later and lists them), the queue is bounded
+src/service.rs	port	server/src/main/java/org/opensearch/cluster/service/ClusterManagerService.java@3.10.0	runTasks, patchVersions, ClusterTasksResult; publication outcome as FailedToCommitClusterStateException for the tasks taken only; step-down fails the queue at once; no executor runs off the manager yet (runOnlyOnClusterManager false comes with joins)
+src/publication/mod.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Publication.java@3.10.0	with the diff-or-whole choice and full resend of PublicationTransportHandler.PublicationContext and the join, missing-join, local-ack and timeout handling of Coordinator.CoordinatorPublication; the host sends and applies
+src/publication/target.rs	port	server/src/main/java/org/opensearch/cluster/coordination/Publication.java@3.10.0	PublicationTarget and PublicationTargetState
+src/publication/effects.rs	new		the effects a round asks of its host, and the Coordination trait over CoordinationState
+src/publication/bodies.rs	port	server/src/main/java/org/opensearch/cluster/coordination/PublicationTransportHandler.java@3.10.0	serializeFullClusterState, serializeDiffClusterState and the per-round caches of PublicationContext, for the one wire version; built on first use rather than up front

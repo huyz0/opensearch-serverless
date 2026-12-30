@@ -131,7 +131,8 @@ impl SnapshotRestoreService {
             uuid: info.uuid,
             number_of_shards: 1,
             mapping: info.mapping,
-            settings: info.settings,
+            // A clone of a follower is no follower: its mark goes.
+            settings: crate::settings_route::drop_follower_mark(info.settings),
             shards: vec![RestoreShard {
                 shard: 0,
                 term: commit.term,

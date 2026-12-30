@@ -5,9 +5,9 @@ use oss_doc::mapping::json::{Json, parse, write_str};
 
 /// The most names a warning keeps; the count is exact past it.
 pub(crate) const MAX_NAMES: usize = 256;
-/// The most bytes of names a warning keeps, so the register's five kinds
+/// The most bytes of names a warning keeps, so the register's six kinds
 /// fit it.
-pub(crate) const NAME_BYTES: usize = 11 << 10;
+pub(crate) const NAME_BYTES: usize = 9 << 10;
 /// The most names a warning shows in `_cluster/health`.
 pub(crate) const SHOWN_NAMES: usize = 10;
 /// The most bytes a reason takes, cut past it.
@@ -69,6 +69,9 @@ pub(crate) struct Report {
     pub fences: Kind,
     /// Stock indices carrying a release mark no live release set.
     pub marks: Kind,
+    /// Stock indices with a default pipeline, reported while
+    /// `serverless.stock.forward_default_pipeline` forwards writes to them.
+    pub pipelines: Kind,
     /// Why the last check could not finish, when it could not.
     pub failed: Option<String>,
 }
@@ -86,13 +89,14 @@ impl Report {
 
     /// Every kind with its key, in the order the register and health
     /// print them.
-    fn kind_list(&self) -> [(&'static str, &Kind); 5] {
+    fn kind_list(&self) -> [(&'static str, &Kind); 6] {
         [
             ("shadowed", &self.shadowed),
             ("placeholders", &self.placeholders),
             ("stuck_releases", &self.stuck),
             ("leftover_fences", &self.fences),
             ("stale_release_marks", &self.marks),
+            ("default_pipelines", &self.pipelines),
         ]
     }
 
@@ -183,6 +187,7 @@ impl Report {
             stuck: kind(doc.get("stuck_releases"))?,
             fences: kind(doc.get("leftover_fences"))?,
             marks: kind(doc.get("stale_release_marks"))?,
+            pipelines: kind(doc.get("default_pipelines"))?,
             failed,
         })
     }

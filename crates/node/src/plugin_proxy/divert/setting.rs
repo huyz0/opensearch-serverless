@@ -1,7 +1,7 @@
 //! The settings a route node of an unlisted-index cluster follows (ADR 0218
 //! section 9; spec `docs/specs/unlisted-indices`).
 
-use oss_types::settings::{IntSetting, Scope, Setting, StrSetting};
+use oss_types::settings::{ChoiceSetting, IntSetting, Scope, Setting, StrSetting};
 
 /// `serverless.stock.upstream`: the origin of the stock cluster's HTTP
 /// (`http(s)://host:port`, normally an internal load balancer), to which a
@@ -147,6 +147,23 @@ pub(crate) const PLACEHOLDER_WARN: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.stock.forward_default_pipeline`: what a route node does
+/// with a write to a stock index whose `index.default_pipeline` is set.
+/// Such a pipeline may change a document's `_index`, and the stock cluster
+/// then writes, or auto-creates, an index the route node never named,
+/// possibly one this cluster serves (a shadow, reported by health).
+/// `refuse`, the default, answers 400 and the client writes through the
+/// stock cluster's own endpoint; `allow` forwards it, for pipelines known
+/// only to parse.
+pub(crate) const FORWARD_DEFAULT_PIPELINE: ChoiceSetting = ChoiceSetting::new(
+    "serverless.stock.forward_default_pipeline",
+    "refuse",
+    &["refuse", "allow"],
+    Scope::Node,
+    "Whether a route node forwards a write to a stock index whose index.default_pipeline is set (allow) or answers 400 (refuse), since such a pipeline may send documents to an index the stock cluster then creates.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     UPSTREAM.setting(),
@@ -159,4 +176,5 @@ pub static SETTINGS: &[&Setting] = &[
     FENCE_HOLD.setting(),
     HEALTH_CHECK.setting(),
     PLACEHOLDER_WARN.setting(),
+    FORWARD_DEFAULT_PIPELINE.setting(),
 ];

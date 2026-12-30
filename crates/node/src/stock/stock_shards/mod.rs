@@ -1,7 +1,10 @@
 //! Stock shard copies held by this member, when it holds them
 //! (`serverless.node.stock_shards`; spec `docs/specs/stock-shards-on-rust`).
 
+mod gcp_sync;
 mod handoff;
+mod lost;
+mod on_disk;
 mod peers;
 mod permits;
 mod primary_broadcast;
@@ -18,10 +21,12 @@ mod replica_writes;
 mod replicas;
 mod schema;
 mod search;
+mod shard_state;
 mod shards;
 pub(crate) mod slot;
 mod split;
 mod target_actions;
+mod upkeep;
 
 use std::sync::Arc;
 
@@ -62,6 +67,7 @@ pub(crate) fn over(
         StockShards::new(root.clone(), config.id.clone(), gate(committed), recoveries)
             .searching(config.stock_query_bytes),
     );
+    upkeep::start(&stock);
     let split = Arc::new(Split {
         marked: engine,
         stock: Arc::clone(&stock),
@@ -126,3 +132,5 @@ mod replica_support;
 mod replica_writes_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod upkeep_tests;

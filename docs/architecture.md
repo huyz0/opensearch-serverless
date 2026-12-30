@@ -120,6 +120,10 @@ graph TD
     oss-stock-engine --> oss-shard-engine
     oss-stock-engine --> oss-stock-wire
     oss-stock-engine --> oss-transport
+    oss-stock-leader --> oss-stock-cluster-state
+    oss-stock-leader --> oss-stock-coordination
+    oss-stock-leader --> oss-stock-manager
+    oss-stock-leader --> oss-transport
     oss-stock-manager --> oss-stock-cluster-state
     oss-stock-manager --> oss-stock-coordination
     oss-stock-manager --> oss-transport
@@ -168,6 +172,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 | `oss-stock-wire` | stock OpenSearch's shard-level transport messages (bulk, get, search, aggregations) at wire 3.10.0, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-wire](../crates/stock-wire/README.md) |
 | `oss-stock-coordination` | the Zen2 follower of a member, and the voting of an eligible one through durable stores: discovery, join, two-phase publication, fault-detection checks, pre-vote answers, sans-IO with its simulation, at wire 3.10.0, for stock-cluster mode ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/stock-coordination](../crates/stock-coordination/README.md) |
 | `oss-stock-manager` | the cluster-manager side of Zen2 for a node with the `cluster_manager` role: vote collections and quorums, the election strategy, the whole `CoordinationState`, the persisted term and accepted state behind a trait, pre-voting, sans-IO at wire 3.10.0, for stock-cluster mode ([ADR 0225](adr/0225-a-rust-node-stands-for-stock-cluster-manager.md)) | [crates/stock-manager](../crates/stock-manager/README.md) |
+| `oss-stock-leader` | the work of an elected stock cluster manager: the queue of state-update tasks by priority and batching key, bounded, and the service that runs one batch at a time and hands its state to publication, sans-IO at 3.10.0, for a Rust node leading a stock cluster with no Java manager ([ADR 0227](adr/0227-a-rust-node-leads-a-stock-cluster-with-no-java-manager.md)) | [crates/stock-leader](../crates/stock-leader/README.md) |
 | `oss-cluster` | fleet membership by node leases, placement computed from them, and document routing | [crates/cluster](../crates/cluster/README.md) |
 | `oss-reader` | published-commit reads, page cache, overlay sources: the bucket half of a shard | [crates/reader](../crates/reader/README.md) |
 | `oss-search` | the search half of a shard: DSL, mappings, aggregations, fetch and response over any `ShardKind` ([ADR 0218](adr/0218-a-rust-node-joins-a-stock-cluster-through-composed-planes.md)) | [crates/search](../crates/search/README.md) |

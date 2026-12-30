@@ -1,0 +1,17 @@
+# oss-stock-leader
+
+The work of an elected stock cluster manager, so a Rust node can stay the manager of a stock cluster that has no Java cluster-manager-eligible node ([ADR 0227](../../docs/adr/0227-a-rust-node-leads-a-stock-cluster-with-no-java-manager.md)). Sans-IO, ported from 3.10.0's `org.opensearch.cluster.service` and the leader half of `org.opensearch.cluster.coordination`.
+
+## Owns
+
+The queue of cluster-state update tasks (`tasks`: priorities, batching by key, time-outs, the pending-tasks listing, a bound on queued tasks) and the service that runs one batch at a time over the current state, patches the versions of the state it produced and hands it to publication (`service`), and one publication round: a diff or the whole state to each node, the commit on a publish quorum, acks, the end, and the bytes it sends, each form written once (`publication`).
+
+Not built yet: joins and their validation, the followers checker, the lag detector, the reconfigurator, cluster bootstrap.
+
+## Depends on
+
+`oss-stock-cluster-state` for the `ClusterState` model; `oss-stock-coordination` for the publication wire types; `oss-stock-manager` for `CoordinationState` and vote counting; `oss-transport` for `DiscoveryNode`. Nothing depends on it yet; `oss-node` will, only under its `stock` feature.
+
+## Entry points
+
+`src/lib.rs`: `TaskQueue`, `Priority`, `ManagerService`, `TaskExecutors`, `Publication`, `Coordination`, `Bodies`. Tests, one binary `tests/it/`: `tasks.rs` (the queue's order, batching, time-outs and bound), `service.rs` (batches, version patching, publication outcomes, stepping down), `publication.rs` with `rounds.rs` (publication rounds), `bodies.rs` (what a round sends). Spec: [docs/specs/stock-leader](../../docs/specs/stock-leader/SPEC.md).

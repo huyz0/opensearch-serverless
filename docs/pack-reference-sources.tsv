@@ -39,6 +39,7 @@ crates/meta/src/release_copy_tests.rs	source	tests of the release copy over an e
 crates/meta/src/copy_checked.rs	source	the release copy's and the follow step's shared reading of a commit's files by name, node-pack locations included; persists nothing
 crates/meta/src/follow_apply.rs	source	a follow step: reads a leader shard's commit in another deployment's store, node-pack locations included, copies each file whole and lands a follower manifest naming no node pack; the leader's collector does not know the follower, so a pack taken mid-copy fails the step (NotFound) and the next one reads the newer commit (ADR 0085 item 6)
 crates/meta/src/follow_apply_tests.rs	source	tests of the follow step over two emulators
+crates/meta/src/follow_apply_bucket_tests.rs	source	tests of the follow step from a bucket member: its commit moved into a bucket manifest over two emulators
 crates/node/src/replication_route/stop.rs	source	a follow's stop: reads each follower manifest and swaps it to its own bytes, so a step in flight conflicts, and raises the shard head one past its term; it names no file and copies nothing
 crates/meta/src/snapshot_restore.rs	source	
 crates/meta/src/stock_export.rs	source	a stock snapshot's export: reads a shard's commit files where recorded, node packs included; a member's collector holds the indices of every stock snapshot in progress (crates/node/src/stock/data_plane/packs.rs)

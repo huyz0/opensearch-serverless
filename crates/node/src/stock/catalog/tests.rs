@@ -59,10 +59,9 @@ impl RecordStore for Records {
 /// Changes the index `name` of `state` with `change`, then bumps the
 /// metadata versions as the manager would.
 pub(super) fn edit(state: &mut ClusterState, name: &str, change: impl FnOnce(&mut IndexMetadata)) {
-    let mut index = state.metadata.indices.remove(name).unwrap();
-    change(&mut index);
+    let index = state.metadata.indices.make_mut(name).unwrap();
+    change(index);
     index.version += 1;
-    state.metadata.indices.insert(name.to_owned(), index);
     state.metadata.version += 1;
     state.version += 1;
 }
@@ -429,7 +428,7 @@ fn publications_read_the_bucket_only_for_a_record_new_to_its_index() {
         .unwrap()
     };
     let mut state = logs_state();
-    let logs = state.metadata.indices.get("logs").unwrap().clone();
+    let logs = IndexMetadata::clone(state.metadata.indices.get("logs").unwrap());
     for i in 0..INDICES {
         let mut index = logs.clone();
         index.name = format!("h{i}");
@@ -439,7 +438,8 @@ fn publications_read_the_bucket_only_for_a_record_new_to_its_index() {
         catalog
             .write_record(&format!("r{i}-0"), &record("hybrid"))
             .unwrap();
-        state.metadata.indices.insert(index.name.clone(), index);
+        let name = index.name.clone();
+        state.metadata.indices.insert_shared(name, index);
     }
     state.metadata.version += 1;
     let gets = || store.meter().count(S3Op::Get);

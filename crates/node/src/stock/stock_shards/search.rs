@@ -39,7 +39,7 @@ use super::shards::{StockShards, lock};
 use crate::search_shard_action::Found;
 
 /// Stock's refresh interval setting, and its default.
-const REFRESH_INTERVAL: &str = "index.refresh_interval";
+pub(super) const REFRESH_INTERVAL: &str = "index.refresh_interval";
 const DEFAULT_REFRESH: Duration = Duration::from_secs(1);
 
 /// A copy's files, read into its reader when it opened: a search reads
@@ -207,9 +207,11 @@ impl StockShards {
                 .map(|reader| reader.reader_cache_helper().key()))
         })?;
         let mut held = lock(&slot);
+        let now = Instant::now();
         if due {
-            held.refreshed = Some(Instant::now());
+            held.refreshed = Some(now);
         }
+        held.upkeep.searched = Some(now);
         let key = key
             .ok_or_else(|| refuse::illegal_state("the copy has no commit to search".to_owned()))?;
         if let Some(view) = &held.view
@@ -256,7 +258,7 @@ impl StockShards {
 /// How often a search refreshes a copy: the index's
 /// `index.refresh_interval`, one second when unset or unreadable, and
 /// never at `-1`.
-fn refresh_every(set: Option<&str>) -> Option<Duration> {
+pub(super) fn refresh_every(set: Option<&str>) -> Option<Duration> {
     match set.map(str::trim) {
         Some("-1") => None,
         Some(text) => Some(time_value(text).unwrap_or(DEFAULT_REFRESH)),

@@ -28,6 +28,10 @@ pub struct Released<'a> {
     /// Whether the create only checks: everything a create refuses is
     /// refused, and nothing is asked, recorded or written.
     pub dry: bool,
+    /// The leader index a follower of cross-cluster replication follows:
+    /// the follower is created marked with it (`FOLLOWER_KEY`), so no writer
+    /// opens its shards until its follow's stop removes the mark.
+    pub following: Option<&'a str>,
 }
 
 impl IndexService {
@@ -153,12 +157,17 @@ pub(super) fn uuid_for(released: Option<&Released<'_>>) -> Result<String, RestEr
 /// Holds a release's write block in the settings `read` keeps, sorted by
 /// key: writes are refused until the release lifts it.
 pub(super) fn block_if_released(read: &mut Vec<(String, String)>, released: Option<&Released<'_>>) {
-    if released.is_none() {
+    let Some(released) = released else {
         return;
-    }
-    read.retain(|(key, _)| key != WRITE_BLOCK);
+    };
+    let follower = oss_writer::bulk::FOLLOWER_KEY;
+    read.retain(|(key, _)| key != WRITE_BLOCK && key != follower);
     // ALLOC: one setting more on the release's create.
     read.push((WRITE_BLOCK.to_owned(), "true".to_owned()));
+    if let Some(leader) = released.following {
+        // ALLOC: one setting more on a follower's create.
+        read.push((follower.to_owned(), leader.to_owned()));
+    }
     read.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 }
 

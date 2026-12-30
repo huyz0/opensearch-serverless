@@ -62,6 +62,9 @@ pub(crate) struct Found {
     pub shadowed: Vec<String>,
     /// Listed hybrid indices past their bound, no release marking them.
     pub placeholders: Vec<String>,
+    /// Stock indices with a default pipeline, which may send a forwarded
+    /// document to another index.
+    pub pipelines: Vec<String>,
     /// The release records the check read, by name, so a release check
     /// reads none of them again.
     pub records: Vec<(String, Release)>,
@@ -90,6 +93,13 @@ pub(crate) fn check(
         let age = now_millis.saturating_sub(index.created_millis);
         if index.hybrid && !index.releasing() && age > bound_millis {
             found.placeholders.push(index.name.clone());
+        }
+        // A data stream's backing index takes the stream's writes, which
+        // are forwarded; other dot names never are.
+        if index.default_pipeline
+            && (!index.name.starts_with('.') || index.name.starts_with(".ds-"))
+        {
+            found.pipelines.push(index.name.clone());
         }
         // Dot names are never this cluster's (the divert never sends them).
         if index.name.starts_with('.') {

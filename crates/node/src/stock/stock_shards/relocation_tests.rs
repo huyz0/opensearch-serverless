@@ -40,11 +40,15 @@ fn source(state: &ClusterState) -> ShardRouting {
 fn relocating() -> ClusterState {
     let mut state = test_state(1, LOCAL, &[]);
     let copy = source(&state);
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards = vec![copy];
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     state
 }
 
@@ -240,11 +244,15 @@ fn a_handoff_sent_again_is_taken_once_and_a_replica_recovery_takes_none() {
     let manager = state.nodes.cluster_manager.clone().unwrap();
     let replica = routing(LOCAL, false, state::INITIALIZING, "r0");
     let primary_copy = routing(&manager, true, state::STARTED, "p0");
-    let mut index = state.routing_table.indices.get(INDEX).unwrap().clone();
+    let mut index =
+        std::sync::Arc::unwrap_or_clone(state.routing_table.indices.get(INDEX).unwrap().clone());
     let mut table = index.shards.get(&0).unwrap().clone();
     table.shards = vec![primary_copy, replica];
     index.shards.insert(0, table);
-    state.routing_table.indices.insert(INDEX.to_owned(), index);
+    state
+        .routing_table
+        .indices
+        .insert_shared(INDEX.to_owned(), index);
     let (stock, _, handlers) = member(&root, &primary, state.clone());
     let copy = Assigned {
         copy: Copy {
