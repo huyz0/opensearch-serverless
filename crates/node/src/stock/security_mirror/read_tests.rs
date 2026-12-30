@@ -152,3 +152,92 @@ fn a_document_that_refuses_or_is_too_large_fails_the_read() {
     let large = read(&state, &Bad(vec![b' '; MAX_DOC_BYTES + 1]));
     assert!(matches!(large, Err(NotRead::Failed(m)) if m.contains("over")));
 }
+
+fn stock_doc(kind: &str, entries: serde_json::Value) -> Stored {
+    let mut inner = entries;
+    inner["_meta"] = json!({"type": kind, "config_version": 2});
+    let encoded = base64::engine::general_purpose::STANDARD.encode(inner.to_string());
+    Stored {
+        order: MirrorDocOrder {
+            primary_term: 1,
+            seq_no: 1,
+        },
+        source: json!({ kind: encoded }).to_string().into_bytes(),
+    }
+}
+
+/// The writer's body, made from documents as the stock plugin stores them
+/// (its shipped `config.yml`), is one a route node evaluates.
+#[cfg(feature = "coordinator")]
+#[test]
+fn a_body_from_the_shipped_config_is_one_a_route_node_evaluates() {
+    use crate::security_state::mirror::{Local, translate};
+    use oss_coordinator::security::Who;
+    let off = |order: u32, kind: &str| {
+        json!({"http_enabled": false, "transport_enabled": false, "order": order,
+               "http_authenticator": {"type": kind, "challenge": false, "config": {"user_header": "x-proxy-user"}},
+               "authentication_backend": {"type": "noop"}})
+    };
+    let config = json!({"config": {"dynamic": {
+        "http": {"anonymous_auth_enabled": false, "xff": {"enabled": false}},
+        "authc": {
+            "basic_internal_auth_domain": {"description": "basic", "http_enabled": true, "transport_enabled": true, "order": 4,
+                "http_authenticator": {"type": "basic", "challenge": true}, "authentication_backend": {"type": "intern"}},
+            "proxy_auth_domain": off(3, "proxy"),
+            "jwt_auth_domain": off(0, "jwt"),
+            "clientcert_auth_domain": off(2, "clientcert"),
+            "ldap": {"http_enabled": false, "transport_enabled": false, "order": 5,
+                "http_authenticator": {"type": "basic", "challenge": false},
+                "authentication_backend": {"type": "ldap", "config": {"hosts": ["localhost:8389"]}}}
+        },
+        "authz": {"roles_from_myldap": {"http_enabled": false, "transport_enabled": false,
+            "authorization_backend": {"type": "ldap", "config": {}}}}
+    }}});
+    let docs = [
+        Some(stock_doc("config", config)),
+        Some(stock_doc(
+            "internalusers",
+            json!({"ann": {"hash": "$2y$12$abc", "backend_roles": ["dev"], "reserved": false}}),
+        )),
+        Some(stock_doc(
+            "roles",
+            json!({
+                "reader": {"index_permissions": [{"index_patterns": ["logs-*"], "allowed_actions": ["read"]}]},
+                "secret": {"index_permissions": [{"index_patterns": ["*"], "allowed_actions": ["read"], "dls": "{\"term\":{\"a\":1}}"}]}
+            }),
+        )),
+        Some(stock_doc(
+            "rolesmapping",
+            json!({
+                "reader": {"backend_roles": ["dev"], "hosts": ["*"]},
+                "secret": {"users": ["bob"]}
+            }),
+        )),
+        None,
+        None,
+        None,
+        None,
+    ];
+    let read = finish(&state_with_config("n1", true), "sec-uuid", docs).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&read.body).unwrap();
+    let local = Local {
+        admin: ("admin", "$2y$12$x"),
+        admin_roles: None,
+    };
+    let config = translate(&body, &local).unwrap();
+    assert_eq!(
+        config.roles_of(Who::stored("ann")),
+        vec!["reader".to_owned()]
+    );
+    assert!(config.roles_of(Who::stored("bob")).is_empty());
+    assert!(
+        config
+            .stored()
+            .allows(oss_coordinator::security::DomainKind::Basic, Some("ann"))
+    );
+    assert!(
+        !config
+            .stored()
+            .allows(oss_coordinator::security::DomainKind::Jwt, Some("ann"))
+    );
+}

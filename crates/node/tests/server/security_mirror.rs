@@ -2,6 +2,7 @@
 //! (docs/specs/unlisted-indices/SPEC.md, AC-36 and AC-37).
 
 use crate::security_stored_config::{ADMIN, call, rig, settings};
+use crate::support;
 use oss_blob::register::ABSENT_GENERATION;
 use oss_blob::{BlobStore, SliceSource, SwapOutcome};
 use oss_format::{MirrorPointer, mirror_body_key};
@@ -26,6 +27,11 @@ fn publish(store: &dyn BlobStore, cluster: &str) {
         "internalusers": {"ann": {"hash": hash, "backend_roles": ["dev"]}},
         "roles": {"reader": {"cluster_permissions": ["cluster_monitor"]}},
         "rolesmapping": {"reader": {"users": ["ann"]}},
+        "config": {"config": {"dynamic": {"authc": {"basic": {
+            "http_enabled": true, "order": 0,
+            "http_authenticator": {"type": "basic", "challenge": true},
+            "authentication_backend": {"type": "intern"}
+        }}}}},
     })
     .to_string()
     .into_bytes();
@@ -86,9 +92,18 @@ fn a_stock_source_serves_the_mirror_refuses_edits_and_fails_closed_when_old() {
     );
     assert_eq!(put.0, 400, "{put:?}");
     assert!(put.1.contains("serverless.security.source"), "{put:?}");
-    // Past max age plus the 30 s allowance, nothing is served.
+    // Only basic credentials sign in: this node's own token domains are not the stock cluster's.
+    let bearer = support::request_as(
+        r.server.local_addr(),
+        "GET",
+        "/_plugins/_security/api/account",
+        None,
+        Some("raw:Bearer abc.def.ghi"),
+    );
+    assert_eq!(bearer.status, 401);
+    // Past max age plus the 30 s allowance, only the static administrator is known.
     r.now.fetch_add(331_000, Ordering::SeqCst);
-    assert_eq!(authinfo(&r, "ann:Ann!long9").0, 503);
+    assert_eq!(authinfo(&r, "ann:Ann!long9").0, 401);
     // The node-local static administrator stays, to fix the settings.
     assert_eq!(authinfo(&r, ADMIN).0, 200);
 }
@@ -102,12 +117,13 @@ fn another_cluster_or_no_pin_serves_nothing_and_native_serves_its_own() {
         ("serverless.stock.base", "stock/"),
         ("serverless.security.stock_cluster_uuid", "c1"),
     ]));
-    assert_eq!(authinfo(&r, "ann:Ann!long9").0, 503);
+    assert_eq!(authinfo(&r, "ann:Ann!long9").0, 401);
+    assert_eq!(authinfo(&r, ADMIN).0, 200);
     r.runtime.apply(&settings(&[
         ("serverless.security.source", "stock"),
         ("serverless.stock.base", "stock/"),
     ]));
-    assert_eq!(authinfo(&r, "ann:Ann!long9").0, 503);
+    assert_eq!(authinfo(&r, "ann:Ann!long9").0, 401);
     // Back to native: the stock cluster's users are not known here.
     r.runtime.apply(&settings(&[]));
     assert_eq!(authinfo(&r, "ann:Ann!long9").0, 401);

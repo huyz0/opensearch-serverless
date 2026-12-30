@@ -1,23 +1,32 @@
 //! A route node's read of the stock cluster's security config mirror
-//! (ADR 0218, section 10): the pointer each refresh, the body only when it
-//! names another, and a configuration built from it that fails closed on age,
-//! on another stock cluster, and on every construct this evaluator does not
-//! hold to the stock cluster's semantics.
+//! (ADR 0218, section 10): the pointer at most every [`READ_MILLIS`] while
+//! requests come, the body only when the pointer names another, and a
+//! configuration built from it that fails closed on age, on another stock
+//! cluster, and on every construct this evaluator does not hold to the stock
+//! cluster's semantics ([`translate`]).
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
-use oss_blob::{BlobStore, ByteRange};
-use oss_coordinator::security::{Config, Kind, StoredConfig};
-use oss_doc::mapping::json::parse;
+use oss_blob::{BlobError, BlobStore, ByteRange};
+use oss_coordinator::security::Config;
 use oss_format::{MIRROR_MAX_POINTER_BYTES, MirrorPointer, mirror_body_matches};
-use oss_mem::{MemoryBudget, Pool};
-use serde_json::Value;
+use oss_mem::{MemoryBudget, Pool, Reservation};
 
 use crate::security_runtime::MirrorTrust;
 
+mod translate;
+
+pub(crate) use translate::{Local, translate};
+
 /// What a node allows for clocks on top of `mirror_max_age`.
 pub(crate) const SKEW_MILLIS: u64 = 30_000;
+
+/// How long one read of the pointer, or one refusal, is used.
+pub(crate) const READ_MILLIS: u64 = 10_000;
+
+/// How many times a body's length is reserved while its configuration is held:
+/// the parsed tree and the configuration built from it.
+const HELD_FACTOR: usize = 4;
 
 /// Why the mirror serves nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,15 +41,19 @@ pub(crate) enum Refusal {
     OtherCluster(String),
     /// The last good read of the stock cluster is too old.
     Expired,
+    /// The pointer's `checked_at` is ahead of this node's clock by more than the allowance.
+    Future(u64),
     /// The body is over `mirror_max_body_bytes`.
     TooLarge(u64),
     /// The stock cluster's allowlist is enabled, which is not evaluated here.
     Allowlist,
     /// A mirrored user has the static administrator's name.
     AdminShadowed,
-    /// The stored `config` does not check here.
+    /// Something the body holds is not evaluated here as the stock cluster would.
     Unsupported(String),
-    /// The pointer or body could not be read or is not one.
+    /// The pointer or body is not one: unparsable, or not matching its hash.
+    Corrupt(String),
+    /// The store failed; the last good read serves until it expires.
     Unreadable(String),
 }
 
@@ -61,6 +74,10 @@ impl std::fmt::Display for Refusal {
                 f,
                 "the mirror's last read of the stock cluster is older than [serverless.security.mirror_max_age_seconds]"
             ),
+            Self::Future(at) => write!(
+                f,
+                "the mirror was checked at [{at}], ahead of this node's clock"
+            ),
             Self::TooLarge(len) => write!(
                 f,
                 "the mirror's body of {len} bytes is over [serverless.security.mirror_max_body_bytes]"
@@ -77,24 +94,47 @@ impl std::fmt::Display for Refusal {
                 f,
                 "the stock cluster's security config is not evaluated here: {why}"
             ),
+            Self::Corrupt(why) => write!(f, "the mirror is not one this node reads: {why}"),
             Self::Unreadable(why) => write!(f, "the mirror cannot be read: {why}"),
         }
     }
 }
 
-/// How long a read of the pointer is used before the next request reads it again.
-pub(crate) const READ_MILLIS: u64 = 10_000;
-
-/// What a node last read.
-struct Seen {
-    trust: MirrorTrust,
-    checked_at: u64,
-    /// When the pointer was last read, on the monotonic clock.
-    read_at: u64,
+/// A body read and evaluated, held while the pointer names it.
+struct Served {
     /// When the read it names expires, on the monotonic clock.
     expires: u64,
     body_key: String,
     config: Arc<Config>,
+    _reserved: Reservation,
+}
+
+/// What a node last read under one trust.
+struct Seen {
+    trust: MirrorTrust,
+    /// When the pointer was last read, on the monotonic clock.
+    read_at: u64,
+    /// The last body served, kept through a failed read until it expires.
+    served: Option<Served>,
+    /// The last refusal, with the body it refused when it was the body's.
+    refused: Option<(Refusal, Option<String>)>,
+    /// The last pointer's `checked_at` and the deadline first computed for
+    /// it: never moved later, whatever this node's wall clock does.
+    deadline: Option<(u64, u64)>,
+}
+
+impl Seen {
+    /// What a request is answered from it at `mono`.
+    fn answer(&self, mono: u64) -> Result<Arc<Config>, Refusal> {
+        match (&self.refused, &self.served) {
+            (None | Some((Refusal::Unreadable(_), _)), Some(s)) if mono < s.expires => {
+                Ok(Arc::clone(&s.config))
+            }
+            (None, Some(_)) => Err(Refusal::Expired),
+            (Some((r, _)), _) => Err(r.clone()),
+            (None, None) => Err(Refusal::NoPointer),
+        }
+    }
 }
 
 /// The mirror as one node reads it.
@@ -104,12 +144,6 @@ pub(crate) struct MirrorSource {
     seen: Mutex<Option<Seen>>,
     /// Held while the store is read: one read at a time.
     reading: Mutex<()>,
-}
-
-/// The static administrator and the roles that open the management API.
-pub(crate) struct Local<'a> {
-    pub admin: (&'a str, &'a str),
-    pub admin_roles: Option<Vec<String>>,
 }
 
 impl MirrorSource {
@@ -122,25 +156,28 @@ impl MirrorSource {
         }
     }
 
-    fn seen(&self) -> std::sync::MutexGuard<'_, Option<Seen>> {
+    fn seen(&self) -> MutexGuard<'_, Option<Seen>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What was read, while it is fresh under `trust` and not expired at `mono`.
-    fn held(&self, trust: &MirrorTrust, mono: u64, within: u64) -> Option<Arc<Config>> {
+    /// The answer from the last read under `trust` when it is younger than `within`.
+    fn held(
+        &self,
+        trust: &MirrorTrust,
+        mono: u64,
+        within: u64,
+    ) -> Option<Result<Arc<Config>, Refusal>> {
         self.seen()
             .as_ref()
             .filter(|s| {
-                s.trust == *trust
-                    && mono < s.expires
-                    && mono.checked_sub(s.read_at).is_some_and(|a| a < within)
+                s.trust == *trust && mono.checked_sub(s.read_at).is_some_and(|a| a < within)
             })
-            .map(|s| Arc::clone(&s.config))
+            .map(|s| s.answer(mono))
     }
 
     /// The configuration the mirror under `trust` holds. The pointer is read
-    /// when the last read is older than [`READ_MILLIS`]; while another
-    /// request reads, or when a read fails without refusing, the last read
+    /// when the last read, or refusal, is older than [`READ_MILLIS`]; while
+    /// another request reads, or after the store fails, the last body read
     /// serves until it expires and never after. `wall` is milliseconds since
     /// the epoch, `mono` the caller's monotonic clock.
     ///
@@ -153,97 +190,144 @@ impl MirrorSource {
         local: &Local<'_>,
         (wall, mono): (u64, u64),
     ) -> Result<Arc<Config>, Refusal> {
-        if let Some(config) = self.held(trust, mono, READ_MILLIS) {
-            return Ok(config);
+        if let Some(answer) = self.held(trust, mono, READ_MILLIS) {
+            return answer;
         }
         let _reading = match self.reading.try_lock() {
             Ok(g) => g,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                if let Some(config) = self.held(trust, mono, u64::MAX) {
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                if let Some(Ok(config)) = self.held(trust, mono, u64::MAX) {
                     return Ok(config);
                 }
                 self.reading.lock().unwrap_or_else(PoisonError::into_inner)
             }
         };
-        if let Some(config) = self.held(trust, mono, READ_MILLIS) {
-            return Ok(config);
+        if let Some(answer) = self.held(trust, mono, READ_MILLIS) {
+            return answer;
         }
-        match self.read(trust, local, (wall, mono)) {
-            Ok(config) => Ok(config),
-            Err(Refusal::Unreadable(why)) => {
-                oss_obs::warn!(
-                    "the security config mirror cannot be read",
-                    reason = why.as_str()
-                );
-                self.held(trust, mono, u64::MAX)
-                    .ok_or(Refusal::Unreadable(why))
+        let outcome = self.read(trust, local, (wall, mono));
+        let mut seen = self.seen();
+        let mut next = match seen.take() {
+            Some(s) if s.trust == *trust => s,
+            // ALLOC: the trust's two short strings, when it changed.
+            _ => Seen {
+                trust: trust.clone(),
+                read_at: mono,
+                served: None,
+                refused: None,
+                deadline: None,
+            },
+        };
+        next.read_at = mono;
+        let before = next.refused.as_ref().map(|(r, _)| r.clone());
+        match outcome {
+            Ok(served) => {
+                next.served = Some(served);
+                next.refused = None;
             }
-            Err(refused) => {
-                *self.seen() = None;
-                Err(refused)
+            Err((refusal, body)) => {
+                if !matches!(refusal, Refusal::Unreadable(_)) {
+                    next.served = None;
+                }
+                next.refused = Some((refusal, body));
             }
         }
+        let after = next.refused.as_ref().map(|(r, _)| r);
+        if after.is_some() && after != before.as_ref() {
+            let reason = after.map(ToString::to_string).unwrap_or_default();
+            oss_obs::warn!(
+                "the security config mirror is refused",
+                reason = reason.as_str()
+            );
+        }
+        let answer = next.answer(mono);
+        *seen = Some(next);
+        answer
     }
 
+    /// One read of the pointer, and of the body when it names another than
+    /// the one held or last refused.
     fn read(
         &self,
         trust: &MirrorTrust,
         local: &Local<'_>,
         (wall, mono): (u64, u64),
-    ) -> Result<Arc<Config>, Refusal> {
+    ) -> Result<Served, (Refusal, Option<String>)> {
         if trust.base.is_empty() {
-            return Err(Refusal::NoBase);
+            return Err((Refusal::NoBase, None));
         }
-        let pointer = self.pointer(&trust.base)?;
+        let pointer = self.pointer(&trust.base).map_err(|r| (r, None))?;
         if trust.cluster_uuid.is_empty() {
-            return Err(Refusal::NotPinned(pointer.cluster_uuid));
+            return Err((Refusal::NotPinned(pointer.cluster_uuid), None));
         }
         if pointer.cluster_uuid != trust.cluster_uuid {
-            return Err(Refusal::OtherCluster(pointer.cluster_uuid));
+            return Err((Refusal::OtherCluster(pointer.cluster_uuid), None));
         }
-        let known = self.seen().as_ref().filter(|s| s.trust == *trust).map(|s| {
-            (
-                s.checked_at,
-                s.expires,
-                s.body_key.clone(),
-                Arc::clone(&s.config),
-            )
-        });
-        let expires = match &known {
-            Some((checked_at, expires, ..)) if *checked_at == pointer.checked_at_millis => *expires,
-            // A checked_at ahead of this clock counts as now.
-            _ => {
-                let checked = pointer.checked_at_millis.min(wall);
-                let deadline = checked
-                    .saturating_add(trust.max_age_millis)
-                    .saturating_add(SKEW_MILLIS);
-                mono.saturating_add(deadline.saturating_sub(wall))
+        if pointer.checked_at_millis > wall.saturating_add(SKEW_MILLIS) {
+            return Err((Refusal::Future(pointer.checked_at_millis), None));
+        }
+        // From checked_at itself, so a pointer nobody moves is never re-armed.
+        let deadline = pointer
+            .checked_at_millis
+            .saturating_add(trust.max_age_millis)
+            .saturating_add(SKEW_MILLIS);
+        let left = deadline.saturating_sub(wall);
+        let mut expires = mono.saturating_add(left);
+        let mut seen = self.seen();
+        if seen.as_ref().is_none_or(|s| s.trust != *trust) {
+            // ALLOC: the trust's two short strings, when it changed.
+            *seen = Some(Seen {
+                trust: trust.clone(),
+                read_at: mono,
+                served: None,
+                refused: None,
+                deadline: None,
+            });
+        }
+        let known = seen.as_mut().filter(|s| s.trust == *trust);
+        if let Some(s) = known {
+            match s.deadline {
+                Some((at, first)) if at == pointer.checked_at_millis => {
+                    expires = expires.min(first)
+                }
+                _ => s.deadline = Some((pointer.checked_at_millis, expires)),
             }
-        };
-        if mono >= expires {
-            *self.seen() = None;
-            return Err(Refusal::Expired);
         }
-        let config = match known {
-            Some((_, _, key, config)) if key == pointer.body => config,
-            _ => Arc::new(self.body(trust, &pointer, local)?),
-        };
-        *self.seen() = Some(Seen {
-            // ALLOC: the trust's two short strings, a changed pointer.
-            trust: trust.clone(),
-            checked_at: pointer.checked_at_millis,
-            read_at: mono,
+        if mono >= expires {
+            return Err((Refusal::Expired, None));
+        }
+        let known = seen.as_mut().filter(|s| s.trust == *trust);
+        if let Some(s) = known {
+            if let Some((refused, Some(key))) = &s.refused
+                && *key == pointer.body
+                && !matches!(refused, Refusal::Unreadable(_))
+            {
+                return Err((refused.clone(), Some(pointer.body)));
+            }
+            if let Some(held) = s.served.take_if(|h| h.body_key == pointer.body) {
+                return Ok(Served {
+                    expires,
+                    ..held
+                });
+            }
+        }
+        drop(seen);
+        let (config, reserved) = self
+            .body(trust, &pointer, local)
+            .map_err(|r| (r, Some(pointer.body.clone())))?;
+        Ok(Served {
             expires,
             body_key: pointer.body,
-            config: Arc::clone(&config),
-        });
-        Ok(config)
+            config: Arc::new(config),
+            _reserved: reserved,
+        })
     }
 
     fn pointer(&self, base: &str) -> Result<MirrorPointer, Refusal> {
-        // ALLOC: one pointer and the register's framing, a refresh.
+        // ALLOC: one pointer and the register's framing, a read every READ_MILLIS at most.
         let mut buf = vec![0u8; MIRROR_MAX_POINTER_BYTES + 64];
+        // ALLOC: one key, as above.
         let key = format!("{base}security-mirror/pointer");
         let read = self
             .store
@@ -252,9 +336,7 @@ impl MirrorSource {
             .ok_or(Refusal::NoPointer)?;
         buf.get(..read.len)
             .and_then(MirrorPointer::parse)
-            .ok_or_else(|| {
-                Refusal::Unreadable("the pointer is not one this build reads".to_owned())
-            })
+            .ok_or_else(|| Refusal::Corrupt(format!("{key} is not a pointer this build reads")))
     }
 
     fn body(
@@ -262,119 +344,43 @@ impl MirrorSource {
         trust: &MirrorTrust,
         pointer: &MirrorPointer,
         local: &Local<'_>,
-    ) -> Result<Config, Refusal> {
-        if pointer.body_len > u64::try_from(trust.max_body).unwrap_or(u64::MAX) {
+    ) -> Result<(Config, Reservation), Refusal> {
+        let len = usize::try_from(pointer.body_len).unwrap_or(usize::MAX);
+        if len > trust.max_body {
             return Err(Refusal::TooLarge(pointer.body_len));
         }
+        // ALLOC: one key, a changed body.
         let key = format!("{}security-mirror/body/{}", trust.base, pointer.body);
-        let _reserved = self
+        let reserved = self
             .budget
-            .try_reserve(Pool::RequestBodies, trust.max_body)
+            .try_reserve(Pool::RequestBodies, len.saturating_mul(HELD_FACTOR))
             .map_err(|e| Refusal::Unreadable(format!("security mirror memory: {e}")))?;
-        // ALLOC: the body, at most mirror_max_body_bytes, reserved above.
-        let mut body = Vec::with_capacity(usize::try_from(pointer.body_len).unwrap_or(0));
-        let limit = trust.max_body;
+        // ALLOC: the body, its length from the pointer, reserved above.
+        let mut body = Vec::with_capacity(len);
         let mut sink = |chunk: &[u8]| {
-            if body.len().saturating_add(chunk.len()) > limit {
-                return Err(oss_blob::BlobError::InvalidArgument(
-                    "the mirror body is over its cap",
+            if body.len().saturating_add(chunk.len()) > len {
+                return Err(BlobError::InvalidArgument(
+                    "the mirror body is longer than its pointer says",
                 ));
             }
             body.extend_from_slice(chunk);
             Ok(())
         };
-        let mut buf = [0u8; 64 << 10];
+        // ALLOC: one read buffer, a changed body.
+        let mut buf = vec![0u8; 64 << 10];
         self.store
             .get(&key, ByteRange::Full, &mut buf, &mut sink)
-            .map_err(|e| Refusal::Unreadable(format!("{key}: {e}")))?;
+            .map_err(|e| match e {
+                BlobError::InvalidArgument(why) => Refusal::Corrupt(format!("{key}: {why}")),
+                other => Refusal::Unreadable(format!("{key}: {other}")),
+            })?;
         if !mirror_body_matches(&pointer.body, &body) {
-            return Err(Refusal::Unreadable(format!(
-                "{key} does not match its hash"
-            )));
+            return Err(Refusal::Corrupt(format!("{key} does not match its hash")));
         }
-        let body: Value =
-            serde_json::from_slice(&body).map_err(|e| Refusal::Unreadable(e.to_string()))?;
-        translate(&body, local)
+        let body: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|e| Refusal::Corrupt(e.to_string()))?;
+        Ok((translate(&body, local)?, reserved))
     }
-}
-
-/// The configuration a mirror body holds, failing closed: a role with
-/// document- or field-level security or masking takes every role from its
-/// holders; `hosts` in a mapping grants nothing (it is not read); anonymous
-/// access and `do_not_fail_on_forbidden` are off; an enabled allowlist and a
-/// user named as the static administrator refuse it all.
-pub(crate) fn translate(body: &Value, local: &Local<'_>) -> Result<Config, Refusal> {
-    let admin = local.admin;
-    let allowlist_on = body
-        .pointer("/allowlist/config/enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if allowlist_on {
-        return Err(Refusal::Allowlist);
-    }
-    let mut config = Config::new().with_admin(admin.0, admin.1);
-    // ALLOC: one name a filtering role, bounded by the body.
-    let mut refused = BTreeSet::new();
-    for (field, kind) in [
-        ("internalusers", Kind::InternalUsers),
-        ("roles", Kind::Roles),
-        ("rolesmapping", Kind::RolesMapping),
-        ("actiongroups", Kind::ActionGroups),
-        ("tenants", Kind::Tenants),
-    ] {
-        let Some(Value::Object(entries)) = body.get(field) else {
-            continue;
-        };
-        for (name, entry) in entries {
-            if kind == Kind::InternalUsers && name == admin.0 {
-                return Err(Refusal::AdminShadowed);
-            }
-            if kind == Kind::Roles && filters(entry) {
-                // ALLOC: as above.
-                refused.insert(name.clone());
-                continue;
-            }
-            // ALLOC: one entry's text, bounded by the body.
-            let text = entry.to_string();
-            if let Ok(json) = parse(text.as_bytes()) {
-                config.add(kind, name, &json);
-            }
-        }
-    }
-    if let Some(stored) = body.pointer("/config/config") {
-        let mut stored = stored.clone();
-        if let Some(dynamic) = stored.get_mut("dynamic").and_then(Value::as_object_mut) {
-            dynamic.insert("do_not_fail_on_forbidden".to_owned(), Value::Bool(false));
-            if let Some(http) = dynamic.get_mut("http").and_then(Value::as_object_mut) {
-                http.insert("anonymous_auth_enabled".to_owned(), Value::Bool(false));
-            }
-        }
-        // ALLOC: the config entry's text, bounded by the body.
-        let text = serde_json::json!({ "config": stored }).to_string();
-        let stored = StoredConfig::from_body(text.as_bytes())
-            .map_err(|answer| Refusal::Unsupported(answer.body))?;
-        config = config.with_stored(stored);
-    }
-    Ok(config
-        .with_refused_roles(refused)
-        .with_admin_roles(local.admin_roles.clone()))
-}
-
-/// Whether any of a role's index permissions filters documents or fields.
-fn filters(role: &Value) -> bool {
-    role.get("index_permissions")
-        .and_then(Value::as_array)
-        .is_some_and(|ps| {
-            ps.iter().any(|p| {
-                let set = |k: &str| match p.get(k) {
-                    None | Some(Value::Null) => false,
-                    Some(Value::String(s)) => !s.is_empty(),
-                    Some(Value::Array(a)) => !a.is_empty(),
-                    Some(_) => true,
-                };
-                set("dls") || set("fls") || set("masked_fields")
-            })
-        })
 }
 
 #[cfg(test)]

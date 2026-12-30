@@ -14,7 +14,7 @@ use oss_meta::{DocSet, DocSetCache, MetaError};
 
 use crate::security_directory::{Moving, MovingCtx};
 
-mod mirror;
+pub(crate) mod mirror;
 
 /// A snapshot older than this many intervals is not used.
 pub const STALE_INTERVALS: u64 = 3;
@@ -88,6 +88,8 @@ pub struct SecurityState {
     deployment: Option<Arc<str>>,
     /// The stock cluster's mirror, read when `serverless.security.source` is `stock`.
     mirror: mirror::MirrorSource,
+    /// What serves while the mirror is refused: the static administrator alone.
+    admin_only: Arc<Config>,
     _reserved: Reservation,
 }
 
@@ -143,6 +145,7 @@ impl SecurityState {
         let sets = [a, b, c].map(|s| s.map_err(|e| e.to_string()));
         let [a, b, c] = sets;
         let moving = |kind: Kind| Moving::new(store, base, doc_kind(kind));
+        let admin_only = Arc::new(Config::new().with_admin(&admin.0, &admin.1));
         Ok(Self {
             sets: [a?, b?, c?],
             users: moving(Kind::InternalUsers)?,
@@ -167,6 +170,7 @@ impl SecurityState {
             tenancy: crate::security_tenant::Tenancy::default(),
             deployment: None,
             mirror: mirror::MirrorSource::new(Arc::clone(store), budget.clone()),
+            admin_only,
             _reserved: reserved,
         })
     }
@@ -296,7 +300,7 @@ impl SecurityState {
         if let Some(runtime) = &self.runtime {
             let held = runtime.current();
             if let Some(trust) = &held.mirror {
-                return self.mirror_config(trust, held.roles_enabled.clone(), now);
+                return self.mirror_config(&held, trust, now);
             }
         }
         let generation = self.generation.load(Ordering::SeqCst);
@@ -368,12 +372,13 @@ impl SecurityState {
             .is_some_and(|r| r.current().mirror.is_some())
     }
 
-    /// The configuration from the stock cluster's mirror; any refusal is
-    /// [`Unavailable`].
+    /// The configuration from the stock cluster's mirror. While it is refused
+    /// (the source logs each new refusal) only the static administrator is
+    /// known, so the settings that name the mirror can still be fixed.
     fn mirror_config(
         &self,
+        held: &crate::security_runtime::Held,
         trust: &crate::security_runtime::MirrorTrust,
-        admin_roles: Option<Vec<String>>,
         now: u64,
     ) -> Result<Arc<Config>, Unavailable> {
         let wall = std::time::SystemTime::now()
@@ -381,17 +386,12 @@ impl SecurityState {
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let local = mirror::Local {
             admin: (&self.admin.0, &self.admin.1),
-            admin_roles,
+            admin_roles: held.roles_enabled.as_deref(),
         };
-        self.mirror
+        Ok(self
+            .mirror
             .config(trust, &local, (wall, now))
-            .map_err(|refused| {
-                oss_obs::warn!(
-                    "the security configuration is refused",
-                    reason = refused.to_string().as_str()
-                );
-                Unavailable
-            })
+            .unwrap_or_else(|_| Arc::clone(&self.admin_only)))
     }
 
     fn ctx(&self) -> MovingCtx<'_> {

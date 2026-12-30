@@ -1,7 +1,7 @@
 //! Reading the security config mirror over the S3 emulator; compiled only under `#[cfg(test)]`.
 
 use oss_blob::register::ABSENT_GENERATION;
-use oss_blob::{Emulator, S3Op, SliceSource};
+use oss_blob::{BlobStore, Emulator, S3Op, SliceSource};
 use oss_coordinator::security::Who;
 use oss_format::mirror_body_key;
 use serde_json::json;
@@ -37,7 +37,13 @@ fn body() -> serde_json::Value {
             "reader": {"users": ["ann", "bob"]},
             "masked": {"users": ["bob"]}
         },
-        "config": {"config": {"dynamic": {"http": {"anonymous_auth_enabled": true}, "do_not_fail_on_forbidden": true}}}
+        "config": {"config": {"dynamic": {
+            "http": {"anonymous_auth_enabled": true},
+            "do_not_fail_on_forbidden": true,
+            "authc": {"basic": {"http_enabled": true, "order": 0,
+                "http_authenticator": {"type": "basic", "challenge": true},
+                "authentication_backend": {"type": "intern"}}}
+        }}}
     })
 }
 
@@ -128,22 +134,24 @@ fn an_old_read_another_cluster_or_no_pin_refuses() {
         Refusal::Expired
     );
     let g = publish(&store, &body(), "c1", wall, g);
-    let config = source.config(&trust(), &local(), (wall, 0));
-    assert!(config.is_ok());
+    // The refusal is kept a read interval, then the new pointer serves.
+    const R: u64 = READ_MILLIS;
+    assert!(source.config(&trust(), &local(), (wall, R - 1)).is_err());
+    assert!(source.config(&trust(), &local(), (wall, R)).is_ok());
     // Served within the read interval; past max age plus skew, refused
     // even though the store still names it.
-    assert!(source.config(&trust(), &local(), (wall, 1000)).is_ok());
+    assert!(source.config(&trust(), &local(), (wall, R + 1000)).is_ok());
     let past = 5 * MINUTE + SKEW_MILLIS;
     assert_eq!(
         source
-            .config(&trust(), &local(), (wall + past, past))
+            .config(&trust(), &local(), (wall + past, R + past))
             .unwrap_err(),
         Refusal::Expired
     );
     publish(&store, &body(), "c2", wall + past, g);
     assert_eq!(
         source
-            .config(&trust(), &local(), (wall + past, past))
+            .config(&trust(), &local(), (wall + past, 2 * R + past))
             .unwrap_err(),
         Refusal::OtherCluster("c2".to_owned())
     );
@@ -160,19 +168,77 @@ fn an_old_read_another_cluster_or_no_pin_refuses() {
 }
 
 #[test]
-fn a_checked_at_ahead_of_this_clock_counts_as_now() {
+fn a_checked_at_ahead_of_this_clock_is_refused_and_an_expired_one_never_comes_back() {
     // AC-36
     let (store, source) = source();
     let wall = 100 * MINUTE;
-    publish(&store, &body(), "c1", wall + 60 * MINUTE, ABSENT_GENERATION);
-    assert!(source.config(&trust(), &local(), (wall, 0)).is_ok());
-    let past = 5 * MINUTE + SKEW_MILLIS;
+    let g = publish(&store, &body(), "c1", wall + 60 * MINUTE, ABSENT_GENERATION);
     assert_eq!(
-        source
-            .config(&trust(), &local(), (wall + past, past))
-            .unwrap_err(),
-        Refusal::Expired
+        source.config(&trust(), &local(), (wall, 0)).unwrap_err(),
+        Refusal::Future(wall + 60 * MINUTE)
     );
+    // Within the allowance it serves, but only to checked_at + max age + skew.
+    publish(&store, &body(), "c1", wall + 20_000, g);
+    let mono = READ_MILLIS;
+    assert!(source.config(&trust(), &local(), (wall, mono)).is_ok());
+    let end = 20_000 + 5 * MINUTE + SKEW_MILLIS;
+    for step in 0..4 {
+        let at = end + step * READ_MILLIS;
+        assert_eq!(
+            source
+                .config(&trust(), &local(), (wall + at, mono + at))
+                .unwrap_err(),
+            Refusal::Expired,
+            "{step}"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_is_kept_for_the_read_interval() {
+    // AC-36
+    let (store, source) = source();
+    let wall = 100 * MINUTE;
+    let mut allow = body();
+    allow["allowlist"] = json!({"config": {"enabled": "true"}});
+    publish(&store, &allow, "c1", wall, ABSENT_GENERATION);
+    let gets = || store.meter().count(S3Op::Get) + store.meter().count(S3Op::GetRange);
+    let before = gets();
+    for i in 0..50 {
+        assert_eq!(
+            source
+                .config(&trust(), &local(), (wall + i, i))
+                .unwrap_err(),
+            Refusal::Allowlist
+        );
+    }
+    let first = gets() - before;
+    assert!(first <= 2, "{first}");
+    // The next read finds the same body refused: the pointer only.
+    assert!(
+        source
+            .config(&trust(), &local(), (wall + READ_MILLIS, READ_MILLIS))
+            .is_err()
+    );
+    assert_eq!(gets() - before - first, 1);
+}
+
+#[test]
+fn single_role_span_and_no_config_are_refused() {
+    // AC-37
+    let local = local();
+    let mut single = body();
+    single["config"]["config"]["dynamic"]["multi_rolespan_enabled"] = json!(false);
+    assert!(matches!(
+        translate(&single, &local),
+        Err(Refusal::Unsupported(_))
+    ));
+    let mut none = body();
+    none.as_object_mut().unwrap().remove("config");
+    assert!(matches!(
+        translate(&none, &local),
+        Err(Refusal::Unsupported(_))
+    ));
 }
 
 #[test]
@@ -186,7 +252,7 @@ fn an_unreadable_store_serves_the_last_read_until_it_expires() {
     // The read itself fails; the last read serves.
     assert!(matches!(
         source.read(&trust(), &local(), (wall + MINUTE, MINUTE)),
-        Err(Refusal::Unreadable(_))
+        Err((Refusal::Unreadable(_), _))
     ));
     assert!(
         source
@@ -229,7 +295,7 @@ fn a_body_over_the_cap_an_allowlist_or_the_admin_name_refuses() {
     publish(&store, &admin, "c1", wall + 2, g);
     assert_eq!(
         source
-            .config(&trust(), &local(), (wall + 2, 0))
+            .config(&trust(), &local(), (wall + 2, READ_MILLIS))
             .unwrap_err(),
         Refusal::AdminShadowed
     );

@@ -198,7 +198,9 @@ impl SecurityService {
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
         let mut marker = vec![0u8; self.buffer_bytes];
-        let gone = set.delete(&doc_name(&id), &mut marker);
+        let gone = self
+            .not_mirrored()
+            .and_then(|()| set.delete(&doc_name(&id), &mut marker));
         self.changed();
         if gone.map_err(|e| failure(&e))? {
             Ok(Answer {
