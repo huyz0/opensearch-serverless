@@ -1,7 +1,7 @@
 //! The rules a write of the cluster settings must keep, judged against the
 //! value it replaces.
 
-use super::{Origins, SLOTS, SlotMap, check_cluster_id};
+use super::{Origins, SLOTS, SLOTS_KEY, SlotMap, check_cluster_id, check_separator, parse_epoch};
 
 /// The three settings as a register holds them; `None` is unset.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -17,9 +17,10 @@ pub struct ClusterValues<'a> {
 /// Whether `after` may replace `before` in one register: `self` is set
 /// once; a map is never removed, its separator never changes, and a changed
 /// map raises the epoch and gives each slot only to its old owner or its
-/// old target; the map names only clusters with an origin, and is set only
+/// old target, and a moving slot changes its target only by ending the move; the map names only clusters with an origin, and is set only
 /// beside a `self` that has one. A first map may give any slot to any
-/// cluster it names.
+/// cluster it names, and so may a map replacing a held one that no longer
+/// reads, keeping what still reads of its epoch and separator.
 ///
 /// # Errors
 ///
@@ -42,7 +43,8 @@ pub fn judge(before: ClusterValues<'_>, after: ClusterValues<'_>) -> Result<(), 
         }
         return Ok(());
     };
-    let map = SlotMap::parse(text)?;
+    // ALLOC: error path; the refusal's words.
+    let map = SlotMap::parse(text).map_err(|e| format!("[{SLOTS_KEY}]: {e}"))?;
     let has_origin = |id: &str| origins.as_ref().and_then(|o| o.get(id)).is_some();
     match after.this {
         Some(this) if has_origin(this) => {}
@@ -59,37 +61,30 @@ pub fn judge(before: ClusterValues<'_>, after: ClusterValues<'_>) -> Result<(), 
     if let Some(id) = map.clusters().find(|id| !has_origin(id)) {
         // ALLOC: error path; the refusal's words.
         return Err(format!(
-            "the slot map names cluster [{id}], which [{}] gives no origin",
+            "[{SLOTS_KEY}]: the slot map names cluster [{id}], which [{}] gives no origin",
             super::ORIGINS_KEY
         ));
     }
-    // A value already held that no longer reads judges as no map at all.
-    let old = before
-        .slots
-        .filter(|old| *old != text)
-        .and_then(|old| SlotMap::parse(old).ok());
-    if let Some(old) = old {
-        moves_kept(&old, &map)?;
+    let Some(old_text) = before.slots.filter(|old| *old != text) else {
+        return Ok(());
+    };
+    match SlotMap::parse(old_text) {
+        Ok(old) => moves_kept(&old, &map),
+        // A held value that no longer reads may be replaced, so a broken
+        // register can be mended: still raising its epoch and keeping its
+        // separator where those still read.
+        Err(_) => {
+            let mut fields = old_text.split(';');
+            let epoch = fields.next().and_then(|e| parse_epoch(e).ok());
+            let separator = fields.next().filter(|s| check_separator(s).is_ok());
+            ordered(epoch, separator, &map)
+        }
     }
-    Ok(())
 }
 
 /// The rules a changed map keeps against `old`.
 fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
-    if new.epoch() <= old.epoch() {
-        // ALLOC: error path; the refusal's words.
-        return Err(format!(
-            "a changed slot map must raise its epoch past {}",
-            old.epoch()
-        ));
-    }
-    if new.separator() != old.separator() {
-        // ALLOC: error path; the refusal's words.
-        return Err(format!(
-            "the slot map's separator is [{}] and never changes",
-            old.separator()
-        ));
-    }
+    ordered(Some(old.epoch()), Some(old.separator()), new)?;
     for slot in 0..SLOTS {
         let (Some(was), Some(now)) = (old.place(slot), new.place(slot)) else {
             continue;
@@ -97,10 +92,41 @@ fn moves_kept(old: &SlotMap, new: &SlotMap) -> Result<(), String> {
         if now.owner != was.owner && Some(now.owner) != was.target {
             // ALLOC: error path; the refusal's words.
             return Err(format!(
-                "slot {slot} goes from [{}] to [{}] without moving there first",
+                "[{SLOTS_KEY}]: slot {slot} goes from [{}] to [{}] without moving there first",
                 was.owner, now.owner
             ));
         }
+        if now.owner == was.owner
+            && let (Some(was_to), Some(now_to)) = (was.target, now.target)
+            && was_to != now_to
+        {
+            // ALLOC: error path; the refusal's words.
+            return Err(format!(
+                "[{SLOTS_KEY}]: slot {slot} moves to [{was_to}]: a move ends at its target or back at [{}] before another starts",
+                was.owner
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The epoch rises past `epoch` and the separator stays `separator`.
+fn ordered(epoch: Option<u64>, separator: Option<&str>, new: &SlotMap) -> Result<(), String> {
+    if let Some(epoch) = epoch
+        && new.epoch() <= epoch
+    {
+        // ALLOC: error path; the refusal's words.
+        return Err(format!(
+            "[{SLOTS_KEY}]: a changed slot map must raise its epoch past {epoch}"
+        ));
+    }
+    if let Some(separator) = separator
+        && new.separator() != separator
+    {
+        // ALLOC: error path; the refusal's words.
+        return Err(format!(
+            "[{SLOTS_KEY}]: the slot map's separator is [{separator}] and never changes"
+        ));
     }
     Ok(())
 }

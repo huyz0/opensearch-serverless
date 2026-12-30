@@ -8,7 +8,7 @@
 
 Decided by two reviews and a tie-break on the third question (`/mnt/project-files/stock-mode/unlisted-gaps-options.md` and `unlisted-slot-map-options.md`, "Decision"):
 
-- **Tenant key.** A name's tenant key is its prefix before the cluster's separator. A name without the separator has the whole name as its key. A data stream's backing index `.ds-<stream>-<date>-<generation>` takes its stream's key.
+- **Tenant key.** A name's tenant key is its prefix before the cluster's separator. A name without the separator has the whole name as its key. A data stream's backing index `.ds-<stream>-<generation>` takes its stream's key.
 - **Slot.** The key is hashed into one of 16,384 slots, a format constant.
 - **Slot map.** Persisted cluster settings in every cluster, written alike by an operator or a tool:
   - an epoch;
@@ -45,12 +45,16 @@ Not changed: with `serverless.clusters.slots` unset (the default), nothing reads
 - AC-3: An update that writes these settings is judged against the register's value in the same attempt that swaps it, and refused 400 with nothing written when any of these holds:
   - `self` changes once set;
   - the slots' epoch does not rise while the value changes, the separator changes once a map exists, or the map is removed once set;
+  - a moving slot changes its target without first ending the move at its target or back at its owner;
   - a slot's new owner is neither its old owner nor its old target;
   - the map names a cluster that `origins` lacks, or is set while `self` is unset or missing from `origins`.
-  - A first map may give any slot to any cluster it names.
-- AC-4: A name's tenant key is the part before the first occurrence of the separator when that part is not empty, otherwise the whole name. A name starting `.ds-` is first cut to its stream: without the prefix and its last two `-` parts.
+  - A first map may give any slot to any cluster it names. So may a map replacing a held value that no longer reads, so a broken register can be mended, though it still raises the epoch and keeps the separator where those still read.
+  - The epoch is at most 2^53.
+  - Every refusal names `serverless.clusters.slots` or the setting it concerns.
+  - The three settings are admin-only under security, and a snapshot restore never writes them: a snapshot's map and id are another time's or another cluster's.
+- AC-4: A name's tenant key is the part before the first occurrence of the separator when that part is not empty, otherwise the whole name. A name starting `.ds-` is first cut to its stream: without the prefix and its last `-` part (OpenSearch's `.ds-<stream>-<generation>`), so a stream and its backing indices share a key.
 - AC-5: A key's slot is FNV-1a 64 of its UTF-8 bytes modulo 16,384. The test pins five keys' slots, so a change to the function fails it. The owner and target of any slot are found in the map without allocating.
-- AC-6: The settings are dynamic and registered, so `GET _cluster/settings?include_defaults=true` shows them. No new environment variable is read.
+- AC-6: The settings are dynamic and registered on every node that serves the cluster settings update route, so `GET _cluster/settings?include_defaults=true` shows them. No new environment variable is read.
 
 ## Test plan
 
@@ -71,4 +75,6 @@ None. The map does nothing until slice 2 routes by it, and it does nothing while
 
 - A tenant is the smallest unit that can move. At about 10M tenants, a slot holds about 610 tenants, and one hot tenant cannot be split.
 - Clusters whose maps differ briefly during a rollout disagree. The epoch, and slice 2's 409 moved, resolve this. A tool writes the new owner first, then the old owner, then the rest.
+- A cluster whose map fell behind cannot jump to the others' epoch in one write when a slot moved through it: the judge compares only with the cluster's own last map. The tool writes every intermediate map to every cluster, in order.
+- System and dot-prefixed indices (`.kibana`, `.plugins-*`, `.opendistro-*`) get a slot like any other name. Slice 2 must decide whether they stay local.
 - The Java serverless shell reads the same register. It ignores `serverless.*` keys as it does `serverless.stock.*` today, which is to be confirmed when the shell runs beside it.

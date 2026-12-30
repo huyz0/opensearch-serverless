@@ -25,13 +25,8 @@ fn placing_a_name_allocates_nothing() {
     let mut owners = 0;
     for _ in 0..8 {
         let before = ALLOC.total_allocated();
-        for name in [
-            "acme_logs",
-            ".ds-globex_m-2026.12.30-000002",
-            "initech",
-            "x",
-        ] {
-            owners += map.place_name(name).map_or(0, |p| p.owner.len());
+        for name in ["acme_logs", ".ds-globex_m-000002", "initech", "x"] {
+            owners += map.place_name(name).owner.len();
         }
         least = least.min(ALLOC.total_allocated() - before);
     }

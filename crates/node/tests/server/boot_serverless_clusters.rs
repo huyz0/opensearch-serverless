@@ -52,6 +52,10 @@ fn a_map_is_written_and_a_change_that_breaks_its_rules_is_refused() {
         "{shown}"
     );
     assert_eq!(shown["defaults"]["serverless.clusters.self"], "", "{shown}");
+    assert_eq!(
+        shown["defaults"]["serverless.clusters.origins"], "",
+        "{shown}"
+    );
 
     // Checked alone: a map that misses slots.
     let (status, text) = put(&node, r#""serverless.clusters.slots":"1;_;0-99=a""#);

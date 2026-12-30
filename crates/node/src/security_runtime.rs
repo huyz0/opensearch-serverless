@@ -61,11 +61,17 @@ pub const MAX_KERBEROS_SKEW_SECS: i64 = 3600;
 /// The most acceptor principals held.
 pub const MAX_KERBEROS_PRINCIPALS: usize = 16;
 
+/// The prefix of the settings that say which of several serverless clusters
+/// holds a tenant (spec `docs/specs/serverless-clusters`): only the security
+/// administrator moves tenants between clusters.
+pub(crate) const CLUSTERS_PREFIX: &str = "serverless.clusters.";
+
 /// Whether `key` is a setting only the security administrator writes and a snapshot restore
 /// never sets: the SAML domain's (ADR 0146), the Kerberos acceptor's (ADR 0192) and the authentication
 /// domains' and audit log's node settings (ADR 0191), the stock repository roots, which
-/// bound what a restore may read and an export may write, and the settings naming the stock
-/// cluster a route node asks as itself and whose security it enforces.
+/// bound what a restore may read and an export may write, the settings naming the stock
+/// cluster a route node asks as itself and whose security it enforces, and which serverless
+/// cluster holds each tenant.
 #[must_use]
 pub fn admin_only_setting(key: &str) -> bool {
     key.starts_with(SAML_PREFIX)
@@ -74,6 +80,7 @@ pub fn admin_only_setting(key: &str) -> bool {
         || key == KERBEROS_SKEW
         || crate::security_setting::knobs::is_knob(key)
         || SERVED_BESIDE.contains(&key)
+        || key.starts_with(CLUSTERS_PREFIX)
 }
 
 /// The settings that decide which stock cluster a route node sends to and

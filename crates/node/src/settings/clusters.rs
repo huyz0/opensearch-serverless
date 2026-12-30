@@ -13,16 +13,16 @@ use oss_types::settings::{Scope, Setting, Source, StrSetting};
 
 /// `serverless.clusters.slots`: which cluster owns each slot.
 pub(crate) const SLOTS: StrSetting = StrSetting::new(
-    SLOTS_KEY,
+    "serverless.clusters.slots",
     "",
     Scope::Node,
-    "The slot map of several serverless clusters behind one endpoint: <epoch>;<separator>;<lo>-<hi>=<owner>[><target>];... covering slots 0 to 16383. A change must raise the epoch, keep the separator, and give each slot only to its owner or its target; once set it is never removed. Empty, the default: one cluster.",
+    "The slot map of several serverless clusters behind one endpoint: <epoch>;<separator>;<lo>-<hi>=<owner>[><target>];... covering slots 0 to 16383. A change must raise the epoch, keep the separator, and give each slot only to its owner or its target, so a cluster that fell behind is given every map between, in order; once set it is never removed. Only the security administrator writes it. Empty, the default: one cluster.",
 )
 .dynamic();
 
 /// `serverless.clusters.origins`: where each cluster's route nodes answer.
 pub(crate) const ORIGINS: StrSetting = StrSetting::new(
-    ORIGINS_KEY,
+    "serverless.clusters.origins",
     "",
     Scope::Node,
     "The origin of each serverless cluster behind one endpoint: <cluster id>=<http(s)://host:port>, separated by commas, at most 64. Every cluster the slot map names needs one.",
@@ -31,7 +31,7 @@ pub(crate) const ORIGINS: StrSetting = StrSetting::new(
 
 /// `serverless.clusters.self`: this cluster's id, set once.
 pub(crate) const SELF: StrSetting = StrSetting::new(
-    SELF_KEY,
+    "serverless.clusters.self",
     "",
     Scope::Node,
     "This serverless cluster's id among several behind one endpoint: 1 to 32 of a-z, 0-9 and -. Set once.",
@@ -89,5 +89,14 @@ mod tests {
         assert_eq!(refusal(SLOTS_KEY, None), None);
         assert_eq!(refusal("other", Some("x")), None);
         assert!(names(SLOTS_KEY) && !names("serverless.clusters.other"));
+        // Only the security administrator moves tenants between clusters.
+        assert!(crate::security_runtime::admin_only_setting(SLOTS_KEY));
+        assert!(crate::security_runtime::admin_only_setting(SELF_KEY));
+        assert!(crate::security_runtime::admin_only_setting(ORIGINS_KEY));
+        // The registry names the keys the formats read.
+        assert_eq!(
+            [SLOTS.key(), ORIGINS.key(), SELF.key()],
+            [SLOTS_KEY, ORIGINS_KEY, SELF_KEY]
+        );
     }
 }

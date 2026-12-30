@@ -29,10 +29,23 @@ fn tenant_keys() {
     assert_eq!(tenant_key("acme", "_"), "acme");
     assert_eq!(tenant_key("_logs", "_"), "_logs");
     assert_eq!(tenant_key("acme_logs", ""), "acme_logs");
-    assert_eq!(tenant_key(".ds-acme_logs-2026.12.30-000001", "_"), "acme");
-    assert_eq!(tenant_key(".ds-acme-app-2026.12.30-000001", ""), "acme-app");
+    assert_eq!(tenant_key(".ds-acme_logs-000001", "_"), "acme");
+    assert_eq!(tenant_key(".ds-logs-1-000001", ""), "logs-1");
     assert_eq!(tenant_key(".ds-x", "_"), ".ds-x");
-    assert_eq!(tenant_key(".ds--a-b", ""), ".ds--a-b");
+    assert_eq!(tenant_key(".ds--000001", ""), ".ds--000001");
+    // A stream and its backing indices share a key, whatever the separator.
+    for stream in ["logs", "acme-web", "acme_logs", "a.b~c", "logs-1"] {
+        for sep in ["", "_", "-", "__", "."] {
+            for generation in ["000001", "000042", "1234567"] {
+                let backing = format!(".ds-{stream}-{generation}");
+                assert_eq!(
+                    tenant_key(&backing, sep),
+                    tenant_key(stream, sep),
+                    "{backing} {sep}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -62,8 +75,9 @@ fn a_map_places_every_slot() {
     assert_eq!(at(16_383).owner, "c");
     assert_eq!(map.place(16_384), None);
     // acme -> 7695, in b's moving range.
-    assert_eq!(map.place_name("acme_logs").unwrap().owner, "b");
-    assert_eq!(map.place_name("globex_x").unwrap().owner, "c");
+    assert_eq!(map.place_name("acme_logs").owner, "b");
+    assert_eq!(map.place_name(".ds-acme_logs-000003").owner, "b");
+    assert_eq!(map.place_name("globex_x").owner, "c");
 }
 
 #[test]
@@ -89,6 +103,8 @@ fn bad_maps_are_refused() {
         "1;;0-16383=a>",
         "1;;0=a",
         "1;;0-16383=a;",
+        "9007199254740993;;0-16383=a",
+        "18446744073709551615;;0-16383=a",
     ] {
         assert!(SlotMap::parse(bad).is_err(), "{bad} was read");
     }
@@ -118,6 +134,7 @@ fn ranges_and_clusters_are_bounded() {
 #[test]
 fn origins() {
     let o = Origins::parse(ORIGINS).unwrap();
+    assert_eq!(o.get("c"), Some("http://[::1]:9200"));
     assert_eq!(o.get("b"), Some("http://10.0.0.2:9200"));
     assert_eq!(o.get("d"), None);
     for bad in [
@@ -132,6 +149,10 @@ fn origins() {
         "a=http://:92",
         "A=http://h:92",
         "a=http://h:92,a=http://g:92",
+        "a=http://h:92:93",
+        "a=http://::1:9200",
+        "a=http://[]:9200",
+        "a=http://[x]:9200",
     ] {
         assert!(Origins::parse(bad).is_err(), "{bad} was read");
     }
@@ -241,7 +262,34 @@ fn a_changed_map_keeps_the_moves() {
         )
         .is_err()
     );
-    // A held value that no longer reads judges as no map.
+    // Retargeting a move without ending it is refused.
+    assert!(
+        judge(
+            moving,
+            values("a", Some("6;_;0-99=a>b;100-8000=a;8001-16383=b"))
+        )
+        .unwrap_err()
+        .contains("ends at its target")
+    );
+    // A held value that no longer reads may be mended, keeping what reads.
     let broken = values("a", Some("garbage"));
     assert_eq!(judge(broken, values("a", Some("1;;0-16383=b"))), Ok(()));
+    let half = values("a", Some("7;_;0-5=a"));
+    assert_eq!(judge(half, values("a", Some("8;_;0-16383=b"))), Ok(()));
+    assert!(
+        judge(half, values("a", Some("7;_;0-16383=b")))
+            .unwrap_err()
+            .contains("epoch")
+    );
+    assert!(
+        judge(half, values("a", Some("8;-;0-16383=b")))
+            .unwrap_err()
+            .contains("separator")
+    );
+    // Every refusal names the setting.
+    assert!(
+        judged("4;_;0-8000=b;8001-16383=b")
+            .unwrap_err()
+            .starts_with("[serverless.clusters.slots]")
+    );
 }

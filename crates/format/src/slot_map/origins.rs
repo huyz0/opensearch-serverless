@@ -66,10 +66,21 @@ fn check_origin(text: &str) -> Result<(), String> {
             && p.bytes().all(|b| b.is_ascii_digit())
             && p.parse::<u16>().is_ok_and(|n| n > 0)
     };
-    match authority.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && !authority.contains(bad) && port_ok(port) => {
-            Ok(())
+    // A host is a name or an IPv4 address, or an IPv6 address in brackets.
+    let host_ok = |h: &str| {
+        let inner = h.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+        match inner {
+            Some(v6) => {
+                !v6.is_empty()
+                    && v6
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+            }
+            None => !h.is_empty() && !h.contains([':', '[', ']']),
         }
+    };
+    match authority.rsplit_once(':') {
+        Some((host, port)) if host_ok(host) && !authority.contains(bad) && port_ok(port) => Ok(()),
         // ALLOC: error path; the refusal's words.
         _ => Err(format!(
             "[{text}] must be scheme, host and port only: no path, user or query"

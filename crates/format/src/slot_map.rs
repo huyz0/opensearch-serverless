@@ -31,6 +31,8 @@ pub const SLOTS: u16 = 16_384;
 pub const MAX_RANGES: usize = 1_024;
 /// The longest separator, in bytes.
 pub const MAX_SEPARATOR_BYTES: usize = 8;
+/// The highest epoch: 2^53, so it reads the same as a JSON number.
+pub const MAX_EPOCH: u64 = 9_007_199_254_740_992;
 /// The longest cluster id, in bytes.
 pub const MAX_CLUSTER_ID_BYTES: usize = 32;
 
@@ -143,9 +145,13 @@ impl SlotMap {
         })
     }
 
-    /// Where the tenant of index `name` lives.
-    pub fn place_name(&self, name: &str) -> Option<Placement<'_>> {
+    /// Where the tenant of index `name` lives: a map covers every slot.
+    pub fn place_name(&self, name: &str) -> Placement<'_> {
         self.place(slot_of(tenant_key(name, &self.separator)))
+            .unwrap_or(Placement {
+                owner: self.cluster(0),
+                target: None,
+            })
     }
 
     fn cluster(&self, at: u8) -> &str {
@@ -156,17 +162,14 @@ impl SlotMap {
 }
 
 /// The tenant key of index `name`: a data stream's backing index
-/// (`.ds-<stream>-<date>-<generation>`) is first cut to its stream; then
+/// (`.ds-<stream>-<generation>`) is first cut to its stream; then
 /// the part before the first `separator`, when that part is not empty,
 /// otherwise the whole name.
 pub fn tenant_key<'a>(name: &'a str, separator: &str) -> &'a str {
     let name = name
         .strip_prefix(BACKING_PREFIX)
-        .and_then(|rest| {
-            let mut cut = rest.rsplitn(3, '-');
-            let (_generation, _date) = (cut.next()?, cut.next()?);
-            cut.next()
-        })
+        .and_then(|rest| rest.rsplit_once('-'))
+        .map(|(stream, _generation)| stream)
         .filter(|stream| !stream.is_empty())
         .unwrap_or(name);
     if separator.is_empty() {
@@ -207,18 +210,18 @@ pub fn check_cluster_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_epoch(text: &str) -> Result<u64, String> {
+pub(crate) fn parse_epoch(text: &str) -> Result<u64, String> {
     let epoch = text
         .bytes()
         .all(|b| b.is_ascii_digit())
         .then(|| text.parse::<u64>().ok())
         .flatten()
-        .filter(|e| *e >= 1);
+        .filter(|e| (1..=MAX_EPOCH).contains(e));
     // ALLOC: error path; the refusal's words.
-    epoch.ok_or_else(|| format!("epoch [{text}] must be a whole number of at least 1"))
+    epoch.ok_or_else(|| format!("epoch [{text}] must be a whole number from 1 to {MAX_EPOCH}"))
 }
 
-fn check_separator(text: &str) -> Result<(), String> {
+pub(crate) fn check_separator(text: &str) -> Result<(), String> {
     if text.len() > MAX_SEPARATOR_BYTES || !text.chars().all(|c| "-_.~".contains(c)) {
         // ALLOC: error path; the refusal's words.
         return Err(format!(
