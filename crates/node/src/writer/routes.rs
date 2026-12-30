@@ -148,6 +148,17 @@ pub trait Routes: Send + Sync {
         Err("no transport to tell another node".to_owned())
     }
 
+    /// Tells node `node` that follow `follower` started or stopped: whether
+    /// a follow worker there was told. A route with no transport tells no
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// The node not reached.
+    fn follow_nudge_remote(&self, _node: &str, _follower: &str) -> Result<bool, String> {
+        Err("no transport to tell another node".to_owned())
+    }
+
     /// Asks node `node` to resume migration `id`, whose node is gone:
     /// whether its run now runs there. A route with no transport asks no
     /// one.

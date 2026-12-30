@@ -245,6 +245,13 @@ pub const NUDGE_ACTION: &str = "internal:serverless/migrate/nudge";
 /// answer are a nudge's: the id, and whether the run now runs there.
 pub const ADOPT_ACTION: &str = "internal:serverless/migrate/adopt";
 
+/// `internal:serverless/replication/nudge`: tells the node serving a
+/// follow's registry bucket that the follow started or stopped, so it holds
+/// or drops it now rather than at its next registry read. The ask and the
+/// answer are a nudge's: the follower's name, and whether the node serves
+/// its bucket.
+pub const FOLLOW_NUDGE_ACTION: &str = "internal:serverless/replication/nudge";
+
 /// The ask: the migration's id.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NudgeRequest {

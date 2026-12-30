@@ -125,3 +125,85 @@ fn a_run_that_sealed_itself_is_refused_a_resume_every_time() {
         "nothing moved"
     );
 }
+
+/// Records written as a stopped run left them are refused a resume, each
+/// with why: one that never named its seal, one whose run never said where
+/// it runs, and one whose source is no longer the index it started from.
+#[test]
+fn a_resume_is_refused_for_a_run_that_cannot_go_on() {
+    use oss_blob::FsStore;
+    use oss_node::writer::migrate::record::{self, Phase, Record};
+    let dir = TempDir::new("migration-resume-refused");
+    let node = boot(dir.path());
+    indices(&node);
+    let store = FsStore::new(dir.path()).expect("opens");
+    let settings = json(&call(&node, "GET", "/src/_settings", None));
+    let source_uuid = settings["src"]["settings"]["index"]["uuid"]
+        .as_str()
+        .expect("uuid")
+        .to_owned();
+    let stopped = Record {
+        id: String::new(),
+        source: "src".into(),
+        source_uuid,
+        target: "dst".into(),
+        query: None,
+        wait_for_signal: None,
+        phase: Phase::Failed,
+        reason: Some("stopped".into()),
+        copied: 0,
+        tail: 0,
+        started_millis: 1,
+        node: Some("gone".into()),
+        ephemeral: Some("gone-1".into()),
+        seal: Some(1),
+        cancel_requested: false,
+        signals: Vec::new(),
+        attempts: 0,
+        retry_at_millis: None,
+        queued: false,
+    };
+    let cases = [
+        (
+            Record {
+                id: "unsealed".into(),
+                seal: None,
+                ..stopped.clone()
+            },
+            409,
+            "stopped before it copied anything",
+        ),
+        (
+            Record {
+                id: "nowhere".into(),
+                phase: Phase::Copying,
+                node: None,
+                ephemeral: None,
+                ..stopped.clone()
+            },
+            409,
+            "has not said where it runs yet",
+        ),
+        (
+            Record {
+                id: "replaced".into(),
+                source_uuid: "an-older-src".into(),
+                ..stopped.clone()
+            },
+            400,
+            "was deleted and created again",
+        ),
+    ];
+    for (r, status, why) in cases {
+        let id = r.id.clone();
+        assert!(record::create(&store, "", &r).expect("writes").is_some());
+        let reply = call(
+            &node,
+            "POST",
+            &format!("/_serverless/migrations/{id}/_resume"),
+            None,
+        );
+        assert_eq!(reply.status, status, "{id}: {}", reply.text());
+        assert!(reply.text().contains(why), "{id}: {}", reply.text());
+    }
+}

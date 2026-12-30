@@ -10,8 +10,10 @@
 //! the manifest's term, and lifts the block.
 
 mod bootstrap;
+pub(crate) mod settings;
 mod start;
 mod stop;
+mod stream;
 
 use std::sync::{Arc, OnceLock};
 
@@ -53,6 +55,12 @@ pub(crate) struct ReplicationService {
     role: Arc<crate::writer::WriterRole>,
     /// The registry's bucket count, read once.
     buckets: OnceLock<u32>,
+    /// This node's id, as the live members name it.
+    node: String,
+    /// The live members, which choose each registry bucket's server.
+    fleet: Option<Arc<crate::writer::LiveLeases>>,
+    /// The follows this node serves and their schedule.
+    stream: Arc<stream::Stream>,
 }
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
@@ -190,7 +198,13 @@ pub(crate) fn mount(
         budget: budget.clone(),
         role: Arc::clone(role),
         buckets: OnceLock::new(),
+        node: config.node_id.clone(),
+        fleet: config.fleet.clone(),
+        stream: Arc::default(),
     });
+    if service.enabled {
+        stream::start(&service);
+    }
     routes(router, service).map_err(crate::assemble::AssembleError::Route)
 }
 

@@ -17,7 +17,7 @@ use crate::index_templates::TemplateSets;
 mod migration_route;
 // Likewise the follow routes, which create their followers with the index service.
 #[path = "replication_route/mod.rs"]
-mod replication_route;
+pub(crate) mod replication_route;
 
 pub(crate) fn index_service(
     config: &crate::assemble::Config,

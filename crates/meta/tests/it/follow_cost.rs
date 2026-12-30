@@ -174,3 +174,72 @@ fn a_step_that_copies_one_new_file_costs_its_rows_and_lists_nothing() {
         assert_eq!(spent[3], 0, "a step deletes nothing; the janitor does");
     }
 }
+
+/// A round of an unchanged shard whose last step's reads are remembered:
+/// its requests, reads, writes, lists and deletes, from a leader with
+/// shard registers or, `bucketed`, a member of a bucket.
+fn remembered_round(bucketed: bool) -> [u64; 4] {
+    let leader = Arc::new(Emulator::new(1 << 22, 1));
+    let follower = Arc::new(Emulator::new(1 << 22, 1));
+    publish(&leader, 3, &[("_0.cfs", b"compound"), ("_0.si", b"info")]);
+    if bucketed {
+        into_bucket(&leader);
+    }
+    let copy = FollowCopy::new(
+        Arc::clone(&leader) as Arc<dyn BlobStore>,
+        LEADER_BASE,
+        Arc::clone(&follower) as Arc<dyn BlobStore>,
+        BASE,
+    )
+    .with_leader_bucket(bucketed.then_some("b7"));
+    let mut seen = oss_meta::Seen::default();
+    let round = |seen: &mut oss_meta::Seen| {
+        copy.follow_shard_seen(
+            (("logs", "Lu1", 0), ("logs-copy", "Fu1", 0)),
+            &mut vec![0u8; 1 << 16],
+            &mut CopyBuffers {
+                read: &mut [],
+                write: &mut [],
+            },
+            (&|| false, &|| true),
+            seen,
+            true,
+        )
+        .unwrap()
+    };
+    let mut buffers = (vec![0u8; 1 << 12], vec![0u8; 1 << 12]);
+    let landed = copy
+        .follow_shard_seen(
+            (("logs", "Lu1", 0), ("logs-copy", "Fu1", 0)),
+            &mut vec![0u8; 1 << 16],
+            &mut CopyBuffers {
+                read: &mut buffers.0,
+                write: &mut buffers.1,
+            },
+            (&|| false, &|| true),
+            &mut seen,
+            true,
+        )
+        .unwrap();
+    assert!(matches!(landed, Followed::Landed { .. }), "{landed:?}");
+    let before = counts(&[&leader, &follower]);
+    assert!(matches!(round(&mut seen), Followed::Unchanged { term: 1 }));
+    let after = counts(&[&leader, &follower]);
+    std::array::from_fn(|i| after[i].saturating_sub(before[i]))
+}
+
+#[test]
+fn a_round_of_an_unchanged_shard_reads_only_the_leader_commit() {
+    for bucketed in [false, true] {
+        let spent = remembered_round(bucketed);
+        let detail = if bucketed {
+            "a stream round of an unchanged bucket member whose last step is remembered"
+        } else {
+            "a stream round of an unchanged shard whose last step is remembered"
+        };
+        oss_testkit::budget::check("replication.round.gets", spent[0], detail);
+        oss_testkit::budget::check("replication.round.puts", spent[1], detail);
+        oss_testkit::budget::check("replication.round.lists", spent[2], detail);
+        assert_eq!(spent[3], 0, "a round deletes nothing");
+    }
+}

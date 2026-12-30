@@ -1,0 +1,237 @@
+//! One step of one followed shard (docs/specs/replication AC-18, AC-20):
+//! a poll on the worker thread, which reads the leader's commit and hands
+//! the shard to a copy when there is anything to copy, and a copy on a
+//! thread of its own, which copies the new files and lands them.
+
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oss_meta::{CopyBuffers, FollowCopy, Followed, RestoreError, Seen};
+
+use super::super::ReplicationService;
+use super::held::Came;
+use crate::doc_route::scratch::{Detached, Scratch};
+use crate::writer::migrate::follow::Follow;
+
+/// The bytes of each copy buffer.
+const COPY_BYTES: usize = 1 << 20;
+/// The most a follower or leader commit register holds, as the writer reads it.
+pub(super) const MANIFEST_BYTES: usize = 4 << 20;
+/// How often a copy in progress reads its record, to stop with a stop.
+const RECHECK_MILLIS: u64 = 5_000;
+
+/// What a step of a shard takes from what the worker holds.
+pub(super) struct Job {
+    pub(super) follow: Arc<Follow>,
+    pub(super) copy: Arc<FollowCopy>,
+    pub(super) shard: u32,
+    pub(super) seen: Seen,
+}
+
+/// What a step came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    /// Schedule it again.
+    Came(Came),
+    /// Files are to copy: hand it to a copy, which may make the follower's
+    /// first manifest only with `may_create`.
+    Copy { may_create: bool },
+    /// The follow was stopped or replaced: drop it.
+    Ended,
+    /// The follow cannot go on: write it `failed` with why, and drop it.
+    Failed(String),
+    /// A failure that may pass, of this kind: back off as an idle step.
+    Passing(&'static str),
+}
+
+/// The kinds of failure that may pass, as a record's reason names them.
+pub(super) mod kind {
+    pub(crate) const STORE: &str = "retrying: the object store failed";
+    pub(crate) const CONFLICT: &str = "retrying: another step moved the follower first";
+    pub(crate) const RECORD: &str = "retrying: the follow's record could not be read";
+    pub(crate) const MEMORY: &str = "retrying: no memory for the copy's buffers";
+    pub(crate) const REMOTE: &str = "retrying: the leader's remote cannot be read";
+}
+
+/// Why a follow whose follower is gone fails.
+const FOLLOWER_GONE: &str = "the follower index was deleted or replaced";
+
+/// The outcome of a step that failed with `e`.
+fn failed(e: RestoreError) -> Outcome {
+    match e {
+        RestoreError::Conflict { .. } => Outcome::Passing(kind::CONFLICT),
+        // A leader file retired between its commit's read and its copy is
+        // a store miss too: the next step reads the newer commit.
+        RestoreError::Blob(_) | RestoreError::Meta(_) => Outcome::Passing(kind::STORE),
+        RestoreError::Cancelled => Outcome::Ended,
+        // ALLOC: error path; one message.
+        e => Outcome::Failed(e.to_string()),
+    }
+}
+
+impl ReplicationService {
+    /// Polls `job`'s shard: the leader's commit, and while the shard is
+    /// unchanged nothing more. Anything to copy or land is handed to a copy
+    /// rather than done here. The outcome, what the step saw, and the
+    /// requests it made.
+    pub(super) fn poll(&self, job: &Job, buf: &mut [u8]) -> (Outcome, Seen, u64) {
+        let handed = Cell::new(false);
+        let hand = || {
+            handed.set(true);
+            true
+        };
+        let land = || {
+            handed.set(true);
+            false
+        };
+        let mut seen = job.seen;
+        let step = job.copy.follow_shard_seen(
+            (
+                (&job.follow.leader_index, &job.follow.leader_uuid, job.shard),
+                (&job.follow.follower, &job.follow.follower_uuid, job.shard),
+            ),
+            buf,
+            &mut CopyBuffers {
+                read: &mut [],
+                write: &mut [],
+            },
+            (&hand, &land),
+            &mut seen,
+            false,
+        );
+        // A step whose leader commit is the one remembered, or that found
+        // none, read only that; any other read the follower's manifest too.
+        let reads: u64 = match step {
+            Ok(Followed::NoCommit) => 1,
+            Ok(Followed::Unchanged { .. })
+                if job.seen.follower.is_some() && job.seen.leader == seen.leader =>
+            {
+                1
+            }
+            _ => 2,
+        };
+        let outcome = match step {
+            Ok(Followed::NoCommit | Followed::Unchanged { .. }) => Outcome::Came(Came::Idle),
+            Ok(Followed::Landed { .. }) => Outcome::Came(Came::Landed),
+            Ok(Followed::NoFollower) => {
+                return (
+                    self.no_follower(&job.follow, buf),
+                    seen,
+                    reads.saturating_add(1),
+                );
+            }
+            Err(RestoreError::Cancelled) if handed.get() => Outcome::Copy { may_create: false },
+            Err(e) => failed(e),
+        };
+        (outcome, seen, reads)
+    }
+
+    /// A step found no follower manifest: one descriptor read says whether
+    /// the follower is still the index this follow made, which has never
+    /// been copied into (its leader had published nothing), or is gone.
+    fn no_follower(&self, follow: &Follow, buf: &mut [u8]) -> Outcome {
+        match self.descriptors.get(&follow.follower, buf) {
+            Ok(Some(record)) if *record.uuid == *follow.follower_uuid => {
+                Outcome::Copy { may_create: true }
+            }
+            // ALLOC: error path; one message.
+            Ok(_) => Outcome::Failed(FOLLOWER_GONE.to_owned()),
+            Err(_) => Outcome::Passing(kind::STORE),
+        }
+    }
+
+    /// Copies `job`'s shard and lands it, asking the record just before:
+    /// the outcome, and what the step saw.
+    pub(super) fn copy_step(&self, job: &Job, may_create: bool) -> (Outcome, Seen) {
+        let record = &*job.follow;
+        let mut scratch = Detached::new(self.budget.clone());
+        let held = COPY_BYTES.saturating_mul(2).saturating_add(MANIFEST_BYTES);
+        if scratch.reserve(held).is_err() {
+            return (Outcome::Passing(kind::MEMORY), Seen::default());
+        }
+        // ALLOC: two copy buffers and one register buffer a copy, reserved above.
+        let (mut read, mut write) = (vec![0u8; COPY_BYTES], vec![0u8; COPY_BYTES]);
+        let mut manifest = vec![0u8; MANIFEST_BYTES];
+        let unread = Cell::new(false);
+        // A node whose own lease lapsed lands nothing, and steps again later.
+        let lapsed = Cell::new(false);
+        let ask = || {
+            if !self.role.lease_standing() {
+                lapsed.set(true);
+                return false;
+            }
+            match self.still_following(record) {
+                Ok(following) => following,
+                Err(_) => {
+                    unread.set(true);
+                    false
+                }
+            }
+        };
+        let checked = Cell::new(Instant::now());
+        let cancel = || {
+            if checked.get().elapsed() < Duration::from_millis(RECHECK_MILLIS) {
+                return false;
+            }
+            checked.set(Instant::now());
+            !ask()
+        };
+        let mut seen = Seen::default();
+        let step = job.copy.follow_shard_seen(
+            (
+                (&record.leader_index, &record.leader_uuid, job.shard),
+                (&record.follower, &record.follower_uuid, job.shard),
+            ),
+            &mut manifest,
+            &mut CopyBuffers {
+                read: &mut read,
+                write: &mut write,
+            },
+            (&cancel, &ask),
+            &mut seen,
+            may_create,
+        );
+        let outcome = match step {
+            Ok(Followed::Landed { term, manifest, .. }) => {
+                // The files the landed manifest drops are the janitor's to
+                // judge; its readers move to it at once.
+                let (name, uuid) = (&record.follower, &record.follower_uuid);
+                self.role.follow_landed(name, uuid, job.shard, term);
+                self.role.follow_published(name, uuid, job.shard, &manifest);
+                Outcome::Came(Came::Landed)
+            }
+            Ok(Followed::NoFollower) => self.no_follower(record, &mut manifest),
+            Ok(_) => Outcome::Came(Came::Idle),
+            Err(RestoreError::Cancelled) if lapsed.get() => Outcome::Came(Came::Idle),
+            Err(RestoreError::Cancelled) if unread.get() => Outcome::Passing(kind::RECORD),
+            Err(e) => failed(e),
+        };
+        (outcome, seen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oss_blob::BlobError;
+    use oss_meta::RestoreError;
+
+    use super::{Outcome, failed, kind};
+
+    #[test]
+    fn failures_that_may_pass_are_told_from_those_that_end_the_follow() {
+        assert_eq!(
+            failed(RestoreError::Conflict { shard: 0 }),
+            Outcome::Passing(kind::CONFLICT)
+        );
+        assert_eq!(
+            failed(RestoreError::Blob(BlobError::NotFound)),
+            Outcome::Passing(kind::STORE)
+        );
+        assert_eq!(failed(RestoreError::Cancelled), Outcome::Ended);
+        assert!(matches!(
+            failed(RestoreError::Unsupported("no")),
+            Outcome::Failed(_)
+        ));
+    }
+}

@@ -207,3 +207,43 @@ fn a_queued_start_whose_source_writer_moved_is_handed_over_and_runs_there() {
         "the queued start's own record"
     );
 }
+
+/// Frees `node`'s one slot by cancelling held run `one`, and waits until
+/// queued run `two` leaves `copying`.
+fn free_slot_and_wait(node: &oss_node::boot::Node) -> serde_json::Value {
+    let c = call(node, "POST", "/_serverless/migrations/one/_cancel", None);
+    assert_eq!(c.status, 200, "{}", c.text());
+    let started = std::time::Instant::now();
+    loop {
+        let r = get(node, "two");
+        if r["phase"] != "copying" || started.elapsed() > Duration::from_secs(30) {
+            break r;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_cancel_whose_nudge_was_lost_ends_the_queued_start_when_its_slot_frees() {
+    let dir = TempDir::new("migration-queue-cancel-lost");
+    let node = boot(dir.path());
+    one_held(&node);
+    assert_eq!(
+        start(&node, "two", r#"{"source":"src2","target":"dst2"}"#)["queued"],
+        true
+    );
+    // A cancel written to the record by a node whose nudge never came.
+    let store = FsStore::new(dir.path()).expect("opens");
+    let (mut was, at) = record::read(&store, "", "two")
+        .expect("reads")
+        .expect("queued");
+    was.cancel_requested = true;
+    assert!(
+        record::swap(&store, "", at, &was)
+            .expect("writes")
+            .is_some()
+    );
+    let ended = free_slot_and_wait(&node);
+    assert_eq!(ended["phase"], "cancelled", "{ended}");
+    assert_eq!(ended["reason"], "cancelled while queued", "{ended}");
+}

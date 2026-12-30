@@ -474,3 +474,6 @@ mod stop;
 
 #[path = "follow_apply_bucket_tests.rs"]
 mod bucket;
+
+#[path = "follow_apply_seen_tests.rs"]
+mod seen;

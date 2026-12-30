@@ -185,3 +185,7 @@ pub(super) fn end(
     }
     matches!(last, Ok(Some(_)))
 }
+
+#[cfg(test)]
+#[path = "ended_tests.rs"]
+mod tests;

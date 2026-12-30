@@ -63,6 +63,9 @@ pub type ShardAt<'a> = (&'a str, &'a str, u32);
 pub enum Followed {
     /// The leader shard has never published: there is nothing to follow.
     NoCommit,
+    /// The follower has no manifest, and the step was not to make a first
+    /// one: the follower is gone, or was never copied.
+    NoFollower,
     /// The follower already names the leader's files; nothing was written.
     Unchanged {
         /// The follower manifest's term.
@@ -78,7 +81,23 @@ pub enum Followed {
         bytes: u64,
         /// Every file the landed manifest names, in name order.
         names: Vec<String>,
+        /// The manifest landed, as its register holds it: what a reader of
+        /// the follower is told to open.
+        manifest: Vec<u8>,
     },
+}
+
+/// What a step saw of one shard, for the next step of it: the leader
+/// commit's register generation, and the follower manifest's generation
+/// and term. A step whose leader generation is the one seen, with the
+/// follower seen, reads nothing more: the follower still names that
+/// commit's files, unless a stop moved it, which no step lands over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The leader commit's register generation.
+    pub leader: Option<u64>,
+    /// The follower manifest's generation and term.
+    pub follower: Option<(u64, u64)>,
 }
 
 /// Why a step from a bucket member stops: the bucket's manifest no longer
@@ -141,7 +160,7 @@ impl FollowCopy {
         &self,
         from: &ShardRef<'_>,
         buf: &mut [u8],
-    ) -> Result<Option<Vec<u8>>, RestoreError> {
+    ) -> Result<Option<(Vec<u8>, u64)>, RestoreError> {
         let Some(bucket) = &self.leader_bucket else {
             return read(
                 self.leader_state.as_ref(),
@@ -163,7 +182,9 @@ impl FollowCopy {
         };
         let entry = parse_bucket_member(buf.get(..read.len).unwrap_or_default(), from.uuid)?;
         match entry.member {
-            Some(member) if entry.bucket == *bucket => Ok(member.commit),
+            Some(member) if entry.bucket == *bucket => {
+                Ok(member.commit.map(|commit| (commit, read.generation)))
+            }
             _ => Err(RestoreError::Unsupported(NOT_A_MEMBER)),
         }
     }
@@ -203,6 +224,62 @@ impl FollowCopy {
         cancel: &dyn Fn() -> bool,
         may_land: &dyn Fn() -> bool,
     ) -> Result<Followed, RestoreError> {
+        let mut seen = Seen::default();
+        self.follow_shard_seen(
+            (leader, follower),
+            record_buf,
+            buffers,
+            (cancel, may_land),
+            &mut seen,
+            true,
+        )
+    }
+
+    /// [`Self::follow_shard`], remembering in `seen` what it read for the
+    /// shard's next step: a step whose leader commit is the generation
+    /// `seen` names, with the follower seen, costs that one read and is
+    /// [`Followed::Unchanged`]. With `may_create` false a follower with no
+    /// manifest is [`Followed::NoFollower`] and nothing is copied: a
+    /// follow past its first copy never makes a follower that is gone.
+    /// `seen` is cleared on an error, so the next step reads both.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::follow_shard`].
+    pub fn follow_shard_seen(
+        &self,
+        (leader, follower): (ShardAt<'_>, ShardAt<'_>),
+        record_buf: &mut [u8],
+        buffers: &mut CopyBuffers<'_>,
+        (cancel, may_land): (&dyn Fn() -> bool, &dyn Fn() -> bool),
+        seen: &mut Seen,
+        may_create: bool,
+    ) -> Result<Followed, RestoreError> {
+        let held = *seen;
+        *seen = Seen::default();
+        let step = self.step(
+            (leader, follower),
+            record_buf,
+            buffers,
+            (cancel, may_land),
+            (held, seen),
+            may_create,
+        );
+        if step.is_err() {
+            *seen = Seen::default();
+        }
+        step
+    }
+
+    fn step(
+        &self,
+        (leader, follower): (ShardAt<'_>, ShardAt<'_>),
+        record_buf: &mut [u8],
+        buffers: &mut CopyBuffers<'_>,
+        (cancel, may_land): (&dyn Fn() -> bool, &dyn Fn() -> bool),
+        (held_seen, seen): (Seen, &mut Seen),
+        may_create: bool,
+    ) -> Result<Followed, RestoreError> {
         let from = ShardRef {
             index: leader.0,
             uuid: leader.1,
@@ -213,13 +290,23 @@ impl FollowCopy {
             uuid: follower.1,
             shard: follower.2,
         };
-        let Some(lead) = self.leader_commit(&from, record_buf)? else {
+        let Some((lead, lead_generation)) = self.leader_commit(&from, record_buf)? else {
             return Ok(Followed::NoCommit);
         };
+        if let (Some(seen_lead), Some((at, term))) = (held_seen.leader, held_seen.follower)
+            && seen_lead == lead_generation
+        {
+            *seen = Seen {
+                leader: Some(lead_generation),
+                follower: Some((at, term)),
+            };
+            return Ok(Followed::Unchanged { term });
+        }
         let lead_commit = CommitManifest::parse(&lead)?;
         let lead_files = files_of(&lead_commit)?;
         let to_key = to.manifest_key(&self.base)?;
         let (generation, term, held) = match self.state.read(&to_key, record_buf)? {
+            None if !may_create => return Ok(Followed::NoFollower),
             Some(read) => {
                 let value = record_buf.get(..read.len).unwrap_or_default();
                 let commit = CommitManifest::parse(value)?;
@@ -233,7 +320,13 @@ impl FollowCopy {
             }
             None => (None, 0, Files::new()),
         };
-        if generation.is_some() && same_files(&lead_files, &held) {
+        if let Some(at) = generation
+            && same_files(&lead_files, &held)
+        {
+            *seen = Seen {
+                leader: Some(lead_generation),
+                follower: Some((at, term)),
+            };
             return Ok(Followed::Unchanged { term });
         }
         let term = term.checked_add(1).ok_or(RestoreError::Unsupported(
@@ -329,6 +422,10 @@ impl FollowCopy {
             self.state.delete(&to_key, landed)?;
             return Err(RestoreError::Cancelled);
         }
+        *seen = Seen {
+            leader: Some(lead_generation),
+            follower: Some((landed, term)),
+        };
         // ALLOC: one name a landed file, at most the manifest's file bound.
         let mut names: Vec<String> = lead_files.into_keys().collect();
         names.sort_unstable();
@@ -337,6 +434,7 @@ impl FollowCopy {
             files,
             bytes,
             names,
+            manifest: value,
         })
     }
 }
@@ -355,12 +453,15 @@ fn read(
     state: &dyn StateStore,
     key: &str,
     buf: &mut [u8],
-) -> Result<Option<Vec<u8>>, RestoreError> {
+) -> Result<Option<(Vec<u8>, u64)>, RestoreError> {
     let Some(read) = state.read(key, buf)? else {
         return Ok(None);
     };
     // ALLOC: one register value a step, at most the caller's record buffer.
-    Ok(Some(buf.get(..read.len).unwrap_or_default().to_vec()))
+    Ok(Some((
+        buf.get(..read.len).unwrap_or_default().to_vec(),
+        read.generation,
+    )))
 }
 
 #[cfg(test)]

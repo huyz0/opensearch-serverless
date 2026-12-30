@@ -263,6 +263,14 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         self.ask_nudge(node, oss_transport::actions::migrate::ADOPT_ACTION, id)
     }
 
+    fn follow_nudge_remote(&self, node: &str, follower: &str) -> Result<bool, String> {
+        self.ask_nudge(
+            node,
+            oss_transport::actions::migrate::FOLLOW_NUDGE_ACTION,
+            follower,
+        )
+    }
+
     fn prepare_remote(
         &self,
         node: &str,

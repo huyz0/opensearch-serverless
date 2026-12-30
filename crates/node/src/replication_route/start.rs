@@ -84,7 +84,16 @@ impl ReplicationService {
     /// deployment's base in it: one GET of the cluster settings.
     fn remote(&self, alias: &str) -> Result<(ReadOnlyStore, String), RestError> {
         self.cluster.read().map_err(unavailable)?;
-        let current = self.cluster.live().current();
+        self.remote_in(alias, &self.cluster.live().current())
+    }
+
+    /// [`Self::remote`] as the cluster settings `current` name it, read
+    /// already.
+    pub(super) fn remote_in(
+        &self,
+        alias: &str,
+        current: &oss_types::settings::Snapshot,
+    ) -> Result<(ReadOnlyStore, String), RestError> {
         // ALLOC: one prefix and one entry a setting of the remote, at most 16 remotes' worth.
         let prefix = format!("cluster.remote.{alias}.");
         let named: Vec<(String, Option<String>)> = current
@@ -183,12 +192,15 @@ impl ReplicationService {
             started_millis,
         };
         let generation = self.write_record(&record)?;
+        // ALLOC: one name a start, for the nudge.
+        let follower = record.follower.clone();
         self.spawn_bootstrap(Job {
             record,
             generation,
             leader,
             leader_base,
         })?;
+        self.nudge_server(&follower);
         resp.send(200, JSON, br#"{"acknowledged":true}"#)
     }
 

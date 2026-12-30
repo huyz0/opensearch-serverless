@@ -1737,6 +1737,7 @@ src/migration_route/fields.rs	new		the fields a migration query may name, refusi
 src/migration_route/start.rs	new		the checks a migration start passes before anything is written (AC-1)
 src/migration_route/list.rs	new		the administrator's cursor page through the migration registry (ADR 0220 item 13); no Java counterpart
 src/migration_route/ended.rs	new		the end of a migration's record and registry entry outside its run; no Java counterpart
+src/migration_route/ended_tests.rs	new		tests of how a run's record and registry entry end outside its run
 src/migration_route/adopt.rs	new		taking over a migration whose node is gone, by the owner of its registry bucket (ADR 0220 item 14); no Java counterpart
 src/migration_route/adopt_soon.rs	new		failed migrations a node resumes on its own: when one is due, by its reason and attempts, and the queue of those due (ADR 0220 item 15); no Java counterpart
 src/migration_route/adopt_take.rs	new		the resuming node's side of a migration takeover: open the source, resume, or fail it for good; no Java counterpart
@@ -1832,6 +1833,14 @@ src/replication_route/mod.rs	new		the follow routes `_start`, `_status`, `_stop`
 src/replication_route/start.rs	new		a follow's start: the leader read through a remote, the follower created blocked, the registry entry, then the record (ADR 0085 as amended)
 src/replication_route/bootstrap.rs	new		a follow's first copy of each leader shard on a thread, then its record moved to syncing or failed
 src/replication_route/stop.rs	new		a follow's stop: record stopped, each follower manifest moved and head raised, block lifted, registry entry final
+src/replication_route/settings.rs	new		the replication stream worker's persisted cluster settings
+src/replication_route/stream/held.rs	new		the follows a bucket server holds, each shard's schedule, and the poll budget
+src/replication_route/stream/held_tests.rs	new		tests of held.rs
+src/replication_route/stream/mod.rs	new		the replication stream worker: its thread, rounds and remote resolution
+src/replication_route/stream/registry.rs	new		which registry buckets a node serves, their reads and the follow nudges
+src/replication_route/stream/settle.rs	new		what a follow step's outcome does to the schedule, the copies and the record
+src/replication_route/stream/step.rs	new		one poll or copy step of a followed shard
+src/replication_route/stream/settle_tests.rs	new		tests of settle.rs
 src/settings_route/follow_guard.rs	new		the refusal to lift a write block an active follow holds (ADR 0085 as amended)
 src/writer/migrate/follow.rs	new		a follow's record register `replications/<follower>` (ADR 0085 as amended); no Java counterpart
 src/writer/migrate/followed.rs	new		the follower shards a follow step landed on here, swept by this node's janitor until the follow ends; no Java counterpart

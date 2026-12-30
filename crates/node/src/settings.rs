@@ -123,6 +123,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::writer::SPLIT_SETTINGS,
         #[cfg(feature = "writer")]
         crate::writer::migrate::settings::SETTINGS,
+        #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+        crate::index_assemble::replication_route::settings::SETTINGS,
         #[cfg(feature = "writer")]
         oss_writer::log::settings::SETTINGS,
         #[cfg(feature = "writer")]
