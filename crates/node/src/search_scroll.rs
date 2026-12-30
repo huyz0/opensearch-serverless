@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use oss_blob::BlobStore;
-use oss_format::PointInTime;
+use oss_format::{PointInTime, tag_view};
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{SearchError, ShardFailure};
 use oss_reader::search::{hits_bytes_at_effort, search_at_effort};
@@ -26,6 +26,7 @@ use super::scroll_id::{MAX_BODY_BYTES, ScrollState};
 use super::scroll_request::{asks_dfs, cannot_parse, flag, page_source, read_body, scroll_request};
 use super::uri_query::route::preferred;
 use super::{Answer, SearchService, frozen, send};
+use crate::route_util::continuation::{Placed, cleared, one_elsewhere, place_or_send};
 use crate::time_value::{MAX_KEEP_ALIVE_MILLIS, time_millis};
 
 #[path = "search_scroll_page.rs"]
@@ -220,7 +221,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let pit = views
             .capture(req, &index, keep_alive, only.as_deref())
             .map_err(Answer::Rest)?;
-        state.view.clone_from(&pit.id);
+        // The view's id as a client holds it: tagged with the cluster that
+        // holds the view, where ids carry one.
+        state.view = tag_view(&pit.id, req.continuation_tag().as_deref());
         let first = if dfs && pit.shards.len() > 1 {
             Err(illegal(oss_reader::dsl::url_params::DFS_OVER_SHARDS))
         } else {
@@ -328,7 +331,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
         started: Instant,
     ) -> Result<(), Answer> {
-        let (ids, keep) = scroll_request(req)?;
+        let (ids, keep, body) = scroll_request(req)?;
         let [id] = ids.as_slice() else {
             return Err(illegal("a next page names one [scroll_id]"));
         };
@@ -336,7 +339,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if let Some(keep) = keep {
             state.keep_alive = keep_alive(&keep)?;
         }
-        let pit = self.read_view(req, &state.view, Some(state.keep_alive), true)?;
+        // Placed by the view's tag before any read: another cluster's view
+        // is read there.
+        let own = match place_or_send(req, resp, &state.view, body).map_err(Answer::Rest)? {
+            Placed::Here(own) => own,
+            Placed::Missing => return Err(frozen::missing(&state.view)),
+            Placed::Sent => return Ok(()),
+        };
+        let pit = self.read_view(req, own, Some(state.keep_alive), true)?;
         // The caller is scoped against the view's index, as a search of it is.
         // ALLOC: one index name a page.
         req.rename_path_param("index", pit.index.clone());
@@ -358,7 +368,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     fn clear(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), Answer> {
-        let (ids, _) = scroll_request(req)?;
+        let (ids, _, body) = scroll_request(req)?;
         if ids.iter().any(|id| id == "_all") {
             return Err(Answer::Rest(RestError::exception(
                 501,
@@ -374,24 +384,26 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "a clear names at most {MAX_CLEARED} scroll ids"
             )));
         }
-        // ALLOC: one view id a scroll id, at most MAX_CLEARED.
-        let mut views: Vec<String> = Vec::with_capacity(ids.len());
-        for id in &ids {
-            let state = ScrollState::decode(id).ok_or_else(cannot_parse)?;
-            if !views.contains(&state.view) {
-                views.push(state.view);
-            }
-        }
         let Some(scroll) = self.scroll.get() else {
             return Err(illegal("scroll is not supported by this node"));
         };
-        let freed = scroll.release(req, &views).map_err(Answer::Rest)?;
+        // ALLOC: one view id a scroll id, at most MAX_CLEARED.
+        let views = (ids.iter().map(|id| ScrollState::decode(id).map(|s| s.view)))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(cannot_parse)?;
+        // One other cluster's scrolls are sent there, its answer relayed;
+        // several clusters' are cleared each there, one question a cluster.
+        if let Some(tag) = one_elsewhere(req, &views).map_err(Answer::Rest)? {
+            return req.send_on(resp, &tag, body).map_err(Answer::Rest);
+        }
+        let (freed, asked) = cleared(req, (&ids, views), |req, views| scroll.release(req, views))
+            .map_err(Answer::Rest)?;
         let status = if freed == 0 { 404 } else { 200 };
         let mut out = resp
             .start(status, Some(JSON), Length::Chunked, &[])
             .map_err(Answer::Rest)?;
         let io = |e: std::io::Error| Answer::Rest(RestError::from(e));
-        write!(out, "{{\"succeeded\":true,\"num_freed\":{freed}}}").map_err(io)?;
+        write!(out, "{{\"succeeded\":{asked},\"num_freed\":{freed}}}").map_err(io)?;
         out.flush().map_err(io)?;
         out.finish().map_err(Answer::Rest)
     }

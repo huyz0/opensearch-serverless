@@ -35,6 +35,86 @@ pub trait ItemPlace: Send + Sync + std::fmt::Debug {
     ///
     /// The item's refusal, with the status it is answered with.
     fn place(&self, name: &str) -> Result<(), (u16, crate::error::Exception)>;
+
+    /// The tag a continuation id made here (a point in time's, and through
+    /// it a scroll's) carries after its own characters, naming the
+    /// serverless cluster that holds its view; `None` while ids carry none.
+    fn tag(&self) -> Option<String> {
+        None
+    }
+
+    /// Where a continuation id tagged `tag`, named by `req`, is served.
+    ///
+    /// # Errors
+    ///
+    /// The placement cannot be told now (`503`).
+    fn continued(&self, _req: &Request<'_>, _tag: &str) -> Result<Continued, RestError> {
+        Ok(Continued::Here)
+    }
+
+    /// Sends `req`, its body already read as `body`, to the serverless
+    /// cluster `tag` names, and that cluster's answer back to `resp`.
+    ///
+    /// # Errors
+    ///
+    /// The request could not be sent, or its answer not relayed.
+    fn send_on(
+        &self,
+        _req: &mut Request<'_>,
+        _resp: &mut Response<'_>,
+        _tag: &str,
+        _body: Vec<u8>,
+    ) -> Result<(), RestError> {
+        Err(RestError::illegal_argument(
+            "this node sends no request to another serverless cluster",
+        ))
+    }
+
+    /// The other serverless clusters a request listing every continuation
+    /// (`_all`) asks too; none for a request another cluster sent here, or
+    /// without a map.
+    ///
+    /// # Errors
+    ///
+    /// The map does not read, so who to ask is not known.
+    fn others(&self, _req: &Request<'_>) -> Result<Vec<String>, RestError> {
+        // ALLOC: empty; no allocation.
+        Ok(Vec::new())
+    }
+
+    /// Asks the serverless cluster `tag` names `method path` with `body`, on
+    /// `req`'s behalf (its credentials), and reads its answer whole.
+    ///
+    /// # Errors
+    ///
+    /// The question could not be sent, or its answer not read.
+    fn ask(
+        &self,
+        _req: &mut Request<'_>,
+        _tag: &str,
+        _question: (Method, &str, &[u8]),
+    ) -> Result<Asked, RestError> {
+        Err(RestError::illegal_argument(
+            "this node sends no request to another serverless cluster",
+        ))
+    }
+}
+
+/// What another serverless cluster answered a question: its status and
+/// its body, read whole.
+pub type Asked = (u16, Vec<u8>);
+
+/// Where a tagged continuation id is served ([`ItemPlace::continued`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Continued {
+    /// Here: the tag is this cluster's, or this node places nothing.
+    Here,
+    /// Nowhere: the tag names no cluster this node knows, or the request
+    /// was already sent here by another cluster. It answers as a missing
+    /// view.
+    Gone,
+    /// At the cluster the tag names ([`ItemPlace::send_on`]).
+    Elsewhere,
 }
 
 /// A shared item placement, as a request holds it.

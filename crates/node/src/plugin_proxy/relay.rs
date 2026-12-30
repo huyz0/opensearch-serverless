@@ -28,7 +28,7 @@ pub(crate) use answer::relay;
     unused_imports,
     reason = "their one caller, the stock member's REST forward, is built only with that mode"
 )]
-pub(crate) use answer::{Peeked, peek, relay_peeked};
+pub(crate) use answer::{Peeked, ask_marked, peek, read_capped, relay_peeked};
 use body::BodyReader;
 pub(crate) use body::Gate;
 
@@ -183,6 +183,35 @@ pub(crate) fn send_marked_by(
         base,
         req,
         (Vec::new(), declared),
+        max_request_bytes,
+        (None, Some(by), Some(marker)),
+    )
+}
+
+/// As [`send_marked_by`], for a request whose whole body the caller has
+/// read as `read`: it is sent as it was read.
+///
+/// # Errors
+///
+/// As [`send`].
+#[allow(
+    dead_code,
+    reason = "its one caller, a route node's slot divert, is built only on a full node"
+)]
+pub(crate) fn send_read_marked_by(
+    agent: &ureq::Agent,
+    base: &str,
+    req: &mut Request<'_>,
+    (read, max_request_bytes): (Vec<u8>, u64),
+    by: Instant,
+    marker: &str,
+) -> Result<Answer, Failed> {
+    let declared = Some(u64::try_from(read.len()).unwrap_or(u64::MAX));
+    send_through(
+        agent,
+        base,
+        req,
+        (read, declared),
         max_request_bytes,
         (None, Some(by), Some(marker)),
     )

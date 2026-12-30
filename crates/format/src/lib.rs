@@ -156,7 +156,7 @@ pub use keys::{
     NODE_LOG_PREFIX, POINT_IN_TIME_STATES_PREFIX, POINTS_IN_TIME_PREFIX, RECLAIM_PREFIX, ShardRef,
     TRANSPORT_SECRET_KEY, change_stripe_key, cluster_config_key, descriptor_key, looks_like_an_id,
     node_log_key, node_pack_key, point_in_time_key, point_in_time_state_key, reclaim_intent_key,
-    tombstone_marker_key, transport_secret_key,
+    split_view_tag, tag_view, tombstone_marker_key, transport_secret_key,
 };
 pub use knn_model::{
     MAX_BLOB_BYTES as MAX_MODEL_BLOB_BYTES, ModelEncoder, ModelHeader, ModelSpace, ModelView,

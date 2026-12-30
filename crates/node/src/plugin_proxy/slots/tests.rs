@@ -15,6 +15,16 @@ fn live(this: &str) -> Arc<LiveClusters> {
     live
 }
 
+fn items_at(live: Arc<LiveClusters>) -> items::SlotItems {
+    let forward = Arc::new(Forward {
+        live: Arc::clone(&live),
+        agent: relay::agent(CONNECT, TIMEOUT),
+        in_flight: AtomicUsize::new(0),
+        max_body: 1 << 20,
+    });
+    items::SlotItems::new(live, forward)
+}
+
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|n| (*n).to_owned()).collect()
 }
@@ -129,7 +139,7 @@ fn a_moved_answer_is_told_from_any_other_conflict() {
 fn an_item_is_served_here_only_when_its_name_is_this_clusters() {
     use oss_rest::ItemPlace as _;
     // globex: slot 12846 (b); tenant-42: 3554 (a).
-    let at_a = items::SlotItems::new(live("a"));
+    let at_a = items_at(live("a"));
     assert!(at_a.place("tenant-42_x").is_ok());
     assert!(at_a.place(".plugins-x").is_ok());
     let (status, e) = at_a.place("globex_x").unwrap_err();
@@ -142,10 +152,10 @@ fn an_item_is_served_here_only_when_its_name_is_this_clusters() {
         e.reason()
     );
     assert!(!e.reason().contains("[b]"), "{}", e.reason());
-    assert!(items::SlotItems::new(live("b")).place("globex_x").is_ok());
+    assert!(items_at(live("b")).place("globex_x").is_ok());
 
     // Without a map, or while it does not read, every name is served here.
-    let none = items::SlotItems::new(Arc::new(LiveClusters::default()));
+    let none = items_at(Arc::new(LiveClusters::default()));
     assert!(none.place("globex_x").is_ok());
     let unread = Arc::new(LiveClusters::default());
     let held: &[(&str, &str)] = &[
@@ -154,5 +164,73 @@ fn an_item_is_served_here_only_when_its_name_is_this_clusters() {
         (SELF_KEY, "a"),
     ];
     unread.apply(&held);
-    assert!(items::SlotItems::new(unread).place("globex_x").is_ok());
+    assert!(items_at(Arc::clone(&unread)).place("globex_x").is_ok());
+}
+
+#[test]
+fn a_continuation_is_served_by_the_cluster_its_tag_names() {
+    use oss_rest::{Continued, ItemPlace as _};
+    // Ids made while a map reads carry this cluster's id.
+    assert_eq!(items_at(live("a")).tag().as_deref(), Some("a"));
+    assert_eq!(items_at(Arc::new(LiveClusters::default())).tag(), None);
+    let unread = Arc::new(LiveClusters::default());
+    let held: &[(&str, &str)] = &[
+        (SLOTS_KEY, "garbage"),
+        (ORIGINS_KEY, ORIGINS),
+        (SELF_KEY, "a"),
+    ];
+    unread.apply(&held);
+    assert_eq!(items_at(Arc::clone(&unread)).tag(), None);
+
+    // This cluster's tag is served here, marked or not; another known
+    // cluster's is sent on unless the request was already sent here; an
+    // unknown one finds no view.
+    assert_eq!(items::continued_at("a", true, false, "a"), Continued::Here);
+    assert_eq!(items::continued_at("a", false, true, "a"), Continued::Here);
+    assert_eq!(
+        items::continued_at("a", true, false, "b"),
+        Continued::Elsewhere
+    );
+    assert_eq!(items::continued_at("a", true, true, "b"), Continued::Gone);
+    assert_eq!(items::continued_at("a", false, false, "z"), Continued::Gone);
+    // Every other cluster is asked by a request from a client, none by one
+    // another cluster sent, nor without a map that reads.
+    // A map that does not read refuses rather than leave clusters out.
+    assert_eq!(
+        items::others_under(live("a").routing(), false).unwrap(),
+        ["b"]
+    );
+    assert!(
+        items::others_under(live("a").routing(), true)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(items::others_under(None, false).unwrap().is_empty());
+    assert_eq!(
+        items::others_under(unread.routing(), false)
+            .unwrap_err()
+            .status(),
+        503
+    );
+    assert!(
+        items::others_under(unread.routing(), true)
+            .unwrap()
+            .is_empty()
+    );
+    // Over the live map: a tag while the map does not read answers 503.
+    let at_a = live("a");
+    assert_eq!(
+        items::continued_under(at_a.routing(), false, "b").unwrap(),
+        Continued::Elsewhere
+    );
+    assert_eq!(
+        items::continued_under(at_a.routing(), false, "z").unwrap(),
+        Continued::Gone
+    );
+    assert_eq!(
+        items::continued_under(None, true, "b").unwrap(),
+        Continued::Here
+    );
+    let e = items::continued_under(unread.routing(), false, "b").unwrap_err();
+    assert_eq!(e.status(), 503);
 }

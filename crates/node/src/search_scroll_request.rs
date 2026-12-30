@@ -57,10 +57,9 @@ pub(super) fn cannot_parse() -> Answer {
 }
 
 /// The scroll ids and the keep-alive a next page or a clear names: from the
-/// path, the URL or the body (`scroll_id` a string or an array, `scroll`).
-pub(super) fn scroll_request(
-    req: &mut Request<'_>,
-) -> Result<(Vec<String>, Option<String>), Answer> {
+/// path, the URL or the body (`scroll_id` a string or an array, `scroll`);
+/// and the body as read, to send on to the cluster that holds the view.
+pub(super) fn scroll_request(req: &mut Request<'_>) -> Result<Named, Answer> {
     let mut keep = req.param("scroll").map(|v| v.into_owned());
     // ALLOC: the ids named, at most what the body bound holds.
     let mut ids: Vec<String> = Vec::new();
@@ -110,8 +109,11 @@ pub(super) fn scroll_request(
     if ids.is_empty() {
         return Err(illegal("request is missing scroll ID"));
     }
-    Ok((ids, keep))
+    Ok((ids, keep, body))
 }
+
+/// The scroll ids, the keep-alive and the body of a next page or a clear.
+type Named = (Vec<String>, Option<String>, Vec<u8>);
 
 /// The body recorded, its growth reserved first.
 fn record(req: &mut Request<'_>, bytes: &[u8]) -> Result<Recorder, Answer> {

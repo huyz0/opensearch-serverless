@@ -110,3 +110,13 @@ pub(super) fn ids_of(body: &mut Body<'_>) -> Result<Vec<String>, RestError> {
         )),
     }
 }
+
+/// A delete body naming `ids`, sent on to the cluster that holds them, its
+/// bytes reserved from `reserve` first.
+///
+/// # Errors
+///
+/// The reservation is refused.
+pub(super) fn ids_body(reserve: &mut Body<'_>, ids: &[String]) -> Result<Vec<u8>, RestError> {
+    crate::route_util::continuation::ids_body(reserve, "pit_id", ids)
+}

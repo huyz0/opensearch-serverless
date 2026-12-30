@@ -5,7 +5,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use oss_blob::BlobStore;
-use oss_format::{PointInTime, looks_like_an_id};
+use oss_format::{PointInTime, looks_like_an_id, split_view_tag};
 use oss_meta::{PitClock, PointInTimeStore};
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{Failure, SearchError, ShardFailure};
@@ -97,24 +97,30 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
             None => None,
         };
-        if !looks_like_an_id(&pit.id) {
+        // The store knows the id without the tag naming its cluster; the
+        // search was placed by the tag before its body was read.
+        let (own, tag) = split_view_tag(&pit.id);
+        if req.continued(tag).map_err(Answer::Rest)? != oss_rest::Continued::Here {
+            return Err(Answer::Rest(placed_since()));
+        }
+        if !looks_like_an_id(own) {
             return Err(missing(&pit.id));
         }
         // A search that may be refused for its shards reads the view before
         // moving its deadline, so a refusal changes nothing.
         let first_keep = if source.dfs { None } else { keep_alive };
-        let mut view = self.read_view(req, &pit.id, first_keep, false)?;
+        let mut view = self.read_view(req, own, first_keep, false)?;
         if source.dfs_over(view.shards.len()) {
             return Err(Answer::Rest(RestError::illegal_argument(
                 oss_reader::dsl::url_params::DFS_OVER_SHARDS,
             )));
         }
         if source.dfs && keep_alive.is_some() {
-            view = self.read_view(req, &pit.id, keep_alive, false)?;
+            view = self.read_view(req, own, keep_alive, false)?;
         }
         let [frozen] = view.shards.as_slice() else {
             #[cfg(feature = "coordinator")]
-            return match self.handle_view(resp, &view, &pit.id, source, started) {
+            return match self.handle_view(resp, &view, (own, &pit.id), source, started) {
                 Ok(()) => Ok(()),
                 Err(e) => Err(Answer::Rest(e)),
             };
@@ -124,7 +130,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 view.shards.len()
             ))));
         };
-        let held = self.open_frozen(&view, frozen.shard, &pit.id)?;
+        let held = self.open_frozen(&view, frozen.shard, own)?;
         req.body()
             .reserve(hits_bytes(source, &held.shard))
             .map_err(Answer::Rest)?;
@@ -264,6 +270,18 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let held = self.open_held(&view.index, shard, files, meta, false, false)?;
         Ok(lead.opened(held))
     }
+}
+
+/// What a search answers when the view it names was placed elsewhere since
+/// the search was placed: nothing was read, so it is retried.
+pub(super) fn placed_since() -> RestError {
+    RestError::exception(
+        503,
+        oss_rest::Exception::new(
+            "serverless_slot_unavailable_exception",
+            "the slot map changed while the search was read; retry",
+        ),
+    )
 }
 
 /// `SearchContextMissingException`: the view does not exist, was released

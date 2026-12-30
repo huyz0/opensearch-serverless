@@ -299,3 +299,31 @@ fn a_files_blob_key_is_derived_as_the_manifests_are() {
             .is_err()
     );
 }
+
+#[test]
+fn a_view_tag_follows_the_id_and_never_reaches_the_store() {
+    use oss_format::{split_view_tag, tag_view};
+    let id = "AbCdEfGhIjKlMnOpQrStUv";
+    assert_eq!(split_view_tag(id), (id, None));
+    let tagged = tag_view(id, Some("east"));
+    assert_eq!(tagged, "AbCdEfGhIjKlMnOpQrStUv.east");
+    assert_eq!(split_view_tag(&tagged), (id, Some("east")));
+    // A tag may itself hold dots: only the first one after the id parts.
+    assert_eq!(
+        split_view_tag("AbCdEfGhIjKlMnOpQrStUv.a.b"),
+        (id, Some("a.b"))
+    );
+    assert_eq!(tag_view(id, None), id);
+    // An empty tag, a short id, or no dot: the whole string is the id.
+    for whole in [
+        "AbCdEfGhIjKlMnOpQrStUv.",
+        "short.east",
+        "AbCdEfGhIjKlMnOpQrStUvX",
+        "",
+    ] {
+        assert_eq!(split_view_tag(whole), (whole, None));
+    }
+    // A multi-byte character across the cut: no split.
+    let wide = "AbCdEfGhIjKlMnOpQrStUé.east";
+    assert_eq!(split_view_tag(wide), (wide, None));
+}

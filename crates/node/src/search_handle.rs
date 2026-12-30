@@ -68,13 +68,25 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let started = Instant::now();
+        // A search naming no index may name a view another serverless
+        // cluster holds: placed before anything is read, and sent there.
+        let recorded = if req.path_param("index").is_none() && req.continuation_tag().is_some() {
+            match self.place_view_search(req, resp) {
+                Ok(Some(rec)) => Some(rec),
+                Ok(None) => return Ok(()),
+                Err(Answer::Rest(e)) => return Err(e),
+                Err(Answer::Search(e)) => return send(resp, &e),
+            }
+        } else {
+            None
+        };
         let read = if req.path_param("index").is_none() && self.scope.get().is_some() {
             // A search of a point in time names no index: the view's index is
             // the one the caller is held to.
-            self.read_pit_source(req)
+            self.read_pit_source(req, recorded)
         } else {
             self.security_view(req).and_then(|view| {
-                uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
+                uri_query::read_search_source(req, view.as_ref(), self.lookup_docs(), recorded)
                     .map(|source| (source, view))
             })
         };

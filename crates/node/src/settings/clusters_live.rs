@@ -89,6 +89,11 @@ impl Mapped {
         &self.this
     }
 
+    /// Every other cluster given an origin.
+    pub(crate) fn others(&self) -> impl Iterator<Item = &str> {
+        self.origins.ids().filter(|id| *id != self.this)
+    }
+
     /// Where cluster `id`'s route nodes answer.
     pub(crate) fn origin(&self, id: &str) -> Option<&str> {
         self.origins.get(id)

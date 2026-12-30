@@ -37,7 +37,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             let Some(frozen) = pit.shards.get(ordinal.min(last)) else {
                 return Err(frozen::missing(&state.view));
             };
-            let held = self.open_frozen(pit, frozen.shard, &state.view)?;
+            let held = self.open_frozen(pit, frozen.shard, &pit.id)?;
             let mut page = source.clone();
             if done {
                 page.size = 0;

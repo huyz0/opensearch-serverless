@@ -37,13 +37,13 @@ pub(super) fn send(
     (r.status, r.text())
 }
 
-pub(super) fn admin(n: &Node, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
+pub(crate) fn admin(n: &Node, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
     send(n, ADMIN, method, target, body)
 }
 
 /// A node with index `docs` holding three documents (two owned by `u`, one
 /// by `v`), user `u`, and role `r` made from `role`.
-pub(super) fn node_with(dir: &TempDir, role: &str) -> Node {
+pub(crate) fn node_with(dir: &TempDir, role: &str) -> Node {
     let n = boot(dir.path());
     let put = |path: &str, body: &str| {
         let r = admin(&n, "PUT", &format!("{API}/{path}"), Some(body));

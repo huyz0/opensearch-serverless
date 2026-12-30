@@ -5,14 +5,17 @@
 //! [`PointInTimeStore::capture`].
 
 mod params;
+mod remote;
+#[cfg(all(test, feature = "reader"))]
+mod remote_tests;
 
 use std::io::Write;
 use std::sync::Arc;
 
-use oss_format::looks_like_an_id;
+use oss_format::{looks_like_an_id, split_view_tag, tag_view};
 use oss_meta::{CaptureError, DescriptorStore, MetaError, PitClock, PointInTimeStore};
 use oss_rest::{
-    Exception, JSON, Length, Method, Request, Response, RestError, RouteError, Router,
+    Continued, Exception, JSON, Length, Method, Request, Response, RestError, RouteError, Router,
     write_json_str,
 };
 
@@ -41,6 +44,61 @@ fn unsupported(reason: impl Into<String>) -> RestError {
 fn failed(e: &MetaError) -> RestError {
     // ALLOC: error path; the failure's words.
     refuse(500, "point_in_time_failure", e.to_string())
+}
+
+/// Whether each of `ids` names a view this cluster holds, asked for every id
+/// before any is released.
+#[cfg(feature = "reader")]
+fn placed_here(req: &Request<'_>, ids: &[String]) -> Result<Vec<bool>, RestError> {
+    Ok(placed(req, ids)?
+        .into_iter()
+        .map(|at| at == Continued::Here)
+        .collect())
+}
+
+/// Where each of `ids` is served, asked for every id before any is
+/// released.
+fn placed(req: &Request<'_>, ids: &[String]) -> Result<Vec<Continued>, RestError> {
+    ids.iter()
+        // ALLOC: one placement an id, at most MAX_IDS or the views live here.
+        .map(|id| req.continued(split_view_tag(id).1))
+        .collect()
+}
+
+/// What each id another cluster holds came to there, and whether every
+/// such cluster answered: each is asked once, for all of its ids.
+fn released_elsewhere(
+    req: &mut Request<'_>,
+    ids: &[String],
+    at: &[Continued],
+) -> Result<(Vec<Option<bool>>, bool), RestError> {
+    // ALLOC: one group a cluster, its ids at most MAX_IDS in all.
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for (id, at) in ids.iter().zip(at) {
+        let Some(tag) = split_view_tag(id).1.filter(|_| *at == Continued::Elsewhere) else {
+            continue;
+        };
+        match groups.iter_mut().find(|(seen, _)| *seen == tag) {
+            Some((_, named)) => named.push(id.clone()),
+            None => groups.push((tag, vec![id.clone()])),
+        }
+    }
+    // ALLOC: one answer an id another cluster holds.
+    let mut came: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut every = true;
+    for (tag, named) in groups {
+        let (released, answered) = remote::released_there(req, tag, &named)?;
+        every &= answered;
+        came.extend(named.into_iter().zip(released));
+    }
+    let answers = ids
+        .iter()
+        .zip(at)
+        .map(|(id, at)| {
+            (*at == Continued::Elsewhere).then(|| came.get(id).copied().unwrap_or(false))
+        })
+        .collect();
+    Ok((answers, every))
 }
 
 /// Serves the point-in-time routes over the stores.
@@ -136,9 +194,10 @@ impl PitService {
             Ok(view) => view,
         };
         let shards = view.shards.len();
+        let id = tag_view(&view.id, req.continuation_tag().as_deref());
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
         out.write_all(b"{\"pit_id\":")?;
-        write_json_str(&mut out, &view.id)?;
+        write_json_str(&mut out, &id)?;
         write!(
             out,
             ",\"_shards\":{{\"total\":{shards},\"successful\":{shards},\"skipped\":0,\"failed\":0}},\"creation_time\":{now},\"index\":"
@@ -162,11 +221,25 @@ impl PitService {
     }
 
     /// `DELETE /_search/point_in_time` with a body, and `/{id}`.
+    /// Ids that all name one other serverless cluster's views are sent to
+    /// it, its answer relayed; a list naming several clusters releases each
+    /// cluster's ids there, one question a cluster.
     pub fn delete(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let ids = match req.path_param("id") {
-            Some(id) => vec![id.into_owned()],
-            None => ids_of(req.body())?,
+        let (ids, in_body) = match req.path_param("id") {
+            Some(id) => (vec![id.into_owned()], false),
+            None => (ids_of(req.body())?, true),
         };
+        if let Some(tag) = crate::route_util::continuation::one_elsewhere(req, &ids)? {
+            let body = if in_body {
+                params::ids_body(req.body(), &ids)?
+            } else {
+                // A body beside a path id is read and dropped: the id is
+                // sent alone.
+                while req.body().next_chunk()?.is_some() {}
+                Vec::new()
+            };
+            return req.send_on(resp, &tag, body);
+        }
         self.release(req, resp, ids)
     }
 
@@ -187,31 +260,61 @@ impl PitService {
     ) -> Result<(), RestError> {
         let mut buf = self.buffer(req)?;
         let all = ids.iter().any(|id| id == "_all");
+        // Every other cluster releases its own first: one that fails fails
+        // the answer before any view here is released.
+        let others = if all {
+            remote::all_there::<remote::Released>(req, Method::Delete)?
+        } else {
+            Vec::new()
+        };
         let targets = if all {
+            let tag = req.continuation_tag();
             self.finished(&mut buf)?
                 .into_iter()
-                .map(|view| view.id)
+                .map(|view| tag_view(&view.id, tag.as_deref()))
                 .collect()
         } else {
             ids
         };
+        // Every id is placed before any is released, so a map that stops
+        // reading part way releases nothing; another cluster's ids are
+        // released there, one question a cluster.
+        let at = placed(req, &targets)?;
+        let (there, answered) = released_elsewhere(req, &targets, &at)?;
+        // ALLOC: one entry an id named or held here, at most MAX_IDS or the
+        // views live here, and those other clusters answered, whose bytes
+        // the request keeps reserved.
         let mut released: Vec<(String, bool)> = Vec::with_capacity(targets.len().min(MAX_IDS));
-        for id in targets {
+        for ((id, at), there) in targets.into_iter().zip(at).zip(there) {
             // One entry an id, as the Java's map has: a repeat is not
             // released twice.
             if released.iter().any(|(seen, _)| *seen == id) {
                 continue;
             }
+            if let Some(existed) = there {
+                released.push((id, existed));
+                continue;
+            }
             // An id that is no id was never a view, so it is not found, not
-            // a failure of the store.
-            let existed = looks_like_an_id(&id)
-                && self.pits.release(&id, &mut buf).map_err(|e| failed(&e))?;
+            // a failure of the store; nor is one no cluster holds.
+            let (own, _) = split_view_tag(&id);
+            let existed = at == Continued::Here
+                && looks_like_an_id(own)
+                && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?;
             if existed && let Some(hook) = self.on_release.get() {
-                hook(&id);
+                hook(own);
             }
             released.push((id, existed));
         }
-        if !all && released.iter().all(|(_, existed)| !existed) {
+        released.extend(
+            others
+                .into_iter()
+                .flatten()
+                .map(|e| (e.pit_id, e.successful)),
+        );
+        // Not found only when every cluster asked answered: one that could
+        // not be asked leaves its ids answered not released.
+        if !all && answered && released.iter().all(|(_, existed)| !existed) {
             let named: Vec<&str> = released.iter().map(|(id, _)| id.as_str()).collect();
             // ALLOC: error path; the ids named.
             return Err(refuse(
@@ -239,21 +342,28 @@ impl PitService {
     pub fn views(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let mut buf = self.buffer(req)?;
         let views = self.finished(&mut buf)?;
+        let tag = req.continuation_tag();
         let now = (self.clock)();
+        // Every other cluster's own views, asked before the answer starts.
+        let there = remote::all_there::<remote::Listed>(req, Method::Get)?;
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
         out.write_all(b"{\"pits\":[")?;
-        for (i, view) in views.iter().enumerate() {
+        let here = views.iter().map(|view| {
+            let id = tag_view(&view.id, tag.as_deref());
+            (id, view.expires_at_millis.saturating_sub(now), &view.index)
+        });
+        let others = there
+            .iter()
+            .flatten()
+            .map(|e| (e.pit_id.clone(), e.keep_alive, &e.index));
+        for (i, (id, keep_alive, index)) in here.chain(others).enumerate() {
             if i > 0 {
                 out.write_all(b",")?;
             }
             out.write_all(b"{\"pit_id\":")?;
-            write_json_str(&mut out, &view.id)?;
-            write!(
-                out,
-                ",\"keep_alive\":{},\"index\":",
-                view.expires_at_millis.saturating_sub(now)
-            )?;
-            write_json_str(&mut out, &view.index)?;
+            write_json_str(&mut out, &id)?;
+            write!(out, ",\"keep_alive\":{keep_alive},\"index\":")?;
+            write_json_str(&mut out, index)?;
             out.write_all(b"}")?;
         }
         out.write_all(b"]}")?;
@@ -289,11 +399,16 @@ impl crate::search::ScrollViews for PitService {
     fn release(&self, req: &mut Request<'_>, ids: &[String]) -> Result<usize, RestError> {
         let mut buf = self.buffer(req)?;
         let mut freed: usize = 0;
-        for id in ids {
-            if looks_like_an_id(id) && self.pits.release(id, &mut buf).map_err(|e| failed(&e))? {
+        let here = placed_here(req, ids)?;
+        for (id, here) in ids.iter().zip(here) {
+            let (own, _) = split_view_tag(id);
+            if here
+                && looks_like_an_id(own)
+                && self.pits.release(own, &mut buf).map_err(|e| failed(&e))?
+            {
                 freed = freed.saturating_add(1);
                 if let Some(hook) = self.on_release.get() {
-                    hook(id);
+                    hook(own);
                 }
             }
         }
