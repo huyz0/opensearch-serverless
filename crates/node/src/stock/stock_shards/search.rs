@@ -35,7 +35,7 @@ use super::super::data_plane::{search_answer, time_value};
 use super::super::placement::UUID;
 use super::super::shard_actions::{SearchAsk, Searched, refuse};
 use super::schema::settings_of;
-use super::shards::{StockShards, lock};
+use super::shards::{StockShards, lock, lock_now};
 use crate::search_shard_action::Found;
 
 /// Stock's refresh interval setting, and its default.
@@ -191,9 +191,14 @@ impl StockShards {
             .ok_or_else(not_held)?;
         let versions = (metadata.mapping_version, metadata.settings_version);
         let every = refresh_every(metadata.settings.get(REFRESH_INTERVAL));
-        let due =
-            every.is_some_and(|every| lock(&slot).refreshed.is_none_or(|at| at.elapsed() >= every));
-        let key = self.run(shard, &slot, |engine, _| {
+        let due = every.is_some_and(|every| {
+            lock_now(&slot)
+                .refreshed
+                .is_none_or(|at| at.elapsed() >= every)
+        });
+        // Only a refresh commits, and waits for a segment a bulk builds.
+        let held = if due { lock(&slot) } else { lock_now(&slot) };
+        let key = self.run_held(shard, &slot, held, |engine, _| {
             if let Some(reason) = engine.failure() {
                 // ALLOC: error path; the reason, once a refused search.
                 return Err(EngineError::Failed(reason.to_owned()));
@@ -206,7 +211,7 @@ impl StockShards {
                 .last_reader()
                 .map(|reader| reader.reader_cache_helper().key()))
         })?;
-        let mut held = lock(&slot);
+        let mut held = lock_now(&slot);
         let now = Instant::now();
         if due {
             held.refreshed = Some(now);
