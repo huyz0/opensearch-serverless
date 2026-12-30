@@ -58,7 +58,7 @@ pub(super) mod kind {
 const FOLLOWER_GONE: &str = "the follower index was deleted or replaced";
 
 /// The outcome of a step that failed with `e`.
-fn failed(e: RestoreError) -> Outcome {
+pub(super) fn failed(e: RestoreError) -> Outcome {
     match e {
         RestoreError::Conflict { .. } => Outcome::Passing(kind::CONFLICT),
         // A leader file retired between its commit's read and its copy is
@@ -76,6 +76,18 @@ impl ReplicationService {
     /// rather than done here. The outcome, what the step saw, and the
     /// requests it made.
     pub(super) fn poll(&self, job: &Job, buf: &mut [u8]) -> (Outcome, Seen, u64) {
+        self.poll_from(job, None, buf)
+    }
+
+    /// [`Self::poll`] from the leader commit `given`, as one read of the
+    /// leader's bucket found it, or read here when `None`: a given commit
+    /// costs no request of this step's own.
+    pub(super) fn poll_from(
+        &self,
+        job: &Job,
+        given: Option<Option<(Vec<u8>, u64)>>,
+        buf: &mut [u8],
+    ) -> (Outcome, Seen, u64) {
         let handed = Cell::new(false);
         let hand = || {
             handed.set(true);
@@ -86,31 +98,46 @@ impl ReplicationService {
             false
         };
         let mut seen = job.seen;
-        let step = job.copy.follow_shard_seen(
+        let shards = (
             (
-                (&job.follow.leader_index, &job.follow.leader_uuid, job.shard),
-                (&job.follow.follower, &job.follow.follower_uuid, job.shard),
+                &*job.follow.leader_index,
+                &*job.follow.leader_uuid,
+                job.shard,
             ),
-            buf,
-            &mut CopyBuffers {
-                read: &mut [],
-                write: &mut [],
-            },
-            (&hand, &land),
-            &mut seen,
-            false,
+            (&*job.follow.follower, &*job.follow.follower_uuid, job.shard),
         );
+        let mut none = CopyBuffers {
+            read: &mut [],
+            write: &mut [],
+        };
+        let leader_read = u64::from(given.is_none());
+        let step = match given {
+            None => {
+                job.copy
+                    .follow_shard_seen(shards, buf, &mut none, (&hand, &land), &mut seen, false)
+            }
+            Some(commit) => job.copy.follow_shard_given(
+                shards,
+                commit,
+                buf,
+                &mut none,
+                (&hand, &land),
+                &mut seen,
+                false,
+            ),
+        };
         // A step whose leader commit is the one remembered, or that found
         // none, read only that; any other read the follower's manifest too.
-        let reads: u64 = match step {
-            Ok(Followed::NoCommit) => 1,
+        let follower_read: u64 = match step {
+            Ok(Followed::NoCommit) => 0,
             Ok(Followed::Unchanged { .. })
                 if job.seen.follower.is_some() && job.seen.leader == seen.leader =>
             {
-                1
+                0
             }
-            _ => 2,
+            _ => 1,
         };
+        let reads = leader_read.saturating_add(follower_read);
         let outcome = match step {
             Ok(Followed::NoCommit | Followed::Unchanged { .. }) => Outcome::Came(Came::Idle),
             Ok(Followed::Landed { .. }) => Outcome::Came(Came::Landed),

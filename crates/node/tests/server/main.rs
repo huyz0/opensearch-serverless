@@ -269,6 +269,8 @@ mod replication_bucketed;
 mod replication_cost;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 mod replication_follow;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+mod replication_leader_bucket;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod replication_remotes;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]

@@ -75,6 +75,9 @@ pub(super) struct Table {
     queue: BinaryHeap<Reverse<(u64, String, u32)>>,
     /// The followers held of each registry bucket served.
     buckets: BTreeMap<u32, BTreeSet<String>>,
+    /// The followers held of each leader bucket, by remote and bucket: one
+    /// read of the bucket steps them all.
+    leaders: BTreeMap<(String, String), BTreeSet<String>>,
     shards: usize,
 }
 
@@ -104,6 +107,34 @@ impl Table {
             // ALLOC: one name a follow of the bucket, bounded by the held cap.
             .map(|names| names.iter().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// The followers held of `follower`'s leader bucket other than it whose
+    /// shard is not copying, with what their last step saw. Each is given
+    /// `follower`'s copy of the leader: one remote and bucket, one copy.
+    pub(super) fn bucket_mates(&mut self, follower: &str) -> Vec<(Arc<Follow>, Seen)> {
+        let Some(held) = self.follows.get(follower) else {
+            return Vec::new();
+        };
+        let copy = held.copy.clone();
+        let Some(names) = leader_key(&held.follow).and_then(|key| self.leaders.get(&key)) else {
+            return Vec::new();
+        };
+        let mut mates = Vec::new();
+        for name in names.iter().filter(|name| name.as_str() != follower) {
+            let Some(held) = self.follows.get_mut(name) else {
+                continue;
+            };
+            let Some(shard) = held.shards.first().filter(|s| !s.copying) else {
+                continue;
+            };
+            // ALLOC: one entry a held follow of the bucket, at most the held cap.
+            mates.push((Arc::clone(&held.follow), shard.seen));
+            if copy.is_some() {
+                held.copy.clone_from(&copy);
+            }
+        }
+        mates
     }
 
     /// Holds `follow`, its shards all due at `now`, or replaces the one held
@@ -148,6 +179,10 @@ impl Table {
             .or_default()
             // ALLOC: one name a held follow.
             .insert(name.clone());
+        if let Some(key) = leader_key(&follow) {
+            // ALLOC: one name a held follow of a leader bucket.
+            self.leaders.entry(key).or_default().insert(name.clone());
+        }
         self.follows.insert(
             name,
             Held {
@@ -170,6 +205,14 @@ impl Table {
             names.remove(follower);
             if names.is_empty() {
                 self.buckets.remove(&held.bucket);
+            }
+        }
+        if let Some(key) = leader_key(&held.follow)
+            && let Some(names) = self.leaders.get_mut(&key)
+        {
+            names.remove(follower);
+            if names.is_empty() {
+                self.leaders.remove(&key);
             }
         }
         // Its queue entries are stale now, and skipped when they come up.
@@ -249,6 +292,13 @@ impl Table {
             s.copying = true;
         }
     }
+}
+
+/// The remote and leader bucket a follow of a bucket member reads.
+fn leader_key(follow: &Follow) -> Option<(String, String)> {
+    let bucket = follow.leader_bucket.as_ref()?;
+    // ALLOC: one key a held follow of a leader bucket.
+    Some((follow.leader_alias.clone(), bucket.clone()))
 }
 
 /// The requests a second polls may spend: a bucket of up to one second's

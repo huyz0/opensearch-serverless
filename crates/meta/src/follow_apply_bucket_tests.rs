@@ -116,3 +116,6 @@ fn a_bucket_member_shard_past_the_first_is_refused() {
         .expect_err("one shard");
     assert!(refused.to_string().contains("one shard"), "{refused}");
 }
+
+#[path = "follow_bucket_tests.rs"]
+mod shared_read;

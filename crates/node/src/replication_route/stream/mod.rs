@@ -13,6 +13,7 @@ mod held;
 mod registry;
 mod settle;
 mod step;
+mod step_bucket;
 mod takeover;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -285,6 +286,10 @@ impl ReplicationService {
                 shard,
                 seen,
             };
+            if job.follow.leader_bucket.is_some() {
+                self.poll_bucket(&job, buf, tuning);
+                continue;
+            }
             let (outcome, seen, requests) = self.poll(&job, buf);
             self.stream.lock().budget.spend(requests, tuning.rate);
             self.settle(&job.follow, shard, outcome, seen, tuning);

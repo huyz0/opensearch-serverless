@@ -59,6 +59,7 @@ mod doc_cache;
 mod doc_set;
 mod error;
 mod follow_apply;
+mod follow_bucket;
 mod grow_buf;
 mod lifecycle;
 mod listing;
@@ -114,6 +115,7 @@ pub use doc_cache::{DEFAULT_DOC_CACHE_BYTES, DocSetCache, DocSnapshot};
 pub use doc_set::{DocSet, Put, Token};
 pub use error::MetaError;
 pub use follow_apply::{FollowCopy, Followed, Seen, ShardAt};
+pub use follow_bucket::LeaderBucket;
 pub use grow_buf::{Grow, GrowBuf};
 pub use lifecycle::{
     DEFAULT_RECLAIM_DELAY_MILLIS, Deleted, HeadAt, IndexLifecycle, Purged, ReclaimQueue,

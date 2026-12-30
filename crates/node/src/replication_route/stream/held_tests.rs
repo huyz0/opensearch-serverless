@@ -110,3 +110,38 @@ fn a_follow_is_counted_at_its_names_and_shards() {
     let large = Table::bytes_of(&follow("a", 100));
     assert_eq!(large.saturating_sub(small), 99 * 96);
 }
+
+fn member(name: &str, bucket: &str) -> Arc<Follow> {
+    let mut f = (*follow(name, 1)).clone();
+    f.leader_bucket = Some(bucket.to_owned());
+    f.leader_uuid = format!("{name}-leader");
+    Arc::new(f)
+}
+
+#[test]
+fn followers_of_one_leader_bucket_are_found_together_and_not_while_copying() {
+    let mut t = Table::default();
+    t.hold(member("a", "s01-0"), 1, 3, 0);
+    t.hold(member("b", "s01-0"), 1, 4, 0);
+    t.hold(member("c", "s01-0"), 1, 5, 0);
+    t.hold(member("other", "s02-0"), 1, 3, 0);
+    t.hold(follow("plain", 1), 1, 3, 0);
+    let names = |t: &mut Table, of: &str| -> Vec<String> {
+        t.bucket_mates(of)
+            .into_iter()
+            .map(|(f, _)| f.follower.clone())
+            .collect()
+    };
+    assert_eq!(names(&mut t, "a"), ["b", "c"]);
+    assert!(names(&mut t, "other").is_empty());
+    assert!(names(&mut t, "plain").is_empty());
+    // A follow whose shard copies is stepped by its copy, not a mate's read.
+    t.copying("c", 0);
+    assert_eq!(names(&mut t, "a"), ["b"]);
+    // A dropped follow leaves its bucket; the last one empties it.
+    t.drop_follow("b");
+    assert!(names(&mut t, "a").is_empty());
+    t.drop_follow("a");
+    t.drop_follow("c");
+    assert!(names(&mut t, "c").is_empty());
+}
