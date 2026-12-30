@@ -28,7 +28,7 @@
 //! state a time-out after its publication completed.
 //!
 //! [`improve_configuration`] moves the voting configuration as eligible
-//! nodes join and leave ([`reconfigure`]).
+//! nodes join and leave ([`reconfigure()`]).
 //!
 //! Not built yet: cluster bootstrap.
 
