@@ -217,7 +217,15 @@ fn a_follow_whose_first_copy_fails_ends_its_registry_entry() {
     assert_eq!(r.status, 200, "{}", r.text());
     let failed = wait_until(&node, "copy", |s| s["status"] == "FAILED");
     assert!(failed["reason"].is_string(), "{failed}");
-    assert!(!active(follower_root.path(), "copy").contains(&"copy".to_owned()));
+    // The record says failed first; its entry is marked final right after.
+    let started = Instant::now();
+    while active(follower_root.path(), "copy").contains(&"copy".to_owned()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "copy still active"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Every file under `p`.
