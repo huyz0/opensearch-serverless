@@ -95,6 +95,7 @@ mod test_shard;
 mod test_write;
 pub use search_collapse_inner::GroupHits;
 pub use search_inner_hits::{InnerResult, ParentInner};
+pub mod published_get;
 pub mod search_slices;
 mod search_sort_missing;
 mod search_sort_nested;

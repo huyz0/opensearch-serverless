@@ -1,5 +1,6 @@
-//! docs/specs/replication AC-13: what `_start`, `_status` and `_stop` cost
-//! the follower's store, on the S3 emulator, from the cost header.
+//! docs/specs/replication AC-13 and AC-16: what `_start`, `_status`, `_stop`
+//! and a follower's gets cost the follower's store, on the S3 emulator, from
+//! the cost header.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 
@@ -124,4 +125,32 @@ fn start_status_and_stop_cost_their_rows_and_list_nothing() {
     check("replication.stop.gets", of(&stop, READS), detail);
     check("replication.stop.puts", of(&stop, WRITES), detail);
     check("replication.stop.lists", of(&stop, LISTS), detail);
+}
+
+#[test]
+fn a_follower_s_gets_cost_their_rows_and_list_nothing() {
+    let leader_root = TempDir::new("repl-cost-get-leader");
+    leader(leader_root.path());
+    let (_server, node) = follower_on_s3(leader_root.path());
+    let body = r#"{"leader_alias":"east","leader_index":"logs"}"#;
+    let (status, _) = cost(&node, "PUT", "/_plugins/_replication/copy/_start", body);
+    assert_eq!(status, 200);
+    wait_status(&node, "copy", "SYNCING");
+    let check = oss_testkit::budget::check;
+    // The first get opens the shard as a search opens it.
+    let (status, first) = cost(&node, "GET", "/copy/_doc/d3", "");
+    assert_eq!(status, 200, "{first:?}");
+    let detail = "a follower's first get, opening its shard";
+    check("replication.get.first.gets", of(&first, READS), detail);
+    check("replication.get.first.puts", of(&first, WRITES), detail);
+    check("replication.get.first.lists", of(&first, LISTS), detail);
+    let (status, again) = cost(&node, "GET", "/copy/_doc/d4", "");
+    assert_eq!(status, 200, "{again:?}");
+    let (status, mget) = cost(&node, "POST", "/copy/_mget", r#"{"ids":["d1","d2"]}"#);
+    assert_eq!(status, 200, "{mget:?}");
+    let detail = "a follower's get and two-id mget on an open shard";
+    let both: Vec<_> = again.iter().chain(&mget).cloned().collect();
+    check("replication.get.open.gets", of(&both, READS), detail);
+    check("replication.get.open.puts", of(&both, WRITES), detail);
+    check("replication.get.open.lists", of(&both, LISTS), detail);
 }

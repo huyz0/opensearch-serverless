@@ -22,6 +22,9 @@ use oss_rest::{
 
 use super::multi::Targets;
 
+#[cfg(feature = "writer")]
+#[path = "search_published_get.rs"]
+mod published_get;
 #[path = "search_termvectors.rs"]
 pub(super) mod termvectors;
 use super::{Answer, SearchService, read_source, send, uri_query};

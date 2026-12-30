@@ -599,3 +599,5 @@ src/percolate_given.rs	new		the documents a percolate query gives, as writes the
 src/test_write.rs	new		tests: index and deletion writes an overlay test builds from
 src/lib.rs	new		crate root: the search half of a shard and the shard-kind seam
 src/overlay/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/engine/OverlayReadOnlyEngine.java@3.10.0	the in-memory segment of the latest version of each pushed id, the ids it replaces or deletes
+src/published_get.rs	new		the live document of an id read from a published commit with its version, sequence number, primary term and source, for an index no writer may open; stock reads it through its engine's searcher
+src/published_get_tests.rs	new		tests of published_get.rs

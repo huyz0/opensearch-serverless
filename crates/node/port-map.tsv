@@ -1836,3 +1836,5 @@ src/stock/stock_shards/lost_tests.rs	new		tests of a stock copy lost while open
 src/stock/stock_shards/upkeep.rs	port	server/src/main/java/org/opensearch/index/shard/IndexShard.java@b9f09249	a stock copy kept between requests: periodic and idle flush, translog roll, background refresh, maybeSyncGlobalCheckpoint (with IndexingMemoryController, IndexService tasks)
 src/stock/stock_shards/upkeep_tests.rs	new		tests of a stock copy kept between requests
 src/stock/stock_shards/gcp_sync.rs	port	server/src/main/java/org/opensearch/index/seqno/GlobalCheckpointSyncAction.java@b9f09249	a stock primary sending a global checkpoint sync to its copies
+src/get_published.rs	new		a follower's get read from its published commit; stock's follower answers a get from its own engine, which here no writer may open while it follows
+src/search_published_get.rs	new		the search side's open shard lookup behind a follower's get; no Java counterpart
