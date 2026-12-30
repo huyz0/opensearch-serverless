@@ -60,6 +60,10 @@ impl WriterRole {
                 // Everything it took is in a published commit.
                 return Ok(());
             }
+            // A follower takes no writes: what it holds is published.
+            None if index.write_block == oss_writer::bulk::WriteBlock::Following => {
+                return Ok(());
+            }
             // Asked as the owner of a shard it has not opened: the writes
             // acknowledged for it are in the node logs, and opening it, as a
             // write would, replays them before the refresh.

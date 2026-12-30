@@ -22,6 +22,8 @@ pub(crate) fn apply(
     captured: Option<Vec<u8>>,
     shards: u32,
 ) -> Result<Option<Vec<u8>>, RestError> {
+    // A restored follower is no follower: its mark goes.
+    let captured = crate::settings_route::drop_follower_mark(captured);
     let restored = if change.is_empty() {
         captured
     } else {
@@ -47,6 +49,21 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_follower_is_no_follower() {
+        let unchanged = SettingsChange {
+            set: Vec::new(),
+            ignore: Vec::new(),
+        };
+        let follower = br#"{"index.blocks.write":"true","index.plugins.replication.follower.leader_index":"east:one"}"#;
+        let restored = apply(&unchanged, Some(follower.to_vec()), 1)
+            .expect("restored")
+            .expect("settings");
+        let text = String::from_utf8(restored).unwrap();
+        assert!(!text.contains("follower.leader_index"), "{text}");
+        assert!(text.contains("index.blocks.write"), "{text}");
+    }
 
     // docs/specs/ebs-opt-in: a snapshot taken by another build may carry
     // the mode; this build takes none of an `ebs` index.

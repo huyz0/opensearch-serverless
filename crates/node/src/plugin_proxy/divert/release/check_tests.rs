@@ -142,6 +142,7 @@ fn a_planned_release_is_created_through_its_check_beside_a_check_refusing_java_n
                 uuid: "U",
                 check: &check,
                 dry: false,
+                following: None,
             },
         )
         .expect("created");
