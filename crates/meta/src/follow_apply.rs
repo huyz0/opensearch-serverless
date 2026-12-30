@@ -306,6 +306,8 @@ impl FollowCopy {
             None => self.leader_commit(&from, record_buf)?,
         };
         let Some((lead, read_at)) = commit else {
+            // Stepped from no commit: no read generation to remember.
+            seen.generation = None;
             return Ok(Followed::NoCommit);
         };
         let lead_digest = crate::follow_bucket::digest(&lead);

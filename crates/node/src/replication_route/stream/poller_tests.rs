@@ -118,12 +118,22 @@ fn cached(at: u64, snapshot: &Arc<Snapshot>, generation: Option<u64>) -> Cached 
         Arc::new(Kept {
             bucket: bucket(g),
             _kept: Detached::new(oss_mem::MemoryBudget::new(&config)),
+            over_cap: std::sync::atomic::AtomicBool::new(false),
         })
     });
     Cached {
         read: Some((at, Arc::clone(snapshot))),
         found: Ok(found),
     }
+}
+
+/// `cached` with its read marked as one whose answer passed the cap.
+fn over_cap(cached: Cached) -> Cached {
+    if let Ok(Some(kept)) = &cached.found {
+        kept.over_cap
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    cached
 }
 
 #[test]
@@ -158,6 +168,11 @@ fn a_read_older_than_the_askers_is_made_again_at_most_once_a_second() {
     let none = cached(100, &current, None);
     assert!(must_read(&none, &current, old, (poll, 1)));
     assert!(!must_read(&none, &current, old, (poll, 0)));
+    // A read whose answer passed the cap is not read again for askers that
+    // then read for themselves.
+    let capped = over_cap(cached(100, &current, Some(3)));
+    assert!(!must_read(&capped, &current, old, (poll, 4)));
+    assert!(must_read(&capped, &current, 100 + poll, (poll, 4)));
     // A failed read is kept for the interval whatever the asker saw.
     let failed = Cached {
         read: Some((100, Arc::clone(&current))),

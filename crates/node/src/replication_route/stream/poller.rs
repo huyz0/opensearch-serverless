@@ -14,6 +14,7 @@
 //! it, the asker reads the bucket itself.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use oss_meta::{LeaderBucket, NOT_A_MEMBER, RestoreError, commit_digest};
@@ -54,6 +55,10 @@ pub(crate) struct Polled {
 struct Kept {
     bucket: LeaderBucket,
     _kept: Detached,
+    /// An answer from it passed the cap: its askers read for themselves,
+    /// so a newer generation they saw does not make the poller read again
+    /// before the interval ends.
+    over_cap: AtomicBool,
 }
 
 /// One leader bucket's last read.
@@ -165,7 +170,17 @@ impl ReplicationService {
         let found = cached.found.clone();
         drop(cached);
         let answer = match found {
-            Ok(kept) => from_read(kept.as_deref().map(|k| &k.bucket), ask),
+            Ok(kept) => {
+                let read = kept.as_deref().map(|k| &k.bucket);
+                let answer = from_read(read, ask);
+                let current = generation_of(read) >= ask.min_generation;
+                if let (Some(kept), LeaderPollResponse::ReadYourself(_), true) =
+                    (&kept, &answer, current)
+                {
+                    kept.over_cap.store(true, Ordering::Relaxed);
+                }
+                answer
+            }
             Err(why) => read_yourself(&why),
         };
         (answer, read)
@@ -198,6 +213,7 @@ impl ReplicationService {
         Ok(Some(Kept {
             bucket,
             _kept: kept,
+            over_cap: AtomicBool::new(false),
         }))
     }
 }
@@ -220,7 +236,8 @@ fn refusal(ask: &LeaderPollRequest, on: bool) -> Result<(), &'static str> {
 
 /// Whether `cached` is read again at `now`: never read, read with other
 /// settings, older than `poll`, or at least [`MIN_REREAD_MILLIS`] old and
-/// of a generation below the `floor` an asker saw.
+/// of a generation below the `floor` an asker saw, unless an answer from it
+/// already sent its askers to read.
 fn must_read(
     cached: &Cached,
     current: &Arc<Snapshot>,
@@ -235,6 +252,7 @@ fn must_read(
         return true;
     }
     let behind = match &cached.found {
+        Ok(Some(kept)) if kept.over_cap.load(Ordering::Relaxed) => false,
         Ok(kept) => generation_of(kept.as_deref().map(|k| &k.bucket)) < floor,
         Err(_) => false,
     };

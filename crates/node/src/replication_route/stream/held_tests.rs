@@ -209,8 +209,18 @@ fn a_follow_held_again_under_another_leader_bucket_moves_with_it() {
     t.hold(member("a", "s01-0"), 1, 3, 0);
     t.hold(member("b", "s01-0"), 1, 4, 0);
     t.hold(member("c", "s02-0"), 1, 5, 0);
-    // The same follow (uuid and start) read again naming another bucket.
-    t.hold(member("b", "s02-0"), 2, 4, 0);
+    let saw = oss_meta::Seen {
+        leader: Some([1; 16]),
+        follower: Some((2, 1)),
+        generation: Some(40),
+    };
+    t.shard_mut("b", 0).unwrap().seen = saw;
+    // The same follow read again naming its bucket keeps what it saw.
+    t.hold(member("b", "s01-0"), 2, 4, 0);
+    assert_eq!(t.shard_mut("b", 0).unwrap().seen, saw);
+    // Naming another bucket, what it saw of the old one is forgotten.
+    t.hold(member("b", "s02-0"), 3, 4, 0);
+    assert_eq!(t.shard_mut("b", 0).unwrap().seen, oss_meta::Seen::default());
     let names = |t: &mut Table, of: &str| -> Vec<String> {
         t.bucket_mates(of, 0)
             .into_iter()
