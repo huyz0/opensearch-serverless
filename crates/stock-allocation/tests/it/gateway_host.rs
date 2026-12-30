@@ -153,6 +153,60 @@ fn an_answer_past_the_budget_leaves_its_node_out_until_cleaned() {
 }
 
 #[test]
+fn an_answer_that_just_fits_is_kept_and_a_placed_batch_frees_its_bytes() {
+    let state = stored();
+    let held = |fetch: &Fetch| (fetch.node == "n2").then_some("a0");
+    // The size of the one answer holding a copy, with room to spare.
+    let mut roomy = Driver::new(1 << 20);
+    let first = roomy.reroute(&state);
+    for fetch in &first.fetches {
+        assert!(
+            roomy
+                .cache
+                .answer(fetch, answer(&state, fetch, held(fetch)))
+        );
+    }
+    let size = roomy.cache.bytes();
+    assert!(size > 0);
+    assert_eq!(roomy.cache.refused_nodes(), 0);
+    // A budget of exactly that size keeps it.
+    let mut tight = Driver::new(size);
+    let first = tight.reroute(&state);
+    let next = first.state.clone().unwrap();
+    for fetch in &first.fetches {
+        assert!(
+            tight
+                .cache
+                .answer(fetch, answer(&state, fetch, held(fetch)))
+        );
+    }
+    assert_eq!(
+        (tight.cache.bytes(), tight.cache.refused_nodes()),
+        (size, 0)
+    );
+    // The same answer again would pass the budget, but the node has
+    // answered already: it is not left out.
+    let n2 = first.fetches.iter().find(|f| f.node == "n2").unwrap();
+    assert!(tight.cache.answer(n2, answer(&state, n2, Some("a0"))));
+    assert_eq!(tight.cache.refused_nodes(), 0);
+    // The primary is placed, then starts: its batch, now empty, goes
+    // with its bytes.
+    let placed = tight.reroute(&next).state.unwrap();
+    let started = CopyRef {
+        shard: crate::support::shard(&placed, "i", "0"),
+        allocation_id: "a0".into(),
+    };
+    let service = tight.service.clone();
+    let after = service
+        .apply_started_shards(&placed, &[started], &mut tight.host())
+        .unwrap()
+        .state
+        .unwrap();
+    tight.reroute(&after);
+    assert_eq!(tight.cache.bytes(), 0);
+}
+
+#[test]
 fn a_failed_round_keeps_the_fetches_already_sent() {
     let state = stored();
     let mut d = Driver::new(1 << 20);
@@ -204,30 +258,48 @@ fn a_failed_round_keeps_the_fetches_already_sent() {
 
 #[test]
 fn a_primary_the_remote_store_would_restore_is_refused() {
-    let mut state = stored();
-    let meta = state.metadata.indices.make_mut("i").unwrap();
-    for key in [
+    let keys = [
         "index.remote_store.enabled",
         "index.remote_store.fencing.enabled",
         "index.remote_store.auto_restore.enabled",
+    ];
+    // Each switch off in turn, then all on, with no copy found or a copy
+    // found: only all on with no copy would restore.
+    for (off, held) in [
+        (Some(0), None),
+        (Some(1), None),
+        (Some(2), None),
+        (None, None),
+        (None, Some("a0")),
     ] {
-        meta.settings
-            .0
-            .insert(key.into(), SettingValue::String("true".into()));
+        let mut state = stored();
+        let meta = state.metadata.indices.make_mut("i").unwrap();
+        for (k, key) in keys.iter().enumerate() {
+            let on = if Some(k) == off { "false" } else { "true" };
+            meta.settings
+                .0
+                .insert((*key).into(), SettingValue::String(on.into()));
+        }
+        let mut d = Driver::new(1 << 20);
+        let first = d.reroute(&state);
+        let next = first.state.clone().unwrap();
+        for fetch in &first.fetches {
+            let copy = held.filter(|_| fetch.node == "n2");
+            d.cache.answer(fetch, answer(&state, fetch, copy));
+        }
+        let service = d.service.clone();
+        let outcome = service.reroute(&next, &mut d.host());
+        if off.is_none() && held.is_none() {
+            let err = outcome.unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("would restore from the remote store"),
+                "{err}"
+            );
+        } else {
+            assert!(outcome.is_ok(), "{off:?} {held:?}: {outcome:?}");
+        }
     }
-    let mut d = Driver::new(1 << 20);
-    let first = d.reroute(&state);
-    let next = first.state.clone().unwrap();
-    for fetch in &first.fetches {
-        d.cache.answer(fetch, answer(&state, fetch, None));
-    }
-    let service = d.service.clone();
-    let err = service.reroute(&next, &mut d.host()).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("would restore from the remote store"),
-        "{err}"
-    );
 }
 
 #[test]

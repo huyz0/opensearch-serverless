@@ -119,3 +119,52 @@ fn an_operation_based_recovery_needs_a_store_and_a_sync_id_or_lease() {
     assert!(!operation_based(&primary, &stores, "n5"));
     assert!(!operation_based(&primary, &stores, "n6"));
 }
+
+#[test]
+fn a_replica_with_no_active_primary_is_refused_by_kind() {
+    use std::sync::Arc;
+
+    use oss_stock_cluster_state::wire::settings::SettingValue;
+
+    use crate::allocation::RoutingAllocation;
+    use crate::copy::Copy;
+    use crate::delay::DelayClock;
+    use crate::error::AllocationError;
+    use crate::nodes::RoutingNodes;
+    use crate::testkit::{decided, shard};
+
+    let refusal = |search_copy: bool, search_index: bool| {
+        let mut state = decided("no_settings");
+        if search_index {
+            let mut index = state.metadata.indices.get("i").unwrap().as_ref().clone();
+            index.settings.0.insert(
+                super::SEARCH_ONLY.to_owned(),
+                SettingValue::String("true".into()),
+            );
+            state.metadata.indices.insert("i".into(), Arc::new(index));
+        }
+        let table = state.routing_table.indices.get("i").unwrap();
+        let mut routing = table.shards.get(&0).unwrap().shards[0].clone();
+        routing.search_only = search_copy;
+        let copy = Copy {
+            shard: shard(&state, "i", 0),
+            routing,
+            unassigned_nanos: 0,
+        };
+        let nodes = RoutingNodes::new(&state, &DelayClock::new(), 0).unwrap();
+        let round = RoutingAllocation::new(&nodes, &state, &Default::default(), 0);
+        super::no_primary(&copy, &round).unwrap_err()
+    };
+    // Only a search replica of a search-only index is the unported case.
+    assert!(matches!(
+        refusal(true, true),
+        AllocationError::Unsupported { .. }
+    ));
+    for (search_copy, search_index) in [(true, false), (false, true), (false, false)] {
+        let err = refusal(search_copy, search_index);
+        assert!(
+            matches!(err, AllocationError::Inconsistent { .. }),
+            "{search_copy} {search_index}: {err}"
+        );
+    }
+}

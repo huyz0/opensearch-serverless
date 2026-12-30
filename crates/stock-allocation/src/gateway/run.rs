@@ -210,8 +210,11 @@ fn refuse_auto_restore(
             copy.routing.recovery_source,
             Some(RecoverySource::ExistingStore { .. })
         )
-        || copy.unassigned_info().is_some_and(|i| i.delayed)
     {
+        return Ok(());
+    }
+    // Java also leaves a delayed copy alone; a primary is never delayed.
+    if copy.unassigned_info().is_some_and(|i| i.delayed) {
         return Ok(());
     }
     let index = round.index(&copy.shard)?;

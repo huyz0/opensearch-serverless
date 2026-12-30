@@ -182,6 +182,13 @@ fn replay(steps: &[Step]) -> Vec<String> {
                     .iter()
                     .find(|f| f.node == node)
                     .expect("the node was asked");
+                // The same answer handed to another node's fetch is dropped.
+                if let Some(other) = call.iter().find(|f| f.node != node)
+                    && !matches!(answer, FetchAnswer::Failed { .. })
+                    && cache.answer(other, answer.clone())
+                {
+                    fail(format!("{node}'s answer was kept for {}", other.node));
+                }
                 asks.push(cache.answer(fetch, answer));
             }
             // Java answers the call once; here each node's answer says it.
@@ -254,7 +261,7 @@ fn replay(steps: &[Step]) -> Vec<String> {
 #[test]
 fn every_recorded_gateway_step_matches_java() {
     let steps = steps();
-    assert!(steps.len() >= 114, "fixtures missing");
+    assert!(steps.len() >= 160, "fixtures missing");
     let failures = replay(&steps);
     assert!(
         failures.is_empty(),

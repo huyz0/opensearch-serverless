@@ -172,6 +172,12 @@ fn one_shard_at_a_time_is_refused_and_settings_read_as_javas() {
     assert!(matches!(err, AllocationError::Unsupported { .. }), "{err}");
     let created = placed.state.unwrap();
     assert!(once(&created, &[(mode, "false")], 1 << 20).is_ok());
+    // Relocations under way beside started replicas: nothing to check.
+    let moving = crate::balancer::before("move_excluded_s0");
+    assert!(once(&moving, &[(mode, "false")], 1 << 20).is_ok());
+    // Replicas of a new index recovering: nothing to check either.
+    let new_replicas = crate::balancer::before("new_index_s1");
+    assert!(once(&new_replicas, &[(mode, "false")], 1 << 20).is_ok());
     let bad = once(&state, &[(mode, "yes")], 1 << 20).unwrap_err();
     assert!(bad.to_string().contains("only [true] or [false]"), "{bad}");
     // A node before 2.14 turns batch mode off in Java.
@@ -201,6 +207,7 @@ fn one_shard_at_a_time_is_refused_and_settings_read_as_javas() {
         once(&state, &[(size, "1")], 1 << 20).unwrap().fetches.len(),
         3
     );
+    assert!(once(&state, &[(size, "10000")], 1 << 20).is_ok());
 }
 
 /// `state` with shard `shard` of `i` restoring its primary from a snapshot.

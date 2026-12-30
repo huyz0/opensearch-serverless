@@ -365,4 +365,42 @@ exclude_re = [
     # the closing range check.
     "crates/stock-allocation/src/reroute.rs:.*replace < with (<=|==) in desired_replicas",
     "crates/stock-allocation/src/reroute.rs:.*replace > with >= in desired_replicas",
+    # The stock gateway allocators. A batch emptied by its ineligible
+    # shards is left for the next round's refresh, which drops every empty
+    # batch before it decides anything; it sends nothing meanwhile. Only
+    # the bytes of answers it already had stay counted against the budget
+    # until then, which no recorded round can show.
+    "crates/stock-allocation/src/gateway/mod.rs:.*replace Batches::drop_if_empty with \\(\\)",
+    # `PrimaryShardAllocator.makeAllocationDecision`: with no yes and no
+    # throttle every candidate said no; and every decider that refuses a
+    # forced primary (retries, resize, restore, pool, same shard) refuses
+    # it at the shard level first or cannot meet an existing-store
+    # primary, so a forced pass never ends all no.
+    "crates/stock-allocation/src/gateway/primary.rs:.*replace > with >= in decide",
+    "crates/stock-allocation/src/gateway/primary.rs:[0-9]+:38: replace && with \\|\\| in decide",
+    "crates/stock-allocation/src/gateway/primary.rs:.*replace match guard throttle with true in decide",
+    # Store batches hold replicas, and a batched copy that is not an
+    # initialising replica is dropped by the recovery check next to it.
+    "crates/stock-allocation/src/gateway/recoveries.rs:.*replace && with \\|\\| in process_existing",
+    # `UnassignedShards.ignoreShard` records the status of a primary only;
+    # these are replicas, and a no and a throttle leave them alike.
+    "crates/stock-allocation/src/gateway/replica.rs:.*replace == with != in status_of",
+    "crates/stock-allocation/src/gateway/replica.rs:.*replace status_of -> u8 with (0|1)",
+    # `cancelExistingRecoveryForBetterMatch`: the best match ranks a no-op
+    # first, so some no-op match means the best is one; and a no-op match
+    # on the replica's own node is one it can recover by operations.
+    "crates/stock-allocation/src/gateway/replica.rs:.*replace && with \\|\\| in better_match",
+    "crates/stock-allocation/src/gateway/replica.rs:.*replace \\|\\| with && in better_match",
+    # With nothing initialising no copy can need the recovery check.
+    "crates/stock-allocation/src/gateway/run.rs:.*replace > with >= in refuse_single_shard_mode",
+    # A replica decided before the fetch is decided again only after the
+    # round placed others, which can only refuse it again, and a replica's
+    # status is not recorded.
+    "crates/stock-allocation/src/gateway/run.rs:.*replace match guard before == copy with (true|false) in replica_batch",
+    "crates/stock-allocation/src/gateway/run.rs:.*replace == with != in replica_batch",
+    # Java's `batchedShards.isEmpty() && eligibleShards.isEmpty()`: after
+    # the ineligible shards leave, the batch holds exactly the eligible
+    # ones, and the recovery check never asks with none eligible.
+    "crates/stock-allocation/src/gateway/run.rs:.*replace && with \\|\\| in fetch",
+    "crates/stock-allocation/src/gateway/run.rs:[0-9]+:44: replace == with != in fetch",
 ]

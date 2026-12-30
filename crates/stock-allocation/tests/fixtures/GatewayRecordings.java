@@ -560,6 +560,35 @@ public final class GatewayRecordings {
         s = reroute("disabled/r0", s);
         answer("disabled/a0", 0, new Held().copy("n2", "d", 0, "d-0-p", true));
         s = reroute("disabled/r1", s);
+
+        // Forcing: with one holder refused and the other throttled, the primary waits throttled rather than
+        // being forced onto the refused one; with its only holder refused and throttled, forcing throttles too.
+        Settings slow = BalancerRecordings.cluster("cluster.routing.allocation.node_initial_primaries_recoveries", "1");
+        for (String name : new String[] { "forced", "forced_throttled" }) {
+            start(slow);
+            AllocationRecordings.Idx q = new AllocationRecordings.Idx("q", 1, 0);
+            q.cx(0, null, true, 'U', null).sync(0, "a", "b").term(0, 2).set("index.routing.allocation.exclude._name", "n1");
+            String busyNode = name.equals("forced") ? "n2" : "n1";
+            AllocationRecordings.Idx busy = new AllocationRecordings.Idx("busy", 1, 0);
+            busy.c(0, busyNode, true, 'I', "busy-0").sync(0, "busy-0").term(0, 1);
+            s = state(slow, 3, q, busy);
+            s = reroute(name + "/r0", s);
+            Held holders = new Held().copy("n1", "q", 0, "a", true);
+            if (name.equals("forced")) holders.copy("n2", "q", 0, "b", true);
+            answer(name + "/a0", 0, holders);
+            s = reroute(name + "/r1", s);
+        }
+
+        // A primary that failed as often as its index allows stays unassigned with a no, forced or not.
+        start(none);
+        s = state(none, 2, stored("r", 1, 0).set("index.allocation.max_retries", "1"));
+        s = reroute("retries/r0", s);
+        Held only = new Held().copy("n1", "r", 0, "r-0-p", true);
+        answer("retries/a0", 0, only);
+        s = reroute("retries/r1", s);
+        s = fail("retries/f0", s, "r", 0, "n1");
+        answer("retries/a1", 1, only);
+        s = reroute("retries/r2", s);
     }
 
     void recordReplicas() throws Exception {
@@ -695,6 +724,88 @@ public final class GatewayRecordings {
         s = reroute("cancel/r5", s);
         s = startAll("cancel/s0", s);
         s = reroute("cancel/r6", s);
+
+        // A replica whose only other node holds its primary goes nowhere; one whose only free node is busy
+        // recovering waits throttled. Neither asks for the stores.
+        start(none);
+        s = state(none, 2, pair("z", "n2").set(now, "0"));
+        s = dead("nowhere/d0", s, "n2");
+        s = reroute("nowhere/r0", s);
+        Settings one = BalancerRecordings.cluster("cluster.routing.allocation.node_concurrent_incoming_recoveries", "1");
+        start(one);
+        AllocationRecordings.Idx busy = new AllocationRecordings.Idx("busy", 1, 1);
+        busy.c(0, "n1", true, 'S', "busy-p").c(0, "n2", false, 'I', "busy-r").sync(0, "busy-p").term(0, 1);
+        s = state(one, 3, pair("z", "n3").set(now, "0"), busy);
+        s = dead("busy/d0", s, "n3");
+        s = reroute("busy/r0", s);
+
+        // As cancel, with a lease the primary keeps for the empty node now recovering: no store, so it is still
+        // cancelled.
+        start(none);
+        s = state(none, 4, pair("c", "n3").set(now, "0"));
+        s = dead("leased/d0", s, "n3");
+        s = reroute("leased/r0", s);
+        answer("leased/a0", 0, copying);
+        s = reroute("leased/r1", s);
+        s = fail("leased/f0", s, "c", 0, "n4");
+        answer("leased/a1", 1, copying);
+        s = reroute("leased/r2", s);
+        s = BalancerRecordings.withNodes(s, List.of(AllocationRecordings.node("n5", 15, false)));
+        s = reroute("leased/r3", s);
+        s = reroute("leased/r4", s);
+        answer("leased/a2", 2, new Held().store("n1", "c", 0, "a:100:x,b:50:y", "n1=10,n2=5,n4=12,n5=11", null)
+            .store("n5", "c", 0, "a:100:x", "", null));
+        s = reroute("leased/r5", s);
+
+        // A started replica of a shard whose other replica is cancelled for a no-op node stays where it is.
+        start(none);
+        AllocationRecordings.Idx three = new AllocationRecordings.Idx("j", 1, 2);
+        three.cx(0, "n1", true, 'S', "j-p").cx(0, "n3", false, 'S', "j-r").cx(0, "n2", false, 'S', "j-s")
+            .sync(0, "j-p", "j-r", "j-s").term(0, 2).set(now, "0");
+        s = state(none, 4, three);
+        s = dead("sibling/d0", s, "n3");
+        s = reroute("sibling/r0", s);
+        answer("sibling/a0", 0, new Held().store("n1", "j", 0, "a:100:x,b:50:y", "n1=10", null)
+            .store("n4", "j", 0, "a:100:x,b:50:y", "", null));
+        s = reroute("sibling/r1", s);
+        s = reroute("sibling/r2", s);
+        s = BalancerRecordings.withNodes(s, List.of(AllocationRecordings.node("n5", 15, false)));
+        s = reroute("sibling/r3", s);
+        answer("sibling/a1", 1, new Held().store("n1", "j", 0, "a:100:x,b:50:y", "n1=10,n5=12", null)
+            .store("n5", "j", 0, "a:100:x", "", null));
+        s = reroute("sibling/r4", s);
+
+        // As kept, beside a primary found nowhere: the joining node is asked for it in the same round that
+        // looks again for a better home for the recovering replica, the replica's stores asked after it.
+        start(none);
+        s = state(none, 4, pair("g", "n3").set(now, "0"), stored("s", 1, 0));
+        s = dead("pending/d0", s, "n3");
+        s = reroute("pending/r0", s);
+        Held first = new Held().store("n1", "g", 0, "a:100:x,b:50:y", "n1=10", null)
+            .store("n4", "g", 0, "a:100:x,b:50:y", "", null);
+        for (int k = 0; k < calls.size(); k++) answer("pending/a0" + k, k, first);
+        s = reroute("pending/r1", s);
+        s = reroute("pending/r2", s);
+        s = BalancerRecordings.withNodes(s, List.of(AllocationRecordings.node("n5", 15, false)));
+        int asked = calls.size();
+        s = reroute("pending/r3", s);
+        Held later = new Held().store("n1", "g", 0, "a:100:x,b:50:y", "n1=10,n4=3,n5=12", null)
+            .store("n5", "g", 0, "a:100:x", "", null);
+        for (int k = asked; k < calls.size(); k++) answer("pending/a1" + k, k, later);
+        s = reroute("pending/r4", s);
+
+        // Two batches of one replica each, one answered: the answered one is placed whichever batch comes first.
+        Settings single = BalancerRecordings.cluster("cluster.allocator.gateway.batch_size", "1");
+        for (int k = 0; k < 2; k++) {
+            start(single);
+            s = state(single, 4, pair("a", "n3").set(now, "0"), pair("b", "n3").set(now, "0"));
+            s = dead("half" + k + "/d0", s, "n3");
+            s = reroute("half" + k + "/r0", s);
+            answer("half" + k + "/a0", k, new Held().store("n1", "a", 0, "a:100:x", "n1=10,n2=10", null)
+                .store("n1", "b", 0, "a:100:x", "n1=10,n2=10", null).store("n2", "a", 0, "a:100:x", "", null)
+                .store("n2", "b", 0, "a:100:x", "", null));
+            s = reroute("half" + k + "/r1", s);
+        }
     }
 
     public static void main(String[] args) throws Exception {

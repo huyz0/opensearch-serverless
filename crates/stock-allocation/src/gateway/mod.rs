@@ -244,7 +244,7 @@ impl GatewayCache {
     /// the batch until [`GatewayCache::clean`] (see
     /// [`GatewayCache::refused_nodes`]).
     pub fn answer(&mut self, fetch: &Fetch, answer: FetchAnswer) -> bool {
-        let used = self.started.bytes().saturating_add(self.store.bytes());
+        let used = self.bytes();
         let budget = self.budget;
         let batches = match fetch.kind {
             FetchKind::Started => &mut self.started,
@@ -284,6 +284,12 @@ impl GatewayCache {
                 shards.contains_key(s)
             });
         true
+    }
+
+    /// About how many bytes of answers the cache keeps, the figure held
+    /// against its budget.
+    pub fn bytes(&self) -> usize {
+        self.started.bytes().saturating_add(self.store.bytes())
     }
 
     /// How many nodes are left out of some batch because their answer
