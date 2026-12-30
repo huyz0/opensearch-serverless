@@ -110,6 +110,21 @@ fn handing(root: &std::path::Path, id: &str) -> oss_node::boot::Node {
     oss_node::boot::start(&config).expect("starts")
 }
 
+/// The node the head of shard 0 of `index` under `root` names as owner.
+fn head_owner(root: &std::path::Path, index: &str) -> Option<String> {
+    use std::sync::Arc;
+
+    use oss_blob::{BlobState, FsStore, StateStore};
+    let state = BlobState::new(Arc::new(FsStore::new(root).expect("store")));
+    let mut buf = vec![0u8; 1 << 16];
+    let read = state
+        .read(&oss_cluster::heads::shard_head_key("", index, 0), &mut buf)
+        .expect("reads")?;
+    oss_format::ShardHead::parse(&buf[..read.len])
+        .expect("parses")
+        .owner_node_id
+}
+
 #[test]
 fn a_queued_start_whose_source_writer_moved_is_handed_over_and_runs_there() {
     use super::queue::{ONE_SLOT, create, settings};
@@ -155,11 +170,19 @@ fn a_queued_start_whose_source_writer_moved_is_handed_over_and_runs_there() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    // n1 hands the moving source, being written, to n2 once n2 settled.
-    for n in 0..60 {
+    // n1 hands the moving source, being written, to n2 once n2 settled:
+    // written until its head names n2, however long a loaded run takes.
+    let since = std::time::Instant::now();
+    let mut n = 0u32;
+    while head_owner(dir.path(), moving).as_deref() != Some("n2") {
+        assert!(
+            since.elapsed() < Duration::from_secs(90),
+            "never handed to n2"
+        );
         let doc = format!(r#"{{"tenant":"w{n}"}}"#);
         let w = call(&n1, "PUT", &format!("/{moving}/_doc/w{n}"), Some(&doc));
         assert!(matches!(w.status, 200 | 201), "{}", w.text());
+        n = n.saturating_add(1);
         std::thread::sleep(Duration::from_millis(150));
     }
     // The slot frees: the queued start's source is n2's now.
