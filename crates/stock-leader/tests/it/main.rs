@@ -15,6 +15,8 @@ mod joins;
 mod lag;
 /// A publication round: forms, commit, completion, failures.
 mod publication;
+/// The voting configuration: the Java examples, voters, exclusions.
+mod reconfigure;
 /// Nodes, a fake coordination state and helpers for publication rounds.
 mod rounds;
 /// The service: batches, version patching, publication outcomes, stepping down.
