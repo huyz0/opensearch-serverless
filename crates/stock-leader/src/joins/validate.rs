@@ -57,16 +57,20 @@ pub fn validate_join(node: &DiscoveryNode, state: &ClusterState) -> Result<(), J
 ///
 /// The first refusal.
 pub(super) fn validate_new(node: &DiscoveryNode, state: &ClusterState) -> Result<(), JoinRefusal> {
-    let recovered = !state
+    if recovered(state) {
+        major_barrier(node.version, min_version(state))?;
+    }
+    validate_join(node, state)
+}
+
+/// Whether the state has no `STATE_NOT_RECOVERED` block.
+fn recovered(state: &ClusterState) -> bool {
+    !state
         .blocks
         .global
         .as_slice()
         .iter()
-        .any(|b| b.id == STATE_NOT_RECOVERED);
-    if recovered {
-        major_barrier(node.version, min_version(state))?;
-    }
-    validate_join(node, state)
+        .any(|b| b.id == STATE_NOT_RECOVERED)
 }
 
 fn min_version(state: &ClusterState) -> WireVersion {

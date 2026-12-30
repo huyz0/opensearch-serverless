@@ -1,4 +1,4 @@
-# Stock cluster leader: the task queue, the service that runs it, the publication round, joins
+# Stock cluster leader: the task queue, the service that runs it, the publication round, joins and join requests
 
 ## Serves
 
@@ -29,7 +29,13 @@ Joins add `execute_joins` and `validate_join` (`JoinTaskExecutor.execute` for a 
 
 Electing this node (`becomeClusterManagerAndTrimConflictingNodes`) stays the caretaker's elected state. Auto-expanding replicas and the post-join reroute are the host's, through `oss-stock-allocation`, on the state returned.
 
-Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the join requests' transport side (pending joins, `join/validate` sent to the joiner), checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
+Join requests add `JoinIntake` (`Coordinator.handleJoinRequest`, `processJoinRequest` and `JoinHelper`'s join accumulators) and `ValidationBody` (`sendValidateJoinRequest` with its `SerializedClusterStateCache`):
+
+- Elected in the state the manager service runs on, a request meets the built-in join validators, recovered or not, then the joining node is asked to validate that state; a failed validation refuses the join with `IllegalStateException` ("failure when sending a validation request to node", the cause added to the message where the Java carries it as the exception's cause). The barrier and decommission checks the Java repeats once recovered refuse nothing the validators accept here (one accepted version; the validators check decommissioning). Not elected there, a request is processed at once.
+- Processing tells the host's coordination the request's term (the larger of its minimum and its vote's), then counts its vote; a refused vote refuses the request. The request goes to the accumulator of the host's role after that, as counting a higher-term vote makes a leader or a follower stand again. Leading, the node becomes a join task (`join existing leader`); a candidate keeps the latest request of each node (by ephemeral id; the earlier one refused with "received a newer join from"), at most a bound of them, refusing one past it before its vote is counted, and on winning hands them all over as the electing batch's tasks (`elect leader`) in the order of each node's latest request, or on following refuses them ("became follower"); a follower refuses ("join target is a follower"). These refusals are `CoordinationStateRejectedException`. A request whose vote wins the election is held first and then reported won, so it is in the electing batch.
+- The validation body is the state alone, deflated, after an empty parent task, made once per state version and UUID.
+
+Not changed: anything outside the new crate, the workspace member list and the docs. Not built: the host's join wiring (sending the validation, the task listener answering the joiner, single-node discovery's refusal), checkers, the reconfigurator, bootstrap, wiring into `oss-node`, `_cluster/pending_tasks`, slow-task logging (the host measures a batch).
 
 ## Acceptance criteria
 
@@ -47,6 +53,8 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-13: a node not leading fails every join `NotClusterManager`; new nodes are added in order, a node joining twice in a batch is added once, a known node succeeds unvalidated and a known node with new roles is replaced; a batch that adds nothing, even one whose joins were all refused, still yields the unchanged state to publish.
 - AC-14: a node at another version is refused in the Java's words for the major barrier once recovered and for the highest and lowest versions otherwise; an index created after the node's version or before 2.0.0 refuses it, one at 2.0.0 or with no version does not; a node with the decommissioned attribute value is refused while draining, in progress or successful and accepted otherwise; an index without a readable created version refuses it; remote-store and remote-publication nodes are refused, a node with one repository attribute alone is not, and a cluster holding a remote node takes no join; a node clashing by address or by id with a node of the state or one added earlier in the batch is refused with `IllegalArgumentException`, the decommission refusal is `NodeDecommissionedException`.
 - AC-15: a joining cluster-manager-eligible node fills in the id of the exclusion naming it, the last of the name winning, and the metadata is reported changed; a data node of that name changes nothing.
+- AC-16: elected, a request meets the built-in validators, recovered or not, and is sent to the joiner to validate before its term or vote is counted; once validated it becomes a `join existing leader` task with the request's term seen and its vote counted; a failed validation refuses it; a refused vote refuses it; a request validated after the role changed goes to the new role's accumulator.
+- AC-17: a candidate holds the latest request of each node, refusing the earlier one, and up to its bound, refusing past it without counting the vote; the request whose vote wins is held then reported won, and on winning every held request comes out as `elect leader` tasks in order; on following it refuses them, and as a follower refuses new ones; a higher-term vote makes a leader or a follower hold the request; the request's term is the larger of its minimum and its vote's; the validation body reads back as the state alone, is made once per state and anew for another version or UUID, and is refused past the limit.
 - AC-7: the crate depends only on stock and core crates at lower layers (`scripts/check-layering.py`), and its line coverage is at least 95%.
 
 ## Test plan
@@ -56,6 +64,7 @@ Not changed: anything outside the new crate, the workspace member list and the d
 - AC-8 to AC-11: `crates/stock-leader/tests/it/publication.rs`.
 - AC-12: `crates/stock-leader/tests/it/bodies.rs`.
 - AC-13 to AC-15: `crates/stock-leader/tests/it/joins.rs`.
+- AC-16, AC-17: `crates/stock-leader/tests/it/intake.rs`, the validation body in `bodies.rs`.
 - AC-7: `scripts/tree-checks.sh`, `scripts/coverage.sh`.
 
 ## S3 request budget

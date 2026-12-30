@@ -8,8 +8,10 @@
 //! replicas and the post-join reroute are the host's, through
 //! `oss-stock-allocation`, on the state this returns.
 
+mod intake;
 mod validate;
 
+pub use intake::{ELECT_LEADER, JOIN_EXISTING_LEADER, JoinIntake, JoinStep, Role, Votes};
 pub use validate::validate_join;
 
 use oss_stock_cluster_state::ClusterState;

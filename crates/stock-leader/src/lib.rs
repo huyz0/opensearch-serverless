@@ -17,7 +17,11 @@
 //! [`execute_joins`] adds joining nodes to the state after the built-in
 //! join validators ([`validate_join`]).
 //!
-//! Not built yet: the join requests' transport side, the followers checker,
+//! [`JoinIntake`] takes join requests as they arrive: validated by the
+//! joining node and submitted while leading, held while a candidate,
+//! refused while following; [`ValidationBody`] is the state it validates.
+//!
+//! Not built yet: the followers checker,
 //! the lag detector, the reconfigurator, cluster bootstrap.
 
 pub mod joins;
@@ -25,9 +29,13 @@ pub mod publication;
 pub mod service;
 pub mod tasks;
 
-pub use joins::{JoinRefusal, JoinTask, execute_joins, validate_join};
+pub use joins::{
+    ELECT_LEADER, JOIN_EXISTING_LEADER, JoinIntake, JoinRefusal, JoinStep, JoinTask, Role, Votes,
+    execute_joins, validate_join,
+};
 pub use publication::{
     Bodies, Coordination, Effect, Finished, Form, Publication, SendFailure, TargetState,
+    ValidationBody,
 };
 pub use service::{
     BatchResult, ManagerService, NextState, Outcome, Published, Step, TaskExecutors, TaskFailure,
